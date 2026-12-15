@@ -1,4 +1,5 @@
 // src/app/api/cart/route.ts
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
@@ -20,6 +21,8 @@ export async function GET(request: Request) {
   try {
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    const accountConflict = checkoutAccountConflict(request, userId);
+    if (accountConflict) return accountConflict;
 
     const { success, reset } = await safeRateLimit(cartReadRatelimit, userId);
     if (!success) return privateResponse(rateLimitResponse(reset, "Too many cart reads."));

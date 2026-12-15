@@ -1,3 +1,4 @@
+import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
 import * as checkoutForm from "../src/lib/checkoutForm.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -24,6 +25,7 @@ function singleResumeRouteFixture({
   const state = { listingReads: 0, privateReads: 0, blockReads: 0 };
   const path = "src/app/api/cart/checkout/single/resume/route.ts";
   const dependencies = {
+    "@/lib/checkoutRequest": checkoutRequest,
     "@clerk/nextjs/server": {
       auth: async () => ({ userId: "clerk-buyer" }),
     },
@@ -97,14 +99,22 @@ function singleResumeRouteFixture({
   );
   return {
     state,
-    get: () =>
+    get: headers =>
       exports.GET(
         new Request(
-          `https://example.test/api/cart/checkout/single/resume?listingId=${expected.listingId}`,
+          `https://example.test/api/cart/checkout/single/resume?listingId=${expected.listingId}`, { headers },
         ),
       ),
   };
 }
+
+it("Buy Now recovery refuses an account change before inspecting an existing payment", async () => {
+  const f = singleResumeRouteFixture({ session });
+  const res = await f.get({ "X-Checkout-Viewer": "old" });
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).code, "ACCOUNT_CHANGED");
+  assert.deepEqual(f.state, { listingReads: 0, privateReads: 0, blockReads: 0 });
+});
 
 const expected = {
   buyerId: "buyer-1",

@@ -1,4 +1,5 @@
 // src/app/api/shipping/quote/route.ts
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { quoteUnitShipping, type ParcelLine } from "@/lib/unitShipping";
 import { auth } from "@clerk/nextjs/server";
 import { countQuoteOutcome, type QuoteOutcome } from "@/lib/quoteReliability";
@@ -252,6 +253,9 @@ export async function POST(req: Request) {
 
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+
+    const accountConflict = checkoutAccountConflict(req, userId);
+    if (accountConflict) return accountConflict;
 
     const { success: rlOk, reset } = await safeRateLimit(shippingQuoteRatelimit, userId);
     if (!rlOk) return privateResponse(rateLimitResponse(reset, "Too many shipping quote requests."));

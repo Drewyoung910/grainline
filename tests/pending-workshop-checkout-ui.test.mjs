@@ -296,7 +296,7 @@ function shipping(t, put, initialAddress = address) {
   const confirmations = [];
   let back = 0;
   const f = fixture(t, "src/components/ShippingAddressForm.tsx", {
-    isSignedIn: true, initialAddress,
+    isSignedIn: true, viewerId: "clerk", initialAddress,
     onConfirm: (value) => confirmations.push(value), onBack: () => { back += 1; },
   }, put, {
     "@/lib/usStates": states,
@@ -385,7 +385,7 @@ function buyNowDialog(t, lookup = () => response(emptyLookup), { closeDuringCrea
   const id = "cs_test_one";
   const refreshes = [];
   const props = {
-    isOpen: true, isSignedIn: true, resumeOnly, listingId: "listing_123", priceCents: 1900,
+    isOpen: true, isSignedIn: true, viewerId: "clerk", resumeOnly, listingId: "listing_123", priceCents: 1900,
     quantity: 1, sellerName: "Shop", sellerId: "seller", listingTitle: "Box",
     onClose: () => { props.isOpen = false; },
   };
@@ -778,6 +778,45 @@ for (const badSecret of ["cs_other_secret_x", "cs_test_one_secret_%2G"]) {
     assert.equal(reads, 2);
     assert.ok(f.view().some(n => n.props.children === "Check again"));
     assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
+  });
+}
+
+for (const action of ["read", "save"]) {
+  test("address " + action + " stops checkout when the account changes", async t => {
+    const f = shipping(t, async () => response({ code: "ACCOUNT_CHANGED" }, 409), action === "read" ? null : address);
+    if (action === "save") {
+      chooseSave(f);
+      await f.submit();
+    }
+    await flush();
+    const content = nodes(f.render());
+    assert.equal(f.requests.length, 1);
+    assert.equal(new Headers(f.requests[0].headers).get("X-Checkout-Viewer"), "clerk");
+    assert.ok(content.some(n => n.props.children === "Reload page"));
+    assert.equal(content.some(n => n.type === "form"), false);
+    assert.deepEqual(f.confirmations, []);
+  });
+}
+
+for (const action of ["resume", "create"]) {
+  test("Buy Now stops after an account change during " + action, async t => {
+    const conflict = () => response({ code: "ACCOUNT_CHANGED" }, 409);
+    const f = buyNowDialog(t, action === "resume" ? conflict : undefined, { createReply: conflict });
+    f.view();
+    await flush();
+    if (action === "create") {
+      assert.equal(f.get("address-form").viewerId, "clerk");
+      f.get("address-form").onConfirm({ name: "Test" });
+      f.get("rates").onSelect({ displayName: "Ground", amountCents: 6100, currency: "usd", objectId: "first", token: "old" });
+      await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    }
+    f.view();
+    await flush();
+    const content = f.view();
+    assert.ok(content.some(n => n.props.children === "Reload page"));
+    assert.equal(content.some(n => ["address-form", "rates", "payment-panel"].includes(n.type)), false);
+    assert.equal(f.requests.length, action === "resume" ? 1 : 2);
+    for (const req of f.requests) assert.equal(new Headers(req.headers).get("X-Checkout-Viewer"), "clerk");
   });
 }
 
@@ -1370,7 +1409,7 @@ for (const [reason, query, selected, complete] of [
       history: { replaceState: (_, __, path) => { window.location = new URL(path); } },
     });
     t.after(() => { if (prior === undefined) delete globalThis.window; else globalThis.window = prior; });
-    const props = { signedIn: true, autoOpen: true, selectedVariantOptionIds: selected, variantSelectionComplete: complete };
+    const props = { viewerId: "clerk", signedIn: true, autoOpen: true, selectedVariantOptionIds: selected, variantSelectionComplete: complete };
     const f = fixture(t, "src/components/BuyNowButton.tsx", props, assert.fail, {
       "@/lib/localAccountState": accountState,
       "next/dynamic": { default: () => "dialog" },
@@ -1399,7 +1438,7 @@ test("Buy Now consumes a sign-in return once, keeping choices and the listing an
     } },
   });
   t.after(() => { if (prior === undefined) delete globalThis.window; else globalThis.window = prior; });
-  const props = { signedIn: true, autoOpen: true, selectedVariantOptionIds: ["raw", "oak"] };
+  const props = { viewerId: "clerk", signedIn: true, autoOpen: true, selectedVariantOptionIds: ["raw", "oak"] };
   const auth = { isSignedIn: false };
   const f = fixture(t, "src/components/BuyNowButton.tsx", props, assert.fail, {
     "@/lib/localAccountState": accountState,
@@ -1410,7 +1449,13 @@ test("Buy Now consumes a sign-in return once, keeping choices and the listing an
   assert.equal(dialog(), undefined);
   assert.deepEqual(replaced, []);
   auth.isSignedIn = true;
+  auth.user = { id: "other" };
+  assert.equal(dialog(), undefined);
+  assert.deepEqual(replaced, []);
+  assert.ok(nodes(f.render()).some(n => n.props.children === "Reload to update account"));
+  auth.user = { id: "clerk" };
   dialog();
+  assert.equal(dialog().viewerId, "clerk");
   assert.equal(dialog().isOpen, true);
   props.autoOpen = false;
   assert.equal(dialog().isOpen, true);
@@ -1425,7 +1470,7 @@ test("account clear discards even a closed Buy Now draft and honors a loaded sig
   globalThis.window = Object.assign(new EventTarget(), { location: { pathname: "/listing", search: "" } });
   t.after(() => { if (prior === undefined) delete globalThis.window; else globalThis.window = prior; });
   const auth = {};
-  const f = fixture(t, "src/components/BuyNowButton.tsx", { signedIn: true }, assert.fail, {
+  const f = fixture(t, "src/components/BuyNowButton.tsx", { viewerId: "clerk", signedIn: true }, assert.fail, {
     "@/lib/localAccountState": accountState,
     "next/dynamic": { default: () => "dialog" },
     "@clerk/nextjs": { useUser: () => auth },
@@ -1453,7 +1498,7 @@ function cartScreen(t, items, lookup, edits) {
   const router = { replace: url => navigation.push(url), push: url => navigation.push(url) };
   globalThis.fetch = async (url, init) => {
     if (edits?.add && url === "/api/cart/add") return edits.add(JSON.parse(init.body));
-    if (edits?.create && url.endsWith("/checkout-seller")) return edits.create(JSON.parse(init.body));
+    if (edits?.create && url.endsWith("/checkout-seller")) return edits.create(JSON.parse(init.body), init.headers);
     if (edits?.rollback && url.endsWith("/rollback")) return edits.rollback(JSON.parse(init.body));
     if (edits && url === "/api/cart/update") return edits.update(JSON.parse(init.body), init.signal);
     if (edits && url === "/api/cart") return edits.read();
@@ -1534,7 +1579,8 @@ for (const owner of ["other", "clerk", null, "legacy"]) {
     const edits = {
       stored: owner === "legacy" ? drafts : { owner, drafts },
       query: "", read: () => response({ items: [item], checkoutAvailability: { newCheckoutEnabled: true } }),
-      create: body => {
+      create: (body, headers) => {
+        assert.equal(new Headers(headers).get("X-Checkout-Viewer"), "clerk");
         sent.push(body);
         return response({ sessionId: "cs_maker", clientSecret: "cs_maker_secret_fixture" });
       },
@@ -1549,7 +1595,7 @@ for (const owner of ["other", "clerk", null, "legacy"]) {
     assert.deepEqual(f.stored(), keep ? { owner: "clerk", drafts } : undefined);
     await startCartPayments({ ...f, edits });
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].expectedUserId, "clerk");
+    assert.equal(sent[0].expectedUserId, undefined);
     assert.equal(sent[0].giftNote, gift.giftNote);
     assert.equal(sent[0].reviewedAmounts.wrapCents, keep ? 400 : 0);
   });
@@ -2085,7 +2131,7 @@ test("maker handoff through the resume route checks each shop through the ten-ma
   assert.deepEqual(reads, sessionConfigs.map((_, i) => Math.min(i + 2, sessionConfigs.length)));
   assert.deepEqual(requests, sessionConfigs.map((_, i) => ({
     cache: "no-store", redirect: "error", cancellable: true,
-    headers: i ? { "x-checkout-handoff": "1" } : {},
+    headers: { "x-checkout-viewer": "clerk", ...(i ? { "x-checkout-handoff": "1" } : {}) },
   })));
   assert.equal(route.state.logged, 0);
 });
@@ -3662,6 +3708,40 @@ async function startCartPayments(f, pickup = false) {
   const pay = f.view().find(n => n.type === "button" && JSON.stringify(n.props.children)?.includes("Continue to payment"));
   return pay.props.onClick();
 }
+
+for (const action of ["read", "resume", "create"]) {
+  test("cart stops on account change during " + action, async t => {
+    const conflict = () => response({ code: "ACCOUNT_CHANGED" }, 409);
+    const edits = {
+      query: action === "resume" ? "step=payment" : "",
+      read: action === "read" ? conflict : () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+      create: conflict,
+    };
+    const f = cartScreen(t, [line], conflict, edits);
+    if (action === "create") await startCartPayments({ ...f, edits });
+    else f.view();
+    await flush();
+    const content = f.view();
+    assert.ok(content.some(n => n.props.title === "Your account changed"));
+    assert.equal(content.some(n => ["panel", "cart-rates", "cart-address"].includes(n.type)), false);
+  });
+}
+
+test("switching buyers between shops leaves the first hold with its buyer", async t => {
+  const f = largeCart(t, 3);
+  const dispatched = [], cancelled = [];
+  const create = f.edits.create;
+  f.edits.create = (body, headers) => {
+    dispatched.push([body.sellerId, new Headers(headers).get("X-Checkout-Viewer")]);
+    return body.sellerId === "m0" ? create(body) : response({ code: "ACCOUNT_CHANGED" }, 409);
+  };
+  f.edits.rollback = body => { cancelled.push(body); return response({}); };
+  await startCartPayments(f);
+  assert.deepEqual(dispatched, [["m0", "clerk"], ["m1", "clerk"]]);
+  assert.deepEqual(cancelled, []);
+  assert.ok(f.view().some(n => n.props.title === "Your account changed"));
+  assert.ok(!f.view().some(n => n.type === "panel"));
+});
 
 test("cart persisted return rechecks an outstanding lookup even without a departure event", async t => {
   const pending = deferred();

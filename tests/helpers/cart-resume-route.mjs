@@ -1,3 +1,4 @@
+import * as checkoutRequest from "../../src/lib/checkoutRequest.ts";
 import * as checkoutForm from "../../src/lib/checkoutForm.ts";
 import { validCheckoutDestination } from "../../src/lib/checkoutAddress.ts";
 import { isPickupRateObjectId } from "../../src/lib/shippingQuoteState.ts";
@@ -74,6 +75,7 @@ export function resumeRoute({
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
+    "@/lib/checkoutRequest": checkoutRequest,
     "@/lib/checkoutAddress": { validCheckoutDestination },
     "@/lib/shippingQuoteState": { isPickupRateObjectId },
     "@/lib/cartHandoff": cartHandoff,

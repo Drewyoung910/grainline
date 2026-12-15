@@ -1,3 +1,4 @@
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { auth } from "@clerk/nextjs/server";
 import { CHECKOUT_FORM_LIFETIME_SECONDS, checkoutFormCurrent, clientSecretMatchesSession, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
 import { heldCheckoutResponse, publishCheckout, retryCheckout } from "@/lib/checkoutRetry";
@@ -118,6 +119,8 @@ export async function POST(req: Request) {
 
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    const accountConflict = checkoutAccountConflict(req, userId);
+    if (accountConflict) return accountConflict;
 
     if (!marketplaceTransactionsEnabled()) {
       return privateJson(

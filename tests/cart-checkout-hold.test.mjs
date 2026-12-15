@@ -3,7 +3,7 @@ import { checkoutSellers, compile, delivery, resumeRoute } from "./helpers/cart-
 import { z as rollbackZod } from "zod";
 import { validCheckoutDestination } from "../src/lib/checkoutAddress.ts";
 import { isPickupRateObjectId } from "../src/lib/shippingQuoteState.ts";
-import { checkoutSignal } from "../src/lib/checkoutRequest.ts";
+import { checkoutSignal, checkoutViewerHeaders } from "../src/lib/checkoutRequest.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -18,6 +18,8 @@ import { cartQuantityLimit, heldCheckoutFromResume, remainingCheckoutHold, separ
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
   scope.checkoutSignal ??= checkoutSignal;
+  scope.checkoutViewerHeaders ??= checkoutViewerHeaders;
+  scope.viewerId ??= "clerk";
   scope.validCheckoutDestination ??= validCheckoutDestination;
   scope.isPickupRateObjectId ??= isPickupRateObjectId;
   scope.clientSecretMatchesSession ??= repairPolicy.clientSecretMatchesSession;
@@ -2075,7 +2077,7 @@ test("bounded recovery treats a checkout still preparing as uncertain on the pay
 async function bannerActions(payload) {
   const calls = [];
   const scope = {
-    checkoutSignal, fetch: async () => Response.json(payload), heldCheckoutFromResume, checkoutAttemptRef: { current: 0 },
+    checkoutSignal, checkoutViewerHeaders, viewerId: "clerk", fetch: async () => Response.json(payload), heldCheckoutFromResume, checkoutAttemptRef: { current: 0 },
     routeActiveRef: { current: true }, accountSignal: new AbortController().signal,
     setResumeIssue: issue => calls.push(issue), setCheckingHeldCheckout: value => calls.push(value),
     setHeldCheckout: () => calls.push("unexpected hold"),

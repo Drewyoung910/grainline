@@ -287,6 +287,8 @@ export default function ListingPurchasePanel({
             (userId ? (
               <BuyNowButton
                 signedIn
+                key={userId}
+                viewerId={userId}
                 listingId={listingId}
                 listingTitle={listingTitle}
                 listingImageUrl={listingImageUrl}

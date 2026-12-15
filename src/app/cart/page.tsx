@@ -2,7 +2,7 @@
 "use client";
 
 import { validCheckoutDestination } from "@/lib/checkoutAddress";
-import { checkoutSignal } from "@/lib/checkoutRequest";
+import { checkoutSignal, checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import * as React from "react";
 import { Suspense } from "react";
 import { useUser } from "@clerk/nextjs";
@@ -607,6 +607,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
   // makes an older answer stale, so it can't reopen a session just paid.
   const resumeGenerationRef = React.useRef(0);
   const [rollingBackCheckout, setRollingBackCheckout] = React.useState(false);
+  const [accountChanged, setAccountChanged] = React.useState(false);
   const [resumingCheckout, setResumingCheckout] = React.useState(false);
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
@@ -777,9 +778,12 @@ function CartPage({ resetCart, afterClear, viewerId }: {
     try {
       const res = await fetch("/api/cart/checkout/resume", {
         // A hint only. Never send the browser's list of paid sessions.
-        headers: missingReply ? { "X-Checkout-Group": missingReply.groupId }
-          : separate ? { "X-Checkout-Separate": "1" }
-          : source === "handoff" && submitted ? { "X-Checkout-Handoff": "1" } : undefined,
+        headers: {
+          ...checkoutViewerHeaders(viewerId),
+          ...(missingReply ? { "X-Checkout-Group": missingReply.groupId }
+            : separate ? { "X-Checkout-Separate": "1" }
+            : source === "handoff" && submitted ? { "X-Checkout-Handoff": "1" } : {}),
+        },
         cache: "no-store",
         redirect: "error",
         signal: checkoutSignal("standard", signal),
@@ -796,6 +800,10 @@ function CartPage({ resetCart, afterClear, viewerId }: {
       }
       const data = await res.json();
       if (generation !== resumeGenerationRef.current) return "aborted";
+      if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+        setAccountChanged(true);
+        return "failed";
+      }
       if (res.status === 409 && data?.code === "SEPARATE_PAID_CHECKOUTS") {
         // This conflict has no IDs and cannot resolve an observed pending payment.
         setResumeIssue(submitted || heldCheckout?.processingSessionIds?.length || (heldCheckout?.multipleCheckouts && completedSessionIds.size)
@@ -1146,10 +1154,15 @@ function CartPage({ resetCart, afterClear, viewerId }: {
       attempt === checkoutAttemptRef.current;
     try {
       const res = await fetch("/api/cart/checkout/resume?open=1", {
+        headers: checkoutViewerHeaders(viewerId),
         cache: "no-store",
         redirect: "error",
         signal: checkoutSignal("standard", signal),
       });
+      if (res.status === 409 && (await res.json().catch(() => null))?.code === "ACCOUNT_CHANGED") {
+        if (current()) setAccountChanged(true);
+        return;
+      }
       if (!res.ok) throw new Error("Checkout lookup failed");
       const data = await res.json();
       if (!current()) return;
@@ -1410,7 +1423,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
     setCartLoadFailed(false);
     try {
       const anonymousItems = readAnonymousCartItems();
-      const res = await fetch("/api/cart", { cache: "no-store", redirect: "error", signal: checkoutSignal("standard", accountSignal) });
+      const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store", redirect: "error", signal: checkoutSignal("standard", accountSignal) });
       if (isStale()) return;
       if (res.status === 401) {
         setNeedsSignIn(true);
@@ -1424,6 +1437,10 @@ function CartPage({ resetCart, afterClear, viewerId }: {
       setNeedsSignIn(false);
       const data = await res.json().catch(() => ({}));
       if (isStale()) return;
+      if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+        setAccountChanged(true);
+        return;
+      }
       if (!res.ok) {
         throw new Error(data?.error || "Failed to load cart");
       }
@@ -1448,9 +1465,13 @@ function CartPage({ resetCart, afterClear, viewerId }: {
         } else if (mergeResult.rejectedCount > 0) {
           setError(mergeResult.errors.join(" "));
         }
-        const refreshed = await fetch("/api/cart", { cache: "no-store", redirect: "error", signal: checkoutSignal("standard", accountSignal) });
+        const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store", redirect: "error", signal: checkoutSignal("standard", accountSignal) });
         if (!refreshed.ok) {
           const data = await refreshed.json().catch(() => ({}));
+          if (refreshed.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+            if (!isStale()) setAccountChanged(true);
+            return;
+          }
           throw new Error(data?.error || "Failed to load cart");
         }
         const refreshedData = await refreshed.json();
@@ -1728,6 +1749,17 @@ function CartPage({ resetCart, afterClear, viewerId }: {
       acceptingPricesRef.current = false;
       setAcceptingPrices(false);
     }
+  }
+
+  if (accountChanged) {
+    return (
+      <CartEmptyState
+        title="Your account changed"
+        description="Reload to see your current cart. If you started a payment, sign back in to the original account and check your orders before paying again."
+      >
+        <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload page</button>
+      </CartEmptyState>
+    );
   }
 
   if (openingReceipt) {
@@ -2380,6 +2412,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
     let awaitingSellerId: string | undefined;
     let cleanup: CheckoutRollbackResult | undefined;
     let finishedRetry: { sellerId: string; sessionId: string; paid: boolean } | undefined;
+    let viewerMismatch = false;
     let reviewCart = false;
     let refreshSeller = "";
 
@@ -2438,9 +2471,8 @@ function CartPage({ resetCart, afterClear, viewerId }: {
           redirect: "error",
           signal: checkoutSignal("payment", accountSignal),
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
           body: JSON.stringify({
-            expectedUserId: viewerId,
             sellerId: g.sellerId,
             checkoutGroupId,
             checkoutSellerIds,
@@ -2456,6 +2488,13 @@ function CartPage({ resetCart, afterClear, viewerId }: {
         });
         const data = await res.json();
         if (!res.ok) {
+          if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+            // A previous maker may already have a hold. Do not send its
+            // handle to the new account. Recovery belongs to the original buyer.
+            viewerMismatch = true;
+            setAccountChanged(true);
+            return;
+          }
           const terminal = res.status === 409 &&
             (data?.code === "CHECKOUT_PAID" || data?.code === "CHECKOUT_PROCESSING");
           if (terminal && isCheckoutSessionId(data.sessionId) &&
@@ -2557,7 +2596,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
       // appear; starting a new checkout cannot reach it.
       if (missedHeldCheckout) await findHeldCheckout(routeSignal(), true);
     } finally {
-      if (attempt !== checkoutAttemptRef.current && !accountSignal.aborted) {
+      if (!viewerMismatch && attempt !== checkoutAttemptRef.current && !accountSignal.aborted) {
         // A late success also owns a reservation. Never expire a reused session
         // or repeat a cleanup already started for an earlier shop.
         if (openedSessionIds.length && !cleanup) {
@@ -2934,6 +2973,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
               Shipping address
             </h2>
             <ShippingAddressForm
+              viewerId={viewerId}
               isSignedIn={!needsSignIn}
               initialAddress={shippingAddress}
               onBack={() => revisitStep("review")}
@@ -2991,6 +3031,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
               </div>
               {groups.map((g) => (
                 <ShippingRateSelector
+                  viewerId={viewerId}
                   key={`${g.sellerId}:${quoteRevisions[g.sellerId] ?? 0}`}
                   sellerId={g.sellerId}
                   sellerDisplayName={g.sellerName}

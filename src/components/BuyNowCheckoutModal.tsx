@@ -1,6 +1,6 @@
 "use client";
 
-import { checkoutSignal } from "@/lib/checkoutRequest";
+import { checkoutSignal, checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import { useState, useCallback, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -64,6 +64,7 @@ type Props = {
   isOpen: boolean;
   onClose: () => void;
   isSignedIn: boolean;
+  viewerId: string;
   resumeOnly?: boolean;
 };
 
@@ -105,6 +106,7 @@ export default function BuyNowCheckoutModal({
   isOpen,
   onClose,
   isSignedIn,
+  viewerId,
   resumeOnly = false,
 }: Props) {
   const router = useRouter();
@@ -121,6 +123,7 @@ export default function BuyNowCheckoutModal({
     null,
   );
   const [quoteRevision, setQuoteRevision] = useState(0);
+  const [accountChanged, setAccountChanged] = useState(false);
   const [reviewListing, setReviewListing] = useState(false);
   const [previousChoice, setPreviousChoice] = useState<ShippingChoiceSummary | undefined>(undefined);
   const [paymentForm, setPaymentForm] = useState<PaymentForm | null>(null);
@@ -333,6 +336,7 @@ export default function BuyNowCheckoutModal({
       accountSignal.aborted ||
       !isOpen ||
       !isSignedIn ||
+      accountChanged ||
       waitingForReturn ||
       creatingSession ||
       rollingBackSession ||
@@ -350,6 +354,7 @@ export default function BuyNowCheckoutModal({
     void fetch(
       `/api/cart/checkout/single/resume?listingId=${encodeURIComponent(listingId)}`,
       {
+        headers: checkoutViewerHeaders(viewerId),
         cache: "no-store",
         redirect: "error",
         signal: checkoutSignal("standard", controller.signal),
@@ -366,6 +371,10 @@ export default function BuyNowCheckoutModal({
         )
           return;
 
+        if (response.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+          setAccountChanged(true);
+          return;
+        }
         // Only the explicit empty response means there is no held checkout.
         // Missing, mixed or partial state must not offer a new payment.
         const context = historySessionRef.current;
@@ -460,6 +469,8 @@ export default function BuyNowCheckoutModal({
     accountSignal,
     isOpen,
     isSignedIn,
+    accountChanged,
+    viewerId,
     listingId,
     router,
     creatingSession,
@@ -547,6 +558,7 @@ export default function BuyNowCheckoutModal({
       accountSignal.aborted ||
       !shippingAddress ||
       !selectedRate ||
+      accountChanged ||
       reviewListing ||
       resumingSession ||
       resumeFailed ||
@@ -567,7 +579,7 @@ export default function BuyNowCheckoutModal({
         redirect: "error",
         signal: checkoutSignal("payment", accountSignal),
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...checkoutViewerHeaders(viewerId), "Content-Type": "application/json" },
         body: JSON.stringify({
           listingId,
           quantity,
@@ -582,6 +594,10 @@ export default function BuyNowCheckoutModal({
       const data = await res.json();
       if (accountSignal.aborted) return;
       if (!res.ok) {
+        if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+          if (mountedRef.current) setAccountChanged(true);
+          return;
+        }
         // A verified retry can finish while the form is being requested.
         // Preserve its result even when the ready lock has already gone.
         if (res.status === 409 && (data?.code === "CHECKOUT_PAID" || data?.code === "CHECKOUT_PROCESSING") &&
@@ -670,7 +686,7 @@ export default function BuyNowCheckoutModal({
   const needsReview = reviewListing && step !== "payment" && !rollbackNotice;
   // A recovered session may have different choices from this dialog.
   const pickup = paymentForm?.context.pickup ?? isPickupRateObjectId(selectedRate?.objectId);
-  const showSteps = !needsReview && !checking && !resumeFailed && !rollingBackSession && !rollbackNotice &&
+  const showSteps = !accountChanged && !needsReview && !checking && !resumeFailed && !rollingBackSession && !rollbackNotice &&
     (!resumeOnly || step === "payment");
 
   return (
@@ -744,7 +760,13 @@ export default function BuyNowCheckoutModal({
 
         {/* Step content */}
         <div className="px-5 pb-5 pt-5">
-          {error && (
+          {accountChanged && (
+            <div role="alert" className="space-y-3 text-sm">
+              <p>Your account changed. Reload this page before continuing.</p>
+              <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload page</button>
+            </div>
+          )}
+          {!accountChanged && error && (
             <div ref={errorRef} tabIndex={-1} role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
               {error}
             </div>
@@ -832,6 +854,7 @@ export default function BuyNowCheckoutModal({
           {/* Step 1: Address */}
           {showSteps && step === "address" && (
             <ShippingAddressForm
+              viewerId={viewerId}
               isSignedIn={isSignedIn}
               initialAddress={shippingAddress}
               onConfirm={handleAddressConfirmed}
@@ -853,6 +876,7 @@ export default function BuyNowCheckoutModal({
               </div>
 
               <ShippingRateSelector
+                viewerId={viewerId}
                 key={quoteRevision}
                 sellerId={sellerId}
                 sellerDisplayName={sellerName}

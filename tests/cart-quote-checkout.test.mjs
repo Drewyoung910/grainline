@@ -14,7 +14,7 @@ delete process.env.SHIPPING_RATE_SECRET_PREVIOUS;
 const modules = { zod: { z } };
 for (const name of [
   "unitShipping", "usStates", "checkoutAddressSchema", "shippingQuoteState", "sellerOrderState", "checkoutAddress", "addressFields", "requestBody",
-  "privateResponse", "httpStatus", "shippingQuoteProvider", "listingVariants", "orderItemSnapshot",
+  "privateResponse", "httpStatus", "checkoutRequest", "shippingQuoteProvider", "listingVariants", "orderItemSnapshot",
   "stockMutationState", "cartPriceReviewState",
 ]) modules["@/lib/" + name] = await import("../src/lib/" + name + ".ts");
 
@@ -75,12 +75,22 @@ async function quote(items, request = {}, plan = {}) {
     } },
   });
   const response = await POST(new Request("https://example.test/api/shipping/quote", {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST", headers: { "content-type": "application/json", ...plan.headers },
     body: JSON.stringify({ mode: "cart", sellerId: "seller", toCity: "Austin", toState: "TX",
       toPostal: "78701", toCountry: "US", ...request }),
   }));
   return { status: response.status, calls, outcomes, ...await response.json() };
 }
+
+test("stale shipping quotes stop before seller lookup, carrier requests and outcome counters", async () => {
+  for (const mode of ["cart", "single"]) {
+    const result = await quote([line("oak", 1)], { mode }, { headers: { "X-Checkout-Viewer": "other" } });
+    assert.equal(result.status, 409);
+    assert.equal(result.code, "ACCOUNT_CHANGED");
+    assert.deepEqual(result.calls, []);
+    assert.deepEqual(result.outcomes, []);
+  }
+});
 
 test("a complete package still needs a usable origin, a valid flat rate or pickup", async () => {
   const address = { shipFromLine1: "1 Example", shipFromCity: "Sample", shipFromState: "TX",
@@ -105,8 +115,8 @@ function checkout(items) {
 
 test("an account switch during cart checkout stops before a new reservation or charge", async () => {
   const f = checkout([line("oak", 1)]);
-  for (const expectedUserId of ["previous", null]) {
-    const result = await f.post({ expectedUserId, giftNote: "Draft" });
+  for (const viewer of ["previous", ""]) {
+    const result = await f.post({ giftNote: "Draft" }, { "X-Checkout-Viewer": viewer });
     assert.equal(result.status, 409);
     assert.equal((await result.json()).code, "ACCOUNT_CHANGED");
   }
@@ -127,8 +137,8 @@ test("same item, one or two units: the signed service price is charged once for 
     const amount = units === 1 ? 6100 : 27000;
     assert.equal(selected.amountCents, amount);
     const f = checkout(items);
-    const response = await f.post({ expectedUserId: "clerk", selectedRate: { ...selected, displayName: selected.label },
-      reviewedAmounts: { itemsCents: units * 5000, wrapCents: 0 } });
+    const response = await f.post({ selectedRate: { ...selected, displayName: selected.label },
+      reviewedAmounts: { itemsCents: units * 5000, wrapCents: 0 } }, { "X-Checkout-Viewer": "clerk" });
     assert.equal(response.status, 200, JSON.stringify(await response.json()));
     assert.equal(f.state.createCalls, 1);
     assert.equal(f.state.shippingOptions.length, 1);
@@ -965,7 +975,7 @@ const validAddress = { name: "Buyer", line1: "1 Main", line2: "", city: "Austin"
 
 function addressWriter() {
   const writes = [];
-  const { PUT } = loadWithStubs("src/app/api/account/shipping-address/route.ts", {
+  const { GET, PUT } = loadWithStubs("src/app/api/account/shipping-address/route.ts", {
     ...modules,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "signed-in" }) },
     "@/lib/db": { prisma: {} },
@@ -975,10 +985,52 @@ function addressWriter() {
       updateUserOwnerShippingAddress: async (_, body) => { writes.push(body); return true; },
     },
   });
-  return { writes, put: (fields) => PUT(new Request("https://example.test/api/account/shipping-address", {
-    method: "PUT", body: JSON.stringify({ ...validAddress, ...fields }),
+  const url = "https://example.test/api/account/shipping-address";
+  return { writes, get: headers => GET(new Request(url, { headers })), put: (fields, headers) => PUT(new Request(url, {
+    method: "PUT", headers, body: JSON.stringify({ ...validAddress, ...fields }),
   })) };
 }
+
+test("a stale checkout cannot read or replace another buyer's saved address", async () => {
+  const f = addressWriter();
+  const stale = { "X-Checkout-Viewer": "previous" };
+  for (const res of [await f.get(stale), await f.put({}, stale)]) {
+    assert.equal(res.status, 409);
+    assert.match(res.headers.get("cache-control"), /no-store/);
+    assert.equal((await res.json()).code, "ACCOUNT_CHANGED");
+  }
+  assert.deepEqual(f.writes, []);
+  const current = { "X-Checkout-Viewer": "signed-in" };
+  assert.equal((await f.get(current)).status, 200);
+  assert.equal((await f.put({}, current)).status, 200);
+  assert.equal(f.writes[0].userId, "buyer");
+});
+
+test("seller payments and Buy Now reject stale viewer headers before reserving stock", async () => {
+  for (const path of ["checkout/single", "checkout-seller"]) {
+    const f = checkoutRouteFixture("src/app/api/cart/" + path + "/route.ts");
+    for (const viewer of ["previous", "", "clerk, previous"]) {
+      const res = await f.post({}, { "X-Checkout-Viewer": viewer });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).code, "ACCOUNT_CHANGED");
+    }
+    assert.equal(f.state.createCalls, 0);
+    assert.equal(f.state.reservations, 0);
+    assert.equal(f.state.lockReads, 0);
+    assert.equal((await f.post({}, { "X-Checkout-Viewer": "clerk" })).status, 200);
+  }
+});
+
+test("cart recovery rejects mismatched viewers before payment discovery", async () => {
+  const f = resumeRoute();
+  for (const query of ["", "?open=1"]) {
+    const res = await f.get(query, { "X-Checkout-Viewer": "old" });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).code, "ACCOUNT_CHANGED");
+  }
+  assert.deepEqual(f.state.retrieved, []);
+  assert.deepEqual(f.state.limiters, []);
+});
 
 test("saved address uses the whole state name and never guesses from the first two characters", async () => {
   const f = addressWriter();

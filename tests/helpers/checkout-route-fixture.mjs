@@ -1,3 +1,4 @@
+import * as checkoutRequest from "../../src/lib/checkoutRequest.ts";
 import * as checkoutForm from "../../src/lib/checkoutForm.ts";
 import * as addressSchema from "../../src/lib/checkoutAddressSchema.ts";
 import * as shippingState from "../../src/lib/shippingQuoteState.ts";
@@ -92,6 +93,7 @@ export function checkoutRouteFixture(path, {
     } } },
   });
   const dependencies = {
+    "@/lib/checkoutRequest": checkoutRequest,
     "@/lib/sellerShippingPrivateAccess": shippingAccess,
     zod: require("zod"),
     "@sentry/nextjs": {
@@ -270,8 +272,8 @@ export function checkoutRouteFixture(path, {
   };
   return {
     state,
-    post: (fields = {}) => exports.POST(new Request("https://example.test/checkout", {
-      method: "POST", signal,
+    post: (fields = {}, headers) => exports.POST(new Request("https://example.test/checkout", {
+      method: "POST", signal, headers,
       body: JSON.stringify({ ...body, ...fields }),
     })),
   };

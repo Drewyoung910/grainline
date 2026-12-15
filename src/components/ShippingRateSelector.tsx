@@ -1,6 +1,6 @@
 "use client";
 
-import { checkoutSignal } from "@/lib/checkoutRequest";
+import { checkoutSignal, checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import { useState, useEffect, useRef } from "react";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { formatCurrencyCents } from "@/lib/money";
@@ -51,6 +51,7 @@ type Props = {
   onReviewCart?: () => void;
   previousChoice?: ShippingChoiceSummary;
   unitCount?: number;
+  viewerId: string | null;
   address: ShippingAddress;
   onSelect: (rate: SelectedShippingRate | null, chosenByBuyer?: boolean) => void;
   selectedRate: SelectedShippingRate | null;
@@ -82,6 +83,7 @@ export default function ShippingRateSelector({
   previousChoice,
   onReviewCart,
   unitCount = 1,
+  viewerId,
   address,
   onSelect,
   selectedRate,
@@ -90,7 +92,7 @@ export default function ShippingRateSelector({
 }: Props) {
   const [rates, setRates] = useState<SelectedShippingRate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<"review" | "retry" | null>(null);
+  const [error, setError] = useState<"review" | "retry" | "reload" | null>(null);
   const [errorMessage, setErrorMessage] = useState("Unable to get shipping rates. Check the address or try again before continuing.");
   const [warningMessage, setWarningMessage] = useState("");
   const [requestRevision, setRequestRevision] = useState(0);
@@ -154,7 +156,7 @@ export default function ShippingRateSelector({
         const startedAt = performance.now();
         const res = await fetch("/api/shipping/quote", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { ...checkoutViewerHeaders(viewerId), "Content-Type": "application/json" },
           redirect: "error",
           signal: checkoutSignal("standard", ac.signal),
           body: JSON.stringify({
@@ -169,14 +171,15 @@ export default function ShippingRateSelector({
         });
         if (ignoreReply()) return;
         if (!res.ok) {
-          const message = await readApiErrorMessage(
-            res,
-            "Unable to get shipping rates. Check the address or try again before continuing.",
-          );
+          const conflict = res.status === 409 ? await res.json().catch(() => null) : null;
+          const fallback = "Unable to get shipping rates. Check the address or try again before continuing.";
+          const message = res.status === 409
+            ? (typeof conflict?.error === "string" && conflict.error.trim()) || fallback
+            : await readApiErrorMessage(res, fallback);
           if (ignoreReply()) return;
           setErrorMessage(message);
           onSelect(null);
-          setError(res.status === 409 && onReviewCart ? "review" : "retry");
+          setError(conflict?.code === "ACCOUNT_CHANGED" ? "reload" : res.status === 409 && onReviewCart ? "review" : "retry");
           return;
         }
         const data = await res.json();
@@ -236,7 +239,7 @@ export default function ShippingRateSelector({
       if (refreshTimer) clearTimeout(refreshTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sellerId, address.postalCode, address.state, address.city, quoteBodyStr, requestRevision]);
+  }, [viewerId, sellerId, address.postalCode, address.state, address.city, quoteBodyStr, requestRevision]);
 
   if (loading) {
     return (
@@ -265,14 +268,14 @@ export default function ShippingRateSelector({
             type="button"
             ref={retryButton}
             disabled={disabled}
-            onClick={error === "review" ? onReviewCart : () => {
+            onClick={error === "reload" ? () => window.location.reload() : error === "review" ? onReviewCart : () => {
               retryRequested.current = true;
               setLoading(true);
               setRequestRevision((revision) => revision + 1);
             }}
             className="btn btn-secondary btn-sm shrink-0"
           >
-            {error === "review" ? "Review updated cart" : "Retry"}
+            {error === "reload" ? "Reload page" : error === "review" ? "Review updated cart" : "Retry"}
           </button>
         </div>
       </div>

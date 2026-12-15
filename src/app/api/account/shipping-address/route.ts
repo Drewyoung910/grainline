@@ -1,3 +1,4 @@
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
@@ -16,9 +17,11 @@ import { z } from "zod";
 
 const SHIPPING_ADDRESS_BODY_MAX_BYTES = 24 * 1024;
 
-export async function GET() {
+export async function GET(req: Request) {
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  const accountConflict = checkoutAccountConflict(req, userId);
+  if (accountConflict) return accountConflict;
   let user: Awaited<ReturnType<typeof ensureUserByClerkId>>;
   try {
     user = await ensureUserByClerkId(userId);
@@ -45,6 +48,8 @@ export async function GET() {
 export async function PUT(req: Request) {
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  const accountConflict = checkoutAccountConflict(req, userId);
+  if (accountConflict) return accountConflict;
   let user: Awaited<ReturnType<typeof ensureUserByClerkId>>;
   try {
     user = await ensureUserByClerkId(userId);

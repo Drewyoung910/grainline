@@ -1,5 +1,5 @@
 import { validCheckoutDestination } from "../src/lib/checkoutAddress.ts";
-import { checkoutSignal } from "../src/lib/checkoutRequest.ts";
+import { checkoutSignal, checkoutViewerHeaders, checkoutAccountConflict } from "../src/lib/checkoutRequest.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -26,7 +26,7 @@ const deferred = () => {
 // Execute the actual checkout handler with explicit local ports. No Stripe,
 // database, storage or real network operation is reachable from this fixture.
 function bindSourceFunction(file, name, scope) {
-  scope = { checkoutSignal, validCheckoutDestination, isPickupRateObjectId, ...scope };
+  scope = { checkoutSignal, checkoutViewerHeaders, viewerId: "clerk", accountChanged: false, validCheckoutDestination, isPickupRateObjectId, ...scope };
   const text = readFileSync(source(file), "utf8");
   const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let handler;
@@ -50,7 +50,7 @@ function bindSourceFunction(file, name, scope) {
 }
 
 function bindSourceCallback(file, name, scope) {
-  scope = { checkoutSignal, validCheckoutDestination, isPickupRateObjectId, ...scope };
+  scope = { checkoutSignal, checkoutViewerHeaders, viewerId: "clerk", accountChanged: false, validCheckoutDestination, isPickupRateObjectId, ...scope };
   const text = readFileSync(source(file), "utf8");
   const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let callback;
@@ -669,7 +669,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const requests = [];
   const errors = [];
   const scope = {
-    checkoutSignal,
+    checkoutSignal, checkoutViewerHeaders, viewerId: "clerk", accountChanged: false,
     accountSignal: new AbortController().signal,
     isOpen: true, isSignedIn: true, waitingForReturn: false, creatingSession: false, rollingBackSession: false, rollbackNotice: null,
     paymentForm: null,
@@ -808,12 +808,12 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
     "@/lib/shippingRateBounds": rateBounds,
-    "@/lib/checkoutRequest": { checkoutSignal },
+    "@/lib/checkoutRequest": { checkoutSignal, checkoutViewerHeaders },
   }).default;
   const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
     effects = [];
-    const tree = Selector({ disabled, onReviewCart, previousChoice, unitCount, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
+    const tree = Selector({ viewerId: "clerk", disabled, onReviewCart, previousChoice, unitCount, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
       quoteBodyExtra: mode === "single"
         ? { mode, listingId: "fixture", quantity: unitCount ?? 1, selectedVariantOptionIds: ["oak"] }
         : { reviewedCart: [{ id: "line", quantity: unitCount ?? 1, priceVersion: 9 }] } });
@@ -822,6 +822,17 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
   };
   return { render, requests, selections, timers, delays };
 }
+
+test("shipping distinguishes a changed account from an updated basket", async t => {
+  const f = shippingFixture(t, Response.json({ code: "ACCOUNT_CHANGED", error: "Reload first" }, { status: 409 }),
+    { onReviewCart: assert.fail });
+  f.render("78701");
+  await flush();
+  const tree = f.render("78701");
+  assert.equal(new Headers(f.requests[0].headers).get("X-Checkout-Viewer"), "clerk");
+  assert.equal(tree.props.children[1].props.children.find(child => child.type === "button").props.children, "Reload page");
+  assert.equal(f.selections.at(-1), null);
+});
 
 for (const status of [409, 429, 503]) {
   test(`shipping error ${status} only sends the buyer back for an outdated cart`, async t => {
@@ -1445,6 +1456,7 @@ test("header cart reads sum units under the authenticated owner's RLS context wi
     },
   });
   const { GET } = loadWithStubs(source("src/app/api/cart/route.ts"), {
+    "@/lib/checkoutRequest": { checkoutAccountConflict },
     "@clerk/nextjs/server": { auth: () => ({ userId }) },
     "@/lib/ensureUser": { ensureUserByClerkId: id => ({ id: id + "-local" }), isAccountAccessError: () => false },
     "@/lib/ratelimit": { safeRateLimit: () => ({ success: allowed }), rateLimitResponse: () => new Response(null, { status: 429 }) },
@@ -1455,6 +1467,9 @@ test("header cart reads sum units under the authenticated owner's RLS context wi
     "@/lib/marketplaceTransactionGate": { marketplaceTransactionsEnabled: () => true },
   });
   const count = () => GET(new Request("https://example.invalid/api/cart?view=count&userId=someone-else"));
+  const mismatch = await GET(new Request("https://example.invalid/api/cart", { headers: checkoutViewerHeaders("other") }));
+  assert.equal(mismatch.status, 409);
+  assert.deepEqual(calls, []);
   const result = await count();
   assert.match(result.headers.get("cache-control"), /private, no-store/);
   assert.deepEqual(await result.json(), { count: 7 });

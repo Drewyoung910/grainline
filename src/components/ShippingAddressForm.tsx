@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { ChevronDown } from "@/components/icons";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
 import { addressFieldFits, addressLimits, usPostalCode } from "@/lib/checkoutAddress";
-import { checkoutSignal } from "@/lib/checkoutRequest";
+import { checkoutSignal, checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import { localAccountSignal } from "@/lib/localAccountState";
 import type { ShippingAddress } from "@/types/checkout";
 
@@ -14,6 +14,7 @@ type Props = {
   onConfirm: (address: ShippingAddress) => void;
   onBack?: () => void;
   isSignedIn: boolean;
+  viewerId: string | null;
   /** The address already chosen for this checkout. "Change" reopens it as
    * entered instead of replacing it with the saved account address. */
   initialAddress?: ShippingAddress | null;
@@ -30,7 +31,7 @@ export function formatUsPhoneForInput(value: string): string {
   return `(${national.slice(0, 3)}) ${national.slice(3, 6)}-${national.slice(6)}`;
 }
 
-export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, initialAddress = null }: Props) {
+export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, viewerId, initialAddress = null }: Props) {
   const [accountSignal] = useState(localAccountSignal);
   const [name, setName] = useState(initialAddress?.name ?? "");
   const [line1, setLine1] = useState(initialAddress?.line1 ?? "");
@@ -44,6 +45,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   const [saveAddress, setSaveAddress] = useState(false);
   // A failed read is not the same as "no saved address". Say so, offer a
   // retry, and don't default to overwriting an address we couldn't see.
+  const [accountChanged, setAccountChanged] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
@@ -76,10 +78,15 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     if (accountSignal.aborted) return false;
     try {
       const res = await fetch("/api/account/shipping-address", {
+        headers: checkoutViewerHeaders(viewerId),
         cache: "no-store",
         redirect: "error",
         signal: checkoutSignal("standard", signal),
       });
+      if (res.status === 409) {
+        if (!signal.aborted && !accountSignal.aborted) setAccountChanged(true);
+        return false;
+      }
       if (res.status !== 200 || res.redirected) throw new Error("Address unavailable");
       const data = await res.json();
       if (signal.aborted || accountSignal.aborted) return false;
@@ -113,7 +120,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     } finally {
       if (!signal.aborted && !accountSignal.aborted) setLoading(false);
     }
-  }, [accountSignal]);
+  }, [accountSignal, viewerId]);
 
   useEffect(() => {
     if (!isSignedIn || initialAddress) {
@@ -145,7 +152,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (savingRef.current || accountSignal.aborted) return;
+    if (savingRef.current || accountChanged || accountSignal.aborted) return;
     const fieldErrors = validate();
     setSaveError(null);
     if (Object.keys(fieldErrors).length > 0) {
@@ -171,9 +178,13 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
           method: "PUT",
           redirect: "error",
           signal: checkoutSignal("standard", accountSignal),
-          headers: { "Content-Type": "application/json" },
+          headers: { ...checkoutViewerHeaders(viewerId), "Content-Type": "application/json" },
           body: JSON.stringify(address),
         });
+        if (res.status === 409) {
+          if (mountedRef.current && !accountSignal.aborted) setAccountChanged(true);
+          return;
+        }
         if (res.status !== 200 || res.redirected || (await res.json())?.ok !== true) {
           throw new Error("Unconfirmed address save");
         }
@@ -190,6 +201,15 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
 
     if (!mountedRef.current || accountSignal.aborted) return;
     onConfirm(address);
+  }
+
+  if (accountChanged) {
+    return (
+      <div role="alert" className="space-y-3 text-sm">
+        <p>Your account changed. Reload this page before continuing.</p>
+        <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload page</button>
+      </div>
+    );
   }
 
   if (loading) {
@@ -212,7 +232,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
             className="btn btn-secondary btn-sm"
             disabled={saving}
             onClick={() => {
-              if (savingRef.current || accountSignal.aborted) return;
+              if (savingRef.current || accountChanged || accountSignal.aborted) return;
               setSaveAddress(false);
               setSaveError(null);
               setLoadFailed(false);

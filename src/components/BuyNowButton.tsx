@@ -28,6 +28,7 @@ type Props = {
   // Opened to finish a checkout the page saw. If it has ended, refresh instead.
   resumeOnly?: boolean;
   signedIn: boolean;
+  viewerId: string;
   className?: string;
   children?: React.ReactNode;
 };
@@ -36,6 +37,7 @@ export default function BuyNowButton({
   variantSelectionComplete = true,
   autoOpen = false,
   signedIn,
+  viewerId,
   className = "",
   children,
   ...purchase
@@ -52,7 +54,8 @@ export default function BuyNowButton({
   } = openSelection ?? purchase;
   const [hasOpened, setHasOpened] = useState<AbortSignal | null>(null);
   const [reviewSelection, setReviewSelection] = useState(false);
-  const { isSignedIn } = useUser();
+  const { isSignedIn, user } = useUser();
+  const viewerChanged = !!user?.id && user.id !== viewerId;
   // The server renders this control only for an authenticated account. Clerk
   // may still be hydrating, but that should not turn the first tap into a no-op.
   const signedInNow = isSignedIn ?? signedIn;
@@ -72,7 +75,7 @@ export default function BuyNowButton({
   }, [hasOpened]);
 
   useEffect(() => {
-    if (!autoOpen || !signedInNow) return;
+    if (!autoOpen || viewerChanged || !signedInNow) return;
     // Read and consume this visit's intent once, even if sign-in outlasted
     // an option. Keep choices and the anchor across refresh and Back.
     const url = new URL(window.location.href);
@@ -91,7 +94,15 @@ export default function BuyNowButton({
     }
     setHasOpened(localAccountSignal());
     setOpenSelection(purchase);
-  }, [autoOpen, signedInNow, variantSelectionComplete, purchase]);
+  }, [autoOpen, viewerChanged, signedInNow, variantSelectionComplete, purchase]);
+
+  if (viewerChanged) {
+    return (
+      <button type="button" className={className || "btn btn-primary"} onClick={() => window.location.reload()}>
+        Reload to update account
+      </button>
+    );
+  }
 
   return (
     <>
@@ -126,6 +137,7 @@ export default function BuyNowButton({
       {hasOpened && (
         <BuyNowCheckoutModal
           {...piece}
+          viewerId={viewerId}
           currency={currency}
           quantity={quantity}
           offersGiftWrapping={offersGiftWrapping}
