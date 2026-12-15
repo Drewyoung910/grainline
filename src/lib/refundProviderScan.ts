@@ -102,7 +102,8 @@ export async function scanRefundProvider(
 ) {
   const db = await conflictClient?.();
   let ticket: string | undefined;
-  let prior: string | undefined;
+  let mode: "initial" | "held" | "locked" | "recheck" = "initial";
+  let expectedDigest: string | undefined;
   if (db) {
     const rows = await db.$queryRaw<Array<{ ticket: string | null }>>`
       SELECT public.grainline_refund_inspection_begin(${claim.claimId}, ${claim.idempotencyScope}) AS ticket`;
@@ -111,17 +112,23 @@ export async function scanRefundProvider(
     // Never mark another worker's in-progress claim ambiguous on contention.
     if (key === "busy") throw new Error("Refund inspection is already in progress");
     const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-    const split = key.lastIndexOf(":");
-    const previous = key.slice(0, split);
-    if (uuid.test(key)) ticket = key;
-    else if ((previous === "held" || /^found:[a-f0-9]{64}$/.test(previous)) && uuid.test(key.slice(split + 1))) {
-      prior = previous;
-      ticket = key.slice(split + 1);
-    } else throw new Required("Invalid refund inspection");
+    const parts = key.split(":");
+    ticket = parts.pop();
+    if (!ticket || !uuid.test(ticket)) throw new Required("Invalid refund inspection");
+    if (parts.length === 1 && parts[0] === "held") {
+      mode = "held";
+    } else if (parts.length === 2 && (parts[0] === "recheck" || parts[0] === "locked")
+      && /^[a-f0-9]{64}$/.test(parts[1])) {
+      mode = parts[0];
+      expectedDigest = parts[1];
+    } else if (parts.length) throw new Required("Invalid refund inspection");
   }
 
   async function finish(conflict: boolean, discovered: string | null = null) {
-    if (!db || !ticket || (prior && !conflict)) return;
+    // A repeat read can finish cleanly only with the exact original ID.
+    // An incomplete response or lost connection leaves the saved stop intact.
+    if (!db || !ticket) return;
+    if (!conflict && mode !== "initial" && (mode !== "recheck" || !discovered)) return;
     try {
       const persist = () => db.$queryRaw<Array<{ finished: boolean }>>`
         SELECT public.grainline_refund_inspection_finish(
@@ -152,15 +159,14 @@ export async function scanRefundProvider(
   }
   const match = scan.retrievedMatch;
   const discovered = match && possibleEffect(match) ? match.id : null;
-  if (prior) {
+  if (mode !== "initial") {
     if (!discovered) {
-      // Absence alone cannot undo an earlier discovery. An explicit
-      // terminal match contradicts it and must survive a later receipt.
-      if (match && prior !== "held") await finish(true);
+      // A completed scan cannot erase an earlier discovery.
+      if (mode === "recheck") await finish(true);
       throw new Required("An earlier inspection needs manual reconciliation");
     }
     const digest = createHash("sha256").update(claim.claimId + ":" + discovered).digest("hex");
-    if (prior !== "held" && prior !== "found:" + digest) {
+    if (expectedDigest && expectedDigest !== digest) {
       await finish(true);
       throw new Required("Discovered refund differs from the earlier inspection");
     }

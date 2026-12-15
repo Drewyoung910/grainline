@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -66,20 +67,52 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
         writes.push(args);
         return [{ finished: true }];
       };
-      const found = "found:" + "a".repeat(64);
+      const digest = createHash("sha256").update(claimId + ":" + exact.id).digest("hex");
+      const found = "found:" + digest;
+      const checking = "recheck:" + digest;
       // The old shape has no authority to preserve a late conflict. Refuse
       // it before the network read, including a matching historical digest.
-      for (const ticket of ["held", found, found + ":bad", "held:" + holdKey + ":extra"]) {
+      for (const ticket of ["held", found, found + ":" + holdKey, checking + ":bad", "held:" + holdKey + ":extra"]) {
         await assert.rejects(check(async () => [{ ticket }], [exact]), /Invalid refund inspection/);
       }
       assert.equal(scans, 0);
-      for (const ticket of ["held", found]) {
+      for (const ticket of ["held", checking]) {
         await assert.rejects(check(resume(ticket)), required);
         await assert.rejects(check(resume(ticket), [{ ...exact, status: "failed" }]), required);
       }
-      await assert.rejects(check(resume(found), [exact]), /differs/);
-      assert.deepEqual(writes, Array(2).fill([claimId, claim.idempotencyScope, holdKey, true, null]));
-      assert.equal(scans, 5);
+      await assert.rejects(check(resume(checking), [{ ...exact, id: "re_other" }]), /differs/);
+      assert.deepEqual(writes.splice(0), Array(3).fill([claimId, claim.idempotencyScope, holdKey, true, null]));
+      assert.equal((await check(resume(checking), [exact])).disposition, "USABLE_REFUND");
+      assert.deepEqual(writes.splice(0), [[claimId, claim.idempotencyScope, holdKey, false, exact.id]]);
+      // A previous unresolved read may still locate a receipt, but cannot clear its hold.
+      assert.equal((await check(resume("locked:" + digest), [exact])).disposition, "USABLE_REFUND");
+      assert.deepEqual(writes, []);
+      assert.equal(scans, 7);
+    });
+
+    it("keeps an interrupted recheck held and never returns an unconfirmed matching ID", async () => {
+      const digest = createHash("sha256").update(claimId + ":" + exact.id).digest("hex");
+      const key = "e94c60ad-1a9d-4bed-bc18-c416b60f309d";
+      const writes = [];
+      const inspectAgain = (list, finish) => inspect(claim, {
+        providerAuthorizedAtSeconds: clock,
+        client: { list, retrieve: async () => exact },
+        conflictClient: { async $queryRaw(sql, ...args) {
+          if (sql.join("").includes("grainline_refund_inspection_begin")) {
+            return [{ ticket: "recheck:" + digest + ":" + key }];
+          }
+          writes.push(args);
+          return finish();
+        } },
+      });
+      const offline = async () => { throw new Error("connection lost"); };
+      await assert.rejects(inspectAgain(offline, offline), /connection lost/);
+      assert.deepEqual(writes, []);
+      for (const finish of [offline, () => [{ finished: false }]]) {
+        await assert.rejects(inspectAgain(async () => ({ data: [exact], has_more: false }), finish),
+          error => required(error) && /Unable to confirm/.test(error.message));
+        assert.deepEqual(writes.splice(0), [[claimId, claim.idempotencyScope, key, false, exact.id]]);
+      }
     });
 
     it("retains the whole page when an earlier row stops inspection before a successful refund", async () => {

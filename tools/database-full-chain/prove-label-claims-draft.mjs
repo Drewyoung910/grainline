@@ -1339,11 +1339,15 @@ try {
     await verifyRefundReadiness(a.db, "ci");
     await verifyRefundReadiness(staff, "ci");
     // PL/pgSQL can retain the expected definition after a column drifts.
-    await owner.query('ALTER TABLE public."RefundInspection" RENAME "holdKey" TO obsolete');
-    try {
-      await assert.rejects(verifyRefundReadiness(a.db, "ci"), /readiness gate stopped/);
-    } finally {
-      await owner.query('ALTER TABLE public."RefundInspection" RENAME obsolete TO "holdKey"');
+    for (const column of ["holdKey", "recheckStartedAt"]) {
+      await owner.query(`ALTER TABLE public."RefundInspection" RENAME "${column}" TO obsolete`);
+      try {
+        for (const client of [a.db, staff]) {
+          await assert.rejects(verifyRefundReadiness(client, "ci"), /readiness gate stopped/);
+        }
+      } finally {
+        await owner.query(`ALTER TABLE public."RefundInspection" RENAME obsolete TO "${column}"`);
+      }
     }
     const absent = await owner.query(`SELECT proname FROM pg_proc WHERE pronamespace='public'::regnamespace
       AND proname IN ('grainline_order_staff_match_test_refunds','grainline_order_staff_refund_snapshot',
@@ -1393,34 +1397,51 @@ try {
       const finish = async (key, conflict, ref = null, scope = claim.idempotencyScope) => (await a.db.query(
         "SELECT public.grainline_refund_inspection_finish($1,$2,$3,$4,$5) AS ok",
         [claim.claimId, scope, key, conflict, ref])).rows[0].ok;
-      let hold;
-      if (id === paidId) {
-        const ticket = await begin();
-        assert.equal(await begin(), "busy");
-        assert.equal(await finish(ticket, false, "re_restock"), true);
-        const again = await begin();
-        assert.match(again, /^found:[a-f0-9]{64}:[a-f0-9-]{36}$/);
-        hold = again.split(":").at(-1);
-        assert.notEqual(ticket, hold);
-        assert.equal(await finish(hold, false), false);
-        assert.equal(await finish(hold, false, "re_wrong"), false);
+      const heldForReview = async () => (await owner.query(
+        "SELECT public.grainline_refund_needs_review($1) AS held", [id])).rows[0].held;
+      const ref = id === paidId ? "re_restock" : "re_" + id;
+      const ticket = await begin();
+      assert.equal(await begin(), "busy");
+      assert.equal(await finish(ticket, false, ref), true);
+      const again = await begin();
+      assert.match(again, /^recheck:[a-f0-9]{64}:[a-f0-9-]{36}$/);
+      assert.equal(await begin(), "busy");
+      const first = again.split(":").at(-1);
+      assert.notEqual(ticket, first);
+      assert.equal(await finish(first, false), false);
+      assert.equal(await finish(first, false, "re_wrong"), false);
+      assert.equal(await finish(first, false, ref), true);
+      const next = await begin();
+      assert.match(next, /^recheck:/);
+      const hold = next.split(":").at(-1);
+      assert.notEqual(first, hold);
+      assert.equal(await finish(first, false, ref), false);
+      if (id === "refundlegacy") {
+        await owner.query(`UPDATE public."RefundInspection" SET "recheckStartedAt"=now()-interval '11 minutes'
+          WHERE "orderId"=$1`, [id]);
+        assert.match(await begin(), /^locked:/);
+        assert.equal(await finish(hold, false, ref), false);
       }
       for (const action of ["recorded", "replay"]) {
         const { result } = (await a.db.query(`SELECT public.grainline_seller_refund_record(
           'maker',$1,$2::bigint,$3,'succeeded',$4,$5) AS result`, [
-          claim.claimId, claim.claimGeneration, id === paidId ? "re_restock" : "re_"+id,
+          claim.claimId, claim.claimGeneration, ref,
           // Two $100 units plus two $61 labels, less 5% on goods.
           id === paidId ? "trr_restock" : null, id === paidId ? 31200 : null,
         ])).rows[0];
         assert.equal(result.action, action);
         assert.equal(await quantity(), before + (type === "IN_STOCK" ? 2 : 0));
       }
-      if (id === paidId) {
-        const heldForReview = async () => (await owner.query(
-          "SELECT public.grainline_refund_needs_review($1) AS held", [id])).rows[0].held;
-        assert.equal(await begin(), null);
-        assert.equal(await finish(hold, true, null, "stale"), false);
+      assert.equal(await begin(), null);
+      assert.equal(await finish(hold, true, null, "stale"), false);
+      assert.equal(await heldForReview(), true);
+      if (id === "refundmade") {
+        assert.equal(await finish(hold, false, ref), true);
         assert.equal(await heldForReview(), false);
+      } else if (id === "refundlegacy") {
+        assert.equal(await finish(hold, false, ref), false);
+        assert.equal(await heldForReview(), true);
+      } else {
         assert.equal(await finish(hold, true), true);
         assert.equal(await finish(hold, true), true);
         assert.equal(await heldForReview(), true);
