@@ -242,7 +242,9 @@ test("a refreshed price under the same rate ID cannot charge the maker or leave 
     const subject = fixture({ transaction: success });
     const response = await subject.post({ rateObjectId: "rate", expectedAmountCents });
     assert.equal(response.status, 409);
-    assert.match((await response.json()).error, /price changed/i);
+    const body = await response.json();
+    assert.match(body.error, /price changed/i);
+    assert.equal(body.canRequote, true);
     assert.equal(subject.state.usedTx, true);
     assert.equal(subject.state.rolledBack, true);
     assert.equal(subject.state.claims, 0);
@@ -417,5 +419,16 @@ test("an incomplete or oversized purchase response cannot authorize a second pur
     assert.deepEqual(subject.state.recorded.map(r => r.outcome), ["AMBIGUOUS"]);
     assert.doesNotMatch(subject.state.recorded[0].errorSummary, /private\.example/);
     assert.equal(subject.state.deductions, undefined);
+  }
+});
+
+test("stale order conflicts require a fresh order but expired rates allow a new quote", async () => {
+  for (const preflight of ["active_case", "state_changed", "refunded", "seller_deauthorized", "open_dispute", "rate_expired"]) {
+    const subject = fixture({ preflight });
+    const response = await subject.post(selected);
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).canRequote === true, preflight === "rate_expired");
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.calls, undefined);
   }
 });

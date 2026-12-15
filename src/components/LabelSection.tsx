@@ -1,4 +1,6 @@
 "use client";
+
+import { useSellerOrderActions } from "@/components/SellerOrderActions";
 import { carrierTrackingUrl } from "@/lib/carrierTracking";
 import * as React from "react";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -65,12 +67,11 @@ export default function LabelSection({
   shippingTitle,
   currency,
 }: LabelSectionProps) {
-  const requestInFlight = React.useRef(false);
+  const actions = useSellerOrderActions();
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [quote, setQuote] = React.useState<LabelQuote | null>(null);
   const [selectedRate, setSelectedRate] = React.useState<Rate | null>(null);
-  const [confirming, setConfirming] = React.useState(false);
   const [checkStatus, setCheckStatus] = React.useState<string | null>(null);
 
   // --- Purchased state ---
@@ -134,23 +135,31 @@ export default function LabelSection({
   }
 
   async function purchaseLabel(rate?: Rate) {
-    if (requestInFlight.current) return;
-    requestInFlight.current = true;
+    if (!actions.begin()) return;
     let uncertain = !!rate;
+    let message = "Couldn’t load label rates. Get rates again.";
     setError(null);
     setLoading(true);
     try {
       const body = rate ? { rateObjectId: rate.objectId, expectedAmountCents: rate.amountCents } : {};
       const res = await fetch(`/api/orders/${orderId}/label`, {
         method: "POST",
+        signal: AbortSignal.timeout?.(75_000),
+        redirect: "manual",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(packageId ? { ...body, packageId } : body),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (data?.checkLabelStatus === true) {
         setCheckStatus(data.alreadyPurchased === true
           ? "A label was already purchased for this shipment."
           : "We couldn’t confirm the label purchase.");
+        return;
+      }
+      // An older server may not distinguish a changed price from an
+      // existing claim. Never infer permission to buy from the error text.
+      if (res.status === 409 && data?.canRequote !== true) {
+        setCheckStatus(typeof data?.error === "string" && data.error ? data.error : "Order details have changed.");
         return;
       }
       if (!rate && res.status === 202 && data?.requiresRateSelection === true) {
@@ -172,15 +181,19 @@ export default function LabelSection({
         }
         setSelectedRate(null);
         setQuote({ rates: data.rates, parcel: data.parcel });
-        requestInFlight.current = false;
+        actions.release();
         setLoading(false);
         return;
       }
       if (!res.ok) {
         const rejected = res.status === 502 && data?.rejected === true
           && data.orderId === orderId && data.packageId === (packageId ?? null);
-        if ((res.status >= 400 && res.status < 500 && res.status !== 408) || rejected) uncertain = false;
-        throw new Error(data?.error || "Label purchase failed");
+        const refused = res.status >= 400 && res.status < 500 && res.status !== 408
+          && typeof data?.error === "string" && data.error.trim() !== "";
+        if (refused || rejected) uncertain = false;
+        if (typeof data?.error === "string" && data.error) message = data.error;
+        else if (rate) message = "Couldn’t buy the label. Get rates again.";
+        throw new Error(message);
       }
       if (!rate || res.status !== 200 || data?.ok !== true ||
           data.packageId !== (packageId ?? null) || data.order?.id !== orderId || data.order.labelStatus !== "PURCHASED") {
@@ -188,24 +201,17 @@ export default function LabelSection({
       }
       // Success — reload to show updated label state
       window.location.reload();
-    } catch (e) {
+    } catch {
       if (uncertain) {
         setCheckStatus("We couldn’t confirm the label purchase.");
         return;
       }
       setSelectedRate(null);
       setQuote(null);
-      requestInFlight.current = false;
-      setError((e as Error).message);
+      actions.release();
+      setError(message);
       setLoading(false);
     }
-  }
-
-  async function confirmRate() {
-    if (!selectedRate || loading || confirming) return;
-    setConfirming(true);
-    await purchaseLabel(selectedRate);
-    setConfirming(false);
   }
 
   // The package ledger retains the original purchase after a void. It
@@ -262,7 +268,7 @@ export default function LabelSection({
                   onChange={() => setSelectedRate(r)}
                   // Locked while a label is being bought, so the highlighted
                   // service is always the one being purchased.
-                  disabled={loading || confirming}
+                  disabled={actions.busy}
                   className="shrink-0 accent-[#2C1F1A]"
                 />
                 <div className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
@@ -287,17 +293,17 @@ export default function LabelSection({
         )}
         <div className="flex flex-wrap items-center gap-3">
           <button type="button"
-            onClick={confirmRate}
-            disabled={!selectedRate || loading || confirming}
+            onClick={() => selectedRate && purchaseLabel(selectedRate)}
+            disabled={actions.busy || !selectedRate}
             className="btn btn-primary btn-sm"
           >
-            {confirming ? "Purchasing…" : selectedRate
+            {loading ? "Purchasing…" : selectedRate
               ? `Purchase label for ${fmtMoney(selectedRate.amountCents, currency)}`
               : "Purchase label"}
           </button>
           <button type="button"
             onClick={() => { setQuote(null); setSelectedRate(null); setError(null); }}
-            disabled={loading || confirming}
+            disabled={actions.busy}
             className="text-sm text-neutral-500 hover:text-neutral-800"
           >
             Cancel
@@ -317,7 +323,7 @@ export default function LabelSection({
       )}
       <button type="button"
         onClick={() => purchaseLabel()}
-        disabled={loading}
+        disabled={actions.busy}
         className="btn btn-primary btn-sm"
       >
         {loading ? "Getting rates…" : "Get label rates"}

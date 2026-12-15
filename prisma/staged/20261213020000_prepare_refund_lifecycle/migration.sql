@@ -383,6 +383,45 @@ $check$;
 REVOKE ALL ON FUNCTION public.grainline_refund_needs_review(text)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
+-- The same owner-only predicate protects new labels, recording a label
+-- already bought, manual shipping, pickup and buyer receipt. It also runs
+-- for payouts on completed orders. Preserve those existing decisions.
+DO $handoff$
+DECLARE
+  routine oid := 'public.grainline_order_refund_blocks_fulfillment(text,text,timestamp without time zone,boolean,integer,integer)'::regprocedure;
+  prior pg_proc%ROWTYPE;
+  definition text;
+BEGIN
+  SELECT * INTO STRICT prior FROM pg_proc WHERE oid=routine;
+  definition := pg_get_functiondef(routine);
+  IF prior.proowner <> current_user::regrole OR prior.prosecdef
+     OR encode(sha256(convert_to(definition,'UTF8')),'hex') IS DISTINCT FROM
+        'bd254ff655776fb54889e3bd3bfdee5a8b7a9db0e83ec25fd9b3984af77ea9bc'
+     OR EXISTS (SELECT FROM aclexplode(coalesce(prior.proacl,acldefault('f',prior.proowner))) a
+                 WHERE a.grantee <> prior.proowner) THEN
+    RAISE EXCEPTION 'Unexpected refund handoff predicate or grants';
+  END IF;
+  -- The review reader is parallel unsafe. Keep this caller conservative.
+  definition := replace(definition, ' PARALLEL SAFE','');
+  definition := replace(definition,
+    $old$AND blocked_order."blockedCheckoutRefundRequiredAt" IS NOT NULL
+         AND blocked_order."blockedCheckoutRefundRecordedAt" IS NULL$old$,
+    $new$AND ((blocked_order."blockedCheckoutRefundRequiredAt" IS NOT NULL
+               AND blocked_order."blockedCheckoutRefundRecordedAt" IS NULL)
+              OR (blocked_order."fulfillmentStatus"::text IN ('PENDING','READY_FOR_PICKUP','SHIPPED')
+                  AND public.grainline_refund_needs_review(blocked_order.id)))$new$);
+  IF strpos(definition,'public.grainline_refund_needs_review(blocked_order.id)')=0 THEN
+    RAISE EXCEPTION 'Missing refund handoff guard';
+  END IF;
+  EXECUTE definition;
+  IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=routine AND proowner=prior.proowner
+    AND proacl IS NOT DISTINCT FROM prior.proacl AND proconfig=prior.proconfig
+    AND NOT prosecdef AND proparallel='u' AND pg_get_functiondef(routine)=definition) THEN
+    RAISE EXCEPTION 'Unexpected refund handoff predicate after update';
+  END IF;
+END
+$handoff$;
+
 DO $readers$
 DECLARE
   spec record;

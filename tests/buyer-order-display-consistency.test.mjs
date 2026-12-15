@@ -522,3 +522,26 @@ it("a long buyer history still links to page 1001 using the last order as its bo
     direction: "older", page: 1001, boundary: historyCursor.orderListCursorFromRow(order),
   });
 });
+
+it("a label snapshot cannot identify current tracking across multiple boxes or replacements", async () => {
+  for (const fulfillmentStatus of ["PENDING", "SHIPPED"]) {
+    const order = summaryOrder({ fulfillmentStatus, labelCarrier: "UPS", labelTrackingNumber: "OLDTRACK123" });
+    for (const page of [ACCOUNT_PAGE, ACCOUNT_ORDERS_PAGE]) {
+      const html = await buyerSummary(page, order);
+      assert.doesNotMatch(html, /OLDTRACK123/);
+      assert.ok(html.includes('/dashboard/orders/' + order.id));
+      assert.match(html, /View order and tracking/);
+    }
+  }
+});
+
+it("a review notice with unknown or conflicting amounts never prompts pickup", async () => {
+  for (const amountCents of [null, 500]) {
+    const order = summaryOrder({ fulfillmentStatus: "READY_FOR_PICKUP" });
+    for (const page of [ACCOUNT_PAGE, ACCOUNT_ORDERS_PAGE]) {
+      const html = await buyerSummary(page, order, { status: "needs_review", amountCents });
+      assert.equal(statusBadge(html), "Refund needs review");
+      assert.doesNotMatch(html, /Ready for pickup|Fully refunded/);
+    }
+  }
+});

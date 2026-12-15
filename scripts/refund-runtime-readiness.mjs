@@ -9,6 +9,7 @@ export async function verifyRefundReadiness(client, owner, role = null) {
         CASE WHEN proname IN ('grainline_order_staff_review_version','grainline_order_staff_review_reason',
              'grainline_order_staff_mark_reviewed_v2') THEN 'grainline_staff_read_runtime'
           WHEN proname IN ('grainline_order_staff_mark_reviewed','grainline_refund_needs_review',
+             'grainline_order_refund_blocks_fulfillment',
              'grainline_refund_warning','grainline_order_seller_list_group','grainline_notification_create_core',
              'grainline_blocked_checkout_refund_claim','grainline_blocked_checkout_refund_record_core') THEN 'owner-only'
           ELSE 'grainline_app_runtime' END AS allowed
@@ -27,6 +28,7 @@ export async function verifyRefundReadiness(client, owner, role = null) {
         'grainline_order_payment_seller_refund_outcomes',
         'grainline_order_payment_signed_dispute_apply',
         'grainline_order_payment_signed_refund_apply',
+        'grainline_order_refund_blocks_fulfillment',
         'grainline_order_refund_claim_mark_ambiguous',
         'grainline_order_refund_observe',
         'grainline_order_refund_reconcile',
@@ -46,11 +48,11 @@ export async function verifyRefundReadiness(client, owner, role = null) {
         'grainline_stripe_checkout_refund_review'
       )
     )
-    SELECT count(*)=31 AND bool_and(proowner=$1::regrole AND
+    SELECT count(*)=32 AND bool_and(proowner=$1::regrole AND
         has_function_privilege(coalesce($2::name,current_user),oid,'EXECUTE')=(coalesce($2::name,current_user)::text=allowed))
       AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), chr(10)
           ORDER BY proname COLLATE "C"),'UTF8')),'hex') =
-          '7210094e0aeca863784bdd9dc5c4758c8e232d3d81dcadfdaced5d42c9d691c7'
+          '8103ebba92e03cad1f59e8fc23c02773683ab75638cecbc8e07bb299f179bdf6'
       AND (SELECT count(*)=2 AND bool_and(relowner=$1::regrole AND relrowsecurity AND relforcerowsecurity
              AND NOT has_table_privilege(coalesce($2::name,current_user),oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
              AND NOT has_any_column_privilege(coalesce($2::name,current_user),oid,'SELECT,INSERT,UPDATE,REFERENCES'))

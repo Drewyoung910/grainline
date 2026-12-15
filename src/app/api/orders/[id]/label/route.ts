@@ -100,8 +100,9 @@ function prioritizeAndTrim(rates: FixedLabelRate[], max = 4): FixedLabelRate[] {
 
 function conflictResponse(reason: OrderLabelConflictReason) {
   switch (reason) {
-    case "unpaid":
     case "refunded":
+      return privateJson({ error: "A refund is holding this shipment." }, { status: HTTP_STATUS.CONFLICT });
+    case "unpaid":
     case "state_changed":
       return privateJson({ error: "Order state changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });
     case "label_purchased":
@@ -115,12 +116,12 @@ function conflictResponse(reason: OrderLabelConflictReason) {
     case "label_claim_active":
       return privateJson({ checkLabelStatus: true, error: "This label purchase is already being reconciled. Contact support before retrying." }, { status: HTTP_STATUS.CONFLICT });
     case "address_missing":
-      return privateJson({ error: "The shipping address, ship-from address, or sender phone is incomplete." }, { status: HTTP_STATUS.CONFLICT });
+      return privateJson({ canRequote: true, error: "The shipping address, ship-from address, or sender phone is incomplete." }, { status: HTTP_STATUS.CONFLICT });
     case "package_missing":
-      return privateJson({ error: "Package dimensions and weight are required before purchasing a label." }, { status: HTTP_STATUS.CONFLICT });
+      return privateJson({ canRequote: true, error: "Package dimensions and weight are required before purchasing a label." }, { status: HTTP_STATUS.CONFLICT });
     case "rate_required":
     case "rate_expired":
-      return privateJson({ error: "Shipping rate expired. Request a current quote." }, { status: HTTP_STATUS.CONFLICT });
+      return privateJson({ canRequote: true, error: "Shipping rate expired. Request a current quote." }, { status: HTTP_STATUS.CONFLICT });
     case "stale_claim":
       return privateJson({ checkLabelStatus: true, error: "The label purchase changed. Refresh the order to check it." }, { status: HTTP_STATUS.CONFLICT });
     case "label_unavailable":
@@ -434,7 +435,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     } });
   } catch (error) {
     if (error instanceof LabelPriceChanged) {
-      return privateJson({ error: "The label price changed. Get fresh rates and choose again." }, { status: HTTP_STATUS.CONFLICT });
+      return privateJson({ canRequote: true, error: "The label price changed. Get fresh rates and choose again." }, { status: HTTP_STATUS.CONFLICT });
     }
     logServerError(error, { source: "label_purchase_route" });
     return privateJson({ error: "Server error" }, { status: HTTP_STATUS.INTERNAL_SERVER_ERROR });

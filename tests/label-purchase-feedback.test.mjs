@@ -1,3 +1,4 @@
+import { sellerOrderActions } from "./helpers/seller-order-actions.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -26,11 +27,13 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
   t.mock.method(globalThis, "fetch", async (_url, options) => {
     const body = JSON.parse(options.body);
     requests.push(body);
-    return body.rateObjectId ? respond() : Response.json(initial, { status: 202 });
+    return body.rateObjectId ? respond() : initial instanceof Response ? initial : Response.json(initial, { status: 202 });
   });
   const states = [];
   let index;
+  let actions;
   const { default: LabelSection } = loadWithStubs("src/components/LabelSection.tsx", {
+    "@/components/SellerOrderActions": { useSellerOrderActions: () => actions.useSellerOrderActions() },
     react: { useRef(initial) { return states[index++] ??= { current: initial }; }, useState(initial) {
       const id = index++;
       if (!(id in states)) states[id] = initial;
@@ -39,6 +42,7 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
     "@/lib/money": { formatCurrencyCents: cents => String(cents) },
   });
   function render() {
+    if (!states.length) actions = sellerOrderActions();
     index = 0;
     return controls(LabelSection({ orderId: "order", packageId, fulfillmentStatus: "PENDING",
       shippingAmountCents: 1800, currency: "usd" }));
@@ -46,16 +50,22 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
   for (const [reply, held] of [
     [() => { throw new Error("connection lost"); }, true],
     [() => Response.json({}), true],
+    [() => Response.json({}, { status: 409 }), true],
+    [() => { throw new DOMException("Timed out", "TimeoutError"); }, true],
     [() => Response.json({ ok: true, packageId, order: { id: "other", labelStatus: "PURCHASED" } }), true],
     [() => Response.json({ ok: true, packageId: "other", order: { id: "order", labelStatus: "PURCHASED" } }), true],
     [() => Response.json({}, { status: 408 }), true],
+    [() => new Response("proxy", { status: 400 }), true],
+    [() => Response.json({}, { status: 400 }), true],
+    [() => Response.json({ canRequote: true }, { status: 409 }), true],
     [() => Response.json({ rejected: true, orderId: "order", packageId: "other" }, { status: 502 }), true],
     [() => Response.json(quote, { status: 202 }), true],
     [() => Response.json({ checkLabelStatus: true, alreadyPurchased: true }, { status: 409 }), true],
     [() => Response.json({ checkLabelStatus: true }, { status: 409 }), true],
     [() => new Response("gateway error", { status: 502 }), true],
     [() => Response.json({ rejected: true, packageId, orderId: "order", error: "Rejected" }, { status: 502 }), false],
-    [() => Response.json({ error: "Price changed" }, { status: 409 }), false],
+    [() => Response.json({ error: "Case open" }, { status: 409 }), true],
+    [() => Response.json({ canRequote: true, error: "Price changed" }, { status: 409 }), false],
   ]) {
     states.length = requests.length = 0;
     respond = reply;
@@ -64,6 +74,7 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
     const confirm = render().find(node => node.type === "button").props.onClick;
     await Promise.all([confirm(), confirm()]);
     if (held) await confirm();
+    assert.equal(actions.useSellerOrderActions().busy, held);
     assert.deepEqual(requests, [{ packageId }, { packageId, rateObjectId: "rate", expectedAmountCents: 900 }]);
     const buttons = render().filter(node => node.type === "button");
     assert.deepEqual(buttons.map(node => node.props.children), [held ? "Check label status" : "Get label rates"]);
@@ -76,6 +87,7 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
   render().find(node => node.type === "input").props.onChange();
   const buy = render().find(node => node.type === "button").props.onClick;
   await Promise.all([buy(), buy()]);
+  assert.equal(actions.useSellerOrderActions().busy, true);
   assert.equal(reloads, 1);
   assert.equal(requests.length, 2);
   for (const patch of [{ rates: null }, { rates: [] }, { rates: [null] }, { rates: [...quote.rates, ...quote.rates] },
@@ -89,10 +101,23 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
     assert.ok(render().some(node => node.props.role === "alert"));
     assert.ok(!render().some(node => node.type === "input"));
   }
+  for (const [response, held] of [
+    [Response.json({ error: "Order changed" }, { status: 409 }), true],
+    [new Response("unreadable", { status: 409 }), true],
+    [Response.json({ canRequote: true, error: "Package missing" }, { status: 409 }), false],
+    [new Response("unavailable", { status: 502 }), false],
+  ]) {
+    initial = response;
+    states.length = requests.length = 0;
+    await render().find(node => node.type === "button").props.onClick();
+    assert.equal(actions.useSellerOrderActions().busy, held);
+    assert.deepEqual(requests, [{ packageId }]);
+  }
 });
 
 test("label downloads always use the seller endpoint and preserve the package selection", () => {
   const Label = loadWithStubs("src/components/LabelSection.tsx", {
+    "@/components/SellerOrderActions": sellerOrderActions(),
     react: { useRef: () => ({}), useState: value => [value] },
   }).default;
   for (const [packageId, suffix] of [[undefined, ""], ["one&two", "?package=one%26two"]]) {
@@ -119,6 +144,7 @@ test("manual fulfillment focuses missing fields and submits once for the intende
   });
   const Form = loadWithStubs("src/components/FulfillmentActionForm.tsx", {
     "@/lib/carrierTracking": loadWithStubs("src/lib/carrierTracking.ts"),
+    "@/components/SellerOrderActions": { useSellerOrderActions: () => sellerOrderActions().useSellerOrderActions() },
     react: { useState: value => [value, () => {}], useRef: current => ({ current }), useId: () => "hint" },
     "next/navigation": { useRouter: () => ({ refresh: () => refreshes++ }) },
   }).default;

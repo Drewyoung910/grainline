@@ -22,10 +22,8 @@ describe("order refund presentation integration", () => {
 
   it("does not render seller fulfillment controls after a nonterminal full refund", () => {
     const page = source("src/app/dashboard/sales/[orderId]/page.tsx");
-    assert.match(
-      page,
-      /!suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP"/,
-    );
+    assert.match(page, /const canManageFulfillment = [^;]+!refundHold && !providerRefundReview && !suppressActiveFulfillment;/);
+    assert.match(page, /canManageFulfillment && status !== "DELIVERED" && status !== "PICKED_UP"/);
     // Both deadline displays are exercised with pending and final refunds
     // in order-estimate-date-display.test.mjs.
     assert.match(page, /const fulfillmentStopped = refundHold \|\| \(suppressActiveFulfillment/);

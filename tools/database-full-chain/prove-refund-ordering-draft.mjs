@@ -38,7 +38,7 @@ import { orderPaymentRefundOutcomesFromRows } from "../../src/lib/orderPaymentEv
 import { workshopPaymentState, ordersAwaitingFulfillment } from "../../src/lib/workshopQueue.ts";
 import { latestSuccessfulRefund } from "../../src/lib/stripeWebhookState.ts";
 import { applySignedDisputeWebhook, applySignedRefundWebhook, observeSignedRefund } from "../../src/lib/orderPaymentSignedWebhook.ts";
-import { isFullRefundOnHold, orderPaymentPresentationState } from "../../src/lib/orderPaymentPresentation.ts";
+import { refundPausesHandoff, orderPaymentPresentationState } from "../../src/lib/orderPaymentPresentation.ts";
 import { compareRefundCharge } from "../../src/lib/refundChargeComparison.ts";
 import { proveCaseRefundRecoveryFindings } from "./scenarios/case-refund-recovery.mjs";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
@@ -209,7 +209,7 @@ async function reordered(id, after) {
     paid: true, orderTotalCents: 12999, refundAmountCents: current.cents,
     refundRecorded: true, providerRefundStatus: seller.status,
   });
-  assert.equal(isFullRefundOnHold(state, current.cents, 12999, "PENDING"), after);
+  assert.equal(refundPausesHandoff(state, current.cents, 12999, "PENDING", seller.status), after);
   const outcome = await ship(id);
   console.log(after ? "Protected" : "Predecessor", current.cents, state, "hold", after, "shipment", outcome);
   assert.equal(outcome, after ? "refunded" : "changed");
@@ -1955,7 +1955,13 @@ async function proveLateUpdates(staff, staffClient) {
   const first = { ...event, id: "evt_earlyfailure", data: { object: { ...refund,
     id: "re_earlya", payment_intent: "pi_early", charge: "ch_early" } } };
   const lease = await reserve(first);
-  await observeSignedRefund(app, first, lease.claimGeneration);
+  const race = await raceDecisions(
+    tx => observeSignedRefund(tx, first, lease.claimGeneration),
+    tx => tx.$queryRaw`SELECT public.grainline_order_seller_fulfillment_transition(
+      'maker','early','shipped','Other','TestOnly12345') AS result`,
+  );
+  if (race.error) throw race.error;
+  assert.deepEqual(race.result[0].result, { outcome: "conflict", reason: "refunded" });
   await finish(first, lease.claimGeneration);
   const outcomes = async () => {
     const buyer = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('buyer',ARRAY['early'])`;
@@ -1969,6 +1975,53 @@ async function proveLateUpdates(staff, staffClient) {
   console.log("Before charge event", firstRead?.status, preflight, claim?.action);
   assert.equal(firstRead?.status, "needs_review");
   assert.equal(firstRead.amountCents, null);
+  assert.equal(refundPausesHandoff("REFUND_PROCESSING", firstRead.amountCents, 12999, "PENDING", firstRead.status), true);
+  assert.equal(await ship(early), "refunded");
+  assert.deepEqual(await claimLabel(early), { outcome: "conflict", reason: "refunded" });
+  // A normal update that precedes its matching partial charge is a temporary
+  // handoff hold. A contradictory failure, even on the same ID, is not.
+  const match = "matchpartial";
+  await order(match);
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_matchpartial' WHERE id='matchpartial'`);
+  const update = { ...event, id: "evt_matchpartialnotice", type: "refund.updated", data: { object: {
+    ...refund, id: "re_matchpartiala", payment_intent: "pi_matchpartial", charge: "ch_matchpartial",
+    status: "succeeded", amount: 500,
+  } } };
+  const receipt = await reserve(update);
+  await observeSignedRefund(app, update, receipt.claimGeneration);
+  await finish(update, receipt.claimGeneration);
+  assert.equal(await ship(match), "refunded");
+  await observe(match, "a", now + 1, 500, 500);
+  assert.equal(await ship(match), "changed");
+
+  // Pickup and receipt use the same gate. A late notice must never turn a
+  // completed pickup back into an open handoff or alter the payout predicate.
+  const receive = async id => (await app.$queryRaw`SELECT public.grainline_order_buyer_receipt_confirm(
+    'buyer', ${id}::text) AS result`)[0].result;
+  for (const id of ["awaitingpickup", "readypickup", "donepickup"]) {
+    await order(id);
+    await owner.query(`UPDATE public."Order" SET "fulfillmentMethod"='PICKUP', "shippingAmountCents"=0,
+      "chargedTotalCents"=12000, "shippoRateObjectId"='pickup',"quotedShippingAmountCents"=0,
+      "stripePaymentIntentId"='pi_'||id WHERE id=$1`,[id]);
+    if (id !== "awaitingpickup") assert.equal(await pickup(id), "changed");
+    if (id === "donepickup") assert.equal((await receive(id)).outcome, "changed");
+    const signal = { ...first, id: "evt_" + id, data: { object: {
+      ...refund, amount: 12000, id: "re_" + id, payment_intent: "pi_" + id, charge: "ch_" + id,
+    } } };
+    const held = await reserve(signal);
+    await observeSignedRefund(app, signal, held.claimGeneration);
+    await finish(signal, held.claimGeneration);
+    if (id === "awaitingpickup") assert.equal(await pickup(id), "refunded");
+    if (id === "readypickup") assert.equal((await receive(id)).reason, "refunded");
+    if (id === "donepickup") {
+      const { rows } = await owner.query(`SELECT "fulfillmentStatus" AS status,
+        public.grainline_order_refund_blocks_fulfillment(id,"sellerRefundId","sellerRefundLockedAt",
+          "paymentRefundBlocked","sellerRefundAmountCents","chargedTotalCents") AS blocked
+        FROM public."Order" WHERE id=$1`, [id]);
+      assert.deepEqual(rows, [{status:"PICKED_UP",blocked:false}]);
+    }
+  }
+  console.log("Verified notice-first race, shipping, partial release, pickup, receipt and completed predicate");
   assert.equal(firstRead.currency, "usd");
   assert.equal(preflight, "AMBIGUOUS");
   assert.equal(claim, null);

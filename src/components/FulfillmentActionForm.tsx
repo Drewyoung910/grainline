@@ -1,5 +1,6 @@
 "use client";
 
+import { useSellerOrderActions } from "@/components/SellerOrderActions";
 import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { TRACKING_NUMBER_RE, TRACKING_FORMAT_HINT } from "@/lib/carrierTracking";
@@ -18,6 +19,7 @@ export default function FulfillmentActionForm({
   replacement?: boolean;
   action: "shipped" | "ready_for_pickup";
 }) {
+  const actions = useSellerOrderActions();
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   // Show validation beside the fields rather than in the
@@ -26,14 +28,13 @@ export default function FulfillmentActionForm({
   const [missing, setMissing] = useState<"carrier" | "number" | "format" | null>(null);
   const carrierRef = useRef<HTMLSelectElement>(null);
   const numberRef = useRef<HTMLInputElement>(null);
-  const submitting = useRef(false);
   const errorId = useId();
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<"saved" | "unknown" | null>(null);
+  const [result, setResult] = useState<"saved" | "unknown" | "conflict" | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (actions.busy) return;
     const form = new FormData(event.currentTarget);
     setError(null);
     const trackingNumber = String(form.get("trackingNumber") ?? "").trim();
@@ -47,12 +48,13 @@ export default function FulfillmentActionForm({
         return;
       }
     }
-    submitting.current = true;
+    if (!actions.begin()) return;
     setPending(true);
     const requestedAction = replacement ? "replace_tracking" : action;
     try {
       const res = await fetch(`/api/orders/${orderId}/fulfillment`, {
         method: "POST",
+        signal: AbortSignal.timeout?.(45_000),
         headers: { "Content-Type": "application/json", "X-Grainline-Receipt": "1" },
         redirect: "manual",
         body: JSON.stringify({
@@ -64,7 +66,11 @@ export default function FulfillmentActionForm({
       });
       if (res.status >= 400 && res.status < 500 && res.status !== 408) {
         setError(await readApiErrorMessage(res, "This order could not be updated."));
-        submitting.current = false;
+        if (res.status === 409) {
+          setResult("conflict");
+          return;
+        }
+        actions.release();
         setPending(false);
         return;
       }
@@ -86,6 +92,7 @@ export default function FulfillmentActionForm({
     return (
       <div className="space-y-2 text-sm" role="status">
         <p>{result === "saved" ? "Update saved. Refreshing the order…"
+          : result === "conflict" ? error
           : "We couldn’t confirm the update. Check the order before trying again."}</p>
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
           Check order status
@@ -103,7 +110,7 @@ export default function FulfillmentActionForm({
             ref={carrierRef}
             name="trackingCarrier"
             aria-label="Carrier"
-            disabled={pending}
+            disabled={actions.busy}
             aria-required="true"
             aria-invalid={missing === "carrier" || undefined}
             aria-describedby={missing === "carrier" ? errorId : undefined}
@@ -123,19 +130,19 @@ export default function FulfillmentActionForm({
             name="trackingNumber"
             placeholder="Tracking number"
             aria-label="Tracking number"
-            disabled={pending}
+            disabled={actions.busy}
             aria-required="true"
             aria-invalid={numberInvalid || undefined}
             aria-describedby={numberInvalid ? errorId : undefined}
             onChange={() => setMissing((current) => (current === "carrier" ? current : null))}
             className={`rounded-md border bg-white px-3 py-2 text-sm ${numberInvalid ? "border-red-600!" : "border-neutral-200"}`}
           />
-          <button type="submit" className="btn btn-secondary btn-sm" disabled={pending}>
+          <button type="submit" className="btn btn-secondary btn-sm" disabled={actions.busy}>
             {pending ? "Saving…" : replacement ? "Save replacement tracking" : packageId ? "Save package tracking" : "Mark shipped"}
           </button>
         </div>
       ) : (
-        <button type="submit" className="btn btn-secondary btn-sm" disabled={pending}>
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={actions.busy}>
           {pending ? "Saving…" : "Mark ready for pickup"}
         </button>
       )}

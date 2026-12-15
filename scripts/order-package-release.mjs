@@ -26,7 +26,7 @@ export function packageSources(root, migrationRoot) {
   assert.deepEqual(HELD_MIGRATIONS, [CASE_MIGRATION, ...held]);
   for (const [name, expected] of [
     [PACKAGE_MIGRATION, PACKAGE_SHA],
-    [REFUND_MIGRATION, "65a7ae19281ef62dcf9e2ad964b4bfe08bf379a73dea6a347cc1293e7bd450da"],
+    [REFUND_MIGRATION, "73776b2eb450c8eb27ef608313dc786a45dbf21c692bd23c249efbe915355b20"],
     [CART_MIGRATION, "a12df6f0035d7031af2c3cbd228668c81655b206037f4eb036aa983459d578b5"],
   ]) {
     assert.ok(!base.has(name), `Staged release already in predecessor: ${name}`);

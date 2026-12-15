@@ -79,6 +79,15 @@ function route(result = { outcome: "ok" }, buyer = false) {
   };
 }
 
+test("a refund hold is a conflict, with no promise of settlement to either participant", async () => {
+  for (const buyer of [true, false]) {
+    const subject = route({ outcome: "conflict", reason: "refunded" }, buyer);
+    const res = await subject.postJson(buyer ? {} : { action: "ready_for_pickup" });
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).error, /Check the refund status/);
+  }
+});
+
 test("manual tracking conflicts explain the active label purchase and avoid a success redirect", async () => {
   const subject = route({ outcome: "conflict", reason: "label_claim_active" });
   const response = await subject.postJson({

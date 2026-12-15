@@ -115,3 +115,15 @@ it("the Workshop excludes a held order from shipping work without calling it ful
   assert.equal(workshopPaymentState({ ...order, fulfillmentStatus: "SHIPPED" },
     { status: "pending", amountCents: 1200 }), "REFUND_PROCESSING");
 });
+
+it("refund review keeps an order out of active Workshop jobs until resolved", async () => {
+  const { ordersAwaitingFulfillment, workshopPaymentState } = await import("../src/lib/workshopQueue.ts");
+  const order = { id: "a", paidAt: new Date(), fulfillmentStatus: "PENDING",
+    itemsSubtotalCents: 1200, shippingAmountCents: 0, sellerRefundAmountCents: null };
+  for (const amountCents of [null, 500]) {
+    const review = { status: "needs_review", amountCents };
+    assert.equal(workshopPaymentState(order, review), "ON_HOLD");
+    assert.deepEqual(ordersAwaitingFulfillment([order], new Map([[order.id, review]])), []);
+  }
+  assert.equal(workshopPaymentState(order, { status: "succeeded", amountCents: 500 }), "PARTIALLY_REFUNDED");
+});

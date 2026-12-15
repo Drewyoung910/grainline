@@ -11,7 +11,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
+  refundPausesHandoff,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -83,7 +83,7 @@ async function AccountPageContent() {
     return {
       paymentState,
       providerStatus: provider?.status,
-      onHold: isFullRefundOnHold(paymentState, amount, total, order.fulfillmentStatus),
+      onHold: refundPausesHandoff(paymentState, amount, total, order.fulfillmentStatus, provider?.status),
       settled: suppressActiveFulfillmentForPaymentState(paymentState, order.fulfillmentStatus),
     };
   }
@@ -137,13 +137,10 @@ async function AccountPageContent() {
               </h2>
               <p className="mt-1 text-sm text-neutral-500">
                 {onItsWay.items[0]?.sellerName ? `${onItsWay.items[0].sellerName} · ` : ""}Order #{onItsWay.id.slice(-8)}
-                {onItsWay.labelCarrier && onItsWay.labelTrackingNumber
-                  ? ` · ${onItsWay.labelCarrier} ${onItsWay.labelTrackingNumber}`
-                  : ""}
               </p>
             </div>
             <Link href={`/dashboard/orders/${onItsWay.id}`} className="btn btn-primary btn-sm">
-              View order
+              {onItsWay.labelTrackingNumber || onItsWay.fulfillmentStatus === "SHIPPED" ? "View order and tracking" : "View order"}
             </Link>
           </div>
           <ol

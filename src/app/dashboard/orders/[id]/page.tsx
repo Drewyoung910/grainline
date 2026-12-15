@@ -23,7 +23,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
+  refundPausesHandoff,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -261,7 +261,7 @@ export default async function BuyerOrderDetailPage({
   );
   // A refund the provider has not confirmed yet is shown as pending and is not
   // taken off the receipt total until it completes.
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status, claimPending);
+  const refundHold = refundPausesHandoff(paymentState, refundCents, total, status, externalRefund?.status, claimPending);
   const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
   const refundReview = externalRefund?.status === "needs_review";
   const refundPending = paymentState === "REFUND_PROCESSING";

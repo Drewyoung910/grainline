@@ -61,16 +61,18 @@ export function suppressActiveFulfillmentForPaymentState(
     && fulfillmentStatus !== "PICKED_UP";
 }
 
-// A pending full refund needs attention, but is neither a completed refund
-// nor permission to ship. Preserve tracking for items already in transit.
-export function isFullRefundOnHold(
+// A review notice can precede the amount or contradict a partial ledger
+// entry. Pause preparation and pickup, retaining history for shipped orders.
+// An ordinary partial refund without review keeps its existing behavior.
+export function refundPausesHandoff(
   state: OrderPaymentPresentationState,
   refundCents: number | null | undefined,
   totalCents: number,
   fulfillmentStatus: string | null | undefined,
+  providerStatus: string | null | undefined,
   claimPending = false,
 ) {
   return state === "REFUND_PROCESSING"
-    && (claimPending || (totalCents > 0 && (refundCents ?? 0) >= totalCents))
+    && (claimPending || providerStatus === "needs_review" || (totalCents > 0 && (refundCents ?? 0) >= totalCents))
     && ((fulfillmentStatus ?? "PENDING") === "PENDING" || fulfillmentStatus === "READY_FOR_PICKUP");
 }

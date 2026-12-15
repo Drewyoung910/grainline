@@ -10,7 +10,7 @@ import LocalDate from "@/components/LocalDate";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
+  refundPausesHandoff,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -276,7 +276,7 @@ async function SalesContent({
                 paymentState,
                 status,
               );
-              const refundHold = isFullRefundOnHold(paymentState, refundAmountCents, orderTotal, status);
+              const refundHold = refundPausesHandoff(paymentState, refundAmountCents, orderTotal, status, refundOutcome?.status);
               // The list has a processing deadline for both methods. Only
               // the detail read tells us whether this piece needs shipping.
               const due = "shipBy" in o && o.shipBy instanceof Date && status === "PENDING"

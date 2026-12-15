@@ -6,6 +6,7 @@ import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
+import SellerOrderActions from "@/components/SellerOrderActions";
 import LabelSection from "@/components/LabelSection";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
@@ -30,7 +31,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderItemsSubtotalCents, orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
+  refundPausesHandoff,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -197,10 +198,16 @@ export default async function SellerOrderDetailPage({
     providerRefundStatus: externalRefund?.status,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status, claimPending);
+  const refundHold = refundPausesHandoff(paymentState, refundCents, orderTotal, status, externalRefund?.status, claimPending);
   const providerRefundReview = externalRefund?.status === "needs_review";
   const providerRefundPending = refundProcessing && externalRefund != null;
-  const refundPanelKey = `${order.id}:${hasStoredSubtotal}:${orderTotal}:${currency}:${sellerRefundState}:${externalRefund?.status}`;
+  // A new package or server-confirmed outcome gets fresh controls. A refresh
+  // returning the same snapshot must preserve any unresolved submission.
+  const actionKey = [
+    order.id, hasStoredSubtotal, orderTotal, currency, sellerRefundState, externalRefund?.status,
+    status, paymentState, nextBox?.id, order.labelStatus, labelHeld,
+    activeCase?.status, deauthorizedReviewHold, hasCaseRefund,
+  ].join(":");
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
     status,
@@ -211,6 +218,8 @@ export default async function SellerOrderDetailPage({
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
+  const canManageFulfillment = !!order.paidAt && !shippingPurged
+    && !refundHold && !providerRefundReview && !suppressActiveFulfillment;
   const due = order.paidAt && status === "PENDING" && !fulfillmentStopped &&
     !caseUnresolved && !deauthorizedReviewHold ? order.processingDeadline : null;
   const overdue = due != null && due < now;
@@ -257,6 +266,8 @@ export default async function SellerOrderDetailPage({
           `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}. This order has an open case.`
         ) : shippingPurged && status === "PENDING" ? (
           "Shipping details were removed. Contact support before shipping this order."
+        ) : providerRefundReview ? (
+          "Check the refund status with support before taking further action."
         ) : replacementBox && !deauthorizedReviewHold && (status === "PENDING" || status === "SHIPPED") ? (
           "Replacement tracking needed. Check the package details below."
         ) : order.reviewNeeded || deauthorizedReviewHold ? (
@@ -669,7 +680,7 @@ export default async function SellerOrderDetailPage({
           </div>
           {packages.length > 0 ? <PackageTracking packages={packages} summary={summary} items={order.items} orderId={order.id}
             showPending={status === "PENDING" && !fulfillmentStopped && !caseUnresolved && !deauthorizedReviewHold}
-            allowLabelDownload={!caseUnresolved && !refundHold && !suppressActiveFulfillment && !deauthorizedReviewHold
+            allowLabelDownload={canManageFulfillment && !caseUnresolved && !deauthorizedReviewHold
               && !order.buyerDataPurgedAt && order.labelStatus === "PURCHASED"} /> : order.trackingNumber && (() => {
             const url = carrierTrackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
@@ -703,153 +714,152 @@ export default async function SellerOrderDetailPage({
         </div>
       ) : null}
 
-      {/* Refund panel — shown when order is paid and not already fully refunded (by seller or admin) */}
-      {/* A purchased label always makes the seller refund refuse (LABEL_BLOCKED
-          in grainline_seller_refund_preflight), so say so instead of a button. */}
-      {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
-        && order.labelStatus === "PURCHASED" && (
-        <div className="card-section px-4 py-3 text-sm text-neutral-600">
-          {sellerRefundPreflightConflictResponse("LABEL_BLOCKED")?.error}
-        </div>
-      )}
-      {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
-        && order.labelStatus !== "PURCHASED" && postageReview && (
-        <p className="card-section px-4 py-3 text-sm text-neutral-600">
-          {labelHeld
-            ? "Refunds are paused while we check the shipping label. Refresh the order before trying again."
-            : "Contact support before refunding. We need to check the original label charges and any carrier credits."}
-        </p>
-      )}
-      {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
-        && order.labelStatus !== "PURCHASED" && !postageReview && (
-        <SellerRefundPanel
-          key={refundPanelKey}
-          orderId={order.id}
-          currency={currency}
-          orderTotalCents={orderTotal}
-          amountNeedsReview={!hasStoredSubtotal}
-          refundState="NONE"
-          alreadyRefundedCents={null}
-          providerRefundPending={false}
-        />
-      )}
-      {sellerRefundState !== "NONE" && (
-        <SellerRefundPanel
-          key={refundPanelKey}
-          orderId={order.id}
-          currency={currency}
-          orderTotalCents={orderTotal}
-          amountNeedsReview={!hasStoredSubtotal}
-          refundState={sellerRefundState}
-          alreadyRefundedCents={order.sellerRefundAmountCents ?? null}
-          providerRefundPending={providerRefundPending}
-          providerRefundReview={providerRefundReview}
-        />
-      )}
-      {sellerRefundState === "NONE" && externalRefund && (
-        <SellerRefundPanel
-          key={refundPanelKey}
-          orderId={order.id}
-          currency={currency}
-          orderTotalCents={orderTotal}
-          refundState={paymentState === "REFUND_PROCESSING" ? "PROCESSING" : "RECORDED"}
-          alreadyRefundedCents={externalRefund.amountCents ?? null}
-          providerRefundPending={providerRefundPending}
-          providerRefundReview={providerRefundReview}
-        />
-      )}
+      <SellerOrderActions key={actionKey}>
+        {/* Refund panel — shown when order is paid and not already fully refunded (by seller or admin) */}
+        {/* A purchased label always makes the seller refund refuse (LABEL_BLOCKED
+            in grainline_seller_refund_preflight), so say so instead of a button. */}
+        {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
+          && order.labelStatus === "PURCHASED" && (
+          <div className="card-section px-4 py-3 text-sm text-neutral-600">
+            {sellerRefundPreflightConflictResponse("LABEL_BLOCKED")?.error}
+          </div>
+        )}
+        {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
+          && order.labelStatus !== "PURCHASED" && postageReview && (
+          <p className="card-section px-4 py-3 text-sm text-neutral-600">
+            {labelHeld
+              ? "Refunds are paused while we check the shipping label. Refresh the order before trying again."
+              : "Contact support before refunding. We need to check the original label charges and any carrier credits."}
+          </p>
+        )}
+        {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
+          && order.labelStatus !== "PURCHASED" && !postageReview && (
+          <SellerRefundPanel
+            orderId={order.id}
+            currency={currency}
+            orderTotalCents={orderTotal}
+            amountNeedsReview={!hasStoredSubtotal}
+            refundState="NONE"
+            alreadyRefundedCents={null}
+            providerRefundPending={false}
+          />
+        )}
+        {sellerRefundState !== "NONE" && (
+          <SellerRefundPanel
+            orderId={order.id}
+            currency={currency}
+            orderTotalCents={orderTotal}
+            amountNeedsReview={!hasStoredSubtotal}
+            refundState={sellerRefundState}
+            alreadyRefundedCents={order.sellerRefundAmountCents ?? null}
+            providerRefundPending={providerRefundPending}
+            providerRefundReview={providerRefundReview}
+          />
+        )}
+        {sellerRefundState === "NONE" && externalRefund && (
+          <SellerRefundPanel
+            orderId={order.id}
+            currency={currency}
+            orderTotalCents={orderTotal}
+            refundState={paymentState === "REFUND_PROCESSING" ? "PROCESSING" : "RECORDED"}
+            alreadyRefundedCents={externalRefund.amountCents ?? null}
+            providerRefundPending={providerRefundPending}
+            providerRefundReview={providerRefundReview}
+          />
+        )}
 
-      {/* Actions */}
-      {!shippingPurged && !refundHold && !suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
-        <section className="card-section p-4 space-y-3">
-          <div className="font-medium">Fulfillment actions</div>
+        {/* Actions */}
+        {canManageFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
+          <section className="card-section p-4 space-y-3">
+            <div className="font-medium">Fulfillment actions</div>
 
-          {deauthorizedReviewHold ? (
-            <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
-              {DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE}
-            </div>
-          ) : (
-            <>
-              {caseUnresolved && (status === "PENDING" || replacementBox) && (
-                <div className="rounded-md border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-600">
-                  Shipping, labels and pickup are paused while the case on this order is open.
-                </div>
-              )}
-
-              {method === "PICKUP" && status === "PENDING" && !caseUnresolved && (
-                <FulfillmentActionForm orderId={order.id} action="ready_for_pickup" />
-              )}
-
-              {method === "PICKUP" && status === "READY_FOR_PICKUP" && (
-                <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
-                  Waiting for the buyer to confirm pickup. This keeps the receipt date and case window buyer-controlled.
-                </div>
-              )}
-
-              {nextBox && !caseUnresolved && !order.buyerDataPurgedAt && !order.deliveredAt &&
-                (status === "PENDING" || (status === "SHIPPED" && replacementBox && order.shippedAt)) && (
-                <section key={nextBox.id} className="space-y-3">
-                  <h3 className="font-medium">Package {packages.indexOf(nextBox) + 1} of {packages.length}</h3>
-                  <p className="text-sm [overflow-wrap:anywhere]">
-                    {packageName(myItems.find(item => item.id === nextBox.itemId), nextBox.unit)}
-                  </p>
-                  {labelHeld ? (
-                    labelNotice
-                  ) : replacementBox ? (
-                    <>
-                      <p className="text-sm">The original label was voided or reconciled. If you shipped this box with a replacement label bought elsewhere, enter its new tracking number. This won’t buy postage or issue a credit.</p>
-                      {status === "SHIPPED" && <p className="text-sm">The buyer will see the new tracking on this order. The original shipment date and delivery estimate stay the same.</p>}
-                      <FulfillmentActionForm orderId={order.id} packageId={replacementBox.id} replacement action="shipped" />
-                      <p className="text-xs text-neutral-600">Contact support if you need to cancel or check a postage credit.</p>
-                    </>
-                  ) : (
-                    <>
-                      <LabelSection orderId={order.id} packageId={nextBox.id} previousCostCents={previousCostCents}
-                        voidedCostCents={voidedCostCents} hasOutsidePostage={hasOutsidePostage}
-                        labelStatus={null} labelCarrier={null} labelTrackingNumber={null} labelPurchasedAt={null}
-                        fulfillmentStatus={status} shippingAmountCents={shipping} shippingTitle={order.shippingTitle} currency={currency} />
-                      <p className="text-sm">Already shipped this box? Enter its tracking number below.</p>
-                      <FulfillmentActionForm orderId={order.id} packageId={nextBox.id} action="shipped" />
-                      <p className="text-xs text-neutral-600">The order is marked shipped after the last package.</p>
-                    </>
-                  )}
-                </section>
-              )}
-              {!packages.length && method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
-                labelHeld && order.labelStatus !== "PURCHASED" ? labelNotice : (
-                  <div className="space-y-4">
-                    <LabelSection
-                      allowDownload={!caseUnresolved}
-                      orderId={order.id}
-                      labelStatus={order.labelStatus ?? null}
-                      labelCarrier={order.labelCarrier ?? null}
-                      labelTrackingNumber={order.labelTrackingNumber ?? null}
-                      labelPurchasedAt={order.labelPurchasedAt?.toISOString() ?? null}
-                      fulfillmentStatus={status}
-                      shippingAmountCents={shipping}
-                      shippingTitle={order.shippingTitle}
-                      currency={currency}
-                    />
-
-                    {status === "PENDING" && !caseUnresolved && order.labelStatus !== "PURCHASED" && <div className="border-t border-neutral-100 pt-3 space-y-2">
-                      <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide">
-                        Already shipped? Enter tracking manually
-                      </div>
-                      <FulfillmentActionForm orderId={order.id} action="shipped" />
-                    </div>}
+            {deauthorizedReviewHold ? (
+              <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
+                {DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE}
+              </div>
+            ) : (
+              <>
+                {caseUnresolved && (status === "PENDING" || replacementBox) && (
+                  <div className="rounded-md border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-600">
+                    Shipping, labels and pickup are paused while the case on this order is open.
                   </div>
-                )
-              )}
+                )}
 
-              {method === "SHIPPING" && status === "SHIPPED" && !replacementBox && (
-                <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
-                  Waiting for buyer delivery confirmation. If tracking shows a problem, contact the buyer or support.
-                </div>
-              )}
-            </>
-          )}
-        </section>
-      )}
+                {method === "PICKUP" && status === "PENDING" && !caseUnresolved && (
+                  <FulfillmentActionForm orderId={order.id} action="ready_for_pickup" />
+                )}
+
+                {method === "PICKUP" && status === "READY_FOR_PICKUP" && (
+                  <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
+                    Waiting for the buyer to confirm pickup. This keeps the receipt date and case window buyer-controlled.
+                  </div>
+                )}
+
+                {nextBox && !caseUnresolved && !order.buyerDataPurgedAt && !order.deliveredAt &&
+                  (status === "PENDING" || (status === "SHIPPED" && replacementBox && order.shippedAt)) && (
+                  <section key={nextBox.id} className="space-y-3">
+                    <h3 className="font-medium">Package {packages.indexOf(nextBox) + 1} of {packages.length}</h3>
+                    <p className="text-sm [overflow-wrap:anywhere]">
+                      {packageName(myItems.find(item => item.id === nextBox.itemId), nextBox.unit)}
+                    </p>
+                    {labelHeld ? (
+                      labelNotice
+                    ) : replacementBox ? (
+                      <>
+                        <p className="text-sm">The original label was voided or reconciled. If you shipped this box with a replacement label bought elsewhere, enter its new tracking number. This won’t buy postage or issue a credit.</p>
+                        {status === "SHIPPED" && <p className="text-sm">The buyer will see the new tracking on this order. The original shipment date and delivery estimate stay the same.</p>}
+                        <FulfillmentActionForm orderId={order.id} packageId={replacementBox.id} replacement action="shipped" />
+                        <p className="text-xs text-neutral-600">Contact support if you need to cancel or check a postage credit.</p>
+                      </>
+                    ) : (
+                      <>
+                        <LabelSection orderId={order.id} packageId={nextBox.id} previousCostCents={previousCostCents}
+                          voidedCostCents={voidedCostCents} hasOutsidePostage={hasOutsidePostage}
+                          labelStatus={null} labelCarrier={null} labelTrackingNumber={null} labelPurchasedAt={null}
+                          fulfillmentStatus={status} shippingAmountCents={shipping} shippingTitle={order.shippingTitle} currency={currency} />
+                        <p className="text-sm">Already shipped this box? Enter its tracking number below.</p>
+                        <FulfillmentActionForm orderId={order.id} packageId={nextBox.id} action="shipped" />
+                        <p className="text-xs text-neutral-600">The order is marked shipped after the last package.</p>
+                      </>
+                    )}
+                  </section>
+                )}
+                {!packages.length && method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
+                  labelHeld && order.labelStatus !== "PURCHASED" ? labelNotice : (
+                    <div className="space-y-4">
+                      <LabelSection
+                        allowDownload={!caseUnresolved}
+                        orderId={order.id}
+                        labelStatus={order.labelStatus ?? null}
+                        labelCarrier={order.labelCarrier ?? null}
+                        labelTrackingNumber={order.labelTrackingNumber ?? null}
+                        labelPurchasedAt={order.labelPurchasedAt?.toISOString() ?? null}
+                        fulfillmentStatus={status}
+                        shippingAmountCents={shipping}
+                        shippingTitle={order.shippingTitle}
+                        currency={currency}
+                      />
+
+                      {status === "PENDING" && !caseUnresolved && order.labelStatus !== "PURCHASED" && <div className="border-t border-neutral-100 pt-3 space-y-2">
+                        <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide">
+                          Already shipped? Enter tracking manually
+                        </div>
+                        <FulfillmentActionForm orderId={order.id} action="shipped" />
+                      </div>}
+                    </div>
+                  )
+                )}
+
+                {method === "SHIPPING" && status === "SHIPPED" && !replacementBox && (
+                  <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
+                    Waiting for buyer delivery confirmation. If tracking shows a problem, contact the buyer or support.
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        )}
+      </SellerOrderActions>
 
       {/* Seller notes */}
       <section className="card-section p-4 space-y-3">

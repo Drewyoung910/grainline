@@ -1,6 +1,6 @@
 // What a seller still has to do, worked out from data the page already read.
 import { orderTotalCents } from "./orderTotals.ts";
-import { isFullRefundOnHold, orderPaymentPresentationState, suppressActiveFulfillmentForPaymentState } from "./orderPaymentPresentation.ts";
+import { refundPausesHandoff, orderPaymentPresentationState, suppressActiveFulfillmentForPaymentState } from "./orderPaymentPresentation.ts";
 
 type QueueOrder = Readonly<{
   id: string;
@@ -40,7 +40,7 @@ export function workshopPaymentState(order: QueueOrder, refundOutcome: RefundOut
     refundRecorded: order.sellerRefundAmountCents != null,
     providerRefundStatus: refundOutcome?.status,
   });
-  return isFullRefundOnHold(state, refundCents, total, order.fulfillmentStatus) ? "ON_HOLD" : state;
+  return refundPausesHandoff(state, refundCents, total, order.fulfillmentStatus, refundOutcome?.status) ? "ON_HOLD" : state;
 }
 
 export function orderRefundedAway(order: QueueOrder, refundOutcome: RefundOutcome | null): boolean {

@@ -9,7 +9,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
+  refundPausesHandoff,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -137,7 +137,7 @@ export default async function AccountOrdersPage({
               refundRecorded: order.sellerRefundAmountCents != null,
               providerRefundStatus: refundOutcome?.status,
             });
-            const refundHold = isFullRefundOnHold(paymentState, refundAmountCents, total, order.fulfillmentStatus);
+            const refundHold = refundPausesHandoff(paymentState, refundAmountCents, total, order.fulfillmentStatus, refundOutcome?.status);
             const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
               paymentState,
               order.fulfillmentStatus,
@@ -217,16 +217,12 @@ export default async function AccountOrdersPage({
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-3">
-                    {order.labelTrackingNumber && (
-                      <span className="text-xs text-neutral-500">
-                        {order.labelCarrier} · {order.labelTrackingNumber}
-                      </span>
-                    )}
+                    {/* Only the detail read knows about other boxes, voids and replacement tracking. */}
                     <Link
                       href={`/dashboard/orders/${order.id}`}
                       className="btn btn-secondary btn-sm"
                     >
-                      View details
+                      {order.labelTrackingNumber || order.fulfillmentStatus === "SHIPPED" ? "View order and tracking" : "View details"}
                     </Link>
                   </div>
                 </div>

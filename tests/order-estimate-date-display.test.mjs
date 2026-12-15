@@ -1,3 +1,4 @@
+import { sellerOrderActions } from "./helpers/seller-order-actions.mjs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -18,6 +19,7 @@ import * as sellerFacing from "../src/lib/sellerFacingUser.ts";
 
 const root = process.env.ORDER_DATE_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
+const sellerActions = loadWithStubs(source("src/components/SellerOrderActions.tsx"));
 const Link = ({ children, href }) => React.createElement("a", { href }, children);
 const noOperation = () => { throw new Error("No database, provider or navigation operation is allowed in this display fixture"); };
 
@@ -64,6 +66,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
     "@/lib/money": money, "@/lib/deliveryEstimate": estimateModule,
   }).default;
   const SellerRefundPanel = loadWithStubs(source("src/components/SellerRefundPanel.tsx"), {
+    "@/components/SellerOrderActions": sellerActions,
     "@/lib/money": money, "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
   }).default;
   const actor = kind === "buyer" ? "buyer" : "maker";
@@ -71,6 +74,11 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
   const Page = loadWithStubs(source(kind === "buyer"
     ? "src/app/dashboard/orders/[id]/page.tsx"
     : "src/app/dashboard/sales/[orderId]/page.tsx"), {
+    "@/components/SellerOrderActions": sellerActions,
+    "@/components/FulfillmentActionForm": loadWithStubs(source("src/components/FulfillmentActionForm.tsx"), {
+      "@/components/SellerOrderActions": sellerActions,
+      "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
+    }),
     "@/lib/carrierTracking": tracking,
     "@/components/PackageTracking": loadWithStubs(source("src/components/PackageTracking.tsx"), {
       "@/lib/carrierTracking": tracking,
@@ -92,6 +100,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
     "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages: [], isHistoricalPage: false }) },
     "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ recipientUnavailableReason: null }) },
     "@/components/LabelSection": loadWithStubs(source("src/components/LabelSection.tsx"), {
+      "@/components/SellerOrderActions": sellerActions,
       "@/lib/carrierTracking": tracking, "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
     }),
     "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
@@ -117,7 +126,8 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
   const html = renderToStaticMarkup(tree);
   assert.deepEqual(reads, [[actor, fixtureOrder.id]]);
   assert.deepEqual(fixtureOrder, before, "display must not rewrite the stored estimate or order");
-  return { timelineHtml, html, checks, props: timeline.props };
+  const actionKey = nodes(tree).find(node => node.type === sellerActions.default)?.key;
+  return { timelineHtml, html, checks, props: timeline.props, actionKey };
 }
 
 test("a reconstructed subtotal is for display only, never a seller refund confirmation", async () => {
@@ -215,6 +225,7 @@ function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentS
     react: { ...React, useSyncExternalStore: (_subscribe, getClientSnapshot, getServerSnapshot) => client ? getClientSnapshot() : getServerSnapshot() },
   }).default;
   const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
+    "@/components/SellerOrderActions": sellerOrderActions(),
     "@/lib/carrierTracking": tracking,
     "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
   }).default;
@@ -255,6 +266,7 @@ function labelPicker(t, overrides = {}) {
   const state = [];
   let cursor = 0;
   const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
+    "@/components/SellerOrderActions": sellerOrderActions(),
     "@/lib/money": money, "@/lib/listingPackageInput": packageInput,
     react: { ...React, useRef(initial) { return state[cursor++] ??= { current: initial }; }, useState(initial) {
       const index = cursor++;
@@ -267,7 +279,9 @@ function labelPicker(t, overrides = {}) {
     assert.equal(url, "/api/orders/order-fixture/label");
     const payload = JSON.parse(body);
     sent.push(payload);
-    if (payload.rateObjectId) return Response.json({ error: "Carrier declined" }, { status: 409 });
+    if (payload.rateObjectId) return Response.json({
+      rejected: true, orderId: "order-fixture", packageId: overrides.packageId ?? null, error: "Carrier declined",
+    }, { status: 502 });
     const retry = sent.length > 1;
     return Response.json({ requiresRateSelection: true, orderId: "order-fixture", packageId: overrides.packageId ?? null, rates: [
       { objectId: "rate-1", label: "UPS Ground", currency: "usd", amountCents: retry ? 27000 : 725 },
@@ -535,6 +549,9 @@ test("replacement tracking takes the original box position without reviving a vo
     assert.match(html, /tracknum=GOOD/);
     assert.equal(html.includes("Download label 2"), kind === "seller");
   }
+  const held = await detail("seller", shipped, null, { status: "needs_review", amountCents: null }, parcels);
+  assert.doesNotMatch(held.html, /Save replacement tracking|Download label|Replacement tracking needed/);
+  assert.match(held.html, /tracknum=GOOD/);
   Object.assign(parcels[0], { replacement: true, tracking: "NEW" });
   for (const kind of ["buyer", "seller"]) {
     const html = await view(kind);
@@ -687,3 +704,45 @@ test("the next box shows gross label purchases, voided amounts and missing outsi
   assert.doesNotMatch(outside, /voided labels/);
   assert.match(outside, /Postage bought elsewhere is excluded/);
 });
+
+test("the same snapshot preserves unresolved actions and a new box or refund gets fresh controls", async () => {
+  const fixture = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null });
+  fixture.items[0].quantity = 2;
+  const boxes = [1, 2].map(unit => ({ id: "box" + unit, itemId: "item", unit, carrier: null, cents: null }));
+  const view = () => detail("seller", fixture, null, undefined, boxes);
+  const unpaid = await detail("seller", { ...fixture, paidAt: null }, null, undefined, boxes);
+  assert.doesNotMatch(unpaid.html, /Get label rates|Save package tracking|Refund in full|Fulfillment actions/);
+  const before = await view();
+  assert.ok(before.actionKey);
+  for (const action of ["Save package tracking", "Get label rates", "Refund in full"]) {
+    assert.ok(before.html.includes(action), action);
+  }
+  assert.equal((await view()).actionKey, before.actionKey);
+  boxes[0].carrier = "UPS";
+  const next = await view();
+  assert.notEqual(next.actionKey, before.actionKey);
+  assert.match(next.html, /Package 2 of 2/);
+  fixture.sellerRefundState = "PROCESSING";
+  const held = await view();
+  assert.notEqual(held.actionKey, next.actionKey);
+  assert.doesNotMatch(held.html, /Get label rates|Save package tracking/);
+});
+
+for (const kind of ["buyer", "seller"]) {
+  test(kind + " pauses new handoffs for refund review but retains tracking in transit", async () => {
+    for (const amountCents of [null, 500]) {
+      const outcome = { status: "needs_review", amountCents };
+      for (const fulfillmentStatus of ["PENDING", "READY_FOR_PICKUP"]) {
+        const fixture = order({ fulfillmentStatus, shippedAt: null, trackingNumber: null,
+          fulfillmentMethod: fulfillmentStatus === "PENDING" ? "SHIPPING" : "PICKUP" });
+        const { html, props } = await detail(kind, fixture, null, outcome);
+        assert.equal(props.fulfillmentStopped, true);
+        assert.match(html, /On hold/);
+        assert.doesNotMatch(html, /Get label rates|Mark shipped|Fulfillment actions|set a time|coordinate pickup|Fully refunded/);
+      }
+      const transit = await detail(kind, order(), null, outcome);
+      assert.match(transit.timelineHtml, /tracking-fixture/);
+      assert.doesNotMatch(transit.html, /Confirm delivery|Received your order/);
+    }
+  });
+}

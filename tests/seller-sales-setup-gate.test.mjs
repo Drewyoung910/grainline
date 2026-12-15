@@ -174,3 +174,9 @@ test("full pending refunds keep the order visible without prompting the maker to
   const invalid = await renderTabbedSales({ tab: "constructor", rows: [] });
   assert.equal(invalid.calls[0].group, "ALL");
 });
+
+test("a refund needing review pauses the preparation deadline even without an amount", async () => {
+  const { html } = await renderTabbedSales({ rows: [orderRow()], outcome: { status: "needs_review", amountCents: null } });
+  assert.match(html, /On hold/);
+  assert.doesNotMatch(html, /Late: was due|Due by|Fully refunded/);
+});

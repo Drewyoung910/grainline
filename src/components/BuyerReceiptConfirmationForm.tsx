@@ -18,7 +18,7 @@ export default function BuyerReceiptConfirmationForm({
   const submittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<"saved" | "unknown" | null>(null);
+  const [result, setResult] = useState<"saved" | "conflict" | "unknown" | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -30,11 +30,16 @@ export default function BuyerReceiptConfirmationForm({
     try {
       const response = await fetch(`/api/orders/${orderId}/confirm-delivery`, {
         method: "POST",
+        signal: AbortSignal.timeout?.(75_000),
         headers: { "X-Grainline-Receipt": "1" },
         redirect: "manual",
       });
       if (response.status >= 400 && response.status < 500 && response.status !== 408) {
         setError(await readApiErrorMessage(response, "This order could not be updated."));
+        if (response.status === 409) {
+          setResult("conflict");
+          return;
+        }
         submittingRef.current = false;
         setPending(false);
         return;
@@ -71,13 +76,14 @@ export default function BuyerReceiptConfirmationForm({
       {result && (
         <div role="status" className="text-sm">
           <p>{result === "saved" ? "Receipt confirmed. Refreshing the order…"
+            : result === "conflict" ? error
             : "We couldn’t confirm the update. Check the order before trying again."}</p>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
             Check order status
           </button>
         </div>
       )}
-      {error && (
+      {error && !result && (
         <p role="alert" className="text-sm text-red-700">
           {error}
         </p>

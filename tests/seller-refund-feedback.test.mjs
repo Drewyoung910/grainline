@@ -1,10 +1,11 @@
+import { sellerOrderActions } from "./helpers/seller-order-actions.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as money from "../src/lib/money.ts";
 
-function panel(t, initial = {}) {
+function panel(t, initial = {}, actions = sellerOrderActions()) {
   const slots = [], requests = [];
   let index, tree, refreshes = 0;
   const props = { orderId: "order", orderTotalCents: 5000, currency: "USD",
@@ -12,6 +13,7 @@ function panel(t, initial = {}) {
   t.mock.method(globalThis, "fetch", (url, init) => new Promise((resolve, reject) =>
     requests.push({ url, body: JSON.parse(init.body), resolve, reject })));
   const Panel = loadWithStubs("src/components/SellerRefundPanel.tsx", {
+    "@/components/SellerOrderActions": actions,
     react: {
       useState(value) {
         const i = index++;
@@ -40,6 +42,37 @@ function panel(t, initial = {}) {
     render();
   }
   return { render, button, requests, refreshes: () => refreshes };
+}
+
+for (const first of ["refund", "fulfillment"]) {
+  test(`a pending ${first} owns the order through a lost reply, even for stale handlers`, async t => {
+    const actions = sellerOrderActions();
+    const p = panel(t, {}, actions);
+    t.mock.method(globalThis, "FormData", class extends FormData {
+      constructor() { super(); }
+    });
+    const Form = loadWithStubs("src/components/FulfillmentActionForm.tsx", {
+      "@/components/SellerOrderActions": actions,
+      react: { useState: value => [value, () => {}], useRef: current => ({ current }), useId: () => "hint" },
+      "next/navigation": { useRouter: () => ({ refresh() {} }) },
+    }).default;
+    const form = () => Form({ orderId: "order", action: "ready_for_pickup" });
+    const { onSubmit } = form().props;
+    const refund = p.button("Confirm full refund");
+    const pickup = () => onSubmit({ preventDefault() {} });
+    const [start, other] = first === "refund" ? [refund, pickup] : [pickup, refund];
+    const pending = start();
+    await other();
+    assert.equal(p.requests.length, 1);
+    assert.equal(p.requests[0].url, "/api/orders/order/" + first);
+    p.requests[0].reject(new Error("reply lost"));
+    await pending;
+    await new Promise(resolve => setImmediate(resolve));
+    await other();
+    assert.equal(p.requests.length, 1);
+    const unrelated = first === "refund" ? renderToStaticMarkup(form()) : p.render();
+    assert.match(unrelated, /<button[^>]+disabled/);
+  });
 }
 
 test("the same click handler cannot submit twice before React paints", async t => {

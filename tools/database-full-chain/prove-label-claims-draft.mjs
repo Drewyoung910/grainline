@@ -1114,11 +1114,22 @@ try {
     SELECT oid, prosrc, proacl FROM pg_proc WHERE proname IN
       ('grainline_order_seller_fulfillment_transition','grainline_order_seller_label_claim',
        'grainline_order_label_clawback_claim_batch','grainline_order_seller_label_provider_record',
-       'grainline_order_buyer_detail_v4','grainline_case_open',
+       'grainline_order_buyer_detail_v4','grainline_case_open','grainline_order_refund_blocks_fulfillment',
        'grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release','grainline_order_ops_health_summary','grainline_order_staff_page') ORDER BY oid`)).rows;
   const baseline = await predecessors();
-  assert.equal(baseline.length, 10);
+  assert.equal(baseline.length, 11);
   if (withRefunds) {
+    // The guard is shared with receipt confirmation. A legacy direct grant
+    // must fail the whole upgrade and leave the original predicate intact.
+    await owner.query("BEGIN");
+    try {
+      await owner.query(`GRANT EXECUTE ON FUNCTION public.grainline_order_refund_blocks_fulfillment(
+        text,text,timestamp without time zone,boolean,integer,integer) TO grainline_app_runtime`);
+      await assert.rejects(owner.query(refundSql.replace(/^(?:BEGIN|COMMIT);/gm, "")), /Unexpected refund handoff predicate or grants/);
+    } finally {
+      await owner.query("ROLLBACK");
+    }
+    assert.deepEqual(await predecessors(), baseline);
     await owner.query("BEGIN");
     try {
       await owner.query("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO grainline_direct_upload_cleanup_v2");
@@ -2302,7 +2313,9 @@ async function interruptedWorker(a, b, staffDb, deps, emails, staff, staffClient
 }
 
 async function interruptPackages(a,b,staffDb) {
-  for (const scenario of ["rejected", "ambiguous", "refund", "deduction", "void"]) {
+  const scenarios = ["rejected", "ambiguous", "refund", "deduction", "void"];
+  if (withRefunds) scenarios.push("beforeclaim", "inflight");
+  for (const scenario of scenarios) {
     const orderId = "interrupt-" + scenario;
     await seedOrder(orderId, true);
     const input = { actorUserId: "maker", orderId };
@@ -2317,11 +2330,23 @@ async function interruptPackages(a,b,staffDb) {
     assert.equal((await quote(two.id)).outcome, "conflict");
     assert.equal((await quote(one.id)).outcome, "changed");
     const claim = () => labels.claimSellerLabelPurchase({ ...input, rateObjectId: rate.objectId }, a);
+    const notice = () => owner.query(`INSERT INTO public."RefundObservation"
+      ("eventId","orderId","refundId","eventType","eventSeconds","amountCents",currency,status)
+      VALUES ('evt_'||$1,$1,'re_'||$1,'refund.failed',extract(epoch FROM now())::bigint,10900,'usd','failed')`, [orderId]);
+    const track = () => manual.transitionSellerOrderFulfillment({ ...input, packageId: one.id,
+      action: "shipped",trackingNumber: "EXTERNAL1",trackingCarrier: "UPS" }, b);
+    if (scenario === "beforeclaim") {
+      await notice();
+      assert.equal((await claim()).reason, "refunded");
+      assert.equal((await track()).reason, "refunded");
+      assert.equal((await quote(one.id)).outcome, "conflict");
+      assert.deepEqual(await parcels(), [one, two]);
+      continue;
+    }
     const winner = await claim();
     assert.equal(winner.outcome, "claimed");
     const key = { ...input, claimId: winner.claimId, claimGeneration: winner.claimGeneration };
-    const track = () => manual.transitionSellerOrderFulfillment({ ...input, packageId: one.id,
-      action: "shipped",trackingNumber: "EXTERNAL1",trackingCarrier: "UPS" }, b);
+    if (scenario === "inflight") await notice();
     assert.equal((await track()).outcome, "conflict");
     if (scenario === "rejected") {
       assert.equal((await labels.recordSellerLabelProviderResult({ ...key, outcome: "REJECTED" }, b)).outcome, "released");
@@ -2350,7 +2375,7 @@ async function interruptPackages(a,b,staffDb) {
     }, a);
     assert.equal(result.outcome, "recorded");
     assert.equal(result.fulfillmentStatus, "PENDING");
-    assert.equal(result.clawbackStatus, scenario === "refund" ? "MANUAL_REVIEW" : "RETRYING");
+    assert.equal(result.clawbackStatus, ["refund", "inflight"].includes(scenario) ? "MANUAL_REVIEW" : "RETRYING");
     assert.equal((await quote(two.id)).outcome, "conflict");
     if (scenario === "void") {
       await labels.finalizeLabelClawback({

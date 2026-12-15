@@ -21,8 +21,8 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
       );
     case "refunded":
       return privateJson(
-        { error: "Refunded orders cannot be confirmed received." },
-        { status: 400 },
+        { error: "Check the refund status on the order before confirming receipt." },
+        { status: HTTP_STATUS.CONFLICT },
       );
     case "open_dispute":
       return privateJson(

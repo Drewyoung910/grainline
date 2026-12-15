@@ -1,6 +1,7 @@
 // src/components/SellerRefundPanel.tsx
 "use client";
 
+import { useSellerOrderActions } from "@/components/SellerOrderActions";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -31,10 +32,10 @@ export default function SellerRefundPanel({
   providerRefundReview,
   amountNeedsReview,
 }: Props) {
+  const actions = useSellerOrderActions();
   const router = useRouter();
   const [confirming, setConfirming] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
-  const submitted = React.useRef(false);
   const [feedback, setFeedback] = React.useState<"recorded" | "pending" | "unknown" | { error: string } | null>(null);
   const refundProcessing = refundState === "PROCESSING" || refundState === "AMBIGUOUS";
   const refundAmbiguous = refundState === "AMBIGUOUS";
@@ -91,7 +92,7 @@ export default function SellerRefundPanel({
             <button
               type="button"
               onClick={() => void submitFullRefund()}
-              disabled={loading}
+              disabled={actions.busy}
               aria-busy={loading || undefined}
               className="btn btn-secondary btn-sm"
             >
@@ -135,12 +136,13 @@ export default function SellerRefundPanel({
   }
 
   async function submitFullRefund() {
-    if (submitted.current || feedback) return;
-    submitted.current = true;
+    if (feedback || !actions.begin()) return;
     setLoading(true);
     try {
       const res = await fetch(`/api/orders/${orderId}/refund`, {
         method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout?.(75_000),
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           type: "FULL",
@@ -150,7 +152,7 @@ export default function SellerRefundPanel({
         }),
       });
       const data = await res.json();
-      if (res.ok && data?.ok === true && data.orderId === orderId
+      if (res.status === 200 && data?.ok === true && data.orderId === orderId
           && data.refundAmountCents === orderTotalCents && data.currency === currency.toLowerCase()
           && typeof data.refundFinal === "boolean") {
         setFeedback(data.refundFinal ? "recorded" : "pending");
@@ -188,6 +190,7 @@ export default function SellerRefundPanel({
 
       {!confirming ? (
         <button
+          disabled={actions.busy}
           onClick={() => setConfirming(true)}
           className="btn btn-secondary btn-sm justify-center"
         >
@@ -202,14 +205,14 @@ export default function SellerRefundPanel({
           <div className="flex gap-2">
             <button
               onClick={submitFullRefund}
-              disabled={loading}
+              disabled={actions.busy}
               className="btn btn-danger-solid btn-sm justify-center"
             >
               {loading ? "Processing…" : "Confirm full refund"}
             </button>
             <button
               onClick={() => setConfirming(false)}
-              disabled={loading}
+              disabled={actions.busy}
               className="btn btn-secondary btn-sm justify-center"
             >
               Go back

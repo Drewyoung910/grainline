@@ -129,9 +129,20 @@ test("buyer receipt confirmation remains locked after success until the refreshe
   assert.equal(fixture.refreshCalls, 1);
 });
 
-test("buyer receipt confirmation unlocks after an API failure so the buyer can retry", async () => {
+test("a changed order requires a fresh receipt check before another confirmation", async () => {
+  const fixture = buyerReceiptFixture([{ status: 409, ok: false }]);
+  const submit = fixture.form.props.onSubmit;
+  await submit({ preventDefault() {} });
+  await submit({ preventDefault() {} });
+  assert.equal(fixture.button, false);
+  assert.match(JSON.stringify(fixture.form), /Check order status/);
+  assert.equal(fixture.fetchCalls, 1);
+  assert.equal(fixture.refreshCalls, 0);
+});
+
+test("buyer receipt confirmation unlocks after rate limiting so the buyer can retry", async () => {
   const fixture = buyerReceiptFixture([
-    { status: 409, ok: false },
+    { status: 429, ok: false },
     Response.json({ ok: true, orderId: "order-1", action: "delivered" }),
   ]);
   const event = { preventDefault() {} };
