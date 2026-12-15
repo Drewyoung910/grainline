@@ -7,9 +7,10 @@ export type SweepSession = Pick<Session, "id" | "mode" | "livemode" | "status" |
 // Redis is read as JSON. A truthy value alone cannot identify the
 // payment panel to reopen, including when another tab won acquisition.
 export function isReadyCheckoutLock(lock: {
-  state?: unknown; sessionId?: unknown; clientSecret?: unknown; payloadHash?: unknown;
-} | null): lock is { state: "ready"; sessionId: string; clientSecret: string; payloadHash: string } {
+  state?: unknown; sessionId?: unknown; clientSecret?: unknown; payloadHash?: unknown; reservationId?: unknown;
+} | null): lock is { state: "ready"; sessionId: string; clientSecret: string; payloadHash: string; reservationId?: string } {
   return lock?.state === "ready" &&
+    (lock.reservationId === undefined || (typeof lock.reservationId === "string" && !!lock.reservationId.trim())) &&
     typeof lock.payloadHash === "string" && /^[A-Za-z0-9_-]{32}$/.test(lock.payloadHash) &&
     typeof lock.sessionId === "string" && lock.sessionId.length <= 255 &&
     /^cs_[A-Za-z0-9_]+$/.test(lock.sessionId) &&
@@ -28,6 +29,21 @@ export function matchesPaymentSession<T extends { id?: unknown; mode?: unknown; 
     && typeof session.livemode === "boolean"
     && (!sessionId.startsWith("cs_live_") || session.livemode)
     && (!sessionId.startsWith("cs_test_") || !session.livemode);
+}
+
+// Newly published locks bind the database reservation. Earlier deployments
+// wrote only the session ID, buyer-bound payload hash and secret.
+export function matchesLockedReservation(
+  lock: { reservationId?: string },
+  metadata: Record<string, string> | null | undefined,
+) {
+  return lock.reservationId === undefined || metadata?.checkoutReservationId === lock.reservationId;
+}
+
+// A live read can become stale during later order-history and seller checks.
+// Compare provider seconds with the server clock just before sending a form.
+export function checkoutFormCurrent(expiresAt: unknown, now = Date.now()) {
+  return typeof expiresAt === "number" && Number.isSafeInteger(expiresAt) && expiresAt > now / 1000;
 }
 
 export function matchesReservedSession(

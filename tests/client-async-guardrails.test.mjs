@@ -117,7 +117,7 @@ describe("client async guardrails", () => {
     assert.match(securityButton, /catch \(error\) \{[\s\S]*?console\.warn/);
   });
 
-  it("keeps Buy Now mounted after first open and rolls back late checkout sessions", () => {
+  it("keeps Buy Now mounted and only rolls back new late sessions", () => {
     const button = source("src/components/BuyNowButton.tsx");
     const modal = source("src/components/BuyNowCheckoutModal.tsx");
 
@@ -130,8 +130,7 @@ describe("client async guardrails", () => {
     assert.match(modal, /mountedRef/);
     assert.match(modal, /resetCheckoutState\(\{ rollback: true \}\)/);
     assert.match(modal, /keepalive: true/);
-    assert.match(modal, /if \(mountedRef\.current\) await rollbackEstablishedSession\(nextSessionId\)/);
-    assert.match(modal, /else if \(!data\.reused\) await rollbackCheckoutSessions\(\[nextSessionId\]\)/);
+    assert.match(modal, /if \(data\.reused\) \{\s*if \(mountedRef\.current\) historySessionRef\.current = nextSessionId;\s*\} else if \(mountedRef\.current\) await rollbackEstablishedSession\(nextSessionId\);\s*else await rollbackCheckoutSessions\(\[nextSessionId\]\)/);
     assert.match(modal, /requestId !== createSessionRequestRef\.current/);
     assert.match(modal, /completedRef\.current = true/);
     assert.match(modal, /if \(!completedRef\.current && currentSessionId\)/);

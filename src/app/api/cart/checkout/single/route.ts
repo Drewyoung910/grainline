@@ -1,5 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
-import { clientSecretMatchesSession, isReadyCheckoutLock, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
+import { clientSecretMatchesSession, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
+import { heldCheckoutResponse, retryCheckout } from "@/lib/checkoutRetry";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
@@ -95,7 +96,6 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 const CHECKOUT_BODY_MAX_BYTES = 64 * 1024;
 const CHECKOUT_SESSION_CREATE_TIMEOUT_MS = 20_000;
-const CHECKOUT_NOT_STARTED_MESSAGE = "Your last checkout didn't start. Try again in a few minutes.";
 
 export async function POST(req: Request) {
   const cleanupDeadline = Date.now() + 50_000;
@@ -400,30 +400,13 @@ export async function POST(req: Request) {
       giftNote: body.giftNote ? truncateText(sanitizeText(body.giftNote), 200) : "",
     });
 
+    const retry = {
+      buyerId: me.id, ...payout, listingId: listing.id,
+      lockKey: checkoutLockKeyValue, payloadHash, destinationCurrent,
+      signal: req.signal, deadline: cleanupDeadline,
+    };
     const existingCheckoutLock = await getCheckoutLock(checkoutLockKeyValue);
-    if (existingCheckoutLock) {
-      if (
-        existingCheckoutLock.payloadHash === payloadHash &&
-        isReadyCheckoutLock(existingCheckoutLock) &&
-        await destinationCurrent()
-      ) {
-        return privateJson({
-          clientSecret: existingCheckoutLock.clientSecret,
-          sessionId: existingCheckoutLock.sessionId,
-          reused: true,
-        });
-      }
-      // The provider may have created a session, but it is not ready to
-      // share. Leave the lock with the original attempt until it clears.
-      return privateJson(
-        {
-          error: existingCheckoutLock.state === "preparing"
-            ? CHECKOUT_NOT_STARTED_MESSAGE
-            : "This piece is held by a checkout you already started. Finish it, or try again in about 30 minutes.",
-        },
-        { status: HTTP_STATUS.CONFLICT },
-      );
-    }
+    if (existingCheckoutLock) return await retryCheckout(existingCheckoutLock, retry);
 
     // A successful first request may reserve the final unit before its HTTP
     // response reaches the buyer. Keep the exact ready-lock recovery above
@@ -452,22 +435,7 @@ export async function POST(req: Request) {
     checkoutLockOwnerToken = checkoutLockOwnerTokenValue;
     checkoutLockAcquired = checkoutLockOwnerTokenValue !== null;
     if (!checkoutLockAcquired) {
-      const racedCheckoutLock = await getCheckoutLock(checkoutLockKeyValue);
-      if (
-        racedCheckoutLock?.payloadHash === payloadHash &&
-        isReadyCheckoutLock(racedCheckoutLock) &&
-        await destinationCurrent()
-      ) {
-        return privateJson({
-          clientSecret: racedCheckoutLock.clientSecret,
-          sessionId: racedCheckoutLock.sessionId,
-          reused: true,
-        });
-      }
-      return privateJson(
-        { error: "A checkout session is already being prepared. Please try again in a moment." },
-        { status: HTTP_STATUS.CONFLICT },
-      );
+      return await retryCheckout(await getCheckoutLock(checkoutLockKeyValue), retry);
     }
     if (!checkoutLockOwnerTokenValue) {
       throw new Error("Checkout lock acquisition returned no ownership token");
@@ -532,10 +500,7 @@ export async function POST(req: Request) {
       }
       // The last attempt's reservation is still active after its lock expired.
       if (getPrismaRawSqlState(reservationError) === "23505") {
-        return privateJson(
-          { error: CHECKOUT_NOT_STARTED_MESSAGE },
-          { status: HTTP_STATUS.CONFLICT },
-        );
+        return heldCheckoutResponse();
       }
       if (isCheckoutStockUnavailableDatabaseError(reservationError)) {
         return privateJson(
@@ -743,6 +708,7 @@ export async function POST(req: Request) {
           checkoutLockOwnerTokenValue,
           session.id,
           session.client_secret,
+          checkoutReservationId,
         );
         if (ready) return privateJson({ clientSecret: session.client_secret, sessionId: session.id });
         Sentry.captureMessage("Checkout lock ready transition rejected", { ...lockContext, level: "warning" });

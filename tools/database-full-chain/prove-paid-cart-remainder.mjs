@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { seedRepairOutcomeFixture, repairOutcomeState } from "../../scripts/checkout-repair-outcome-proof-scenarios.mjs";
 import { readFileSync } from "node:fs";
@@ -23,6 +24,10 @@ import { seedBlockedPair } from "./scenarios/paid-checkout-block-race.mjs";
 import { CART_MIGRATION, REFUND_MIGRATION } from "../../scripts/order-package-release.mjs";
 import { deployReviewedTarget } from "../../scripts/order-package-deploy.mjs";
 
+const { checkoutPayloadHash } = loadWithStubs("src/lib/checkoutSessionLock.ts", {
+  crypto: { createHash },
+  "@/lib/ratelimit": { redis: { createScript: () => ({}) } },
+});
 const { lockOwnerCart, lockOwnerCartItem } = loadWithStubs("src/lib/cartOwnerAccess.ts");
 async function waitForLock(owner, pid, blocker) {
   for (let n = 0; n < 100; n++) {
@@ -44,17 +49,45 @@ async function paidGiftInput(f, seller, cart, price) {
   const quantity = cart ? 2 : 1;
   const itemsCents = 600 * quantity;
   const route = cart ? "checkout-seller" : "checkout/single";
-  const { state, post } = checkoutRouteFixture(`src/app/api/cart/${route}/route.ts`, {
+  const routePath = `src/app/api/cart/${route}/route.ts`;
+  const options = {
+    payloadHash: checkoutPayloadHash,
     buyerId: f.buyerId, reservationId: f.reservationId, sellerStripeAccountId: seller.stripeAccountId,
     listingOverrides: {
       id: f.listingId, sellerId: seller.sellerProfileId, priceCents: 500, stockQuantity: quantity, variantGroups,
       seller: { id: seller.sellerProfileId, userId: seller.userId, offersGiftWrapping: true, giftWrappingPriceCents: price },
     },
     itemOverrides: { id: "wrap_line", quantity, priceCents: 600, selectedVariantOptionIds, variantKey: "matte,oak" },
-  });
-  const response = await post({ sellerId: seller.sellerProfileId, listingId: f.listingId, quantity,
-    selectedVariantOptionIds, giftWrapping: true, reviewedAmounts: { itemsCents, wrapCents: price ?? 0 } });
-  assert.equal(response.status, 200, await response.text());
+  };
+  const fields = { sellerId: seller.sellerProfileId, listingId: f.listingId, quantity,
+    selectedVariantOptionIds, giftWrapping: true, reviewedAmounts: { itemsCents, wrapCents: price ?? 0 } };
+  const { state, post } = checkoutRouteFixture(routePath, options);
+  const response = await post(fields);
+  assert.equal(response.status, 200);
+  const { sessionId, clientSecret } = await response.json();
+
+  // Freeze the original shop projection to model a reconnect between the
+  // first seller read and the last runtime check before returning the form.
+  async function retry(destinationCheck, allowed) {
+    const attempt = checkoutRouteFixture(routePath, {
+      ...options, destinationCheck,
+      existingLock: { state: "ready", sessionId, clientSecret, reservationId: f.reservationId,
+        payloadHash: state.metadata.checkoutPayloadHash },
+      retrieveSession: async current => ({ ...current, metadata: state.metadata }),
+    });
+    const result = await attempt.post(fields);
+    const body = await result.json();
+    assert.equal(result.status, allowed ? 200 : 409);
+    if (allowed) assert.deepEqual(body, { sessionId, clientSecret, reused: true });
+    else {
+      assert.equal(body.code, "CHECKOUT_HELD");
+      assert.equal(body.clientSecret, undefined);
+    }
+    assert.equal(attempt.state.lookups.length, 1);
+    assert.equal(attempt.state.createCalls, 0);
+    assert.equal(attempt.state.reservations, 0);
+    assert.deepEqual(attempt.state.expired, []);
+  }
   assert.equal(state.destination, seller.stripeAccountId);
   assert.equal(state.metadata.sellerStripeAccountId, state.destination);
   const lines = state.lines.map(({ price_data: data, quantity }, index) => ({
@@ -83,7 +116,7 @@ async function paidGiftInput(f, seller, cart, price) {
   assert.equal(input.provider.giftWrapping, true);
   assert.equal(input.provider.paidItems.length, 1);
   assert.equal(input.provider.paidItems[0].variantKey, "matte,oak");
-  return { input, selectedVariantOptionIds, variantGroups };
+  return { input, selectedVariantOptionIds, variantGroups, retry };
 }
 
 // Build the frozen seller terms with the real reservation projection. Only the
@@ -111,7 +144,7 @@ async function proveGiftWrapping(owner, pay, prisma) {
       if (omitPrice) await owner.query(`UPDATE "CheckoutStockReservation" SET "sourceSnapshot" =
         "sourceSnapshot" #- '{seller,giftWrappingPriceCents}' WHERE id=$1`, [f.reservationId]);
       if (valid) {
-        const { input, selectedVariantOptionIds, variantGroups } = await paidGiftInput(f, seller, cart, price);
+        const { input, selectedVariantOptionIds, variantGroups, retry } = await paidGiftInput(f, seller, cart, price);
         const row = cart ? ["items", "0"] : ["item"];
         await owner.query(`UPDATE "CheckoutStockReservation" SET "sourceSnapshot" =
           jsonb_set(jsonb_set("sourceSnapshot", $1, $2), $3, $4) WHERE id=$5`,
@@ -125,12 +158,14 @@ async function proveGiftWrapping(owner, pay, prisma) {
             'UPDATE "SellerProfilePrivate" SET "stripeAccountId"=$1 WHERE "sellerProfileId"=$2',
             [id, seller.sellerProfileId],
           );
+          const { checkoutDestinationsMatch } = loadWithStubs("src/lib/sellerCheckoutPrivateAccess.ts", {
+            "@/lib/db": { prisma },
+          });
+          await retry(checkoutDestinationsMatch, true);
           await switchAccount("acct_after_open");
           try {
+            await retry(checkoutDestinationsMatch, false);
             const shop = { sellerId: seller.sellerProfileId, sellerStripeAccountId: seller.stripeAccountId, listingIds: [f.listingId] };
-            const { checkoutDestinationsMatch } = loadWithStubs("src/lib/sellerCheckoutPrivateAccess.ts", {
-              "@/lib/db": { prisma },
-            });
             assert.equal(await checkoutDestinationsMatch(f.buyerId, [shop]), false);
             assert.equal(await checkoutDestinationsMatch(f.buyerId, [{ ...shop, sellerStripeAccountId: "acct_after_open" }]), true);
             const discard = new Error("discard reconnected payment");
@@ -152,7 +187,7 @@ async function proveGiftWrapping(owner, pay, prisma) {
           } finally {
             await switchAccount(seller.stripeAccountId);
           }
-          console.log("PG17 reconnect after opening form held one paid order and allowed refund claim for", cart ? "cart" : "Buy Now");
+          console.log("PG17 reconnect blocked stale retry, held one paid order and allowed refund claim for", cart ? "cart" : "Buy Now");
         }
         const rollback = new Error("discard successful gift replay");
         await assert.rejects(prisma.$transaction(async tx => {

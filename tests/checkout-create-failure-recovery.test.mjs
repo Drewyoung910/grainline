@@ -28,7 +28,105 @@ for (const [label, path, maxDurationMs] of [
     });
   }
 
+  for (const timing of ["existingLock", "racedLock"]) {
+    test(label + " " + timing + " checks the provider before releasing a cached payment", async () => {
+      const payloadHash = () => "A".repeat(32);
+      const lock = { state: "ready", sessionId: "cs_test_saved", clientSecret: "cs_test_saved_secret_x",
+        payloadHash: payloadHash(), reservationId: "reservation" };
+      for (const [state, change, code] of [
+        ["open", s => s, "open"],
+        ["expired", s => ({ ...s, status: "expired" })],
+        ["stale clock", s => ({ ...s, expires_at: 1 })],
+        ["missing reservation", s => ({ ...s, metadata: { ...s.metadata, checkoutReservationId: undefined } })],
+        ["missing deadline", s => ({ ...s, expires_at: undefined })],
+        ["paid", s => ({ ...s, status: "complete", payment_status: "paid", client_secret: null }), "CHECKOUT_PAID"],
+        ["processing", s => ({ ...s, status: "complete", client_secret: null }), "CHECKOUT_PROCESSING"],
+        ["lost", () => { throw new Error("provider failure"); }],
+        ["wrong id", s => ({ ...s, id: "cs_test_other" })],
+        ["wrong secret", s => ({ ...s, client_secret: "cs_test_saved_secret_other" })],
+        ["live", s => ({ ...s, livemode: true })],
+        ["wrong mode", s => ({ ...s, mode: "setup" })],
+        ["hosted", s => ({ ...s, ui_mode: "hosted" })],
+        ["inconsistent", s => ({ ...s, payment_status: "paid" })],
+        ...["buyerId", "checkoutReservationId", "checkoutPayloadHash", "checkoutLockKey",
+          "sellerStripeAccountId", "sellerId", "listingId", "cartId", "checkoutGroupId"].map(key =>
+          [key, s => ({ ...s, metadata: { ...s.metadata, [key]: "other" } })]),
+      ]) {
+        const f = fixture(path, { [timing]: lock, payloadHash, retrieveSession: change });
+        const result = await f.post();
+        const data = await result.json();
+        assert.equal(result.status, code === "open" ? 200 : 409, state);
+        if (code === "open") assert.deepEqual(data, { clientSecret: lock.clientSecret, sessionId: lock.sessionId, reused: true });
+        else {
+          assert.doesNotMatch(JSON.stringify(data), /secret|provider failure|reservation|acct_/i, state);
+          if (code) assert.equal(data.code, code, state);
+          assert.equal(data.sessionId, code ? lock.sessionId : undefined, state);
+        }
+        assert.equal(f.state.lookups.length, 1, state);
+        const [lookup] = f.state.lookups;
+        assert.equal(lookup.id, lock.sessionId);
+        assert.equal(lookup.maxNetworkRetries, 0);
+        assert.ok(lookup.timeout > 0 && lookup.timeout <= 5000);
+        assert.deepEqual([f.state.reservations, f.state.createCalls, f.state.expired, f.state.released], [0, 0, [], []]);
+      }
+    });
+  }
+
+  test(label + " publishes the reservation and verifies it on the next attempt", async () => {
+    let lock;
+    const { markCheckoutLockReady } = loadWithStubs("src/lib/checkoutSessionLock.ts", {
+      "@/lib/ratelimit": { redis: { createScript: () => ({
+        eval: async (_keys, args) => { lock = JSON.parse(args[2]); return 1; },
+      }) } },
+      "@/lib/checkoutLockState": { CHECKOUT_LOCK_TTL_SECONDS: 1920 },
+    });
+    const payloadHash = () => "a".repeat(32);
+    const first = fixture(path, { payloadHash, markReady: markCheckoutLockReady });
+    assert.equal((await first.post()).status, 200);
+    assert.equal(lock.reservationId, "reservation");
+    assert.equal(lock.reservationId, first.state.metadata.checkoutReservationId);
+    assert.equal(first.state.lookups.length, 0);
+    const retry = fixture(path, {
+      payloadHash, existingLock: lock,
+      retrieveSession: async session => ({ ...session, metadata: first.state.metadata }),
+    });
+    const reply = await retry.post();
+    assert.equal(reply.status, 200);
+    assert.equal((await reply.json()).reused, true);
+    assert.equal(retry.state.createCalls, 0);
+    assert.equal(retry.state.lookups.length, 1);
+  });
+
+  test(label + " does not send a reused payment after the last database check exceeds the deadline", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+    const payloadHash = () => "a".repeat(32);
+    const f = fixture(path, {
+      existingLock: { state: "ready", payloadHash: payloadHash(), sessionId: "cs_test_saved",
+        clientSecret: "cs_test_saved_secret_x", reservationId: "reservation" },
+      payloadHash,
+      destinationCheck: async () => { t.mock.timers.tick(61_000); return true; },
+    });
+    const reply = await f.post();
+    assert.equal(reply.status, 409);
+    assert.equal((await reply.json()).code, "CHECKOUT_HELD");
+    assert.equal(f.state.lookups.length, 1);
+    assert.equal(f.state.createCalls, 0);
+    assert.deepEqual(f.state.expired, []);
+  });
+
   if (label === "cart") {
+    test("the buyer's existing hold is recoverable when it took the last units", async () => {
+      for (const stockQuantity of [0, 1]) {
+        const f = fixture(path, { listingOverrides: { stockQuantity }, itemOverrides: { quantity: 2 },
+          existingLock: { state: "ready", payloadHash: "A".repeat(32),
+            sessionId: "cs_test_held", clientSecret: "cs_test_held_secret_x" } });
+        const result = await f.post();
+        assert.equal(result.status, 409);
+        assert.equal((await result.json()).code, "CHECKOUT_HELD");
+        assert.deepEqual([f.state.reservations, f.state.createCalls, f.state.lookups, f.state.released], [0, 0, [], []]);
+      }
+    });
+
     test("a made-to-order cart has no empty stock metadata to drop on creation or expiry", async () => {
       const f = fixture(path, { listingType: "MADE_TO_ORDER", markReady: async () => false });
       assert.equal((await f.post()).status, 409);
@@ -223,20 +321,22 @@ for (const [label, path, maxDurationMs] of [
 }
 
 for (const path of ["src/app/api/cart/checkout/single/route.ts", "src/app/api/cart/checkout-seller/route.ts"]) {
-  test(`${path}: a lock with no session says the last checkout didn't start`, async () => {
+  test(`${path}: a preparing lock cannot rule out a payment`, async () => {
     const subject = fixture(path, {
       existingLock: { state: "preparing", payloadHash: "other", ownerToken: "token", createdAt: 1 },
     });
     const response = await subject.post();
     assert.equal(response.status, 409);
-    assert.equal((await response.json()).error, "Your last checkout didn't start. Try again in a few minutes.");
+    assert.equal((await response.json()).code, "CHECKOUT_HELD");
+    assert.equal(subject.state.lookups.length, 0);
   });
 
   test(`${path}: a reservation still active after its lock expired is a 409, not a 500`, async () => {
     const subject = fixture(path, { reserveError: Object.assign(new Error("duplicate"), { sqlState: "23505" }) });
     const response = await subject.post();
     assert.equal(response.status, 409);
-    assert.equal((await response.json()).error, "Your last checkout didn't start. Try again in a few minutes.");
+    assert.equal((await response.json()).code, "CHECKOUT_HELD");
+    assert.equal(subject.state.lookups.length, 0);
   });
 }
 

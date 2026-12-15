@@ -1,6 +1,7 @@
 // src/app/api/cart/checkout-seller/route.ts
 import { auth } from "@clerk/nextjs/server";
-import { clientSecretMatchesSession, isReadyCheckoutLock, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
+import { clientSecretMatchesSession, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
+import { heldCheckoutResponse, retryCheckout } from "@/lib/checkoutRetry";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
@@ -98,7 +99,6 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 const CHECKOUT_BODY_MAX_BYTES = 64 * 1024;
 const CHECKOUT_SESSION_CREATE_TIMEOUT_MS = 20_000;
-const CHECKOUT_NOT_STARTED_MESSAGE = "Your last checkout didn't start. Try again in a few minutes.";
 
 export async function POST(req: Request) {
   const cleanupDeadline = Date.now() + 50_000;
@@ -272,18 +272,17 @@ export async function POST(req: Request) {
       }
       if (item.listing.listingType === "IN_STOCK") {
         const available = item.listing.stockQuantity ?? 0;
-        if (available <= 0) {
-          return privateJson(
-            { code: "CART_CHANGED", error: `"${item.listing.title}" is currently out of stock.` },
-            { status: HTTP_STATUS.BAD_REQUEST },
-          );
-        }
         const total = quantities.get(item.listing.id) ?? item.quantity;
         if (total > available) {
+          // Stock excludes this buyer’s own hold. Let the normal resume
+          // route verify it without treating the units as available again.
+          if (await getCheckoutLock(cartCheckoutLockKey(cart.id, sellerId))) return heldCheckoutResponse();
           return privateJson(
-            { code: "CART_CHANGED", error: total > item.quantity
-              ? `Only ${available} available across all options of "${item.listing.title}".`
-              : `Only ${available} available for "${item.listing.title}".` },
+            { code: "CART_CHANGED", error: available <= 0
+              ? `"${item.listing.title}" is currently out of stock.`
+              : total > item.quantity
+                ? `Only ${available} available across all options of "${item.listing.title}".`
+                : `Only ${available} available for "${item.listing.title}".` },
             { status: HTTP_STATUS.BAD_REQUEST },
           );
         }
@@ -569,33 +568,13 @@ export async function POST(req: Request) {
       ...(giftWrapping ? { giftWrapCents } : {}),
     });
 
+    const retry = {
+      buyerId: me.id, ...payout, cartId: cart.id, checkoutGroupId: body.checkoutGroupId,
+      lockKey: checkoutLockKeyValue, payloadHash, destinationCurrent,
+      signal: req.signal, deadline: cleanupDeadline,
+    };
     const existingCheckoutLock = await getCheckoutLock(checkoutLockKeyValue);
-    if (existingCheckoutLock) {
-      if (
-        existingCheckoutLock.payloadHash === payloadHash &&
-        isReadyCheckoutLock(existingCheckoutLock) &&
-        await destinationCurrent()
-      ) {
-        return privateJson({
-          clientSecret: existingCheckoutLock.clientSecret,
-          sessionId: existingCheckoutLock.sessionId,
-          reused: true,
-        });
-      }
-      // The provider may have created a session, but it is not ready to
-      // share. Leave the lock with the original attempt until it clears.
-      // CHECKOUT_HELD tells the cart a payable checkout exists, so it can
-      // look it up and offer Continue or Cancel instead of only this message.
-      return privateJson(
-        existingCheckoutLock.state === "preparing"
-          ? { error: CHECKOUT_NOT_STARTED_MESSAGE }
-          : {
-              error: "These pieces are held by a checkout you already started. Finish it, or try again in about 30 minutes.",
-              code: "CHECKOUT_HELD",
-            },
-        { status: HTTP_STATUS.CONFLICT },
-      );
-    }
+    if (existingCheckoutLock) return await retryCheckout(existingCheckoutLock, retry);
 
     if (await checkoutCarrierChoiceChanged(sellerContext, body.selectedRate)) {
       return privateJson(
@@ -609,24 +588,7 @@ export async function POST(req: Request) {
     checkoutLockOwnerToken = checkoutLockOwnerTokenValue;
     checkoutLockAcquired = checkoutLockOwnerTokenValue !== null;
     if (!checkoutLockAcquired) {
-      const racedCheckoutLock = await getCheckoutLock(checkoutLockKeyValue);
-      if (
-        racedCheckoutLock?.payloadHash === payloadHash &&
-        isReadyCheckoutLock(racedCheckoutLock) &&
-        await destinationCurrent()
-      ) {
-        return privateJson({
-          clientSecret: racedCheckoutLock.clientSecret,
-          sessionId: racedCheckoutLock.sessionId,
-          reused: true,
-        });
-      }
-      return privateJson(
-        isReadyCheckoutLock(racedCheckoutLock)
-          ? { code: "CHECKOUT_HELD", error: "These pieces are held by a checkout you already started." }
-          : { error: "A checkout session is already being prepared. Please try again in a moment." },
-        { status: HTTP_STATUS.CONFLICT },
-      );
+      return await retryCheckout(await getCheckoutLock(checkoutLockKeyValue), retry);
     }
     if (!checkoutLockOwnerTokenValue) {
       throw new Error("Checkout lock acquisition returned no ownership token");
@@ -691,10 +653,7 @@ export async function POST(req: Request) {
       }
       // The last attempt's reservation is still active after its lock expired.
       if (getPrismaRawSqlState(reservationError) === "23505") {
-        return privateJson(
-          { error: CHECKOUT_NOT_STARTED_MESSAGE },
-          { status: HTTP_STATUS.CONFLICT },
-        );
+        return heldCheckoutResponse();
       }
       if (isCheckoutStockUnavailableDatabaseError(reservationError)) {
         return privateJson(
@@ -824,6 +783,7 @@ export async function POST(req: Request) {
           checkoutLockOwnerTokenValue,
           session.id,
           session.client_secret,
+          checkoutReservationId,
         );
         if (ready) return privateJson({ clientSecret: session.client_secret, sessionId: session.id });
         Sentry.captureMessage("Checkout lock ready transition rejected", { ...lockContext, level: "warning" });

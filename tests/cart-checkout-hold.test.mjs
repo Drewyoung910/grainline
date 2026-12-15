@@ -146,6 +146,40 @@ function compile(source) {
   }).outputText;
 }
 
+test("an open payment that expires during the last cart check cannot be returned", async () => {
+  let clock = 1_800_000_000_000;
+  const f = resumeRoute({
+    now: () => clock,
+    metadataOverrides: delivery,
+    sessionOverrides: { expires_at: clock / 1000 + 1 },
+    destinationCheck: async () => { clock += 1000; return true; },
+  });
+  const response = await f.get();
+  assert.equal(response.status, 503);
+  assert.doesNotMatch(await response.text(), /secret|cs_1/);
+});
+
+test("cart resume cannot return a session tagged as both cart and Buy Now", async () => {
+  const f = resumeRoute({ metadataOverrides: { ...delivery, listingId: "listing" } });
+  const reply = await f.get();
+  assert.equal(reply.status, 503);
+  assert.doesNotMatch(await reply.text(), /secret|cs_1/);
+});
+
+test("cart recovery requires the published reservation even for a completed or expired form", async () => {
+  for (const [status, paymentStatus] of [["open", "unpaid"], ["complete", "paid"], ["expired", "unpaid"]]) {
+    for (const [reservationId, code] of [["reservation", 200], ["different", 503], [false, 503]]) {
+      const f = resumeRoute({ sessionConfigs: [{
+        sellerId: "seller", sellerName: "Shop", sellerUserId: "maker",
+        sessionId: "cs_1", clientSecret: "cs_1_secret_x", status, paymentStatus, reservationId,
+      }] });
+      const reply = await f.get();
+      assert.equal(reply.status, code);
+      if (code !== 200) assert.doesNotMatch(await reply.text(), /cs_1|secret|different/);
+    }
+  }
+});
+
 function resumeRoute({
   destinationCheck = async (_buyer, shops) => shops.every(shop => shop.sellerStripeAccountId === "acct_active"),
   allow = () => true,
@@ -206,6 +240,7 @@ function resumeRoute({
         return config
           ? {
               state: config.lockState ?? "ready",
+              reservationId: config.reservationId,
               payloadHash: hash,
               sessionId: config.sessionId,
               clientSecret: config.clientSecret,
@@ -231,6 +266,7 @@ function resumeRoute({
                 id,
                 mode: "payment", ui_mode: "embedded", livemode: false,
                 status: config.status,
+                expires_at: Math.floor(now() / 1000) + 1800,
                 payment_status: config.paymentStatus,
                 client_secret: config.clientSecret,
                 metadata: {

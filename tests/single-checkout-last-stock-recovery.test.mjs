@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
-import { isReadyCheckoutLock } from "../src/lib/checkoutStockReservationRepairState.ts";
+import { checkoutFormCurrent, isReadyCheckoutLock } from "../src/lib/checkoutStockReservationRepairState.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 const { resolveSingleCheckoutResume, singleCheckoutResumeSourceIsAvailable } =
@@ -39,7 +39,7 @@ function singleResumeRouteFixture({
       singleCheckoutLockKey: () => expected.checkoutLockKey,
       getCheckoutLock: async () => routeLock,
     },
-    "@/lib/checkoutStockReservationRepairState": { isReadyCheckoutLock },
+    "@/lib/checkoutStockReservationRepairState": { checkoutFormCurrent, isReadyCheckoutLock },
     "@/lib/singleCheckoutResume": {
       resolveSingleCheckoutResume,
       singleCheckoutResumeSourceIsAvailable,
@@ -120,6 +120,7 @@ const lock = {
 };
 const session = {
   id: lock.sessionId,
+  expires_at: Math.floor(Date.now() / 1000) + 1800,
   livemode: false,
   status: "open",
   payment_status: "unpaid",
@@ -161,6 +162,12 @@ describe("single-checkout last-stock recovery", () => {
 
     for (const drift of [
       { lock: { ...lock, state: "preparing" }, session, expected },
+      { lock, session: { ...session, metadata: { ...session.metadata, cartId: "cart" } }, expected },
+      { lock, session: { ...session, metadata: { ...session.metadata, checkoutGroupId: "group" } }, expected },
+      { lock: { ...lock, reservationId: "missing" }, session, expected },
+      { lock: { ...lock, reservationId: " " }, session, expected },
+      { lock: { ...lock, reservationId: "held" },
+        session: { ...session, metadata: { ...session.metadata, checkoutReservationId: "another" } }, expected },
       { lock: { ...lock, payloadHash: "short" }, session, expected },
       { lock: { ...lock, payloadHash: "!".repeat(32) }, session, expected },
       {
@@ -175,6 +182,8 @@ describe("single-checkout last-stock recovery", () => {
       },
       { lock, session: { ...session, id: "cs_test_other" }, expected },
       { lock, session: { ...session, mode: "setup" }, expected },
+      { lock, session: { ...session, expires_at: 1 }, expected },
+      { lock, session: { ...session, expires_at: null }, expected },
       { lock, session: { ...session, ui_mode: "hosted" }, expected },
       {
         lock,
@@ -647,11 +656,7 @@ describe("single-checkout last-stock recovery", () => {
     assert.ok(readyLock > 0);
     assert.ok(stockCheck > readyLock);
     assert.ok(newLock > stockCheck);
-    assert.match(
-      route.slice(readyLock, stockCheck),
-      /existingCheckoutLock\.payloadHash === payloadHash/,
-    );
-    assert.match(route.slice(readyLock, stockCheck), /reused: true/);
+    assert.match(route.slice(readyLock, stockCheck), /retryCheckout\(existingCheckoutLock, retry\)/);
   });
 
   it("keeps the resume route buyer-, listing-, lock- and Stripe-bound", () => {

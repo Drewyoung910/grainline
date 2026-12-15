@@ -73,6 +73,7 @@ export async function markCheckoutLockReady(
   ownerToken: string,
   sessionId: string,
   clientSecret: string | null,
+  reservationId: string,
 ): Promise<boolean> {
   const lock: CheckoutLock = {
     state: "ready",
@@ -80,6 +81,7 @@ export async function markCheckoutLockReady(
     ownerToken,
     createdAt: Date.now(),
     sessionId,
+    reservationId,
     clientSecret,
   };
   const result = await markCheckoutLockReadyScript.eval(

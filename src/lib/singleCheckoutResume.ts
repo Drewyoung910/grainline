@@ -1,5 +1,5 @@
 import { isPickupRateObjectId } from "./shippingQuoteState.ts";
-import { isReadyCheckoutLock, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
+import { checkoutFormCurrent, isReadyCheckoutLock, matchesLockedReservation, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
 import {
   sellerOrderBlockReason,
   type SellerOrderState,
@@ -7,6 +7,7 @@ import {
 
 type ReadyCheckoutLock = {
   state?: unknown;
+  reservationId?: unknown;
   payloadHash?: unknown;
   sessionId?: unknown;
   clientSecret?: unknown;
@@ -15,6 +16,7 @@ type ReadyCheckoutLock = {
 type CheckoutSession = {
   id?: unknown;
   status?: unknown;
+  expires_at?: unknown;
   payment_status?: unknown;
   mode?: unknown;
   livemode?: unknown;
@@ -115,8 +117,10 @@ export function resolveSingleCheckoutResume(
   const metadata = session.metadata;
   if (
     !metadata ||
+    !matchesLockedReservation(lock, metadata) ||
     metadata.buyerId !== expected.buyerId ||
     metadata.listingId !== expected.listingId ||
+    metadata.cartId !== undefined || metadata.checkoutGroupId !== undefined ||
     typeof metadata.sellerId !== "string" ||
     !CHECKOUT_ID_PATTERN.test(metadata.sellerId) ||
     metadata.checkoutLockKey !== expected.checkoutLockKey ||
@@ -152,6 +156,7 @@ export function resolveSingleCheckoutResume(
     metadata.sellerId !== expected.sellerId ||
     !expected.sellerStripeAccountId ||
     session.status !== "open" ||
+    !checkoutFormCurrent(session.expires_at) ||
     session.payment_status !== "unpaid" ||
     session.client_secret !== lock.clientSecret
   ) {

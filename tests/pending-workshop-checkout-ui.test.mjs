@@ -394,7 +394,7 @@ function buyNowDialog(t, lookup = () => response(emptyLookup), { closeDuringCrea
     if (url === "/api/cart/checkout/single") {
       if (closeDuringCreation) await creation.promise;
       if (createReply) return createReply();
-      return response({ sessionId: id, clientSecret: id + "_secret_abc", reused: closeDuringCreation });
+      return response({ sessionId: id, clientSecret: id + "_secret_abc" });
     }
     assert.equal(url, "/api/cart/checkout/rollback");
     assert.deepEqual(JSON.parse(body), { sessionIds: [id] });
@@ -786,7 +786,61 @@ async function rollbackReply(f, session, buyerId = "buyer") {
   return res;
 }
 
-test("closing and reopening during creation retains a paid result for a late reused session", async (t) => {
+for (const result of ["paid", "processing", "open", "missing", "replaced"]) {
+  test("a late shared Buy Now reply gets checked without cancellation on reopen: " + result, async t => {
+    let reads = 0;
+    const f = buyNowDialog(t, () => {
+      if (++reads === 1 || result === "missing") return response(emptyLookup);
+      if (result === "paid") return response({ ...emptyLookup, completedSessionId: f.id });
+      if (result === "processing") return response({ ...emptyLookup, processingSessionId: f.id });
+      if (result === "replaced") return response({ ...emptyLookup, sessionId: "cs_test_new", clientSecret: "cs_test_new_secret_x" });
+      return response(resumedForm);
+    }, { closeDuringCreation: true, createReply: () => response({ ...resumedForm, reused: true }) });
+    f.view();
+    await flush();
+    f.get("address-form").onConfirm({ name: "Test" });
+    f.get("rates").onSelect({ objectId: "rate", amountCents: 500 });
+    const creating = f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    f.props.onClose();
+    f.view();
+    f.props.isOpen = true;
+    f.view();
+    f.creation.resolve();
+    await creating;
+    f.view();
+    await flush();
+    f.view();
+    assert.equal(reads, 2);
+    assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
+    assert.equal(!!f.get("payment-panel"), result === "open");
+    assert.equal(f.get("rates"), undefined);
+    if (result === "processing") assert.ok(f.view().some(n => n.props.children === "Check payment status"));
+    if (["missing", "replaced"].includes(result)) assert.ok(f.view().some(n => n.props.children === "Check again"));
+    assert.deepEqual(f.navigations, result === "paid" ? ["/checkout/success?session_id=" + f.id] : []);
+  });
+}
+
+for (const code of ["CHECKOUT_PAID", "CHECKOUT_PROCESSING"]) {
+  test("a Buy Now retry retains " + code + " after the server has cleared its lock", async t => {
+    const f = buyNowDialog(t, undefined, {
+      createReply: () => response({ code, sessionId: f.id }, 409),
+    });
+    f.view();
+    await flush();
+    f.get("address-form").onConfirm({ name: "Test" });
+    f.get("rates").onSelect({ objectId: "rate", amountCents: 500 });
+    await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    f.view();
+    await flush();
+    assert.equal(f.get("rates"), undefined);
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.equal(f.requests.length, 2);
+    if (code === "CHECKOUT_PAID") assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+    else assert.ok(f.view().some(n => n.props.children === "Check payment status"));
+  });
+}
+
+test("closing and reopening during creation retains a paid result for a late new session", async (t) => {
   const f = await buyNowBack(t, { closeDuringCreation: true });
   await f.answer(await rollbackReply(f, { status: "complete", payment_status: "paid" }));
   assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);

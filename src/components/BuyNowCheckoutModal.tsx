@@ -543,6 +543,17 @@ export default function BuyNowCheckoutModal({
       const data = await res.json();
       if (accountSignal.aborted) return;
       if (!res.ok) {
+        // A verified retry can finish while the form is being requested.
+        // Preserve its result even when the ready lock has already gone.
+        if (res.status === 409 && (data?.code === "CHECKOUT_PAID" || data?.code === "CHECKOUT_PROCESSING") &&
+            typeof data.sessionId === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(data.sessionId) &&
+            data.clientSecret === undefined) {
+          if (mountedRef.current) {
+            setRollbackNotice({ id: data.sessionId, outcome: data.code === "CHECKOUT_PAID" ? "paid" : "processing" });
+            setStep("payment");
+          }
+          return;
+        }
         needsStatusCheck = res.status === 408 || res.status >= 500 || res.status === 409;
         if (typeof data?.error === "string") refusal = data.error;
         if (mountedRef.current && isOpenRef.current && requestId === createSessionRequestRef.current) {
@@ -570,10 +581,12 @@ export default function BuyNowCheckoutModal({
         !isOpenRef.current ||
         requestId !== createSessionRequestRef.current
       ) {
-        // A late create can return an existing session paid in another tab.
-        // A still-mounted dialog must remember the result across reopens.
-        if (mountedRef.current) await rollbackEstablishedSession(nextSessionId);
-        else if (!data.reused) await rollbackCheckoutSessions([nextSessionId]);
+        // Closing before the reply is not consent to cancel another tab's
+        // payment. Recheck that exact session if the dialog opens again.
+        if (data.reused) {
+          if (mountedRef.current) historySessionRef.current = nextSessionId;
+        } else if (mountedRef.current) await rollbackEstablishedSession(nextSessionId);
+        else await rollbackCheckoutSessions([nextSessionId]);
         return;
       }
       sharedSessionRef.current = data.reused ? nextSessionId : null;

@@ -13,7 +13,7 @@ import {
   resolveSingleCheckoutResume,
   singleCheckoutResumeSourceIsAvailable,
 } from "@/lib/singleCheckoutResume";
-import { isReadyCheckoutLock } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutFormCurrent, isReadyCheckoutLock } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
@@ -137,6 +137,7 @@ export async function GET(req: Request) {
         ...UNAVAILABLE_RESUME, code: "CANCEL_ONLY", cancellationSessionId: lock.sessionId,
       }, { status: HTTP_STATUS.CONFLICT });
     }
+    if (resumed.clientSecret && !checkoutFormCurrent(session.expires_at)) return unverifiedCheckout();
     return privateJson(resumed);
   } catch (error) {
     if (isAccountAccessError(error)) {

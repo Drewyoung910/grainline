@@ -7,7 +7,9 @@ import {
   getCheckoutLock,
 } from "@/lib/checkoutSessionLock";
 import {
+  checkoutFormCurrent,
   isReadyCheckoutLock,
+  matchesLockedReservation,
   matchesPaymentSession,
 } from "@/lib/checkoutStockReservationRepairState";
 import { mapWithConcurrency } from "@/lib/concurrency";
@@ -128,6 +130,7 @@ export async function GET(req: Request) {
     const completedSessionIds: string[] = [];
     const processingSessions: { sellerId: string; sessionId: string }[] = [];
     let shippingAddress: ResumedShippingAddress | null = null;
+    let earliestExpiry = Infinity;
     let multipleCheckouts = false;
     // A finished or processing session can be the only surviving evidence
     // of the group's size. Keep unrelated paid attempts out of that count.
@@ -193,9 +196,11 @@ export async function GET(req: Request) {
       const metadata = session?.metadata ?? {};
       if (
         !matchesPaymentSession(session, lock.sessionId) ||
+        !matchesLockedReservation(lock, metadata) ||
         session.ui_mode !== "embedded" ||
         metadata.buyerId !== me.id ||
         metadata.cartId !== cartId ||
+        metadata.listingId !== undefined ||
         metadata.sellerId !== sellerId ||
         metadata.checkoutLockKey !== checkoutLockKey ||
         metadata.checkoutPayloadHash !== lock.payloadHash ||
@@ -220,7 +225,7 @@ export async function GET(req: Request) {
         }
       } else if (
         session.status !== "open" || session.payment_status !== "unpaid" ||
-        session.client_secret !== lock.clientSecret
+        session.client_secret !== lock.clientSecret || !checkoutFormCurrent(session.expires_at, Date.now())
       ) {
         if (!openOnly) return unverifiedCheckout();
         incomplete = true;
@@ -242,6 +247,7 @@ export async function GET(req: Request) {
       if (!openOnly) {
         // One summary covers every open payment. Once any shop disagrees
         // or lacks an address, keep this group cancellation-only.
+        earliestExpiry = Math.min(earliestExpiry, session.expires_at);
         destinations.push({ sellerId, sellerStripeAccountId: metadata.sellerStripeAccountId, listingIds: seller.listingIds });
         const address = shippingAddressFromMetadata(metadata);
         if (!clientSecrets.length) shippingAddress = address;
@@ -419,7 +425,8 @@ export async function GET(req: Request) {
     if (clientSecrets.length && !holdOnly) {
       // Optional receipt history can spend the provider budget. Keep the
       // final database check inside the route's remaining response window.
-      const tooLate = () => req.signal.aborted || Date.now() >= started + maxDuration * 1000 - 1000;
+      const tooLate = () => req.signal.aborted || Date.now() >= started + maxDuration * 1000 - 1000 ||
+        !checkoutFormCurrent(earliestExpiry, Date.now());
       if (tooLate()) return unverifiedCheckout();
       holdOnly = !(await checkoutDestinationsMatch(me.id, destinations));
       if (tooLate()) return unverifiedCheckout();

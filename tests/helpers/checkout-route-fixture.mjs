@@ -27,6 +27,7 @@ const authority = loadWithStubs("src/lib/checkoutStockReservationAuthority.ts", 
 export function checkoutRouteFixture(path, {
   listingType = "IN_STOCK",
   createSession,
+  retrieveSession = async session => session,
   expireSession = async (session) => ({ ...session, status: "expired" }),
   bindSession = async () => true,
   markReady = async () => true,
@@ -49,6 +50,7 @@ export function checkoutRouteFixture(path, {
 } = {}) {
   const state = {
     reservations: 0,
+    lookups: [],
     lockReads: 0,
     aborts: 0,
     restores: 0,
@@ -186,6 +188,21 @@ export function checkoutRouteFixture(path, {
       stripe: {
         checkout: {
           sessions: {
+            retrieve: async (id, _params, options) => {
+              state.lookups.push({ id, ...options });
+              const lock = existingLock ?? racedLock;
+              const single = path.includes("checkout/single");
+              return retrieveSession({
+                id, client_secret: lock.clientSecret, mode: "payment", ui_mode: "embedded",
+                livemode: false, status: "open", payment_status: "unpaid", expires_at: Math.floor(Date.now() / 1000) + 1800,
+                metadata: {
+                  buyerId, sellerId: listing.sellerId, sellerStripeAccountId,
+                  checkoutLockKey: "lock", checkoutPayloadHash: lock.payloadHash,
+                  checkoutReservationId: reservationId,
+                  ...(single ? { listingId: listing.id } : { cartId: "cart", checkoutGroupId: body.checkoutGroupId }),
+                },
+              });
+            },
             create: async (params, options) => {
               state.lines = params.line_items;
               state.metadata = params.metadata;
@@ -217,6 +234,7 @@ export function checkoutRouteFixture(path, {
     "@/lib/appBaseUrl": { APP_BASE_URL: "https://example.test" },
     "@/lib/apiAccountAccess": { accountAccessErrorResponse: () => null },
   };
+  dependencies["@/lib/checkoutRetry"] = loadWithStubs("src/lib/checkoutRetry.ts", dependencies);
   dependencies["@/lib/checkoutStockRestore"] = loadWithStubs("src/lib/checkoutStockRestore.ts", dependencies);
   const javascript = ts.transpileModule(readFileSync(path, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },

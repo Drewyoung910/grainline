@@ -330,6 +330,18 @@ test("unmounting Buy Now during creation cancels the late session without writin
   assert.equal(f.scope.creatingSessionRef.current, false);
 });
 
+test("closing a mounted Buy Now dialog before a reused reply leaves the original tab alone", async () => {
+  const pending = deferred();
+  const f = creationFixture("single", () => pending.promise);
+  const first = f.proceed();
+  f.scope.isOpenRef.current = false;
+  f.scope.createSessionRequestRef.current += 1;
+  pending.resolve(Response.json({ ...await readySession().json(), reused: true }));
+  await first;
+  assert.deepEqual(f.calls.filter(([action]) => ["secret", "rollback"].includes(action)), []);
+  assert.equal(f.scope.creatingSessionRef.current, false);
+});
+
 test("a late reused result cannot expire another tab's session on Buy Now unmount", async () => {
   const pending = deferred();
   const f = creationFixture("single", () => pending.promise);
@@ -401,6 +413,34 @@ for (const [reason, reply] of [
       assert.equal(f.calls.some(([key]) => key === "secrets" || key === "navigate"), false);
     });
   }
+}
+
+for (const code of ["CHECKOUT_PAID", "CHECKOUT_PROCESSING"]) {
+  test("a second maker retry retains " + code + " while the first payment is being checked", async () => {
+    let attempts = 0;
+    const f = creationFixture("cart", () => ++attempts === 1 ? readySession() :
+      Response.json({ code, sessionId: "cs_second" }, { status: 409 }), {
+      groups: ["first", "second", "third"].map(sellerId => ({ sellerId, items: [{ listing: {} }] })),
+      selectedRates: { first: {}, second: {}, third: {} },
+      rollbackCheckoutSessions: async ids => {
+        assert.deepEqual(ids, ["cs_fixture"]);
+        return { ok: false, completedSessionIds: [], retrySessionIds: [], processingSessionIds: ids };
+      },
+      setHeldCheckout: held => f.calls.push(["pending", held.processingSessionIds, held.sellerIds]),
+      setCompletedSessionIds: paid => f.calls.push(["paid", [...paid]]),
+      retirePaidGifts: shops => f.calls.push(["retired", shops]),
+    });
+    await f.proceed();
+    assert.equal(attempts, 2);
+    const paid = code === "CHECKOUT_PAID";
+    assert.deepEqual(f.calls.filter(([key]) => key === "pending"), [
+      ["pending", paid ? ["cs_fixture"] : ["cs_fixture", "cs_second"], paid ? ["first"] : ["first", "second"]],
+    ]);
+    assert.deepEqual(f.calls.filter(([key]) => key === "paid" || key === "retired"),
+      paid ? [["retired", ["second"]], ["paid", ["cs_second"]]] : []);
+    assert.deepEqual(f.calls.filter(([key]) => key === "resumeIssue"), [["resumeIssue", "retry"]]);
+    assert.equal(f.calls.some(([key]) => key === "secrets"), false);
+  });
 }
 
 test("a late cart response reusing an existing payment never cancels it on navigation", async () => {

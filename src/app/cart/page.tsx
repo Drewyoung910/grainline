@@ -2152,21 +2152,30 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     // have reserved stock even if the connection drops.
     let needsStatusCheck = false;
     let cleanup: CheckoutRollbackResult | undefined;
+    let finishedRetry: { sellerId: string; sessionId: string; paid: boolean } | undefined;
     let reviewCart = false;
     let refreshSeller = "";
 
     function requirePaymentCheck() {
       // A missing reply at one shop cannot erase a confirmed payment or
       // make a processing session at a different shop payable again.
-      if (cleanup?.completedSessionIds.length) {
-        retireRollbackGifts(secrets, cleanup);
-        setCompletedSessionIds(new Set(cleanup.completedSessionIds));
+      const paid = new Set(cleanup?.completedSessionIds);
+      if (paid.size && cleanup) retireRollbackGifts(secrets, cleanup);
+      if (finishedRetry?.paid) {
+        paid.add(finishedRetry.sessionId);
+        retirePaidGifts([finishedRetry.sellerId]);
       }
-      if (cleanup?.processingSessionIds.length) {
+      if (paid.size) setCompletedSessionIds(paid);
+
+      const processing = [...(cleanup?.processingSessionIds ?? [])];
+      if (finishedRetry && !finishedRetry.paid) processing.push(finishedRetry.sessionId);
+      if (processing.length) {
+        const pending = finishedRetry ? [...secrets, finishedRetry] : secrets;
         setHeldCheckout(remainingCheckoutHold({
-          sellerIds: secrets.map(entry => entry.sellerId),
-          sessionIds: secrets.map(entry => entry.sessionId),
-        }, cleanup));
+          sellerIds: pending.map(entry => entry.sellerId),
+          sessionIds: pending.map(entry => entry.sessionId),
+        }, { processingSessionIds: processing, retrySessionIds: cleanup?.retrySessionIds ?? [],
+          restoredSessionIds: cleanup?.restoredSessionIds }));
       }
       setResumeIssue("retry");
     }
@@ -2207,7 +2216,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         });
         const data = await res.json();
         if (!res.ok) {
-          needsStatusCheck = res.status === 408 || res.status >= 500;
+          const terminal = res.status === 409 &&
+            (data?.code === "CHECKOUT_PAID" || data?.code === "CHECKOUT_PROCESSING");
+          if (terminal && typeof data.sessionId === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(data.sessionId) &&
+              data.clientSecret === undefined && !secrets.some(entry => entry.sessionId === data.sessionId)) {
+            finishedRetry = { sellerId: g.sellerId, sessionId: data.sessionId, paid: data.code === "CHECKOUT_PAID" };
+          }
+          needsStatusCheck = terminal || res.status === 408 || res.status >= 500;
           reviewCart = data?.code === "PRICE_CHANGED" || data?.code === "CART_CHANGED";
           if (data?.code === "SHIPPING_CHANGED") refreshSeller = g.sellerId;
           if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;

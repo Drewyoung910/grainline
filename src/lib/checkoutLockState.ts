@@ -7,6 +7,8 @@ export type CheckoutLock = {
   ownerToken?: string;
   createdAt: number;
   sessionId?: string;
+  // Ready locks written before the checkout retry check omit this field.
+  reservationId?: string;
   clientSecret?: string | null;
 };
 

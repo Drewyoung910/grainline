@@ -238,7 +238,8 @@ test("seller checkout refuses shared overstock before the private read or paymen
   assert.match((await response.json()).error, /3 available across/i);
   assert.equal(response.status, 400);
   assert.equal(f.state.sellerReads ?? 0, 0);
-  assert.equal(f.state.lockReads + f.state.reservations + f.state.createCalls, 0);
+  assert.equal(f.state.lockReads, 1); // Exclude an existing last-unit hold.
+  assert.equal(f.state.reservations + f.state.createCalls + f.state.lookups.length, 0);
 });
 
 test("the legacy cart quote without seller ID never prices another maker’s items in the same box", async () => {
