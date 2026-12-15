@@ -99,31 +99,31 @@ describe("order payment presentation", () => {
 });
 
 it("the Workshop excludes a held order from shipping work without calling it fully refunded", async () => {
-  const { ordersAwaitingFulfillment, orderRefundedAway, workshopPaymentState } = await import("../src/lib/workshopQueue.ts");
+  const { ordersAwaitingFulfillment, workshopPayment } = await import("../src/lib/workshopQueue.ts");
   const order = {
-    id: "fixture", paidAt: new Date(), fulfillmentStatus: "PENDING",
+    id: "fixture", currency: "usd", paidAt: new Date(), fulfillmentStatus: "PENDING",
     itemsSubtotalCents: 1000, taxAmountCents: 30, shippingAmountCents: 70,
     giftWrappingPriceCents: 100, sellerRefundAmountCents: 1200,
   };
   for (const status of [null, "pending", "requires_action"]) {
-    const outcome = { status, amountCents: 1200 };
-    assert.equal(workshopPaymentState(order, outcome), "ON_HOLD");
-    assert.equal(orderRefundedAway(order, outcome), false);
+    const outcome = { status, currency: "usd", amountCents: 1200 };
+    assert.equal(workshopPayment(order, outcome).onHold, true);
+    assert.equal(workshopPayment(order, outcome).settled, false);
     assert.deepEqual(ordersAwaitingFulfillment([order], new Map([[order.id, outcome]])), []);
   }
-  assert.equal(orderRefundedAway(order, null), true);
-  assert.equal(workshopPaymentState({ ...order, fulfillmentStatus: "SHIPPED" },
-    { status: "pending", amountCents: 1200 }), "REFUND_PROCESSING");
+  assert.equal(workshopPayment(order, null).settled, true);
+  assert.equal(workshopPayment({ ...order, fulfillmentStatus: "SHIPPED" },
+    { currency: "usd", status: "pending", amountCents: 1200 }).paymentState, "REFUND_PROCESSING");
 });
 
 it("refund review keeps an order out of active Workshop jobs until resolved", async () => {
-  const { ordersAwaitingFulfillment, workshopPaymentState } = await import("../src/lib/workshopQueue.ts");
-  const order = { id: "a", paidAt: new Date(), fulfillmentStatus: "PENDING",
+  const { ordersAwaitingFulfillment, workshopPayment } = await import("../src/lib/workshopQueue.ts");
+  const order = { id: "a", currency: "usd", paidAt: new Date(), fulfillmentStatus: "PENDING",
     itemsSubtotalCents: 1200, shippingAmountCents: 0, sellerRefundAmountCents: null };
   for (const amountCents of [null, 500]) {
-    const review = { status: "needs_review", amountCents };
-    assert.equal(workshopPaymentState(order, review), "ON_HOLD");
+    const review = { currency: "usd", status: "needs_review", amountCents };
+    assert.equal(workshopPayment(order, review).onHold, true);
     assert.deepEqual(ordersAwaitingFulfillment([order], new Map([[order.id, review]])), []);
   }
-  assert.equal(workshopPaymentState(order, { status: "succeeded", amountCents: 500 }), "PARTIALLY_REFUNDED");
+  assert.equal(workshopPayment(order, { currency: "usd", status: "succeeded", amountCents: 500 }).paymentState, "PARTIALLY_REFUNDED");
 });

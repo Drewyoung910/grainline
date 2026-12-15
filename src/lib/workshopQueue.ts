@@ -1,51 +1,22 @@
-// What a seller still has to do, worked out from data the page already read.
-import { orderTotalCents } from "./orderTotals.ts";
-import { refundPausesHandoff, orderPaymentPresentationState, suppressActiveFulfillmentForPaymentState } from "./orderPaymentPresentation.ts";
+import { orderTotalCentsForSummary } from "./orderTotals.ts";
+import { participantPaymentPresentation, type RefundOutcome } from "./orderPaymentPresentation.ts";
+import type { SellerOrderSummaryRow } from "./orderParticipantReadState.ts";
 
-type QueueOrder = Readonly<{
-  id: string;
-  paidAt: Date | null;
-  itemsSubtotalCents: number;
-  shippingAmountCents: number;
-  taxAmountCents: number;
-  giftWrappingPriceCents: number | null;
-  sellerRefundAmountCents: number | null;
-  fulfillmentStatus: string | null;
-}>;
-
-type RefundOutcome = Readonly<{ amountCents?: number | null; status?: string | null }>;
-
-// Paid, not started, and not refunded away. Matches what the sales list shows
-// as active work.
-export function ordersAwaitingFulfillment<T extends QueueOrder>(
+// Use the same bounded summary and payment decision as the sales page.
+export function ordersAwaitingFulfillment<T extends SellerOrderSummaryRow>(
   orders: readonly T[],
   refundOutcomes: ReadonlyMap<string, RefundOutcome>,
 ): T[] {
-  return orders.filter((order) => {
-    const status = order.fulfillmentStatus ?? "PENDING";
-    if (status !== "PENDING") return false;
-    const refundOutcome = refundOutcomes.get(order.id) ?? null;
-    const state = workshopPaymentState(order, refundOutcome);
-    return state !== "UNPAID" && state !== "FULLY_REFUNDED" && state !== "ON_HOLD";
+  return orders.filter(order => {
+    if (!order.paidAt || (order.fulfillmentStatus ?? "PENDING") !== "PENDING") return false;
+    const payment = workshopPayment(order, refundOutcomes.get(order.id));
+    return !payment.onHold && !payment.settled;
   });
 }
 
-export function workshopPaymentState(order: QueueOrder, refundOutcome: RefundOutcome | null) {
-  const total = orderTotalCents(order);
-  const refundCents = order.sellerRefundAmountCents ?? refundOutcome?.amountCents ?? null;
-  const state = orderPaymentPresentationState({
-    paid: order.paidAt != null,
-    orderTotalCents: total,
-    refundAmountCents: refundCents,
-    refundRecorded: order.sellerRefundAmountCents != null,
-    providerRefundStatus: refundOutcome?.status,
-  });
-  return refundPausesHandoff(state, refundCents, total, order.fulfillmentStatus, refundOutcome?.status) ? "ON_HOLD" : state;
-}
-
-export function orderRefundedAway(order: QueueOrder, refundOutcome: RefundOutcome | null): boolean {
-  const state = workshopPaymentState(order, refundOutcome);
-  return state !== "ON_HOLD" && suppressActiveFulfillmentForPaymentState(state, order.fulfillmentStatus);
+export function workshopPayment(order: SellerOrderSummaryRow, refundOutcome?: RefundOutcome | null) {
+  const total = orderTotalCentsForSummary(order);
+  return { total, ...participantPaymentPresentation(order, total, refundOutcome) };
 }
 
 // The Workshop header pill. Null means that read failed, which must not change it.

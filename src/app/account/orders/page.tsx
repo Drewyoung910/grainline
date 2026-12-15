@@ -8,7 +8,7 @@ import LocalDate from "@/components/LocalDate";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCentsForSummary } from "@/lib/orderTotals";
-import { buyerPaymentPresentation } from "@/lib/orderPaymentPresentation";
+import { participantPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import { formatCurrencyCents } from "@/lib/money";
 import {
   countBuyerOrders,
@@ -123,7 +123,7 @@ export default async function AccountOrdersPage({
             const {
               paymentState, paymentLabel, refundAmountCents, providerStatus,
               onHold: refundHold, settled: suppressActiveFulfillment,
-            } = buyerPaymentPresentation(order, total, refundOutcomes.get(order.id));
+            } = participantPaymentPresentation(order, total, refundOutcomes.get(order.id));
 
             return (
               <li key={order.id} className="card-section overflow-hidden">

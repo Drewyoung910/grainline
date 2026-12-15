@@ -94,7 +94,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
     },
     "@/lib/orderPaymentEventReadAuthority": {
       buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, { currency: fixtureOrder.currency, ...outcome }]]) : new Map(),
-      sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
+      sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, { currency: fixtureOrder.currency, ...outcome }]]) : new Map(),
     },
     "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => activeCase },
     "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages: [], isHistoricalPage: false }) },
@@ -141,7 +141,11 @@ test("a reconstructed subtotal is for display only, never a seller refund confir
       assert.match(html, /Contact Grainline support/);
       assert.doesNotMatch(html, /Refund in full|Try the refund again/);
     }
-    assert.match(await render(subtotal, "RECORDED"), /Refund issued/);
+    assert.match(await render(subtotal, "RECORDED"), /Refund needs review/);
+    const recorded = await detail("seller", order({
+      itemsSubtotalCents: subtotal, sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500,
+    }));
+    assert.match(recorded.html, /Refund issued/);
   }
   assert.match(await render(5000, "NONE"), /Refund in full/);
   assert.match(await render(5000, "PROCESSING"), /Try the refund again/);
@@ -656,6 +660,9 @@ test("label holds on shipped orders preserve tracking without offering a dead do
       await render({ sellerRefundState: "PROCESSING" }),
       await render({ sellerRefundState: "AMBIGUOUS" }),
       await render({}, { status: "pending", amountCents: 5500 }),
+      await render({}, { status: "pending", amountCents: null }),
+      await render({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 },
+        { status: "refunded", amountCents: 500 }),
       await render({}, { status: "needs_review", amountCents: 500 }),
       await render({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 }),
     ]) {
@@ -790,4 +797,58 @@ test("buyer detail withholds pickup and net totals on invalid refund evidence", 
   assert.match(html, /Order under review/);
   assert.match(html, /Picked up your order/);
   assert.doesNotMatch(html, /set a time|coordinate pickup|awaiting confirmation/i);
+});
+
+test("maker detail withholds fulfillment on inconsistent refund evidence without hiding tracking", async () => {
+  const fixture = order({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 });
+  for (const outcome of [
+    { status: "succeeded", currency: "eur", amountCents: 5500 },
+    { status: "succeeded", amountCents: 500 },
+    { status: "refunded", amountCents: 500 },
+  ]) {
+    const waiting = await detail("seller", {
+      ...fixture, fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+    }, null, outcome);
+    assert.match(waiting.html, /On hold/);
+    assert.doesNotMatch(waiting.html, /Refund issued|Fully refunded|Fulfillment actions|Overdue:|Ship by/);
+    const shipped = await detail("seller", fixture, null, outcome);
+    assert.match(shipped.timelineHtml, /tracking-fixture/);
+    assert.doesNotMatch(shipped.html, /Refund issued|Fully refunded|Try the refund again/);
+  }
+});
+
+test("a staff review pauses maker preparation without inventing a refund", async () => {
+  const result = await detail("seller", order({
+    reviewNeeded: true, fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+    processingDeadline: new Date("2026-12-01T12:00:00Z"),
+  }));
+  assert.match(result.html, /Order under review/);
+  assert.match(result.html, /Contact support before preparing/);
+  assert.doesNotMatch(result.html, /Fulfillment actions|Refund processing|Refund issued|Ship by|Overdue:/);
+});
+
+test("a pending order with one voided label allows only the replacement tracking repair during staff review", async () => {
+  const pending = order({ fulfillmentStatus: "PENDING", reviewNeeded: true, labelStatus: "PURCHASED",
+    shippedAt: null, trackingNumber: null });
+  pending.items[0].quantity = 3;
+  const boxes = [
+    { id: "one", itemId: "item", unit: 1, carrier: "UPS", tracking: "OLD123", cents: 600, voided: true },
+    { id: "two", itemId: "item", unit: 2, carrier: "UPS", tracking: "GOOD123", cents: 600 },
+    { id: "three", itemId: "item", unit: 3, carrier: null, tracking: null, cents: null },
+  ];
+  const view = async overrides => (await detail("seller", { ...pending, ...overrides }, null, undefined, boxes)).html;
+  const repair = await view({});
+  assert.match(repair, /Save replacement tracking/);
+  assert.match(repair, /tracknum=GOOD123/);
+  assert.doesNotMatch(repair, /Get label rates|Download label|Already shipped this box|OLD123|Ship by/);
+  for (const extra of [
+    { labelHeld: true }, { buyerDataPurgedAt: new Date() },
+    { sellerRefundState: "PROCESSING" }, { sellerRefundState: "AMBIGUOUS" },
+    { sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 },
+    { fulfillmentStatus: "SHIPPED", shippedAt: new Date(), sellerRefundState: "PROCESSING" },
+  ]) {
+    assert.doesNotMatch(await view(extra), /Save replacement tracking|Get label rates|Download label|Replacement tracking needed/);
+  }
+  Object.assign(boxes[0], { replacement: true, tracking: "NEW123" });
+  assert.doesNotMatch(await view({}), /Save replacement tracking|Get label rates|Download label|Already shipped this box/);
 });

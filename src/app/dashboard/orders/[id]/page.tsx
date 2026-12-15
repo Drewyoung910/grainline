@@ -22,7 +22,7 @@ import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
-import { buyerPaymentPresentation } from "@/lib/orderPaymentPresentation";
+import { participantPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import {
   caseWindowClosedMessage,
   caseWindowClosesAt,
@@ -240,7 +240,7 @@ export default async function BuyerOrderDetailPage({
   const {
     paymentState, paymentLabel, providerStatus, refundAmountCents: refundCents,
     onHold, refundHold, settled: suppressActiveFulfillment,
-  } = buyerPaymentPresentation({
+  } = participantPaymentPresentation({
     ...order,
     sellerRefundState: hasCaseRefund && !claimPending ? "RECORDED" : order.sellerRefundState,
     sellerRefundAmountCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null)

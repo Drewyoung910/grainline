@@ -84,6 +84,7 @@ function orderRow(overrides = {}) {
     taxAmountCents: 0,
     giftWrappingPriceCents: null,
     sellerRefundAmountCents: null,
+    sellerRefundState: "NONE", reviewNeeded: false,
     fulfillmentStatus: "PENDING",
     sellerNotesPresent: false,
     buyerName: "Bo",
@@ -108,7 +109,7 @@ async function renderTabbedSales({ tab, rows, outcome, counts = { ALL: 3, TO_SHI
       readSellerOrderGroupPage: async (input) => { calls.push(input); return { rows }; },
       readSellerOrderSummaryPage: async () => { throw new Error("predecessor list must not be used"); },
     },
-    "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => outcome ? new Map([[rows[0].id, outcome]]) : new Map() },
+    "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => outcome ? new Map([[rows[0].id, { currency: rows[0].currency, ...outcome }]]) : new Map() },
     "@/lib/orderHistoryCursor": { parseOrderHistoryCursor: () => null },
   });
   const content = page.default({ searchParams: Promise.resolve(tab ? { tab } : {}) }).props.children;
@@ -179,4 +180,40 @@ test("a refund needing review pauses the preparation deadline even without an am
   const { html } = await renderTabbedSales({ rows: [orderRow()], outcome: { status: "needs_review", amountCents: null } });
   assert.match(html, /On hold/);
   assert.doesNotMatch(html, /Late: was due|Due by|Fully refunded/);
+});
+
+test("maker sales and the Workshop queue agree before any refund event arrives", async () => {
+  const { ordersAwaitingFulfillment } = await import("../src/lib/workshopQueue.ts");
+  for (const [sellerRefundState, label] of [["PROCESSING", "Refund processing"], ["AMBIGUOUS", "Refund needs review"]]) {
+    for (const fulfillmentStatus of ["PENDING", "READY_FOR_PICKUP"]) {
+      const row = orderRow({ sellerRefundState, fulfillmentStatus });
+      const { html } = await renderTabbedSales({ rows: [row] });
+      assert.ok(html.includes(label));
+      assert.match(html, /On hold/);
+      assert.doesNotMatch(html, /Due by|Late:|>To prepare<|Ready for pickup|Refund issued|Fully refunded/);
+      assert.deepEqual(ordersAwaitingFulfillment([row], new Map()), []);
+    }
+  }
+});
+
+test("maker lists do not treat a partial snapshot or wrong currency as a settled refund", async () => {
+  for (const [changes, outcome] of [
+    [{ itemsSubtotalCents: 0, itemCount: 6 }, { amountCents: 200, status: "succeeded" }],
+    [{}, { amountCents: 1200, currency: "eur", status: "succeeded" }],
+  ]) {
+    const { html } = await renderTabbedSales({ rows: [orderRow(changes)], outcome });
+    assert.match(html, /Refund needs review/);
+    assert.doesNotMatch(html, /Refund issued|Fully refunded|Due by|Late:/);
+    if (changes.itemCount) assert.match(html, /Total unavailable/);
+  }
+});
+
+test("a non-final component cannot reopen work on a cumulative refund", async () => {
+  const { html } = await renderTabbedSales({
+    rows: [orderRow({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 1200 })],
+    outcome: { amountCents: 200, status: "refunded" },
+  });
+  assert.match(html, /Refund processing/);
+  assert.match(html, /On hold/);
+  assert.doesNotMatch(html, /Due by|Late:|Refund issued|Fully refunded|\$2\.00/);
 });

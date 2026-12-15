@@ -1,4 +1,4 @@
-import { buyerPaymentPresentation } from "./orderPaymentPresentation.ts";
+import { participantPaymentPresentation } from "./orderPaymentPresentation.ts";
 import { orderTotalCents } from "./orderTotals.ts";
 import { participantPaymentFromRow, participantOrderItemsFromValue, type ParticipantOrderItem } from "./orderParticipantDetailState.ts";
 import { isTextWithinCodePointRange } from "./textLength.ts";
@@ -35,7 +35,7 @@ export function presentCheckoutReceipt(
 ): OrderCheckoutReceipt {
   const total = orderTotalCents(receipt);
   if (!Number.isSafeInteger(total)) throw new TypeError("Checkout receipt total is invalid");
-  const { paymentState, paymentLabel, providerStatus } = buyerPaymentPresentation(
+  const { paymentState, paymentLabel, providerStatus } = participantPaymentPresentation(
     { ...receipt, reviewNeeded, sellerRefundState, sellerRefundAmountCents }, total, refund,
   );
   const notice = !refund && sellerRefundState === "RECORDED" && providerStatus !== "needs_review"

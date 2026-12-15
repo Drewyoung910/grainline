@@ -486,7 +486,7 @@ describe("order timeline processing window wording (#1257)", () => {
       && node.tagName.getText(sf) === "OrderTimeline", "progress");
     const pickup = smallest(sf, node => ts.isConditionalExpression(node)
       && /coordinate pickup/i.test(node.getText(sf)), "pickup instructions");
-    const decisions = sf.text.slice(sf.text.indexOf(role === "buyer" ? "const claimPending =" : "const refundCents ="),
+    const decisions = sf.text.slice(sf.text.indexOf(role === "buyer" ? "const claimPending =" : "const hasCaseRefund ="),
       sf.text.indexOf(role === "buyer" ? "const caseOpen =" : "const canManageFulfillment ="));
     const renderDetail = (sellerRefundState, status = "READY_FOR_PICKUP", externalRefund = null) => {
       const isPickup = status === "READY_FOR_PICKUP" || status === "PICKED_UP";

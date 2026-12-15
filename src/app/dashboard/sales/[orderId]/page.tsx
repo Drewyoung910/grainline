@@ -30,12 +30,7 @@ import { caseEscalationAvailable } from "@/lib/caseActionState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderItemsSubtotalCents, orderTotalCents } from "@/lib/orderTotals";
-import {
-  refundPausesHandoff,
-  orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
-  suppressActiveFulfillmentForPaymentState,
-} from "@/lib/orderPaymentPresentation";
+import { participantPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import {
   DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE,
@@ -179,53 +174,50 @@ export default async function SellerOrderDetailPage({
     || deliveryEstimatePassed(order.estimatedDeliveryDate, order.shippedAt);
   const sellerRefundState = order.sellerRefundState;
   const sellerRefundIssued = sellerRefundState === "RECORDED";
-  const refundCents =
-    (sellerRefundIssued ? order.sellerRefundAmountCents : null) ??
-    activeCase?.refundAmountCents ??
-    externalRefund?.amountCents ??
-    null;
   const hasCaseRefund =
     activeCase?.resolution === "REFUND_FULL"
     || activeCase?.resolution === "REFUND_PARTIAL";
   const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
   const claimPending = sellerRefundState === "PROCESSING" || sellerRefundState === "AMBIGUOUS";
-  const paymentState = orderPaymentPresentationState({
-    claimPending,
-    paid: order.paidAt != null,
-    orderTotalCents: orderTotal,
-    refundAmountCents: refundCents,
-    refundRecorded: sellerRefundIssued || hasCaseRefund,
-    providerRefundStatus: externalRefund?.status,
-  });
+  const {
+    paymentState, paymentLabel, providerStatus, refundAmountCents: refundCents,
+    refundHold, onHold, settled: suppressActiveFulfillment,
+  } = participantPaymentPresentation({
+    ...order,
+    sellerRefundState: hasCaseRefund && !claimPending ? "RECORDED" : sellerRefundState,
+    sellerRefundAmountCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null)
+      ?? (hasCaseRefund ? activeCase?.refundAmountCents : null) ?? null,
+  }, orderTotal, externalRefund);
   const refundProcessing = paymentState === "REFUND_PROCESSING";
-  const refundHold = refundPausesHandoff(paymentState, refundCents, orderTotal, status, externalRefund?.status, claimPending);
-  const providerRefundReview = externalRefund?.status === "needs_review";
+  const providerRefundReview = providerStatus === "needs_review";
   const providerRefundPending = refundProcessing && externalRefund != null;
   // A new package or server-confirmed outcome gets fresh controls. A refresh
   // returning the same snapshot must preserve any unresolved submission.
   const actionKey = [
-    order.id, hasStoredSubtotal, orderTotal, currency, sellerRefundState, externalRefund?.status,
+    order.id, hasStoredSubtotal, orderTotal, currency, sellerRefundState, providerStatus,
     status, paymentState, nextBox?.id, order.labelStatus, labelHeld,
     activeCase?.status, deauthorizedReviewHold, hasCaseRefund,
   ].join(":");
-  const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
-    paymentState,
-    status,
-  );
   const shippingPurged = method === "SHIPPING" && !!order.buyerDataPurgedAt;
-  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED")
+  const fulfillmentStopped = onHold || (suppressActiveFulfillment && status !== "SHIPPED")
     || (shippingPurged && status === "PENDING");
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
-  const canManageFulfillment = !!order.paidAt && !shippingPurged
-    && !refundHold && !providerRefundReview && !suppressActiveFulfillment;
+  const canManageFulfillment = !!order.paidAt && !shippingPurged && !onHold && !providerRefundReview
+    && !suppressActiveFulfillment && !claimPending
+    && !(refundProcessing && (refundCents == null || refundCents >= orderTotal));
+  // Voiding one of several purchased labels sets reviewNeeded. The maker
+  // can still correct that box's tracking without starting another shipment.
+  const canRecordReplacement = onHold && order.reviewNeeded && status === "PENDING"
+    && method === "SHIPPING" && !!replacementBox && !!order.paidAt && !shippingPurged
+    && !order.deliveredAt && !caseUnresolved && !deauthorizedReviewHold && !labelHeld
+    && (paymentState === "PAID" || paymentState === "PARTIALLY_REFUNDED");
   // Keep tracking visible after shipment. Printing still requires clearance
   // on this snapshot and a fresh authorization at download time.
   const allowLabelDownload = order.labelDownloadAllowed && order.labelStatus === "PURCHASED"
     && canManageFulfillment && !caseUnresolved && !deauthorizedReviewHold && !order.buyerDataPurgedAt
-    && !claimPending && paymentState !== "FULLY_REFUNDED"
-    && !(refundProcessing && (refundCents ?? 0) >= orderTotal);
+    && paymentState !== "FULLY_REFUNDED";
   const due = order.paidAt && status === "PENDING" && !fulfillmentStopped &&
     !caseUnresolved && !deauthorizedReviewHold ? order.processingDeadline : null;
   const overdue = due != null && due < now;
@@ -248,12 +240,12 @@ export default async function SellerOrderDetailPage({
         </h1>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, externalRefund?.status)}
+            Placed <LocalDate date={order.createdAt} /> · {paymentLabel}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {refundHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState, externalRefund?.status)
+            {onHold ? "On hold" : suppressActiveFulfillment
+              ? paymentLabel
               : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
           {order.reviewNeeded && <Badge>Review needed</Badge>}
@@ -266,6 +258,10 @@ export default async function SellerOrderDetailPage({
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
           "A refund is awaiting confirmation. Do not ship, hand over the order or start another refund until it is resolved."
+        ) : canRecordReplacement ? (
+          "If this box already shipped, add its replacement tracking below. Contact support before shipping anything else."
+        ) : onHold ? (
+          "Contact support before preparing or handing over this order."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
@@ -274,7 +270,7 @@ export default async function SellerOrderDetailPage({
           "Shipping details were removed. Contact support before shipping this order."
         ) : providerRefundReview ? (
           "Check the refund status with support before taking further action."
-        ) : replacementBox && !deauthorizedReviewHold && (status === "PENDING" || status === "SHIPPED") ? (
+        ) : canManageFulfillment && replacementBox && !labelHeld && !deauthorizedReviewHold && (status === "PENDING" || status === "SHIPPED") ? (
           "Replacement tracking needed. Check the package details below."
         ) : order.reviewNeeded || deauthorizedReviewHold ? (
           `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}.`
@@ -320,7 +316,7 @@ export default async function SellerOrderDetailPage({
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE} Contact support before changing fulfillment.
         </div>
-      ) : order.reviewNeeded && (
+      ) : order.reviewNeeded && (!onHold || refundHold) && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {status === "PENDING" || status === "READY_FOR_PICKUP"
             ? "This order needs staff review before fulfillment. Contact support before shipping."
@@ -407,7 +403,7 @@ export default async function SellerOrderDetailPage({
               Case resolved:{" "}
               {activeCase.resolution === "REFUND_FULL" ? "full" : "partial"} refund {providerRefundReview ? "needs review" : refundProcessing ? "processing" : "issued"}
             </div>
-            {activeCase.refundAmountCents != null && (
+            {!refundProcessing && activeCase.refundAmountCents != null && (
               <div>
                 Refund amount:{" "}
                 <span className="font-medium">
@@ -756,7 +752,7 @@ export default async function SellerOrderDetailPage({
             orderTotalCents={orderTotal}
             amountNeedsReview={!hasStoredSubtotal}
             refundState={sellerRefundState}
-            alreadyRefundedCents={order.sellerRefundAmountCents ?? null}
+            alreadyRefundedCents={refundCents}
             providerRefundPending={providerRefundPending}
             providerRefundReview={providerRefundReview}
           />
@@ -767,14 +763,14 @@ export default async function SellerOrderDetailPage({
             currency={currency}
             orderTotalCents={orderTotal}
             refundState={paymentState === "REFUND_PROCESSING" ? "PROCESSING" : "RECORDED"}
-            alreadyRefundedCents={externalRefund.amountCents ?? null}
+            alreadyRefundedCents={refundCents}
             providerRefundPending={providerRefundPending}
             providerRefundReview={providerRefundReview}
           />
         )}
 
         {/* Actions */}
-        {canManageFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
+        {(canManageFulfillment || canRecordReplacement) && status !== "DELIVERED" && status !== "PICKED_UP" && (
           <section className="card-section p-4 space-y-3">
             <div className="font-medium">Fulfillment actions</div>
 

@@ -104,6 +104,30 @@ export async function readSellerOrderPage(
   return sellerOrderListPageFromRows(rows, limit);
 }
 
+// The summary amount alone cannot distinguish an ordinary sale from a
+// claim before its first provider event. Keep the actor and order checks
+// together and return only payment scalars. Detail rejects >100 lines.
+function summaryWithHandoff(actorUserId: string, role: "buyer" | "seller", source: Prisma.Sql) {
+  const detail = role === "buyer"
+    ? Prisma.sql`public.grainline_order_buyer_detail_v4`
+    : Prisma.sql`public.grainline_order_seller_detail_v5`;
+  return Prisma.sql`
+    SELECT page.*,
+      CASE WHEN page.fulfillment_status IN ('PENDING', 'READY_FOR_PICKUP')
+             AND page.item_count <= 100 THEN (
+        SELECT pg_catalog.jsonb_build_object(
+          'seller_refund_state', detail.seller_refund_state,
+          'seller_refund_amount_cents', detail.seller_refund_amount_cents,
+          'review_needed', detail.review_needed
+        )
+        FROM ${detail}(${actorUserId}, page.order_id) AS detail
+        WHERE detail.order_id = page.order_id
+      ) END AS handoff_payment
+    FROM ${source} AS page
+    ORDER BY page.created_at_epoch_millis DESC, page.order_id DESC
+  `;
+}
+
 export async function readBuyerOrderSummaryPage(
   input: {
     actorUserId: string;
@@ -126,30 +150,11 @@ export async function readBuyerOrderSummaryPage(
   const summary = direction === "newer"
     ? Prisma.sql`public.grainline_order_buyer_summary_after_page`
     : Prisma.sql`public.grainline_order_buyer_summary_page`;
-  // Before a provider event exists only the participant detail knows about
-  // an open claim. Read its payment fields in the same snapshot, only for
-  // possible handoffs. Never load addresses or full item lists into the app.
-  // Detail refuses >100 items. Keep those legacy summaries navigable.
-  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT page.*,
-      CASE WHEN page.fulfillment_status IN ('PENDING', 'READY_FOR_PICKUP')
-             AND page.item_count <= 100 THEN (
-        SELECT pg_catalog.jsonb_build_object(
-          'seller_refund_state', detail.seller_refund_state,
-          'seller_refund_amount_cents', detail.seller_refund_amount_cents,
-          'review_needed', detail.review_needed
-        )
-        FROM public.grainline_order_buyer_detail_v4(${actorUserId}, page.order_id) AS detail
-        WHERE detail.order_id = page.order_id
-      ) END AS handoff_payment
-    FROM ${summary}(
-      ${actorUserId},
-      ${limit},
-      ${cursor?.createdAtEpochMillis ?? null},
-      ${cursor?.orderId ?? null}
-    ) AS page
-    ORDER BY page.created_at_epoch_millis DESC, page.order_id DESC
-  `);
+  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(
+    summaryWithHandoff(actorUserId, "buyer", Prisma.sql`${summary}(
+      ${actorUserId}, ${limit}, ${cursor?.createdAtEpochMillis ?? null}, ${cursor?.orderId ?? null}
+    )`),
+  );
   return buyerOrderSummaryPageFromRows(rows, limit);
 }
 
@@ -172,27 +177,14 @@ export async function readSellerOrderSummaryPage(
   if (direction === "newer" && cursor === null) {
     throw new TypeError("Newer Order summary page requires a cursor");
   }
-  if (direction === "newer") {
-    const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-      SELECT *
-        FROM public.grainline_order_seller_summary_after_page(
-          ${actorUserId},
-          ${limit},
-          ${cursor?.createdAtEpochMillis ?? null},
-          ${cursor?.orderId ?? null}
-        )
-    `);
-    return sellerOrderSummaryPageFromRows(rows, limit);
-  }
-  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT *
-      FROM public.grainline_order_seller_summary_page(
-        ${actorUserId},
-        ${limit},
-        ${cursor?.createdAtEpochMillis ?? null},
-        ${cursor?.orderId ?? null}
-      )
-  `);
+  const summary = direction === "newer"
+    ? Prisma.sql`public.grainline_order_seller_summary_after_page`
+    : Prisma.sql`public.grainline_order_seller_summary_page`;
+  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(
+    summaryWithHandoff(actorUserId, "seller", Prisma.sql`${summary}(
+      ${actorUserId}, ${limit}, ${cursor?.createdAtEpochMillis ?? null}, ${cursor?.orderId ?? null}
+    )`),
+  );
   return sellerOrderSummaryPageFromRows(rows, limit);
 }
 
@@ -230,16 +222,11 @@ export async function readSellerOrderGroupPage(
   if (direction === "newer" && cursor === null) {
     throw new TypeError("Newer Order summary page requires a cursor");
   }
-  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT *
-      FROM public.grainline_order_seller_group_page(
-        ${actorUserId},
-        ${input.group},
-        ${limit},
-        ${cursor?.createdAtEpochMillis ?? null},
-        ${cursor?.orderId ?? null},
-        ${direction === "newer"}
-      )
-  `);
+  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(
+    summaryWithHandoff(actorUserId, "seller", Prisma.sql`public.grainline_order_seller_group_page(
+      ${actorUserId}, ${input.group}, ${limit}, ${cursor?.createdAtEpochMillis ?? null},
+      ${cursor?.orderId ?? null}, ${direction === "newer"}
+    )`),
+  );
   return sellerOrderGroupPageFromRows(rows, limit, input.group);
 }

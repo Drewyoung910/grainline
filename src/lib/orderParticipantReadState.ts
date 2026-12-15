@@ -50,16 +50,19 @@ export type OrderSummaryItem = Readonly<{
   sellerName: string;
 }>;
 
-export type BuyerOrderSummaryRow = BuyerOrderListRow & Readonly<{
+type SummaryPayment = Readonly<{
   sellerRefundState: ReturnType<typeof participantPaymentFromRow>["sellerRefundState"] | null;
   reviewNeeded: boolean;
+}>;
+
+export type BuyerOrderSummaryRow = BuyerOrderListRow & SummaryPayment & Readonly<{
   labelCarrier: string | null;
   labelTrackingNumber: string | null;
   itemCount: number;
   items: OrderSummaryItem[];
 }>;
 
-export type SellerOrderSummaryRow = SellerOrderListRow & Readonly<{
+export type SellerOrderSummaryRow = SellerOrderListRow & SummaryPayment & Readonly<{
   itemCount: number;
   items: OrderSummaryItem[];
 }>;
@@ -242,6 +245,15 @@ export function sellerOrderListPageFromRows(
   };
 }
 
+function summaryPayment(value: Record<string, unknown>, row: BuyerOrderListRow) {
+  const payment = value.handoff_payment;
+  if (payment != null && !isRecord(payment)) throw new TypeError("Order handoff payment is invalid");
+  // A claim may explicitly mask the summary amount. Never restore it with ??.
+  return payment == null
+    ? { sellerRefundState: null, sellerRefundAmountCents: row.sellerRefundAmountCents, reviewNeeded: false }
+    : participantPaymentFromRow(payment);
+}
+
 export function buyerOrderSummaryPageFromRows(
   values: unknown[],
   requestedLimit: number,
@@ -251,15 +263,9 @@ export function buyerOrderSummaryPageFromRows(
     rows: page.rows.map((row, index) => {
       const value = values[index];
       if (!isRecord(value)) throw new TypeError("Buyer Order summary row is invalid");
-      const payment = value.handoff_payment;
-      if (payment != null && !isRecord(payment)) throw new TypeError("Order handoff payment is invalid");
-      const handoff = payment == null ? null : participantPaymentFromRow(payment);
       return {
         ...row,
-        // Do not fall back to the raw summary amount during an open claim.
-        sellerRefundAmountCents: handoff ? handoff.sellerRefundAmountCents : row.sellerRefundAmountCents,
-        sellerRefundState: handoff?.sellerRefundState ?? null,
-        reviewNeeded: handoff?.reviewNeeded ?? false,
+        ...summaryPayment(value, row),
         labelCarrier: optionalText(value.label_carrier, "label carrier", 100),
         labelTrackingNumber: optionalText(
           value.label_tracking_number,
@@ -282,7 +288,7 @@ export function sellerOrderSummaryPageFromRows(
     rows: page.rows.map((row, index) => {
       const value = values[index];
       if (!isRecord(value)) throw new TypeError("Seller Order summary row is invalid");
-      return { ...row, ...summaryItems(value) };
+      return { ...row, ...summaryPayment(value, row), ...summaryItems(value) };
     }),
     cursor: page.cursor,
   };

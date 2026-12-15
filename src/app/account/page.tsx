@@ -10,7 +10,7 @@ import ClickTracker from "@/components/ClickTracker";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCentsForSummary } from "@/lib/orderTotals";
-import { buyerPaymentPresentation } from "@/lib/orderPaymentPresentation";
+import { participantPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import { listOwnerSavedSearches } from "@/lib/savedSearchOwnerAccess";
 import { sellerOwnerSavedListingPage } from "@/lib/sellerSavedListingAccess";
 import { formatCurrencyCents } from "@/lib/money";
@@ -65,7 +65,7 @@ async function AccountPageContent() {
 
   const refunds = await buyerRefundOutcomes(me.id, lookbackOrders.map((order) => order.id));
   function paymentFor(order: (typeof lookbackOrders)[number]) {
-    return buyerPaymentPresentation(order, orderTotalCentsForSummary(order), refunds.get(order.id));
+    return participantPaymentPresentation(order, orderTotalCentsForSummary(order), refunds.get(order.id));
   }
 
   const onItsWay = activeOrder(lookbackOrders, (order) => {

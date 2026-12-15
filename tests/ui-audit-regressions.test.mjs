@@ -7,7 +7,7 @@ import * as listingPrice from "../src/lib/listingPrice.ts";
 const { parseSmartSearch } = await import("../src/lib/smartSearch.ts");
 const { cleanBrowsePriceInput } = loadWithStubs("src/lib/browsePriceInput.ts", { "@/lib/listingPrice": listingPrice });
 const { formatSnippet } = await import("../src/lib/messageSnippet.ts");
-const { orderRefundedAway, workshopAttentionRows } = await import("../src/lib/workshopQueue.ts");
+const { workshopPayment, workshopAttentionRows } = await import("../src/lib/workshopQueue.ts");
 const { workshopNavGroups, accountNavGroups } = await import("../src/lib/workspaceNav.ts");
 
 const source = (path) => readFileSync(path, "utf8");
@@ -144,10 +144,10 @@ describe("Workshop overview", () => {
   });
 
   it("marks a fully refunded unshipped order the way the sales list does", () => {
-    assert.equal(orderRefundedAway(paidOrder, null), false);
-    assert.equal(orderRefundedAway({ ...paidOrder, sellerRefundAmountCents: 1000 }, null), true);
-    assert.equal(orderRefundedAway({ ...paidOrder, sellerRefundAmountCents: 400 }, null), false);
-    assert.equal(orderRefundedAway({ ...paidOrder, sellerRefundAmountCents: 1000, fulfillmentStatus: "DELIVERED" }, null), false);
+    assert.equal(workshopPayment(paidOrder, null).settled, false);
+    assert.equal(workshopPayment({ ...paidOrder, sellerRefundAmountCents: 1000 }, null).settled, true);
+    assert.equal(workshopPayment({ ...paidOrder, sellerRefundAmountCents: 400 }, null).settled, false);
+    assert.equal(workshopPayment({ ...paidOrder, sellerRefundAmountCents: 1000, fulfillmentStatus: "DELIVERED" }, null).settled, false);
   });
 
   it("keeps Notifications in My account without a shortcut that ejects makers from Workshop", () => {

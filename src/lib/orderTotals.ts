@@ -40,7 +40,7 @@ export function orderTotalCents(
   );
 }
 
-// A buyer list includes at most five checkout snapshots. Reconstruct a
+// A participant list includes at most five checkout snapshots. Reconstruct a
 // missing subtotal only if every line is present and the total is exact.
 export function orderTotalCentsForSummary(order: OrderTotalInput & {
   itemCount: number;

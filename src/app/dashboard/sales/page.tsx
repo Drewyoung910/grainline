@@ -8,13 +8,8 @@ import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import type { FulfillmentStatus } from "@prisma/client";
 import LocalDate from "@/components/LocalDate";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
-import { orderTotalCents } from "@/lib/orderTotals";
-import {
-  refundPausesHandoff,
-  orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
-  suppressActiveFulfillmentForPaymentState,
-} from "@/lib/orderPaymentPresentation";
+import { orderTotalCentsForSummary } from "@/lib/orderTotals";
+import { participantPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
@@ -253,30 +248,14 @@ async function SalesContent({
           <ul className="space-y-4">
             {orders.map((o) => {
               const myItems = o.items;
-              const mySubtotalCents = o.itemsSubtotalCents;
               const currency = o.currency ?? DEFAULT_CURRENCY;
-              // Orders are durably single-seller; use the complete checkout subtotal,
-              // not the five item summaries rendered on this list card.
-              const orderTotal = orderTotalCents(o, { itemsSubtotalCents: mySubtotalCents });
+              const orderTotal = orderTotalCentsForSummary(o);
               const status = o.fulfillmentStatus ?? "PENDING";
-              const refundOutcome = refundOutcomes.get(o.id) ?? null;
-              const refundAmountCents =
-                o.sellerRefundAmountCents ?? refundOutcome?.amountCents ?? null;
-              const paymentState = orderPaymentPresentationState({
-                paid: o.paidAt != null,
-                orderTotalCents: orderTotal,
-                refundAmountCents,
-                // The bounded summary exposes an amount only after local record
-                // finalization; pending provider state comes from refundOutcome.
-                refundRecorded: o.sellerRefundAmountCents != null,
-                providerRefundStatus: refundOutcome?.status,
-              });
+              const {
+                paymentState, paymentLabel, refundAmountCents, providerStatus,
+                onHold: refundHold, settled: suppressActiveFulfillment,
+              } = participantPaymentPresentation(o, orderTotal, refundOutcomes.get(o.id));
               const refundProcessing = paymentState === "REFUND_PROCESSING";
-              const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
-                paymentState,
-                status,
-              );
-              const refundHold = refundPausesHandoff(paymentState, refundAmountCents, orderTotal, status, refundOutcome?.status);
               // The list has a processing deadline for both methods. Only
               // the detail read tells us whether this piece needs shipping.
               const due = "shipBy" in o && o.shipBy instanceof Date && status === "PENDING"
@@ -308,7 +287,7 @@ async function SalesContent({
                       <div className="text-neutral-500">
                         <LocalDate date={o.createdAt} />
                         {/* The badge already says Fully refunded; don't repeat it. */}
-                        {!suppressActiveFulfillment && ` · ${orderPaymentPresentationLabel(paymentState, refundOutcome?.status)}`}
+                        {!suppressActiveFulfillment && ` · ${paymentLabel}`}
                       </div>
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}
@@ -321,7 +300,7 @@ async function SalesContent({
                       )}
                     </div>
                     <div className="text-sm font-semibold">
-                      {fmtMoney(orderTotal, currency)}
+                      {orderTotal == null ? "Total unavailable" : fmtMoney(orderTotal, currency)}
                     </div>
                   </div>
 
@@ -363,7 +342,7 @@ async function SalesContent({
                   {(refundAmountCents ?? 0) > 0 && (
                     <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
                       <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
-                        {refundOutcome?.status === "needs_review" ? "Under review" : refundProcessing ? "Refund processing" : "Refund issued"}
+                        {providerStatus === "needs_review" ? "Under review" : refundProcessing ? "Refund processing" : "Refund issued"}
                       </span>
                       <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
                         {refundProcessing ? "" : "-"}{fmtMoney(refundAmountCents!, currency)}

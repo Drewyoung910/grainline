@@ -44,6 +44,15 @@ order. A missing detail or an order above the detail limit of 100 lines
 cannot trigger a pickup invitation. Shipped and completed rows skip the
 detail call. No changes to the migration, roles or grants are required.
 
+The same statement wrapper now applies to the seller's grouped Sales
+pages, older summary pages and Workshop queue. Each uses its own authorized
+list as the source. Only the buyer path calls `grainline_order_buyer_detail_v4`.
+The seller path calls `grainline_order_seller_detail_v5`. For both paths the
+subquery returns only the refund state, refund amount and review flag,
+matching the order ID and binding the same actor. A missing snapshot cannot
+put an active order on the maker's preparation queue. Seller group membership
+and counts still come from the existing group function.
+
 There is still database work per eligible row. The [local timing
 comparison](analytics-review-20261212.md#december-14-buyer-order-history)
 and the staging checks cover the tradeoff. When the participant authority

@@ -79,7 +79,7 @@ export function refundPausesHandoff(
     && ((fulfillmentStatus ?? "PENDING") === "PENDING" || fulfillmentStatus === "READY_FOR_PICKUP");
 }
 
-type BuyerPayment = {
+type ParticipantPayment = {
   currency: string;
   paidAt: Date | null;
   sellerRefundState: SellerRefundDisplayState | null;
@@ -87,12 +87,12 @@ type BuyerPayment = {
   reviewNeeded: boolean;
   fulfillmentStatus?: string;
 };
-type RefundOutcome = { amountCents: number | null; currency: string; status: string | null };
+export type RefundOutcome = { amountCents: number | null; currency: string; status: string | null };
 
-// Buyer-facing display only. Never infer a completed refund from a claim,
+// Participant display only. Never infer a completed refund from a claim,
 // a contradictory amount, or a provider success with no usable amount.
-export function buyerPaymentPresentation(
-  order: BuyerPayment,
+export function participantPaymentPresentation(
+  order: ParticipantPayment,
   total: number | null,
   refund?: RefundOutcome | null,
 ) {
@@ -102,10 +102,11 @@ export function buyerPaymentPresentation(
   const amount = refund ? refund.amountCents : local;
   const claimPending = order.sellerRefundState === "PROCESSING";
   const recorded = order.sellerRefundState === "RECORDED" || local != null;
+  const differingAmounts = local != null && amount != null && local !== amount;
   const mismatch = order.sellerRefundState === "AMBIGUOUS"
     || (refund != null && refund.currency !== order.currency)
     || (amount != null && (total == null || !Number.isSafeInteger(amount) || amount <= 0 || amount > total))
-    || (isFinalRefundStatus(refund?.status) && (amount == null || (local != null && local !== amount)))
+    || (isFinalRefundStatus(refund?.status) && (amount == null || differingAmounts))
     || (!refund && recorded && amount == null);
   const providerStatus = mismatch ? "needs_review" : refund?.status;
   const paymentState = orderPaymentPresentationState({
@@ -117,8 +118,11 @@ export function buyerPaymentPresentation(
     providerRefundStatus: providerStatus,
   });
   const settled = suppressActiveFulfillmentForPaymentState(paymentState, order.fulfillmentStatus);
+  // A non-final event can be just one part of a larger refund. Do not
+  // publish either amount or reopen work based on the smaller amount.
   const refundHold = refundPausesHandoff(
-    paymentState, amount, total ?? 0, order.fulfillmentStatus, providerStatus, claimPending || amount == null,
+    paymentState, amount, total ?? 0, order.fulfillmentStatus, providerStatus,
+    claimPending || amount == null || differingAmounts,
   );
   // A general review is a reason to avoid promising a handoff. It is
   // not itself a refund or a prohibition on confirming actual receipt.
@@ -131,6 +135,6 @@ export function buyerPaymentPresentation(
   return {
     paymentState, paymentLabel, providerStatus, onHold, refundHold, settled,
     // An earlier partial event does not price a new, unresolved claim.
-    refundAmountCents: mismatch || unavailable || claimPending ? null : amount,
+    refundAmountCents: mismatch || differingAmounts || unavailable || claimPending ? null : amount,
   };
 }

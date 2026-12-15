@@ -9,7 +9,7 @@ import LocalDate from "@/components/LocalDate";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCentsForSummary } from "@/lib/orderTotals";
-import { buyerPaymentPresentation } from "@/lib/orderPaymentPresentation";
+import { participantPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { BuyerOrdersSkeleton } from "@/components/SellerRouteSkeletons";
 import { Suspense } from "react";
@@ -80,7 +80,7 @@ async function OrdersContent() {
             const {
               paymentState, paymentLabel, refundAmountCents, providerStatus,
               settled: suppressActiveFulfillment,
-            } = buyerPaymentPresentation(o, total, refundOutcomes.get(o.id));
+            } = participantPaymentPresentation(o, total, refundOutcomes.get(o.id));
 
             return (
               <li key={o.id} className="card-section">

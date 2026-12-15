@@ -41,7 +41,7 @@ import * as orderState from "../../src/lib/orderStaffReadState.ts";
 import * as sqlErrors from "../../src/lib/prismaRawSqlError.ts";
 import { stripeWebhookEventReservationFromRows, stripeWebhookCompletionFromRows } from "../../src/lib/stripeWebhookEventState.ts";
 import { orderPaymentRefundOutcomesFromRows } from "../../src/lib/orderPaymentEventReadState.ts";
-import { workshopPaymentState, ordersAwaitingFulfillment } from "../../src/lib/workshopQueue.ts";
+import { workshopPayment, ordersAwaitingFulfillment } from "../../src/lib/workshopQueue.ts";
 import { latestSuccessfulRefund } from "../../src/lib/stripeWebhookState.ts";
 import { applySignedDisputeWebhook, applySignedRefundWebhook, observeSignedRefund } from "../../src/lib/orderPaymentSignedWebhook.ts";
 import { refundPausesHandoff, orderPaymentPresentationState } from "../../src/lib/orderPaymentPresentation.ts";
@@ -96,6 +96,24 @@ async function proveBuyerHistory() {
   assert.equal(first.rows[0].id, id);
   assert.equal(first.rows[0].sellerRefundState, "PROCESSING");
   assert.equal(first.rows[0].sellerRefundAmountCents, null);
+  const sales = loadWithStubs("src/lib/orderParticipantReadAuthority.ts", {
+    "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
+    "@/lib/dbUserContextState": await import("../../src/lib/dbUserContextState.ts"),
+    "@/lib/orderParticipantReadState": await import("../../src/lib/orderParticipantReadState.ts"),
+  });
+  const seller = { actorUserId: "maker", limit: 1 };
+  for (const read of [sales.readSellerOrderSummaryPage, sales.readSellerOrderGroupPage]) {
+    const input = { ...seller, group: "ALL" };
+    const page = await read(input);
+    assert.equal(page.rows[0].id, id);
+    assert.equal(page.rows[0].sellerRefundState, "PROCESSING");
+    assert.equal(page.rows[0].sellerRefundAmountCents, null);
+    assert.deepEqual(ordersAwaitingFulfillment(page.rows, new Map()), []);
+    const older = await read({ ...input, cursor: page.cursor });
+    assert.notEqual(older.rows[0].id, id);
+    assert.deepEqual(await read({ ...input, cursor: older.cursor, direction: "newer" }), page);
+    assert.deepEqual((await read({ ...input, actorUserId: "buyer" })).rows, []);
+  }
   const second = await history.read({ ...buyer, cursor: first.cursor });
   assert.notEqual(second.rows[0].id, id);
   const back = await history.read({ ...buyer, cursor: second.cursor, direction: "newer" });
@@ -120,7 +138,7 @@ async function proveBuyerHistory() {
   assert.equal(legacy.rows[0].items.length, 5);
   assert.equal(legacy.rows[0].sellerRefundState, null);
   assert.match(await history.render("buyer", "src/app/account/orders/page.tsx"), /Check order details/);
-  console.log("Verified buyer history before a provider event, both cursors, isolation and oversized orders");
+  console.log("Verified participant history and Workshop before provider events, both cursors, isolation and oversized orders");
 }
 
 async function begin(eventId, chargeId) {
@@ -232,9 +250,11 @@ async function recurringIdentity(id, after) {
     const buyers = orderPaymentRefundOutcomesFromRows(await app.$queryRaw`
       SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('buyer', ARRAY[${id}::text])`);
     assert.deepEqual(outcomes, buyers);
-    const { rows: [queueOrder] } = await owner.query(`SELECT id, "paidAt", "itemsSubtotalCents", "shippingAmountCents",
+    const { rows: [queueOrder] } = await owner.query(`SELECT id, currency, "paidAt", "itemsSubtotalCents", "shippingAmountCents",
       "taxAmountCents", "giftWrappingPriceCents", "sellerRefundAmountCents", "fulfillmentStatus" FROM public."Order" WHERE id=$1`, [id]);
-    assert.equal(workshopPaymentState(queueOrder, outcomes.get(id)), "ON_HOLD");
+    const workshop = workshopPayment(queueOrder, outcomes.get(id));
+    assert.equal(workshop.onHold, true);
+    assert.equal(workshop.refundAmountCents, null);
     assert.deepEqual(ordersAwaitingFulfillment([queueOrder], outcomes), []);
     const { rows: [raw] } = await owner.query(`SELECT status, "amountCents", metadata->>'totalRefundedCents' AS total
       FROM public."OrderPaymentEvent" WHERE "stripeEventId"=$1`, [input.eventId]);
@@ -2341,12 +2361,12 @@ async function proveLateUpdates(staff, staffClient) {
   await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_later' WHERE id='later'`);
   await observe(id, "a", now - 5, 12999, 12999);
   await owner.query(`UPDATE public."Order" SET "reviewNeeded"=false, "reviewNote"='Preserve evidence' WHERE id='later'`);
-  const snapshot = async () => (await owner.query(`SELECT "sellerRefundId","sellerRefundAmountCents",
+  const snapshot = async () => (await owner.query(`SELECT currency, "sellerRefundId","sellerRefundAmountCents",
     "paymentRefundBlocked","fulfillmentStatus","refundClaimId", "paidAt", "itemsSubtotalCents",
     "shippingAmountCents", "taxAmountCents", "giftWrappingPriceCents", id FROM public."Order" WHERE id='later'`)).rows[0];
   const before = await snapshot();
   assert.equal(before.refundClaimId, null);
-  assert.equal(workshopPaymentState(before, await read()), "FULLY_REFUNDED");
+  assert.equal(workshopPayment(before, await read()).paymentState, "FULLY_REFUNDED");
   const { claimGeneration: gen } = await reserve(event);
   await proveCaseAmounts(lifecycle, staffClient);
   // Refund failure can arrive before charge.refunded. Never create a payment
@@ -2461,7 +2481,7 @@ async function proveLateUpdates(staff, staffClient) {
   await assert.rejects(apply(event), /receipt no longer current/);
   const pending = await read();
   assert.equal(pending.status, "needs_review");
-  assert.equal(workshopPaymentState(before, pending), "ON_HOLD");
+  assert.equal(workshopPayment(before, pending).onHold, true);
   assert.deepEqual(ordersAwaitingFulfillment([before], new Map([[id, pending]])), []);
   assert.deepEqual(await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('maker',ARRAY['later'])`, []);
   assert.deepEqual(await app.$queryRaw`SELECT * FROM public.grainline_order_payment_seller_refund_outcomes('buyer',ARRAY['later'])`, []);
