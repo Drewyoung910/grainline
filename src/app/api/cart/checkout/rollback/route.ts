@@ -8,6 +8,7 @@ import {
   rateLimitResponse,
   safeRateLimit,
 } from "@/lib/ratelimit";
+import { isCheckoutSessionId } from "@/lib/checkoutSessionHandle";
 import { stripe } from "@/lib/stripe";
 import {
   restoreBuyerExpiredCheckoutStockOnce,
@@ -22,7 +23,7 @@ import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 
 const RollbackSchema = z.object({
-  sessionIds: z.array(z.string().min(1)).min(1).max(20),
+  sessionIds: z.array(z.string().refine(isCheckoutSessionId)).min(1).max(20),
 });
 
 export const runtime = "nodejs";
@@ -101,6 +102,10 @@ export async function POST(req: Request) {
         string,
         string | undefined
       >;
+      if (session.id !== sessionId || session.mode !== "payment" || session.ui_mode !== "embedded") {
+        results.push({ sessionId, status: "failed", reason: "retrieve_failed" });
+        continue;
+      }
       if (metadata.buyerId !== me.id) {
         results.push({ sessionId, status: "failed", reason: "not_found" });
         continue;
@@ -124,10 +129,21 @@ export async function POST(req: Request) {
         continue;
       }
 
+      if (session.payment_status !== "unpaid") {
+        results.push({ sessionId, status: "failed", reason: "retrieve_failed" });
+        continue;
+      }
       let shouldRestore = session.status === "expired";
       if (session.status === "open") {
         try {
-          await stripe.checkout.sessions.expire(sessionId);
+          const expired = await stripe.checkout.sessions.expire(sessionId);
+          // The retrieval predates the cancellation. Restore stock only for
+          // the exact unpaid Session that Stripe confirms has expired.
+          if (expired.id !== sessionId || expired.status !== "expired" ||
+              expired.payment_status !== "unpaid") {
+            results.push({ sessionId, status: "failed", reason: "expire_failed" });
+            continue;
+          }
           shouldRestore = true;
         } catch (error) {
           Sentry.captureException(error, {

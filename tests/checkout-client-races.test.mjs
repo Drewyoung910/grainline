@@ -7,7 +7,7 @@ import ts from "typescript";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
 import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
-import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
+import { cartResumeGroup, heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_CHECKOUT_UI_BASELINE_ROOT || process.cwd(), file);
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -71,7 +71,7 @@ function creationFixture(kind, response, ports = {}) {
     setSessionId: record("session"), setStep: record("step"),
     fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
     rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true }; },
-    hasBlockingCartChange: false,
+    heldCheckout: null, hasBlockingCartChange: false,
     groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", items: [{ listing: {} }] }],
     selectedRates: { "fixture-maker": { objectId: "fixture-rate", token: "fixture-token" } }, giftBySeller: {},
     checkoutAttemptRef: { current: 0 }, newCheckoutGroupId: () => "fixture-group",
@@ -280,7 +280,7 @@ test("browser history invalidates cart creation before it shows the previous ste
 
   const calls = [];
   const scope = {
-    lastUrlStepRef: { current: "shipping" },
+    heldCheckout: null, lastUrlStepRef: { current: "shipping" },
     urlStep: "address",
     step: "shipping",
     creatingSessionRef: { current: true },
@@ -391,7 +391,7 @@ test("a held-checkout response parsed after leaving cannot navigate back to the 
   const calls = [];
   const routeActiveRef = { current: true };
   const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
-    fetch: async () => ({ ok: true, json: () => body.promise }), heldCheckoutFromResume, routeActiveRef,
+    fetch: async () => ({ ok: true, json: () => body.promise }), cartResumeGroup, heldCheckoutFromResume, routeActiveRef,
     setHeldCheckout: (held) => calls.push(["held", held]), setStep: (step) => calls.push(["step", step]),
     router: { replace: (href) => calls.push(["navigate", href]) }, setCheckingHeldCheckout() {},
   });
@@ -771,4 +771,18 @@ test("a stale resume failure cannot stop the new cart's status check or display 
   pending.reject(new Error("old account"));
   assert.equal(await result, "aborted");
   assert.deepEqual(events, [true, null]);
+});
+
+test("a temporarily unverifiable group offers a status check without cancellation IDs", async () => {
+  const held = [];
+  const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
+    fetch: async () => ({ ok: false, status: 503 }),
+    cartResumeGroup, routeActiveRef: { current: true }, setHeldCheckout: value => held.push(value),
+    setStep() {}, router: { replace() {} }, setCheckingHeldCheckout() {},
+  });
+  await find(new AbortController().signal);
+  assert.deepEqual(held, [{ sellerIds: [], sessionIds: [], unverified: true }]);
+  const f = creationFixture("cart", readySession, { heldCheckout: held[0] });
+  await f.proceed();
+  assert.equal(f.calls.some(([key]) => key === "fetch"), false);
 });

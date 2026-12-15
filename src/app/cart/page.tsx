@@ -487,9 +487,8 @@ function CartPage() {
 
   // A checkout this buyer left open, which still holds their pieces. Looked up
   // before the first paint so a held piece never flashes as out of stock.
-  const [heldCheckout, setHeldCheckout] = React.useState<HeldCheckout | null>(
-    null,
-  );
+  const [accountHold, setHeldCheckout] = React.useState<HeldCheckout | null>(null);
+  const heldCheckout = needsSignIn ? null : accountHold;
   const [checkingHeldCheckout, setCheckingHeldCheckout] = React.useState(
     () => searchParams.get("step") !== "payment",
   );
@@ -654,7 +653,7 @@ function CartPage() {
         sellerIds: unresolvedSecrets.map((entry) => entry.sellerId),
         sessionIds: unresolvedSecrets.map((entry) => entry.sessionId),
         cleanupOnly: true,
-        processing: true,
+        processing: rollback.processingSessionIds,
       });
       setStep("review");
       router.replace("/cart", { scroll: false });
@@ -723,7 +722,11 @@ function CartPage() {
       });
       if (signal.aborted || generation !== resumeGenerationRef.current) return "aborted";
       if (res.status === 401) {
+        setClientSecrets([]);
+        setHeldCheckout(null);
+        setStep("review");
         setNeedsSignIn(true);
+        router.replace("/cart", { scroll: false });
         return "failed";
       }
       const data = await res.json();
@@ -736,23 +739,19 @@ function CartPage() {
         completedSessionIds: resumedCompletedIds,
         processingSessions: resumedProcessingSessions,
       } = group;
+      // A missing lock (or another checkout for the same shop) does not
+      // establish what happened to a previously processing payment.
+      const confirmed = new Set(resumedCompletedIds);
+      const pending = new Set(resumedProcessingSessions.map(entry => entry.sessionId));
+      const priorPayments = [...completedSessionIds, ...(heldCheckout?.processing ?? [])];
+      if (priorPayments.some(id => !confirmed.has(id) && !pending.has(id))) {
+        throw new Error("We couldn’t confirm the earlier payment. Check your orders before paying again.");
+      }
       if (resumedProcessingSessions.length > 0) {
-        const heldEntries = [
-          ...resumedSecrets.map((entry) => ({
-            sellerId: entry.sellerId,
-            sessionId: entry.sessionId,
-          })),
-          ...resumedProcessingSessions,
-        ];
         setClientSecrets([]);
         setCurrentPaymentIndex(0);
         setCompletedSessionIds(new Set(resumedCompletedIds));
-        setHeldCheckout({
-          sellerIds: heldEntries.map((entry) => entry.sellerId),
-          sessionIds: heldEntries.map((entry) => entry.sessionId),
-          cleanupOnly: true,
-          processing: true,
-        });
+        setHeldCheckout(heldCheckoutFromResume(group));
         setStep("review");
         router.replace("/cart", { scroll: false });
         return "processing";
@@ -800,6 +799,14 @@ function CartPage() {
     } catch (err) {
       if (signal.aborted || generation !== resumeGenerationRef.current ||
           (err instanceof DOMException && err.name === "AbortError")) return "aborted";
+      // A failed recheck must not leave an old form or cancel action active.
+      if (!heldCheckout?.processing) {
+        setClientSecrets([]);
+        setCurrentPaymentIndex(0);
+        setHeldCheckout({ sellerIds: [], sessionIds: [], unverified: true });
+        setStep("review");
+        router.replace("/cart", { scroll: false });
+      }
       setError((err as Error).message);
       return "failed";
     } finally {
@@ -813,15 +820,21 @@ function CartPage() {
         cache: "no-store",
         signal,
       });
-      if (!res.ok) return;
-      const held = heldCheckoutFromResume(await res.json());
+      if (res.status === 401) return;
+      const group = res.ok ? cartResumeGroup(await res.json()) : null;
+      const held = group
+        ? heldCheckoutFromResume(group)
+        : { sellerIds: [], sessionIds: [], unverified: true };
       if (signal.aborted || !routeActiveRef.current) return;
       if (!held) return;
+      if (group?.completedSessionIds.length) setCompletedSessionIds(new Set(group.completedSessionIds));
       setHeldCheckout(held);
       setStep("review");
       router.replace("/cart", { scroll: false });
     } catch {
-      // The cart still works without this; a second checkout is refused anyway.
+      if (signal.aborted || !routeActiveRef.current) return;
+      setHeldCheckout({ sellerIds: [], sessionIds: [], unverified: true });
+      setStep("review");
     } finally {
       if (!signal.aborted) setCheckingHeldCheckout(false);
     }
@@ -835,7 +848,7 @@ function CartPage() {
   }
 
   async function cancelHeldCheckout() {
-    if (!heldCheckout || cancellingHeldCheckout) return;
+    if (!heldCheckout || heldCheckout.processing || heldCheckout.unverified || cancellingHeldCheckout) return;
     setCancellingHeldCheckout(true);
     setError(null);
     try {
@@ -855,7 +868,7 @@ function CartPage() {
           setHeldCheckout({
             ...heldCheckout,
             cleanupOnly: true,
-            processing: true,
+            processing: rollback.processingSessionIds,
           });
           setError(
             "That payment is still processing. Check its status before changing the cart.",
@@ -910,6 +923,10 @@ function CartPage() {
       urlStep === "address" || urlStep === "shipping" || urlStep === "payment"
         ? urlStep
         : "review";
+    if (heldCheckout && stepFromUrl !== "review") {
+      router.replace("/cart", { scroll: false });
+      return;
+    }
     if (stepFromUrl === step) return;
     if (step === "payment") {
       // Leaving payment must release the hold, as "Back to shipping" does. Once a
@@ -1089,6 +1106,7 @@ function CartPage() {
   }, []);
 
   async function setQuantity(cartItemId: string, quantity: number) {
+    if (heldCheckout?.processing || heldCheckout?.unverified) return false;
     setError(null);
     if (needsSignIn) {
       const result = updateAnonymousCartItem(cartItemId, quantity);
@@ -1120,7 +1138,7 @@ function CartPage() {
           setHeldCheckout({
             ...heldCheckout,
             cleanupOnly: true,
-            processing: true,
+            processing: rollback.processingSessionIds,
           });
           throw new Error(
             "We couldn't update this cart while its payment is still processing. Check its status first.",
@@ -1221,6 +1239,7 @@ function CartPage() {
   }
 
   async function refreshChangedPrices() {
+    if (heldCheckout?.processing || heldCheckout?.unverified) return;
     const changedItems = items.filter(
       (item) => item.priceChanged && !item.variantUnavailable,
     );
@@ -1239,7 +1258,7 @@ function CartPage() {
           setHeldCheckout({
             ...heldCheckout,
             cleanupOnly: true,
-            processing: true,
+            processing: rollback.processingSessionIds,
           });
           throw new Error(
             "We couldn't update prices while this payment is still processing. Check its status first.",
@@ -1301,12 +1320,9 @@ function CartPage() {
 
   // While a reload, a quantity change or a removal is in flight, quantity
   // and Remove controls wait, so two updates (and their reloads) cannot race.
-  const cartBusy =
-    loading ||
-    acceptingPrices ||
-    removingIds.size > 0 ||
-    pendingQuantities.size > 0 ||
-    stepDrafts.size > 0;
+  const holdControlsBusy = resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
+    pendingQuantities.size > 0 || removingIds.size > 0 || stepDrafts.size > 0;
+  const cartBusy = loading || holdControlsBusy || Boolean(heldCheckout?.processing || heldCheckout?.unverified);
 
   const removeItem = (cartItemId: string) => {
     if (removingIds.has(cartItemId)) return;
@@ -1378,7 +1394,7 @@ function CartPage() {
     );
   }
 
-  if (items.length === 0) {
+  if (items.length === 0 && !heldCheckout && !resumingCheckout && !error) {
     return (
       <CartEmptyState>
         <Link href="/browse" className="btn btn-primary">
@@ -1702,7 +1718,9 @@ function CartPage() {
         />
         {heldCheckout && (
           <p className="mt-2 text-xs text-amber-700">
-            {heldCheckout.processing
+            {heldCheckout.unverified
+              ? "Check payment status before changing gift options."
+              : heldCheckout.processing
               ? "Gift options can't be changed while payment is processing. Check payment status first."
               : "Cancel this checkout before changing gift options."}
           </p>
@@ -1729,7 +1747,7 @@ function CartPage() {
 
   // Create checkout sessions for all sellers
   async function handleProceedToPayment() {
-    if (!shippingAddress || creatingSessionRef.current) return;
+    if (!shippingAddress || creatingSessionRef.current || heldCheckout) return;
     if (hasBlockingCartChange) {
       setError("Review the changes in your cart before checking out.");
       setStep("review");
@@ -1997,18 +2015,23 @@ function CartPage() {
           {heldCheckout && (
             <div className="flex flex-col gap-3 rounded-xl bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:items-center sm:justify-between">
               <span>
-                {heldCheckout.cleanupOnly
+                {heldCheckout.unverified
+                  ? "We couldn’t verify every payment. Check your orders before paying again."
+                  : heldCheckout.cleanupOnly
                   ? heldCheckout.processing
                     ? "Your payment is still processing. Your pieces remain held while we wait for confirmation."
                     : "Checkout cleanup needs another try before you can change this cart."
                   : "You have a checkout in progress. Your pieces are held for you until it finishes or expires."}
               </span>
               <div className="flex shrink-0 flex-wrap gap-2">
-                {heldCheckout.processing ? (
+                {(heldCheckout.unverified || heldCheckout.processing) && (
+                  <Link href="/dashboard/orders" className="btn btn-secondary btn-sm">View orders</Link>
+                )}
+                {heldCheckout.unverified || heldCheckout.processing ? (
                   <button
                     type="button"
                     onClick={() => void continueHeldCheckout()}
-                    disabled={resumingCheckout || cancellingHeldCheckout}
+                    disabled={holdControlsBusy}
                     className="btn btn-secondary btn-sm"
                   >
                     {resumingCheckout ? "Checking..." : "Check payment status"}
@@ -2017,17 +2040,17 @@ function CartPage() {
                   <button
                     type="button"
                     onClick={() => void continueHeldCheckout()}
-                    disabled={resumingCheckout || cancellingHeldCheckout}
+                    disabled={holdControlsBusy}
                     className="btn btn-primary btn-sm"
                   >
                     Continue to payment
                   </button>
                 ) : null}
-                {!heldCheckout.processing && (
+                {!heldCheckout.unverified && !heldCheckout.processing && (
                   <button
                     type="button"
                     onClick={() => void cancelHeldCheckout()}
-                    disabled={resumingCheckout || cancellingHeldCheckout}
+                    disabled={holdControlsBusy}
                     className="btn btn-secondary btn-sm"
                   >
                     {cancellingHeldCheckout

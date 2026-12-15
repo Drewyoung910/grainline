@@ -348,6 +348,7 @@ async function rollbackReply(f, session, buyerId = "buyer") {
   const actions = [];
   const { POST } = loadWithStubs(source("src/app/api/cart/checkout/rollback/route.ts"), {
     zod: await import("zod"),
+    "@/lib/checkoutSessionHandle": handles,
     "@/lib/privateResponse": await import("../src/lib/privateResponse.ts"),
     "@/lib/httpStatus": await import("../src/lib/httpStatus.ts"),
     "@/lib/requestBody": await import("../src/lib/requestBody.ts"),
@@ -356,8 +357,11 @@ async function rollbackReply(f, session, buyerId = "buyer") {
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
     "@/lib/stripe": { stripe: { checkout: { sessions: {
-      retrieve: async (id) => ({ id, ...session, metadata: { buyerId } }),
-      expire: async (id) => { actions.push(["expire", id]); },
+      retrieve: async (id) => ({ id, mode: "payment", ui_mode: "embedded", ...session, metadata: { buyerId } }),
+      expire: async (id) => {
+        actions.push(["expire", id]);
+        return { id, status: "expired", payment_status: "unpaid" };
+      },
     } } } },
     "@/lib/checkoutStockRestore": { restoreBuyerExpiredCheckoutStockOnce: async (input) => {
       actions.push(["restore", input.sessionId, input.buyerId]);
