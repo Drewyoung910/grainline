@@ -52,12 +52,16 @@ export async function verifyRefundReadiness(client, owner, role = null) {
         has_function_privilege(coalesce($2::name,current_user),oid,'EXECUTE')=(coalesce($2::name,current_user)::text=allowed))
       AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), chr(10)
           ORDER BY proname COLLATE "C"),'UTF8')),'hex') =
-          '8103ebba92e03cad1f59e8fc23c02773683ab75638cecbc8e07bb299f179bdf6'
+          '97fdf517894c37acd6329f385c43ec8e0f889880f0ded158e57d9f3d26dfde72'
       AND (SELECT count(*)=2 AND bool_and(relowner=$1::regrole AND relrowsecurity AND relforcerowsecurity
              AND NOT has_table_privilege(coalesce($2::name,current_user),oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
              AND NOT has_any_column_privilege(coalesce($2::name,current_user),oid,'SELECT,INSERT,UPDATE,REFERENCES'))
            FROM pg_catalog.pg_class WHERE relnamespace='public'::regnamespace
-             AND relname IN ('RefundInspection','RefundObservation')) AS ready
+             AND relname IN ('RefundInspection','RefundObservation'))
+      AND (SELECT count(*)=3 FROM pg_catalog.pg_attribute
+           WHERE attrelid=to_regclass('public."RefundInspection"') AND attnotnull AND NOT attisdropped
+             AND (attname,atttypid) IN (('conflicted','boolean'::regtype), ('holdKey','uuid'::regtype),
+                                        ('scopeDigest','bytea'::regtype))) AS ready
     FROM routines
   `, [owner, role]);
   if (result.rows.length !== 1 || result.rows[0].ready !== true) throw new Error("Refund readiness gate stopped");

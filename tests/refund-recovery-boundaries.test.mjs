@@ -76,6 +76,7 @@ for (const source of ["SELLER", "CASE"]) {
       ["repeated cursor row", [{ data: [other], has_more: true }, last(other)]],
       ["wrong payment", [last({ ...other, payment_intent: "pi_else" })]],
       ["unrecordable ID", [last({ ...other, id: "re_bad_id" })]],
+      ["promised page disappeared", [{ data: [other], has_more: true }, { data: [], has_more: false }]],
       ["unknown end after page one", [{ data: [other], has_more: true }, { data: [] }]],
       ["missing timestamp", [last({ ...refund, metadata: {}, created: undefined })]],
       ["contradictory tagged amount", [last({ ...refund, amount: 1 })]],

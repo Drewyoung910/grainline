@@ -257,8 +257,15 @@ CREATE TABLE public."RefundInspection" (
   "claimId" text NOT NULL,
   "recordedAt" timestamptz NOT NULL DEFAULT clock_timestamp(),
   token uuid DEFAULT gen_random_uuid(),
+  -- Returned only on a subsequent read. Cannot authorize a clean completion.
+  "holdKey" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "scopeDigest" bytea NOT NULL,
+  -- A second discovery must neither unbind the first ID nor be cleared by its receipt.
+  conflicted boolean NOT NULL DEFAULT false CHECK (NOT conflicted OR token IS NULL),
   "refundDigest" text CHECK ("refundDigest" IS NULL OR token IS NULL),
-  PRIMARY KEY ("orderId","claimId")
+  PRIMARY KEY ("orderId","claimId"),
+  -- Look up a delayed report by claim after the order retires its pointer.
+  UNIQUE ("claimId")
 );
 REVOKE ALL ON public."RefundInspection" FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 ALTER TABLE public."RefundInspection" ENABLE ROW LEVEL SECURITY;
@@ -272,6 +279,7 @@ DECLARE
   target text;
   started uuid;
   previous text;
+  escalation uuid;
 BEGIN
   IF session_user <> 'grainline_app_runtime' OR p_claim IS NULL OR p_scope IS NULL THEN
     RETURN NULL;
@@ -285,8 +293,9 @@ BEGIN
           AND c.status IN ('PROVIDER_PENDING','RECONCILIATION_REQUIRED','PROVIDER_RECORDED')
       )))
   FOR UPDATE OF o;
-  INSERT INTO public."RefundInspection" ("orderId","claimId") VALUES (target,p_claim)
-    ON CONFLICT DO NOTHING RETURNING token INTO started;
+  INSERT INTO public."RefundInspection" ("orderId","claimId","scopeDigest")
+    VALUES (target,p_claim,sha256(convert_to(p_scope,'UTF8')))
+    ON CONFLICT ("orderId","claimId") DO NOTHING RETURNING token INTO started;
   IF NOT FOUND THEN
     -- A second worker may only inspect after the first has lost the ability
     -- to clear this stop. It never gets the first worker's token.
@@ -295,9 +304,9 @@ BEGIN
         AND "recordedAt" > clock_timestamp() - interval '10 minutes') THEN
       RETURN 'busy';
     END IF;
-    SELECT "refundDigest" INTO previous FROM public."RefundInspection"
-      WHERE "orderId"=target AND "claimId"=p_claim;
-    RETURN coalesce('found:' || previous,'held');
+    SELECT "refundDigest", "holdKey" INTO STRICT previous, escalation FROM public."RefundInspection"
+      WHERE "orderId"=target AND "claimId"=p_claim AND "scopeDigest"=sha256(convert_to(p_scope,'UTF8'));
+    RETURN coalesce('found:' || previous,'held') || ':' || escalation::text;
   END IF;
   -- Ensure a process death leaves a visible queue entry. Never clear an
   -- unrelated review or change the order's claim clock or staff notes.
@@ -313,20 +322,32 @@ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog A
 DECLARE
   target text;
 BEGIN
-  IF session_user <> 'grainline_app_runtime' OR p_token IS NULL OR p_conflict IS NULL THEN
+  IF session_user <> 'grainline_app_runtime' OR p_conflict IS NULL OR p_token IS NULL THEN
     RETURN false;
   END IF;
-  SELECT o.id INTO STRICT target FROM public."Order" o
-  WHERE o."sellerRefundId" IN ('pending','ambiguous_refund_pending_reconciliation')
-    AND ((o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope)
-      OR (o."caseResolutionClaimId"=p_claim AND EXISTS (
-        SELECT FROM public."CaseResolutionClaim" c
-        WHERE c.id=p_claim AND c."orderId"=o.id AND c."idempotencyScope"=p_scope
-          AND c.status IN ('PROVIDER_PENDING','RECONCILIATION_REQUIRED','PROVIDER_RECORDED')
-      )))
-  FOR UPDATE OF o;
+  IF p_conflict THEN
+    IF p_discovered IS NOT NULL THEN RETURN false; END IF;
+    -- A receipt may have committed and retired the claim during the read.
+    -- Allow only a hold on this inspection. Lock the order before changing
+    -- the inspection, in the same order as the recorder and staff review.
+    SELECT o.id INTO STRICT target FROM public."RefundInspection" i
+      JOIN public."Order" o ON o.id=i."orderId"
+      WHERE i."claimId"=p_claim AND i."scopeDigest"=sha256(convert_to(p_scope,'UTF8'))
+        AND (i.token=p_token OR i."holdKey"=p_token)
+      FOR UPDATE OF o;
+  ELSE
+    SELECT o.id INTO STRICT target FROM public."Order" o
+    WHERE o."sellerRefundId" IN ('pending','ambiguous_refund_pending_reconciliation')
+      AND ((o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope)
+        OR (o."caseResolutionClaimId"=p_claim AND EXISTS (
+          SELECT FROM public."CaseResolutionClaim" c
+          WHERE c.id=p_claim AND c."orderId"=o.id AND c."idempotencyScope"=p_scope
+            AND c.status IN ('PROVIDER_PENDING','RECONCILIATION_REQUIRED','PROVIDER_RECORDED')
+        )))
+    FOR UPDATE OF o;
+  END IF;
   IF p_discovered IS NOT NULL THEN
-    IF p_conflict OR p_discovered !~ '^re_[a-zA-Z0-9]{1,217}$' THEN RETURN false; END IF;
+    IF p_discovered !~ '^re_[a-zA-Z0-9]{1,217}$' THEN RETURN false; END IF;
     UPDATE public."RefundInspection" SET token=NULL,
       "refundDigest"=encode(sha256(convert_to(p_claim || ':' || p_discovered, 'UTF8')), 'hex')
       WHERE "orderId"=target AND "claimId"=p_claim AND token=p_token
@@ -339,8 +360,12 @@ BEGIN
         AND "recordedAt" > clock_timestamp() - interval '10 minutes';
     RETURN FOUND;
   END IF;
-  UPDATE public."RefundInspection" SET token=NULL
-    WHERE "orderId"=target AND "claimId"=p_claim AND token=p_token;
+  -- Keep the committing key for an idempotent retry after a lost reply.
+  -- As a hold key alone it cannot complete or clear the inspection.
+  UPDATE public."RefundInspection" SET token=NULL, conflicted=true, "holdKey"=p_token
+    WHERE "orderId"=target AND "claimId"=p_claim AND NOT conflicted
+      AND (token=p_token OR ("holdKey"=p_token AND
+        (token IS NULL OR "recordedAt" <= clock_timestamp() - interval '10 minutes')));
   IF FOUND THEN
     UPDATE public."Order" SET "reviewNeeded"=true,
       "reviewNote"=public.grainline_refund_warning("reviewNote",
@@ -350,7 +375,7 @@ BEGIN
   END IF;
   -- An acknowledgment may have been lost after committing the hold.
   RETURN EXISTS (SELECT FROM public."RefundInspection"
-    WHERE "orderId"=target AND "claimId"=p_claim AND token IS NULL AND "refundDigest" IS NULL);
+    WHERE "orderId"=target AND "claimId"=p_claim AND token IS NULL AND conflicted);
 EXCEPTION WHEN no_data_found THEN
   RETURN false;
 END
@@ -367,7 +392,7 @@ GRANT EXECUTE ON FUNCTION public.grainline_refund_inspection_begin(text,text),
 CREATE FUNCTION public.grainline_refund_needs_review(p_order text)
 RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog AS $check$
   SELECT EXISTS (SELECT FROM public."RefundInspection" i WHERE i."orderId"=p_order
-    AND (i."refundDigest" IS NULL OR NOT EXISTS (
+    AND (i.conflicted OR i."refundDigest" IS NULL OR NOT EXISTS (
       SELECT FROM public."OrderPaymentEvent" e WHERE e."orderId"=p_order
         AND e."eventType"='REFUND'
         AND encode(sha256(convert_to(i."claimId" || ':' || e."stripeObjectId", 'UTF8')), 'hex')=i."refundDigest"
@@ -918,7 +943,7 @@ BEGIN
     SELECT CASE
       WHEN o."paymentOpenDisputeBlocked" THEN 'dispute'
       WHEN EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=o.id AND token IS NOT NULL) THEN 'inspection'
-      WHEN EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=o.id AND token IS NULL AND "refundDigest" IS NULL) THEN 'conflict'
+      WHEN EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=o.id AND token IS NULL AND (conflicted OR "refundDigest" IS NULL)) THEN 'conflict'
       WHEN o."refundClaimId" IS NOT NULL OR o."caseResolutionClaimId" IS NOT NULL
         OR (o."blockedCheckoutRefundRequiredAt" IS NOT NULL AND o."blockedCheckoutRefundRecordedAt" IS NULL)
         THEN 'claim'

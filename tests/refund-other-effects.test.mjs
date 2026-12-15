@@ -58,12 +58,51 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
       await assert.rejects(check(async () => { throw new Error("offline"); }), /offline/);
       await assert.rejects(check(async () => [{ ticket: "busy" }]), err => !required(err) && /in progress/.test(err.message));
       assert.equal(scans, 0);
-      for (const ticket of ["held", "found:" + "a".repeat(64)]) {
-        await assert.rejects(check(async () => [{ ticket }]), required);
-        await assert.rejects(check(async () => [{ ticket }], [{ ...exact, status: "failed" }]), required);
+      const writes = [];
+      const holdKey = "e94c60ad-1a9d-4bed-bc18-c416b60f309d";
+      const resume = ticket => async (sql, ...args) => {
+        if (sql.join("").includes("grainline_refund_inspection_begin")) return [{ ticket: ticket + ":" + holdKey }];
+        assert.match(sql.join(""), /grainline_refund_inspection_finish/);
+        writes.push(args);
+        return [{ finished: true }];
+      };
+      const found = "found:" + "a".repeat(64);
+      // The old shape has no authority to preserve a late conflict. Refuse
+      // it before the network read, including a matching historical digest.
+      for (const ticket of ["held", found, found + ":bad", "held:" + holdKey + ":extra"]) {
+        await assert.rejects(check(async () => [{ ticket }], [exact]), /Invalid refund inspection/);
       }
-      await assert.rejects(check(async () => [{ ticket: "found:" + "a".repeat(64) }], [exact]), /differs/);
+      assert.equal(scans, 0);
+      for (const ticket of ["held", found]) {
+        await assert.rejects(check(resume(ticket)), required);
+        await assert.rejects(check(resume(ticket), [{ ...exact, status: "failed" }]), required);
+      }
+      await assert.rejects(check(resume(found), [exact]), /differs/);
+      assert.deepEqual(writes, Array(2).fill([claimId, claim.idempotencyScope, holdKey, true, null]));
       assert.equal(scans, 5);
+    });
+
+    it("retains the whole page when an earlier row stops inspection before a successful refund", async () => {
+      const terminal = { ...other, status: "failed", amount };
+      for (const rows of [
+        [terminal, exact],
+        [exact, terminal],
+        [{ ...terminal, amount: 1, payment_intent: "pi_wrong" }, other],
+        [{ ...terminal, metadata: exact.metadata, amount: 1 }, { ...other, id: "re_partial" }],
+      ]) {
+        const writes = [];
+        await assert.rejects(inspect(claim, {
+          providerAuthorizedAtSeconds: clock,
+          client: { list: async () => ({ data: rows, has_more: false }) },
+          conflictClient: { $queryRaw: async (sql, ...values) => {
+            if (sql.join("").includes("grainline_refund_inspection_begin"))
+              return [{ ticket: "cf6c7ba9-7913-4448-829a-2c06ce485943" }];
+            writes.push(values.slice(3));
+            return [{ finished: true }];
+          } },
+        }), required);
+        assert.deepEqual(writes, [[true, null]], "the next empty scan must not authorize a retry");
+      }
     });
 
     it("keeps a conflict after contradictory evidence or interrupted retrieval", async () => {

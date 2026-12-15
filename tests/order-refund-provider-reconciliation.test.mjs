@@ -312,7 +312,7 @@ describe("Order refund provider reconciliation", () => {
   it("paginates by provider cursor and fails closed at the scan bound", async () => {
     const fake = client([
       { data: [refund({ id: "re_page1", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })], has_more: true },
-      { data: [], has_more: false },
+      { data: [refund({ id: "re_page2", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })], has_more: false },
     ]);
     const result = await inspectOrderRefundProviderEffect(claim(), {
       client: fake,

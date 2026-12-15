@@ -110,13 +110,18 @@ export async function scanRefundProvider(
     if (rows.length !== 1 || typeof key !== "string") throw new Required("Inactive refund inspection");
     // Never mark another worker's in-progress claim ambiguous on contention.
     if (key === "busy") throw new Error("Refund inspection is already in progress");
-    if (key === "held" || /^found:[a-f0-9]{64}$/.test(key)) prior = key;
-    else if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(key)) ticket = key;
-    else throw new Required("Invalid refund inspection");
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+    const split = key.lastIndexOf(":");
+    const previous = key.slice(0, split);
+    if (uuid.test(key)) ticket = key;
+    else if ((previous === "held" || /^found:[a-f0-9]{64}$/.test(previous)) && uuid.test(key.slice(split + 1))) {
+      prior = previous;
+      ticket = key.slice(split + 1);
+    } else throw new Required("Invalid refund inspection");
   }
 
   async function finish(conflict: boolean, discovered: string | null = null) {
-    if (!db || !ticket) return;
+    if (!db || !ticket || (prior && !conflict)) return;
     try {
       const persist = () => db.$queryRaw<Array<{ finished: boolean }>>`
         SELECT public.grainline_refund_inspection_finish(
@@ -147,14 +152,20 @@ export async function scanRefundProvider(
   }
   const match = scan.retrievedMatch;
   const discovered = match && possibleEffect(match) ? match.id : null;
-  await finish(false, discovered);
   if (prior) {
-    if (!discovered) throw new Required("An earlier inspection needs manual reconciliation");
+    if (!discovered) {
+      // Absence alone cannot undo an earlier discovery. An explicit
+      // terminal match contradicts it and must survive a later receipt.
+      if (match && prior !== "held") await finish(true);
+      throw new Required("An earlier inspection needs manual reconciliation");
+    }
     const digest = createHash("sha256").update(claim.claimId + ":" + discovered).digest("hex");
     if (prior !== "held" && prior !== "found:" + digest) {
+      await finish(true);
       throw new Required("Discovered refund differs from the earlier inspection");
     }
   }
+  await finish(false, discovered);
   return scan;
 }
 
@@ -229,10 +240,13 @@ async function readRefunds(
       if (page.data.length) markEvidence();
       throw new Required("Incomplete Stripe refund page");
     }
+    // An earlier row can fail validation before we visit a payment effect
+    // later on this page. Remember it before doing any per-row checks.
+    if (page.data.some(possibleEffect)) markEvidence();
+    if (startingAfter && !page.data.length) {
+      throw new Required("Stripe refund history ended before the promised page");
+    }
     for (const refund of page.data) {
-      // A clean, unrelated failed attempt alone should not leave a permanent
-      // hold when the next page times out. Validation still rejects bad rows.
-      if (possibleEffect(refund)) markEvidence();
       scannedRefunds.push(refund);
       validateRow(refund);
       if (seen.has(refund.id)) throw new Required("Repeated Stripe refund during pagination");

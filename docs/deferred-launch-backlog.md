@@ -374,6 +374,8 @@ the original PR #804 implementation inventory as closure of those reports.
 
 ## December 13 late refund release hold
 
+The [December 14 inspection changes](analytics-review-20261212.md#december-14-refund-inspection-and-receipt-ordering) change the private table and the repeat inspection reply. Verify the new database and both login checks before deploying consumers. Drain incompatible workers. Test delayed evidence against the staging predecessor, including receipt-first, two failed writes, interrupted lookups and an already acknowledged review. Reconcile conflicting IDs independently. Keep manual matching unavailable outside the disposable lab.
+
 Before promoting the [seller handoff correction](analytics-review-20261212.md#december-14-seller-handoff-and-refund-review), verify stale tabs against the deployed predecessor and candidate in staging. Exercise matching partial evidence, contradictory or missing evidence, multiple updates for one refund, a provider response lost after purchase, replacement tracking, pickup and separate buyer receipt. Confirm the correct held order can resume only after verified resolution, existing shipping history remains usable and unrelated payouts continue. Reconcile already issued label access and carrier credits separately. The UI lock is local to one screen.
 
 The [notification and status rehearsal](analytics-review-20261212.md#december-13-refund-updates-and-buyer-notifications) changes the owner-only notification core in the lab. Reconcile competing definitions before release. Verify delayed delivery, historical notices and the signed-in order links. A pending-to-success observation still needs a separate, audited resolution and must stay out of financial reporting.

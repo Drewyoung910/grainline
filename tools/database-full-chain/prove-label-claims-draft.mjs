@@ -1338,6 +1338,13 @@ try {
     assert.ok(committed[0].finished_at);
     await verifyRefundReadiness(a.db, "ci");
     await verifyRefundReadiness(staff, "ci");
+    // PL/pgSQL can retain the expected definition after a column drifts.
+    await owner.query('ALTER TABLE public."RefundInspection" RENAME "holdKey" TO obsolete');
+    try {
+      await assert.rejects(verifyRefundReadiness(a.db, "ci"), /readiness gate stopped/);
+    } finally {
+      await owner.query('ALTER TABLE public."RefundInspection" RENAME obsolete TO "holdKey"');
+    }
     const absent = await owner.query(`SELECT proname FROM pg_proc WHERE pronamespace='public'::regnamespace
       AND proname IN ('grainline_order_staff_match_test_refunds','grainline_order_staff_refund_snapshot',
         'grainline_refund_match_version','grainline_refund_interrupted_match')`);
@@ -1380,6 +1387,24 @@ try {
       const before = await quantity();
       const { claim } = (await a.db.query("SELECT public.grainline_seller_refund_claim('maker',$1) AS claim", [id])).rows[0];
       assert.equal(claim.action, "claimed");
+      const begin = async () => (await a.db.query(
+        "SELECT public.grainline_refund_inspection_begin($1,$2) AS key",
+        [claim.claimId, claim.idempotencyScope])).rows[0].key;
+      const finish = async (key, conflict, ref = null, scope = claim.idempotencyScope) => (await a.db.query(
+        "SELECT public.grainline_refund_inspection_finish($1,$2,$3,$4,$5) AS ok",
+        [claim.claimId, scope, key, conflict, ref])).rows[0].ok;
+      let hold;
+      if (id === paidId) {
+        const ticket = await begin();
+        assert.equal(await begin(), "busy");
+        assert.equal(await finish(ticket, false, "re_restock"), true);
+        const again = await begin();
+        assert.match(again, /^found:[a-f0-9]{64}:[a-f0-9-]{36}$/);
+        hold = again.split(":").at(-1);
+        assert.notEqual(ticket, hold);
+        assert.equal(await finish(hold, false), false);
+        assert.equal(await finish(hold, false, "re_wrong"), false);
+      }
       for (const action of ["recorded", "replay"]) {
         const { result } = (await a.db.query(`SELECT public.grainline_seller_refund_record(
           'maker',$1,$2::bigint,$3,'succeeded',$4,$5) AS result`, [
@@ -1389,6 +1414,18 @@ try {
         ])).rows[0];
         assert.equal(result.action, action);
         assert.equal(await quantity(), before + (type === "IN_STOCK" ? 2 : 0));
+      }
+      if (id === paidId) {
+        const heldForReview = async () => (await owner.query(
+          "SELECT public.grainline_refund_needs_review($1) AS held", [id])).rows[0].held;
+        assert.equal(await begin(), null);
+        assert.equal(await finish(hold, true, null, "stale"), false);
+        assert.equal(await heldForReview(), false);
+        assert.equal(await finish(hold, true), true);
+        assert.equal(await finish(hold, true), true);
+        assert.equal(await heldForReview(), true);
+        assert.equal(await quantity(), before + 2);
+        console.log("PG17 recorded one two-unit refund and retained a delayed inspection conflict");
       }
     }
     console.log("Refund replay restored only purchased stock");

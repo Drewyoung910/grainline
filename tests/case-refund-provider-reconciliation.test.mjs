@@ -197,7 +197,7 @@ describe("Case refund provider reconciliation", () => {
         data: [refund({ id: "re_page1", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })],
         has_more: true,
       },
-      { data: [], has_more: false },
+      { data: [refund({ id: "re_page2", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })], has_more: false },
     ]);
     const result = await inspectCaseRefundProviderEffect(prepared(), {
       client: fake,

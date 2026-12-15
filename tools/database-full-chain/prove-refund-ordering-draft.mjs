@@ -408,6 +408,32 @@ async function proveMatchDecision(staff, staffClient) {
   assert.equal(inconsistent.history.length, 2);
   assert.equal(inconsistent.matchVersion, null, "501 cannot be formed from 500 and 12499");
   assert.equal(await submit(version, "admin", "oddtotal"), "stale");
+  // A final sum can conceal a missing or impossible earlier payment.
+  // Equal amounts are distinct when they have different refund IDs.
+  for (const [target, first, second, eligible] of [
+    ["threeexact", 500, 1000, true],
+    ["threetied", 1000, 1000, true],
+    ["threeodd", 500, 1001, false],
+    ["threeoverlap", 500, 500, false],
+  ]) {
+    await order(target);
+    await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
+      "reviewNeeded"=true WHERE id=$1`, [target]);
+    await observe(target, "a", now, first, 500);
+    await observe(target, "b", now + 1, second, 500);
+    await observe(target, "c", now + 2, 12999, 11999);
+    const state = await snapshot(target);
+    assert.equal(state.recorded, 12999);
+    assert.equal(state.history.length, 3);
+    assert.equal(state.matchVersion !== null, eligible, target);
+    assert.equal((await readStaffOrderDetail("admin", target, staffClient)).reviewVersion, null);
+    if (!eligible) {
+      assert.equal(await submit(version, "admin", target), "stale");
+      assert.equal((await owner.query(`SELECT FROM public."AdminAuditLog"
+        WHERE action='MATCH_TEST_REFUNDS' AND "targetId"=$1`, [target])).rowCount, 0);
+    }
+  }
+  console.log("Three-refund running totals, equal amounts, grouped updates and conflicts passed");
   await assert.rejects(app.$queryRaw`SELECT public.grainline_order_staff_match_test_refunds(
     'admin','matched',${version})`, /permission denied/);
   await assert.rejects(staff.query("SELECT public.grainline_refund_match_version('admin','matched')"), /permission denied/);
@@ -811,7 +837,7 @@ async function proveConcurrentReconciliation(fixed) {
   const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", modules);
   const recording = loadWithStubs("src/lib/orderRefundRecordAuthority.ts", modules);
   for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
-    for (const mode of fixed ? ["ambiguous", "stalled", "release", "staff", "disputed"] : ["ambiguous"]) {
+    for (const mode of fixed ? ["ambiguous", "stalled", "divergent", "lateconflict", "release", "staff", "disputed"] : ["ambiguous"]) {
       const id = (fixed ? "after" : "before") + source.toLowerCase().replace("_", "") + mode;
       await order(id);
       const purchasedType = mode === "stalled" ? "IN_STOCK" : "MADE_TO_ORDER";
@@ -963,7 +989,7 @@ async function proveConcurrentReconciliation(fixed) {
       assert.equal(current.sourceGeneration, claim.sourceGeneration);
       const refund = { object: "refund", id: "re_" + id, created: seconds + 1,
         amount: 12999, currency: "usd", payment_intent: current.paymentIntentId, charge: "ch_" + id,
-        status: "pending", transfer_reversal: null, source_transfer_reversal: null,
+        status: mode === "divergent" || mode === "lateconflict" ? "succeeded" : "pending", transfer_reversal: null, source_transfer_reversal: null,
         metadata: { grainline_refund_claim_id: claim.claimId, grainline_refund_claim_generation: String(claim.claimGeneration),
           grainline_refund_claim_source: source, grainline_refund_idempotency_scope: claim.idempotencyScope,
           grainline_refund_component: "platform" } };
@@ -981,12 +1007,30 @@ async function proveConcurrentReconciliation(fixed) {
         client: { list: async () => ({ data: [refund], has_more: false }), retrieve: async () => refund },
         providerAuthorizedAtSeconds: current.providerAuthorizedAtSeconds, now: new Date((seconds + 2) * 1000),
       });
-      if (mode === "stalled") {
+      if (mode === "stalled" || mode === "divergent") {
         const inspectAgain = row => inspectOrderRefundProviderEffect(current, {
           conflictClient: app, providerAuthorizedAtSeconds: current.providerAuthorizedAtSeconds,
           client: { list: async () => ({ data: [row], has_more: false }), retrieve: async () => row },
         });
-        await assert.rejects(inspectAgain({ ...refund, id: "re_different" }), /differs from the earlier/);
+        if (mode === "divergent") {
+          const [repeat] = await app.$queryRaw`SELECT public.grainline_refund_inspection_begin(
+            ${claim.claimId}, ${claim.idempotencyScope}) AS key`;
+          assert.match(repeat.key, /^found:[0-9a-f]{64}:[a-f0-9-]{36}$/);
+          const holdKey = repeat.key.split(":").at(-1);
+          const finish = async (key, scope, conflict, ref = null) =>
+            (await app.$queryRaw`SELECT public.grainline_refund_inspection_finish(
+              ${claim.claimId}, ${scope}, ${key}::uuid, ${conflict}, ${ref}::text) AS ok`)[0].ok;
+          assert.equal(await finish(null, claim.idempotencyScope, true), false);
+          assert.equal(await finish(randomUUID(), claim.idempotencyScope, true), false);
+          assert.equal(await finish(holdKey, "stale", true), false);
+          assert.equal(await finish(holdKey, claim.idempotencyScope, false), false);
+          assert.equal(await finish(holdKey, claim.idempotencyScope, false, "re_another"), false);
+          assert.equal(await finish(holdKey, claim.idempotencyScope, true, "re_another"), false);
+          await assert.rejects(inspectAgain({ ...refund, id: "re_different" }), /differs from the earlier/);
+          assert.equal(await finish(holdKey, claim.idempotencyScope, true), true);
+          assert.equal(await finish(randomUUID(), claim.idempotencyScope, true), false);
+          await assert.rejects(inspectAgain({ ...refund, id: "re_different" }), /differs from the earlier/);
+        }
         assert.equal((await inspectAgain(refund)).providerResult.primaryRefundId, refund.id);
       }
       // Lose the worker between a valid discovery and the staff decision.
@@ -1030,7 +1074,23 @@ async function proveConcurrentReconciliation(fixed) {
       // Reset only this fixture, then exercise a matching receipt and its replay.
       await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999, "taxAmountCents"=2000 WHERE id=$1`, [id]);
       const stockBefore = (await snapshot()).stock;
-      assert.equal((await record()).action, "recorded");
+      // The receipt may commit while the provider read is in flight. A
+      // conflicting reply must reopen the same review even after claim cleanup.
+      if (mode === "lateconflict") {
+        const secondId = { ...refund, id: "re_different" };
+        await assert.rejects(inspectOrderRefundProviderEffect(current, {
+          conflictClient: app, providerAuthorizedAtSeconds: current.providerAuthorizedAtSeconds,
+          client: {
+            list: async () => {
+              assert.equal((await record()).action, "recorded");
+              return { data: [secondId], has_more: false };
+            },
+            retrieve: async () => secondId,
+          },
+        }), /differs from the earlier/);
+      } else {
+        assert.equal((await record()).action, "recorded");
+      }
       assert.equal((await record()).action, "replay");
       assert.equal((await snapshot()).stock, stockBefore + (purchasedType === "IN_STOCK" ? 1 : 0),
         source + " must only restore inventory deducted at purchase, once");
@@ -1038,7 +1098,17 @@ async function proveConcurrentReconciliation(fixed) {
       assert.equal(Number(resumed.confirmed_active_claims), Number(interrupted.confirmed_active_claims) - 1);
       const { rows: [held] } = await owner.query(`SELECT "reviewNeeded", public.grainline_refund_needs_review(id) AS held
         FROM public."Order" WHERE id=$1`, [id]);
-      assert.deepEqual(held, { reviewNeeded: true, held: mode === "ambiguous" });
+      if (mode === "divergent" || mode === "lateconflict") {
+        const detail = await readStaffOrderDetail("admin", id, staffClient);
+        assert.equal(detail.reviewVersion, null, "One receipt cannot settle two different discoveries");
+        assert.match(detail.reviewReason, /Do not retry or release/);
+        const outcomes = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes(
+          'buyer', ARRAY[${id}])`;
+        assert.equal(orderPaymentRefundOutcomesFromRows(outcomes).get(id)?.status, "needs_review");
+        assert.deepEqual(await app.$queryRaw`SELECT * FROM public.grainline_order_payment_seller_refund_outcomes(
+          'maker', ARRAY[${id}])`, outcomes);
+      }
+      assert.deepEqual(held, { reviewNeeded: true, held: mode === "ambiguous" || mode === "divergent" || mode === "lateconflict" });
       if (mode === "ambiguous") {
         const [late] = await app.$queryRaw`SELECT public.grainline_refund_inspection_begin(
           ${claim.claimId}, ${claim.idempotencyScope}) AS accepted`;
@@ -1049,7 +1119,7 @@ async function proveConcurrentReconciliation(fixed) {
       }), true);
       const entries = await owner.query(`SELECT "stripeObjectId" AS ref,status FROM public."OrderPaymentEvent"
         WHERE "orderId"=$1 AND "eventType"='REFUND'`, [id]);
-      assert.deepEqual(entries.rows, [{ ref: refund.id, status: "pending" }]);
+      assert.deepEqual(entries.rows, [{ ref: refund.id, status: refund.status }]);
       await proveRefundNotification(id, refund, source);
       if (mode === "stalled") await provePendingUpdate(id, refund, staffClient);
     }
@@ -1347,7 +1417,7 @@ async function proveInterruptedInspection(staff, staffClient) {
 
 // Simulate a lost response followed by a fresh worker. Keep only the
 // payment history and the database state, never pass the old claim forward.
-async function proveRestartWithPartialRefunds(staff, staffClient) {
+async function proveRestartWithPartialRefunds(staff, staffClient, mixedPage = false) {
   const { rows: [permissions] } = await owner.query(`SELECT relrowsecurity, relforcerowsecurity
     FROM pg_class WHERE oid='public."RefundInspection"'::regclass`);
   assert.deepEqual(permissions, { relrowsecurity: true, relforcerowsecurity: true });
@@ -1359,7 +1429,7 @@ async function proveRestartWithPartialRefunds(staff, staffClient) {
   await assert.rejects(staff.query("SELECT public.grainline_refund_inspection_begin('x','y')"), /permission denied/);
   await assert.rejects(staff.query("SELECT public.grainline_refund_inspection_finish('x','y',NULL,false,NULL)"), /permission denied/);
   for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
-    const id = "restart" + source.toLowerCase().replace("_", "");
+    const id = (mixedPage ? "mixedpage" : "restart") + source.toLowerCase().replace("_", "");
     await order(id);
     await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
       "blockedCheckoutRefundRequiredAt"=CASE WHEN $2 THEN now() END,
@@ -1394,6 +1464,7 @@ async function proveRestartWithPartialRefunds(staff, staffClient) {
           "@/lib/stripe": { stripe: { refunds: { list: async ({ payment_intent, starting_after }) => {
             assert.equal(payment_intent, "pi_" + id);
             scans++;
+            if (mixedPage) return { data: history, has_more: false };
             const index = starting_after === undefined ? 0 : 1;
             if (index) assert.equal(starting_after, history[0].id);
             return { data: [history[index]], has_more: !index };
@@ -1432,6 +1503,11 @@ async function proveRestartWithPartialRefunds(staff, staffClient) {
             created: Math.floor(Date.now()/1000), currency: "usd", amount: part, status: "succeeded",
             transfer_reversal: null, source_transfer_reversal: null, metadata: {},
           });
+          if (mixedPage) {
+            // The same-amount rejection comes first. The rest of this page
+            // still contains successful adjustments on this payment.
+            history.unshift({ ...history[0], id: "re_" + id + "failed", status: "failed", amount });
+          }
           if (source === "BLOCKED_CHECKOUT") {
             await owner.query(`UPDATE public."StripeWebhookEvent" SET "processingStartedAt"=now()-interval '5 minutes'
               WHERE id=$1`, [eventId]);
@@ -1449,14 +1525,22 @@ async function proveRestartWithPartialRefunds(staff, staffClient) {
           console.log(source, "restart with external refunds", "additional creates", creates - 1);
           assert.equal(creates, 1);
           assert.ok(required(result));
+          assert.doesNotMatch(result.message, /Unable to confirm/, "the committed hold must acknowledge a second write");
           assert.ok(scans > 0);
-          assert.equal(writes, 2);
+          assert.equal(writes, 2, "conflict must survive a lost hold reply");
           assert.equal(await count(), 1);
-          assert.deepEqual(await flag(claim.idempotencyScope), [{ held: "held" }]);
+          assert.match((await flag(claim.idempotencyScope))[0].held, /^held:[a-f0-9-]{36}$/);
           assert.equal(await count(), 1);
           const [gate] = await worker.$queryRaw`SELECT public.grainline_refund_create_allowed(
             ${claim.claimId}, ${claim.idempotencyScope}, NULL) AS allowed`;
           assert.equal(gate.allowed, false);
+          if (mixedPage) {
+            history.length = 0;
+            await assert.rejects(run(), required);
+            assert.equal(creates, 1);
+            assert.equal(await count(), 1);
+            console.log(source, "retained mixed-page hold across an empty rescan");
+          }
           if (isCase) await cases.recordAmbiguousCaseStaffResolutionProvider("admin", claim);
           else {
             const recovery = loadWithStubs("src/lib/orderRefundReconciliationAuthority.ts", {
@@ -1638,6 +1722,8 @@ async function proveClaimRecovery(duringCreate) {
       const inspection = await resolver.inspectCaseRefundProviderEffect(prepared, {
         client, conflictClient: app, providerAuthorizedAtSeconds: inspectedAtSeconds,
       });
+      const lateKey = duringCreate ? (await app.$queryRaw`SELECT public.grainline_refund_inspection_begin(
+        ${claim.claimId}, ${claim.idempotencyScope}) AS ticket`)[0].ticket.split(":").at(-1) : null;
       const other = await cases.loadCaseStaffResolutionProviderRecovery({ actorUserId: "second",
         caseId: claim.caseId, resolution: claim.resolution, partialRefundAmountCents: null });
       const authorize = (actor, snapshot) => tx => cases.recoverCaseStaffResolutionProvider(actor, snapshot, {
@@ -1659,13 +1745,24 @@ async function proveClaimRecovery(duringCreate) {
       await assert.rejects(cases.finalizeCaseStaffResolution("admin", discovered),
         error => sqlErrors.getPrismaRawSqlState(error) === "G1303");
       await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999 WHERE id=$1`, [id]);
-      const finalized = await cases.finalizeCaseStaffResolution("admin", discovered);
+      const finalize = () => cases.finalizeCaseStaffResolution("admin", discovered);
+      const finalized = await finalize();
       assert.equal(finalized.status, "FINALIZED");
       await proveCaseNotice(finalized, "Full");
       const message = await decisionMessage(finalized);
       console.log("Case message for pending refund", message, "earlier warning kept", (await state()).reviewNote.startsWith(evidence));
       assert.match(message, /approved a full refund.*payment status/);
-      assert.equal((await cases.finalizeCaseStaffResolution("admin", discovered)).action, "replay");
+      assert.equal((await finalize()).action, "replay");
+      // A lookup that began before the actual Case recording may return
+      // after finalization, when there is no longer an active claim.
+      if (lateKey) {
+        const flag = () => app.$queryRaw`SELECT public.grainline_refund_inspection_finish(
+          ${claim.claimId}, ${claim.idempotencyScope}, ${lateKey}::uuid, true, NULL) AS ok`;
+        assert.deepEqual(await flag(), [{ ok: true }]);
+        assert.deepEqual(await flag(), [{ ok: true }]);
+        assert.match((await readStaffOrderDetail("admin", id, staffClient)).reviewReason, /Do not retry or release/);
+        assert.equal((await finalize()).action, "replay");
+      }
     } else {
       await recovery.markOrderRefundClaimAmbiguous({ claim, reason: source + "_PROVIDER_AMBIGUOUS" });
       if (source === "BLOCKED_CHECKOUT") {
@@ -2453,6 +2550,7 @@ try {
   await proveConcurrentReconciliation(true);
   await proveInterruptedInspection(staff, staffClient);
   await proveRestartWithPartialRefunds(staff, staffClient);
+  await proveRestartWithPartialRefunds(staff, staffClient, true);
   await proveClaimRecovery(false);
   await proveClaimRecovery(true);
   const [end] = (await refundInventory()).amountSummary;

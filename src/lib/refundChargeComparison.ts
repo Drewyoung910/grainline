@@ -115,7 +115,7 @@ function compare(s: Snapshot, charge: Stripe.Charge, refunds: Stripe.Refund[]) {
     && s.history.length === 2
     && s.history.some(e => e.kind === "ledger" && e.status === "pending")
     && s.history.some(e => e.kind === "notice" && e.status === "succeeded");
-  const recorded = new Set<string>();
+  const ledger: { subtotal: number; refund: Stripe.Refund }[] = [];
   const recordedReversals = new Set<string>();
   for (const entry of s.history) {
     const r = entry.refund && byId.get(entry.refund);
@@ -123,12 +123,10 @@ function compare(s: Snapshot, charge: Stripe.Charge, refunds: Stripe.Refund[]) {
       || (entry.status !== r.status && !(statusUpdate && entry.kind === "ledger")) || !entry.event
       || (entry.total !== null && (!/^[1-9][0-9]*$/.test(entry.total)
         || Number(entry.total) > sum || Number(entry.total) < r.amount))) return "difference";
-    // With exactly two refunds, a total including this refund can only
-    // be its own amount or both amounts. Delivery order is irrelevant.
-    if (byId.size === 2 && entry.total !== null
-      && entry.total !== String(r.amount) && entry.total !== String(sum)) return "difference";
-    if (entry.kind === "ledger") recorded.add(r.id);
-    else if (entry.kind !== "notice") return "incomplete";
+    if (entry.kind === "ledger") {
+      if (entry.total === null && byId.size > 1) return "incomplete";
+      ledger.push({ subtotal: Number(entry.total ?? sum), refund: r });
+    } else if (entry.kind !== "notice") return "incomplete";
     if (entry.reversal !== null || entry.reversed !== null) {
       const reversal = r.transfer_reversal;
       if (!reversal || typeof reversal !== "object" || entry.reversal !== reversal.id
@@ -136,7 +134,22 @@ function compare(s: Snapshot, charge: Stripe.Charge, refunds: Stripe.Refund[]) {
       recordedReversals.add(reversal.id);
     }
   }
+  // Sort by reported cents, never by webhook arrival. An ID contributes
+  // once at its earliest subtotal. Several IDs can first appear together.
+  // A local single-refund receipt need not have a charge-wide total.
+  const recorded = new Set<string>();
+  const increments = new Map<number, number>();
+  for (const { subtotal, refund } of ledger.sort((a, b) => a.subtotal - b.subtotal)) {
+    const cents = recorded.has(refund.id) ? 0 : refund.amount;
+    recorded.add(refund.id);
+    increments.set(subtotal, (increments.get(subtotal) ?? 0) + cents);
+  }
   if (recorded.size !== byId.size) return "difference";
+  let running = 0;
+  for (const [subtotal, increment] of increments) {
+    running += increment;
+    if (running !== subtotal) return "difference";
+  }
   if (recordedReversals.size !== reversals.size) return "reversal";
   return statusUpdate ? "updated" : "consistent";
 }

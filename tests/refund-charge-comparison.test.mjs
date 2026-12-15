@@ -272,6 +272,52 @@ test("a valid intermediate total is possible with three refunds in any delivery 
   assert.equal(await f.run(), "consistent");
 });
 
+function partialHistory(amounts, totals) {
+  const f = fixture();
+  const sum = amounts.reduce((a, b) => a + b, 0);
+  f.evidence.matchVersion = "b".repeat(64);
+  f.charge.transfer = f.charge.transfer_data = f.evidence.transfer = null;
+  f.charge.amount_refunded = f.evidence.recorded = sum;
+  f.charge.refunded = sum === f.charge.amount;
+  const refunds = amounts.map((amount, i) => ({ ...f.refunds[0], id: "re_" + i, amount }));
+  f.list.data = refunds;
+  f.evidence.history = refunds.map((r, i) => ({
+    ...f.history[0], event: "evt" + i, refund: r.id, amount: r.amount,
+    total: totals[i] === null ? null : String(totals[i]),
+  }));
+  return f;
+}
+
+for (const [name, amounts, totals] of [
+  ["a cent invented between partials", [100, 50, 500], [100, 151, 650]],
+  ["two individually plausible but incompatible totals", [100, 50, 500], [100, 550, 650]],
+  ["an amount counted twice", [100, 100, 500], [100, 100, 700]],
+  ["two partials each recorded as the only one", [100, 500], [100, 500]],
+  ["a missing intermediate total", [100, 50, 500], [100, null, 650]],
+]) {
+  test("no staff match with " + name, async () => {
+    const f = partialHistory(amounts, totals);
+    assert.ok(["difference", "incomplete"].includes(await f.run()));
+  });
+}
+
+test("count equal amounts by ID and permit repeated and batched totals in any arrival order", async () => {
+  const f = partialHistory([100, 100, 100, 500], [200, 200, 300, 800]);
+  const history = f.evidence.history;
+  history.push({ ...history[0], event: "again", total: "300" });
+  history.reverse();
+  f.list.data.reverse();
+  assert.deepEqual(await f.run(), { status: "consistent", version: f.evidence.matchVersion, count: 4, cents: 800 });
+  history[0].total = "301";
+  assert.equal(await f.run(), "difference");
+});
+
+test("repeated notices do not contribute to cumulative amounts at the history limit", async () => {
+  const f = partialHistory(Array(99).fill(1), Array.from({ length: 99 }, (_, i) => i + 1));
+  f.evidence.history.push({ ...f.evidence.history[0], kind: "notice", event: "notice", total: null });
+  assert.deepEqual(await f.run(), { status: "consistent", version: f.evidence.matchVersion, count: 99, cents: 99 });
+});
+
 test("only platform charges with eligible database evidence offer a decision", async () => {
   const f = fixture();
   f.evidence.matchVersion = "a".repeat(64);
