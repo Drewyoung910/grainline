@@ -54,18 +54,35 @@ export function clientSecretMatchesSession(
   );
 }
 
-// Newly created checkouts always include these fields. Older sessions
-// inspected by the repair job can predate the payload hash.
+// Compare the same fields at creation, after expiry and during repair.
+const identityFields = [
+  "sellerId", "buyerId", "sellerStripeAccountId", "checkoutReservationId", "checkoutPayloadHash",
+  "checkoutLockKey", "listingId", "reservedStock", "cartId", "checkoutGroupId",
+] as const;
+
+function sameCheckoutMetadata(expected: Session["metadata"], actual: Session["metadata"]) {
+  return !!expected && !!actual && identityFields.every(key => expected[key] === actual[key]);
+}
+
+export type CreatedCheckout = {
+  sessionId: string;
+  livemode: boolean;
+  metadata: Record<string, string>;
+};
+
+// Use the server's outbound metadata on both creation and cleanup. The
+// older sessions inspected by repair jobs may predate some of these keys.
 export function matchesCheckoutAttempt(
   session: Session | null | undefined,
-  expected: { sessionId: string; reservationId: string; buyerId: string; payloadHash: string; lockKey: string },
+  expected: Pick<CreatedCheckout, "sessionId" | "metadata">,
 ): session is Session {
-  return typeof expected.sessionId === "string" && expected.sessionId.length <= 255
-    && /^cs_(test_|live_)?[A-Za-z0-9]+$/.test(expected.sessionId)
-    && matchesReservedSession(session, expected.sessionId, expected.reservationId)
-    && session.metadata?.buyerId === expected.buyerId
-    && session.metadata.checkoutPayloadHash === expected.payloadHash
-    && session.metadata.checkoutLockKey === expected.lockKey;
+  const { sessionId, metadata } = expected;
+  return typeof sessionId === "string" && sessionId.length <= 255
+    && /^cs_(test_|live_)?[A-Za-z0-9]+$/.test(sessionId)
+    && !!metadata.sellerId && !!metadata.sellerStripeAccountId && !!metadata.buyerId
+    && !!metadata.checkoutPayloadHash && !!metadata.checkoutLockKey
+    && matchesReservedSession(session, sessionId, metadata.checkoutReservationId)
+    && sameCheckoutMetadata(metadata, session.metadata);
 }
 
 export function checkoutStockReservationRepairAction(session: {
@@ -91,9 +108,7 @@ export function checkoutRecoveryOptions(deadline: number) {
 // different binding on the second response, including a removed field.
 export function sameCheckoutIdentity(listed: SweepSession, current: SweepSession) {
   return matchesPaymentSession(current, listed.id) && current.livemode === listed.livemode &&
-    !!listed.metadata && !!current.metadata &&
-    ["sellerId", "buyerId", "sellerStripeAccountId", "checkoutReservationId", "checkoutPayloadHash",
-      "checkoutLockKey", "listingId", "reservedStock", "cartId", "checkoutGroupId"].every(key => listed.metadata?.[key] === current.metadata?.[key]);
+    sameCheckoutMetadata(listed.metadata, current.metadata);
 }
 
 export function assertSweepSession(

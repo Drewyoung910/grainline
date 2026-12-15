@@ -99,9 +99,10 @@ export function resolveSingleCheckoutResume(
     buyerId: string;
     listingId: string;
     sellerId?: string;
+    sellerStripeAccountId?: string;
     checkoutLockKey: string;
   },
-): SingleCheckoutResumeResult | "expired" | null {
+): SingleCheckoutResumeResult | "expired" | "cancel_only" | null {
   if (
     !isReadyCheckoutLock(lock) ||
     !CHECKOUT_SESSION_ID_PATTERN.test(lock.sessionId) ||
@@ -149,11 +150,19 @@ export function resolveSingleCheckoutResume(
   if (
     typeof expected.sellerId !== "string" ||
     metadata.sellerId !== expected.sellerId ||
+    !expected.sellerStripeAccountId ||
     session.status !== "open" ||
     session.payment_status !== "unpaid" ||
     session.client_secret !== lock.clientSecret
   ) {
     return null;
+  }
+
+  // The buyer may still release their exact reservation. Never expose
+  // the original form, or authorize cancellation from a partial binding.
+  if (metadata.sellerStripeAccountId !== expected.sellerStripeAccountId) {
+    return metadata.checkoutReservationId && CHECKOUT_ID_PATTERN.test(metadata.checkoutReservationId)
+      ? "cancel_only" : null;
   }
 
   return {

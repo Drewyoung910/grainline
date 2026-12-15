@@ -128,7 +128,7 @@ export default function BuyNowCheckoutModal({
   const [waitingForReturn, setWaitingForReturn] = useState(false);
   const [rollbackNotice, setRollbackNotice] = useState<{
     id: string;
-    outcome: Exclude<RollbackOutcome, "restored">;
+    outcome: Exclude<RollbackOutcome, "restored"> | "cancel_only";
   } | null>(null);
   const [rollingBackSession, setRollingBackSession] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -290,6 +290,9 @@ export default function BuyNowCheckoutModal({
     if (!isOpen) {
       historySessionRef.current = null;
       setWaitingForReturn(false);
+      // Reopening should look up the hold again. Only an explicit cancel
+      // may expire a form that could still be active in a different tab.
+      setRollbackNotice(current => current?.outcome === "cancel_only" ? null : current);
       setPreviousChoice(undefined);
       setReviewListing(false);
       resetCheckoutState({ rollback: true });
@@ -344,8 +347,6 @@ export default function BuyNowCheckoutModal({
     )
       .then(async (response) => {
         const data = await response.json().catch(() => null);
-        if (!response.ok || !data)
-          throw new Error(typeof data?.error === "string" ? data.error : "We couldn’t check your previous checkout.");
         if (
           accountSignal.aborted ||
           controller.signal.aborted ||
@@ -358,8 +359,19 @@ export default function BuyNowCheckoutModal({
         // Only the explicit empty response means there is no held checkout.
         // Missing, mixed or partial state must not offer a new payment.
         const validId = (id: unknown) => typeof id === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(id);
-        const noForm = data.sessionId === null && data.clientSecret === null;
         const restoredId = historySessionRef.current;
+        if (response.status === 409 && data?.code === "CANCEL_ONLY" &&
+            validId(data.cancellationSessionId) && (!restoredId || restoredId === data.cancellationSessionId) &&
+            data.sessionId === undefined && data.clientSecret === undefined &&
+            data.completedSessionId === undefined && data.processingSessionId === undefined) {
+          setError(null);
+          historySessionRef.current = null;
+          setRollbackNotice({ id: data.cancellationSessionId, outcome: "cancel_only" });
+          return;
+        }
+        if (!response.ok || !data || data.cancellationSessionId !== undefined)
+          throw new Error(typeof data?.error === "string" ? data.error : "We couldn’t check your previous checkout.");
+        const noForm = data.sessionId === null && data.clientSecret === null;
         if (restoredId && ![data.sessionId, data.completedSessionId, data.processingSessionId].includes(restoredId)) {
           throw new Error("Your earlier checkout may have changed in another tab.");
         }
@@ -712,6 +724,15 @@ export default function BuyNowCheckoutModal({
             <div role="status" className="space-y-3 text-sm text-neutral-700">
               {rollbackNotice.outcome === "paid" ? (
                 <p>Payment received. Opening your order…</p>
+              ) : rollbackNotice.outcome === "cancel_only" ? (
+                <>
+                  <p>We couldn’t confirm the shop’s payment details for this checkout. Cancel it to release the hold, or wait about 30 minutes for it to expire.</p>
+                  <div className="flex flex-wrap gap-3">
+                    <button type="button" className="btn btn-primary"
+                      onClick={() => rollbackEstablishedSession(rollbackNotice.id)}>Cancel checkout</button>
+                    <Link href="/account/orders" className="btn btn-secondary">View my orders</Link>
+                  </div>
+                </>
               ) : (
                 <>
                   <p>{rollbackNotice.outcome === "processing"

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
 import { checkoutRouteFixture as fixture } from "./helpers/checkout-route-fixture.mjs";
 import { stripeRefusedCheckoutSessionCreate } from "../src/lib/checkoutLockState.ts";
 
@@ -27,6 +29,13 @@ for (const [label, path, maxDurationMs] of [
   }
 
   if (label === "cart") {
+    test("a made-to-order cart has no empty stock metadata to drop on creation or expiry", async () => {
+      const f = fixture(path, { listingType: "MADE_TO_ORDER", markReady: async () => false });
+      assert.equal((await f.post()).status, 409);
+      assert.equal(Object.hasOwn(f.state.metadata, "reservedStock"), false);
+      assert.deepEqual([f.state.binds, f.state.restores], [1, 1]);
+    });
+
     for (const timing of ["existingLock", "racedLock"]) {
       test(`cart: ${timing} identifies a prior-build payment without returning its secret`, async () => {
         const subject = fixture(path, {
@@ -73,7 +82,9 @@ for (const [label, path, maxDurationMs] of [
       s => ({ ...s, payment_status: "paid" }),
       s => ({ ...s, id: "invalid" }),
       s => ({ ...s, ui_mode: "hosted" }),
-      s => ({ ...s, metadata: { ...s.metadata, buyerId: "other" } }),
+      ...["buyerId", "sellerId", "sellerStripeAccountId", "listingId", "cartId", "checkoutGroupId", "reservedStock"].map(
+        key => s => ({ ...s, metadata: { ...s.metadata, [key]: "other" } }),
+      ),
       s => ({ ...s, metadata: null }),
       s => ({ ...s, livemode: true }),
     ]) {
@@ -98,6 +109,7 @@ for (const [label, path, maxDurationMs] of [
 
   const lost = async () => { throw new Error("reply lost"); };
   for (const [failure, options, bound, status] of [
+    ["payout changed before publication", { destinationCheck: async () => false }, true, 409],
     ["binding rejected", { bindSession: async () => false }, false, 409],
     ["binding reply lost", { bindSession: lost }, false, 500],
     ["ready rejected", { markReady: async () => false }, true, 409],
@@ -129,7 +141,8 @@ for (const [label, path, maxDurationMs] of [
         ["wrong mode", s => ({ ...s, status: "expired", mode: "setup" })],
         ["wrong environment", s => ({ ...s, status: "expired", livemode: true })],
         ["missing metadata", s => ({ ...s, status: "expired", metadata: null })],
-        ...["buyerId", "checkoutPayloadHash", "checkoutReservationId", "checkoutLockKey"].map(key =>
+        ...["buyerId", "sellerId", "sellerStripeAccountId", "checkoutPayloadHash", "checkoutReservationId",
+          "checkoutLockKey", "listingId", "cartId", "checkoutGroupId", "reservedStock"].map(key =>
           [key, s => ({ ...s, status: "expired", metadata: { ...s.metadata, [key]: "other" } })]),
         ["missing reply", () => null],
         ["network error", lost],
@@ -242,4 +255,27 @@ test("only a 400 or 404 rejection counts as creating nothing", () => {
   ]) {
     assert.equal(stripeRefusedCheckoutSessionCreate(error), false);
   }
+});
+
+test("creation cleanup checks its own reservation before asking the provider to expire anything", async () => {
+  const calls = [];
+  const metadata = {
+    buyerId: "buyer", checkoutReservationId: "reservation", checkoutPayloadHash: "hash", checkoutLockKey: "lock",
+    sellerId: "shop", sellerStripeAccountId: "acct_shop", listingId: "piece",
+  };
+  const { recoverFailedCheckoutCreation } = loadWithStubs("src/lib/checkoutStockRestore.ts", {
+    "@/lib/checkoutStockReservationRepairState": repair,
+    "@/lib/stripe": { stripe: { checkout: { sessions: { expire: async id => { calls.push(id); } } } } },
+  });
+  const attempt = {
+    buyerId: "buyer", reservationId: "reservation", payloadHash: "hash", lockKey: "lock",
+    ownerToken: "owner", route: "cart_checkout_single", deadline: Date.now() + 5000, bound: true,
+    createAttempted: true, created: { sessionId: "cs_test_a", livemode: false, metadata },
+  };
+  for (const key of ["buyerId", "reservationId", "payloadHash", "lockKey"]) {
+    await recoverFailedCheckoutCreation({ ...attempt, [key]: "other" });
+  }
+  assert.deepEqual(calls, []);
+  await recoverFailedCheckoutCreation(attempt);
+  assert.deepEqual(calls, ["cs_test_a"]);
 });

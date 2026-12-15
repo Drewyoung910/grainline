@@ -147,6 +147,7 @@ function compile(source) {
 }
 
 function resumeRoute({
+  destinationCheck = async (_buyer, shops) => shops.every(shop => shop.sellerStripeAccountId === "acct_active"),
   allow = () => true,
   retrieveFails = false,
   sessionOverrides = {},
@@ -236,6 +237,7 @@ function resumeRoute({
                   buyerId: "buyer",
                   cartId: "cart",
                   sellerId: config.sellerId,
+                  sellerStripeAccountId: "acct_active",
                   checkoutLockKey: `lock:${config.sellerId}`,
                   checkoutPayloadHash: hash,
                   checkoutGroupId: group,
@@ -264,11 +266,13 @@ function resumeRoute({
       privateResponse: (response) => response,
     },
     "@/lib/httpStatus": { HTTP_STATUS },
+    "@/lib/sellerCheckoutPrivateAccess": { checkoutDestinationsMatch: destinationCheck },
     "@/lib/cartOwnerAccess": {
       ownerCartForCheckoutResume: async () => ({
         id: "cart",
         items: [...configs, ...unheldSellers.map(sellerId => ({ sellerId }))].map((config) => ({
           listing: {
+            id: "piece_" + config.sellerId,
             sellerId: config.sellerId,
             seller: {
               displayName: config.sellerName,
@@ -2399,4 +2403,62 @@ test("a processing shop with a valid sibling address suppresses secrets until th
   assert.equal(next.shippingAddress.line1, delivery.quotedToLine1);
   assert.equal(next.clientSecrets[0].secret, shops[0].clientSecret);
   assert.deepEqual(next.completedSessionIds, ["cs_1"]);
+});
+
+test("one stale payout blocks every open form but preserves cancellation and completed payments", async () => {
+  for (const sellerStripeAccountId of ["acct_old", undefined]) {
+    const shops = checkoutSellers(3);
+    for (const shop of shops) shop.metadata = { ...delivery };
+    shops[1].metadata.sellerStripeAccountId = sellerStripeAccountId;
+    shops[2].status = "complete";
+    shops[2].paymentStatus = "paid";
+    const subject = resumeRoute({ sessionConfigs: shops });
+    const result = await (await subject.get()).json();
+    assert.equal(result.clientSecrets.some(entry => entry.secret), false);
+    assert.equal(result.holdOnly, true);
+    assert.deepEqual(result.completedSessionIds, ["cs_2"]);
+    assert.deepEqual(result.clientSecrets, [
+      { sellerId: "seller0", sessionId: "cs_0" }, { sellerId: "seller1", sessionId: "cs_1" },
+    ]);
+    assert.equal(result.shippingAddress, null);
+    assert.doesNotMatch(JSON.stringify(result), /secret_|acct_|piece_/);
+  }
+});
+
+test("payout verification batches only open payments and skips the discovery banner", async () => {
+  const shops = checkoutSellers(3);
+  for (const shop of shops) shop.metadata = { ...delivery };
+  shops[1].status = "complete";
+  shops[1].paymentStatus = "paid";
+  shops[1].metadata.sellerStripeAccountId = "acct_old";
+  const calls = [];
+  const subject = resumeRoute({ sessionConfigs: shops, destinationCheck: async (...args) => {
+    calls.push(JSON.parse(JSON.stringify(args)));
+    return true;
+  } });
+  assert.equal((await subject.get("?open=1")).status, 200);
+  assert.equal(calls.length, 0);
+  const result = await (await subject.get()).json();
+  assert.deepEqual(calls, [["buyer", [0, 2].map(i => ({
+    sellerId: "seller" + i, listingIds: ["piece_seller" + i], sellerStripeAccountId: "acct_active",
+  }))]]);
+  assert.equal(result.clientSecrets.length, 2);
+  assert.deepEqual(result.completedSessionIds, ["cs_1"]);
+  assert.doesNotMatch(JSON.stringify(result), /acct_|piece_/);
+});
+
+test("a slow or failed payout lookup cannot publish a form or imply the hold ended", async () => {
+  for (const slow of [true, false]) {
+    let clock = 0;
+    const subject = resumeRoute({ metadataOverrides: delivery, now: () => clock,
+      destinationCheck: async () => {
+        if (!slow) throw new Error("private lookup unavailable");
+        clock = 30000;
+        return true;
+      },
+    });
+    const response = await subject.get();
+    assert.equal(response.status, slow ? 503 : 500);
+    assert.doesNotMatch(await response.text(), /secret_|acct_|piece_|private lookup|clientSecrets/);
+  }
 });

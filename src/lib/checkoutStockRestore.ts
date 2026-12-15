@@ -6,7 +6,7 @@ import { stripe } from "@/lib/stripe";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import {
   checkoutRecoveryOptions, checkoutStockReservationRepairAction,
-  matchesCheckoutAttempt, matchesReservedSession, sameCheckoutIdentity,
+  matchesCheckoutAttempt, matchesReservedSession, sameCheckoutIdentity, type CreatedCheckout,
 } from "@/lib/checkoutStockReservationRepairState";
 import {
   abortCheckoutStockReservation,
@@ -322,17 +322,21 @@ export async function recoverFailedCheckoutCreation(input: {
   reservationId: string;
   deadline: number;
   createAttempted: boolean;
-  created: { sessionId: string; livemode: boolean } | null;
+  created: CreatedCheckout | null;
   bound: boolean;
 }) {
   const { route, buyerId, payloadHash, reservationId, created, lockKey, ownerToken } = input;
   if (created || input.createAttempted || input.bound) {
     let confirmed = false;
     const expiry = checkoutRecoveryOptions(input.deadline);
-    if (created && expiry) {
+    // The provider session must also belong to the reservation and
+    // lock being cleaned up, even if both provider replies agree.
+    if (created && expiry && created.metadata.checkoutReservationId === reservationId &&
+        created.metadata.buyerId === buyerId && created.metadata.checkoutPayloadHash === payloadHash &&
+        created.metadata.checkoutLockKey === lockKey) {
       try {
         const reply = await stripe.checkout.sessions.expire(created.sessionId, {}, expiry);
-        confirmed = matchesCheckoutAttempt(reply, { sessionId: created.sessionId, reservationId, buyerId, payloadHash, lockKey })
+        confirmed = matchesCheckoutAttempt(reply, created)
           && reply.livemode === created.livemode
           && checkoutStockReservationRepairAction(reply) === "restore";
       } catch {

@@ -34,6 +34,8 @@ export function checkoutRouteFixture(path, {
   restore = async () => ({ result: "restored", checkoutLockKey: "lock", stockVisibilityChanged: 1 }),
   buyerId = "buyer",
   reservationId = "reservation",
+  sellerStripeAccountId = "acct",
+  destinationCheck = async () => true,
   existingLock = null,
   racedLock = null,
   reserveError = null,
@@ -142,9 +144,10 @@ export function checkoutRouteFixture(path, {
     "@/lib/sellerOrderState": { sellerOrderBlockReason: () => null, sellerOrderBlockMessage: () => "" },
     "@/lib/checkoutBlockState": { checkoutPairIsBlocked: async () => false, CHECKOUT_PAIR_UNAVAILABLE_MESSAGE: "" },
     "@/lib/sellerCheckoutPrivateAccess": {
+      checkoutDestinationsMatch: destinationCheck,
       sellerCheckoutPrivateState: async () => {
         state.sellerReads = (state.sellerReads ?? 0) + 1;
-        return { stripeAccountId: "acct" };
+        return { stripeAccountId: sellerStripeAccountId };
       },
     },
     "@/lib/listingVariants": listingVariants,
@@ -186,6 +189,7 @@ export function checkoutRouteFixture(path, {
             create: async (params, options) => {
               state.lines = params.line_items;
               state.metadata = params.metadata;
+              state.destination = params.payment_intent_data.transfer_data.destination;
               state.shippingOptions = params.shipping_options;
               state.createCalls += 1;
               state.createOptions = options;

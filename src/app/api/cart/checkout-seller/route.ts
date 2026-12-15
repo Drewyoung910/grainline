@@ -1,6 +1,6 @@
 // src/app/api/cart/checkout-seller/route.ts
 import { auth } from "@clerk/nextjs/server";
-import { clientSecretMatchesSession, isReadyCheckoutLock, matchesCheckoutAttempt } from "@/lib/checkoutStockReservationRepairState";
+import { clientSecretMatchesSession, isReadyCheckoutLock, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
@@ -60,7 +60,7 @@ import { checkoutShippingPackageMetadata } from "@/lib/orderItemSnapshot";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import { cartQuantitiesByListing } from "@/lib/stockMutationState";
 import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess";
-import { sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
+import { checkoutDestinationsMatch, sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
 import {
   MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
   MARKETPLACE_TRANSACTIONS_RETRY_AFTER_SECONDS,
@@ -107,7 +107,7 @@ export async function POST(req: Request) {
   let checkoutLockKeyValue: string | null = null;
   let checkoutLockAcquired = false;
   let checkoutLockOwnerToken: string | null = null;
-  let created: { sessionId: string; livemode: boolean } | null = null;
+  let created: CreatedCheckout | null = null;
   let checkoutConflict = false;
   let checkoutSessionCreateAttempted = false;
   let checkoutBuyerId: string | null = null;
@@ -535,10 +535,14 @@ export async function POST(req: Request) {
     }
 
     checkoutLockKeyValue = cartCheckoutLockKey(cart.id, sellerId);
+    const payout = { sellerId, sellerStripeAccountId: destination };
+    const destinationCurrent = () => checkoutDestinationsMatch(me.id, [
+      { ...payout, listingIds: sellerItems.map(item => item.listingId) },
+    ]);
     const payloadHash = checkoutPayloadHash({
       buyerId: me.id,
       cartId: cart.id,
-      sellerId,
+      ...payout,
       checkoutGroupId: body.checkoutGroupId,
       ...(selected ? { checkoutSellerIds: [...selected].sort() } : {}),
       items: resolvedSellerItems.map((it) => ({
@@ -569,7 +573,8 @@ export async function POST(req: Request) {
     if (existingCheckoutLock) {
       if (
         existingCheckoutLock.payloadHash === payloadHash &&
-        isReadyCheckoutLock(existingCheckoutLock)
+        isReadyCheckoutLock(existingCheckoutLock) &&
+        await destinationCurrent()
       ) {
         return privateJson({
           clientSecret: existingCheckoutLock.clientSecret,
@@ -607,7 +612,8 @@ export async function POST(req: Request) {
       const racedCheckoutLock = await getCheckoutLock(checkoutLockKeyValue);
       if (
         racedCheckoutLock?.payloadHash === payloadHash &&
-        isReadyCheckoutLock(racedCheckoutLock)
+        isReadyCheckoutLock(racedCheckoutLock) &&
+        await destinationCurrent()
       ) {
         return privateJson({
           clientSecret: racedCheckoutLock.clientSecret,
@@ -705,11 +711,18 @@ export async function POST(req: Request) {
     const reservedStockMetadata = reservableItems
       .map((item) => `${item.listingId}:${item.quantity}`)
       .join(",");
-    const checkoutMetadata: Record<string, string> = {
+    const checkoutIdentity: Record<string, string> = {
       cartId: cart.id,
       buyerId: me.id,
       sellerId,
       sellerStripeAccountId: destination,
+      checkoutLockKey: checkoutLockKeyValue,
+      checkoutPayloadHash: payloadHash,
+      ...checkoutStockReservationMetadata(checkoutReservationId, body.checkoutGroupId),
+      ...(reservedStockMetadata && reservedStockMetadata.length <= 500 ? { reservedStock: reservedStockMetadata } : {}),
+    };
+    const checkoutMetadata: Record<string, string> = {
+      ...checkoutIdentity,
       taxRetainedAtCreation: "true",
       selectedRateObjectId: body.selectedRate.objectId,
       quotedToName: shippingAddress.name,
@@ -728,10 +741,6 @@ export async function POST(req: Request) {
       cartSellerCount: String(cartSellerCount),
       ...(cartSellers.size > cartSellerCount ? { otherMakersInCart: "true" } : {}),
       multiSellerCheckout: cartSellerCount > 1 ? "true" : "false",
-      checkoutLockKey: checkoutLockKeyValue,
-      checkoutPayloadHash: payloadHash,
-      ...checkoutStockReservationMetadata(checkoutReservationId, body.checkoutGroupId),
-      ...(reservedStockMetadata.length <= 500 ? { reservedStock: reservedStockMetadata } : {}),
     };
 
     checkoutSessionCreateAttempted = true;
@@ -783,12 +792,11 @@ export async function POST(req: Request) {
     });
     // Never hand out or attempt to expire an unrelated session.
     if (!matchesCheckoutAttempt(session, {
-      sessionId: session.id, reservationId: checkoutReservationId, buyerId: me.id,
-      payloadHash, lockKey: checkoutLockKeyValue,
+      sessionId: session.id, metadata: checkoutIdentity,
     }) || session.ui_mode !== "embedded" || session.status !== "open" || session.payment_status !== "unpaid") {
       throw new Error("Checkout session did not match the reservation");
     }
-    created = { sessionId: session.id, livemode: session.livemode };
+    created = { sessionId: session.id, livemode: session.livemode, metadata: checkoutIdentity };
     if (!clientSecretMatchesSession(session.id, session.client_secret)) {
       throw new Error("Checkout session client secret is missing or mismatched");
     }
@@ -804,7 +812,7 @@ export async function POST(req: Request) {
         level: "warning",
         tags: { source: "checkout_stock_reservation_session", route: "cart_checkout_seller" },
       });
-    } else {
+    } else if (await destinationCurrent()) {
       const lockContext = {
         tags: { source: "checkout_lock_ready", route: "cart_checkout_seller" },
         extra: { checkoutLockKeyHash: hashIdentifierForTelemetry(checkoutLockKeyValue) },

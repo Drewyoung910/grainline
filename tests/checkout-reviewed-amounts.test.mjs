@@ -28,7 +28,7 @@ for (const mode of ["single", "cart"]) {
     objectId: "rate", amountCents: 500, currency: "usd", displayName: "Ground",
     carrier: "USPS", estDays: 3, subjectHash,
   };
-  function checkout(wrap, existingLock = null, selected = rate, packageFields = {}, ttl = 1800) {
+  function checkout(wrap, existingLock = null, selected = rate, packageFields = {}, ttl = 1800, overrides = {}) {
     let hash;
     const { post, state } = checkoutRouteFixture(path, {
       listingOverrides: {
@@ -39,7 +39,7 @@ for (const mode of ["single", "cart"]) {
         seller: { offersGiftWrapping: true, giftWrappingPriceCents: wrap },
       },
       itemOverrides: { priceCents: 5500, quantity: 2, selectedVariantOptionIds: ["oak"] },
-      existingLock, shippingToken,
+      existingLock, shippingToken, ...overrides,
       payloadHash: (value) => (hash = checkoutPayloadHash(value)),
     });
     const signed = shippingToken.signRate({
@@ -107,6 +107,39 @@ for (const mode of ["single", "cart"]) {
       assert.deepEqual([f.state.lockReads, f.state.reservations, f.state.createCalls], [1, 0, 0]);
     }
   });
+
+  test(`${mode}: payment, metadata and final eligibility check use the same server-side account`, async () => {
+    const checked = [];
+    const f = checkout(500, null, rate, {}, 1800, {
+      sellerStripeAccountId: "acct_server",
+      destinationCheck: async (...args) => { checked.push(JSON.parse(JSON.stringify(args))); return true; },
+    });
+    const response = await f.pay({ itemsCents: 11000, wrapCents: 500 }, { sellerStripeAccountId: "acct_client" });
+    assert.equal(response.status, 200);
+    assert.equal(f.state.destination, "acct_server");
+    assert.equal(f.state.metadata.sellerStripeAccountId, f.state.destination);
+    assert.deepEqual(checked, [["buyer", [{
+      sellerId: "seller", sellerStripeAccountId: f.state.destination, listingIds: ["listing_1"],
+    }]]]);
+    assert.doesNotMatch(await response.text(), /acct_/);
+  });
+
+  for (const timing of ["existingLock", "racedLock"]) {
+    test(`${mode}: ${timing} rejects a payout change before or during the retry`, async () => {
+      const amounts = { itemsCents: 11000, wrapCents: 500 };
+      const first = checkout(500);
+      assert.equal((await first.pay(amounts)).status, 200);
+      for (const change of [{ sellerStripeAccountId: "acct_new" }, { destinationCheck: async () => false }]) {
+        const retry = checkout(500, null, rate, {}, 1800, { [timing]: first.lock(), ...change });
+        const response = await retry.pay(amounts);
+        assert.equal(response.status, 409);
+        assert.doesNotMatch(await response.text(), /secret_|acct_/);
+        assert.equal(retry.state.createCalls, 0);
+        assert.equal(retry.state.reservations, 0);
+        assert.deepEqual(retry.state.released, []);
+      }
+    });
+  }
 
   test(`${mode}: only the same wrapping charge can recover a ready session`, async () => {
     const first = checkout(500);

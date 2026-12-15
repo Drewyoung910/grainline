@@ -65,7 +65,7 @@ function singleResumeRouteFixture({
     "@/lib/sellerCheckoutPrivateAccess": {
       sellerCheckoutPrivateState: async () => {
         state.privateReads += 1;
-        return {};
+        return { stripeAccountId: expected.sellerStripeAccountId };
       },
     },
     "@/lib/sellerTransactionAccess": {
@@ -109,6 +109,7 @@ const expected = {
   buyerId: "buyer-1",
   listingId: "listing-1",
   sellerId: "seller-1",
+  sellerStripeAccountId: "acct_active",
   checkoutLockKey: "checkout:single:buyer-1:listing:listing-1",
 };
 const lock = {
@@ -129,6 +130,7 @@ const session = {
     buyerId: expected.buyerId,
     listingId: expected.listingId,
     sellerId: expected.sellerId,
+    sellerStripeAccountId: expected.sellerStripeAccountId,
     checkoutLockKey: expected.checkoutLockKey,
     checkoutPayloadHash: lock.payloadHash,
   },
@@ -415,6 +417,41 @@ describe("single-checkout last-stock recovery", () => {
         processingSessionId: null,
       },
     );
+  });
+
+  it("withholds a stale payout form while preserving paid and processing Buy Now receipts", async () => {
+    for (const sellerStripeAccountId of [undefined, "acct_old"]) {
+      const changed = { ...session, metadata: { ...session.metadata, sellerStripeAccountId } };
+      const res = await singleResumeRouteFixture({ session: changed }).get();
+      assert.equal(res.status, 503);
+      assert.doesNotMatch(await res.text(), /secret_|acct_/);
+      assert.equal(resolveSingleCheckoutResume(lock, changed, expected), null);
+      const held = { ...changed, metadata: { ...changed.metadata, checkoutReservationId: "hold_123" } };
+      const conflict = await singleResumeRouteFixture({ session: held }).get();
+      assert.equal(conflict.status, 409);
+      assert.deepEqual(await conflict.json(), {
+        error: "This checkout is no longer available.", code: "CANCEL_ONLY", cancellationSessionId: lock.sessionId,
+      });
+      for (const invalid of [
+        { client_secret: null }, { payment_status: "paid" },
+        ...["sellerId", "listingId", "buyerId", "checkoutLockKey", "checkoutPayloadHash"].map(key =>
+          ({ metadata: { ...held.metadata, [key]: "other" } })),
+      ]) {
+        const denied = await singleResumeRouteFixture({ session: { ...held, ...invalid } }).get();
+        assert.equal(denied.status, 503);
+        assert.doesNotMatch(await denied.text(), /cs_|secret_|acct_/);
+      }
+      for (const payment_status of ["paid", "unpaid"]) {
+        const subject = singleResumeRouteFixture({
+          session: { ...changed, status: "complete", payment_status, client_secret: null },
+          listing: null,
+        });
+        const data = await (await subject.get()).json();
+        assert.equal(data[payment_status === "paid" ? "completedSessionId" : "processingSessionId"], session.id);
+        assert.equal(data.clientSecret, null);
+        assert.equal(subject.state.privateReads, 0);
+      }
+    }
   });
 
   it("returns terminal state before mutable listing gates but keeps every gate for open payment", async () => {

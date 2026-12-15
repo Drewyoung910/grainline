@@ -1406,7 +1406,7 @@ test("unverified shared delivery details allow cleanup without offering a paymen
   const view = f.view();
   assert.equal(view.some(n => n.type === "panel" || n.props.children === "Continue to payment"), false);
   assert.ok(view.some(n => n.props.children === "Cancel checkout"));
-  assert.ok(view.some(n => String(n.props.children).includes("confirm the delivery details")));
+  assert.ok(view.some(n => String(n.props.children).includes("confirm the payment or delivery details")));
 });
 
 test("cart payment recovery retains the verified form, then ignores completion after account clear", async t => {
@@ -3124,4 +3124,82 @@ test("explicit address hold keeps cancellation available without any payment cre
   const view = f.view();
   assert.equal(view.some(n => n.type === "panel" || n.props.children === "Continue to payment"), false);
   assert.ok(view.some(n => n.props.children === "Cancel checkout"));
+});
+
+const staleCheckout = { code: "CANCEL_ONLY", cancellationSessionId: "cs_test_one" };
+
+test("Buy Now closing a payout warning leaves the hold alone and checks again on reopen", async t => {
+  let reads = 0;
+  const f = buyNowDialog(t, () => ++reads === 1 ? response(staleCheckout, 409) : response(resumedForm));
+  f.view();
+  await flush();
+  assert.ok(f.view().some(n => n.props.children === "Cancel checkout"));
+  assert.equal(f.get("address-form"), undefined);
+  assert.equal(f.get("payment-panel"), undefined);
+  f.props.onClose();
+  f.view();
+  f.props.isOpen = true;
+  f.view();
+  await flush();
+  assert.equal(f.get("payment-panel").clientSecret, resumedForm.clientSecret);
+  assert.equal(reads, 2);
+  assert.ok(f.requests.every(r => r.url.includes("/resume?")));
+});
+
+for (const status of ["restored", "already_paid", "already_completed", "expire_failed"]) {
+  test("Buy Now payout change preserves the result of explicit cancellation: " + status, async t => {
+    let reads = 0;
+    const f = buyNowDialog(t, () => ++reads === 1 ? response(staleCheckout, 409) : response(emptyLookup));
+    f.view();
+    await flush();
+    const cancel = f.view().find(n => n.props.children === "Cancel checkout").props.onClick;
+    cancel();
+    cancel();
+    assert.equal(f.requests.filter(r => r.url.endsWith("/rollback")).length, 1);
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.equal(f.get("address-form"), undefined);
+    const restored = status === "restored";
+    f.answerRollback({ ok: restored, results: [{
+      sessionId: f.id, ...(restored ? { status } : { status: "failed", reason: status }),
+    }] });
+    await flush();
+    f.view();
+    await flush();
+    const view = f.view();
+    assert.equal(!!f.get("address-form"), restored);
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.deepEqual(f.navigations, status === "already_paid" ? ["/checkout/success?session_id=" + f.id] : []);
+    if (status === "already_completed") assert.ok(view.some(n => n.props.children === "Check payment status"));
+    if (status === "expire_failed") assert.ok(view.some(n => n.props.children === "Retry cancellation"));
+    assert.equal(reads, restored ? 2 : 1);
+  });
+}
+
+test("Buy Now refuses conflicting payment and cancellation evidence", async t => {
+  const f = buyNowDialog(t, () => response({ ...staleCheckout, completedSessionId: "cs_test_one" }, 409));
+  f.view();
+  await flush();
+  const view = f.view();
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.equal(f.get("address-form"), undefined);
+  assert.ok(view.some(n => n.props.children === "Check again"));
+  assert.ok(!view.some(n => n.props.children === "Cancel checkout"));
+  assert.deepEqual(f.navigations, []);
+});
+
+test("Buy Now history cannot offer to cancel a different payment after a reconnect", async t => {
+  let reads = 0;
+  const f = buyNowDialog(t, () => ++reads === 1 ? response(resumedForm) :
+    response({ ...staleCheckout, cancellationSessionId: "cs_test_different" }, 409));
+  f.view();
+  await flush();
+  assert.ok(f.get("payment-panel"));
+  window.dispatchEvent(new Event("pagehide"));
+  window.dispatchEvent(new Event("pageshow"));
+  f.view();
+  await flush();
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.ok(f.view().some(n => n.props.children === "Check again"));
+  assert.ok(!f.view().some(n => n.props.children === "Cancel checkout"));
+  assert.ok(f.requests.every(r => r.url.includes("/resume?")));
 });

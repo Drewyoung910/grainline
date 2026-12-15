@@ -21,6 +21,7 @@ import {
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
+import { checkoutDestinationsMatch, type CheckoutDestination } from "@/lib/sellerCheckoutPrivateAccess";
 import { ownerCartForCheckoutResume } from "@/lib/cartOwnerAccess";
 import { resumeCheckoutStockReservations } from "@/lib/checkoutStockReservationAuthority";
 import { getBlockedUserIdsFor } from "@/lib/blocks";
@@ -97,17 +98,22 @@ export async function GET(req: Request) {
     const cart = await ownerCartForCheckoutResume(me.id);
 
     const cartId = cart?.id ?? null;
-    const sellers = new Map<string, { name: string; userId: string }>();
+    const sellers = new Map<string, { name: string; userId: string; listingIds: string[] }>();
     for (const item of cart?.items ?? []) {
-      if (!sellers.has(item.listing.sellerId)) {
+      const shop = sellers.get(item.listing.sellerId);
+      if (shop) {
+        shop.listingIds.push(item.listing.id);
+      } else {
         sellers.set(item.listing.sellerId, {
           name: item.listing.seller.displayName,
           userId: item.listing.seller.userId,
+          listingIds: [item.listing.id],
         });
       }
     }
     const blockedUserIds = await getBlockedUserIdsFor(me.id);
 
+    const destinations: CheckoutDestination[] = [];
     const clientSecrets: {
       sellerId: string;
       sellerName: string;
@@ -236,6 +242,7 @@ export async function GET(req: Request) {
       if (!openOnly) {
         // One summary covers every open payment. Once any shop disagrees
         // or lacks an address, keep this group cancellation-only.
+        destinations.push({ sellerId, sellerStripeAccountId: metadata.sellerStripeAccountId, listingIds: seller.listingIds });
         const address = shippingAddressFromMetadata(metadata);
         if (!clientSecrets.length) shippingAddress = address;
         else if (shippingAddress) {
@@ -408,7 +415,15 @@ export async function GET(req: Request) {
       : [];
     // No form can open during processing or without one verified address.
     // Preserve every handle for recovery, never send unused credentials.
-    const holdOnly = clientSecrets.length > 0 && (!shippingAddress || processingSessions.length > 0);
+    let holdOnly = clientSecrets.length > 0 && (!shippingAddress || processingSessions.length > 0);
+    if (clientSecrets.length && !holdOnly) {
+      // Optional receipt history can spend the provider budget. Keep the
+      // final database check inside the route's remaining response window.
+      const tooLate = () => req.signal.aborted || Date.now() >= started + maxDuration * 1000 - 1000;
+      if (tooLate()) return unverifiedCheckout();
+      holdOnly = !(await checkoutDestinationsMatch(me.id, destinations));
+      if (tooLate()) return unverifiedCheckout();
+    }
     return privateJson({
       ...(holdOnly ? { holdOnly: true } : {}),
       clientSecrets: holdOnly ? clientSecrets.map(({ sellerId, sessionId }) => ({ sellerId, sessionId })) : clientSecrets,

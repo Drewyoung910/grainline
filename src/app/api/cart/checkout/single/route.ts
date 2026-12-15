@@ -1,5 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
-import { clientSecretMatchesSession, isReadyCheckoutLock, matchesCheckoutAttempt } from "@/lib/checkoutStockReservationRepairState";
+import { clientSecretMatchesSession, isReadyCheckoutLock, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
@@ -56,7 +56,7 @@ import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/
 import { hashIdentifierForTelemetry } from "@/lib/privacyTelemetry";
 import { buyNowListingProductMetadata } from "@/lib/orderItemSnapshot";
 import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess";
-import { sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
+import { checkoutDestinationsMatch, sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
 import { sellerSingleCheckoutSource } from "@/lib/sellerTransactionAccess";
 import {
   MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
@@ -104,7 +104,7 @@ export async function POST(req: Request) {
   let checkoutLockKeyValue: string | null = null;
   let checkoutLockAcquired = false;
   let checkoutLockOwnerToken: string | null = null;
-  let created: { sessionId: string; livemode: boolean } | null = null;
+  let created: CreatedCheckout | null = null;
   let checkoutConflict = false;
   let checkoutSessionCreateAttempted = false;
   let checkoutBuyerId: string | null = null;
@@ -372,8 +372,13 @@ export async function POST(req: Request) {
     }
 
     checkoutLockKeyValue = singleCheckoutLockKey(me.id, listing.id);
+    const payout = { sellerId: listing.sellerId, sellerStripeAccountId };
+    const destinationCurrent = () => checkoutDestinationsMatch(me.id, [
+      { ...payout, listingIds: [listing.id] },
+    ]);
     const payloadHash = checkoutPayloadHash({
       buyerId: me.id,
+      ...payout,
       listingId: listing.id,
       quantity: body.quantity,
       variantKey: variantResolution.variantKey,
@@ -399,7 +404,8 @@ export async function POST(req: Request) {
     if (existingCheckoutLock) {
       if (
         existingCheckoutLock.payloadHash === payloadHash &&
-        isReadyCheckoutLock(existingCheckoutLock)
+        isReadyCheckoutLock(existingCheckoutLock) &&
+        await destinationCurrent()
       ) {
         return privateJson({
           clientSecret: existingCheckoutLock.clientSecret,
@@ -449,7 +455,8 @@ export async function POST(req: Request) {
       const racedCheckoutLock = await getCheckoutLock(checkoutLockKeyValue);
       if (
         racedCheckoutLock?.payloadHash === payloadHash &&
-        isReadyCheckoutLock(racedCheckoutLock)
+        isReadyCheckoutLock(racedCheckoutLock) &&
+        await destinationCurrent()
       ) {
         return privateJson({
           clientSecret: racedCheckoutLock.clientSecret,
@@ -603,14 +610,21 @@ export async function POST(req: Request) {
       );
       return truncateText(compactJson, 500);
     })();
-    const checkoutMetadata: Record<string, string> = {
+    const checkoutIdentity: Record<string, string> = {
       listingId: body.listingId,
       sellerId: listing.sellerId,
       sellerStripeAccountId,
+      buyerId: me.id,
+      checkoutLockKey: checkoutLockKeyValue,
+      checkoutPayloadHash: payloadHash,
+      ...checkoutStockReservationMetadata(checkoutReservationId),
+      reservedStock: `${body.listingId}:${body.quantity}`,
+    };
+    const checkoutMetadata: Record<string, string> = {
+      ...checkoutIdentity,
       quantity: String(body.quantity),
       priceCents: String(unitPriceCents),
       priceVersion: String(listing.priceVersion),
-      buyerId: me.id,
       taxRetainedAtCreation: "true",
       selectedRateObjectId: body.selectedRate.objectId,
       quotedToName: shippingAddress.name,
@@ -627,10 +641,6 @@ export async function POST(req: Request) {
       giftWrapping: body.giftWrapping ? "true" : "false",
       giftWrappingPriceCents: body.giftWrapping ? String(giftWrapCents) : "",
       selectedVariants: selectedVariantsMetadata,
-      checkoutLockKey: checkoutLockKeyValue,
-      checkoutPayloadHash: payloadHash,
-      ...checkoutStockReservationMetadata(checkoutReservationId),
-      reservedStock: `${body.listingId}:${body.quantity}`,
     };
 
     checkoutSessionCreateAttempted = true;
@@ -701,12 +711,11 @@ export async function POST(req: Request) {
     });
     // Never hand out or attempt to expire an unrelated session.
     if (!matchesCheckoutAttempt(session, {
-      sessionId: session.id, reservationId: checkoutReservationId, buyerId: me.id,
-      payloadHash, lockKey: checkoutLockKeyValue,
+      sessionId: session.id, metadata: checkoutIdentity,
     }) || session.ui_mode !== "embedded" || session.status !== "open" || session.payment_status !== "unpaid") {
       throw new Error("Checkout session did not match the reservation");
     }
-    created = { sessionId: session.id, livemode: session.livemode };
+    created = { sessionId: session.id, livemode: session.livemode, metadata: checkoutIdentity };
     if (!clientSecretMatchesSession(session.id, session.client_secret)) {
       throw new Error("Checkout session client secret is missing or mismatched");
     }
@@ -722,7 +731,7 @@ export async function POST(req: Request) {
         level: "warning",
         tags: { source: "checkout_stock_reservation_session", route: "single_checkout" },
       });
-    } else {
+    } else if (await destinationCurrent()) {
       const lockContext = {
         tags: { source: "checkout_lock_ready", route: "single_checkout" },
         extra: { checkoutLockKeyHash: hashIdentifierForTelemetry(checkoutLockKeyValue) },

@@ -45,7 +45,7 @@ async function paidGiftInput(f, seller, cart, price) {
   const itemsCents = 600 * quantity;
   const route = cart ? "checkout-seller" : "checkout/single";
   const { state, post } = checkoutRouteFixture(`src/app/api/cart/${route}/route.ts`, {
-    buyerId: f.buyerId, reservationId: f.reservationId,
+    buyerId: f.buyerId, reservationId: f.reservationId, sellerStripeAccountId: seller.stripeAccountId,
     listingOverrides: {
       id: f.listingId, sellerId: seller.sellerProfileId, priceCents: 500, stockQuantity: quantity, variantGroups,
       seller: { id: seller.sellerProfileId, userId: seller.userId, offersGiftWrapping: true, giftWrappingPriceCents: price },
@@ -55,6 +55,8 @@ async function paidGiftInput(f, seller, cart, price) {
   const response = await post({ sellerId: seller.sellerProfileId, listingId: f.listingId, quantity,
     selectedVariantOptionIds, giftWrapping: true, reviewedAmounts: { itemsCents, wrapCents: price ?? 0 } });
   assert.equal(response.status, 200, await response.text());
+  assert.equal(state.destination, seller.stripeAccountId);
+  assert.equal(state.metadata.sellerStripeAccountId, state.destination);
   const lines = state.lines.map(({ price_data: data, quantity }, index) => ({
     id: "li_" + index, quantity, price: { unit_amount: data.unit_amount, product: data.product_data },
   }));
@@ -115,6 +117,43 @@ async function proveGiftWrapping(owner, pay, prisma) {
           jsonb_set(jsonb_set("sourceSnapshot", $1, $2), $3, $4) WHERE id=$5`,
         [[...row, "selectedVariantOptionIds"], JSON.stringify(selectedVariantOptionIds),
           [...row, "listing", "variantGroups"], JSON.stringify(variantGroups), f.reservationId]);
+        // A buyer may have already opened a form before a reconnect.
+        // Exercise the paid writer and refund authority, then roll back
+        // this alternate outcome and replay the original happy path.
+        if (price === 450) {
+          const switchAccount = (id) => owner.query(
+            'UPDATE "SellerProfilePrivate" SET "stripeAccountId"=$1 WHERE "sellerProfileId"=$2',
+            [id, seller.sellerProfileId],
+          );
+          await switchAccount("acct_after_open");
+          try {
+            const shop = { sellerId: seller.sellerProfileId, sellerStripeAccountId: seller.stripeAccountId, listingIds: [f.listingId] };
+            const { checkoutDestinationsMatch } = loadWithStubs("src/lib/sellerCheckoutPrivateAccess.ts", {
+              "@/lib/db": { prisma },
+            });
+            assert.equal(await checkoutDestinationsMatch(f.buyerId, [shop]), false);
+            assert.equal(await checkoutDestinationsMatch(f.buyerId, [{ ...shop, sellerStripeAccountId: "acct_after_open" }]), true);
+            const discard = new Error("discard reconnected payment");
+            await assert.rejects(prisma.$transaction(async tx => {
+              const held = await createOrderFromPaidCheckout(input, tx);
+              assert.equal(held.outcome, "created");
+              assert.match(held.invalidReason, /Stripe account changed/);
+              assert.deepEqual(held.invalidSellerUserIds, [seller.userId]);
+              const replay = await createOrderFromPaidCheckout(input, tx);
+              assert.equal(replay.outcome, "replayed");
+              assert.equal(replay.orderId, held.orderId);
+              const [row] = await tx.$queryRaw`
+                SELECT public.grainline_blocked_checkout_refund_claim_resume(
+                  ${f.eventId}, 1, ${f.sessionId}, ${held.orderId}, ${input.provider.chargedTotalCents}::integer
+                ) AS claim`;
+              assert.equal(row.claim.action, "claimed");
+              throw discard;
+            }), error => error === discard);
+          } finally {
+            await switchAccount(seller.stripeAccountId);
+          }
+          console.log("PG17 reconnect after opening form held one paid order and allowed refund claim for", cart ? "cart" : "Buy Now");
+        }
         const rollback = new Error("discard successful gift replay");
         await assert.rejects(prisma.$transaction(async tx => {
           const first = await createOrderFromPaidCheckout(input, tx);
@@ -374,6 +413,9 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
     await retryRestored();
     await proveGiftWrapping(owner, pay, prisma);
     const edit = await runtime();
+    const { checkoutDestinationsMatch, sellerCheckoutPrivateState } = loadWithStubs(
+      "src/lib/sellerCheckoutPrivateAccess.ts", { "@/lib/db": { prisma } },
+    );
     const seller = await seedSellerProfilePrivateFixture(owner, { suffix: "remainder" });
     const receipt = receiptPage(prisma);
     const history = buyerPages(prisma);
@@ -422,6 +464,20 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
           [f.listingId, extraLine.listingId]);
       }
       assert.equal((await pay.query('SELECT id FROM "CartItem" WHERE id=$1', [line])).rowCount, 0);
+      const shop = {
+        sellerId: seller.sellerProfileId, sellerStripeAccountId: seller.stripeAccountId,
+        listingIds: extraLine ? [f.listingId, extraLine.listingId, f.listingId] : [f.listingId],
+      };
+      // Held stock is already zero. Re-running cart eligibility here would
+      // reject the rightful buyer even before either party blocks the other.
+      assert.equal(await sellerCheckoutPrivateState({
+        buyerUserId: f.buyerId, sellerProfileId: seller.sellerProfileId, cartId: f.buyerId, listingId: null,
+      }), null);
+      assert.equal(await checkoutDestinationsMatch(f.buyerId, [shop]), !blocked);
+      assert.equal(await checkoutDestinationsMatch(seller.userId, [shop]), false);
+      assert.equal(await checkoutDestinationsMatch(f.buyerId, [{ ...shop, sellerStripeAccountId: "acct_old" }]), false);
+      assert.equal(await checkoutDestinationsMatch(f.buyerId, [{ ...shop, listingIds: [f.listingId, "absent"] }]), false);
+      if (!blocked) console.log("PG17 checkout payout verified for held final units, mismatched accounts and missing pieces");
       await prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT set_config('app.user_id', ${seller.userId}, true)`;
         assert.equal(await lockOwnerCartItem(f.buyerId, f.buyerId, line, tx), null);

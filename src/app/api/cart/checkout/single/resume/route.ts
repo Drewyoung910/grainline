@@ -94,6 +94,7 @@ export async function GET(req: Request) {
       checkoutLockKey,
     });
     if (terminalResume === "expired") return privateJson(EMPTY_RESUME);
+    if (terminalResume === "cancel_only") return unverifiedCheckout();
     if (
       terminalResume?.completedSessionId ||
       terminalResume?.processingSessionId
@@ -121,6 +122,7 @@ export async function GET(req: Request) {
       buyerId: me.id,
       listingId,
       sellerId: listing.seller.id,
+      sellerStripeAccountId: checkoutPrivateState.stripeAccountId,
       checkoutLockKey,
     });
     if (!resumed || resumed === "expired") return unverifiedCheckout();
@@ -129,6 +131,11 @@ export async function GET(req: Request) {
         { error: CHECKOUT_PAIR_UNAVAILABLE_MESSAGE },
         { status: HTTP_STATUS.CONFLICT },
       );
+    }
+    if (resumed === "cancel_only") {
+      return privateJson({
+        ...UNAVAILABLE_RESUME, code: "CANCEL_ONLY", cancellationSessionId: lock.sessionId,
+      }, { status: HTTP_STATUS.CONFLICT });
     }
     return privateJson(resumed);
   } catch (error) {

@@ -49,3 +49,41 @@ export async function sellerCheckoutPrivateState(
   }
   return valid ? row : null;
 }
+
+export type CheckoutDestination = {
+  sellerId: string;
+  sellerStripeAccountId?: string;
+  listingIds: readonly string[];
+};
+
+// Cart eligibility checks available quantity before reservation. A held checkout
+// can own the last unit, so use listing eligibility for every distinct piece.
+// Verify all shops in one statement without reading private tables directly.
+export async function checkoutDestinationsMatch(
+  buyerId: string,
+  shops: readonly CheckoutDestination[],
+  client: Pick<Prisma.TransactionClient, "$queryRaw"> = prisma,
+): Promise<boolean> {
+  if (!buyerId || !shops.length) return false;
+  const lines = [];
+  for (const { sellerId, sellerStripeAccountId, listingIds } of shops) {
+    if (!sellerId || !sellerStripeAccountId?.trim() || !listingIds.length) return false;
+    for (const listing of new Set(listingIds)) {
+      if (!listing || lines.length >= 50) return false;
+      lines.push({ seller: sellerId, listing, destination: sellerStripeAccountId });
+    }
+  }
+  const rows = await client.$queryRaw<Array<{ matched: number }>>`
+    SELECT count(*)::integer AS matched
+    FROM pg_catalog.jsonb_to_recordset(${JSON.stringify(lines)}::jsonb)
+      AS line(seller text, listing text, destination text)
+    WHERE (
+      SELECT eligible."stripeAccountId"
+      FROM public.grainline_seller_checkout_private_state(
+        ${buyerId}::text, line.seller, NULL::text, line.listing
+      ) AS eligible
+      WHERE eligible.id = line.seller
+    ) = line.destination
+  `;
+  return rows.length === 1 && rows[0].matched === lines.length;
+}

@@ -164,9 +164,9 @@ test("real adapters preserve the destination witness and throwing completion bou
   const read = (path) => readFileSync(path, "utf8");
   const single = read("src/app/api/cart/checkout/single/route.ts");
   const cart = read("src/app/api/cart/checkout-seller/route.ts");
-  assert.match(single, /const checkoutMetadata[^=]*= \{[\s\S]*sellerStripeAccountId,/);
+  assert.match(single, /const checkoutIdentity[^=]*= \{[\s\S]*sellerStripeAccountId,[\s\S]*const checkoutMetadata[^=]*= \{\s*\.\.\.checkoutIdentity,/);
   assert.match(single, /destination: sellerStripeAccountId/);
-  assert.match(cart, /const checkoutMetadata[^=]*= \{[\s\S]*sellerStripeAccountId: destination,/);
+  assert.match(cart, /const checkoutIdentity[^=]*= \{[\s\S]*sellerStripeAccountId: destination,[\s\S]*const checkoutMetadata[^=]*= \{\s*\.\.\.checkoutIdentity,/);
   assert.match(cart, /transfer_data: \{\s*destination,/);
   const expirySource = read("src/lib/checkoutSessionExpiry.ts");
   const adapter = expirySource.slice(

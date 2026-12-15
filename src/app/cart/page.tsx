@@ -905,7 +905,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         setStep("review");
         router.replace("/cart", { scroll: false });
         setError(
-          "We couldn’t confirm the delivery details for every shop in this checkout. Cancel it before starting again.",
+          "We couldn’t confirm the payment or delivery details for every shop in this checkout. Cancel it before starting again.",
         );
         return "cleanup";
       }
