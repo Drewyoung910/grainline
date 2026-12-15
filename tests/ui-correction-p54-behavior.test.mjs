@@ -78,7 +78,7 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
     "@/lib/pageAuth": { ensureUserForPage: async (url) => { returnUrl = url; return { id: "buyer" }; } },
     "@/lib/checkoutSuccessState": checkoutState,
     "@/lib/checkoutStockReservationRepairState": repair,
-    "@/lib/publicPaths": { publicListingPath: () => "/listing/fixture" },
+    "@/lib/publicPaths": load("src/lib/publicPaths.ts"),
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: (cents) => `CENTS:${cents}` },
     "@/lib/orderTotals": load("src/lib/orderTotals.ts"),
     "@/lib/orderCheckoutReceiptAuthority": { readBuyerCheckoutReceipts: async (buyer, ids) => {
@@ -114,6 +114,27 @@ test("receipt refresh rejects another buyer or expired checkout before showing p
     await assert.rejects(receiptFixture(status), /redirect:\/cart/);
   }
 });
+
+for (const state of ["open", "expired"]) {
+  test("Buy Now status explains an unpaid " + state + " checkout without a second payment", async () => {
+    const session = { status: state, payment_status: "unpaid", ui_mode: "embedded",
+      metadata: { buyerId: "buyer", listingId: "listing_123" } };
+    const result = await receiptFixture("expired", { override: () => session });
+    assert.match(result.text, state === "open" ? /still open/ : /has expired/);
+    assert.match(result.text, /Check your orders before paying again/);
+    assert.deepEqual(result.reads, []);
+    assert.deepEqual(result.retrieves, ["cs_primary"]);
+    assert.ok(nodes(result.tree).some(n => n.props?.href?.startsWith("/listing/listing_123--") && n.props.prefetch === false));
+    assert.ok(!nodes(result.tree).some(n => n.type === "processing-refresh"));
+    assert.doesNotMatch(result.text, /CENTS:|Thanks for buying/);
+    for (const change of [{ buyerId: "other" }, { listingId: "../private" }, { listingId: "listing_123--other" },
+      { cartId: "cart" }, { checkoutGroupId: "group" }]) {
+      await assert.rejects(receiptFixture("expired", {
+        override: () => ({ ...session, metadata: { ...session.metadata, ...change } }),
+      }), /redirect:\/cart/);
+    }
+  });
+}
 
 test("receipt refresh rejects invalid primary session IDs even with valid extras", async () => {
   for (const primary of ["", "cs_primary_secret_value", "cs_bad id", "cs_" + "x".repeat(253), "cs_a\u0000", "x"]) {

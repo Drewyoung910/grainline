@@ -672,7 +672,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
     paymentForm: null,
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
     mountedRef: { current: true }, isOpenRef: { current: true }, activeFormRef: { current: null },
-    historySessionRef: { current: null },
+    historySessionRef: { current: null }, recheckContextRef: { current: null },
     rollbackSessionPromiseRef: { current: null }, resumeOnlyRef: { current: false },
     setError: (error) => errors.push(error), setPaymentForm() {},
     setRollbackNotice() {}, setResumeFailed() {}, setStep() {}, setResumingSession() {},

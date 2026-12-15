@@ -3933,3 +3933,234 @@ test("Buy Now history cannot offer to cancel a different payment after a reconne
   assert.ok(!f.view().some(n => n.props.children === "Cancel checkout"));
   assert.ok(f.requests.every(r => r.url.includes("/resume?")));
 });
+
+
+test("payment recovery retires the old Buy Now panel and verifies before reinstalling", async t => {
+  const ready = deferred();
+  let reads = 0;
+  const f = buyNowDialog(t, () => ++reads === 1 ? response(emptyLookup) : ready.promise);
+  f.view();
+  await flush();
+  f.get("address-form").onConfirm({ name: "Test" });
+  f.get("rates").onSelect({ objectId: "rate", amountCents: 500 });
+  await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+  const first = f.get("payment-panel");
+  const back = f.view().find(n => n.props.children === "← Back to shipping");
+  const check = f.view().find(n => n.props.children === "Check payment status");
+  assert.ok(check);
+  check.props.onClick();
+  check.props.onClick();
+  first.onComplete();
+  back.props.onClick();
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.equal(f.get("address-form"), undefined);
+  ready.resolve(response(resumedForm));
+  await flush();
+  assert.equal(reads, 2);
+  assert.equal(f.get("payment-panel").clientSecret, first.clientSecret);
+  assert.ok(f.get("address-summary"));
+  assert.ok(f.view().some(n => n.props.children === "← Back to shipping"));
+  first.onComplete();
+  assert.ok(f.get("payment-panel"));
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.requests.filter(r => r.url.endsWith("/single")).length, 1);
+  assert.equal(f.requests.some(r => r.url.includes("rollback")), false);
+});
+
+for (const outcome of ["paid", "processing", "cleared", "changed", "unavailable"]) {
+  test("payment recovery checks only the original Buy Now payment when " + outcome, async t => {
+    let reads = 0;
+    const f = buyNowDialog(t, () => {
+      if (++reads === 1) return response(resumedForm);
+      if (outcome === "unavailable") return response({}, 503);
+      if (outcome === "changed") return response({ ...emptyLookup, sessionId: "cs_other", clientSecret: "cs_other_secret_abc" });
+      if (outcome === "cleared") return response(emptyLookup);
+      return response({ ...emptyLookup, [outcome === "paid" ? "completedSessionId" : "processingSessionId"]: resumedForm.sessionId });
+    });
+    f.view();
+    await flush();
+    const old = f.get("payment-panel");
+    const check = f.view().find(n => n.props.children === "Check payment status");
+    assert.ok(check);
+    check.props.onClick();
+    f.view();
+    await flush();
+    old.onComplete();
+    const path = "/checkout/success?session_id=" + f.id;
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.equal(f.get("address-form"), undefined);
+    assert.deepEqual(f.navigations, outcome === "paid" ? [path] : []);
+    if (outcome !== "paid") assert.ok(f.view().some(n => n.props.href === path && n.props.prefetch === false));
+    if (["changed", "cleared", "unavailable"].includes(outcome)) {
+      f.props.onClose();
+      f.view();
+      f.props.isOpen = true;
+      f.view();
+      await flush();
+      assert.equal(f.get("payment-panel"), undefined);
+      assert.equal(f.get("address-form"), undefined);
+      assert.ok(f.view().some(n => n.props.href === path));
+    }
+    assert.ok(f.requests.every(r => r.url.includes("/resume?")));
+  });
+}
+
+for (const interrupt of ["sign-out", "close", "history"]) {
+  test("payment recovery ignores a late reply after " + interrupt, async t => {
+    const pending = deferred();
+    let reads = 0;
+    const f = buyNowDialog(t, () => {
+      if (++reads === 1) return response(resumedForm);
+      return reads === 2 ? pending.promise : response(emptyLookup);
+    });
+    f.view();
+    await flush();
+    const stale = f.get("payment-panel");
+    f.view().find(n => n.props.children === "Check payment status").props.onClick();
+    f.view();
+    assert.equal(reads, 2);
+    if (interrupt === "sign-out") {
+      accountState.clearSignedOutLocalAccountState();
+    } else if (interrupt === "close") {
+      f.props.onClose();
+      f.view();
+      f.props.isOpen = true;
+    } else {
+      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(new Event("pageshow"));
+    }
+    f.view();
+    await flush();
+    pending.resolve(response({ ...emptyLookup, completedSessionId: f.id }));
+    stale.onComplete();
+    await flush();
+    assert.equal(f.get("address-form"), undefined);
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.deepEqual(f.navigations, []);
+    const links = f.view().filter(n => n.props.href === "/checkout/success?session_id=" + f.id);
+    assert.equal(links.length, interrupt === "sign-out" ? 0 : 1);
+    assert.ok(f.requests.every(r => r.url.includes("/resume?")));
+  });
+}
+
+test("payment recovery refuses changed delivery and restores the exact local form on retry", async t => {
+  let reads = 0;
+  const f = buyNowDialog(t, () => response(++reads === 1 ? emptyLookup :
+    reads === 2 ? { ...resumedForm, pickup: true } : resumedForm));
+  f.view();
+  await flush();
+  f.get("address-form").onConfirm({ name: "Test" });
+  f.get("rates").onSelect({ objectId: "rate", amountCents: 500 });
+  await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+  f.view().find(n => n.props.children === "Check payment status").props.onClick();
+  f.view();
+  await flush();
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.equal(f.get("pickup-summary"), undefined);
+  assert.equal(f.get("rates"), undefined);
+  f.view().find(n => n.props.children === "Check again").props.onClick();
+  f.view();
+  await flush();
+  assert.ok(f.get("address-summary"));
+  assert.equal(f.get("payment-panel").clientSecret, resumedForm.clientSecret);
+  assert.equal(f.requests.filter(r => r.url.endsWith("/single")).length, 1);
+  assert.ok(!f.requests.some(r => r.url.endsWith("/rollback")));
+});
+
+test("payment recovery can retry a failed script without navigating or reloading", async t => {
+  const original = globalThis.window;
+  const key = "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY";
+  const previous = process.env[key];
+  process.env[key] = "pk_test_fixture";
+  const timers = new Map();
+  let reloads = 0, attempts = 0;
+  globalThis.window = {
+    location: { reload: () => reloads++ },
+    setTimeout(fn, ms) { timers.set(ms, fn); return ms; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  const stripe = {};
+  const delayed = deferred();
+  const props = { ...resumedForm, onComplete: () => {} };
+  const f = fixture(t, "src/components/EmbeddedCheckoutPanel.tsx", props, assert.fail, {
+    "@stripe/stripe-js": { loadStripe: async () => {
+      if (++attempts === 1) throw new Error("script unavailable");
+      return delayed.promise;
+    } },
+    "@stripe/react-stripe-js": { EmbeddedCheckoutProvider: "provider", EmbeddedCheckout: "hosted" },
+  });
+  t.after(() => {
+    if (previous === undefined) delete process.env[key]; else process.env[key] = previous;
+    if (original === undefined) delete globalThis.window; else globalThis.window = original;
+  });
+  const provider = () => nodes(f.render()).find(n => n.type === "provider")?.props;
+  assert.equal(provider(), undefined);
+  await flush();
+  const alert = nodes(f.render()).find(n => n.props.role === "alert");
+  assert.ok(alert);
+  for (const button of nodes(alert).filter(n => n.type === "button")) button.props.onClick();
+  assert.equal(reloads, 0);
+  assert.match(JSON.stringify(alert.props.children), /Check payment status/);
+  assert.equal(attempts, 1);
+  f.unmount();
+  assert.equal(provider(), undefined);
+  timers.get(10000)();
+  assert.ok(nodes(f.render()).some(n => n.props.role === "alert"));
+  f.unmount();
+  const writes = f.writes.length;
+  delayed.resolve(stripe);
+  await flush();
+  assert.equal(f.writes.length, writes);
+  assert.equal(provider(), undefined);
+  await flush();
+  assert.equal(provider().stripe, stripe);
+  const initial = provider().options;
+  props.onComplete = () => {};
+  assert.equal(provider().options, initial);
+  assert.equal(attempts, 2);
+});
+
+test("payment recovery ignores a pre-hide lookup even if it resolves before pageshow", async t => {
+  const stale = deferred();
+  let reads = 0;
+  const f = buyNowDialog(t, () => {
+    if (++reads === 1) return response(resumedForm);
+    return reads === 2 ? stale.promise : response({ ...emptyLookup, completedSessionId: resumedForm.sessionId });
+  });
+  f.view();
+  await flush();
+  f.view().find(n => n.props.children === "Check payment status").props.onClick();
+  f.view();
+  window.dispatchEvent(new Event("pagehide"));
+  stale.resolve(response(resumedForm));
+  await flush();
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.equal(reads, 2);
+  window.dispatchEvent(new Event("pageshow"));
+  f.view();
+  await flush();
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.equal(reads, 3);
+  assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+  assert.ok(f.requests.every(r => r.url.includes("/resume?")));
+});
+
+test("payment recovery defers even the first lookup across browser history", async t => {
+  const stale = deferred();
+  let reads = 0;
+  const f = buyNowDialog(t, () => ++reads === 1 ? stale.promise :
+    response({ ...emptyLookup, processingSessionId: resumedForm.sessionId }));
+  f.view();
+  window.dispatchEvent(new Event("pagehide"));
+  stale.resolve(response(emptyLookup));
+  await flush();
+  assert.equal(f.get("address-form"), undefined);
+  assert.equal(reads, 1);
+  window.dispatchEvent(new Event("pageshow"));
+  f.view();
+  await flush();
+  assert.equal(f.get("address-form"), undefined);
+  assert.ok(f.view().some(n => n.props.href === "/checkout/success?session_id=" + f.id));
+  assert.equal(reads, 2);
+  assert.ok(f.requests.every(r => r.url.includes("/resume?")));
+});

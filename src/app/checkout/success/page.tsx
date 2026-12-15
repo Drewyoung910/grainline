@@ -10,7 +10,7 @@ import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import { matchesPaymentSession } from "@/lib/checkoutStockReservationRepairState";
 import { checkCheckoutSessionGroup, checkoutReceiptSessionGroups, resolveCheckoutReceipt } from "@/lib/checkoutSuccessState";
-import { publicListingPath } from "@/lib/publicPaths";
+import { extractRouteId, publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
 import { readBuyerCheckoutReceipts } from "@/lib/orderCheckoutReceiptAuthority";
@@ -180,6 +180,16 @@ export default async function CheckoutSuccessPage({
   }
   if (s.payment_status !== "paid") {
     if (s.status === "complete") return <PaymentUnconfirmed notice={receiptNotice()} refresh={refresh} />;
+    // A lost Buy Now hold can still have a verifiable provider status.
+    // Returning to the cart would show unrelated items. Never reopen a
+    // payment or infer a successful order from an unpaid session.
+    const listingId = sessionMetadata.listingId;
+    if (s.ui_mode === "embedded" && s.payment_status === "unpaid" &&
+        (s.status === "open" || s.status === "expired") &&
+        listingId && extractRouteId(listingId) === listingId &&
+        sessionMetadata.cartId === undefined && sessionMetadata.checkoutGroupId === undefined) {
+      return <PaymentUnconfirmed notice={null} buyNow={{ status: s.status, listingId }} />;
+    }
     redirect("/cart");
   }
 
@@ -421,20 +431,28 @@ export default async function CheckoutSuccessPage({
   );
 }
 
-function PaymentUnconfirmed({ refresh, notice }: { refresh?: React.ReactElement; notice: React.ReactNode }) {
+function PaymentUnconfirmed({ refresh, notice, buyNow }: {
+  refresh?: React.ReactElement;
+  notice: React.ReactNode;
+  buyNow?: { status: "open" | "expired"; listingId: string };
+}) {
   return (
     <main className="mx-auto max-w-3xl space-y-6 p-4 pb-10 sm:p-8">
       <h1 className="font-display text-2xl font-semibold">
-        {refresh ? "Waiting for payment confirmation" : "We couldn’t check your payment"}
+        {buyNow ? (buyNow.status === "open" ? "This checkout is still open" : "This checkout has expired")
+          : refresh ? "Waiting for payment confirmation" : "We couldn’t check your payment"}
       </h1>
       <p className="text-neutral-700">
-        {!refresh && "Refresh this page to check again. "}
+        {buyNow ? "No completed payment was found for this checkout. " : !refresh && "Refresh this page to check again. "}
         Check your orders before paying again. If you see a charge but no order, contact support.
       </p>
       {refresh}
       {notice}
       <div className="flex flex-wrap gap-3">
         <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
+        {buyNow && (
+          <Link href={publicListingPath(buyNow.listingId)} prefetch={false} className="btn btn-secondary">Back to listing</Link>
+        )}
         <Link href="/support" className="btn btn-secondary">Contact support</Link>
       </div>
     </main>

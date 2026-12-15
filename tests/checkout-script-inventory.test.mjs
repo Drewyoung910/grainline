@@ -11,8 +11,8 @@ describe("checkout script inventory", () => {
     const doc = source("docs/checkout-script-inventory.md");
     const embeddedCheckout = source("src/components/EmbeddedCheckoutPanel.tsx");
 
-    assert.match(embeddedCheckout, /import \{ loadStripe \} from "@stripe\/stripe-js"/);
-    assert.match(embeddedCheckout, /const stripePromise = stripePublishableKey \? loadStripe\(stripePublishableKey\) : null/);
+    assert.match(embeddedCheckout, /import \{ loadStripe, type Stripe \} from "@stripe\/stripe-js"/);
+    assert.match(embeddedCheckout, /if \(!stripePublishableKey\) return null;\s*cachedStripe \?\?= loadStripe\(stripePublishableKey\)/);
     assert.match(embeddedCheckout, /<EmbeddedCheckoutProvider/);
     assert.match(embeddedCheckout, /<EmbeddedCheckout \/>/);
 
@@ -27,7 +27,7 @@ describe("checkout script inventory", () => {
 
     assert.match(embeddedCheckout, /const stripePublishableKey = process\.env\.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY/);
     assert.doesNotMatch(embeddedCheckout, /NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!/);
-    assert.match(embeddedCheckout, /if \(!stripePromise\) \{/);
+    assert.match(embeddedCheckout, /if \(!stripePublishableKey\) \{/);
     assert.match(embeddedCheckout, /role="alert"/);
   });
 
