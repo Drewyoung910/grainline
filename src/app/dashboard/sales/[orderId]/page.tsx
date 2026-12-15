@@ -1,6 +1,5 @@
 // src/app/dashboard/sales/[orderId]/page.tsx
-import { carrierTrackingUrl } from "@/lib/carrierTracking";
-import PackageTracking, { packageName, packageProgress } from "@/components/PackageTracking";
+import PackageTracking, { ShippingDestination, packageName, packageProgress } from "@/components/PackageTracking";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
@@ -22,7 +21,7 @@ import { ArrowLeft, Gift } from "@/components/icons";
 import LocalDate from "@/components/LocalDate";
 import OrderTimeline from "@/components/OrderTimeline";
 import { caseStatusLabel } from "@/lib/caseLabels";
-import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
+import { fulfillmentStatusLabel, participantFulfillmentMethod } from "@/lib/fulfillmentLabels";
 import {
   unavailableCaseRecipientMessage,
 } from "@/lib/caseMessagingState";
@@ -129,18 +128,12 @@ export default async function SellerOrderDetailPage({
   const orderTotal = orderTotalCents(order, { itemsSubtotalCents: itemsSubtotal });
   const hasAddress =
     !!(order.shipToLine1 || order.shipToCity || order.shipToPostalCode || order.shipToCountry);
-  const shippingDetailsPurged =
-    !!order.buyerDataPurgedAt && !order.shipToLine1 && !order.shipToLine2;
-  // The stored fulfillment method decides. The guesses below are only for
-  // old orders saved without one; a free-shipping sale whose address was
-  // later removed for privacy is still a shipping sale, not a pickup.
-  const isPickup = order.fulfillmentMethod
-    ? order.fulfillmentMethod === "PICKUP"
-    : (order.shippingTitle?.toLowerCase().includes("pickup") ?? false) ||
-      (shipping === 0 && !hasAddress && !shippingDetailsPurged);
-
+  const shippingDetailsPurged = !!order.buyerDataPurgedAt;
+  const hasStreet = !!order.shipToLine1?.trim();
+  const method = participantFulfillmentMethod(order);
+  const methodUnconfirmed = method === null;
+  const isPickup = method === "PICKUP";
   const status = order.fulfillmentStatus ?? "PENDING";
-  const method = order.fulfillmentMethod ?? (isPickup ? "PICKUP" : "SHIPPING");
   const deauthorizedReviewHold = order.deauthorizedReviewHold;
   const processingMins = myItems
     .map((item) => historicalProcessingTimeDays(item.snapshot).min)
@@ -195,10 +188,10 @@ export default async function SellerOrderDetailPage({
   // returning the same snapshot must preserve any unresolved submission.
   const actionKey = [
     order.id, hasStoredSubtotal, orderTotal, currency, sellerRefundState, providerStatus,
-    status, paymentState, nextBox?.id, order.labelStatus, labelHeld,
+    status, paymentState, nextBox?.id, order.labelStatus, labelHeld, method, hasStreet, shippingDetailsPurged,
     activeCase?.status, deauthorizedReviewHold, hasCaseRefund,
   ].join(":");
-  const shippingPurged = method === "SHIPPING" && !!order.buyerDataPurgedAt;
+  const shippingPurged = method === "SHIPPING" && shippingDetailsPurged;
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
@@ -206,9 +199,9 @@ export default async function SellerOrderDetailPage({
   // disabled action with a "To ship" badge or a promised arrival date.
   const handoffPaused = onHold || (!suppressActiveFulfillment
     && (status === "PENDING" || status === "READY_FOR_PICKUP")
-    && (!order.paidAt || caseUnresolved || deauthorizedReviewHold || shippingPurged));
+    && (methodUnconfirmed || !order.paidAt || caseUnresolved || deauthorizedReviewHold || shippingPurged));
   const fulfillmentStopped = handoffPaused || (suppressActiveFulfillment && status !== "SHIPPED");
-  const canManageFulfillment = !!order.paidAt && !shippingPurged && !onHold && !providerRefundReview
+  const canManageFulfillment = !methodUnconfirmed && !!order.paidAt && !shippingPurged && !onHold && !providerRefundReview
     && !suppressActiveFulfillment && !claimPending
     && !(refundProcessing && (refundCents == null || refundCents >= orderTotal));
   // Voiding one of several purchased labels sets reviewNeeded. The maker
@@ -219,9 +212,12 @@ export default async function SellerOrderDetailPage({
     && (paymentState === "PAID" || paymentState === "PARTIALLY_REFUNDED");
   // Keep tracking visible after shipment. Printing still requires clearance
   // on this snapshot and a fresh authorization at download time.
-  const allowLabelDownload = order.labelDownloadAllowed && order.labelStatus === "PURCHASED"
+  const allowLabelDownload = hasStreet && order.labelDownloadAllowed && order.labelStatus === "PURCHASED"
     && canManageFulfillment && !caseUnresolved && !deauthorizedReviewHold && !order.buyerDataPurgedAt
     && paymentState !== "FULLY_REFUNDED";
+  const missingDestination = (
+    <p className="text-sm">The shipping address is incomplete. Contact support before buying postage.</p>
+  );
   const due = order.paidAt && status === "PENDING" && !fulfillmentStopped
     ? order.processingDeadline : null;
   const overdue = due != null && due < now;
@@ -246,7 +242,7 @@ export default async function SellerOrderDetailPage({
           <span>
             Placed <LocalDate date={order.createdAt} /> · {paymentLabel}
           </span>
-          <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
+          <Badge>{methodUnconfirmed ? "Delivery method unconfirmed" : method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {handoffPaused ? "On hold" : suppressActiveFulfillment
               ? paymentLabel
@@ -283,7 +279,7 @@ export default async function SellerOrderDetailPage({
         ) : order.reviewNeeded || deauthorizedReviewHold ? (
           `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}.`
         ) : status === "PENDING" && partial ? (
-          <>{summary}. {hasAddress && <a href="#package-tracking" className="underline">View packages</a>}</>
+          <>{summary}. {method === "SHIPPING" && !shippingDetailsPurged && <a href="#package-tracking" className="underline">View packages</a>}</>
         ) : (
           <>
             {status === "PENDING" && "New order. Someone's waiting on your handiwork."}
@@ -660,7 +656,7 @@ export default async function SellerOrderDetailPage({
             )}
           </div>
         )
-      ) : shippingDetailsPurged && order.buyerDataPurgedAt ? (
+      ) : order.buyerDataPurgedAt ? (
         <div className="card-section px-4 py-3 text-sm">
           <div className="font-medium text-neutral-800">Shipping details purged</div>
           <div className="text-neutral-700">
@@ -670,42 +666,13 @@ export default async function SellerOrderDetailPage({
             Purged on <LocalDate date={order.buyerDataPurgedAt} />
           </div>
         </div>
-      ) : hasAddress ? (
+      ) : method === "SHIPPING" && (hasAddress || packages.length > 0) ? (
         <div className="card-section px-4 py-3 text-sm">
-          <div className="font-medium text-neutral-800 mb-1">Ship to</div>
-          <div className="text-neutral-700">
-            {order.shipToLine1}
-            {order.shipToLine2 ? (
-              <>
-                <br />
-                {order.shipToLine2}
-              </>
-            ) : null}
-            <br />
-            {[order.shipToCity, order.shipToState, order.shipToPostalCode]
-              .filter(Boolean)
-              .join(", ")}
-            <br />
-            {order.shipToCountry}
-          </div>
-          {packages.length > 0 ? <PackageTracking packages={packages} summary={summary} items={order.items} orderId={order.id}
-            showPending={status === "PENDING" && !fulfillmentStopped}
-            allowLabelDownload={allowLabelDownload} /> : order.trackingNumber && (() => {
-            const url = carrierTrackingUrl(order.trackingCarrier, order.trackingNumber);
-            return (
-              <div className="mt-2 text-neutral-700">
-                <span className="font-medium">Tracking:</span>{" "}
-                {order.trackingCarrier && <span>{order.trackingCarrier} · </span>}
-                {url ? (
-                  <a href={url} target="_blank" rel="noopener noreferrer" className="underline hover:text-neutral-900">
-                    {order.trackingNumber}
-                  </a>
-                ) : (
-                  <span>{order.trackingNumber}</span>
-                )}
-              </div>
-            );
-          })()}
+          <ShippingDestination order={order} hasPackages={packages.length > 0} />
+          {packages.length > 0 && (
+            <PackageTracking packages={packages} summary={summary} items={order.items} orderId={order.id}
+              showPending={status === "PENDING" && !fulfillmentStopped} allowLabelDownload={allowLabelDownload} />
+          )}
           {due && (
             <div className={`mt-2 font-medium ${overdue ? "text-red-700" : "text-amber-700"}`}>
               {overdue ? "Overdue: should have shipped by " : "Ship by "}
@@ -804,7 +771,7 @@ export default async function SellerOrderDetailPage({
                   </div>
                 )}
 
-                {nextBox && !caseUnresolved && !order.buyerDataPurgedAt && !order.deliveredAt &&
+                {method === "SHIPPING" && nextBox && !caseUnresolved && !order.buyerDataPurgedAt && !order.deliveredAt &&
                   (status === "PENDING" || (status === "SHIPPED" && replacementBox && order.shippedAt)) && (
                   <section key={nextBox.id} className="space-y-3">
                     <h3 className="font-medium">Package {packages.indexOf(nextBox) + 1} of {packages.length}</h3>
@@ -822,10 +789,10 @@ export default async function SellerOrderDetailPage({
                       </>
                     ) : (
                       <>
-                        <LabelSection allowDownload={false} orderId={order.id} packageId={nextBox.id} previousCostCents={previousCostCents}
+                        {hasStreet ? <LabelSection allowDownload={false} orderId={order.id} packageId={nextBox.id} previousCostCents={previousCostCents}
                           voidedCostCents={voidedCostCents} hasOutsidePostage={hasOutsidePostage}
                           labelStatus={null} labelCarrier={null} labelTrackingNumber={null} labelPurchasedAt={null}
-                          fulfillmentStatus={status} shippingAmountCents={shipping} shippingTitle={order.shippingTitle} currency={currency} />
+                          fulfillmentStatus={status} shippingAmountCents={shipping} shippingTitle={order.shippingTitle} currency={currency} /> : missingDestination}
                         <p className="text-sm">Already shipped this box? Enter its tracking number below.</p>
                         <FulfillmentActionForm orderId={order.id} packageId={nextBox.id} action="shipped" />
                         <p className="text-xs text-neutral-600">The order is marked shipped after the last package.</p>
@@ -836,7 +803,7 @@ export default async function SellerOrderDetailPage({
                 {!packages.length && method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
                   labelHeld && order.labelStatus !== "PURCHASED" ? labelNotice : (
                     <div className="space-y-4">
-                      <LabelSection
+                      {hasStreet || order.labelStatus === "PURCHASED" ? <LabelSection
                         allowDownload={allowLabelDownload}
                         orderId={order.id}
                         labelStatus={order.labelStatus ?? null}
@@ -847,7 +814,7 @@ export default async function SellerOrderDetailPage({
                         shippingAmountCents={shipping}
                         shippingTitle={order.shippingTitle}
                         currency={currency}
-                      />
+                      /> : missingDestination}
 
                       {status === "PENDING" && !caseUnresolved && order.labelStatus !== "PURCHASED" && <div className="border-t border-neutral-100 pt-3 space-y-2">
                         <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide">

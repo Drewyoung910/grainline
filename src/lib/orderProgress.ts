@@ -12,18 +12,18 @@ const STATUS_INDEX: Record<string, number> = {
   DELIVERED: 3,
 };
 
-export function orderIsPickup(input: { shippingTitle?: string | null; fulfillmentStatus?: string | null }): boolean {
-  return (
-    input.fulfillmentStatus === "READY_FOR_PICKUP"
-    || input.fulfillmentStatus === "PICKED_UP"
-    || /pickup/i.test(input.shippingTitle ?? "")
-  );
+type ProgressOrder = {
+  fulfillmentMethod?: "PICKUP" | "SHIPPING" | null;
+  fulfillmentStatus?: string | null;
+};
+
+export function orderIsPickup(input: ProgressOrder): boolean {
+  if (input.fulfillmentStatus === "SHIPPED" || input.fulfillmentStatus === "DELIVERED") return false;
+  if (input.fulfillmentStatus === "READY_FOR_PICKUP" || input.fulfillmentStatus === "PICKED_UP") return true;
+  return input.fulfillmentMethod === "PICKUP";
 }
 
-export function orderProgressSteps(input: {
-  fulfillmentStatus?: string | null;
-  shippingTitle?: string | null;
-}): OrderProgressStep[] {
+export function orderProgressSteps(input: ProgressOrder): OrderProgressStep[] {
   const labels = orderIsPickup(input) ? PICKUP_STEPS : SHIPPING_STEPS;
   const current = STATUS_INDEX[input.fulfillmentStatus ?? "PENDING"] ?? 1;
   return labels.map((label, index) => ({

@@ -204,6 +204,24 @@ async function proveParticipantHistory() {
   const resumed = await sales.readSellerOrderGroupPage(input, client);
   assert.deepEqual(ordersAwaitingFulfillment(resumed.rows, new Map()).map(row => row.id).sort(),
     ["disputed", "eligible", "queuepickup"]);
+  const methods = async () => new Map((await history.read({ ...buyer, limit: ids.length }))
+    .rows.map(row => [row.id, row.fulfillmentMethod]));
+  const stored = await methods();
+  assert.equal(stored.get("queuepickup"), "PICKUP");
+  assert.equal(stored.get("eligible"), "SHIPPING");
+  await owner.query(`UPDATE public."Order" SET "fulfillmentMethod"=NULL,
+    "shippoRateObjectId"=NULL, "quotedShippingAmountCents"=NULL WHERE id='eligible'`);
+  assert.equal((await buyerHolds()).get("eligible"), "UNKNOWN");
+  const uncertain = await sales.readSellerOrderGroupPage(input, client);
+  assert.equal(uncertain.rows.find(row => row.id === "eligible").handoffHold, "UNKNOWN");
+  assert.deepEqual(ordersAwaitingFulfillment(uncertain.rows, new Map()).map(row => row.id).sort(),
+    ["disputed", "queuepickup"]);
+  await owner.query(`UPDATE public."Order" SET "shipToLine1"='Private fixture street' WHERE id='eligible'`);
+  assert.equal((await methods()).get("eligible"), "SHIPPING");
+  assert.equal((await buyerHolds()).get("eligible"), null);
+  const restored = await sales.readSellerOrderGroupPage(input, client);
+  assert.doesNotMatch(JSON.stringify(restored.rows), /Private fixture street/);
+  console.log("Verified stored pickup, ambiguous historic orders and address-free handoff projection");
   console.log("Verified held sales, restored work after Case closure, pickup and seller list privacy");
   console.log("Verified participant history and Workshop before provider events, both cursors, isolation and oversized orders");
 }

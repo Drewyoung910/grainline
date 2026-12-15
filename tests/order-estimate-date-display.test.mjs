@@ -885,3 +885,59 @@ test("buyer detail pauses pickup and shipping advice without erasing history", a
     }
   }
 });
+
+const noStreetAddress = { shipToLine1: null, shipToCity: null, shipToState: null,
+  shipToCountry: null, shipToPostalCode: null };
+for (const kind of ["buyer", "seller"]) {
+  test(kind + ": a legacy shipment stays shipped after address retention", async () => {
+    const { html, timelineHtml } = await detail(kind, order({ ...noStreetAddress, fulfillmentMethod: null,
+      shippingTitle: "Parcel Pickup Point", shippingAmountCents: 0, buyerDataPurgedAt: new Date() }));
+    assert.match(html, /Shipping details purged/);
+    assert.match(timelineHtml, /Shipped/);
+    assert.doesNotMatch(html, /Local pickup|[Cc]oordinate pickup|[Rr]eady for pickup|Picked up your order|Download label/);
+    if (kind === "buyer") assert.match(html, /Received your order/);
+  });
+
+  test(kind + ": a rate title cannot authorize pickup or override shipment evidence", async () => {
+    const legacy = { fulfillmentMethod: null, fulfillmentStatus: "PENDING", shippedAt: null,
+      trackingNumber: null, trackingCarrier: null, shippingTitle: "Parcel Pickup Point", shippingAmountCents: 0 };
+    const shipping = await detail(kind, order(legacy));
+    assert.doesNotMatch(shipping.html, /Local pickup|[Cc]oordinate pickup|Delivery method unconfirmed/);
+    assert.match(shipping.html, /Fixture street/);
+    for (const fulfillmentStatus of ["PENDING", "READY_FOR_PICKUP"]) {
+      const { html } = await detail(kind, order({ ...legacy, ...noStreetAddress, fulfillmentStatus }));
+      assert.match(html, /Delivery method unconfirmed/);
+      assert.match(html, /Contact support/);
+      assert.doesNotMatch(html, /Local pickup|[Cc]oordinate pickup|Picked up your order|Received your order|Fulfillment actions|Enter tracking manually|Get label rates|Ships in|Your maker is on it|Estimated delivery/);
+    }
+    const pickup = await detail(kind, order({ ...legacy, ...noStreetAddress, fulfillmentStatus: "READY_FOR_PICKUP",
+      fulfillmentMethod: "PICKUP", shippingTitle: null }));
+    assert.match(pickup.html, /Local pickup/);
+    if (kind === "buyer") assert.match(pickup.html, /Picked up your order/);
+  });
+
+  test(kind + ": retained package tracking does not depend on a printable address", async () => {
+    const boxes = [{ id: "pkg", itemId: "item", unit: 1, carrier: "UPS", tracking: "TRACKBOX", cents: 400 }];
+    const { html } = await detail(kind, order({ ...noStreetAddress, labelStatus: "PURCHASED" }), null, undefined, boxes);
+    assert.match(html, /TRACKBOX/);
+    assert.doesNotMatch(html, /Download label|tracking-fixture/);
+    const purged = await detail(kind, order({ ...noStreetAddress, buyerDataPurgedAt: new Date() }), null, undefined, boxes);
+    assert.doesNotMatch(purged.html, /TRACKBOX|Download label|tracking-fixture/);
+    const stale = await detail(kind, order({ buyerDataPurgedAt: new Date(), labelStatus: "PURCHASED" }), null, undefined, boxes);
+    assert.match(stale.html, /Shipping details purged/);
+    assert.doesNotMatch(stale.html, /Fixture street|TRACKBOX|Download label/);
+  });
+}
+
+test("a missing street blocks new postage offers and invalidates the open quote controls", async () => {
+  const ready = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingCarrier: null, trackingNumber: null });
+  for (const boxes of [[], [{ id: "one", itemId: "item", unit: 1, carrier: null, tracking: null, cents: null }]]) {
+    const before = await detail("seller", ready, null, undefined, boxes);
+    assert.match(before.html, /Get label rates/);
+    const after = await detail("seller", { ...ready, shipToLine1: null }, null, undefined, boxes);
+    assert.notEqual(after.actionKey, before.actionKey);
+    assert.match(after.html, /Contact support before buying postage/);
+    assert.doesNotMatch(after.html, /Get label rates|Download label/);
+    assert.match(after.html, /Already shipped/);
+  }
+});

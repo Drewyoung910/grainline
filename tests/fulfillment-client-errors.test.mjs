@@ -176,3 +176,11 @@ test("manual tracking explains format errors before finalization and accepts bot
     assert.equal(subject.state.finalized.at(-1).trackingNumber, trackingNumber);
   }
 });
+
+test("a mismatched delivery method points to support instead of repeating a handoff", async () => {
+  const subject = route({ outcome: "conflict", reason: "method_mismatch" });
+  const response = await subject.postJson({ action: "ready_for_pickup" });
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /delivery method.*contact support/i);
+  assert.equal(subject.state.logged, 0);
+});

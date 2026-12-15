@@ -887,6 +887,75 @@ async function seedOrder(orderId, separate = false, buyer = "buyer", shop = "sho
   await owner.query("COMMIT");
 }
 
+async function verifyHandoffMethods(runtime) {
+  const id = "methodfixture";
+  await seedOrder(id);
+  const mark = async (pickup) => (await runtime.query(`SELECT public.grainline_order_seller_fulfillment_transition(
+    'maker',$1,$2,$3,$4) AS result`, [id, pickup ? "ready_for_pickup" : "shipped",
+    pickup ? null : "UPS", pickup ? null : "TRACK123"])).rows[0].result;
+  const receipt = async () => (await runtime.query(
+    "SELECT public.grainline_order_buyer_receipt_confirm('buyer',$1) AS result", [id])).rows[0].result;
+  const mismatch = { outcome: "conflict", reason: "method_mismatch" };
+  assert.deepEqual(await mark(true), mismatch);
+  await owner.query(`UPDATE public."Order" SET "fulfillmentMethod"=NULL, "shippoRateObjectId"=NULL,
+    "quotedShippingAmountCents"=NULL WHERE id=$1`, [id]);
+  assert.deepEqual(await mark(true), mismatch);
+  assert.deepEqual(await mark(false), mismatch);
+  assert.deepEqual((await owner.query(`SELECT "fulfillmentMethod", "fulfillmentStatus", "pickupReadyAt",
+    "shippedAt" FROM public."Order" WHERE id=$1`, [id])).rows, [
+    { fulfillmentMethod: null, fulfillmentStatus: "PENDING", pickupReadyAt: null, shippedAt: null },
+  ]);
+  await owner.query(`UPDATE public."Order" SET "shipToLine1"='1 Example' WHERE id=$1`, [id]);
+  assert.deepEqual(await mark(true), mismatch);
+  await runtime.query("BEGIN");
+  try {
+    assert.equal((await mark(false)).newStatus, "SHIPPED");
+  } finally {
+    await runtime.query("ROLLBACK");
+  }
+  await owner.query(`UPDATE public."Order" SET "shipToLine1"=NULL, "buyerDataPurgedAt"=now(),
+    "fulfillmentMethod"='SHIPPING' WHERE id=$1`, [id]);
+  assert.deepEqual(await mark(false), mismatch);
+  await owner.query(`UPDATE public."Order" SET "fulfillmentMethod"='PICKUP' WHERE id=$1`, [id]);
+  await runtime.query("BEGIN");
+  try {
+    assert.deepEqual(await mark(false), mismatch);
+    assert.equal((await mark(true)).newStatus, "READY_FOR_PICKUP");
+    assert.equal((await receipt()).newStatus, "PICKED_UP");
+  } finally {
+    await runtime.query("ROLLBACK");
+  }
+  await owner.query(`UPDATE public."Order" SET "fulfillmentMethod"=NULL, "fulfillmentStatus"='SHIPPED',
+    "shippedAt"=now() WHERE id=$1`, [id]);
+  assert.equal((await receipt()).newStatus, "DELIVERED");
+  console.log("PG17 verified legacy shipment receipt, ambiguous handoff refusal and explicit pickup");
+}
+
+// The address can disappear after the route has read its preflight and
+// before the purchase locks the order. Wait for that exact lock boundary.
+async function verifyQuoteRetention(client) {
+  const orderId = "quoteexpiry";
+  const input = { actorUserId: "maker", orderId };
+  await seedOrder(orderId, true);
+  const parcel = (await orderPackages("maker", orderId, client))[0];
+  const rate = { packageId: parcel.id, objectId: "earlier", amountCents: 725, currency: "usd", label: "UPS Ground" };
+  const quote = () => labels.replaceSellerLabelQuote({ ...input, shipmentId: orderId, rates: [rate] }, client);
+  assert.equal((await quote()).outcome, "changed");
+  assert.equal((await labels.sellerLabelPreflight(input, client)).outcome, "ready");
+  await owner.query("BEGIN");
+  await owner.query(`UPDATE public."Order" SET "shipToLine1"=NULL, "buyerDataPurgedAt"=now() WHERE id=$1`, [orderId]);
+  const pending = labels.claimSellerLabelPurchase({ ...input, rateObjectId: rate.objectId }, client)
+    .catch(error => ({ error }));
+  const denied = { outcome: "conflict", reason: "state_changed" };
+  assert.deepEqual(await commitAfterWait(owner, client.db, pending), denied);
+  assert.deepEqual(await quote(), denied);
+  assert.deepEqual((await owner.query(`SELECT "labelClaimStatus","labelClaimGeneration","fulfillmentStatus"
+    FROM public."Order" WHERE id=$1`, [orderId])).rows, [
+    { labelClaimStatus: null, labelClaimGeneration: "0", fulfillmentStatus: "PENDING" },
+  ]);
+  console.log("PG17 stale quote and purchase refused after concurrent address removal");
+}
+
 async function checkPrice(other, orderId) {
   await seedOrder(orderId);
   await owner.query(`UPDATE public."Order" SET "buyerName"='Fixture', "shipToLine1"='1 Example',
@@ -969,6 +1038,7 @@ async function race(first, second, labelFirst) {
   const orderId = labelFirst ? "label-first" : "manual-first";
   const input = { actorUserId: "maker", orderId };
   await seedOrder(orderId);
+  await owner.query(`UPDATE public."Order" SET "shipToLine1"='1 Example' WHERE id=$1`, [orderId]);
   const quote = await labels.replaceSellerLabelQuote({ ...input, shipmentId: orderId, rates: [
     { objectId: "rate-1", amountCents: 725, currency: "usd", carrier: "UPS", service: "Ground", label: "UPS Ground" },
   ] }, first);
@@ -1269,6 +1339,7 @@ try {
     console.log("PG17 interrupted migration recorded through Prisma after permission repair");
   }
   await provePackageGrants(inventory);
+  await verifyHandoffMethods(a.db);
   console.log("PG17 combined upgrade rolled back on failed permission audit and retried cleanly");
   await checkPrice(b, "price-draft");
   await race(a, b, true);
@@ -1497,6 +1568,7 @@ try {
       console.log("PG17 paid cart build check rejected predecessor and staff grant drift on real logins");
     }
   });
+  await verifyQuoteRetention(a);
   await mixedPackages(a, b);
   await interruptPackages(a, b, staffDb);
   await verifyDownloadHolds(a, b, legacy);

@@ -151,6 +151,12 @@ function summaryWithHandoff(actorUserId: string, role: "buyer" | "seller" | "gro
           'seller_refund_state', detail.seller_refund_state,
           'seller_refund_amount_cents', detail.seller_refund_amount_cents,
           'review_needed', detail.review_needed,
+          'fulfillment_method', CASE
+            WHEN detail.fulfillment_method IS NULL AND page.fulfillment_status = 'PENDING'
+              AND detail.buyer_data_purged_at_epoch_millis IS NULL
+              AND NULLIF(pg_catalog.btrim(detail.ship_to_line_1), '') IS NOT NULL THEN 'SHIPPING'
+            ELSE detail.fulfillment_method
+          END,
           'handoff_hold', ${handoffHold}
         )
         FROM ${detail}(${actorUserId}, page.order_id) AS detail

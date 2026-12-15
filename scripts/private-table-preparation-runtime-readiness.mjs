@@ -224,7 +224,7 @@ export async function verifyPackageReadiness(client, owner) {
              has_function_privilege(oid,'EXECUTE')=(allowed=current_user::text))
            AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n'
                ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') =
-             'c176af8c05af1b74581d95e573644d8677eeb18415f38f1e8f554eafb3da6a49'
+             'b08ba353a03ef54ae5f869949c2f8b610871748404f03cebdb596b8f3ec014ea'
            FROM routines)
       AND (SELECT count(*)=2 FROM pg_catalog.pg_trigger t
            JOIN routines r ON t.tgfoid=r.oid AND t.tgname=r.proname

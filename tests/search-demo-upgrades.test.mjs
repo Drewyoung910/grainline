@@ -454,7 +454,8 @@ describe("buyer order progress", async () => {
   });
 
   it("uses pickup wording for pickup orders, even before they are ready", () => {
-    assert.equal(orderIsPickup({ shippingTitle: "Local Pickup (Free)", fulfillmentStatus: "PENDING" }), true);
+    assert.equal(orderIsPickup({ fulfillmentMethod: "PICKUP", fulfillmentStatus: "PENDING" }), true);
+    assert.equal(orderIsPickup({ shippingTitle: "Local Pickup (Free)", fulfillmentStatus: "PENDING" }), false);
     assert.deepEqual(states({ fulfillmentStatus: "READY_FOR_PICKUP" }), ["Ordered:done", "Preparing:done", "Ready for pickup:current", "Picked up:upcoming"]);
     assert.equal(orderIsPickup({ shippingTitle: "UPS Ground", fulfillmentStatus: "PENDING" }), false);
   });

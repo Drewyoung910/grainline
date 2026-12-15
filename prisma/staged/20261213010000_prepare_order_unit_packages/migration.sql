@@ -485,7 +485,10 @@ BEGIN
     def := replace(def, E'DECLARE\n', E'DECLARE\n  parcel uuid;\n  partial boolean := false;\n');
     IF spec.suffix='label_preflight' THEN
       def := replace(def, 'IF source_order."labelStatus"::text = ''PURCHASED'' THEN',
-        $src$parcel := public.grainline_next_package(source_order.id);
+        $src$IF source_order."buyerDataPurgedAt" IS NOT NULL THEN
+    RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
+  END IF;
+  parcel := public.grainline_next_package(source_order.id);
   IF parcel IS NOT NULL AND EXISTS (SELECT FROM public."OrderPackage"
       WHERE "orderId"=source_order.id AND "voidedAt" IS NOT NULL AND "replacementTracking" IS NULL) THEN
     RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
@@ -514,7 +517,13 @@ BEGIN
 
     IF spec.suffix IN ('label_quote_replace','label_claim') THEN
       def := replace(def, 'parcel := public.grainline_next_package(locked_order.id);',
-        $src$parcel := public.grainline_next_package(locked_order.id);
+        $src$-- Retention may have committed while this request waited for
+  -- the order lock. Never claim a new label against a removed destination.
+  IF locked_order."buyerDataPurgedAt" IS NOT NULL
+     OR NULLIF(pg_catalog.btrim(locked_order."shipToLine1"), '') IS NULL THEN
+    RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
+  END IF;
+  parcel := public.grainline_next_package(locked_order.id);
   IF parcel IS NOT NULL AND EXISTS (SELECT FROM public."OrderPackage"
       WHERE "orderId"=locked_order.id AND "voidedAt" IS NOT NULL AND "replacementTracking" IS NULL) THEN
     RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
@@ -567,6 +576,15 @@ BEGIN
       def := replace(def,'IF NOT refund_blocks_fulfillment', $src$IF NOT refund_blocks_fulfillment AND NOT partial
      AND NOT EXISTS (SELECT FROM public."OrderPackage" WHERE "orderId"=locked_order.id AND "completedAt" IS NULL)$src$);
     ELSIF spec.suffix='fulfillment_transition' THEN
+      -- Never invent a pickup agreement or dispatch an ambiguous old order.
+      -- Preserve legacy shipping when a street still exists. The package
+      -- variant inherits the same checks on the locked row.
+      def := replace(def, $src$IF locked_order."fulfillmentMethod"::text <> 'PICKUP' THEN$src$,
+        $src$IF locked_order."fulfillmentMethod"::text IS DISTINCT FROM 'PICKUP' THEN$src$);
+      def := replace(def, $src$IF COALESCE(locked_order."fulfillmentMethod"::text, 'SHIPPING') <> 'SHIPPING' THEN$src$,
+        $src$IF locked_order."buyerDataPurgedAt" IS NOT NULL
+       OR (locked_order."fulfillmentMethod" IS NULL AND NULLIF(pg_catalog.btrim(locked_order."shipToLine1"), '') IS NULL)
+       OR COALESCE(locked_order."fulfillmentMethod"::text, 'SHIPPING') <> 'SHIPPING' THEN$src$);
       -- Only an explicit current package can accept manual tracking.
       original := def;
       def := replace(def, 'next_status := ''SHIPPED'';', $src$IF parcel IS NOT NULL THEN
@@ -791,7 +809,7 @@ BEGIN
      'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
      'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_label_download_allowed','grainline_order_packages',
      'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship');
-  IF definitions IS DISTINCT FROM 'c176af8c05af1b74581d95e573644d8677eeb18415f38f1e8f554eafb3da6a49' THEN
+  IF definitions IS DISTINCT FROM 'b08ba353a03ef54ae5f869949c2f8b610871748404f03cebdb596b8f3ec014ea' THEN
     RAISE EXCEPTION 'Package routine definitions changed %', definitions;
   END IF;
   IF NOT EXISTS (

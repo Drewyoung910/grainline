@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION, CART_MIGRATION, packageSources, packageReleaseState } from "../scripts/order-package-release.mjs";
 import { EXPECTED_SOURCE_COUNT, HELD_MIGRATIONS, MIGRATION } from "../scripts/usability-read-projections-production-inspect.mjs";
 import {
@@ -59,3 +60,11 @@ for (const name of [CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION, CART_MI
     }
   });
 }
+
+test("the staged catalog fingerprint matches the release check and app build", () => {
+  const digest = sources.get(PACKAGE_MIGRATION).sql.match(/IF definitions IS DISTINCT FROM '([a-f0-9]{64})'/)?.[1];
+  assert.ok(digest);
+  for (const script of ["order-package-release", "private-table-preparation-runtime-readiness"]) {
+    assert.ok(readFileSync(new URL("../scripts/" + script + ".mjs", import.meta.url), "utf8").includes(digest), script);
+  }
+});

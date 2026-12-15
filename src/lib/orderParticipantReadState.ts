@@ -50,6 +50,7 @@ export type OrderSummaryItem = Readonly<{
 }>;
 
 type SummaryPayment = Readonly<{
+  fulfillmentMethod: "SHIPPING" | "PICKUP" | null;
   sellerRefundAmountCents: number | null;
   handoffHold: "DEAUTHORIZED" | "PURGED" | "CASE" | "UNKNOWN" | null;
   sellerRefundState: ReturnType<typeof participantPaymentFromRow>["sellerRefundState"] | null;
@@ -249,6 +250,7 @@ function summaryPayment(value: Record<string, unknown>, row: BuyerOrderListRow):
   const payment = value.handoff_payment;
   if (payment == null) {
     return {
+      fulfillmentMethod: null,
       handoffHold: row.fulfillmentStatus === "PENDING" || row.fulfillmentStatus === "READY_FOR_PICKUP" ? "UNKNOWN" : null,
       sellerRefundState: null, sellerRefundAmountCents: row.sellerRefundAmountCents, reviewNeeded: false,
     };
@@ -258,8 +260,18 @@ function summaryPayment(value: Record<string, unknown>, row: BuyerOrderListRow):
   if (hold !== null && hold !== "DEAUTHORIZED" && hold !== "PURGED" && hold !== "CASE" && hold !== "UNKNOWN") {
     throw new TypeError("Order handoff reason is invalid");
   }
+  const fulfillmentMethod = payment.fulfillment_method;
+  if (fulfillmentMethod !== null && fulfillmentMethod !== "SHIPPING" && fulfillmentMethod !== "PICKUP") {
+    throw new TypeError("Order handoff method is invalid");
+  }
+  const unconfirmed = fulfillmentMethod === null
+    || (row.fulfillmentStatus === "READY_FOR_PICKUP" && fulfillmentMethod !== "PICKUP");
   // A claim may explicitly mask the summary amount. Never restore it with ??.
-  return { handoffHold: hold, ...participantPaymentFromRow(payment) };
+  return {
+    fulfillmentMethod,
+    handoffHold: hold ?? (unconfirmed ? "UNKNOWN" : null),
+    ...participantPaymentFromRow(payment),
+  };
 }
 
 export function buyerOrderSummaryPageFromRows(

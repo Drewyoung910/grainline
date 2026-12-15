@@ -153,9 +153,12 @@ describe("Order participant read state", () => {
 it("decodes only the handoff fields and rejects inconsistent claim evidence", () => {
   const row = { ...buyerRow, item_count: 0, items: [], seller_refund_amount_cents: 650 };
   const decode = handoff_payment => buyerOrderSummaryPageFromRows([{ ...row, handoff_payment }], 1).rows[0];
-  const claim = { handoff_hold: null, review_needed: true, seller_refund_state: "PROCESSING", seller_refund_amount_cents: null };
+  const claim = { fulfillment_method: "PICKUP", handoff_hold: null, review_needed: true, seller_refund_state: "PROCESSING", seller_refund_amount_cents: null };
   const result = decode({ ...claim, review_reason: "private", ship_to_line_1: "private" });
   assert.equal(result.reviewNeeded, true);
+  assert.equal(result.fulfillmentMethod, "PICKUP");
+  assert.equal(decode({ ...claim, fulfillment_method: null }).handoffHold, "UNKNOWN");
+  assert.throws(() => decode({ ...claim, fulfillment_method: "OTHER" }), TypeError);
   assert.equal(decode({ ...claim, handoff_hold: "CASE" }).handoffHold, "CASE");
   assert.throws(() => decode({ ...claim, handoff_hold: "BAD" }), TypeError);
   assert.equal(result.sellerRefundState, "PROCESSING");
@@ -169,7 +172,7 @@ it("decodes only the handoff fields and rejects inconsistent claim evidence", ()
 });
 
 it("seller summaries fail closed on missing authority and reject unrecognized hold codes", () => {
-  const payment = { review_needed: false, seller_refund_state: "NONE", seller_refund_amount_cents: null };
+  const payment = { fulfillment_method: "SHIPPING", review_needed: false, seller_refund_state: "NONE", seller_refund_amount_cents: null };
   const decode = handoff_payment => sellerOrderSummaryPageFromRows([{
     ...buyerRow, seller_notes_present: false, items: [], item_count: 0, handoff_payment,
   }], 1).rows[0];

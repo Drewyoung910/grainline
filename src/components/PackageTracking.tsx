@@ -1,6 +1,6 @@
 import { carrierTrackingUrl } from "@/lib/carrierTracking";
 import type { OrderPackage } from "@/lib/orderLabelAuthority";
-import type { ParticipantOrderItem } from "@/lib/orderParticipantDetailState";
+import type { BuyerOrderDetail, ParticipantOrderItem } from "@/lib/orderParticipantDetailState";
 
 export function packageName(item: ParticipantOrderItem | undefined, unit?: number) {
   if (!item) return "Item";
@@ -16,6 +16,43 @@ export function packageProgress(packages: readonly OrderPackage[]) {
     replacementBox: packages.find(parcel => parcel.voided && !parcel.replacement),
     hasVoidedLabel: packages.some(parcel => parcel.voided),
   };
+}
+
+type ShippingDetails = Pick<BuyerOrderDetail,
+  "shipToLine1" | "shipToLine2" | "shipToCity" | "shipToState" | "shipToPostalCode"
+  | "shipToCountry" | "trackingNumber" | "trackingCarrier" | "buyerDataPurgedAt"
+>;
+
+// Both participant pages render the same destination on the server.
+// The package list owns tracking whenever the order has per-unit labels.
+export function ShippingDestination({ order, hasPackages }: { order: ShippingDetails; hasPackages: boolean }) {
+  if (order.buyerDataPurgedAt) return null;
+  const lines = [order.shipToLine1, order.shipToLine2,
+    [order.shipToCity, order.shipToState, order.shipToPostalCode].filter(Boolean).join(", "),
+    order.shipToCountry].filter(Boolean);
+  const tracking = hasPackages ? null : order.trackingNumber;
+  const url = tracking && carrierTrackingUrl(order.trackingCarrier, tracking);
+  return (
+    <>
+      {lines.length > 0 && (
+        <>
+          <div className="font-medium text-neutral-800 mb-1">Ship to</div>
+          <div className="text-neutral-700">{lines.map((line, index) => <div key={index}>{line}</div>)}</div>
+        </>
+      )}
+      {tracking && (
+        <div className="mt-2 text-neutral-700">
+          <span className="font-medium">Tracking:</span>{" "}
+          {order.trackingCarrier && <span>{order.trackingCarrier} · </span>}
+          {url ? (
+            <a href={url} target="_blank" rel="noopener noreferrer" className="underline hover:text-neutral-900">
+              {tracking}
+            </a>
+          ) : <span>{tracking}</span>}
+        </div>
+      )}
+    </>
+  );
 }
 
 export default function PackageTracking({ packages, summary, items, orderId, allowLabelDownload = false, showPending = false }: {

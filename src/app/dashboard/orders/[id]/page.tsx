@@ -1,6 +1,5 @@
 // src/app/dashboard/orders/[id]/page.tsx
-import { carrierTrackingUrl } from "@/lib/carrierTracking";
-import PackageTracking, { packageProgress } from "@/components/PackageTracking";
+import PackageTracking, { ShippingDestination, packageProgress } from "@/components/PackageTracking";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
@@ -18,7 +17,7 @@ import { ArrowLeft, Truck, Gift } from "@/components/icons";
 import OrderTimeline from "@/components/OrderTimeline";
 import BuyerReceiptConfirmationForm from "@/components/BuyerReceiptConfirmationForm";
 import { caseStatusLabel } from "@/lib/caseLabels";
-import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
+import { fulfillmentStatusLabel, participantFulfillmentMethod } from "@/lib/fulfillmentLabels";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
@@ -136,8 +135,7 @@ export default async function BuyerOrderDetailPage({
 
   const hasAddress =
     !!(order.shipToLine1 || order.shipToCity || order.shipToPostalCode || order.shipToCountry);
-  const shippingDetailsPurged =
-    !!order.buyerDataPurgedAt && !order.shipToLine1 && !order.shipToLine2;
+  const shippingDetailsPurged = !!order.buyerDataPurgedAt;
 
   const status = order.fulfillmentStatus ?? "PENDING";
 
@@ -173,7 +171,8 @@ export default async function BuyerOrderDetailPage({
         )
       ).filter((entry): entry is NonNullable<typeof entry> => entry !== null)
     : [];
-  const method = order.fulfillmentMethod ?? (hasAddress ? "SHIPPING" : "PICKUP");
+  const method = participantFulfillmentMethod(order);
+  const methodUnconfirmed = method === null;
   const processingMins = historicalItems
     .map((item) => historicalProcessingTimeDays(item.snapshot).min)
     .filter((value): value is number => typeof value === "number");
@@ -249,13 +248,13 @@ export default async function BuyerOrderDetailPage({
   const caseUnresolved = activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
   const handoffPaused = !suppressActiveFulfillment
     && (status === "PENDING" || status === "READY_FOR_PICKUP")
-    && (!order.paidAt || caseUnresolved || order.deauthorizedCaseAccess
+    && (methodUnconfirmed || !order.paidAt || caseUnresolved || order.deauthorizedCaseAccess
       || (!!order.buyerDataPurgedAt && order.fulfillmentMethod !== "PICKUP"));
   const fulfillmentStopped = onHold || handoffPaused || (suppressActiveFulfillment && status !== "SHIPPED");
   const refundReview = providerStatus === "needs_review";
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
-    fulfillmentMethod: method,
+    fulfillmentMethod: order.fulfillmentMethod,
     fulfillmentStatus: status,
     caseStatus: activeCase?.status ?? null,
     paymentState,
@@ -306,7 +305,7 @@ export default async function BuyerOrderDetailPage({
           <span>
             Placed <LocalDate date={order.createdAt} /> · {paymentLabel}
           </span>
-          <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
+          <Badge>{methodUnconfirmed ? "Delivery method unconfirmed" : method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {refundHold || handoffPaused ? "On hold" : onHold ? "Review in progress" : suppressActiveFulfillment
               ? paymentLabel
@@ -335,7 +334,7 @@ export default async function BuyerOrderDetailPage({
             {messageHref ? "Message the maker" : "Contact support"}
           </Link></>
         ) : status === "PENDING" && partial ? (
-          <>{summary}. {hasAddress && <a href="#package-tracking" className="underline">View packages</a>}</>
+          <>{summary}. {method === "SHIPPING" && !shippingDetailsPurged && <a href="#package-tracking" className="underline">View packages</a>}</>
         ) : (
           <>
             {status === "PENDING" && "It's in the workshop. Your maker is on it."}
@@ -523,7 +522,7 @@ export default async function BuyerOrderDetailPage({
             )}
           </section>
         )
-      ) : shippingDetailsPurged && order.buyerDataPurgedAt ? (
+      ) : order.buyerDataPurgedAt ? (
         <section className="card-section px-4 py-3 text-sm">
           <div className="font-medium text-neutral-800">Shipping details purged</div>
           <div className="text-neutral-700">
@@ -533,41 +532,13 @@ export default async function BuyerOrderDetailPage({
             Purged on <LocalDate date={order.buyerDataPurgedAt} />
           </div>
         </section>
-      ) : hasAddress ? (
+      ) : method === "SHIPPING" && (hasAddress || packages.length > 0) ? (
         <section className="card-section px-4 py-3 text-sm">
-          <div className="font-medium text-neutral-800 mb-1">Ship to</div>
-          <div className="text-neutral-700">
-            {order.shipToLine1}
-            {order.shipToLine2 ? (
-              <>
-                <br />
-                {order.shipToLine2}
-              </>
-            ) : null}
-            <br />
-            {[order.shipToCity, order.shipToState, order.shipToPostalCode]
-              .filter(Boolean)
-              .join(", ")}
-            <br />
-            {order.shipToCountry}
-          </div>
-          {packages.length > 0 ? <PackageTracking packages={packages} summary={summary} items={order.items} orderId={order.id}
-            showPending={status === "PENDING" && !fulfillmentStopped && !caseUnresolved} /> : order.trackingNumber && (() => {
-            const url = carrierTrackingUrl(order.trackingCarrier, order.trackingNumber);
-            return (
-              <div className="mt-2 text-neutral-700">
-                <span className="font-medium">Tracking:</span>{" "}
-                {order.trackingCarrier && <span>{order.trackingCarrier} · </span>}
-                {url ? (
-                  <a href={url} target="_blank" rel="noopener noreferrer" className="underline hover:text-neutral-900">
-                    {order.trackingNumber}
-                  </a>
-                ) : (
-                  <span>{order.trackingNumber}</span>
-                )}
-              </div>
-            );
-          })()}
+          <ShippingDestination order={order} hasPackages={packages.length > 0} />
+          {packages.length > 0 && (
+            <PackageTracking packages={packages} summary={summary} items={order.items} orderId={order.id}
+              showPending={status === "PENDING" && !fulfillmentStopped && !caseUnresolved} />
+          )}
           {order.shippedAt && (
             <div className="mt-2 text-neutral-700">
               <span className="font-medium">Shipped on:</span>{" "}
@@ -646,7 +617,7 @@ export default async function BuyerOrderDetailPage({
         </section>
       )}
 
-      {canOfferReceiptConfirmation && (
+      {canOfferReceiptConfirmation && method && (
         <section className="card-section bg-white px-4 py-3 text-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>

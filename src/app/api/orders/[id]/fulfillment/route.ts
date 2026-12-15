@@ -74,9 +74,13 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
         { error: "Seller notes are unavailable after buyer data is purged." },
         { status: HTTP_STATUS.CONFLICT },
       );
+    case "method_mismatch":
+      return privateJson(
+        { error: "Check the delivery method on this order. If it’s unclear, contact support before handing over the order." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
     case "unpaid":
     case "state_changed":
-    case "method_mismatch":
       return privateJson(
         { error: "Order state changed. Refresh and try again." },
         { status: HTTP_STATUS.CONFLICT },

@@ -497,12 +497,13 @@ describe("order timeline processing window wording (#1257)", () => {
       const isPickup = status === "READY_FOR_PICKUP" || status === "PICKED_UP";
       const scope = {
         ...paymentPresentation, canOfferBuyerReceiptConfirmation, LocalDate, OrderTimeline,
-        order: { createdAt: new Date("2026-10-02"), paidAt: new Date("2026-10-02"), sellerRefundState, currency: "usd", fulfillmentStatus: status },
+        order: { createdAt: new Date("2026-10-02"), paidAt: new Date("2026-10-02"), sellerRefundState, currency: "usd", fulfillmentStatus: status,
+          fulfillmentMethod: isPickup ? "PICKUP" : "SHIPPING" },
         total: 10000, orderTotal: 10000, activeCase: null, externalRefund: externalRefund && { currency: "usd", ...externalRefund },
         sellerRefundState, sellerRefundIssued: false, ...(role === "buyer" ? { hasCaseRefund: false } : {}),
-        status, isPickup, method: isPickup ? "PICKUP" : "SHIPPING",
+        status, isPickup, methodUnconfirmed: false, method: isPickup ? "PICKUP" : "SHIPPING",
         estimateHasPassed: false, processingMins: [3], processingMaxes: [5], currency: "usd",
-        shippingDetailsPurged: false, hasAddress: false, packages: [], originalEstimateOnly: false,
+        shippingDetailsPurged: false, hasStreet: false, hasAddress: false, packages: [], originalEstimateOnly: false,
         hasStoredSubtotal: true, nextBox: null, labelHeld: false, deauthorizedReviewHold: false, due: null,
       };
       const result = run(`${decisions}
@@ -646,5 +647,19 @@ it("a review notice with unknown or conflicting amounts never prompts pickup", a
       assert.equal(statusBadge(html), "Refund needs review");
       assert.doesNotMatch(html, /Ready for pickup|Fully refunded/);
     }
+  }
+});
+
+it("My account follows the stored delivery method and shipment milestones over a carrier title", async () => {
+  for (const fulfillment of [
+    { fulfillmentMethod: "SHIPPING", shippingTitle: "Parcel Pickup Point" },
+    { fulfillmentMethod: null, shippingTitle: "Pickup", fulfillmentStatus: "SHIPPED" },
+    { fulfillmentMethod: "PICKUP", shippingTitle: null },
+  ]) {
+    const html = await buyerSummary(ACCOUNT_PAGE, summaryOrder(fulfillment));
+    assert.match(html, /Order progress/);
+    const pickup = fulfillment.fulfillmentMethod === "PICKUP";
+    assert.match(html, pickup ? /Picked up/ : /Shipped/);
+    assert.doesNotMatch(html, pickup ? /Shipped/ : /Picked up/);
   }
 });

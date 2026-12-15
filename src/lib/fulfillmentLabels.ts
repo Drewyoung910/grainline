@@ -27,3 +27,21 @@ export function fulfillmentStatusLabel(
   }
   return FULFILLMENT_STATUS_LABELS[key] ?? FULFILLMENT_STATUS_LABELS.PENDING;
 }
+
+// Keep shipment history independent of address retention. A carrier title,
+// free postage or an absent street cannot establish a pickup agreement.
+export function participantFulfillmentMethod(order: {
+  fulfillmentMethod: "SHIPPING" | "PICKUP" | null;
+  fulfillmentStatus: FulfillmentStatus;
+  shipToLine1: string | null;
+}): "SHIPPING" | "PICKUP" | null {
+  if (order.fulfillmentStatus === "READY_FOR_PICKUP" && order.fulfillmentMethod !== "PICKUP") return null;
+  if (order.fulfillmentMethod != null) return order.fulfillmentMethod;
+  switch (order.fulfillmentStatus) {
+    case "SHIPPED":
+    case "DELIVERED": return "SHIPPING";
+    case "PICKED_UP": return "PICKUP";
+    case "PENDING": return order.shipToLine1?.trim() ? "SHIPPING" : null;
+    default: return null;
+  }
+}

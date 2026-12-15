@@ -18,7 +18,7 @@ type Props = {
   deliveredAt?: string | Date | null;
   pickupReadyAt?: string | Date | null;
   pickedUpAt?: string | Date | null;
-  fulfillmentMethod: string;
+  fulfillmentMethod: string | null;
   fulfillmentStatus: string;
   trackingNumber?: string | null;
   trackingCarrier?: string | null;
