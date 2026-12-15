@@ -17,6 +17,7 @@ async function repair({ retrieved = session, expiry = expired, result = "deferre
   const actions = [], alerts = [], releases = [], cache = [];
   const claims = Array.from({ length: repeat }, () => claim);
   const restore = loadWithStubs("src/lib/checkoutStockRestore.ts", {
+    "@/lib/concurrency": await import("../src/lib/concurrency.ts"),
     "@/lib/checkoutStockReservationRepairState": policy,
     "@/lib/checkoutStockReservationAuthority": {
       claimStaleCheckoutStockReservations: async () => claims,
@@ -132,6 +133,7 @@ async function cancel({ retrieved = session, expiry = expired, result = "restore
   });
   const { POST } = loadWithStubs("src/app/api/cart/checkout/rollback/route.ts", {
     zod: await import("zod"),
+    "@/lib/concurrency": await import("../src/lib/concurrency.ts"),
     "@/lib/checkoutStockReservationRepairState": policy,
     "@/lib/checkoutStockRestore": stock,
     "@/lib/privateResponse": await import("../src/lib/privateResponse.ts"),

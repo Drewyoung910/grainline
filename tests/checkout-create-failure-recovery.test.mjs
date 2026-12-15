@@ -109,6 +109,8 @@ for (const [label, path, maxDurationMs] of [
       assert.equal(response.status, status);
       assert.equal("clientSecret" in await response.json(), false);
       assert.deepEqual(state.expired, ["cs_test_example"]);
+      assert.ok(state.expireOptions.timeout > 0 && state.expireOptions.timeout <= 5000);
+      assert.equal(state.expireOptions.maxNetworkRetries, 0);
       assert.equal(state.aborts, bound ? 0 : 1);
       assert.equal(state.restores, bound ? 1 : 0);
       assert.deepEqual(state.released, [
@@ -141,6 +143,15 @@ for (const [label, path, maxDurationMs] of [
       }
     });
   }
+
+  test(`${label}: late creation failure leaves a verified session for recovery without another provider call`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+    const f = fixture(path, { markReady: async () => { t.mock.timers.tick(51_000); return false; } });
+    assert.equal((await f.post()).status, 409);
+    assert.deepEqual(f.state.expired, []);
+    assert.deepEqual([f.state.aborts, f.state.restores, f.state.released], [0, 0, []]);
+    assert.ok(f.state.warnings.some(([, c]) => c.tags.source === "checkout_outer_error_reservation_retained"));
+  });
 
   test(`${label}: missing or retained database transitions never release the preparing lock`, async () => {
     for (const result of ["absent", "retained"]) {

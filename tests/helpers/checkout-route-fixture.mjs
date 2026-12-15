@@ -197,7 +197,8 @@ export function checkoutRouteFixture(path, {
               session = createSession ? await createSession(created) : created;
               return session;
             },
-            expire: async (id) => {
+            expire: async (id, _params, options) => {
+              state.expireOptions = options;
               state.expired.push(id);
               return expireSession(session);
             },

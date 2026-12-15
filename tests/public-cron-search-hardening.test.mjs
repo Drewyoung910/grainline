@@ -263,10 +263,10 @@ describe("cron and public route hardening", () => {
     assert.match(rollback, /status: HTTP_STATUS\.BAD_REQUEST/);
     assert.match(rollback, /status: HTTP_STATUS\.INTERNAL_SERVER_ERROR/);
     assert.match(rollback, /metadata\.buyerId !== me\.id/);
-    assert.match(rollback, /reason: "not_found"/);
+    assert.match(rollback, /metadata\.buyerId !== me\.id\) return failed\("not_found"\)/);
     assert.match(rollback, /source: "cart_checkout_rollback_retrieve"/);
-    assert.match(rollback, /reason: "retrieve_failed"/);
-    assert.match(rollback, /stripe\.checkout\.sessions\.expire\(sessionId\)/);
+    assert.match(rollback, /failed\("retrieve_failed"\)/);
+    assert.match(rollback, /stripe\.checkout\.sessions\.expire\(sessionId, \{\}, expiry\)/);
     assert.match(rollback, /restoreBuyerExpiredCheckoutStockOnce/);
     assert.match(rollback, /buyerId: me\.id/);
     assert.match(rollback, /source: "cart_checkout_rollback_expire"/);

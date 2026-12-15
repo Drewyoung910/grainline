@@ -101,6 +101,7 @@ const CHECKOUT_SESSION_CREATE_TIMEOUT_MS = 20_000;
 const CHECKOUT_NOT_STARTED_MESSAGE = "Your last checkout didn't start. Try again in a few minutes.";
 
 export async function POST(req: Request) {
+  const cleanupDeadline = Date.now() + 50_000;
   let checkoutReservationId: string | null = null;
   let checkoutReservationItemCount = 0;
   let checkoutLockKeyValue: string | null = null;
@@ -848,6 +849,7 @@ export async function POST(req: Request) {
         reservationId: checkoutReservationId,
         lockKey: checkoutLockKeyValue,
         ownerToken: checkoutLockOwnerToken,
+        deadline: cleanupDeadline,
         createAttempted: checkoutSessionCreateAttempted,
         created,
         bound: checkoutReservationSessionBound,

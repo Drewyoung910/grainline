@@ -755,6 +755,7 @@ async function rollbackReply(f, session, buyerId = "buyer") {
   const actions = [];
   const bound = { mode: "payment", livemode: false, metadata: { buyerId, checkoutReservationId: "reserved" } };
   const { POST } = loadWithStubs(source("src/app/api/cart/checkout/rollback/route.ts"), {
+    "@/lib/concurrency": await import("../src/lib/concurrency.ts"),
     "@/lib/checkoutStockReservationRepairState": await import("../src/lib/checkoutStockReservationRepairState.ts"),
     zod: await import("zod"),
     "@/lib/privateResponse": await import("../src/lib/privateResponse.ts"),

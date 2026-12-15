@@ -3,7 +3,11 @@ import type { Prisma } from "@prisma/client";
 import { releaseCheckoutLock, releasePreparingCheckoutLock } from "@/lib/checkoutSessionLock";
 import { refreshCommittedInventoryCaches } from "@/lib/searchCache";
 import { stripe } from "@/lib/stripe";
-import { checkoutStockReservationRepairAction, matchesCheckoutAttempt, matchesReservedSession } from "@/lib/checkoutStockReservationRepairState";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import {
+  checkoutRecoveryOptions, checkoutStockReservationRepairAction,
+  matchesCheckoutAttempt, matchesReservedSession, sameCheckoutIdentity,
+} from "@/lib/checkoutStockReservationRepairState";
 import {
   abortCheckoutStockReservation,
   claimStaleCheckoutStockReservations,
@@ -84,19 +88,23 @@ export async function restoreStaleCheckoutStockReservations(input: {
   now?: Date;
   take?: number;
   graceMs?: number;
+  deadline?: number;
 } = {}) {
+  const deadline = input.deadline ?? Date.now() + 40_000;
   const take = input.take ?? CHECKOUT_STOCK_RESERVATION_STALE_BATCH_SIZE;
   const claims = await claimStaleCheckoutStockReservations(take);
-  const summary = await repairClaimedCheckoutStockReservations(claims, "cron");
+  const summary = await repairClaimedCheckoutStockReservations(claims, "cron", deadline);
   return { ...summary, hasMore: claims.length === take };
 }
 
-async function inspectClaim(claim: CheckoutReservationRepairClaim) {
+async function inspectClaim(claim: CheckoutReservationRepairClaim, deadline: number) {
+  const read = checkoutRecoveryOptions(deadline);
+  if (!read) return "budget_skipped";
   const id = claim.stripeSessionId;
   if (id === null) return "unbound";
   let session;
   try {
-    session = await stripe.checkout.sessions.retrieve(id);
+    session = await stripe.checkout.sessions.retrieve(id, {}, read);
   } catch {
     return "retrieve_failed";
   }
@@ -104,14 +112,16 @@ async function inspectClaim(claim: CheckoutReservationRepairClaim) {
   const action = checkoutStockReservationRepairAction(session);
   if (action !== "expire_and_restore") return action;
 
+  const expiry = checkoutRecoveryOptions(deadline);
+  if (!expiry) return "budget_skipped";
   let reply;
   try {
-    reply = await stripe.checkout.sessions.expire(id);
+    reply = await stripe.checkout.sessions.expire(id, {}, expiry);
   } catch {
     // A lost reply may mean either expiry or payment won the race.
     return "expire_failed";
   }
-  if (!matchesReservedSession(reply, id, claim.reservationId) || reply.livemode !== session.livemode) {
+  if (!sameCheckoutIdentity(session, reply)) {
     return "skip_unrecognized";
   }
   const final = checkoutStockReservationRepairAction(reply);
@@ -130,7 +140,7 @@ const outcomes = {
   skip_unrecognized: "UNRECOGNIZED",
   retrieve_failed: "RETRIEVE_FAILED",
   expire_failed: "EXPIRE_FAILED",
-} as const satisfies Record<Awaited<ReturnType<typeof inspectClaim>>, CheckoutReservationRepairOutcome>;
+} as const satisfies Record<Exclude<Awaited<ReturnType<typeof inspectClaim>>, "budget_skipped">, CheckoutReservationRepairOutcome>;
 
 // A diagnostic failure must not reclassify a completed repair or interrupt
 // the remaining claims. The job summary is an independent warning channel.
@@ -145,18 +155,26 @@ function warnRepair(message: string, source: string, repair: "account" | "cron",
 export async function repairClaimedCheckoutStockReservations(
   claims: readonly CheckoutReservationRepairClaim[],
   source: "account" | "cron",
+  deadline = Date.now() + 15_000,
 ) {
   // Keep only bounded counts in CronRun. Ops health counts failed and
   // manualReview once each. A later run can revisit the same reservation.
   const summary = {
     scanned: claims.length, restored: 0, skipped: 0, expired: 0, failed: 0,
     paidWithoutOrder: 0, paidCheckFailed: 0, completedUnpaid: 0, unknownState: 0,
-    retrieveFailed: 0, expireFailed: 0, repairFailed: 0, manualReview: 0,
+    retrieveFailed: 0, expireFailed: 0, repairFailed: 0, budgetSkipped: 0, manualReview: 0,
   };
-  for (const claim of claims) {
+  const results = await mapWithConcurrency(claims, 4, async claim => {
     let checkingPaidOrder = false;
     try {
-      const observed = await inspectClaim(claim);
+      const observed = await inspectClaim(claim, deadline);
+      // A fabricated provider failure would reset expiresAt and delay cron
+      // for two hours. Untouched claims become eligible after the lease.
+      if (observed === "budget_skipped") {
+        summary.budgetSkipped++;
+        summary.failed++;
+        return;
+      }
       if (observed === "expired_now") summary.expired++;
       checkingPaidOrder = observed === "paid";
       const result = await finalizeCheckoutStockReservationRepair({
@@ -196,9 +214,7 @@ export async function repairClaimedCheckoutStockReservations(
       if (result.stockVisibilityChanged > 0) {
         refreshCommittedInventoryCaches();
       }
-    } catch {
-      summary.failed++;
-      summary.repairFailed++;
+    } catch (error) {
       // Subset of repairFailed. Payment was observed, order presence is unknown.
       if (checkingPaidOrder) {
         summary.paidCheckFailed++;
@@ -207,8 +223,11 @@ export async function repairClaimedCheckoutStockReservations(
             "checkout_stock_reservation_paid_check_failed", source);
         }
       }
+      throw error;
     }
-  }
+  });
+  summary.repairFailed = results.filter(result => result.status === "rejected").length;
+  summary.failed += summary.repairFailed;
   if (summary.failed > 0) {
     warnRepair("Checkout reservation repair needs investigation",
       "checkout_stock_reservation_stale_restore", source, { ...summary });
@@ -301,6 +320,7 @@ export async function recoverFailedCheckoutCreation(input: {
   lockKey: string;
   ownerToken: string;
   reservationId: string;
+  deadline: number;
   createAttempted: boolean;
   created: { sessionId: string; livemode: boolean } | null;
   bound: boolean;
@@ -308,9 +328,10 @@ export async function recoverFailedCheckoutCreation(input: {
   const { route, buyerId, payloadHash, reservationId, created, lockKey, ownerToken } = input;
   if (created || input.createAttempted || input.bound) {
     let confirmed = false;
-    if (created) {
+    const expiry = checkoutRecoveryOptions(input.deadline);
+    if (created && expiry) {
       try {
-        const reply = await stripe.checkout.sessions.expire(created.sessionId);
+        const reply = await stripe.checkout.sessions.expire(created.sessionId, {}, expiry);
         confirmed = matchesCheckoutAttempt(reply, { sessionId: created.sessionId, reservationId, buyerId, payloadHash, lockKey })
           && reply.livemode === created.livemode
           && checkoutStockReservationRepairAction(reply) === "restore";

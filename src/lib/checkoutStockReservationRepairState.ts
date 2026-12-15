@@ -80,17 +80,28 @@ export function checkoutStockReservationRepairAction(session: {
   return "skip_unrecognized";
 }
 
-// The caller checks scope on the listing result. Verify the same evidence
-// again before restoring, including any bindings present on older sessions.
+// Recompute immediately before each provider operation. Never pass zero,
+// which would select the SDK's default (longer than the route lifetime).
+export function checkoutRecoveryOptions(deadline: number) {
+  const timeout = Math.min(5_000, deadline - Date.now());
+  return timeout >= 250 ? { timeout, maxNetworkRetries: 0 } : null;
+}
+
+// Keep older sessions with absent optional fields, but never accept a
+// different binding on the second response, including a removed field.
+export function sameCheckoutIdentity(listed: SweepSession, current: SweepSession) {
+  return matchesPaymentSession(current, listed.id) && current.livemode === listed.livemode &&
+    !!listed.metadata && !!current.metadata &&
+    ["sellerId", "buyerId", "sellerStripeAccountId", "checkoutReservationId", "checkoutPayloadHash",
+      "checkoutLockKey", "listingId", "cartId", "checkoutGroupId"].every(key => listed.metadata?.[key] === current.metadata?.[key]);
+}
+
 export function assertSweepSession(
   listed: SweepSession,
   current: SweepSession,
   expectedStatus: "open" | "expired",
 ) {
-  if (!matchesPaymentSession(current, listed.id) || current.livemode !== listed.livemode ||
-      !listed.metadata || !current.metadata ||
-      ["sellerId", "buyerId", "sellerStripeAccountId", "checkoutReservationId", "checkoutPayloadHash",
-        "checkoutLockKey", "listingId", "cartId"].some(key => listed.metadata?.[key] !== current.metadata?.[key])) {
+  if (!sameCheckoutIdentity(listed, current)) {
     throw new Error("Checkout session identity changed");
   }
   if (current.status !== expectedStatus || current.payment_status !== "unpaid") {

@@ -41,6 +41,7 @@ test("actual scheduled job keys and results count each check once across retries
   // Exercise the actual repair counters and the route that saves them.
   // One more paid reservation already has an order at finalization.
   const restore = loadWithStubs("src/lib/checkoutStockRestore.ts", {
+    "@/lib/concurrency": await import("../src/lib/concurrency.ts"),
     "@/lib/checkoutStockReservationRepairState": policy,
     "@/lib/checkoutStockReservationAuthority": {
       claimStaleCheckoutStockReservations: async take => {
@@ -101,7 +102,7 @@ test("actual scheduled job keys and results count each check once across retries
   assert.equal((await readCheckoutChecks()).paid, 1);
   t.mock.timers.tick(1);
   assert.deepEqual(await readCheckoutChecks(), { start, end, completed: 3, failed: 1, unfinished: 1, missing: 90,
-    unusable: 1, busy: 2, limited: 1, paid: 2, unpaid: 2, errors: 1, latestPaid: end - slot,
+    unusable: 1, busy: 2, limited: 1, timedOut: 0, paid: 2, unpaid: 2, errors: 1, latestPaid: end - slot,
     paidChecks: { covered: 1, unverified: 1, latestUnverified: end - slot } });
   assert.doesNotMatch(JSON.stringify(projected), /private|456789|errors|checkout-stock|terminalPrune/);
   assert.ok(projected.filter(row => row.state !== "COMPLETED").every(row => row.counts === null));
@@ -343,6 +344,24 @@ test("unconfirmed checks preserve confirmed alerts and distinguish unmeasured hi
   assert.equal(mixed.paid, 11);
   assert.equal(mixed.errors, 11);
   assert.deepEqual(mixed.paidChecks, { covered: 3, unverified: 2, latestUnverified: start + 11 * slot });
+});
+
+test("count interrupted windows once without losing payment warnings or treating old data as proof", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: end + 60_000 });
+  await db.exec('TRUNCATE "CronRun"');
+  const warning = { ...quiet, scanned: 4, paidWithoutOrder: 1, manualReview: 1, failed: 3,
+    repairFailed: 1, paidCheckFailed: 1 };
+  for (const [i, budgetSkipped] of [2, 3, 4, -1, 1.5, "1", undefined, 0].entries()) {
+    await add(i, { ...warning, budgetSkipped });
+  }
+  await add(8, { ...warning, failed: 2, budgetSkipped: 2, repairFailed: 0, paidCheckFailed: 0 });
+  await add(9, { ...warning, failed: 1, budgetSkipped: 2, repairFailed: 0, paidCheckFailed: 0 });
+  await add(10, { ...warning, completedUnpaid: 1, budgetSkipped: 2 });
+  const report = await readCheckoutChecks();
+  assert.equal(report.timedOut, 2);
+  assert.equal(report.paid, 11);
+  assert.equal(report.errors, 11);
+  assert.equal(report.paidChecks.unverified, 9);
 });
 
 test("unavailable, malformed, empty and idle windows stay distinct", async t => {

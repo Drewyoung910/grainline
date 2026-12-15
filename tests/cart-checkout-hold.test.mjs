@@ -1,3 +1,4 @@
+import { z as rollbackZod } from "zod";
 import { validCheckoutDestination } from "../src/lib/checkoutAddress.ts";
 import { isPickupRateObjectId } from "../src/lib/shippingQuoteState.ts";
 import { checkoutSignal } from "../src/lib/checkoutRequest.ts";
@@ -318,32 +319,13 @@ function resumeRoute({
 function rollbackRoute(sessions) {
   const path = "src/app/api/cart/checkout/rollback/route.ts";
   const state = { expired: [], restored: [] };
-  class ZodError extends Error {}
-  const stringSchema = {
-    min() {
-      return this;
-    },
-  };
-  const arraySchema = {
-    min() {
-      return this;
-    },
-    max() {
-      return this;
-    },
-  };
-  const z = {
-    ZodError,
-    string: () => stringSchema,
-    array: () => arraySchema,
-    object: () => ({ parse: (value) => value }),
-  };
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@sentry/nextjs": { captureException() {} },
-    zod: { z },
+    zod: { z: rollbackZod },
+    "@/lib/concurrency": { mapWithConcurrency },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
     "@/lib/ratelimit": {
       cartMutationRatelimit: {},

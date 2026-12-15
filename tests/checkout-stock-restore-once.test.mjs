@@ -1,3 +1,4 @@
+import * as concurrency from "../src/lib/concurrency.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -12,6 +13,7 @@ function subject({
   const calls = { restores: [], messages: [], lockReleases: 0 };
   const absent = async () => ({ result: "absent", checkoutLockKey: null, stockVisibilityChanged: 0 });
   const dependencies = {
+    "@/lib/concurrency": concurrency,
     "@sentry/nextjs": {
       captureMessage(message, context) {
         calls.messages.push({ message, context });

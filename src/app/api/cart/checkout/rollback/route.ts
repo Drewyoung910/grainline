@@ -9,7 +9,11 @@ import {
   safeRateLimit,
 } from "@/lib/ratelimit";
 import { stripe } from "@/lib/stripe";
-import { checkoutStockReservationRepairAction, matchesPaymentSession, matchesReservedSession } from "@/lib/checkoutStockReservationRepairState";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import {
+  checkoutRecoveryOptions, checkoutStockReservationRepairAction,
+  matchesPaymentSession, matchesReservedSession, sameCheckoutIdentity,
+} from "@/lib/checkoutStockReservationRepairState";
 import {
   restoreBuyerExpiredCheckoutStockOnce,
 } from "@/lib/checkoutStockRestore";
@@ -23,14 +27,25 @@ import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 
 const RollbackSchema = z.object({
-  sessionIds: z.array(z.string().min(1)).min(1).max(20),
+  sessionIds: z.array(z.string().regex(/^cs_[A-Za-z0-9_]{1,252}$/)).min(1).max(20),
 });
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 const CHECKOUT_ROLLBACK_BODY_MAX_BYTES = 16 * 1024;
 
+// Do not let a transport failure change a buyer's cancellation result.
+function warn(tags: { source: string }) {
+  try {
+    Sentry.captureMessage("Checkout cancellation could not be confirmed", { level: "warning", tags });
+  } catch {
+    // The caller still needs the per-session outcome.
+  }
+}
+
 export async function POST(req: Request) {
+  // Leave time for the local transaction and for returning partial results.
+  const deadline = Date.now() + 45_000;
   try {
     const crossOriginRejection = getExplicitCrossOriginPostRejection(req);
     if (crossOriginRejection) {
@@ -76,101 +91,73 @@ export async function POST(req: Request) {
       throw error;
     }
 
-    const results: Array<{
-      sessionId: string;
-      status: "restored" | "failed";
-      reason?: string;
-    }> = [];
-
     const sessionIds = [...new Set(parsed.sessionIds)];
-    for (const sessionId of sessionIds) {
+    const options = () => req.signal.aborted ? null : checkoutRecoveryOptions(deadline);
+    const attempts = await mapWithConcurrency(sessionIds, 4, async sessionId => {
+      const failed = (reason: string) => ({ sessionId, status: "failed", reason });
+      const read = options();
+      if (!read) return failed("retrieve_failed");
       let session: Stripe.Checkout.Session;
       try {
-        session = await stripe.checkout.sessions.retrieve(sessionId);
-      } catch (error) {
-        Sentry.captureException(error, {
-          tags: { source: "cart_checkout_rollback_retrieve" },
-        });
-        results.push({ sessionId, status: "failed", reason: "retrieve_failed" });
-        continue;
+        session = await stripe.checkout.sessions.retrieve(sessionId, {}, read);
+      } catch {
+        warn({ source: "cart_checkout_rollback_retrieve" });
+        return failed("retrieve_failed");
       }
-
-      if (!matchesPaymentSession(session, sessionId)) {
-        results.push({ sessionId, status: "failed", reason: "retrieve_failed" });
-        continue;
-      }
+      if (!matchesPaymentSession(session, sessionId)) return failed("retrieve_failed");
       const metadata = session.metadata ?? {};
-      if (metadata.buyerId !== me.id) {
-        results.push({ sessionId, status: "failed", reason: "not_found" });
-        continue;
-      }
+      if (metadata.buyerId !== me.id) return failed("not_found");
 
       let action = checkoutStockReservationRepairAction(session);
-      // A paid or processing result still matters for an older checkout.
-      // Only touch stock or expire a session with a reservation binding.
+      // Older paid and processing sessions may have no reservation.
       const reservationId = metadata.checkoutReservationId;
       if (action !== "paid" && action !== "completed_unpaid" &&
-          !matchesReservedSession(session, sessionId, reservationId)) {
-        results.push({ sessionId, status: "failed", reason: "retrieve_failed" });
-        continue;
-      }
+          !matchesReservedSession(session, sessionId, reservationId)) return failed("retrieve_failed");
       const attemptedExpiry = action === "expire_and_restore";
       if (attemptedExpiry) {
+        const expiry = options();
+        if (!expiry) return failed("expire_failed");
         try {
-          const reply = await stripe.checkout.sessions.expire(sessionId);
-          if (!matchesReservedSession(reply, sessionId, reservationId) ||
-              reply.livemode !== session.livemode || reply.metadata?.buyerId !== me.id) {
-            results.push({ sessionId, status: "failed", reason: "expire_failed" });
-            continue;
-          }
+          const reply = await stripe.checkout.sessions.expire(sessionId, {}, expiry);
+          if (!sameCheckoutIdentity(session, reply)) return failed("expire_failed");
           action = checkoutStockReservationRepairAction(reply);
-        } catch (error) {
-          Sentry.captureException(error, {
-            tags: { source: "cart_checkout_rollback_expire" },
-          });
-          results.push({ sessionId, status: "failed", reason: "expire_failed" });
-          continue;
+        } catch {
+          warn({ source: "cart_checkout_rollback_expire" });
+          return failed("expire_failed");
         }
       }
 
-      if (action !== "restore") {
-        const reason = action === "paid" ? "already_paid"
-          : action === "completed_unpaid" ? "already_completed"
-          : attemptedExpiry ? "expire_failed" : "retrieve_failed";
-        results.push({ sessionId, status: "failed", reason });
-        continue;
-      }
+      if (action === "paid") return failed("already_paid");
+      if (action === "completed_unpaid") return failed("already_completed");
+      if (action !== "restore") return failed(attemptedExpiry ? "expire_failed" : "retrieve_failed");
 
+      // Even if the browser disconnected, settle a confirmed expiry. The
+      // database checks for a concurrent order under the webhook's lock.
       try {
         const result = await restoreBuyerExpiredCheckoutStockOnce({
           buyerId: me.id,
           sessionId,
           metadata,
         });
-        // The database checks for a local order under the same lock used
-        // by the webhook. Do not return the buyer to a second payment.
-        if (result === "restored" || result === "terminal") {
-          results.push({ sessionId, status: "restored" });
-        } else {
-          results.push({ sessionId, status: "failed",
-            reason: result === "completed" ? "already_completed" : "restore_failed" });
-        }
-      } catch (error) {
-        Sentry.captureException(error, {
-          tags: { source: "cart_checkout_rollback_restore" },
-        });
-        results.push({ sessionId, status: "failed", reason: "restore_failed" });
+        if (result === "restored" || result === "terminal") return { sessionId, status: "restored" };
+        return failed(result === "completed" ? "already_completed" : "restore_failed");
+      } catch {
+        warn({ source: "cart_checkout_rollback_restore" });
+        return failed("restore_failed");
       }
-    }
+    });
+    const results = attempts.map((attempt, i) => {
+      if (attempt.status === "fulfilled") return attempt.value;
+      warn({ source: "cart_checkout_rollback" });
+      return { sessionId: sessionIds[i], status: "failed", reason: "unknown" };
+    });
 
     return privateJson({
       ok: results.every((result) => result.status !== "failed"),
       results,
     });
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: "cart_checkout_rollback" },
-    });
+  } catch {
+    warn({ source: "cart_checkout_rollback" });
     return privateJson(
       { error: "Server error rolling back checkout" },
       { status: HTTP_STATUS.INTERNAL_SERVER_ERROR },

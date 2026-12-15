@@ -102,13 +102,22 @@ function checkoutReport(runs: Run[], window: ReturnType<typeof minuteWindow>) {
   const result = scheduledCounts(runs, window.ids.length, checkoutFields, 50,
     c => c.paidWithoutOrder === c.manualReview && c.paidWithoutOrder + c.completedUnpaid <= c.scanned && c.failed <= c.scanned);
   if (!result) return null;
-  let busy = 0, paid = 0, unpaid = 0, errors = 0, limited = 0;
+  let busy = 0, paid = 0, unpaid = 0, errors = 0, limited = 0, timedOut = 0;
   let latestPaid: number | null = null;
   let latestUnverified: number | null = null;
   let errorChecksCovered = 0, unverified = 0;
   for (const { counts, slot: index } of result.valid) {
     if (counts.scanned) busy++;
     if (counts.scanned === 50) limited++;
+    // A deadline skips a claim before finalization. These claims cannot
+    // overlap an observed payment, completed session or finalizer error.
+    // Count positive evidence only, so older jobs can still report payments.
+    if (Number.isSafeInteger(counts.budgetSkipped) && counts.budgetSkipped > 0 &&
+        Number.isSafeInteger(counts.repairFailed) && counts.repairFailed >= 0 &&
+        counts.budgetSkipped + counts.repairFailed <= counts.failed &&
+        counts.budgetSkipped + counts.repairFailed + counts.paidWithoutOrder + counts.completedUnpaid <= counts.scanned) {
+      timedOut++;
+    }
     if (counts.paidWithoutOrder) {
       paid++;
       latestPaid = Math.max(latestPaid ?? start, start + index * slot);
@@ -130,7 +139,7 @@ function checkoutReport(runs: Run[], window: ReturnType<typeof minuteWindow>) {
     if (counts.failed) errors++;
   }
   return { start, end, ...result.coverage,
-    busy, paid, unpaid, errors, limited, latestPaid,
+    busy, paid, unpaid, errors, limited, timedOut, latestPaid,
     paidChecks: errorChecksCovered ? { covered: errorChecksCovered, unverified, latestUnverified } : null };
 }
 
@@ -202,7 +211,7 @@ export async function readScheduledReports() {
   const windows = [
     minuteWindow(now, "email-outbox", 5, 12, emailFields),
     caseWindow(now),
-    minuteWindow(now, "checkout-stock-reservations", 15, 96, [...checkoutFields, "paidCheckFailed", "repairFailed"]),
+    minuteWindow(now, "checkout-stock-reservations", 15, 96, [...checkoutFields, "paidCheckFailed", "repairFailed", "budgetSkipped"]),
     minuteWindow(now, "label-clawback-retry", 30, 48, postage),
     minuteWindow(now, "order-dispute-recovery", 30, 48, disputes),
     connectWindow(now),

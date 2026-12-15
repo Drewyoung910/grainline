@@ -126,7 +126,7 @@ function CheckoutChecks({ report }: { report: ScheduledReports["checks"] }) {
           {report.completed > 0 && (
             <>
               <CheckCounts rows={[
-                ["Checked stale reservations", report.busy],
+                ["Claimed stale reservations", report.busy],
                 ["Paid without a matching order", report.paid],
                 ["Completed but unpaid", report.unpaid],
                 ["Encountered repair errors", report.errors],
@@ -139,6 +139,12 @@ function CheckoutChecks({ report }: { report: ScheduledReports["checks"] }) {
                   {report.paidChecks
                     ? `Payment breakdown available for ${report.paidChecks.covered} of ${report.errors} checks with repair errors. Checks with an unverified order after payment in that group: ${report.paidChecks.unverified}.`
                     : "The report can’t tell whether repair errors involved a paid checkout."}
+                </p>
+              )}
+              {report.timedOut > 0 && (
+                <p className="mt-1 text-amber-900">
+                  The job ran out of time to inspect every hold in at least {report.timedOut} {report.timedOut === 1 ? "check" : "checks"}.
+                  {" "}Review the next runs for a backlog. Skipped holds have no confirmed payment outcome.
                 </p>
               )}
               {report.limited > 0 && (

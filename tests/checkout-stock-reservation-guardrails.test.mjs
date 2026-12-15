@@ -158,7 +158,7 @@ describe("durable checkout stock reservation guardrails", () => {
     const restore = source("src/lib/checkoutStockRestore.ts");
     const recovery = restore.slice(restore.indexOf("export async function recoverFailedCheckoutCreation("),
       restore.indexOf("export async function restoreSellerExpiredCheckoutStockOnce("));
-    assert.match(recovery, /stripe\.checkout\.sessions\.expire\(created\.sessionId\)[\s\S]*matchesCheckoutAttempt\(reply,[\s\S]*checkoutStockReservationRepairAction\(reply\) === "restore"/);
+    assert.match(recovery, /stripe\.checkout\.sessions\.expire\(created\.sessionId, \{\}, expiry\)[\s\S]*matchesCheckoutAttempt\(reply,[\s\S]*checkoutStockReservationRepairAction\(reply\) === "restore"/);
     assert.match(recovery, /if \(!confirmed\)[\s\S]*return;[\s\S]*if \(input\.bound\)[\s\S]*restoreBuyerExpiredCheckoutStockOnce\([\s\S]*else \{[\s\S]*abortCheckoutStockReservation\(/);
     assert.match(recovery, /await releasePreparingCheckoutLock\(lockKey, ownerToken\)/);
   });

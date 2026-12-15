@@ -160,11 +160,11 @@ describe("account deletion timeout and terminal UX guardrails", () => {
     assert.match(accountDeletion, /claimAccountCheckoutStockReservations\(\s*prisma,\s*input\.userId,\s*ACCOUNT_DELETION_CHECKOUT_RESERVATION_CLEANUP_BATCH_SIZE/);
     assert.match(accountDeletion, /repairClaimedCheckoutStockReservations\(reservations, "account"\)/);
     const repair = source("src/lib/checkoutStockRestore.ts");
-    assert.match(repair, /stripe\.checkout\.sessions\.retrieve\(id\)/);
+    assert.match(repair, /stripe\.checkout\.sessions\.retrieve\(id, \{\}, read\)/);
     assert.match(repair, /matchesReservedSession\(session, id, claim\.reservationId\)/);
     assert.match(repair, /checkoutStockReservationRepairAction\(session\)/);
-    assert.match(repair, /stripe\.checkout\.sessions\.expire\(id\)/);
-    assert.match(repair, /matchesReservedSession\(reply, id, claim\.reservationId\)/);
+    assert.match(repair, /stripe\.checkout\.sessions\.expire\(id, \{\}, expiry\)/);
+    assert.match(repair, /sameCheckoutIdentity\(session, reply\)/);
     assert.match(repair, /finalizeCheckoutStockReservationRepair\(\{/);
     assert.match(repair, /repairGeneration: claim\.repairGeneration/);
     assert.match(repair, /unbound: "NO_SESSION_RESTORE"/);

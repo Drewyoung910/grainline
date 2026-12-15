@@ -208,6 +208,11 @@ test("checkout warnings show affected checks, last scheduled slot and gaps witho
   assert.doesNotMatch(missing, /Paid without|Last flagged|No warnings/);
   const partial = await show({ ...empty, completed: 3, missing: 90, busy: 3, paid: 1, unpaid: 2, errors: 1,
     limited: 1, latestPaid: start + 1800000 });
+  assert.match(partial, /Claimed stale reservations/);
+  assert.doesNotMatch(partial, /ran out of time/);
+  const timedOut = await show({ ...empty, completed: 3, busy: 2, errors: 2, timedOut: 1, paid: 1, latestPaid: start });
+  assert.match(timedOut, /ran out of time.*at least 1 check/);
+  assert.match(timedOut, /Reconcile payments/);
   assert.match(partial, /1 failed, 1 unfinished, 90 missing, 1 unusable/);
   assert.match(partial, /Paid without a matching order<[^>]+><[^>]+>1</);
   assert.match(partial, /Completed but unpaid<[^>]+><[^>]+>2</);

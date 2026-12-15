@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { seedRepairOutcomeFixture, repairOutcomeState } from "../../scripts/checkout-repair-outcome-proof-scenarios.mjs";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
@@ -217,6 +218,80 @@ async function failedLegacyGift(owner, pay, restored = false) {
     assert.equal((await comparePaid(owner, f)).matched, 1);
     console.log("PG17 recovered one legacy gift payment across the upgrade and refused the stale claim");
   };
+}
+
+// Use the normal runtime login and the actual generation-fenced SQL. A
+// cancellation can arrive as the repair job is handling the same session.
+async function proveInterruptedReservations(owner, prisma) {
+  const authority = loadWithStubs("src/lib/checkoutStockReservationAuthority.ts", {
+    "@/lib/db": { prisma },
+  });
+  const first = await seedRepairOutcomeFixture(owner, { claimed: false });
+  const lost = await seedRepairOutcomeFixture(owner, { claimed: false });
+  const racing = await seedRepairOutcomeFixture(owner, { claimed: false });
+  const holders = [first, lost, racing];
+  const skipped = await seedRepairOutcomeFixture(owner, { claimed: true });
+  const claims = (await Promise.all(holders.map(h =>
+    authority.claimAccountCheckoutStockReservations(prisma, h.buyer, 1)))).flat();
+  assert.equal(claims.length, 3);
+  const sessions = new Map([...holders, skipped].map(h => [h.session, {
+    id: h.session, mode: "payment", livemode: false, status: "open", payment_status: "unpaid",
+    metadata: { checkoutReservationId: h.reservation, buyerId: h.buyer },
+  }]));
+  const stock = loadWithStubs("src/lib/checkoutStockRestore.ts", {
+    "@/lib/concurrency": await import("../../src/lib/concurrency.ts"),
+    "@/lib/checkoutStockReservationRepairState": await import("../../src/lib/checkoutStockReservationRepairState.ts"),
+    "@/lib/checkoutStockReservationAuthority": authority,
+    "@/lib/stripe": { stripe: { checkout: { sessions: {
+      retrieve: async id => sessions.get(id),
+      expire: async id => {
+        if (id === lost.session) throw new Error("lost reply");
+        if (id === racing.session) return { ...sessions.get(id), status: "complete", payment_status: "paid" };
+        return { ...sessions.get(id), status: "expired" };
+      },
+    } } } },
+  });
+  const retry = () => stock.restoreBuyerExpiredCheckoutStockOnce({
+    buyerId: first.buyer, sessionId: first.session, metadata: sessions.get(first.session).metadata,
+  });
+  const [result, cancellation] = await Promise.all([stock.repairClaimedCheckoutStockReservations(claims, "account"), retry()]);
+  assert.equal(result.restored + Number(cancellation === "restored"), 1);
+  assert.equal(result.expireFailed, 1);
+  assert.equal(result.paidWithoutOrder, 1);
+  assert.equal(result.failed, 1);
+  assert.equal(await retry(), "terminal");
+  for (const h of holders) {
+    const { listing, reservation } = await repairOutcomeState(owner, h);
+    assert.equal(listing.stockQuantity, h === first ? 1 : 0);
+    assert.equal(reservation.status, h === first ? "RESTORED" : "SESSION_CREATED");
+  }
+  // Late proof of an unpaid expiry settles the original attempt just once.
+  for (const expected of ["restored", "terminal"]) {
+    assert.equal(await stock.restoreBuyerExpiredCheckoutStockOnce({
+      buyerId: lost.buyer, sessionId: lost.session, metadata: sessions.get(lost.session).metadata,
+    }), expected);
+  }
+  assert.equal((await repairOutcomeState(owner, lost)).listing.stockQuantity, 1);
+  // A missed deadline leaves the claim available after the lease. The old
+  // worker cannot finalize it once the next generation has taken over.
+  const previous = { reservationId: skipped.reservation, stripeSessionId: skipped.session, repairGeneration: 1n };
+  const before = await repairOutcomeState(owner, skipped);
+  const deferred = await stock.repairClaimedCheckoutStockReservations([previous], "cron", Date.now() - 1);
+  assert.equal(deferred.budgetSkipped, 1);
+  assert.deepEqual(await repairOutcomeState(owner, skipped), before);
+  const reclaim = () => authority.claimAccountCheckoutStockReservations(prisma, skipped.buyer, 1);
+  assert.deepEqual(await reclaim(), []);
+  await owner.query(`UPDATE public."CheckoutStockReservation"
+    SET "repairClaimedAt" = timezone('UTC',now()) - interval '6 minutes' WHERE id = $1`, [skipped.reservation]);
+  const next = await reclaim();
+  assert.deepEqual(next, [{ ...previous, repairGeneration: 2n }]);
+  const stale = await authority.finalizeCheckoutStockReservationRepair({ ...previous, outcome: "SESSION_EXPIRED_RESTORE" });
+  assert.equal(stale.result, "superseded");
+  assert.equal((await repairOutcomeState(owner, skipped)).listing.stockQuantity, 0);
+  assert.equal((await stock.repairClaimedCheckoutStockReservations(next, "account")).restored, 1);
+  assert.equal((await repairOutcomeState(owner, skipped)).listing.stockQuantity, 1);
+  assert.deepEqual(await reclaim(), []);
+  console.log("PG17 concurrent cancellation, lost expiry, paid hold, lease takeover and stock replay passed");
 }
 
 export async function provePaidCartRemainder({ owner, direct, target, root, lab, inspect }) {
@@ -504,6 +579,7 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       assert.equal(await ownerCartQuantity(seller.userId), 0);
       console.log(blocked ? "Blocked checkout and refund claim replay passed" : "Paid checkout and replay passed");
     }
+    await proveInterruptedReservations(owner, prisma);
   } finally {
     await prisma?.$disconnect();
     await Promise.allSettled(clients.map(client => client.end()));
