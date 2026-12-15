@@ -7,7 +7,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
-const CALL = /\b(?:FROM|SELECT|CALL|JOIN)\s+(?:\*\s+FROM\s+)?(?:public\.)?"?(grainline_[a-z0-9_]+)"?\s*\(/gi;
+// A call can also live inside CASE, a projection, or a separate Prisma.sql fragment.
+const CALL = /\b(?:public\.)?"?(grainline_[a-z0-9_]+)"?\s*\(/gi;
 const CREATE = /CREATE(?:\s+OR\s+REPLACE)?\s+FUNCTION\s+(?:public\.)?"?(grainline_[a-z0-9_]+)"?\s*\(/gi;
 const DROP = /DROP\s+FUNCTION\s+(?:IF\s+EXISTS\s+)?((?:(?:public\.)?"?grainline_[a-z0-9_]+"?(?:\s*\([^)]*\))?(?:\s*,\s*)?)+)/gi;
 const TYPE_ALIASES = { int: "integer", int4: "integer", int8: "bigint", bool: "boolean", varchar: "text", "character varying": "text", timestamp: "timestamp without time zone", timestamptz: "timestamp with time zone" };
@@ -47,11 +48,18 @@ function parseParams(args) {
 }
 
 export function migratedSignatures(migrationsDir) {
-  const signatures = new Map();
+  const statements = [];
   for (const name of fs.readdirSync(migrationsDir).sort()) {
     const file = path.join(migrationsDir, name, "migration.sql");
-    if (!fs.existsSync(file)) continue;
-    const sql = fs.readFileSync(file, "utf8").replace(/^\s*--.*$/gm, "");
+    if (fs.existsSync(file)) statements.push(fs.readFileSync(file, "utf8"));
+  }
+  return signaturesFromSql(statements);
+}
+
+export function signaturesFromSql(statements) {
+  const signatures = new Map();
+  for (const statement of statements) {
+    const sql = statement.replace(/^\s*--.*$/gm, "");
     for (const match of [...sql.matchAll(CREATE), ...sql.matchAll(DROP)].sort((a, b) => a.index - b.index)) {
       if (/^DROP/i.test(match[0])) {
         for (const item of match[1].matchAll(/"?(grainline_[a-z0-9_]+)"?(?:\s*\(([^)]*)\))?/gi)) {
@@ -70,6 +78,10 @@ export function migratedSignatures(migrationsDir) {
 
 export function checkSqlCallSignatures(root, migrationsDir = path.join(root, "prisma/migrations")) {
   const signatures = migratedSignatures(migrationsDir);
+  return checkSourceCalls(root, (name) => signatures.get(name));
+}
+
+export function checkSourceCalls(root, lookup) {
   const mismatches = [];
   let calls = 0;
   for (const rel of fs.readdirSync(path.join(root, "src"), { recursive: true })) {
@@ -82,7 +94,7 @@ export function checkSqlCallSignatures(root, migrationsDir = path.join(root, "pr
       for (const match of text.matchAll(CALL)) {
         const args = readArgs(text, match.index + match[0].length);
         const casts = args.map((arg) => arg.match(/::\s*("?[\w. ]+"?(?:\[\])?)$/)?.[1]).map((cast) => cast && normalizeType(cast));
-        const known = [...(signatures.get(match[1])?.values() ?? [])];
+        const known = [...(lookup(match[1], `src/${rel}`)?.values() ?? [])];
         calls += 1;
         if (!known.some(({ types, required }) => args.length >= required && args.length <= types.length && casts.every((cast, i) => !cast || cast === types[i]))) {
           const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
