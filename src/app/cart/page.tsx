@@ -477,7 +477,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   );
   // A serial checkout can lose at most one reply. Remember the group
   // even if we never received a single session handle.
-  const missingReplyRef = React.useRef<{ groupId: string; sellerId: string } | null>(null);
+  const missingReplyRef = React.useRef<{ groupId: string; sellerId: string; pickup: boolean } | null>(null);
   const [enteredAtPayment] = React.useState(() => !afterClear && searchParams.get("step") === "payment");
   const [checkingHeldCheckout, setCheckingHeldCheckout] = React.useState(!enteredAtPayment);
   // One owner for the checkout hold. A suspended read still blocks
@@ -581,7 +581,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
   const [resumeIssue, setResumeIssue] = React.useState<
-    "retry" | "interrupted" | "rate-limit" | "sign-in" | "separate-paid" | "changed-hold"
+    "retry" | "delivery" | "interrupted" | "rate-limit" | "sign-in" | "separate-paid" | "changed-hold"
     | { recentReceipt: string | null } | { receiptPath: string } | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
@@ -686,7 +686,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       sellerIds: attemptedSecrets.map(entry => entry.sellerId),
       sessionIds: attemptedSecrets.map(entry => entry.sessionId),
       ...(attemptedSecrets.some(entry => entry.paymentSeen) ? { paymentSeen: true } : {}),
-    }, rollback);
+    }, rollback, attemptedSecrets);
     if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
       if (rollback.completedSessionIds.length) {
         retireRollbackGifts(attemptedSecrets, rollback);
@@ -763,17 +763,31 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       // expires, the account lookup may fall back to a previous purchase.
       // A sibling can finish or expire, but an unrelated result cannot
       // replace the checkout the buyer chose to continue.
-      const matchesBanner = (ids: Set<string>) => {
-        if (!heldCheckout || heldCheckout.sessionIds.some(id => ids.has(id))) return true;
-        const canReview = !expectedId && !completedSessionIds.size && !heldCheckout.processingSessionIds &&
-          !heldCheckout.cleanupOnly && !heldCheckout.multipleCheckouts;
+      const changedCheckout = () => {
+        // A stale open banner can be refreshed deliberately. A submitted
+        // or processing payment still needs an answer for its own session.
+        const canReview = !expectedId && !completedSessionIds.size && !heldCheckout?.cleanupOnly &&
+          !heldCheckout?.processingSessionIds && !heldCheckout?.multipleCheckouts;
         setResumeIssue(canReview ? "changed-hold" : "retry");
-        return false;
+        return "failed" as const;
       };
+      const matchesBanner = (ids: Set<string>) =>
+        !heldCheckout || heldCheckout.sessionIds.some(id => ids.has(id));
       // Keep the orders reminder across refreshes. Only this group's
       // verified session IDs can affect progress, payment or receipts.
       const paymentSeen = data.paymentSeen === true || heldCheckout?.paymentSeen ||
         (step === "payment" && clientSecrets[0]?.paymentSeen);
+      // Keep session identity and the observed choice even if another tab
+      // temporarily splits the lookup across independent checkout groups.
+      const previous = new Map<string, { sellerId: string; pickup?: boolean; secret?: string; resumed?: boolean }>();
+      if (expectedId) {
+        for (const form of clientSecrets) previous.set(form.sessionId, { ...form, pickup: form.pickup === true });
+      } else if (heldCheckout) {
+        heldCheckout.sessionIds.forEach((id, i) => previous.set(id, {
+          sellerId: heldCheckout.sellerIds[i], pickup: heldCheckout.pickupBySession?.get(id),
+        }));
+      }
+      const pickupBySession = new Map<string, boolean>();
       const cancellingSeparate = heldCheckout?.multipleCheckouts && completedSessionIds.size > 0;
       function reconcilePending(
         held: HeldCheckout,
@@ -792,6 +806,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return processing.length ? "processing" : "cleanup";
       }
       if (data.separateCheckouts !== undefined) {
+        // This response has no group match. It cannot resolve a lost POST.
+        if (missingReply) return changedCheckout();
         const held = heldCheckoutFromResume(data);
         if (held?.multipleCheckouts && cancellingSeparate) {
           return reconcilePending(heldCheckout, held.sessionIds.map((sessionId, i) => ({
@@ -801,11 +817,20 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         if (!held?.multipleCheckouts || submitted || completedSessionIds.size ||
             (expectedId && !held.sessionIds.includes(expectedId)) ||
             heldCheckout?.processingSessionIds?.some(id => !held.processingSessionIds?.includes(id))) throw new Error("Could not verify separate checkouts.");
-        if (!matchesBanner(new Set(held.sessionIds))) return "failed";
+        if (!matchesBanner(new Set(held.sessionIds))) return changedCheckout();
+        for (const [i, id] of held.sessionIds.entries()) {
+          const known = previous.get(id);
+          if (known && known.sellerId !== held.sellerIds[i]) return changedCheckout();
+          if (known?.pickup !== undefined) pickupBySession.set(id, known.pickup);
+        }
         setResumeIssue(null);
         setClientSecrets([]);
         clearCompletedCheckoutSessions();
-        setHeldCheckout(paymentSeen ? { ...held, paymentSeen: true } : held);
+        setHeldCheckout({
+          ...held,
+          ...(paymentSeen ? { paymentSeen: true } : {}),
+          ...(pickupBySession.size ? { pickupBySession } : {}),
+        });
         setStep("review");
         router.replace("/cart", { scroll: false });
         return held.processingSessionIds ? "processing" : "cleanup";
@@ -848,11 +873,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return reconcilePending(heldCheckout, [...resumedSecrets, ...resumedProcessingSessions],
           resumedProcessingSessions.map(entry => entry.sessionId), resumedCompletedIds);
       }
-      if (ids.size > 0 && missingReply && data.checkoutGroupMatches !== true) {
-        setResumeIssue(heldCheckout || completedSessionIds.size ? "retry" : "changed-hold");
-        return "failed";
+      if (ids.size > 0 && (missingReply ? data.checkoutGroupMatches !== true : !matchesBanner(ids))) {
+        return changedCheckout();
       }
-      if (ids.size > 0 && !missingReply && !matchesBanner(ids)) return "failed";
       // Stale reads can still show a submitted form as open. Preserve
       // that submission across retries until the same payment is settled
       // or explicitly processing, even if a webhook removed its lock.
@@ -868,26 +891,31 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       // form. Do not substitute another checkout, including after a wait
       // when we have deliberately discarded the payment credentials.
       const pendingShops = [...resumedSecrets, ...resumedProcessingSessions];
-      const previous = new Map<string, Pick<ClientSecretEntry, "sellerId"> & Partial<ClientSecretEntry>>();
-      if (expectedId) {
-        for (const form of clientSecrets) previous.set(form.sessionId, form);
-      } else if (heldCheckout?.cleanupOnly && !heldCheckout.multipleCheckouts) {
-        heldCheckout.sessionIds.forEach((id, i) => previous.set(id, { sellerId: heldCheckout.sellerIds[i] }));
-      }
       const changedShop = (previous.size > 0 || !!missingReply) && pendingShops.some(entry => {
         const known = previous.get(entry.sessionId);
         if (known) return known.sellerId !== entry.sellerId;
         return entry.sellerId !== missingReply?.sellerId;
       });
-      const changedForm = expectedId && !holdOnly && resumedSecrets.some(entry => {
+      if (changedShop) return changedCheckout();
+      // A handle-only response deliberately omits pickup. Preserve a known
+      // choice across waits, including a lost POST verified by group and shop.
+      for (const entry of resumedSecrets) {
         const prior = previous.get(entry.sessionId);
-        return !prior || prior.secret !== entry.secret || prior.pickup !== entry.pickup;
-      });
-      if (changedShop || changedForm) {
-        setResumeIssue("retry");
-        return "failed";
+        // changedShop already verified the only permitted unknown seller.
+        let pickup = prior ? prior.pickup : missingReply?.pickup;
+        if (!holdOnly) {
+          if (expectedId && prior?.secret !== entry.secret) throw new Error("Could not verify checkout form.");
+          if (pickup !== undefined && pickup !== (entry.pickup === true)) {
+            setResumeIssue("delivery");
+            return "failed";
+          }
+          pickup = entry.pickup === true;
+        }
+        if (pickup !== undefined) pickupBySession.set(entry.sessionId, pickup);
       }
-      const missingShop = [...previous.keys()].some(id => !ids.has(id));
+      // Separate groups have independent receipts. A missing unrelated shop
+      // does not make this group's history incomplete.
+      const missingShop = !heldCheckout?.multipleCheckouts && [...previous.keys()].some(id => !ids.has(id));
       receiptMayBePartialRef.current ||= missingShop || data.receiptMayBePartial === true;
       if (submitted) submittedPaymentRef.current = null;
       missingReplyRef.current = null;
@@ -922,14 +950,14 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         }
       }
       if (processing.length || (resumedSecrets.length && !address)) {
-        // Hold only identifiers. Never keep the credentials for a shop
-        // that cannot currently accept payment.
+        // Only retain handles and known delivery modes, never credentials.
         setClientSecrets([]);
         setCompletedSessionIds(new Set(resumedCompletedIds));
         setHeldCheckout({
           sellerIds: pendingShops.map(entry => entry.sellerId),
           sessionIds: pendingShops.map(entry => entry.sessionId),
           cleanupOnly: true,
+          ...(pickupBySession.size ? { pickupBySession } : {}),
           ...(processing.length ? { processingSessionIds: processing } : {}),
           ...(paymentSeen ? { paymentSeen: true } : {}),
           ...(skippedGiftSellerIds?.length ? { releasedGiftSellerIds: skippedGiftSellerIds } : {}),
@@ -1023,8 +1051,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
     function recheckPayment(event: PageTransitionEvent) {
       if (accountSignal.aborted || !routeActiveRef.current || paymentRollbackRef.current) return;
-      if (heldActionRef.current === "suspended") heldActionRef.current = null;
-      else if (!event.persisted || !activePaymentIdRef.current) return;
+      // A persisted return can be the first event we see. Interrupt any
+      // in-flight creation or lookup just as we would on pagehide.
+      if (event.persisted && heldActionRef.current !== "suspended") suspendPayment();
+      if (heldActionRef.current !== "suspended") return;
+      heldActionRef.current = null;
       // Always fetch current status, even after a maker handoff.
       void resumeOpenCartCheckout(routeSignal());
     }
@@ -1674,14 +1705,17 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return (
       <CartEmptyState
         title={interrupted ? "Checkout was interrupted"
+          : resumeIssue === "delivery" ? "We couldn’t confirm your delivery choice"
           : signIn ? "Sign in to check your payment"
           : changedHold ? "We couldn’t match this checkout"
           : "We couldn’t confirm your payment status"}
         description={interrupted
           ? "Some shops may still be in your cart. Check which payments are ready before continuing."
-          : resumeIssue === "rate-limit"
-            ? "Wait a minute before checking payment status again. You can view your orders now. If you see a charge but no order, contact support."
-            : "Check your orders before paying again. If you see a charge but no order, contact support."}
+          : resumeIssue === "delivery"
+            ? "Pickup or shipping no longer matches your selection. Check your orders before paying again. If this continues, contact support."
+            : resumeIssue === "rate-limit"
+              ? "Wait a minute before checking payment status again. You can view your orders now. If you see a charge but no order, contact support."
+              : "Check your orders before paying again. If you see a charge but no order, contact support."}
       >
         {signIn ? (
           <Link href={signInPathForRedirect("/cart?step=payment")} className="btn btn-primary">
@@ -2263,11 +2297,14 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           sellerIds: pending.map(entry => entry.sellerId),
           sessionIds: pending.map(entry => entry.sessionId),
         }, { processingSessionIds: processing, retrySessionIds,
-          restoredSessionIds: cleanup?.restoredSessionIds });
+          restoredSessionIds: cleanup?.restoredSessionIds }, secrets);
         setHeldCheckout(held);
       }
       if (awaitingSellerId && !finishedRetry) {
-        missingReplyRef.current = { groupId: checkoutGroupId, sellerId: awaitingSellerId };
+        missingReplyRef.current = {
+          groupId: checkoutGroupId, sellerId: awaitingSellerId,
+          pickup: isPickupRateObjectId(selectedRates[awaitingSellerId]?.objectId),
+        };
       }
       setResumeIssue(creatingSessionRef.current === "interrupted" && !awaitingSellerId ? "interrupted" : "retry");
     }

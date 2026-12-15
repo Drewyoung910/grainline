@@ -2200,6 +2200,43 @@ test("maker handoff waits for a fresh check before exposing another shop", async
   assert.equal(reads, 2);
 });
 
+for (const pickup of [false, true]) {
+  test("cart remembers delivery through a processing handoff, pickup=" + pickup, async t => {
+    const shops = checkoutSellers(2);
+    for (const shop of shops) shop.metadata = { ...delivery, cartSellerCount: "2", selectedRateObjectId: "ground" };
+    const [first, second] = shops;
+    const original = pickup ? "pickup" : "ground";
+    second.metadata.selectedRateObjectId = original;
+    const route = resumeRoute({ sessionConfigs: shops });
+    const f = cartScreen(t, [line], init => route.get("", init.headers));
+    const check = async () => {
+      f.view().find(n => n.props.children === "Check payment status").props.onClick();
+      await flush();
+    };
+    const panel = () => f.view().find(n => n.type === "panel")?.props;
+    f.view();
+    await flush();
+    first.status = "complete";
+    panel().onComplete();
+    await flush();
+    assert.equal(panel(), undefined);
+    await check();
+    first.paymentStatus = "paid";
+    second.metadata.selectedRateObjectId = pickup ? "ground" : "pickup";
+    await check();
+    assert.equal(panel(), undefined);
+    assert.ok(f.view().some(n => n.props.description?.includes("Pickup or shipping")));
+    assert.ok(f.view().some(n => n.props.href === "/account/orders"));
+    assert.ok(!f.view().some(n => continueButton(n) || n.props.children === "Cancel checkout"));
+    second.metadata.selectedRateObjectId = original;
+    await check();
+    assert.equal(panel().clientSecret, second.clientSecret);
+    assert.equal(f.view().some(n => n.type === "pickup-summary"), pickup);
+    assert.equal(f.view().some(n => n.type === "address-summary"), !pickup);
+    assert.ok(!f.requests.some(url => url.endsWith("/rollback")));
+  });
+}
+
 test("maker handoff keeps a processing shop non-payable and non-cancellable", async t => {
   let lookup = twoShopCart;
   const f = cartScreen(t, [line], () => response(lookup));
@@ -3307,7 +3344,7 @@ test("ordinary checkout keeps the reviewed makers when another tab adds a shop b
   assert.deepEqual(f.opened.map(body => body.checkoutSellerIds), [["m0", "m1"], ["m0", "m1"]]);
 });
 
-async function startCartPayments(f) {
+async function startCartPayments(f, pickup = false) {
   f.view();
   await flush();
   f.view().find(continueButton).props.onClick();
@@ -3315,10 +3352,60 @@ async function startCartPayments(f) {
   f.view().find(n => n.type === "cart-address").props.onConfirm(openCart.shippingAddress);
   f.edits.query = "step=shipping";
   for (const picker of f.view().filter(n => n.type === "cart-rates")) {
-    picker.props.onSelect({ objectId: "rate", amountCents: 50, currency: "usd" });
+    picker.props.onSelect({ objectId: pickup ? "pickup" : "rate", amountCents: pickup ? 0 : 50, currency: "usd" });
   }
   const pay = f.view().find(n => n.type === "button" && JSON.stringify(n.props.children)?.includes("Continue to payment"));
   return pay.props.onClick();
+}
+
+test("cart persisted return rechecks an outstanding lookup even without a departure event", async t => {
+  const pending = deferred();
+  let reads = 0;
+  const f = cartScreen(t, [line], () => ++reads === 1 ? pending.promise : response({ ...paidCart, completedSessionIds: ["cs_open"] }));
+  f.view();
+  window.dispatchEvent(new Event("pageshow"));
+  assert.equal(reads, 1);
+  cartHistoryEvent("pageshow");
+  pending.resolve(response(openCart));
+  await flush();
+  assert.equal(reads, 2);
+  assert.ok(!f.view().some(n => n.type === "panel"));
+  assert.ok(f.view().some(n => n.props.href === "/checkout/success?session_id=cs_open"));
+});
+
+for (const timing of ["cached", "missed departure", "lost reply"]) {
+  test("cart remembers delivery after " + timing, async t => {
+    const pending = deferred();
+    let status;
+    const f = largeCart(t, timing === "missed departure" ? 2 : 1, "", () => response(status));
+    const attempts = [];
+    f.edits.create = body => {
+      attempts.push(body.sellerId);
+      return pending.promise;
+    };
+    const pay = startCartPayments(f, true);
+    await flush();
+    if (timing === "cached") cartHistoryEvent("pagehide");
+    if (timing === "missed departure") cartHistoryEvent("pageshow");
+    const form = { ...openCart.clientSecrets[0], sellerId: "m0" };
+    pending.resolve(timing === "lost reply" ? response({}, 503) : response({ sessionId: form.sessionId, clientSecret: form.secret }));
+    await pay;
+    if (timing === "cached") cartHistoryEvent("pageshow");
+    await flush();
+    assert.deepEqual(attempts, ["m0"]);
+    const check = async entry => {
+      status = { ...openCart, checkoutGroupMatches: true, clientSecrets: [entry] };
+      const button = f.view().find(n => n.props.children === "Check payment status");
+      assert.ok(button, "a checkout with an unresolved reply needs a status check");
+      button.props.onClick();
+      await flush();
+    };
+    await check(form);
+    assert.ok(!f.view().some(n => n.type === "panel"));
+    await check({ ...form, pickup: true });
+    assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, form.secret);
+    assert.ok(f.view().some(n => n.type === "pickup-summary"));
+  });
 }
 
 for (const timing of ["before next maker", "last maker", "reused before refusal"]) {
@@ -3396,6 +3483,58 @@ for (const paid of [false, true]) {
   });
 }
 
+test("separate checkouts cannot replace a lost cart reply or authorize cancellation", async t => {
+  const original = { ...openCart.clientSecrets[0], sellerId: "m0", pickup: true };
+  let status = separateHolds;
+  const hints = [];
+  const f = largeCart(t, 1, "", init => {
+    hints.push(init.headers?.["X-Checkout-Group"]);
+    return response(status);
+  });
+  f.edits.create = () => response({}, 503);
+  await startCartPayments(f, true);
+  for (status of [separateHolds, { ...openCart, clientSecrets: [original], checkoutGroupMatches: false },
+    { ...openCart, clientSecrets: [original], checkoutGroupMatches: true }]) {
+    const view = f.view();
+    assert.ok(!view.some(n => n.type === "panel" || n.props.children === "Cancel open checkouts"));
+    const check = view.find(n => n.props.children === "Check payment status");
+    assert.ok(check, "the original attempt must remain available to verify");
+    check.props.onClick();
+    await flush();
+  }
+  assert.ok(hints[0]);
+  assert.deepEqual(hints, Array(3).fill(hints[0]));
+  assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, original.secret);
+});
+
+test("separate checkouts preserve an open cart's delivery until the other hold expires", async t => {
+  const [original, other] = checkoutSellers(2);
+  original.metadata.selectedRateObjectId = "pickup";
+  other.metadata.checkoutGroupId = "another-attempt";
+  const shops = [original];
+  const f = cartScreen(t, [line], init => resumeRoute({ sessionConfigs: shops }).get("", init.headers));
+  const check = async () => {
+    f.view().find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+  };
+  f.view();
+  await flush();
+  assert.ok(f.view().some(n => n.type === "pickup-summary"));
+  shops.push(other);
+  cartHistoryEvent("pageshow");
+  await flush();
+  assert.ok(f.view().some(n => n.props.children === "Cancel open checkouts"));
+  await check();
+  other.status = "expired";
+  original.metadata.selectedRateObjectId = "ground";
+  await check();
+  assert.ok(!f.view().some(n => n.type === "panel"));
+  original.metadata.selectedRateObjectId = "pickup";
+  await check();
+  assert.ok(f.view().some(n => n.type === "pickup-summary"));
+  assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, original.clientSecret);
+});
+
 test("a missing checkout reply stays unresolved on legacy, unrelated and wrong-shop results", async t => {
   const f = largeCart(t, 1, "", () => response(status));
   f.edits.create = () => response({}, 503);
@@ -3413,6 +3552,46 @@ test("a missing checkout reply stays unresolved on legacy, unrelated and wrong-s
     assert.ok(!f.view().some(n => n.type === "panel" || n.props.href?.startsWith("/checkout/success")));
     assert.ok(!f.navigation.some(path => path.includes("session_id")));
   }
+});
+
+test("cart binds a lost pickup reply to the verified session before a processing wait", async t => {
+  let group;
+  const first = { sellerId: "m0", sessionId: "cs_m0" };
+  const second = { sellerId: "m1", sessionId: "cs_m1" };
+  let status = {
+    holdOnly: true, shippingAddress: null, clientSecrets: [second],
+    processingSessions: [first], completedSessionIds: [],
+  };
+  const headers = [];
+  const f = largeCart(t, 2, "", init => {
+    const hint = init.headers?.["X-Checkout-Group"];
+    headers.push(hint);
+    return response({ ...status, checkoutGroupMatches: hint === group });
+  });
+  f.edits.create = body => {
+    group = body.checkoutGroupId;
+    return body.sellerId === first.sellerId
+      ? response({ sessionId: first.sessionId, clientSecret: "cs_m0_secret_fixture" }) : response({}, 503);
+  };
+  f.edits.rollback = () => response({ ok: false, results: [
+    { sessionId: first.sessionId, status: "failed", reason: "already_completed" },
+  ] });
+  const check = async () => {
+    f.view().find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+    return f.view().find(n => n.type === "panel")?.props;
+  };
+  await startCartPayments(f, true);
+  assert.equal(await check(), undefined);
+  assert.equal(await check(), undefined);
+  assert.ok(group);
+  assert.deepEqual(headers, [group, undefined]);
+  const form = { ...second, sellerName: "Second maker", secret: "cs_m1_secret_fixture" };
+  status = { ...openCart, completedSessionIds: [first.sessionId], clientSecrets: [form] };
+  assert.equal(await check(), undefined);
+  status.clientSecrets = [{ ...form, pickup: true }];
+  assert.equal((await check()).clientSecret, form.secret);
+  assert.ok(f.view().some(n => n.type === "pickup-summary"));
 });
 
 test("a lost second reply can still return alongside the original maker after uncertain cleanup", async t => {
@@ -3751,6 +3930,30 @@ test("a processing banner cannot reset to review or accept another purchase as i
   assert.ok(!view.some(n => n.props.children === "Review current cart" || continueButton(n)));
   assert.deepEqual(f.navigation, ["/cart"]);
 });
+
+for (const change of ["replaced shop", "additional shop", "swapped separate shop"]) {
+  test("cart banner rechecks checkout membership after " + change, async t => {
+    const original = openCart.clientSecrets[0];
+    let lookup = change === "additional shop" ? twoShopCart : change === "replaced shop"
+      ? { ...openCart, clientSecrets: [{ ...original, sellerId: "different" }] }
+      : { ...separateHolds, separateCheckouts: [
+        { sessionId: original.sessionId, sellerId: "different", processing: false },
+        separateHolds.separateCheckouts[1],
+      ] };
+    const f = heldCartScreen(t, () => response(lookup));
+    f.view();
+    await flush();
+    f.view().find(n => n.props.children === "Continue to payment").props.onClick();
+    await flush();
+    const waiting = f.view();
+    assert.ok(!waiting.some(n => n.type === "panel" || n.props.children === "Cancel open checkouts"));
+    assert.ok(waiting.some(n => n.props.children === "Review current cart"));
+    lookup = openCart;
+    waiting.find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+    assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, original.secret);
+  });
+}
 
 test("a known sibling can continue when the other open hold expires", async t => {
   const f = heldCartScreen(t, () => response(openCart), null, {

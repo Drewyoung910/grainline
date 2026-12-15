@@ -669,6 +669,7 @@ test("an open checkout without delivery details becomes cleanup-only", async () 
         sellerIds: ["seller"],
         sessionIds: ["cs_open"],
         cleanupOnly: true,
+        pickupBySession: new Map([["cs_open", false]]),
       },
     ],
   );
@@ -968,6 +969,7 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
       sessionId: "cs_retry",
       secret: "retry",
       sellerName: "Retry",
+      pickup: true,
     },
   ];
   const mixed = runFailedRollbackRecovery(
@@ -992,6 +994,7 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
         sellerIds: ["open-seller", "retry-seller"],
         sessionIds: ["cs_open", "cs_retry"],
         cleanupOnly: true,
+        pickupBySession: new Map([["cs_open", false], ["cs_retry", true]]),
       },
     ],
   );
@@ -1030,6 +1033,7 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
         sellerIds: ["open-seller", "retry-seller", "processing-seller"],
         sessionIds: ["cs_open", "cs_retry", "cs_processing"],
         cleanupOnly: true,
+        pickupBySession: new Map([["cs_open", false], ["cs_retry", true]]),
         processingSessionIds: ["cs_processing"],
       },
     ],
@@ -1462,7 +1466,7 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
 test("a finished checkout replaces the payment step, so Back can leave the receipt", async () => {
   const navigation = [];
   const scope = {
-    heldCheckout: { sessionIds: ["cs_done"] },
+    heldCheckout: { sellerIds: ["shop"], sessionIds: ["cs_done"] },
     setResumingCheckout() {},
     setError() {},
     setNeedsSignIn() {},

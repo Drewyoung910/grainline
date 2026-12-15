@@ -12,6 +12,8 @@ export type HeldCheckout = Readonly<{
   // A rollback can know that server-side cleanup must be retried without
   // knowing that its Checkout Session is still payable.
   cleanupOnly?: boolean;
+  // A local consistency check only. Fresh banners have no observed choice.
+  pickupBySession?: ReadonlyMap<string, boolean>;
   // Stripe has completed the Session but has not confirmed payment. The hold
   // must remain non-payable and non-cancellable until that state resolves.
   processingSessionIds?: readonly string[];
@@ -84,10 +86,16 @@ export function remainingCheckoutHold(
     retrySessionIds: readonly string[];
     restoredSessionIds?: readonly string[];
   },
+  forms: readonly { sessionId: string; pickup?: true }[] = [],
 ): HeldCheckout {
   const { processingSessionIds, retrySessionIds } = rollback;
   const remaining = new Set([...processingSessionIds, ...retrySessionIds]);
   const restored = new Set(rollback.restoredSessionIds);
+  const pickupBySession = new Map(held.pickupBySession);
+  for (const form of forms) pickupBySession.set(form.sessionId, form.pickup === true);
+  for (const id of pickupBySession.keys()) {
+    if (!retrySessionIds.includes(id)) pickupBySession.delete(id);
+  }
   // A completion callback can contradict an expiry reply. A processing
   // session or an ambiguous shop pairing must never count as released.
   const released = new Set(held.releasedGiftSellerIds);
@@ -103,6 +111,7 @@ export function remainingCheckoutHold(
     sellerIds: held.sellerIds.filter((_, index) => remaining.has(held.sessionIds[index])),
     sessionIds: held.sessionIds.filter(id => remaining.has(id)),
     cleanupOnly: true,
+    ...(pickupBySession.size ? { pickupBySession } : {}),
     ...(held.paymentSeen ? { paymentSeen: true } : {}),
     ...(held.multipleCheckouts ? { multipleCheckouts: true } : {}),
     ...(processingSessionIds.length ? { processingSessionIds } : {}),
