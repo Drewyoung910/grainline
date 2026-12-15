@@ -614,20 +614,28 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const showingSkeleton = (loading && !hasLoadedCart) || checkingHeldCheckout || (creatingSession && step !== "shipping");
   const openingReceipt = !!resumeIssue && typeof resumeIssue === "object" && "receiptPath" in resumeIssue;
   const showingStatus = !openingReceipt && resumingCheckout && (!clientSecrets.length || step === "payment");
-  const focusTarget = showingStatus ? null
+  // A status check unmounts its button. Return focus to the answer,
+  // without moving it on passive cart discovery or a late cart refresh.
+  const wasCheckingStatus = React.useRef(false);
+  const focusTarget = showingStatus ? "checking"
     : resumeIssue ? "notice"
-    : showingSkeleton ? null
-    : step === "review" && heldCheckout?.cancellationPending
-      ? heldCheckout.processingSessionIds ? "waiting" : "cancel"
+    : showingSkeleton ? "loading"
+    : step === "review" && heldCheckout
+      ? heldCheckout.cancellationPending
+        ? heldCheckout.processingSessionIds ? "waiting" : "cancel"
+        : "hold"
       : stepChanged ? step : null;
   React.useEffect(() => {
-    if (!focusTarget) return;
+    if (focusTarget === "loading") return;
+    const checked = wasCheckingStatus.current;
+    wasCheckingStatus.current = focusTarget === "checking";
+    if (!focusTarget || focusTarget === "checking" || (focusTarget === "hold" && !checked)) return;
     const notice = focusTarget === "notice";
-    const cancellation = focusTarget === "waiting" || focusTarget === "cancel";
+    const hold = focusTarget === "hold" || focusTarget === "waiting" || focusTarget === "cancel";
     const cart = document.querySelector(notice ? "main[data-cart-recovery]"
-      : cancellation ? "main[data-cart-cancellation]" : "main[data-cart-steps]");
+      : hold ? "main[data-cart-held]" : "main[data-cart-steps]");
     const target = cart?.querySelector<HTMLElement>(notice ? "[data-cart-notice]"
-      : cancellation ? "[data-cart-hold]" : '[aria-current="step"]');
+      : hold ? "[data-cart-hold]" : '[aria-current="step"]');
     if (!cart || !target) return;
     // A slow reload can finish while the buyer is using the site header.
     if (document.activeElement && document.activeElement !== document.body && !cart.contains(document.activeElement)) return;
@@ -1932,6 +1940,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     ),
   );
 
+  const remainingMaker = paidAlongsideHold && heldCheckout.sellerIds.length === 1
+    ? items.find(item => item.listing.sellerId === heldCheckout.sellerIds[0])?.listing.sellerName?.trim()
+    : null;
   const choosingMakers = !heldCheckout && !needsSignIn &&
     (cartGroups.length > MAX_CHECKOUT_MAKERS || chosenMakers !== null);
   const selectedMakers = new Set(chosenMakers);
@@ -2656,7 +2667,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     <main
       data-scroll-anchor
       data-cart-steps={stepChanged ? "" : undefined}
-      data-cart-cancellation={heldCheckout?.cancellationPending ? "" : undefined}
+      data-cart-held={heldCheckout ? "" : undefined}
       className="mx-auto max-w-4xl space-y-6 p-4 pb-10 sm:p-8 sm:pb-12"
     >
       <h1 className="font-display text-2xl font-semibold">
@@ -2699,13 +2710,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         <>
           {heldCheckout && (
             <div className="flex flex-col gap-3 rounded-md bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:items-center sm:justify-between">
-              <span data-cart-hold tabIndex={-1}>
+              <span data-cart-hold tabIndex={-1} className="min-w-0 [overflow-wrap:anywhere]">
                 {paidAlongsideHold
                   ? heldCheckout.processingSessionIds
                     ? "An order was paid and a payment is processing. Check its status before changing your cart."
                     : heldCheckout.cancellationPending
                       ? "A payment was confirmed. Try cancelling the remaining checkout again. Paid orders won’t be affected."
-                      : "A payment was confirmed. Cancelling open checkouts won’t cancel paid orders."
+                      : remainingMaker && !heldCheckout.cleanupOnly
+                        ? "A payment was confirmed. The open checkout is for " + remainingMaker + ". Cancelling it won’t affect paid orders."
+                        : "A payment was confirmed. Cancelling open checkouts won’t cancel paid orders."
                   : heldCheckout.multipleCheckouts
                     ? heldCheckout.processingSessionIds
                       ? "You have separate checkouts and a payment is processing. Check its status before changing your cart."
@@ -2813,7 +2826,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             </div>
             <aside className={ORDER_SUMMARY_CLASS} aria-label="Cart summary">
               <h2 className="font-medium">{choosingMakers && "Selected · "}{itemCount === 1 ? "1 item" : `${itemCount} items`}</h2>
-              {!hasMixedCurrencies && (
+              {paidAlongsideHold && (
+                <p className="text-sm text-neutral-600">Your cart may still include items you’ve paid for. Check your orders before paying again.</p>
+              )}
+              {!hasMixedCurrencies && !paidAlongsideHold && (
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm text-neutral-600">Item subtotal</span>
                   <span className="font-semibold">

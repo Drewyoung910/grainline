@@ -3931,12 +3931,49 @@ test("history back to review waits for fresh cart data and fails closed until re
   assert.equal(reads, 3);
 });
 
-for (const other of ["open", "processing", "paid"]) {
+for (const outside of [false, true]) {
+  test("cart status names the remaining shop and respects keyboard focus, outside=" + outside, async t => {
+    const shops = checkoutSellers(2);
+    shops[0].status = "complete";
+    shops[1].metadata.checkoutGroupId = "second-attempt";
+    const api = resumeRoute({ sessionConfigs: shops });
+    const items = shops.map(({ sellerId, sellerName }, i) => ({
+      ...line, id: "line" + i, listing: { ...line.listing, sellerId, sellerName },
+    })).reverse();
+    const lookup = deferred();
+    const f = cartScreen(t, items, () => lookup.promise, {
+      query: "", banner: await (await api.get("?open=1")).json(), read: () => response({ items }),
+    });
+    const focus = captureCheckoutFocus();
+    f.view();
+    await flush();
+    const banner = f.view();
+    assert.deepEqual(focus, [], "initial cart discovery should not take focus");
+    banner.find(n => n.props.children === "Check payment status").props.onClick();
+    f.view();
+    if (outside) {
+      const cart = document.querySelector();
+      document.activeElement = { id: "search" };
+      document.querySelector = () => ({ ...cart, contains: () => false });
+    }
+    shops[0].paymentStatus = "paid";
+    lookup.resolve(await api.get("", { "X-Checkout-Separate": "1" }));
+    await flush();
+    const view = f.view();
+    assert.deepEqual(focus, outside ? [] : ["[data-cart-hold]", "auto"]);
+    const message = view.find(n => n.props["data-cart-hold"]).props.children;
+    assert.match(message, /Shop 1/);
+    assert.doesNotMatch(message, /Shop 0/);
+    assert.ok(!view.some(n => n.props.children === "Item subtotal"));
+  });
+}
+
+for (const other of ["open", "processing", "paid", "paid before continue"]) {
   test("separate status recheck after a processing shop pays alongside " + other, async t => {
     const shops = checkoutSellers(2);
     shops[0].status = "complete";
     shops[1].metadata.checkoutGroupId = "second-attempt";
-    if (other !== "open") shops[1].status = "complete";
+    if (other === "processing" || other === "paid") shops[1].status = "complete";
     const api = resumeRoute({ sessionConfigs: shops });
     const banner = await (await api.get("?open=1")).json();
     assert.equal(banner.separateCheckouts.length, 2);
@@ -3955,8 +3992,16 @@ for (const other of ["open", "processing", "paid"]) {
     assert.equal(panel(), undefined);
     assert.ok(button("View orders"));
     assert.deepEqual(f.navigation, ["/cart"]);
-    if (other === "open") {
+    if (other === "open" || other === "paid before continue") {
       assert.ok(button("Cancel checkout"));
+      if (other === "paid before continue") {
+        Object.assign(shops[1], { status: "complete", paymentStatus: "paid" });
+        await click("Continue to payment");
+        assert.equal(panel(), undefined);
+        assert.ok(f.view().some(n => n.props.title === "You paid for separate checkouts"));
+        assert.deepEqual(f.navigation, ["/cart"]);
+        return;
+      }
       await click("Continue to payment");
       assert.equal(panel().clientSecret, shops[1].clientSecret);
       assert.deepEqual([panel().currentIndex, panel().totalCount], [1, 1]);

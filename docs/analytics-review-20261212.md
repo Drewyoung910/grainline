@@ -2385,3 +2385,13 @@ The cart matches every outstanding pair before retiring paid gift drafts. It ign
 **Local evidence.** The repeated check initially fell back to retry when an already acknowledged paid lock remained. The repeated-check test now exercises this wait and subsequent settlement. A cancellation test initially opened the cart review instead of the intended payment route. Its corrected fixture checks the exact session IDs sent on both cancellation attempts. The tests use simulated provider responses. [Signed-in staging](deferred-launch-backlog.md#december-13-reservation-repair) remains open. No migration, role change, external charge or production release.
 
 TypeScript and scoped lint passed. All 3,728 selected tests passed. The 492 focused checkout tests also passed on the final edits.
+
+### December 15 cart status after reload
+
+A real reload at phone width left keyboard focus on the document body when the status button disappeared. The next payment was unnamed and the cart still showed a combined subtotal that included the paid shop. The updated review focuses the returned status, respects focus moved outside checkout, and uses the selling shop's name only when the cart matches its ID. The combined subtotal is replaced with a warning while a payment may still be in the cart. This changes presentation only. The order total still comes from the verified checkout.
+
+Local Chrome ran the cart and resume handler with a fixture buyer, simulated provider, locks and cart reads, a router substitute and a loopback server. At 393 and 1280 pixels each run reloaded while processing. The five outcomes per width covered an open second shop, two paid shops, a missing first lock, focus moved to an outside input, and settlement elsewhere between status and Continue. All ten passed with no horizontal overflow at the 26 recorded checkpoints. The last race used a simulated provider state change. No second authenticated tab was connected.
+
+The first implementation triggered two extra focus moves in cancellation tests. Tracking the displayed screen instead of each new hold object preserves focus across unchanged waits. Real Clerk, Stripe test mode, mobile Safari and two-tab staging remain [separate acceptance checks](deferred-launch-backlog.md#december-13-reservation-repair).
+
+TypeScript, scoped lint and all 3,731 selected tests passed without skips. The focused checkout run passed 495 tests.
