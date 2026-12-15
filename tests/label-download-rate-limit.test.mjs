@@ -14,7 +14,7 @@ const path = "src/app/api/orders/[id]/label/route.ts";
 
 const fullRate = { object_id: "rate", amount: "5.00", currency: "USD" };
 
-function fixture({ recheck, limited, packages = false, rate = fullRate, evidence = fullRate }) {
+function fixture({ recheck, transactionId = "tx", rateObjectId = "rate", limited, packages = false, rate = fullRate, evidence = fullRate }) {
   const state = { shippoCalls: 0, proofs: 0 };
   const downloadLimiter = { name: "download" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -43,7 +43,7 @@ function fixture({ recheck, limited, packages = false, rate = fullRate, evidence
         state.proofs += 1;
         if (state.proofs > 1 && recheck) return recheck;
         return {
-          outcome: "ready", orderId: "order", transactionId: "tx", rateObjectId: "rate", amountCents: 500, currency: "usd",
+          outcome: "ready", orderId: "order", transactionId, rateObjectId, amountCents: 500, currency: "usd",
         };
       },
       isValidProviderLabelUrl: () => true,
@@ -147,5 +147,15 @@ test("a label revoked or replaced during Shippo lookup cannot redirect to the or
     assert.equal(subject.state.shippoCalls, 2);
     assert.equal(result.status, Object.keys(patch).length ? 404 : 302);
     assert.equal(result.headers.has("location"), result.status === 302);
+  }
+});
+
+test("unusable stored transaction and rate IDs never start a carrier download", async () => {
+  for (const value of [".", "..", " tx "]) {
+    for (const input of [{ transactionId: value }, { rateObjectId: value }]) {
+      const subject = fixture(input);
+      assert.equal((await subject.download()).status, 404);
+      assert.equal(subject.state.shippoCalls, 0);
+    }
   }
 });

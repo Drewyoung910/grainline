@@ -15,9 +15,9 @@ function source(path) {
   return readFileSync(path, "utf8");
 }
 
-async function shippoClient(request) {
+async function shippoClient(request, key = "shippo_test_fixture") {
   return loadWithStubs("src/lib/shippo.ts", {
-    "./env.ts": { requiredProductionEnv: () => "shippo_test_fixture" },
+    "./env.ts": { requiredProductionEnv: () => key },
     "./shippoHttp.ts": { shippoJson: (url, init, limits) => shippoJson(url, init, limits, request) },
     "./textLength.ts": await import("../src/lib/textLength.ts"),
     "./shippingQuoteState.ts": await import("../src/lib/shippingQuoteState.ts"),
@@ -25,6 +25,15 @@ async function shippoClient(request) {
 }
 
 describe("Shippo label money guardrails", () => {
+  it("binds the smoke check to the test credential that will actually send the request", async () => {
+    const client = await shippoClient(assert.fail);
+    const live = await shippoClient(assert.fail, "shippo_live_fixture");
+    client.assertShippoTestCredential("shippo_test_fixture");
+    assert.throws(() => client.assertShippoTestCredential("shippo_test_other"), /configured test-mode/);
+    assert.throws(() => live.assertShippoTestCredential("shippo_test_fixture"), /configured test-mode/);
+    assert.throws(() => live.assertShippoTestCredential("shippo_live_fixture"), /configured test-mode/);
+  });
+
   it("releases only terminal provider errors and fences every unknown status", () => {
     assert.equal(classifyShippoTransactionStatus("SUCCESS"), "SUCCESS");
     assert.equal(classifyShippoTransactionStatus("ERROR"), "REJECTED");
@@ -96,8 +105,25 @@ describe("Shippo label money guardrails", () => {
     for (payload of [null, { rates }, { rates, object_id: 42 }, { rates, object_id: "not valid" }]) {
       assert.deepEqual(await request(), { shipmentId: null, rates: [] });
     }
-    payload = { rates, object_id: "shipment" };
+    payload = { rates: rates.map(rate => ({ ...rate, shipment: "shipment" })), status: "SUCCESS", object_id: "shipment" };
     assert.deepEqual(await request(), { shipmentId: "shipment", rates: normalizeShippoShipmentRates(rates) });
+  });
+
+  it("binds selectable postage to the completed shipment and credential mode", async () => {
+    let payload;
+    const { shippoRatesMultiPiece } = await shippoClient(async () => Response.json(payload));
+    const request = () => shippoRatesMultiPiece({ from: {}, to: {}, parcels: [] });
+    const rate = { object_id: "ground", currency: "USD", amount: "8.75", provider: "UPS", test: true, shipment: "box" };
+    const good = { object_id: "box", status: "SUCCESS", test: true, rates: [rate] };
+    for (payload of [
+      { ...good, status: "QUEUED" }, { ...good, test: false }, { ...good, test: "true" },
+      { ...good, rates: [{ ...rate, shipment: "other" }] },
+      { ...good, rates: [{ ...rate, shipment: null }] },
+      { ...good, rates: [{ ...rate, test: false }, rate] },
+      { ...good, rates: [rate, { ...rate, shipment: "other" }, rate] },
+    ]) assert.deepEqual((await request()).rates, [], JSON.stringify(payload));
+    payload = { ...good, rates: [rate, { ...rate, object_id: "other", shipment: "old" }] };
+    assert.deepEqual((await request()).rates, normalizeShippoShipmentRates([rate]));
   });
 
   it("normalizes provider shipment rates before label re-quote persistence", () => {

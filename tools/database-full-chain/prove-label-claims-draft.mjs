@@ -976,6 +976,7 @@ async function checkPrice(other, orderId) {
       "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
       "@/lib/serverErrorLogger": { logServerError: error => { throw error; } },
       "@/lib/shippo": {
+        shippoCredentialTestMode: () => true,
         shippoRequest: () => { buys++; throw new Error("No purchases in this proof"); },
         normalizeShippoRateCurrency: value => value.toLowerCase(),
         shippoRatesMultiPiece: ({ parcels }) => {
@@ -1815,15 +1816,43 @@ async function packages(a, b, afterPause, installRefunds) {
           const next = planned[1].id;
           const nextRate = { packageId: next, objectId: "retry-" + outcome, amountCents: 6100, currency: "usd", label: "UPS Ground" };
           assert.equal((await labels.replaceSellerLabelQuote({ ...input, shipmentId: "retry", rates: [nextRate] }, a)).outcome, "changed");
-          const claim = await labels.claimSellerLabelPurchase({ ...input, rateObjectId: nextRate.objectId }, a);
-          assert.equal(claim.outcome, "claimed");
-          const key = { ...input, claimId: claim.claimId, claimGeneration: claim.claimGeneration };
-          assert.equal((await download("?package=" + packageId)).headers.get("location"), "https://example.test/label-1");
-          assert.equal(await reconcile(packageId), "active_clawback");
-          await assert.rejects(oldVoid(), { code: "23514" });
-          const result = await labels.recordSellerLabelProviderResult({ ...key, outcome }, b);
-          assert.equal(result.outcome, outcome === "AMBIGUOUS" ? "ambiguous" : "released");
-          if (outcome === "AMBIGUOUS") {
+          const checkPending = async () => {
+            assert.equal((await download("?package=" + packageId)).headers.get("location"), "https://example.test/label-1");
+            assert.equal(await reconcile(packageId), "active_clawback");
+            await assert.rejects(oldVoid(), { code: "23514" });
+          };
+          if (outcome === "REJECTED") {
+            const claim = await labels.claimSellerLabelPurchase({ ...input, rateObjectId: nextRate.objectId }, a);
+            assert.equal(claim.outcome, "claimed");
+            await checkPending();
+            assert.equal((await labels.recordSellerLabelProviderResult({ ...input, claimId: claim.claimId,
+              claimGeneration: claim.claimGeneration, outcome }, b)).outcome, "released");
+          } else {
+            // A priced receipt without our claim metadata must hold the second
+            // label, even if the maker immediately retries from another tab.
+            let attempts = 0;
+            const unbound = loadWithStubs(route, { ...deps, "@/lib/shippo": {
+              ...deps["@/lib/shippo"],
+              shippoRequest: async () => {
+                attempts++;
+                await checkPending();
+                return { status: "SUCCESS", test: true, object_id: "unknown-transaction",
+                  tracking_number: "UNCONFIRMED", label_url: "https://example.test/unknown",
+                  rate: { object_id: nextRate.objectId, amount: "61.00", currency: "USD", provider: "UPS" } };
+              },
+            } });
+            const buy = () => unbound.POST(new Request("https://example.test/label", { method: "POST",
+              body: JSON.stringify({ packageId: next, rateObjectId: nextRate.objectId, expectedAmountCents: 6100 }) }), params);
+            const uncertain = await buy();
+            assert.equal(uncertain.status, 502, await uncertain.clone().text());
+            assert.equal((await uncertain.json()).checkLabelStatus, true);
+            assert.equal((await buy()).status, 409);
+            assert.deepEqual([attempts, charges.length, emails.length], [1, 1, 0]);
+            assert.deepEqual((await read()).map(row => row.tracking), ["TRACK1", null]);
+            const claim = (await owner.query(`SELECT "labelClaimId" AS "claimId", "labelClaimGeneration"::int AS "claimGeneration",
+              "labelClaimStatus" AS status FROM public."Order" WHERE id=$1`, [orderId])).rows[0];
+            assert.equal(claim.status, "PROVIDER_AMBIGUOUS");
+            console.log("PG17 unbound receipt blocked retry, deduction and shipment without losing the first label");
             const args = ["agent", orderId, claim.claimId, claim.claimGeneration, "a".repeat(64)];
             assert.equal((await details.readBuyerOrderDetail("buyer", orderId)).caseOpenLabelBlocked, true);
             assert.equal((await download("?package=" + packageId)).headers.get("location"), "https://example.test/label-1");
@@ -2318,7 +2347,9 @@ async function paidPackageOrder(runtime, suffix = "") {
     '[{"listingId":"piece","sellerId":"shop","quantity":2}]',$1::jsonb,now()+interval '30 min',now(),now())`,
     [JSON.stringify(source), reservation, session]);
   const quote = await quoteUnitShipping([{ quantity: 2, weightGrams: 45360, lengthCm: 70, widthCm: 50, heightCm: 30 }],
-    async () => [{ object_id: "ground", amount: "61", currency: "USD", provider: "UPS", service: "Ground" }], "usd", []);
+    async () => shipping.completedShippoShipment({ object_id: "checkout", status: "SUCCESS", test: true, rates: [
+      { shipment: "checkout", object_id: "ground", amount: "61", currency: "USD", provider: "UPS", service: "Ground" },
+    ] }, true), "usd", []);
   const [service] = quote.rates;
   const payment = provider({ chargedTotalCents: 32250, itemsSubtotalCents: 20000, shippingAmountCents: service.amountCents,
     shippingCarrier: service.carrier, shippingTitle: service.label, shippingService: service.service,

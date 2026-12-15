@@ -9,6 +9,49 @@ export const SHIPPO_QUOTE_ONLY_RATE_PREFIX = "quote-only:";
 export const SELLER_FLAT_RATE_OBJECT_ID = `${SHIPPO_QUOTE_ONLY_RATE_PREFIX}seller-flat`;
 export const SELLER_FREE_RATE_OBJECT_ID = `${SHIPPO_QUOTE_ONLY_RATE_PREFIX}seller-free`;
 
+export function isShippoObjectId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9._:-]{1,255}$/.test(value)
+    && value !== "." && value !== "..";
+}
+
+export type ShippoShipment = {
+  object_id?: unknown;
+  status?: unknown;
+  test?: unknown;
+  rates?: unknown;
+};
+
+export type CompletedShippoShipment = { shipmentId: string; rates: unknown[] };
+
+// Shared by checkout, label quotes and the non-charging test-mode check.
+// Only a completed shipment can offer postage. Shippo's mode fields are
+// optional, but a supplied flag must agree with the configured credential.
+export function completedShippoShipment(
+  shipment: ShippoShipment | null, testMode: boolean,
+): CompletedShippoShipment | null {
+  const id = shipment?.object_id;
+  if (!isShippoObjectId(id)
+      || shipment?.status !== "SUCCESS" || (shipment.test !== undefined && shipment.test !== testMode)
+      || !Array.isArray(shipment.rates)) return null;
+
+  // A rate from another box invalidates every copy of its ID. Keep other
+  // offers and distinguish rejected rows from a genuinely empty reply.
+  const disputed = new Set<string>();
+  const rates: unknown[] = shipment.rates;
+  for (const row of rates) {
+    if (!row || typeof row !== "object" || !("object_id" in row) || typeof row.object_id !== "string") continue;
+    if (!("shipment" in row) || row.shipment !== id || ("test" in row && row.test !== testMode)) {
+      disputed.add(row.object_id.trim());
+    }
+  }
+  if (!disputed.size) return { shipmentId: id, rates };
+  // Keep a malformed row marker. If the rest are also unusable, checkout
+  // must not mistake this for an empty shipment or an amount-only failure.
+  const checked = rates.map(row => row && typeof row === "object" && "object_id" in row
+    && typeof row.object_id === "string" && !disputed.has(row.object_id.trim()) ? row : null);
+  return { shipmentId: id, rates: checked };
+}
+
 export type ShippoQuoteRate = {
   currency?: string | null;
   provider?: string | null;
@@ -194,7 +237,7 @@ export function quoteOnlyRateObjectId(objectId: string | null | undefined) {
   // Grainline can assign package plans and seller policy IDs.
   if (trimmed?.startsWith("unit-v1:") || trimmed === "seller-flat" || trimmed === "seller-free") return "";
   return trimmed && trimmed.length + SHIPPO_QUOTE_ONLY_RATE_PREFIX.length <= MAX_ORDER_RATE_ID_LENGTH
-    && /^[A-Za-z0-9._:-]+$/.test(trimmed)
+    && isShippoObjectId(trimmed)
     ? `${SHIPPO_QUOTE_ONLY_RATE_PREFIX}${trimmed}`
     : "";
 }

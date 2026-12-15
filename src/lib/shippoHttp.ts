@@ -1,3 +1,7 @@
+// Checkout can use an outage price for a timeout or unavailable carrier.
+// Receiving invalid evidence or a rejected request is a different outcome.
+export class InvalidShippoResponse extends Error {}
+
 // Used by checkout, label purchase/download and the protected recovery tools.
 // A successful status alone cannot prove what the carrier did. Read to EOF
 // within one deadline and never retry a transaction here.
@@ -15,19 +19,22 @@ export async function shippoJson<T = unknown>(
   const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
   const response = await request(url, { ...init, signal, cache: "no-store", redirect: "error" });
   const reader = response.body?.getReader();
-  if (!reader) throw new Error("Missing Shippo response");
+  if (response.status !== 200 && !(init.method === "POST" && response.status === 201)) {
+    void reader?.cancel().catch(() => {});
+    const transient = response.status === 408 || response.status === 429 || response.status >= 500;
+    const Failure = transient ? Error : InvalidShippoResponse;
+    throw new Failure(`Shippo request failed with HTTP ${response.status}`);
+  }
+  if (!reader) throw new InvalidShippoResponse("Missing Shippo response");
   // Also cancel a body supplied by a wrapper that no longer observes the
   // fetch signal. Never wait on a stalled transport to acknowledge cancel.
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener("abort", cancel, { once: true });
   try {
     signal.throwIfAborted();
-    if (response.status !== 200 && !(init.method === "POST" && response.status === 201)) {
-      throw new Error(`Shippo request failed with HTTP ${response.status}`);
-    }
     const length = response.headers.get("content-length");
     if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxBytes)) {
-      throw new Error("Shippo response exceeded its size bound");
+      throw new InvalidShippoResponse("Shippo response exceeded its size bound");
     }
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let received = 0;
@@ -37,18 +44,16 @@ export async function shippoJson<T = unknown>(
       signal.throwIfAborted();
       if (done) break;
       received += value.byteLength;
-      if (received > maxBytes) throw new Error("Shippo response exceeded its size bound");
+      if (received > maxBytes) throw new InvalidShippoResponse("Shippo response exceeded its size bound");
       text += decoder.decode(value, { stream: true });
     }
-    try {
-      return JSON.parse(text + decoder.decode()) as T;
-    } catch {
-      // JSON.parse errors may quote addresses or private label URLs.
-      throw new Error("Invalid Shippo JSON response");
-    }
+    return JSON.parse(text + decoder.decode()) as T;
   } catch (error) {
     cancel();
-    throw error;
+    signal.throwIfAborted();
+    if (error instanceof InvalidShippoResponse) throw error;
+    // Parsing and stream errors may include addresses or private label URLs.
+    throw new InvalidShippoResponse("Invalid Shippo JSON response");
   } finally {
     signal.removeEventListener("abort", cancel);
     reader.releaseLock();

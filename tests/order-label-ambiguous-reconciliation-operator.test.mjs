@@ -198,6 +198,8 @@ describe("Order label ambiguous reconciliation operator", () => {
     );
     for (const [overrides, pattern] of [
       [{ metadata: "wrong" }, /metadata/],
+      [{ metadata: null }, /metadata/],
+      [{ object_id: ".." }, /transaction id/],
       [{ tracking_number: { value: "carrier" } }, /tracking/],
       [{ tracking_number: "bad\0number" }, /tracking/],
       [{ tracking_number: "x".repeat(101) }, /tracking/],

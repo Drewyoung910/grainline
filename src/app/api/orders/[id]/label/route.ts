@@ -46,6 +46,7 @@ import {
 } from "@/lib/shippo";
 import {
   isPickupRateObjectId,
+  isShippoObjectId,
   isQuoteOnlyRateObjectId,
   MAX_PROVIDER_SHIPPING_CENTS,
   safeProviderShippingCents,
@@ -78,7 +79,7 @@ const LABEL_PURCHASE_BODY_MAX_BYTES = 16 * 1024;
 
 function isPurchasableRateObjectId(value: string | null | undefined): value is string {
   return Boolean(
-    value && value !== "fallback" && !isPickupRateObjectId(value) && !isQuoteOnlyRateObjectId(value),
+    isShippoObjectId(value) && value !== "fallback" && !isPickupRateObjectId(value) && !isQuoteOnlyRateObjectId(value),
   );
 }
 
@@ -263,6 +264,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }, { status: 202 });
     }
 
+    if (!isPurchasableRateObjectId(selectedRateId)) {
+      return privateJson({ error: "Invalid label rate. Get fresh rates and choose again." }, { status: HTTP_STATUS.BAD_REQUEST });
+    }
     const { expectedAmountCents } = payload;
     if (expectedAmountCents === undefined) {
       return privateJson({ error: "Reload this page to review the current label price before purchasing." }, { status: HTTP_STATUS.CONFLICT });
@@ -271,6 +275,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!purchaseLimit.success) {
       return privateResponse(rateLimitResponse(purchaseLimit.reset, "Too many label purchase attempts."));
     }
+    // A configuration error must stop before the durable claim or carrier call.
+    const testMode = shippoCredentialTestMode();
     // A second tab can replace the quote. Check the locked price before
     // committing PROVIDER_PENDING. Shippo must stay outside this transaction.
     const claim = await prisma.$transaction(async tx => {
@@ -310,10 +316,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return privateJson({ checkLabelStatus: true, error: "Shippo label status is unclear. Support must reconcile it before retrying." }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
 
-    // A contradictory rejection cannot safely release the claim for a retry.
-    if (!transaction || transaction.test !== shippoCredentialTestMode()
+    // Match the same claim and transaction identity required by recovery.
+    // An unbound receipt cannot authorize a deduction or unlock another buy.
+    if (!transaction || transaction.test !== testMode
       || (transaction.status === "ERROR" && !isDefinitiveLabelRejection(transaction, claim))
-      || (transaction.metadata != null && transaction.metadata !== claim.claimId)
+      || transaction.metadata !== claim.claimId || !isShippoObjectId(transaction.object_id)
       || (typeof transaction.rate === "string" && !matchesShippoRateId(transaction.rate, claim.rateObjectId))
       || (transaction.rate != null && typeof transaction.rate !== "string"
         && !consistentShippoRate(transaction.rate, claim, transaction.test))) {
@@ -371,10 +378,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const normalizedCurrency = rate.currency == null
         ? null
         : normalizeShippoRateCurrency(rate.currency);
-      const transactionId = transaction.object_id?.trim() || null;
+      const transactionId = transaction.object_id;
       const labelUrl = transaction.label_url?.trim() || null;
       const carrier = rate.provider?.trim() || null;
-      if (!transactionId || !isValidProviderLabelUrl(labelUrl)
+      if (!isValidProviderLabelUrl(labelUrl)
         || !carrier || amountCents !== claim.amountCents
         || normalizedCurrency !== claim.currency) {
         throw new TypeError("Shippo label result did not match the fixed claim");
@@ -464,6 +471,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if (proof.outcome === "unauthorized") return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
     if (proof.outcome === "conflict") return conflictResponse(proof.reason);
 
+    if (!isShippoObjectId(proof.transactionId) || !isShippoObjectId(proof.rateObjectId)) {
+      return conflictResponse("label_unavailable");
+    }
     const transaction = await shippoRequest<ShippoTransaction>(
       `/transactions/${encodeURIComponent(proof.transactionId)}`,
     );

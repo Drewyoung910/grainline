@@ -107,14 +107,16 @@ for (const mode of ["cart", "single"]) {
           },
           shippingRateSubjectHash,
         },
-        "@/lib/shippo": { shippoRequest: async (_url, options) => {
+        "@/lib/shippoHttp": await import("../src/lib/shippoHttp.ts"),
+        "@/lib/shippo": { shippoCredentialTestMode: () => true, shippoRequest: async (_url, options) => {
           parcels.push(JSON.parse(options.body));
           if (!carrierResponds) throw new Error("carrier unavailable");
-          if (scenario === "malformed container") return { rates: {} };
-          if (["empty rates", "empty pickup", "empty flat"].includes(scenario)) return { rates: [] };
+          const shipment = { status: "SUCCESS", object_id: "shipment", test: true };
+          if (scenario === "malformed container") return { ...shipment, rates: {} };
+          if (["empty rates", "empty pickup", "empty flat"].includes(scenario)) return { ...shipment, rates: [] };
           const rate = {
             amount: scenario === "missing amount" ? null : "8.75", currency: "USD", provider: "UPS", servicelevel: { name: "Ground" },
-            object_id: "synthetic", messages: ["Originville"], address_from: seller,
+            object_id: "synthetic", test: true, shipment: "shipment", messages: ["Originville"], address_from: seller,
           };
           if (scenario.startsWith("duplicate")) {
             const other = {
@@ -125,10 +127,10 @@ for (const mode of ["cart", "single"]) {
             const rates = [rate, other];
             if (scenario === "duplicate reversed") rates.reverse();
             if (scenario === "duplicate neighbor") rates.push(rate, { ...rate, object_id: "independent" });
-            return { rates };
+            return { ...shipment, rates };
           }
           if (scenario === "two units") {
-            return { rates: [
+            return { ...shipment, rates: [
               ...Array.from({ length: 12 }, (_, n) => ({ ...rate, object_id: `premium${n}`, amount: "270.00" })),
               { ...rate, object_id: "economy", amount: "122.00" },
             ] };
@@ -139,10 +141,10 @@ for (const mode of ["cart", "single"]) {
             if (scenario === "filtered with usable match") {
               rates.push({ ...preferred, object_id: "allowed", amount: "9.50" });
             }
-            return { rates };
+            return { ...shipment, rates };
           }
-          if (badText) return { rates: [scenario === "empty row" ? {} : { ...rate, ...unusableText[scenario] }] };
-          if (scenario === "amount fallback") return { rates: [{ ...rate, amount: null }] };
+          if (badText) return { ...shipment, rates: [scenario === "empty row" ? {} : { ...rate, ...unusableText[scenario] }] };
+          if (scenario === "amount fallback") return { ...shipment, rates: [{ ...rate, amount: null }] };
           if (scenario.startsWith("malformed")) {
             const invalid = [null, { ...rate, provider: {} }, { ...rate, object_id: 3 },
               { ...rate, servicelevel: { name: "   " } },
@@ -151,9 +153,9 @@ for (const mode of ["cart", "single"]) {
               invalid.push({ ...rate, object_id: "x".repeat(245) },
                 { ...rate, object_id: "nearby", servicelevel: { name: "Shop Pickup" } }, rate);
             }
-            return { rates: invalid };
+            return { ...shipment, rates: invalid };
           }
-          return { rates: [rate] };
+          return { ...shipment, rates: [rate] };
         } },
       });
       const response = await POST(new Request("https://example.invalid/api/shipping/quote", {

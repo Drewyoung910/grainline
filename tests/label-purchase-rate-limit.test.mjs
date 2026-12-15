@@ -18,7 +18,7 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ settlement, reportFailure, releaseConflict = false, packageId, fulfillment = false, blocked = [], preflight = "ready", storedRateUsable = false, rates, transaction, evidence } = {}) {
+function fixture({ invalidMode, settlement, reportFailure, releaseConflict = false, packageId, fulfillment = false, blocked = [], preflight = "ready", storedRateUsable = false, rates, transaction, evidence } = {}) {
   const spent = [];
   const state = { quotes: 0, claims: 0, preflights: 0 };
   const purchaseLimiter = { name: "purchase" };
@@ -106,7 +106,10 @@ function fixture({ settlement, reportFailure, releaseConflict = false, packageId
       },
     },
     "@/lib/shippo": {
-      shippoCredentialTestMode: () => true,
+      shippoCredentialTestMode: () => {
+        if (invalidMode) throw new Error("Unknown credential mode");
+        return true;
+      },
       classifyShippoTransactionStatus,
       shippoRequest: async (path, options) => {
         (state.calls ??= []).push(path);
@@ -282,11 +285,15 @@ test("purchase holds contradictory transactions for reconciliation without recor
     { ...success, rate: { ...fullRate, provider: "🪵".repeat(101) } },
     { ...success, status: "ERROR", rate: { ...fullRate, test: false } },
     { ...success, tracking_number: "bad\0number" }, { ...success, tracking_number: "x".repeat(101) },
-    { ...success, metadata: "other-claim" }, null,
+    { ...success, metadata: "other-claim" }, { ...success, metadata: null },
+    { ...success, metadata: undefined }, { ...success, object_id: ".." },
+    { ...success, object_id: " tx " }, { ...success, object_id: "bad id" }, null,
   ]) {
     const subject = fixture({ transaction, evidence: fullRate });
     const response = await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 });
     assert.equal(response.status, 502, JSON.stringify(transaction));
+    assert.equal((await response.json()).checkLabelStatus, true);
+    assert.equal(subject.state.deductions ?? 0, 0);
     assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["AMBIGUOUS"]);
     assert.deepEqual(subject.state.calls, ["/transactions/"]);
   }
@@ -347,7 +354,7 @@ test("a stale package selector cannot quote or buy a label for another box", asy
 test("only a matched rejection with no purchase evidence permits another label", async () => {
   const rejection = { ...success, label_url: null, status: "ERROR" };
   for (const patch of [{ label_url: success.label_url }, { tracking_number: "TRACK" },
-    { tracking_number: 1 }, { metadata: null }, { object_id: "" }, { rate: null }, {}]) {
+    { tracking_number: 1 }, { metadata: null }, { object_id: "" }, { object_id: "." }, { rate: null }, {}]) {
     const subject = fixture({ packageId: secondBox, fulfillment: true, transaction: { ...rejection, ...patch } });
     const response = await subject.post({ ...selected, packageId: secondBox });
     assert.equal(response.status, 502);
@@ -431,4 +438,23 @@ test("stale order conflicts require a fresh order but expired rates allow a new 
     assert.equal(subject.state.claims, 0);
     assert.equal(subject.state.calls, undefined);
   }
+});
+
+test("reserved and malformed label IDs never create a purchase claim", async () => {
+  for (const rateObjectId of ["fallback", "pickup", "quote-only:ground", "rate id", "..", "."]) {
+    const subject = fixture({ transaction: success });
+    const response = await subject.post({ rateObjectId, expectedAmountCents: 900 });
+    assert.equal(response.status, 400, rateObjectId);
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.calls, undefined);
+    assert.deepEqual(subject.spent, ["request"]);
+  }
+});
+
+test("an unknown credential mode fails before claiming a purchase or contacting a carrier", async () => {
+  const subject = fixture({ invalidMode: true, transaction: success });
+  const response = await subject.post(selected);
+  assert.equal(response.status, 500);
+  assert.equal(subject.state.claims, 0);
+  assert.equal(subject.state.calls, undefined);
 });

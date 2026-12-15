@@ -5,7 +5,8 @@ import { countQuoteOutcome, type QuoteOutcome } from "@/lib/quoteReliability";
 import { prisma } from "@/lib/db";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
-import { shippoRequest } from "@/lib/shippo";
+import { shippoCredentialTestMode, shippoRequest } from "@/lib/shippo";
+import { InvalidShippoResponse } from "@/lib/shippoHttp";
 import {
   PACKAGE_QUOTES_PAUSED,
   PER_UNIT_SHIPPING,
@@ -15,6 +16,8 @@ import {
 } from "@/lib/shipping-token";
 import {
   checkoutShippingOrigin,
+  completedShippoShipment,
+  type ShippoShipment,
   filterShippoRatesForCheckout,
   resolveSellerCheckoutShippingPolicy,
   safeFallbackShippingCents,
@@ -674,13 +677,33 @@ export async function POST(req: Request) {
       });
     }
 
-    type ShippoShipment = { rates?: unknown };
+    // A malformed response must not authorize a new platform charge.
+    // Preserve explicit pickup and the existing policy for a real empty array.
+    const unusableQuote = () => {
+      outcome = sellerAllowsPickup ? "pickup" : "invalid";
+      return sellerAllowsPickup
+        ? pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination })
+        : privateJson({ rates: [], error: "Shipping rates are temporarily unavailable. Please try again." });
+    };
+    let testMode: boolean;
+    try {
+      testMode = shippoCredentialTestMode();
+    } catch (error) {
+      logServerError(error, { source: "shipping_quote_shippo_mode" });
+      return unusableQuote();
+    }
     const lookup = async (parcel: Omit<ParcelLine, "quantity">) => {
-      const shipment = await shippoRequest<ShippoShipment>("/shipments/", {
-        method: "POST",
-        body: JSON.stringify(buildShippoCheckoutQuoteShipment({ from, to: shipTo, parcel })),
-      });
-      return shipment?.rates;
+      try {
+        const shipment = await shippoRequest<ShippoShipment>("/shipments/", {
+          method: "POST",
+          body: JSON.stringify(buildShippoCheckoutQuoteShipment({ from, to: shipTo, parcel })),
+        });
+        return completedShippoShipment(shipment, testMode);
+      } catch (error) {
+        // Both quote paths reserve fallback pricing for outages or empty results.
+        if (error instanceof InvalidShippoResponse) return null;
+        throw error;
+      }
     };
     const signCarrierRates = (validRates: NormalizedCheckoutShippoRate[]) => validRates
       .map(({ label, amountCents, carrier, service, estDays, objectId }) => {
@@ -780,7 +803,7 @@ export async function POST(req: Request) {
 
     let rates: unknown;
     try {
-      rates = await lookup({ lengthCm, widthCm, heightCm, weightGrams: totalWeightGrams });
+      rates = (await lookup({ lengthCm, widthCm, heightCm, weightGrams: totalWeightGrams }))?.rates;
     } catch (err) {
       logServerError(err, {
         source: "shipping_quote_shippo_fallback",
@@ -789,14 +812,6 @@ export async function POST(req: Request) {
       return await singleParcelFallback("shipping_quote_fallback_config");
     }
 
-    // A malformed response must not authorize a new platform charge.
-    // Preserve explicit pickup and the existing policy for a real empty array.
-    const unusableQuote = () => {
-      outcome = sellerAllowsPickup ? "pickup" : "invalid";
-      return sellerAllowsPickup
-        ? pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination })
-        : privateJson({ rates: [], error: "Shipping rates are temporarily unavailable. Please try again." });
-    };
     if (!Array.isArray(rates)) return unusableQuote();
 
     // Filter by seller's preferred carriers (if set) before signing.

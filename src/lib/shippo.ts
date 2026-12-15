@@ -3,7 +3,10 @@ import { shippoJson } from "./shippoHttp.ts";
 import { requiredProductionEnv } from "./env.ts";
 import { DEFAULT_CURRENCY, normalizeCurrencyCode } from "./money.ts";
 import { isTextWithinCodePointRange } from "./textLength.ts";
-import { hasShippoRateShape, safeProviderShippingCents, safeShippingEstimatedDays } from "./shippingQuoteState.ts";
+import {
+  completedShippoShipment, hasShippoRateShape, isShippoObjectId, safeProviderShippingCents,
+  safeShippingEstimatedDays, type ShippoShipment,
+} from "./shippingQuoteState.ts";
 
 const SHIPPO_API_KEY = requiredProductionEnv("SHIPPO_API_KEY");
 const SHIPPO_BASE = "https://api.goshippo.com";
@@ -11,13 +14,20 @@ const SHIPPO_BASE = "https://api.goshippo.com";
 // support address satisfies that provider contract without disclosing a
 // seller's personal account email. The sender phone remains seller-owned.
 const SHIPPO_LABEL_SENDER_EMAIL = "support@thegrainline.com";
-const SHIPPO_OBJECT_ID = /^[A-Za-z0-9._:-]{1,255}$/;
 const ISO_CURRENCY_CODE = /^[A-Z]{3}$/i;
 
 export function shippoCredentialTestMode(apiKey = SHIPPO_API_KEY) {
   if (apiKey.startsWith("shippo_test_")) return true;
   if (apiKey.startsWith("shippo_live_")) return false;
   throw new Error("SHIPPO_API_KEY does not declare a reviewed test/live mode");
+}
+
+// The smoke runner can receive an explicit env, while the HTTP client
+// captures its key once at import. Never send using a different credential.
+export function assertShippoTestCredential(expected: string) {
+  if (expected !== SHIPPO_API_KEY || !shippoCredentialTestMode()) {
+    throw new Error("Shippo quote smoke requires the configured test-mode credential");
+  }
 }
 
 export function classifyShippoTransactionStatus(status: unknown) {
@@ -77,7 +87,7 @@ export function normalizeShippoShipmentRates(rates: unknown): NormalizedShippoRa
     const service = rate.servicelevel?.name || rate.service || null;
     const estDays = safeShippingEstimatedDays(rate.estimated_days);
     const label = `${provider ?? "Carrier"} ${service ?? "service"}`.trim();
-    if (!SHIPPO_OBJECT_ID.test(objectId) || objectId === "." || objectId === ".." || amount === null || !currency
+    if (!isShippoObjectId(objectId) || amount === null || !currency
       || !isTextWithinCodePointRange(provider ?? "", 0, 100)
       || !isTextWithinCodePointRange(service ?? "", 0, 100)
       || !isTextWithinCodePointRange(label, 1, 200)
@@ -148,13 +158,12 @@ export async function shippoRatesMultiPiece(opts: {
     })),
   };
 
-  const shipmentObj = await shippoRequest<{ object_id?: unknown; rates?: unknown }>("/shipments/", {
+  const testMode = shippoCredentialTestMode();
+  const shipmentObj = await shippoRequest<ShippoShipment>("/shipments/", {
     method: "POST",
     body: JSON.stringify({ ...shipment, async: false }),
   }, 20_000);
-  const shipmentId: unknown = shipmentObj?.object_id;
-  if (typeof shipmentId !== "string" || !SHIPPO_OBJECT_ID.test(shipmentId)) {
-    return { shipmentId: null, rates: [] };
-  }
-  return { shipmentId, rates: normalizeShippoShipmentRates(shipmentObj.rates) };
+  const completed = completedShippoShipment(shipmentObj, testMode);
+  if (!completed) return { shipmentId: null, rates: [] };
+  return { shipmentId: completed.shipmentId, rates: normalizeShippoShipmentRates(completed.rates) };
 }

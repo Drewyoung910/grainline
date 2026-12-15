@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as shippoHttp from "../src/lib/shippoHttp.ts";
 import { z } from "zod";
 import * as shippingToken from "../src/lib/shipping-token.ts";
 import { checkoutRouteFixture } from "./helpers/checkout-route-fixture.mjs";
@@ -52,14 +53,23 @@ async function quote(items, request = {}, plan = {}) {
     } },
     "@/lib/money": { DEFAULT_CURRENCY: "usd" },
     "@/lib/shipping-token": plan.token ?? shippingToken,
-    "@/lib/shippo": { shippoRequest: async (_path, options) => {
+    "@/lib/shippoHttp": shippoHttp,
+    "@/lib/shippo": { shippoCredentialTestMode: () => {
+      if (plan.invalidMode) throw new Error("Unrecognized carrier mode");
+      return plan.testMode ?? true;
+    }, shippoRequest: async (_path, options) => {
       const payload = JSON.parse(options.body);
       calls.push(payload.parcels);
-      if (plan.lookup) return plan.lookup(payload.parcels[0]);
+      const parcel = payload.parcels[0];
+      if (plan.response) return plan.response(parcel);
       const ground = { object_id: "ground", amount: "61.00", currency: "USD", provider: "UPS", service: "Ground" };
       const air = { ...ground, object_id: "air", amount: "270.00", service: "Air" };
       // Synthetic service cutoff, not a claim about any carrier's tariff.
-      return { rates: payload.parcels[0].weight > 9000 ? [air] : [air, ground] };
+      const reply = plan.lookup ? await plan.lookup(parcel) : { rates: parcel.weight > 9000 ? [air] : [air, ground] };
+      if (!Array.isArray(reply?.rates)) return reply;
+      const object_id = "shipment-" + Object.values(parcel).join("-");
+      return { status: "SUCCESS", test: true, object_id, rates: reply.rates.map(rate =>
+        rate && { test: true, shipment: object_id, ...rate }) };
     } },
   });
   const response = await POST(new Request("https://example.test/api/shipping/quote", {
@@ -764,4 +774,105 @@ test("a prepared maker session is reusable only for the same selected group rega
   assert.equal(refused.status, 409);
   assert.equal((await refused.json()).clientSecret, undefined);
   assert.equal(different.state.reservations, 0);
+});
+
+const shipment = { status: "SUCCESS", object_id: "parcel", test: true };
+const offer = { ...groundRate, shipment: shipment.object_id, test: true };
+for (const mode of ["cart", "single"]) {
+  for (const quantity of [1, 2]) {
+    test(mode + " refuses an incomplete or contradictory carrier quote for " + quantity + " item(s)", async () => {
+      const item = line("oak", quantity);
+      const request = mode === "cart" ? { mode } : { mode, listingId: item.listingId, quantity, selectedVariantOptionIds: ["oak"] };
+      const run = (reply, options = {}) => quote([item], request, {
+        token: separateToken, seller: { shippingFlatRateCents: 795 },
+        response: () => reply, ...options,
+      });
+      for (const reply of [
+        { ...shipment, rates: [offer], status: "WAITING" },
+        { ...shipment, rates: [], status: "QUEUED" },
+        { ...shipment, rates: [], status: "ERROR" },
+        { ...shipment, rates: [offer], status: undefined },
+        { ...shipment, rates: [offer], object_id: null },
+        { ...shipment, rates: [offer], test: false },
+        { ...shipment, rates: [{ ...offer, test: false }] },
+        { ...shipment, rates: [{ ...offer, shipment: "somewhere-else" }] },
+        { ...shipment, rates: [offer, { ...offer, shipment: "other" }, offer] },
+      ]) {
+        const result = await run(reply);
+        assert.deepEqual(result.rates, [], JSON.stringify(reply));
+        assert.deepEqual(result.outcomes, [["invalid"]]);
+      }
+      for (const allowLocalPickup of [true, false]) {
+        const unknown = await run(null, { invalidMode: true, seller: { allowLocalPickup, shippingFlatRateCents: 795 } });
+        assert.equal(unknown.status, 200);
+        assert.equal(unknown.calls.some(Array.isArray), false);
+        assert.deepEqual(unknown.rates.map(r => r.objectId), allowLocalPickup ? ["pickup"] : []);
+        assert.deepEqual(unknown.outcomes, [[allowLocalPickup ? "pickup" : "invalid"]]);
+      }
+      const contradicted = await run({ ...shipment, rates: [
+        { ...offer, amount: null }, { ...offer, object_id: "foreign", shipment: "another" },
+      ] });
+      assert.deepEqual(contradicted.rates, []);
+      const pickup = await run({ ...shipment, rates: [offer], status: "WAITING" },
+        { seller: { allowLocalPickup: true, shippingFlatRateCents: 795 } });
+      assert.deepEqual(pickup.rates.map(r => r.objectId), ["pickup"]);
+      const sibling = await run({ ...shipment, rates: [
+        { ...offer, shipment: "other", amount: "1.00", object_id: "wrong" }, offer,
+      ] });
+      assert.deepEqual(sibling.rates.map(r => r.amountCents), [quantity * 6100]);
+      const live = { ...shipment, test: false, rates: [{ ...offer, test: false }] };
+      assert.deepEqual((await run(live, { testMode: false })).rates.map(r => r.amountCents), [quantity * 6100]);
+      assert.deepEqual((await run({ ...shipment, rates: [] })).rates.map(r => r.amountCents), [795]);
+    });
+  }
+}
+
+test("an invalid carrier response cannot become a signed fallback, even alongside a timeout", async () => {
+  const box = line("oak", 1);
+  const other = line("maple", 1, { packagedWidthCm: 51 });
+  for (const items of [[box], [box, other], [other, box]]) {
+    for (const reply of [
+      () => new Response('{"private":"unfinished"'),
+      () => new Response(new ReadableStream({
+        pull(controller) { controller.error(new Error("private carrier data")); },
+      })),
+      () => new Response(null),
+      () => new Response("{}", { status: 206 }),
+      () => new Response("{}", { status: 422 }),
+      () => new Response(new Uint8Array([34, 255, 34])),
+      () => new Response("{}", { headers: { "content-length": "3500000" } }),
+    ]) {
+      const result = await quote(items, {}, { token: separateToken, seller: { shippingFlatRateCents: 795 },
+        response: ({ width }) => {
+          if (width === 51) throw new Error("timeout");
+          return shippoHttp.shippoJson("https://api.goshippo.com/shipments/", { method: "POST" }, { timeoutMs: 500 }, reply);
+        } });
+      assert.deepEqual(result.rates, []);
+      assert.deepEqual(result.outcomes, [["invalid"]]);
+      assert.doesNotMatch(JSON.stringify(result), /unfinished/);
+    }
+  }
+});
+
+test("different package sizes cannot share one carrier shipment even if the rate IDs differ", async () => {
+  const boxes = [50, 51].map(width => line("oak", 1, { id: "piece" + width, packagedWidthCm: width }));
+  for (const items of [boxes, [...boxes].reverse()]) {
+    const result = await quote(items, {}, { token: separateToken, seller: { shippingFlatRateCents: 795 },
+      response: ({ width }) => ({ ...shipment, rates: [{ ...offer, object_id: "rate-" + width }] }),
+    });
+    assert.deepEqual(result.rates, []);
+    assert.deepEqual(result.outcomes, [["invalid"]]);
+  }
+});
+
+test("carrier service outages still allow a maker backup for one box and repeated units", async () => {
+  for (const status of [408, 429, 500, 503]) {
+    for (const qty of [1, 2]) {
+      const result = await quote([line("oak", qty)], {}, { token: separateToken, seller: { shippingFlatRateCents: 795 },
+        response: () => shippoHttp.shippoJson("https://api.goshippo.com/shipments/", { method: "POST" },
+          { timeoutMs: 500 }, async () => new Response(null, { status })) });
+      assert.deepEqual(result.rates.map(rate => rate.amountCents), [795]);
+      assert.deepEqual(result.outcomes, [["seller"]]);
+    }
+  }
 });

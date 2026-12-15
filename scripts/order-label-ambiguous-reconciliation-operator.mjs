@@ -31,6 +31,7 @@ import {
 
 const { Client } = pg;
 const helpers = createJiti(import.meta.url);
+const { isShippoObjectId } = await helpers.import("../src/lib/shippingQuoteState.ts");
 const { shippoJson } = await helpers.import("../src/lib/shippoHttp.ts");
 const {
   consistentShippoRate, isDefinitiveLabelRejection, matchesRecordedLabel, matchesShippoRateId, providerTrackingNumber,
@@ -176,7 +177,7 @@ export function parseOrderLabelAmbiguousReconciliationConfig(
     env.ORDER_LABEL_AMBIGUOUS_RECONCILIATION_TRANSACTION_ID == null
       ? null
       : required(env, "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_TRANSACTION_ID");
-  if (requestedTransactionId !== null && !isId(requestedTransactionId)) {
+  if (requestedTransactionId !== null && !isShippoObjectId(requestedTransactionId)) {
     throw new Error("Order label ambiguous reconciliation transaction identity is invalid");
   }
 
@@ -261,7 +262,7 @@ function object(value, label) {
 }
 
 function boundedId(value, label) {
-  if (!isId(value)) {
+  if (!isShippoObjectId(value)) {
     throw new TypeError(`${label} is invalid`);
   }
   return value;
@@ -589,7 +590,7 @@ function validatedClaim(value, config) {
     || claim.amountCents < 0
     || claim.amountCents > 500_000
     || typeof claim.currency !== "string" || !/^[a-z]{3}$/.test(claim.currency)
-    || !isId(claim.rateObjectId)
+    || !isShippoObjectId(claim.rateObjectId)
     || !isId(claim.sellerActorUserId)
     || (claim.outcome === "ready" && (
       !Number.isSafeInteger(claim.claimStartedAtEpochMillis)
@@ -605,7 +606,7 @@ function validatedClaim(value, config) {
       "NOT_REQUIRED", "RETRYING", "RETRY_PENDING", "REVERSED", "MANUAL_REVIEW",
     ]).has(claim.clawbackStatus)
     || (claim.stripeTransferId !== null && !isId(claim.stripeTransferId))
-    || !isId(claim.transactionId)
+    || !isShippoObjectId(claim.transactionId)
   )) {
     throw new Error("Recorded Order label reconciliation evidence is invalid");
   }

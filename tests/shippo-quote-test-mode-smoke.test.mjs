@@ -73,11 +73,11 @@ describe("Shippo buyer quote test-mode smoke", () => {
 
   it("requires explicit test-mode provider objects and checkout-usable rates", () => {
     const valid = {
-      object_id: "shipment_1",
+      object_id: "shipment_1", status: "SUCCESS",
       test: true,
       rates: [
         {
-          object_id: "rate_1",
+          object_id: "rate_1", shipment: "shipment_1",
           amount: "8.25",
           currency: "USD",
           provider: "USPS",
@@ -97,6 +97,10 @@ describe("Shippo buyer quote test-mode smoke", () => {
       testMode: true,
       usableRateCount: 1,
     });
+    assert.throws(() => summarizeShippoCheckoutQuoteResponse({ ...valid, status: "QUEUED" }));
+    assert.throws(() => summarizeShippoCheckoutQuoteResponse({
+      ...valid, rates: [{ ...valid.rates[0], shipment: "other" }],
+    }));
     assert.throws(() => summarizeShippoCheckoutQuoteResponse({ ...valid, test: false }));
     assert.throws(() => summarizeShippoCheckoutQuoteResponse({ ...valid, rates: [] }));
     assert.throws(() => summarizeShippoCheckoutQuoteResponse({
@@ -115,6 +119,7 @@ describe("Shippo buyer quote test-mode smoke", () => {
   it("cannot purchase a label or retain provider identities in evidence", () => {
     const script = readFileSync("scripts/shippo-quote-test-mode-smoke.mjs", "utf8");
 
+    assert.match(script, /assertShippoTestCredential\(config\.apiKey\);[\s\S]*await shippoRequest/);
     assert.match(script, /shippoRequest\("\/shipments\/"/);
     assert.doesNotMatch(script, /shippoRequest\("\/transactions\/"/);
     assert.doesNotMatch(script, /transactionId|shipmentId|rateId/);

@@ -13,14 +13,13 @@ import {
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildShippoCheckoutQuoteShipment } from "../src/lib/shippingQuoteProvider.ts";
-import { filterShippoRatesForCheckout } from "../src/lib/shippingQuoteState.ts";
-import { shippoCredentialTestMode, shippoRequest } from "../src/lib/shippo.ts";
+import { completedShippoShipment, filterShippoRatesForCheckout } from "../src/lib/shippingQuoteState.ts";
+import { assertShippoTestCredential, shippoCredentialTestMode, shippoRequest } from "../src/lib/shippo.ts";
 
 export const SHIPPO_QUOTE_SMOKE_CONFIRMATION = "reviewed-test-mode-quote-only";
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const RUN_ID_PATTERN = /^[A-Za-z0-9_-]{8,80}$/;
-const PROVIDER_ID_PATTERN = /^[A-Za-z0-9._:-]{1,255}$/;
 const EVIDENCE_ROOTS = Object.freeze([
   path.resolve("/private/tmp"),
   path.resolve("/Users/drewyoung/grainline-rollout-evidence"),
@@ -125,23 +124,15 @@ export function summarizeShippoCheckoutQuoteResponse(shipment) {
   if (shipment.test !== true) {
     throw new Error("Shippo quote response was not explicitly test-mode");
   }
-  if (
-    typeof shipment.object_id !== "string"
-    || !PROVIDER_ID_PATTERN.test(shipment.object_id)
-  ) {
-    throw new Error("Shippo quote response lacked a valid shipment identity");
-  }
-  if (!Array.isArray(shipment.rates) || shipment.rates.length === 0) {
-    throw new Error("Shippo quote response returned no rates");
-  }
-  if (shipment.rates.some((rate) => rate?.test !== true)) {
-    throw new Error("Shippo quote response contained a rate not explicitly marked test-mode");
+  const completed = completedShippoShipment(shipment, true);
+  if (!completed || !completed.rates.length || completed.rates.some(rate => rate?.test !== true)) {
+    throw new Error("Shippo quote requires completed test-mode rates for this shipment");
   }
 
   const { rates } = filterShippoRatesForCheckout({
     currency: "usd",
     preferredCarriers: [],
-    rates: shipment.rates,
+    rates: completed.rates,
   });
   if (rates.length === 0) {
     throw new Error("Shippo quote response contained no checkout-usable USD rates");
@@ -180,6 +171,7 @@ function writePrivateEvidence(filePath, payload) {
 export async function runShippoQuoteTestModeSmoke(env = process.env) {
   const startedAt = new Date().toISOString();
   const config = parseShippoQuoteSmokeConfig(env);
+  assertShippoTestCredential(config.apiKey);
   assertExactCleanCommit(config.expectedCommit);
   let summary = null;
   let issue = null;

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
+import { completedShippoShipment } from "../../src/lib/shippingQuoteState.ts";
 import { quoteUnitShipping } from "../../src/lib/unitShipping.ts";
 import { normalizeShippoRateObjectId } from "../../src/lib/stripeWebhookState.ts";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -318,8 +319,11 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
         ],
           async parcel => {
             lookups.push(parcel.weightGrams);
-            return [{ object_id: "ground_" + parcel.widthCm, amount: parcel.widthCm === 10 ? "61" : "23.25",
-              currency: "USD", provider: "UPS", servicelevel: { token: "ground", name: "Ground" } }];
+            const shipment = "cart_" + parcel.widthCm;
+            return completedShippoShipment({ object_id: shipment, status: "SUCCESS", test: true, rates: [
+              { shipment, object_id: "ground_" + parcel.widthCm, amount: parcel.widthCm === 10 ? "61" : "23.25",
+                currency: "USD", provider: "UPS", servicelevel: { token: "ground", name: "Ground" } },
+            ] }, true);
           }, "usd", []);
         assert.deepEqual(lookups, [45360, 900]);
         const [service] = quote.rates;

@@ -1,5 +1,5 @@
 import { isTextWithinCodePointRange } from "./textLength.ts";
-import { safeProviderShippingCents } from "./shippingQuoteState.ts";
+import { isShippoObjectId, safeProviderShippingCents } from "./shippingQuoteState.ts";
 
 export type ShippoRateEvidence = {
   object_id?: string | null;
@@ -13,7 +13,7 @@ type ExpectedRate = { rateObjectId: string; amountCents: number; currency: strin
 
 // A reference identifies a rate. Never follow a provider-supplied URL.
 export function matchesShippoRateId(value: unknown, id: string): boolean {
-  if (typeof id !== "string" || !/^[A-Za-z0-9._:-]{1,255}$/.test(id) || id === "." || id === "..") return false;
+  if (!isShippoObjectId(id)) return false;
   if (typeof value === "string") {
     if (value === id) return true;
     const path = `/rates/${id}`;
@@ -63,7 +63,7 @@ export function isDefinitiveLabelRejection(
 ): boolean {
   return transaction.status === "ERROR"
     && transaction.metadata === claim.claimId
-    && typeof transaction.object_id === "string" && /^[A-Za-z0-9._:-]{1,255}$/.test(transaction.object_id)
+    && isShippoObjectId(transaction.object_id)
     && matchesShippoRateId(transaction.rate, claim.rateObjectId)
     && (transaction.label_url == null || transaction.label_url === "")
     && (transaction.tracking_number == null || transaction.tracking_number === "");

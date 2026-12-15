@@ -1,7 +1,7 @@
 import type { ShippingQuoteProviderParcel } from "./shippingQuoteProvider.ts";
 import {
   filterShippoRatesForCheckout, hasShippoRateShape, MAX_PROVIDER_SHIPPING_CENTS,
-  quoteOnlyRateObjectId, type NormalizedCheckoutShippoRate,
+  quoteOnlyRateObjectId, type CompletedShippoShipment, type NormalizedCheckoutShippoRate,
 } from "./shippingQuoteState.ts";
 import { shippingRateSubjectHash } from "./shipping-token.ts";
 
@@ -13,7 +13,7 @@ const MAX_DISTINCT_LOOKUPS = 6;
 
 export async function quoteUnitShipping(
   lines: readonly ParcelLine[],
-  lookup: (parcel: ShippingQuoteProviderParcel) => Promise<unknown>,
+  lookup: (parcel: ShippingQuoteProviderParcel) => Promise<CompletedShippoShipment | null>,
   currency: string,
   preferredCarriers: string[],
 ) {
@@ -32,14 +32,19 @@ export async function quoteUnitShipping(
   if (!groups.size) return { error: "invalid" } as const;
   if (groups.size > MAX_DISTINCT_LOOKUPS) return { error: "limit" } as const;
 
+  // Identical units already share one lookup. Different boxes must have
+  // independent shipments, even if the provider sent different rate IDs.
+  const shipments = new Set<string>();
   const results = await Promise.all(Array.from(groups.values(), async ({ quantity, ...parcel }) => {
-    let raw: unknown;
+    let shipment: CompletedShippoShipment | null;
     try {
-      raw = await lookup(parcel);
+      shipment = await lookup(parcel);
     } catch (cause) {
       return { error: "unavailable", cause } as const;
     }
-    if (!Array.isArray(raw)) return { error: "invalid" } as const;
+    if (!shipment || shipments.has(shipment.shipmentId)) return { error: "invalid" } as const;
+    shipments.add(shipment.shipmentId);
+    const raw = shipment.rates;
     const { rates, blockedByCarrierPreference } =
       filterShippoRatesForCheckout({ rates: raw, currency, preferredCarriers });
     if (blockedByCarrierPreference) return { error: "filtered" } as const;
