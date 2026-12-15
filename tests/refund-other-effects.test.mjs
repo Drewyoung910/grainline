@@ -12,7 +12,7 @@ const clock = 1_777_046_000;
 const other = {
   object: "refund", id: "re_external", created: clock + 1,
   payment_intent: "pi_piece", charge: "ch_piece", currency: "usd", amount: 200,
-  status: "succeeded", metadata: {}, transfer_reversal: null, source_transfer_reversal: null,
+  status: "succeeded", metadata: {}, balance_transaction: null, transfer_reversal: null, source_transfer_reversal: null,
 };
 
 for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
@@ -113,6 +113,35 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
           error => required(error) && /Unable to confirm/.test(error.message));
         assert.deepEqual(writes.splice(0), [[claimId, claim.idempotencyScope, key, false, exact.id]]);
       }
+    });
+
+    it("persists an interrupted or contradictory terminal claim across empty rescans", async () => {
+      const failed = { ...exact, status: "failed" };
+      const canceled = { ...exact, status: "canceled" };
+      const writes = [];
+      const simulate = (listed, retrieve) => inspect(claim, {
+        providerAuthorizedAtSeconds: clock,
+        client: { list: async () => ({ data: listed, has_more: false }), retrieve },
+        conflictClient: { $queryRaw: async (sql, ...values) => {
+          if (sql.join("").includes("grainline_refund_inspection_begin"))
+            return [{ ticket: "cf6c7ba9-7913-4448-829a-2c06ce485943" }];
+          writes.push(values.slice(3));
+          return [{ finished: true }];
+        } },
+      });
+      for (const [rows, retrieve] of [
+        [[failed], async () => canceled],
+        [[canceled], async () => { throw new Error("interrupted"); }],
+        [[{ ...failed, balance_transaction: "txn_one" }]],
+        [[{ ...failed, amount: 2 }]],
+        [[{ ...other, amount, status: "failed" }]],
+        [[{ ...other, status: "failed", payment_intent: "pi_other" }, canceled]],
+      ]) {
+        await assert.rejects(simulate(rows, retrieve), required);
+        assert.deepEqual(writes.splice(0), [[true, null]]);
+      }
+      assert.equal((await simulate([failed], async () => failed)).disposition, "TERMINAL_NO_EFFECT");
+      assert.deepEqual(writes, [[false, null]]);
     });
 
     it("retains the whole page when an earlier row stops inspection before a successful refund", async () => {
@@ -224,6 +253,35 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
       }
     }
     for (const status of ["failed", "canceled"]) {
+      for (const [name, patch] of [
+        ["balance entry", { balance_transaction: "txn_original" }],
+        ["expanded balance entry", { balance_transaction: { id: "txn_original", object: "balance_transaction" } }],
+        ["no balance field", { balance_transaction: undefined }],
+        ["missing reversal field", { transfer_reversal: undefined }],
+        ["missing destination reversal field", { source_transfer_reversal: undefined }],
+      ]) {
+        it("does not infer absence or release from a " + status + " refund with " + name, async () => {
+          const prior = { ...other, status, ...patch };
+          const matched = { ...exact, status, ...patch };
+          await assert.rejects(scan([prior], 60), required);
+          await assert.rejects(scan([matched], 26 * 3600), required);
+        });
+      }
+
+      it("checks both reads of a " + status + " claim for balance changes", async () => {
+        const clean = { ...exact, status };
+        const debit = { ...clean, balance_transaction: "txn_debit" };
+        for (const [listed, retrieved] of [[clean, debit], [debit, clean]]) {
+          await assert.rejects(inspect(claim, {
+            providerAuthorizedAtSeconds: clock,
+            client: { list: async () => ({ data: [listed], has_more: false }), retrieve: async () => retrieved },
+          }), required);
+        }
+        assert.equal((await scan([clean], 26 * 3600)).disposition, "TERMINAL_NO_EFFECT");
+        const posted = { ...exact, balance_transaction: "txn_posted" };
+        assert.equal((await scan([posted], 60)).disposition, "USABLE_REFUND");
+      });
+
       it("keeps a clean " + status + " attempt separate from a later exact refund", async () => {
         const prior = { ...other, created: clock - 3600, status };
         assert.equal((await scan([prior], 60)).disposition, "ABSENT");

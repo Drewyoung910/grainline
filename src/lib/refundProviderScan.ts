@@ -83,9 +83,16 @@ function consistentReversal(
   return typeof before === "string" || (typeof after === "object" && before.amount === after.amount);
 }
 
+// Only a complete terminal row can be ignored. The original balance
+// transaction and the failure credit are different pieces of evidence.
+// A missing required field is not an explicit null from the provider.
+function terminal(refund: Stripe.Refund) {
+  return refund?.status === "failed" || refund?.status === "canceled";
+}
+
 function possibleEffect(refund: Stripe.Refund) {
-  return (refund?.status !== "failed" && refund?.status !== "canceled")
-    || refund.transfer_reversal != null || refund.source_transfer_reversal != null
+  return !terminal(refund) || refund.balance_transaction !== null
+    || refund.transfer_reversal !== null || refund.source_transfer_reversal !== null
     || refund.failure_balance_transaction != null || refund.failure_reason != null;
 }
 
@@ -196,6 +203,12 @@ async function readRefunds(
   const component = !claim.canReverseTransfer ? "platform"
     : partialCase ? "seller" : sellerAmount === 0 ? "tax-only" : "full";
 
+  const tagged = (refund: Stripe.Refund) =>
+    refund.metadata?.grainline_refund_claim_id === claim.claimId
+    || refund.metadata?.grainline_refund_idempotency_scope === claim.idempotencyScope;
+  const plausible = (refund: Stripe.Refund) =>
+    refund.amount === claim.refundAmountCents && refund.created >= earliest;
+
   function validateRow(refund: Stripe.Refund) {
     if (!refundBelongsToPayment(refund, claim)) {
       throw new Required("Stripe refund evidence drifted from the payment");
@@ -205,10 +218,11 @@ async function readRefunds(
   function validateMatch(refund: Stripe.Refund) {
     // A returned balance or a refund on another account needs a separate
     // accounting check. Neither is proof that no provider action occurred.
-    if ((refund.status === "failed" || refund.status === "canceled") && refund.transfer_reversal) {
+    if (terminal(refund) && refund.transfer_reversal) {
       throw new Required("Stripe terminal refund retains transfer-reversal evidence");
     }
-    if (refund.failure_balance_transaction != null || refund.failure_reason != null
+    if ((terminal(refund) && possibleEffect(refund))
+      || refund.failure_balance_transaction != null || refund.failure_reason != null
       || refund.source_transfer_reversal != null) {
       throw new Required("Stripe refund requires balance or account reconciliation");
     }
@@ -236,9 +250,10 @@ async function readRefunds(
       if (page.data.length) markEvidence();
       throw new Required("Incomplete Stripe refund page");
     }
-    // An earlier row can fail validation before we visit a payment effect
-    // later on this page. Remember it before doing any per-row checks.
-    if (page.data.some(possibleEffect)) markEvidence();
+    // Remember the entire page before validation can stop at a different
+    // row. Even an apparently clean terminal match still needs retrieval.
+    // If that read fails or contradicts this one, retain the hold.
+    if (page.data.some(row => possibleEffect(row) || tagged(row) || plausible(row))) markEvidence();
     if (startingAfter && !page.data.length) {
       throw new Required("Stripe refund history ended before the promised page");
     }
@@ -247,15 +262,14 @@ async function readRefunds(
       validateRow(refund);
       if (seen.has(refund.id)) throw new Required("Repeated Stripe refund during pagination");
       seen.add(refund.id);
-      if (refund.metadata?.grainline_refund_claim_id === claim.claimId
-        || refund.metadata?.grainline_refund_idempotency_scope === claim.idempotencyScope) {
+      if (tagged(refund)) {
         validateMatch(refund);
         matches.push(refund);
       } else {
         // A separate refund can cover some or all of the same purchase.
         // Neither its age nor a different amount proves it had no effect.
         // Keep the stricter legacy rule for same-amount attempts in this window.
-        if (refund.amount === claim.refundAmountCents && refund.created >= earliest) {
+        if (plausible(refund)) {
           throw new Required(caseClaim
             ? "Stripe returned a plausible untagged Case refund"
             : "Stripe returned a plausible untagged refund");

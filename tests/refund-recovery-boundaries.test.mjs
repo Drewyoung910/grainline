@@ -38,7 +38,7 @@ function fixture(source) {
   const refund = {
     id: "re_good", object: "refund", amount, created: clock + 10,
     currency: "usd", payment_intent: claim.paymentIntentId, status: "pending",
-    transfer_reversal: null, source_transfer_reversal: null,
+    balance_transaction: null, transfer_reversal: null, source_transfer_reversal: null,
     metadata: {
       grainline_refund_claim_id: claimId,
       grainline_refund_claim_source: source,

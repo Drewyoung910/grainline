@@ -374,6 +374,8 @@ the original PR #804 implementation inventory as closure of those reports.
 
 ## December 13 late refund release hold
 
+The [balance evidence rehearsal](analytics-review-20261212.md#december-14-refund-balance-evidence-and-handoff) adds failed and canceled refunds with an original debit, conflicting reads and interrupted hold replies to the release checks. Keep the predecessor drain requirement. The app-only correction cannot persist a hold through restart.
+
 The [interrupted review experiment](analytics-review-20261212.md#december-14-interrupted-refund-review-and-mixed-deployments) now covers the same-ID repeat case in a disposable lab. Production recovery and mixed-worker safety remain release blockers. The old app attempted a create despite the database hold. Require an app correction and verified drain before relying on the hold.
 
 The [repeat lookup rehearsal](analytics-review-20261212.md#december-14-interrupted-repeat-refund-checks) supersedes the earlier repeat ticket. A predecessor worker can leave an unresolved hold even when it refuses the new response. Before activation, drain older workers and rollback targets, test both actual app versions against the intended migration and verify a controlled escalation path for an expired recheck. Never clear it solely because a receipt exists. The late-report test for manual acknowledgment uses a separate lab-only column.

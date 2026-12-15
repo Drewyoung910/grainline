@@ -1586,7 +1586,8 @@ async function proveInterruptedInspection(staff, staffClient) {
 
 // Simulate a lost response followed by a fresh worker. Keep only the
 // payment history and the database state, never pass the old claim forward.
-async function proveRestartWithPartialRefunds(staff, staffClient, mixedPage = false) {
+async function proveRestartWithRefundHistory(staff, staffClient, scenario) {
+  const mixedPage = scenario === "mixedpage";
   const { rows: [permissions] } = await owner.query(`SELECT relrowsecurity, relforcerowsecurity
     FROM pg_class WHERE oid='public."RefundInspection"'::regclass`);
   assert.deepEqual(permissions, { relrowsecurity: true, relforcerowsecurity: true });
@@ -1598,7 +1599,7 @@ async function proveRestartWithPartialRefunds(staff, staffClient, mixedPage = fa
   await assert.rejects(staff.query("SELECT public.grainline_refund_inspection_begin('x','y')"), /permission denied/);
   await assert.rejects(staff.query("SELECT public.grainline_refund_inspection_finish('x','y',NULL,false,NULL)"), /permission denied/);
   for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
-    const id = (mixedPage ? "mixedpage" : "restart") + source.toLowerCase().replace("_", "");
+    const id = scenario + source.toLowerCase().replace("_", "");
     await order(id);
     await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
       "blockedCheckoutRefundRequiredAt"=CASE WHEN $2 THEN now() END,
@@ -1612,6 +1613,7 @@ async function proveRestartWithPartialRefunds(staff, staffClient, mixedPage = fa
     const history = [];
     let creates = 0;
     let scans = 0;
+    let retrievals = 0;
     for (const restart of [false, true]) {
       const worker = new PrismaClient({ adapter: new PrismaPg({ connectionString: runtime.href }) });
       try {
@@ -1633,10 +1635,15 @@ async function proveRestartWithPartialRefunds(staff, staffClient, mixedPage = fa
           "@/lib/stripe": { stripe: { refunds: { list: async ({ payment_intent, starting_after }) => {
             assert.equal(payment_intent, "pi_" + id);
             scans++;
-            if (mixedPage) return { data: history, has_more: false };
+            if (scenario !== "restart") return { data: history, has_more: false };
             const index = starting_after === undefined ? 0 : 1;
             if (index) assert.equal(starting_after, history[0].id);
             return { data: [history[index]], has_more: !index };
+          }, retrieve: async refundId => {
+            retrievals++;
+            assert.equal(scenario, "contradiction");
+            assert.equal(refundId, history[0].id);
+            return { ...history[0], status: "canceled" };
           } } } },
         };
         const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", modules);
@@ -1675,7 +1682,17 @@ async function proveRestartWithPartialRefunds(staff, staffClient, mixedPage = fa
           if (mixedPage) {
             // The same-amount rejection comes first. The rest of this page
             // still contains successful adjustments on this payment.
-            history.unshift({ ...history[0], id: "re_" + id + "failed", status: "failed", amount });
+            history.unshift({ ...history[0], id: "re_" + id + "failed", status: "failed", amount, balance_transaction: null });
+          } else if (scenario === "debit") {
+            history.length = 1;
+            Object.assign(history[0], { status: "failed", balance_transaction: "txn_original" });
+          } else if (scenario === "contradiction") {
+            history.length = 1;
+            Object.assign(history[0], { status: "failed", balance_transaction: null, amount, metadata: {
+              grainline_refund_claim_id: claim.claimId, grainline_refund_claim_generation: String(claim.claimGeneration ?? 1),
+              grainline_refund_claim_source: source, grainline_refund_idempotency_scope: claim.idempotencyScope,
+              grainline_refund_component: "platform",
+            } });
           }
           if (source === "BLOCKED_CHECKOUT") {
             await owner.query(`UPDATE public."StripeWebhookEvent" SET "processingStartedAt"=now()-interval '5 minutes'
@@ -1696,6 +1713,7 @@ async function proveRestartWithPartialRefunds(staff, staffClient, mixedPage = fa
           assert.ok(required(result));
           assert.doesNotMatch(result.message, /Unable to confirm/, "the committed hold must acknowledge a second write");
           assert.ok(scans > 0);
+          assert.equal(retrievals, scenario === "contradiction" ? 1 : 0);
           assert.equal(writes, 2, "conflict must survive a lost hold reply");
           assert.equal(await count(), 1);
           assert.match((await flag(claim.idempotencyScope))[0].held, /^held:[a-f0-9-]{36}$/);
@@ -1703,12 +1721,12 @@ async function proveRestartWithPartialRefunds(staff, staffClient, mixedPage = fa
           const [gate] = await worker.$queryRaw`SELECT public.grainline_refund_create_allowed(
             ${claim.claimId}, ${claim.idempotencyScope}, NULL) AS allowed`;
           assert.equal(gate.allowed, false);
-          if (mixedPage) {
+          if (scenario !== "restart") {
             history.length = 0;
             await assert.rejects(run(), required);
             assert.equal(creates, 1);
             assert.equal(await count(), 1);
-            console.log(source, "retained mixed-page hold across an empty rescan");
+            console.log(source, scenario, "held across an empty rescan");
           }
           if (isCase) await cases.recordAmbiguousCaseStaffResolutionProvider("admin", claim);
           else {
@@ -2718,8 +2736,9 @@ try {
   await proveOrderAmounts(true);
   await proveConcurrentReconciliation(true);
   await proveInterruptedInspection(staff, staffClient);
-  await proveRestartWithPartialRefunds(staff, staffClient);
-  await proveRestartWithPartialRefunds(staff, staffClient, true);
+  for (const scenario of ["restart", "mixedpage", "debit", "contradiction"]) {
+    await proveRestartWithRefundHistory(staff, staffClient, scenario);
+  }
   await proveClaimRecovery(false);
   await proveClaimRecovery(true);
   const [end] = (await refundInventory()).amountSummary;

@@ -87,7 +87,7 @@ function compare(s: Snapshot, charge: Stripe.Charge, refunds: Stripe.Refund[]) {
     if (r.status === "failed" || r.status === "canceled") {
       failed = true;
       if (r.failure_reason === "charge_for_pending_refund_disputed") return "dispute";
-      if (r.status === "failed" || credit != null) {
+      if (r.status === "failed" || r.balance_transaction !== null || credit != null) {
         if (!credit || typeof credit !== "object" || credit.object !== "balance_transaction"
           || typeof credit.id !== "string" || !/^txn_[a-zA-Z0-9]+$/.test(credit.id) || credits.has(credit.id)
           || credit.type !== "refund_failure" || credit.amount !== r.amount

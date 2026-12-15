@@ -15,7 +15,7 @@ function fixture() {
   };
   const refunds = [100, 500].map((amount, i) => ({
     object: "refund", id: "re_" + i, charge: charge.id, payment_intent: charge.payment_intent,
-    amount, currency: "usd", status: "succeeded", source_transfer_reversal: null,
+    amount, currency: "usd", status: "succeeded", balance_transaction: null, source_transfer_reversal: null,
     transfer_reversal: i === 0 ? null : {
       object: "transfer_reversal", id: "trr_return", amount: 500, currency: "usd",
       transfer: transfer.id, source_refund: "re_1",
@@ -215,6 +215,8 @@ for (const [name, change, expected] of [
   ["dispute list", f => f.disputes.data.push({}), "dispute"],
   ["partial dispute list", f => f.disputes.has_more = true, "dispute"],
   ["disputed charge", f => f.charge.disputed = true, "dispute"],
+  ["canceled with an unverified debit", f => Object.assign(f.refunds[0], { status: "canceled", balance_transaction: "txn_debit" }), "credit"],
+  ["canceled with no balance field", f => Object.assign(f.refunds[0], { status: "canceled", balance_transaction: undefined }), "credit"],
   ["missing failure credit", f => f.refunds[0].status = "failed", "credit"],
   ["conflicting credit", f => f.refunds[0].failure_balance_transaction = "txn_unknown", "credit"],
 ]) test("keeps review open for " + name, async () => {

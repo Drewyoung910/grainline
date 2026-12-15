@@ -10,6 +10,7 @@ import * as progress from "../src/lib/orderProgress.ts";
 import * as tracking from "../src/lib/carrierTracking.ts";
 import * as money from "../src/lib/money.ts";
 import * as paymentPresentation from "../src/lib/orderPaymentPresentation.ts";
+import { canOfferBuyerReceiptConfirmation } from "../src/lib/orderReceiptOfferState.ts";
 import { orderTotalCents } from "../src/lib/orderTotals.ts";
 import { fulfillmentStatusLabel } from "../src/lib/fulfillmentLabels.ts";
 
@@ -452,6 +453,78 @@ describe("order timeline processing window wording (#1257)", () => {
     React,
   );
   const OrderTimeline = timelineModule.exports.default;
+  // Run both pages' payment and fulfillment decisions with their real timeline.
+  // A claim may exist before the payment ledger has any refund to return.
+  for (const [role, path] of [["buyer", BUYER_ORDER_PAGE], ["seller", "src/app/dashboard/sales/[orderId]/page.tsx"]]) {
+    const sf = parse(path);
+    const timeline = smallest(sf, node => ts.isJsxSelfClosingElement(node)
+      && node.tagName.getText(sf) === "OrderTimeline", "progress");
+    const pickup = smallest(sf, node => ts.isConditionalExpression(node)
+      && /coordinate pickup/i.test(node.getText(sf)), "pickup instructions");
+    const decisions = sf.text.slice(sf.text.indexOf("const refundCents ="),
+      sf.text.indexOf(role === "buyer" ? "const caseOpen =" : "const canManageFulfillment ="));
+    const renderDetail = (sellerRefundState, status = "READY_FOR_PICKUP", externalRefund = null) => {
+      const isPickup = status === "READY_FOR_PICKUP" || status === "PICKED_UP";
+      const scope = {
+        ...paymentPresentation, canOfferBuyerReceiptConfirmation, LocalDate, OrderTimeline,
+        order: { createdAt: new Date("2026-10-02"), paidAt: new Date("2026-10-02"), sellerRefundState },
+        total: 10000, orderTotal: 10000, activeCase: null, externalRefund,
+        sellerRefundState, sellerRefundIssued: false, ...(role === "buyer" ? { hasCaseRefund: false } : {}),
+        status, isPickup, method: isPickup ? "PICKUP" : "SHIPPING",
+        estimateHasPassed: false, processingMins: [3], processingMaxes: [5], currency: "usd",
+        shippingDetailsPurged: false, hasAddress: false, packages: [], originalEstimateOnly: false,
+        hasStoredSubtotal: true, nextBox: null, labelHeld: false, deauthorizedReviewHold: false, due: null,
+      };
+      const result = run(`${decisions}
+        const __result = { paymentState, refundHold, receipt: ${role === "buyer" ? "canOfferReceiptConfirmation" : "false"},
+          body: <>{${timeline}}{${pickup}}</> };`, scope);
+      return { ...result, html: renderToStaticMarkup(result.body) };
+    };
+
+    for (const pending of ["PROCESSING", "AMBIGUOUS"]) {
+      it(`${role} pauses pickup before a ${pending} claim has a receipt`, () => {
+        const held = renderDetail(pending);
+        assert.equal(held.paymentState, "REFUND_PROCESSING");
+        assert.equal(held.refundHold, true);
+        assert.equal(held.receipt, false);
+        assert.match(held.html, /Order placed/);
+        assert.match(held.html, /Previously marked ready for pickup/);
+        assert.doesNotMatch(held.html, /coordinate pickup|>Ready for pickup|Picked up|Refund issued|3-5 days/i);
+        assert.doesNotMatch(renderDetail(pending, "PENDING").html, /Ships in|Delivered|Shipped/);
+        // An earlier payment record cannot settle a different unresolved claim.
+        const mixed = renderDetail(pending, "READY_FOR_PICKUP", { amountCents: 2000, status: "succeeded" });
+        assert.equal(mixed.refundHold, true);
+        assert.equal(mixed.receipt, false);
+        assert.doesNotMatch(mixed.html, /coordinate pickup|Refund issued/i);
+        const shipped = renderDetail(pending, "SHIPPED");
+        assert.equal(shipped.refundHold, false);
+        assert.equal(shipped.receipt, false);
+        assert.match(shipped.html, /Shipped/);
+      });
+    }
+
+    it(`${role} distinguishes completed, partial and outstanding refunds`, () => {
+      const ordinary = renderDetail("NONE");
+      assert.match(ordinary.html, /coordinate pickup/i);
+      assert.equal(ordinary.receipt, role === "buyer");
+      assert.doesNotMatch(renderDetail("NONE", "PICKED_UP").html, /coordinate pickup/i);
+      const full = { amountCents: 10000, status: "succeeded" };
+      const refunded = renderDetail("NONE", "READY_FOR_PICKUP", full);
+      assert.match(refunded.html, /Refund issued/);
+      assert.doesNotMatch(refunded.html, /coordinate pickup|Picked up/i);
+      const partial = renderDetail("NONE", "READY_FOR_PICKUP", { ...full, amountCents: 2000 });
+      assert.match(partial.html, /coordinate pickup/i);
+      assert.equal(partial.receipt, role === "buyer");
+      const waiting = renderDetail("NONE", "READY_FOR_PICKUP", { ...full, status: "pending" });
+      assert.doesNotMatch(waiting.html, /coordinate pickup|Refund issued|Picked up/i);
+      assert.equal(waiting.receipt, false);
+      const review = renderDetail("NONE", "READY_FOR_PICKUP", { status: "needs_review", amountCents: 2000 });
+      assert.equal(review.refundHold, true);
+      assert.doesNotMatch(review.html, /coordinate pickup|Refund issued|Picked up/i);
+      assert.equal(review.receipt, false);
+    });
+  }
+
   const render = (fulfillmentMethod) => renderToStaticMarkup(React.createElement(OrderTimeline, {
     placedAt: new Date("2026-10-01T12:00:00Z"),
     fulfillmentMethod,

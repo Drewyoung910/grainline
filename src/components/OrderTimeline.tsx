@@ -107,7 +107,7 @@ function buildSteps(props: Props): Step[] {
     const pickedUpCompleted = fulfillmentStatus === "PICKED_UP" || !!pickedUpAt;
 
     const readyStep: Step = {
-      label: "Ready for pickup",
+      label: props.fulfillmentStopped ? "Previously marked ready for pickup" : "Ready for pickup",
       date: pickupReadyAt,
       completed: readyCompleted,
       current: !readyCompleted && fulfillmentStatus === "PENDING",
