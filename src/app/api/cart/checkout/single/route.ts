@@ -1,5 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
-import { clientSecretMatchesSession, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
+import { CHECKOUT_FORM_LIFETIME_SECONDS, clientSecretMatchesSession, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
 import { heldCheckoutResponse, retryCheckout } from "@/lib/checkoutRetry";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
@@ -614,9 +614,7 @@ export async function POST(req: Request) {
       // CRITICAL: "if_required" lets onComplete fire for card payments.
       // "always" (the default) redirects instead of firing onComplete.
       redirect_on_completion: "if_required",
-      // ~30-minute expiry — stock is reserved at checkout, restored on expiry.
-      // 31 min (not 30) provides a buffer against clock skew — Stripe's minimum is 30.
-      expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
+      expires_at: Math.floor(Date.now() / 1000) + CHECKOUT_FORM_LIFETIME_SECONDS,
       return_url: `${APP_BASE_URL}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
       mode: "payment",
       payment_method_types: ["card"],

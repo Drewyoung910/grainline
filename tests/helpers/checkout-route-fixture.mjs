@@ -213,7 +213,7 @@ export function checkoutRouteFixture(path, {
               const created = {
                 id: "cs_test_example", client_secret: "cs_test_example_secret_x",
                 mode: params.mode, ui_mode: params.ui_mode, livemode: false, status: "open", payment_status: "unpaid",
-                metadata: { ...params.metadata },
+                expires_at: params.expires_at, metadata: { ...params.metadata },
               };
               session = createSession ? await createSession(created) : created;
               return session;

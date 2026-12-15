@@ -4,6 +4,10 @@ import type { CheckoutReservationTransition } from "./checkoutStockReservationAu
 type Session = Stripe.Checkout.Session;
 export type SweepSession = Pick<Session, "id" | "mode" | "livemode" | "status" | "payment_status" | "metadata">;
 
+// Allow a minute of clock skew above the provider's 30-minute minimum.
+// A single cart must prepare every maker's form within one such window.
+export const CHECKOUT_FORM_LIFETIME_SECONDS = 31 * 60;
+
 // Session handles can appear in receipt links. A client secret has the
 // same prefix and often the same alphabet, but must never travel as an ID.
 export function isCheckoutSessionId(value: unknown): value is string {

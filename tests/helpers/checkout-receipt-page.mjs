@@ -45,7 +45,8 @@ export function receiptPage(prisma, retrieveSession) {
           metadata: {
             buyerId, cartId: "cart", checkoutGroupId: "group", otherMakersInCart: "true",
             sellerId: "seller_" + id, checkoutReservationId: "hold_" + id,
-            ...(directShops ? { multiSellerCheckout: "true", cartSellerCount: String(directShops) } : {}),
+            multiSellerCheckout: String((directShops ?? ids.length) > 1),
+            cartSellerCount: String(directShops ?? ids.length),
           },
         };
       }) } } } },

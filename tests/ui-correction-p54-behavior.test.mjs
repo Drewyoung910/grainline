@@ -117,20 +117,24 @@ for (const status of ["pending", "offline"]) {
 
 // The last maker's completion is the return URL's primary. Earlier makers
 // can already be paid even when that final payment is still processing.
-const cartPayment = (id, pending = true) => ({
-  payment_status: pending && id === "cs_primary" ? "unpaid" : "paid",
-  metadata: {
-    buyerId: "buyer", cartId: "cart", checkoutGroupId: "current", sellerId: id.slice(3),
-    cartSellerCount: "2", otherMakersInCart: "true",
-  },
-});
+function directSession(id, pending = false, shops = 2) {
+  return {
+    ui_mode: "embedded", created: Math.floor(Date.now() / 1000),
+    payment_status: pending && id === "cs_primary" ? "unpaid" : "paid",
+    metadata: {
+      buyerId: "buyer", cartId: "cart", checkoutGroupId: "current", sellerId: id.slice(3),
+      checkoutReservationId: "hold_" + id, otherMakersInCart: "true",
+      multiSellerCheckout: String(shops > 1), cartSellerCount: String(shops),
+    },
+  };
+}
 const recorded = (_, ids, orders) => ids.flatMap((id, paymentIndex) =>
   orders[id] ? [{ ...orders[id], paymentIndex }] : []);
 
 for (const outcome of ["recorded", "delayed", "read failure", "mismatch", "refund"]) {
   test("last maker pending keeps the earlier payment distinct – " + outcome, async () => {
     const r = await receiptFixture("same", {
-      override: id => cartPayment(id),
+      override: id => directSession(id, true),
       readOrders: (...args) => {
         if (outcome === "read failure") throw new Error("private db detail");
         if (outcome === "delayed") return [];
@@ -170,7 +174,7 @@ test("last maker settles after earlier orders arrive out of sequence", async () 
     const r = await receiptFixture("same", {
       extras: "cs_other,cs_third,cs_other",
       override: id => {
-        const session = cartPayment(id, pending);
+        const session = directSession(id, pending);
         session.metadata.cartSellerCount = "3";
         return session;
       },
@@ -197,7 +201,7 @@ for (const [name, patch] of Object.entries({
   test("pending maker never credits an earlier session with " + name, async () => {
     for (const pending of [false, true]) {
       const r = await receiptFixture("same", { override: id => {
-        const session = cartPayment(id, pending);
+        const session = directSession(id, pending);
         if (id === "cs_other") Object.assign(session.metadata, patch);
         return session;
       } });
@@ -212,7 +216,7 @@ for (const scenario of ["limited", "unknown", "blank cart", "blank group", "Buy 
   test("pending last maker cannot expose an unverified cart receipt – " + scenario, async () => {
     const r = await receiptFixture(scenario, {
       override(id) {
-        const session = cartPayment(id);
+        const session = directSession(id, true);
         if (id === "cs_primary") {
           if (scenario === "blank cart") session.metadata.cartId = " ";
           if (scenario === "blank group") session.metadata.checkoutGroupId = " ";
@@ -239,7 +243,7 @@ test("pending last maker keeps one verified receipt through a late read and an u
   const r = await receiptFixture("same", {
     extras: "cs_foreign,cs_other,cs_waiting,cs_other,cs_primary",
     override(id) {
-      const session = cartPayment(id);
+      const session = directSession(id, true);
       session.metadata.cartSellerCount = "3";
       if (id === "cs_foreign") session.metadata.buyerId = "different";
       if (id === "cs_waiting") session.payment_status = "unpaid";
@@ -252,6 +256,8 @@ test("pending last maker keeps one verified receipt through a late read and an u
   assert.match(r.text, /1\s+payment\s+confirmed/);
   assert.match(r.text, /one payment is unconfirmed/i);
   assert.match(r.text, /another checkout session/);
+  assert.match(r.text, /couldn’t match all the checkout details/);
+  assert.doesNotMatch(r.text, /2 other checkout sessions/);
   assert.match(r.text, /CENTS:50000/);
   assert.doesNotMatch(r.text, /CENTS:10000|cs_|2\s+payments|Thanks for buying/);
   assert.equal(nodes(r.tree).filter(n => n.type === "processing-refresh").length, 1);
@@ -261,13 +267,6 @@ test("pending last maker keeps one verified receipt through a late read and an u
 // Embedded redirect returns just the provider's current session. The cart
 // never supplies the earlier sessions, even to the sign-in redirect.
 const directRow = (stripeSessionId, checkoutGroupId = "current") => ({ stripeSessionId, checkoutGroupId, createdAt: new Date() });
-function directSession(id, pending = false) {
-  const session = cartPayment(id, pending);
-  return {
-    ...session, ui_mode: "embedded", created: Math.floor(Date.now() / 1000),
-    metadata: { ...session.metadata, multiSellerCheckout: "true", checkoutReservationId: "hold_" + id },
-  };
-}
 for (const pending of [false, true]) {
   test("direct provider return recovers the earlier shop with final payment " + (pending ? "unconfirmed" : "paid"), async () => {
     const r = await receiptFixture("same", {
@@ -319,7 +318,7 @@ for (const reason of ["too old", "missing group", "single", "Buy Now", "partial"
         if (reason === "missing group") delete session.metadata.checkoutGroupId;
         if (reason === "no reservation") delete session.metadata.checkoutReservationId;
         if (reason === "Buy Now") session.metadata.listingId = "piece";
-        if (reason === "single") session.metadata.cartSellerCount = "1";
+        if (reason === "single") return directSession(id, false, 1);
         return session;
       },
     });
@@ -405,6 +404,93 @@ test("explicit links cannot bypass the same modern cart checks by listing the ot
   }
 });
 
+test("a damaged cart primary cannot downgrade an explicit receipt to a legacy group", async () => {
+  for (const pending of [false, true]) {
+    for (const patch of [
+      { metadata: { checkoutReservationId: undefined } }, { metadata: { sellerId: " " } },
+      { metadata: { cartSellerCount: "02" } }, { metadata: { cartSellerCount: "21" } },
+      { metadata: { multiSellerCheckout: undefined } }, { metadata: { cartId: undefined } },
+      { ui_mode: "hosted" }, { created: undefined }, { metadata: { checkoutGroupId: " current" } },
+      { metadata: { checkoutReservationId: "hold_cs_other " } }, { metadata: { sellerId: "other " } },
+    ]) {
+      const r = await receiptFixture("same", {
+        override(id) {
+          const s = directSession(id, pending);
+          if (id !== "cs_primary") return s;
+          return { ...s, ...patch, metadata: { ...s.metadata, ...patch.metadata } };
+        },
+        readOrders: recorded,
+      });
+      assert.deepEqual(r.reads, pending ? [] : [["cs_primary"]]);
+      assert.deepEqual(r.retrieves, ["cs_primary"]);
+      assert.deepEqual(r.lookups, []);
+      assert.doesNotMatch(r.text, /CENTS:60000|CENTS:50000|cs_other|cs_primary/);
+      assert.match(r.text, /don’t pay again|do not pay again|before paying again/i);
+      if (!pending) assert.match(r.text, /CENTS:10000/);
+      const view = nodes(r.tree);
+      assert.ok(view.some(n => n.props?.href === "/account/orders"));
+      assert.ok(!view.some(n => n.props?.href === "/cart"));
+      assert.equal(view.some(n => n.type === "processing-refresh"), pending);
+    }
+  }
+});
+
+test("legacy payments never absorb a cart with a missing cart ID in either order", async () => {
+  for (const modern of ["cs_primary", "cs_other"]) {
+    const r = await receiptFixture("same", { override(id) {
+      if (id !== modern) return {};
+      const s = directSession(id);
+      delete s.metadata.cartId;
+      return s;
+    } });
+    assert.deepEqual(r.reads, [["cs_primary"]]);
+    assert.doesNotMatch(r.text, /CENTS:60000|CENTS:50000/);
+    assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart"));
+  }
+});
+
+test("an incomplete direct cart identity preserves the paid order without prompting another checkout", async () => {
+  const s = directSession("cs_primary");
+  delete s.metadata.sellerId;
+  const r = await receiptFixture("same", { extras: "", override: () => s });
+  assert.deepEqual(r.reads, [["cs_primary"]]);
+  assert.deepEqual(r.lookups, []);
+  assert.match(r.text, /CENTS:10000/);
+  assert.match(r.text, /don’t pay again/);
+  assert.ok(!nodes(r.tree).some(n => n.type === "processing-refresh" || n.props?.href === "/cart"));
+});
+
+test("the 31-minute receipt window spans every shop even when the primary was created in the middle", async () => {
+  const middle = Math.floor(Date.now() / 1000) - 1200;
+  for (const direct of [false, true]) {
+    for (const reverse of [false, true]) {
+      for (const extraSecond of [1, 0]) {
+        const ids = reverse ? ["cs_third", "cs_other"] : ["cs_other", "cs_third"];
+        const r = await receiptFixture("same", {
+          extras: direct ? "" : ids.join(","),
+          history: () => ids.map(id => directRow(id)),
+          override(id) {
+            const s = directSession(id);
+            s.metadata.cartSellerCount = "3";
+            s.created = middle + (id === "cs_primary" ? 0 : id === "cs_other" ? -960 : 900 + extraSecond);
+            return s;
+          },
+          readOrders: (attempt, paid, orders) => recorded(attempt, paid, {
+            ...orders, cs_third: { ...orders.cs_other, id: "third" },
+          }),
+        });
+        assert.deepEqual(r.reads, [extraSecond ? ["cs_primary"] : ["cs_primary", ...ids]]);
+        assert.equal(r.lookups.length, direct ? 1 : 0);
+        assert.match(r.text, extraSecond ? /CENTS:10000/ : /CENTS:110000/);
+        if (extraSecond) {
+          assert.match(r.text, /don’t pay again/);
+          assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart" || n.type === "processing-refresh"));
+        }
+      }
+    }
+  }
+});
+
 test("explicit cart receipts still work after the two-hour history window closes", async () => {
   const result = await receiptFixture("same", {
     override(id) {
@@ -438,10 +524,8 @@ test("explicit cart receipts reject duplicate holds and excess makers regardless
 });
 
 function unfinishedCart(id, state, count = 2) {
-  const session = directSession(id, true);
+  const session = directSession(id, true, count);
   if (id === "cs_primary") session.status = state;
-  session.metadata.cartSellerCount = String(count);
-  session.metadata.multiSellerCheckout = String(count > 1);
   return session;
 }
 
@@ -1130,9 +1214,7 @@ test("a known different buyer with missing group metadata does not start receipt
 });
 
 test("a direct return from one maker flags the other shops without inventing a payment", async () => {
-  const result = await receiptFixture("same", { extras: "", override: () => ({
-    metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "2", multiSellerCheckout: "true" },
-  }) });
+  const result = await receiptFixture("same", { extras: "", override: id => directSession(id) });
   assert.deepEqual(result.reads, [["cs_primary"]]);
   assert.match(result.text, /partial receipt/i);
   assert.ok(nodes(result.tree).some(n => n.props?.href === "/cart"));
@@ -1142,27 +1224,27 @@ test("a direct return from one maker flags the other shops without inventing a p
 
 test("the expected maker count is compared against verified sessions only", async () => {
   for (const status of ["same", "foreign"]) {
-    const result = await receiptFixture(status, { override: id => id === "cs_primary" ? {
-      metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "2", multiSellerCheckout: "true" },
-    } : {} });
+    const result = await receiptFixture(status, { override(id) {
+      const s = directSession(id);
+      delete s.metadata.otherMakersInCart;
+      if (status === "foreign" && id === "cs_other") s.metadata.checkoutGroupId = "older";
+      return s;
+    } });
     assert.equal(/partial receipt/i.test(result.text), status === "foreign");
-    assert.equal(nodes(result.tree).some(n => n.props?.href === "/cart"), status === "foreign");
+    assert.equal(/don’t pay again/i.test(result.text), status === "foreign");
+    assert.ok(!nodes(result.tree).some(n => n.props?.href === "/cart"));
   }
 });
 
 test("a complete selected checkout offers a cart return without claiming another charge", async () => {
-  const result = await receiptFixture("same", { extras: "", override: () => ({
-    metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "1", otherMakersInCart: "true" },
-  }) });
+  const result = await receiptFixture("same", { extras: "", override: id => directSession(id, false, 1) });
   assert.deepEqual(result.reads, [["cs_primary"]]);
   assert.doesNotMatch(result.text, /partial receipt|unavailable right now|2 payments/i);
   assert.ok(nodes(result.tree).some(n => n.props?.href === "/cart" && n.props.prefetch === false));
 });
 
 test("the cart hint cannot prompt a return to checkout while a paid order is still missing", async () => {
-  const result = await receiptFixture("same", { extras: "", readOrders: () => [], override: () => ({
-    metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "1", otherMakersInCart: "true" },
-  }) });
+  const result = await receiptFixture("same", { extras: "", readOrders: () => [], override: id => directSession(id, false, 1) });
   assert.ok(!nodes(result.tree).some(n => n.props?.href === "/cart"));
   assert.match(result.text, /don’t pay again/);
 });
@@ -1274,9 +1356,8 @@ for (const scenario of ["missing", "delayed sibling", "read error", "unknown", "
   test("multi-maker receipt withholds the cart prompt while unresolved — " + scenario, async () => {
     const result = await receiptFixture(scenario === "delayed sibling" ? "same" : scenario, {
       extras: ["missing", "read error"].includes(scenario) ? "" : "cs_other",
-      override: () => ({
-        metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "3", otherMakersInCart: "true" },
-      }),
+      override: id => ({ ...directSession(id, false, 3), payment_status:
+        scenario === "unpaid-extra" && id === "cs_other" ? "unpaid" : "paid" }),
       readOrders: (_, ids, orders) => {
         if (scenario === "read error") throw Error("unavailable");
         return scenario === "missing" ? [] : [orders[ids[0]]];
@@ -1300,9 +1381,7 @@ for (const scenario of ["missing", "delayed sibling", "read error", "unknown", "
 
 test("a recorded direct return offers one cart review, unless history was explicitly incomplete", async () => {
   for (const partial of [undefined, "1"]) {
-    const result = await receiptFixture("same", { extras: "", partial, override: () => ({
-      metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "3", otherMakersInCart: "true" },
-    }) });
+    const result = await receiptFixture("same", { extras: "", partial, override: id => directSession(id, false, 3) });
     assert.match(result.text, /partial receipt/i);
     assert.deepEqual(result.reads, [["cs_primary"]]);
     const cart = nodes(result.tree).filter(n => n.props?.href === "/cart");

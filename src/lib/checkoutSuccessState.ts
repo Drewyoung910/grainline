@@ -1,4 +1,4 @@
-import { isCheckoutSessionId, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
+import { CHECKOUT_FORM_LIFETIME_SECONDS, isCheckoutSessionId, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 
 // The reservation resume authority and rollback endpoint both cap a checkout
@@ -82,7 +82,7 @@ export function resolveCheckoutReceipt(params: Parameters<typeof checkoutSuccess
   };
 }
 
-export type CheckoutSessionGroupCheck = { id: string; status: "same" | "foreign" | "unknown" };
+export type CheckoutSessionGroupCheck = { id: string; status: "same" | "foreign" | "unknown" | "conflict" };
 
 type ReceiptSession = {
   id: string;
@@ -95,30 +95,47 @@ type ReceiptSession = {
   metadata: Record<string, string | undefined> | null;
 };
 
-// Use the same maker and reservation identities for links and redirects.
-// Only discovery needs a recent primary. Old receipt links remain usable.
-export function cartReceiptSource(session: ReceiptSession) {
+function receiptIdentity(value: unknown, max = 191): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= max && value === value.trim();
+}
+
+// Only a paid, unbound receipt can use the older group-only format.
+// Never reinterpret incomplete cart metadata as a legacy receipt.
+export function receiptGroupSource(session: ReceiptSession) {
   const meta = session.metadata;
-  const shops = Number(meta?.cartSellerCount);
+  const groupId = meta?.checkoutGroupId;
+  if (!meta) return null;
+  const hasCart = meta.cartId !== undefined || meta.multiSellerCheckout !== undefined ||
+    meta.cartSellerCount !== undefined || meta.otherMakersInCart !== undefined;
+  const incomplete = { kind: "incomplete" } as const;
+  if (!receiptIdentity(groupId, 100) || meta.listingId !== undefined) {
+    return hasCart || groupId !== undefined ? incomplete : null;
+  }
+  if (!hasCart && meta.checkoutReservationId === undefined) {
+    return session.status === "complete" && session.payment_status === "paid"
+      ? { kind: "legacy", groupId } as const : incomplete;
+  }
+  const shops = Number(meta.cartSellerCount);
   const created = session.created;
-  if (session.ui_mode !== "embedded" || meta?.multiSellerCheckout !== String(shops > 1) ||
-      meta.listingId !== undefined || !meta.cartId?.trim() || !meta.checkoutReservationId?.trim() ||
-      !meta.checkoutGroupId?.trim() || meta.checkoutGroupId.length > 100 || !meta.sellerId?.trim() ||
+  if (session.ui_mode !== "embedded" || meta.multiSellerCheckout !== String(shops > 1) ||
+      !receiptIdentity(meta.cartId) || !receiptIdentity(meta.checkoutReservationId) || !receiptIdentity(meta.sellerId) ||
       !Number.isInteger(shops) || shops < 1 || shops > CHECKOUT_SUCCESS_SESSION_LIMIT ||
       String(shops) !== meta.cartSellerCount || typeof created !== "number" || !Number.isSafeInteger(created) ||
-      created <= 0) return null;
-  return { sellerId: meta.sellerId, reservationId: meta.checkoutReservationId, shops, created };
+      created <= 0) return incomplete;
+  return {
+    kind: "cart", groupId, cartId: meta.cartId,
+    sellerId: meta.sellerId, reservationId: meta.checkoutReservationId, shops, created,
+  } as const;
 }
 
 export async function checkCheckoutSessionGroup(input: {
   sessionIds: readonly string[];
   buyerId: string;
-  checkoutGroupId: string;
-  cartId?: string;
+  source: Extract<ReturnType<typeof receiptGroupSource>, { groupId: string }>;
   livemode: boolean;
-  cartSource?: ReturnType<typeof cartReceiptSource>;
   retrieveSession: (sessionId: string) => Promise<ReceiptSession>;
 }): Promise<CheckoutSessionGroupCheck[]> {
+  const { source } = input;
   const results = await mapWithConcurrency(
     input.sessionIds,
     CHECKOUT_SUCCESS_STRIPE_CONCURRENCY,
@@ -126,47 +143,47 @@ export async function checkCheckoutSessionGroup(input: {
       const session = await input.retrieveSession(id);
       if (!matchesPaymentSession(session, id) || session.livemode !== input.livemode ||
           session.status !== "complete") return { id, status: "unknown" } as const;
-      const { buyerId, checkoutGroupId, cartId, listingId } = session.metadata ?? {};
-      if ((buyerId?.trim() && buyerId !== input.buyerId) ||
-          (checkoutGroupId?.trim() && checkoutGroupId !== input.checkoutGroupId)) {
+      const { buyerId, checkoutGroupId, listingId } = session.metadata ?? {};
+      if (listingId !== undefined || (buyerId?.trim() && buyerId !== input.buyerId) ||
+          (checkoutGroupId?.trim() && checkoutGroupId !== source.groupId)) {
         return { id, status: "foreign" } as const;
       }
-      // Allow two sessions without cart IDs for compatibility. Never mix
-      // a bound session with an unbound one, a different cart or Buy Now.
-      if (listingId !== undefined || (cartId && input.cartId && cartId !== input.cartId)) {
-        return { id, status: "foreign" } as const;
-      }
-      if (!buyerId?.trim() || !checkoutGroupId?.trim() || cartId !== input.cartId) {
+      if (buyerId !== input.buyerId || session.payment_status !== "paid" || checkoutGroupId !== source.groupId) {
         return { id, status: "unknown" } as const;
       }
-      if (session.payment_status !== "paid") return { id, status: "unknown" } as const;
-      const source = input.cartSource;
-      if (source) {
-        // One form per maker. All forms must be prepared within the
-        // first form’s 31-minute lifetime, even after a browser redirect.
-        const sibling = cartReceiptSource(session);
-        if (!sibling || sibling.sellerId === source.sellerId || sibling.shops !== source.shops ||
-            sibling.reservationId === source.reservationId || Math.abs(sibling.created - source.created) > 31 * 60) {
-          return { id, status: "unknown" } as const;
-        }
-        return { id, status: "same", shop: sibling } as const;
+      const sibling = receiptGroupSource(session);
+      if (source.kind === "legacy") {
+        return { id, status: sibling?.kind === "legacy" ? "same" : "conflict" } as const;
       }
-      return { id, status: "same" } as const;
+      if (sibling?.kind !== "cart" || sibling.cartId !== source.cartId || sibling.shops !== source.shops ||
+          sibling.sellerId === source.sellerId || sibling.reservationId === source.reservationId ||
+          Math.abs(sibling.created - source.created) > CHECKOUT_FORM_LIFETIME_SECONDS) {
+        return { id, status: "conflict" } as const;
+      }
+      return { id, status: "same", shop: sibling } as const;
     },
   );
 
   // Never pick a winner by row order when two payments claim one shop or hold.
   const shops = results.flatMap(r => r.status === "fulfilled" && r.value.shop ? [r.value.shop] : []);
-  const ambiguous = (input.cartSource && shops.length >= input.cartSource.shops) ||
+  // The return session can be anywhere in the preparation sequence.
+  // Compare the earliest and latest forms, including the primary.
+  if (source.kind === "cart") shops.push(source);
+  const created = shops.map(shop => shop.created);
+  const ambiguous = source.kind === "cart" && (
+    shops.length > source.shops ||
+    Math.max(...created) - Math.min(...created) > CHECKOUT_FORM_LIFETIME_SECONDS ||
     new Set(shops.map(shop => shop.sellerId)).size !== shops.length ||
-    new Set(shops.map(shop => shop.reservationId)).size !== shops.length;
+    new Set(shops.map(shop => shop.reservationId)).size !== shops.length
+  );
   return results.map((result, index) => {
     const id = input.sessionIds[index]!;
-    if (result.status === "rejected" || ambiguous) return { id, status: "unknown" };
+    if (result.status === "rejected") return { id, status: "unknown" };
+    if (ambiguous && result.value.status === "same") return { id, status: "conflict" };
     const { status } = result.value;
     // Preserve the legacy treatment of unrelated URL hints. Modern cart
     // mismatches leave the group incomplete regardless of the ID source.
-    return { id, status: input.cartSource && status === "foreign" ? "unknown" : status };
+    return { id, status: source.kind === "cart" && status === "foreign" ? "conflict" : status };
   });
 }
 

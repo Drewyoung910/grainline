@@ -6,6 +6,7 @@ const {
   CHECKOUT_SUCCESS_STRIPE_CONCURRENCY,
   CHECKOUT_SUCCESS_SESSION_LIMIT,
   checkCheckoutSessionGroup,
+  receiptGroupSource,
   checkoutReceiptPath,
   checkoutSuccessParams,
   checkoutSuccessSessionIds,
@@ -84,7 +85,10 @@ describe("checkout success session parsing", () => {
     const checked = await checkCheckoutSessionGroup({
       sessionIds,
       buyerId: "buyer",
-      checkoutGroupId: "group",
+      source: receiptGroupSource({
+        id: "cs_primary", mode: "payment", livemode: false, status: "complete", payment_status: "paid",
+        metadata: { buyerId: "buyer", checkoutGroupId: "group" },
+      }),
       livemode: false,
       retrieveSession: async (id) => {
         active += 1;

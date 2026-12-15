@@ -2947,6 +2947,35 @@ try {
     assert.equal(group.split(label).length, 2);
   }
   assert.deepEqual(await receipts.read("maker", ["cs_individual", "cs_normal", "cs_partial"]), []);
+  // All three orders exist under the same buyer and have identical prices.
+  // A bad primary or an impossible group span must preserve just its own
+  // charge and refund, regardless of the order of the URL handles.
+  for (const missingHold of [true, false]) {
+    const retrieved = [];
+    const middle = Math.floor(Date.now() / 1000) - 1200;
+    const conflicting = receiptPage(app, async id => {
+      retrieved.push(id);
+      return {
+        id, mode: "payment", livemode: false, ui_mode: "embedded",
+        status: "complete", payment_status: "paid", currency: "usd", amount_total: 12999,
+        created: middle + (id === "cs_individual" ? 0 : id === "cs_normal" ? -960 : 901),
+        metadata: {
+          buyerId: "buyer", checkoutGroupId: "group", cartId: "cart",
+          sellerId: "seller_" + id, multiSellerCheckout: "true", cartSellerCount: "3",
+          checkoutReservationId: missingHold && id === "cs_individual" ? undefined : "hold_" + id,
+        },
+      };
+    });
+    const html = await conflicting.render("buyer", ["cs_individual", "cs_partial", "cs_normal"]);
+    assert.equal(retrieved.length, missingHold ? 1 : 3);
+    assert.match(html, /1 payment confirmed/);
+    assert.match(html, /Fully refunded/);
+    assert.match(html, /cents-12999/);
+    assert.match(html, /don’t pay again/);
+    assert.match(html, /href="\/account\/orders"/);
+    assert.doesNotMatch(html, /Refund processing|Partially refunded|orders\/normal|orders\/partial|cents-38997|href="\/cart"/);
+  }
+  console.log("PG17 receipt grouping kept only the verified charge and its refund with incomplete or conflicting cart evidence");
   // Even with a local order, a still-unconfirmed payment must never
   // contribute its charge or displace a paid sibling's refund status.
   const pending = await receipts.render("buyer", ["cs_individual", "cs_normal", "cs_partial"],

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as shippoHttp from "../src/lib/shippoHttp.ts";
 import { z } from "zod";
-import { checkCheckoutSessionGroup, cartReceiptSource } from "../src/lib/checkoutSuccessState.ts";
+import { checkCheckoutSessionGroup, receiptGroupSource } from "../src/lib/checkoutSuccessState.ts";
 import * as shippingToken from "../src/lib/shipping-token.ts";
 import { checkoutRouteFixture } from "./helpers/checkout-route-fixture.mjs";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -779,11 +779,14 @@ test("separate package checkout produces two sessions the direct receipt can ver
   const [earlier, last] = sessions.map((session, i) => ({
     ...session, id: "cs_test_shop" + i, created, status: "complete", payment_status: "paid",
   }));
-  const cartSource = cartReceiptSource(last);
-  assert.equal(cartSource?.shops, 2);
+  for (const { expires_at } of sessions) {
+    assert.ok(expires_at >= created + 1860 && expires_at <= Math.floor(Date.now() / 1000) + 1860);
+  }
+  const source = receiptGroupSource(last);
+  assert.equal(source?.kind, "cart");
+  assert.equal(source.shops, 2);
   const checked = await checkCheckoutSessionGroup({
-    sessionIds: [earlier.id], buyerId: "buyer", cartId: last.metadata.cartId,
-    checkoutGroupId: last.metadata.checkoutGroupId, livemode: last.livemode, cartSource,
+    sessionIds: [earlier.id], buyerId: "buyer", source, livemode: last.livemode,
     retrieveSession: async () => earlier,
   });
   assert.deepEqual(checked, [{ id: earlier.id, status: "same" }]);

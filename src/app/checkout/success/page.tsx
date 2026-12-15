@@ -12,7 +12,7 @@ import { resumeCheckoutStockReservations } from "@/lib/checkoutStockReservationA
 import { isCheckoutSessionId, matchesPaymentSession } from "@/lib/checkoutStockReservationRepairState";
 import {
   CHECKOUT_SUCCESS_SESSION_LIMIT, checkCheckoutSessionGroup, checkoutReceiptSessionGroups,
-  cartReceiptSource, resolveCheckoutReceipt,
+  receiptGroupSource, resolveCheckoutReceipt,
 } from "@/lib/checkoutSuccessState";
 import { extractRouteId, publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -54,23 +54,23 @@ function ReceiptLines({
         {order.items.map((item) => {
           const image = item.snapshot.imageUrls[0];
           return (
-            <li key={item.id} className="flex items-center gap-3 px-4 py-3">
+            <li key={item.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 px-4 py-3 min-[440px]:grid-cols-[auto_minmax(0,1fr)_auto]">
               {image ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={image} alt="" className="h-16 w-16 rounded border object-cover" />
+                <img src={image} alt="" className="size-12 rounded border min-[440px]:size-16 object-cover" />
               ) : (
-                <div className="h-16 w-16 rounded border bg-neutral-100" />
+                <div className="size-12 rounded border min-[440px]:size-16 bg-neutral-100" />
               )}
-              <div className="min-w-0 flex-1">
+              <div className="wrap-anywhere">
                 {item.listingLinkAvailable ? (
                   <Link
                     href={publicListingPath(item.listingId, item.snapshot.title)}
-                    className="block truncate text-sm font-medium hover:underline"
+                    className="block text-sm font-medium hover:underline"
                   >
                     {item.snapshot.title}
                   </Link>
                 ) : (
-                  <div className="truncate text-sm font-medium">{item.snapshot.title}</div>
+                  <div className="text-sm font-medium">{item.snapshot.title}</div>
                 )}
                 <div className="text-xs text-neutral-500">
                   Maker: {item.snapshot.sellerName}
@@ -84,7 +84,7 @@ function ReceiptLines({
                   {fmtMoney(item.priceCents, orderCurrency)} × {item.quantity}
                 </div>
               </div>
-              <div className="text-sm font-medium">
+              <div className="col-start-2 text-right text-sm font-medium tabular-nums min-[440px]:col-auto">
                 {fmtMoney(item.priceCents * item.quantity, orderCurrency)}
               </div>
             </li>
@@ -92,23 +92,23 @@ function ReceiptLines({
         })}
       </ul>
 
-      <div className="space-y-1 border-t border-neutral-100 px-4 py-3">
-        <div className="flex items-center justify-between text-sm">
+      <div className="space-y-1 border-t border-neutral-100 px-4 py-3 tabular-nums">
+        <div className="flex items-baseline justify-between gap-3 text-sm">
           <div className="text-neutral-600">Items subtotal</div>
           <div className="font-medium">{fmtMoney(order.itemsSubtotalCents, orderCurrency)}</div>
         </div>
-        <div className="flex items-center justify-between text-sm">
-          <div className="text-neutral-600">
+        <div className="flex items-baseline justify-between gap-3 text-sm">
+          <div className="wrap-anywhere text-neutral-600">
             Delivery option{order.shippingTitle ? " · " + order.shippingTitle : ""}
           </div>
           <div className="font-medium">{fmtMoney(order.shippingAmountCents, orderCurrency)}</div>
         </div>
-        <div className="flex items-center justify-between text-sm">
+        <div className="flex items-baseline justify-between gap-3 text-sm">
           <div className="text-neutral-600">Tax</div>
           <div className="font-medium">{fmtMoney(order.taxAmountCents, orderCurrency)}</div>
         </div>
         {(order.giftWrappingPriceCents ?? 0) > 0 && (
-          <div className="flex items-center justify-between text-sm">
+          <div className="flex items-baseline justify-between gap-3 text-sm">
             <div className="text-neutral-600">Gift wrapping</div>
             <div className="font-medium">
               {fmtMoney(order.giftWrappingPriceCents ?? 0, orderCurrency)}
@@ -118,7 +118,7 @@ function ReceiptLines({
         {includeTotal ? (
           <>
             <hr className="my-1" />
-            <div className="flex items-center justify-between text-base">
+            <div className="flex items-baseline justify-between gap-3 text-base">
               <div className="text-neutral-800">{order.notice ? "Original charge" : "Total charged"}</div>
               <div className="font-semibold">{fmtMoney(orderTotalCents, orderCurrency)}</div>
             </div>
@@ -186,7 +186,8 @@ export default async function CheckoutSuccessPage({
   // processing after earlier shops in this cart have been paid.
   const primaryPaid = s.payment_status === "paid";
   const primaryPending = s.status === "complete" && s.payment_status === "unpaid";
-  const cartSource = cartReceiptSource(s);
+  const source = receiptGroupSource(s);
+  const cartSource = source?.kind === "cart" ? source : null;
   const unfinishedCart = cartSource && s.payment_status === "unpaid" &&
     (s.status === "open" || s.status === "expired") ? s.status : null;
   if (!primaryPaid && !primaryPending && !unfinishedCart) {
@@ -204,12 +205,9 @@ export default async function CheckoutSuccessPage({
     redirect("/cart");
   }
 
-  // URL handles alone cannot bind earlier payments to this checkout.
-  // A pending return needs an explicit cart. Only already-paid groups
-  // can use the older format where every session omits the cart ID.
-  const primaryGroupId = sessionMetadata.checkoutGroupId;
-  const cartId = sessionMetadata.cartId;
-  const hasCart = typeof cartId === "string" && cartId.trim().length > 0;
+  // A damaged cart can still show its own verified charge. Do not
+  // search other shops or send the buyer back to pay on incomplete evidence.
+  const incompleteCart = source?.kind === "incomplete";
   const originalShops = Number(sessionMetadata.cartSellerCount);
   // A provider redirect can return just one ID. Discover siblings only
   // for completed, recent, multi-maker returns with no partial hint.
@@ -217,9 +215,8 @@ export default async function CheckoutSuccessPage({
   const now = Date.now();
   const directCart = !unfinishedCart && !others.length && !partial && cartSource && cartSource.shops > 1 &&
     cartSource.created * 1000 >= now - 2 * 60 * 60 * 1000 && cartSource.created * 1000 <= now ? cartSource : null;
-  const groupCheckAllowed = (others.length > 0 || directCart) && sessionMetadata.listingId === undefined &&
-    sessionMetadata.multiSellerCheckout !== "false" && (hasCart || (primaryPaid && cartId === undefined)) &&
-    typeof primaryGroupId === "string" && primaryGroupId.trim().length > 0 && primaryGroupId.length <= 100 &&
+  const groupCheckAllowed = source && (source.kind === "legacy" || (source.kind === "cart" && source.shops > 1)) &&
+    (others.length > 0 || directCart) &&
     (await safeRateLimitOpen(
       checkoutReceiptRatelimit,
       `checkout-success-group:${me.id}`,
@@ -227,10 +224,10 @@ export default async function CheckoutSuccessPage({
   let historyUnavailable = !!directCart && !groupCheckAllowed;
   if (directCart && groupCheckAllowed) {
     try {
-      const rows = await resumeCheckoutStockReservations({ buyerId: me.id, checkoutGroupId: primaryGroupId });
+      const rows = await resumeCheckoutStockReservations({ buyerId: me.id, checkoutGroupId: directCart.groupId });
       const candidates = new Set<string>();
       for (const row of rows) {
-        if (row.checkoutGroupId !== primaryGroupId || !isCheckoutSessionId(row.stripeSessionId)) {
+        if (row.checkoutGroupId !== directCart.groupId || !isCheckoutSessionId(row.stripeSessionId)) {
           throw new Error("Invalid checkout history");
         }
         if (row.stripeSessionId !== sessionId) candidates.add(row.stripeSessionId);
@@ -248,13 +245,12 @@ export default async function CheckoutSuccessPage({
     ? await checkCheckoutSessionGroup({
         sessionIds: others,
         buyerId: me.id,
-        checkoutGroupId: primaryGroupId,
-        cartId,
+        source,
         livemode: s.livemode,
-        cartSource,
         retrieveSession,
       })
-    : others.map((id) => ({ id, status: "unknown" as const }));
+    : incompleteCart ? [] : others.map((id) => ({ id, status: "unknown" as const }));
+  const groupConflict = incompleteCart || checked.some(entry => entry.status === "conflict");
   const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(primaryPaid ? sessionId : null, checked);
   if (!sessionIds.length) {
     if (unfinishedCart) return (
@@ -314,7 +310,7 @@ export default async function CheckoutSuccessPage({
   // Never poll just because a form is open or expired. A confirmed
   // earlier payment can still be waiting for its order to be recorded.
   const needsRefresh = pendingCount > 0 || primaryPending || (!unfinishedCart && unconfirmedCount > 0);
-  const showStatus = historyUnavailable || needsRefresh || !!unfinishedCart;
+  const showStatus = groupConflict || historyUnavailable || needsRefresh || !!unfinishedCart;
   const notice = receiptNotice(missingShops, !showStatus);
   const autoCheck = !readFailed && needsRefresh;
   const confirmation = (
@@ -325,6 +321,7 @@ export default async function CheckoutSuccessPage({
   const status = showStatus ? (
     <div className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
       {unfinishedCart && <p>{unpaidTitle(unfinishedCart)}. No completed payment was found for this attempt.</p>}
+      {groupConflict && <p>We couldn’t match all the checkout details. Check your orders for other payments.</p>}
       {historyUnavailable && <p>We couldn’t check the other shops. See your orders or refresh this page.</p>}
       {primaryPending && <p>One payment is unconfirmed. It’s excluded from this receipt.</p>}
       {chargeMismatch ? (
@@ -396,14 +393,14 @@ export default async function CheckoutSuccessPage({
         {notice}
 
         <section className="card-section">
-          <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
-            <div className="text-sm">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-b border-neutral-100 px-4 py-3">
+            <div className="wrap-anywhere text-sm">
               <div className="font-medium">Receipts</div>
               <div className="text-xs text-neutral-500">
                 Buyer: {orders[0]?.buyerLabel ?? "Guest"}
               </div>
             </div>
-            <div className="text-right text-sm font-semibold">
+            <div className="text-right text-sm font-semibold tabular-nums">
               {!hasMixedCurrencies && (showStatus || partial || missingShops) && (
                 <div className="text-xs font-normal text-neutral-600">Recorded orders only</div>
               )}
@@ -419,7 +416,7 @@ export default async function CheckoutSuccessPage({
 
               return (
                 <div key={order.id}>
-                  <div className="flex items-center justify-between bg-neutral-50 px-4 py-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-neutral-50 px-4 py-3 text-sm">
                     <div>
                       <Link href={`/dashboard/orders/${order.id}`} prefetch={false} className="font-medium underline underline-offset-4">
                         Order #{order.id.slice(-8)}
@@ -462,13 +459,13 @@ export default async function CheckoutSuccessPage({
 
       {notice}
       <section className="card-section">
-        <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
-          <div className="text-sm">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-b border-neutral-100 px-4 py-3">
+          <div className="wrap-anywhere text-sm">
             <div className="font-medium">Receipt</div>
             <div className="text-neutral-500"><LocalDate date={order.createdAt} /></div>
             <div className="text-xs text-neutral-500">Buyer: {order.buyerLabel ?? "Guest"}</div>
           </div>
-          <div className="text-right text-sm font-semibold">
+          <div className="text-right text-sm font-semibold tabular-nums">
             {order.notice && <div className="text-xs font-normal">Original charge</div>}
             {fmtMoney(totalChargedCents, currency)}
           </div>
