@@ -259,7 +259,7 @@ export async function POST(
           return privateJson(
             {
               error:
-                "Stripe rejected the refund. Administrator reconciliation is required before retrying.",
+                "The refund needs staff review. Do not retry or ship until it is resolved.",
             },
             { status: HTTP_STATUS.CONFLICT },
           );

@@ -72,9 +72,8 @@ async function finalizePreparedRefund(
   orderId: string,
   claim: NonNullable<Awaited<ReturnType<typeof prepareOrderRefundReconciliation>>>,
   reconciliationId: string,
+  evidence: ReturnType<typeof orderRefundProviderEvidence>,
 ) {
-  const providerResult = await resolveOrderRefundProviderOutcome(claim);
-  const evidence = orderRefundProviderEvidence(providerResult);
   const finalize = () => claim.source === "SELLER"
     ? finalizeSellerOrderRefund({
         actorUserId: claim.sourceId,
@@ -160,6 +159,14 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
+    // A second scan could lose sight of a refund we just verified. Bind the
+    // local record to this inspection. Only an authorized retry may create.
+    const inspected = inspection.providerResult
+      ? orderRefundProviderEvidence(inspection.providerResult)
+      : null;
+    if ((decision.action === "CONFIRMED_PROVIDER_EFFECT") !== Boolean(inspected)) {
+      throw new Error("Refund decision does not match inspected evidence");
+    }
     const reconciled = await reconcileOrderRefundClaim({
       actorUserId: admin.id,
       claim: preparedClaim,
@@ -179,10 +186,15 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
+    const evidence = decision.action === "RETRY_EXISTING_SCOPE"
+      ? orderRefundProviderEvidence(await resolveOrderRefundProviderOutcome(preparedClaim))
+      : inspected;
+    if (!evidence) throw new Error("Missing verified refund evidence");
     const finalized = await finalizePreparedRefund(
       orderId,
       preparedClaim,
       reconciled.reconciliationId,
+      evidence,
     );
     if (finalized.restoredActiveListingCount > 0) {
       revalidateListingSearchCaches();

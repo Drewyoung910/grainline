@@ -89,9 +89,9 @@ function client(pages, retrieved = refund()) {
 }
 
 describe("Order refund provider reconciliation", () => {
-  it("classifies a complete bounded scan with no exact claim metadata as absent", async () => {
+  it("classifies a complete bounded scan with only a separate clean failure as absent", async () => {
     const fake = client([{
-      data: [refund({ id: "re_other", amount: 100, metadata: {} })],
+      data: [refund({ id: "re_other", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })],
       has_more: false,
     }]);
     const result = await inspectOrderRefundProviderEffect(claim(), {
@@ -191,9 +191,11 @@ describe("Order refund provider reconciliation", () => {
       now: new Date(1_700_000_100_000),
       client: client([{
           data: [refund({
-            id: "re_unrelated_a",
+            id: "re_unrelateda",
             amount: 100,
             created: 1_699_000_000,
+            status: "failed",
+            transfer_reversal: null,
             metadata: {},
           })],
           has_more: false,
@@ -204,9 +206,11 @@ describe("Order refund provider reconciliation", () => {
       now: new Date(1_700_000_100_000),
       client: client([{
           data: [refund({
-            id: "re_unrelated_b",
+            id: "re_unrelatedb",
             amount: 100,
             created: 1_699_000_000,
+            status: "failed",
+            transfer_reversal: null,
             metadata: {},
           })],
           has_more: false,
@@ -278,27 +282,29 @@ describe("Order refund provider reconciliation", () => {
       metadata: {},
       created: 1_777_000_000,
     });
-    const oldResult = await inspectOrderRefundProviderEffect(claim(), {
-      client: client([{ data: [oldLegacy], has_more: false }]),
-      providerAuthorizedAtSeconds: 1_777_046_000,
-    });
-    assert.equal(oldResult.disposition, "ABSENT");
+    await rejectsReconciliationRequired(
+      inspectOrderRefundProviderEffect(claim(), {
+        client: client([{ data: [oldLegacy], has_more: false }]),
+        providerAuthorizedAtSeconds: 1_777_046_000,
+      }),
+      /Another refund/,
+    );
   });
 
   it("paginates by provider cursor and fails closed at the scan bound", async () => {
     const fake = client([
-      { data: [refund({ id: "re_page_1", amount: 100, metadata: {} })], has_more: true },
-      { data: [], has_more: false },
+      { data: [refund({ id: "re_page1", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })], has_more: true },
+      { data: [refund({ id: "re_page2", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })], has_more: false },
     ]);
     const result = await inspectOrderRefundProviderEffect(claim(), {
       client: fake,
       providerAuthorizedAtSeconds: 1_777_046_000,
     });
     assert.equal(result.disposition, "ABSENT");
-    assert.equal(fake.calls[1].params.starting_after, "re_page_1");
+    assert.equal(fake.calls[1].params.starting_after, "re_page1");
 
     const endless = client(Array.from({ length: 20 }, (_, index) => ({
-      data: [refund({ id: `re_page_${index}`, amount: 100, metadata: {} })],
+      data: [refund({ id: `re_page${index}`, amount: 100, metadata: {}, status: "failed", transfer_reversal: null })],
       has_more: true,
     })));
     await rejectsReconciliationRequired(

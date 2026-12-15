@@ -144,3 +144,17 @@ test("a dropped connection stays retryable and does not bother staff", async () 
   assert.equal(response.status, 503);
   assert.deepEqual(subject.state.ambiguous, []);
 });
+
+test("other refund evidence goes to staff without telling the maker Stripe rejected payment", async () => {
+  const subject = fixture({
+    decisions: ["PROCESSING"],
+    provider: async () => { throw new ReconciliationRequired("re_private"); },
+  });
+  const response = await subject.post();
+  assert.equal(response.status, 409);
+  const { error } = await response.json();
+  assert.match(error, /staff review/i);
+  assert.doesNotMatch(error, /re_private|rejected/i);
+  assert.equal(subject.state.finalized, 0);
+  assert.deepEqual(subject.state.ambiguous, ["SELLER_PROVIDER_AMBIGUOUS"]);
+});

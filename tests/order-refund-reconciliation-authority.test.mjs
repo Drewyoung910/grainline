@@ -182,11 +182,15 @@ test("anchors provider requests and recovery scans to the database claim", () =>
   ]) {
     assert.match(`${provider}\n${marketplaceRefunds}`, new RegExp(key));
   }
-  assert.match(provider, /payment_intent: claim\.paymentIntentId/);
-  assert.match(provider, /MAX_REFUND_SCAN_PAGES = 20/);
-  assert.match(provider, /matches\.length > 1/);
-  assert.match(provider, /plausibleUntagged\.length > 0/);
-  assert.match(provider, /providerAuthorizedAtSeconds - 5 \* 60/);
+  const scan = readFileSync("src/lib/refundProviderScan.ts", "utf8");
+  assert.match(provider, /await scanRefundProvider\(/);
+  assert.match(readFileSync("src/lib/caseRefundProviderReconciliation.ts", "utf8"), /await scanRefundProvider\(/);
+  assert.match(scan, /payment_intent: claim\.paymentIntentId/);
+  assert.match(scan, /MAX_REFUND_SCAN_PAGES = 20/);
+  assert.match(scan, /matches\.length > 1/);
+  assert.match(scan, /refund\.amount === claim\.refundAmountCents && refund\.created >= earliest/);
+  assert.match(scan, /if \(possibleEffect\(refund\)\)/);
+  assert.match(scan, /providerAuthorizedAtSeconds - 5 \* 60/);
   assert.match(provider, /SAFE_IDEMPOTENCY_RETRY_MS = 23/);
   assert.match(webhook, /claimBlockedCheckoutOrderRefund\(\{[\s\S]*eventId: event\.id/);
   assert.match(
