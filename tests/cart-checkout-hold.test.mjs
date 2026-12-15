@@ -1,14 +1,16 @@
+import { isCheckoutFormReply } from "../src/lib/checkoutSessionHandle.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
-import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
+import { cartResumeGroup, heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 // The cart page's checkout functions also read the route-lifetime and
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
+  scope.cartResumeGroup ??= cartResumeGroup;
   scope.resumeGenerationRef ??= { current: 0 };
   scope.routeActiveRef ??= { current: true };
   scope.acceptingPricesRef ??= { current: false };
@@ -29,6 +31,7 @@ test("an open session is a hold; a finished one is not", () => {
     heldCheckoutFromResume({
       clientSecrets: [openEntry],
       completedSessionIds: [],
+      processingSessions: [],
     }),
     {
       sellerIds: ["seller"],
@@ -39,6 +42,7 @@ test("an open session is a hold; a finished one is not", () => {
     heldCheckoutFromResume({
       clientSecrets: [],
       completedSessionIds: ["cs_old"],
+      processingSessions: [],
     }),
     null,
   );
@@ -543,6 +547,7 @@ test("a stale checkout resume clears its held controls and explains how to resta
         shippingAddress: null,
         clientSecrets: [],
         completedSessionIds: [],
+        processingSessions: [],
       }),
     }),
   };
@@ -602,11 +607,12 @@ test("an open checkout without delivery details becomes cleanup-only", async () 
           {
             sellerId: "seller",
             sessionId: "cs_open",
-            secret: "secret",
+            secret: "cs_open_secret_x",
             sellerName: "Maker",
           },
         ],
         completedSessionIds: [],
+        processingSessions: [],
       }),
     }),
   };
@@ -727,19 +733,27 @@ test("malformed resume entries never reach the payment panel", async () => {
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
   )(...names.map((name) => scope[name]));
-  assert.equal(await resume(new AbortController().signal), "absent");
-  assert.deepEqual(
-    calls.find(([kind]) => kind === "secrets"),
-    ["secrets", []],
-  );
-  assert.deepEqual(
-    calls.find(([kind]) => kind === "step"),
-    ["step", "review"],
-  );
-  assert.equal(
-    calls.some(([kind, value]) => kind === "step" && value === "payment"),
-    false,
-  );
+  assert.equal(await resume(new AbortController().signal), "failed");
+  assert.deepEqual(calls.map(([kind]) => kind), ["error", "error"]);
+  assert.match(calls.at(-1)[1], /verify every payment/);
+});
+
+test("cart recovery refuses partial groups before presenting payment or cancellation", () => {
+  const group = { clientSecrets: [openEntry], processingSessions: [], completedSessionIds: ["cs_old"] };
+  assert.deepEqual(cartResumeGroup(group), group);
+  for (const invalid of [
+    { clientSecrets: [openEntry, null] },
+    { clientSecrets: [{ ...openEntry, secret: "cs_wrong_secret_x" }] },
+    { completedSessionIds: ["cs_1"] },
+    { completedSessionIds: [openEntry.secret] },
+    { processingSessions: undefined },
+    { processingSessions: [{ sellerId: "seller", sessionId: "cs_other" }] },
+    { processingSessions: [{ sellerId: "another", sessionId: "cs_old" }] },
+    { processingSessions: [{ sellerId: "another", sessionId: "" }] },
+  ]) {
+    assert.equal(cartResumeGroup({ ...group, ...invalid }), null);
+    assert.equal(heldCheckoutFromResume({ ...group, ...invalid }), null);
+  }
 });
 
 test("rollback result parsing separates payable, retryable, completed, and terminal sessions", async () => {
@@ -1124,7 +1138,7 @@ test("a mixed rollback after partial checkout creation preserves only live payme
     newCheckoutGroupId: () => "group",
     effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
     fetch: async () => responses.shift(),
-    sessionIdFromClientSecret: () => null,
+    isCheckoutFormReply,
     load: async () => {},
     clearCartSessionStorage: () => calls.push(["clearStorage"]),
     setSelectedRates() {},
@@ -1460,6 +1474,7 @@ test("a finished checkout replaces the payment step, so Back can leave the recei
         shippingAddress: null,
         clientSecrets: [],
         completedSessionIds: ["cs_done"],
+        processingSessions: [],
       }),
     }),
   };

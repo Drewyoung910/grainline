@@ -127,3 +127,11 @@ describe("checkout success session parsing", () => {
     assert.doesNotMatch(checkoutSuccessSource, /\b(?:prisma|tx|client)\.order\b/);
   });
 });
+
+it("keeps secrets and invalid primary handles out of receipt lookups", () => {
+  for (const id of ["cs_bad id", "cs_test_secret_private", "cs_" + "x".repeat(253)]) {
+    const parsed = checkoutSuccessParams({ session_id: [id, "cs_other"], session_ids: [id, "cs_good"] });
+    assert.equal(parsed.sessionId, undefined);
+    assert.deepEqual(checkoutSuccessSessionIds(parsed).sessionIds, ["cs_good"]);
+  }
+});

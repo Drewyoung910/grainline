@@ -1,3 +1,4 @@
+import * as handles from "../src/lib/checkoutSessionHandle.ts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
@@ -265,4 +266,264 @@ test("invalid address input still refuses the save before any request", async (t
   assert.deepEqual(f.requests, []);
   assert.deepEqual(f.confirmations, []);
   assert.equal(nodes(f.render()).find((node) => node.props?.id === "sa-name-error").props.children, "Full name is required");
+});
+
+// Exercise the actual Buy Now Back button, cleanup promise and subsequent
+// effects together. An order webhook can clear the ready lock before resume.
+async function buyNowBack(t, { closeDuringCreation = false, pageHide = false, laterResume = {} } = {}) {
+  const previous = globalThis.window;
+  globalThis.window = new EventTarget();
+  const pending = deferred(), retry = deferred(), navigations = [], notices = [];
+  const creation = deferred();
+  const id = "cs_test_one";
+  const props = {
+    isOpen: true, isSignedIn: true, listingId: "listing_123", priceCents: 1900,
+    quantity: 1, sellerName: "Shop", sellerId: "seller", listingTitle: "Box",
+    onClose: () => { props.isOpen = false; },
+  };
+  const router = { replace: (url) => navigations.push(url) };
+  let attempts = 0, lookups = 0;
+  const f = fixture(t, "src/components/BuyNowCheckoutModal.tsx", props, async ({ url, body }) => {
+    if (url.startsWith("/api/cart/checkout/single/resume?")) return response({ sessionId: null, clientSecret: null, completedSessionId: null, processingSessionId: null, ...(++lookups > 1 ? laterResume : {}) });
+    if (url === "/api/cart/checkout/single") {
+      if (closeDuringCreation) await creation.promise;
+      return response({ sessionId: id, clientSecret: id + "_secret_abc", reused: closeDuringCreation });
+    }
+    assert.equal(url, "/api/cart/checkout/rollback");
+    assert.deepEqual(JSON.parse(body), { sessionIds: [id] });
+    return ++attempts === 1 ? pending.promise : retry.promise;
+  }, {
+    "@/lib/checkoutSessionHandle": handles,
+    "next/navigation": { useRouter: () => router },
+    "next/dynamic": { default: () => "payment-panel" },
+    "@/components/Toast": { emitToast: (...args) => notices.push(args) },
+    "@/lib/money": { formatCurrencyCents: String },
+    "./ShippingAddressForm": { default: "address-form" },
+    "./ShippingRateSelector": { default: "rates" },
+  });
+  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+  const view = () => nodes(f.render());
+  const get = (type) => view().find((n) => n.type === type)?.props;
+  const back = () => view().find((n) => n.type === "button" && String(n.props.children).includes("Back to shipping"));
+  view();
+  await flush();
+  get("address-form").onConfirm({ name: "Test" });
+  get("rates").onSelect({ objectId: "rate", amountCents: 500 });
+  const creating = view().find((n) => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+  let panel;
+  if (closeDuringCreation) {
+    props.onClose();
+    view();
+    props.isOpen = true;
+    view();
+    creation.resolve();
+    await flush();
+    assert.equal(f.requests.filter((r) => r.url.endsWith("/rollback")).length, 1);
+  } else {
+    await creating;
+    await flush();
+    panel = get("payment-panel");
+    assert.equal(panel.clientSecret, id + "_secret_abc");
+    if (pageHide) window.dispatchEvent(new Event("pagehide"));
+    else back().props.onClick();
+    assert.equal(get("rates"), undefined);
+  }
+  assert.equal(get("payment-panel"), undefined);
+  return {
+    id, navigations, notices, props, get, panel, view, requests: f.requests,
+    async answer(result) {
+      (attempts === 1 ? pending : retry).resolve(result instanceof Response ? result : response(result));
+      await creating;
+      await flush();
+      view();
+      await flush();
+      view();
+    },
+  };
+}
+
+// Use the real rollback route's response. Only account lookup, rate limit,
+// inventory and provider calls are local substitutes.
+async function rollbackReply(f, session, buyerId = "buyer") {
+  const actions = [];
+  const { POST } = loadWithStubs(source("src/app/api/cart/checkout/rollback/route.ts"), {
+    zod: await import("zod"),
+    "@/lib/privateResponse": await import("../src/lib/privateResponse.ts"),
+    "@/lib/httpStatus": await import("../src/lib/httpStatus.ts"),
+    "@/lib/requestBody": await import("../src/lib/requestBody.ts"),
+    "@/lib/requestOriginGuard": await import("../src/lib/requestOriginGuard.ts"),
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "signed-in" }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "@/lib/stripe": { stripe: { checkout: { sessions: {
+      retrieve: async (id) => ({ id, ...session, metadata: { buyerId } }),
+      expire: async (id) => { actions.push(["expire", id]); },
+    } } } },
+    "@/lib/checkoutStockRestore": { restoreBuyerExpiredCheckoutStockOnce: async (input) => {
+      actions.push(["restore", input.sessionId, input.buyerId]);
+    } },
+  });
+  const { body, method, headers } = f.requests.find((r) => r.url.endsWith("/rollback"));
+  const res = await POST(new Request("https://example.invalid/api/cart/checkout/rollback", { body, method, headers }));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(actions, session.status === "open" && buyerId === "buyer"
+    ? [["expire", f.id], ["restore", f.id, "buyer"]] : []);
+  return res;
+}
+
+test("closing and reopening during creation retains a paid result for a late reused session", async (t) => {
+  const f = await buyNowBack(t, { closeDuringCreation: true });
+  await f.answer(await rollbackReply(f, { status: "complete", payment_status: "paid" }));
+  assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+  assert.equal(f.requests.filter((r) => r.url.includes("/resume?")).length, 1);
+});
+
+test("closing during creation requires confirmation before replacing a late session", async (t) => {
+  const f = await buyNowBack(t, { closeDuringCreation: true });
+  await f.answer(new Response(null, { status: 503 }));
+  assert.equal(f.get("rates"), undefined);
+  assert.equal(f.get("payment-panel"), undefined);
+  const retry = f.view().find((n) => n.props.children === "Retry cancellation");
+  assert.ok(retry);
+  retry.props.onClick();
+  await f.answer(await rollbackReply(f, { status: "open", payment_status: "unpaid" }));
+  assert.equal(f.get("rates").selectedRate, null);
+  assert.deepEqual(f.navigations, []);
+});
+
+test("Buy Now Back respects a paid rollback result even after the order clears its lock", async (t) => {
+  const f = await buyNowBack(t);
+  await f.answer(await rollbackReply(f, { status: "complete", payment_status: "paid" }));
+  assert.equal(f.get("rates"), undefined);
+  assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+  assert.equal(f.notices.length, 0);
+  assert.equal(f.requests.filter((r) => r.url.includes("/resume?")).length, 1);
+});
+
+test("Buy Now Back keeps complete but unpaid sessions out of shipping and receipts", async (t) => {
+  const f = await buyNowBack(t);
+  await f.answer(await rollbackReply(f, { status: "complete", payment_status: "unpaid" }));
+  assert.equal(f.get("rates"), undefined);
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.ok(f.view().some((n) => String(n.props.children).includes("payment is still processing")));
+  assert.equal(f.navigations.length, 0);
+});
+
+test("Buy Now Back returns to fresh shipping only after a confirmed restore", async (t) => {
+  const f = await buyNowBack(t);
+  await f.answer(await rollbackReply(f, { status: "open", payment_status: "unpaid" }));
+  assert.equal(f.get("rates").selectedRate, null);
+  assert.equal(f.navigations.length, 0);
+  assert.equal(f.notices.length, 0);
+});
+
+test("Buy Now Back does not replace an uncertain payment or accept a different session's result", async (t) => {
+  const f = await buyNowBack(t);
+  f.panel.onComplete();
+  assert.equal(f.navigations.length, 0, "a retired form can no longer navigate");
+  await f.answer({ ok: false, results: [{ sessionId: "cs_test_other", status: "failed", reason: "already_paid" }] });
+  assert.equal(f.navigations.length, 0);
+  assert.equal(f.get("rates"), undefined);
+  const retry = f.view().find((n) => n.props.children === "Retry cancellation");
+  retry.props.onClick();
+  retry.props.onClick();
+  assert.equal(f.requests.filter((r) => r.url.endsWith("/rollback")).length, 2);
+  await f.answer({ ok: true, results: [{ sessionId: f.id, status: "restored" }] });
+  assert.equal(f.get("rates").selectedRate, null);
+});
+
+test("Buy Now Back remembers payment while closed and checks the receipt only after reopening", async (t) => {
+  const f = await buyNowBack(t);
+  f.props.onClose();
+  f.view();
+  await f.answer({ ok: false, results: [{ sessionId: f.id, status: "failed", reason: "already_paid" }] });
+  assert.equal(f.navigations.length, 0);
+  assert.equal(f.notices.length, 1);
+  f.props.isOpen = true;
+  f.view();
+  await flush();
+  f.view();
+  assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+});
+
+test("Buy Now Back keeps an ambiguous expiry out of payment until a retry verifies the result", async (t) => {
+  const f = await buyNowBack(t);
+  await f.answer({ ok: false, results: [{ sessionId: f.id, status: "failed", reason: "expire_failed" }] });
+  f.props.onClose();
+  f.view();
+  f.props.isOpen = true;
+  f.view();
+  await flush();
+  assert.equal(f.get("rates"), undefined);
+  assert.equal(f.get("payment-panel"), undefined);
+  f.view().find((n) => n.props.children === "Retry cancellation").props.onClick();
+  await f.answer({ ok: false, results: [{ sessionId: f.id, status: "failed", reason: "already_paid" }] });
+  assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+});
+
+test("Buy Now Back cannot treat a different buyer's session as a paid order", async (t) => {
+  const f = await buyNowBack(t);
+  await f.answer(await rollbackReply(f, { status: "complete", payment_status: "paid" }, "other"));
+  assert.equal(f.navigations.length, 0);
+  assert.equal(f.get("rates"), undefined);
+  assert.ok(f.view().some((n) => n.props.children === "Retry cancellation"));
+});
+
+test("a page hidden during payment retires the form before a stale completion callback", async t => {
+  const f = await buyNowBack(t, { pageHide: true });
+  f.panel.onComplete();
+  assert.deepEqual(f.navigations, []);
+  await f.answer(await rollbackReply(f, { status: "complete", payment_status: "paid" }));
+  assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+});
+
+for (const [state, laterResume] of Object.entries({
+  missing: {},
+  processing: { processingSessionId: "cs_test_one" },
+  different: { completedSessionId: "cs_test_other" },
+  conflict: { completedSessionId: "cs_test_one", processingSessionId: "cs_test_one" },
+  newForm: { sessionId: "cs_test_other", clientSecret: "cs_test_other_secret_form" },
+  paid: { completedSessionId: "cs_test_one" },
+})) {
+  test(`processing payment recheck is read-only and tied to the same session: ${state}`, async t => {
+    const f = await buyNowBack(t, { laterResume });
+    await f.answer(await rollbackReply(f, { status: "complete", payment_status: "unpaid" }));
+    f.props.onClose();
+    f.view();
+    f.props.isOpen = true;
+    f.view();
+    const check = f.view().find(n => n.props.children === "Check payment status");
+    check.props.onClick();
+    check.props.onClick();
+    f.view();
+    await flush();
+    f.view();
+    assert.equal(f.requests.filter(r => r.method === "POST").length, 2);
+    assert.equal(f.requests.filter(r => r.url.includes("/resume?")).length, 2);
+    assert.equal(f.get("rates"), undefined);
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.deepEqual(f.navigations, state === "paid" ? ["/checkout/success?session_id=" + f.id] : []);
+    if (state !== "paid") assert.ok(f.view().some(n => n.props.children === "Check payment status"));
+  });
+}
+
+test("Buy Now preserves hydration but drops the dialog on sign-out, account or listing change", () => {
+  let viewer = {};
+  const Button = loadWithStubs(source("src/components/BuyNowButton.tsx"), {
+    "@clerk/nextjs": { useUser: () => viewer },
+    "next/dynamic": { default: () => () => null },
+  }).default;
+  const props = { signedIn: true, viewerId: "buyer", listingId: "piece" };
+  const initial = Button(props);
+  assert.equal(initial.props.signedIn, true);
+  viewer = { isSignedIn: true, user: { id: "buyer" } };
+  assert.equal(Button(props).key, initial.key);
+  assert.notEqual(Button({ ...props, listingId: "another" }).key, initial.key);
+  viewer = { isSignedIn: false, user: null };
+  assert.equal(Button(props).props.signedIn, false);
+  assert.notEqual(Button(props).key, initial.key);
+  viewer = { isSignedIn: true, user: { id: "other" } };
+  assert.equal(Button(props).type, "button");
+  assert.match(Button(props).props.children, /Reload/);
 });

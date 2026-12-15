@@ -303,6 +303,7 @@ export default function ListingPurchasePanel({
             (userId ? (
               <BuyNowButton
                 signedIn
+                viewerId={userId}
                 listingId={listingId}
                 listingTitle={listingTitle}
                 listingImageUrl={listingImageUrl}

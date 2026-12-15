@@ -1,12 +1,14 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
+import { isCheckoutFormReply, isCheckoutSessionId } from "@/lib/checkoutSessionHandle";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import ShippingAddressForm from "./ShippingAddressForm";
-import ShippingRateSelector from "./ShippingRateSelector";
 import CheckoutAddressSummary, { PickupSummary } from "@/components/CheckoutAddressSummary";
 import CheckoutSteps from "./CheckoutSteps";
+import ShippingAddressForm from "./ShippingAddressForm";
+import ShippingRateSelector from "./ShippingRateSelector";
 import GiftNoteSection from "./GiftNoteSection";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
@@ -49,32 +51,37 @@ type Props = {
   resumeOnly?: boolean;
 };
 
-function sessionIdFromClientSecret(secret: string) {
-  return secret.includes("_secret_") ? secret.split("_secret_")[0] : "";
-}
+type RollbackOutcome = "restored" | "paid" | "processing" | "unknown";
 
-// Resolves true only when the server confirms the checkout was cancelled.
-// Otherwise the Stripe expiration webhook still releases it within 30 minutes.
-async function rollbackCheckoutSessions(sessionIds: string[]): Promise<boolean> {
-  const uniqueSessionIds = [...new Set(sessionIds.filter(Boolean))];
-  if (uniqueSessionIds.length === 0) return true;
+// The order writer can clear the ready lock before the next resume lookup.
+// Keep the exact Session's result, even when the request itself returned 200.
+async function rollbackCheckoutSessions(sessionIds: [string]): Promise<RollbackOutcome> {
   try {
     const response = await fetch("/api/cart/checkout/rollback", {
       method: "POST",
       keepalive: true,
+      redirect: "error",
+      signal: AbortSignal.timeout?.(65_000),
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionIds: uniqueSessionIds }),
+      body: JSON.stringify({ sessionIds }),
     });
-    if (!response.ok) return false;
-    const data = (await response.json().catch(() => null)) as { ok?: unknown } | null;
-    return data?.ok === true;
+    if (response.status !== 200) return "unknown";
+    const data = await response.json();
+    if (!Array.isArray(data?.results) || data.results.length !== 1) return "unknown";
+    const [entry] = data.results;
+    if (entry?.sessionId !== sessionIds[0]) return "unknown";
+    if (data.ok === true && entry.status === "restored" && entry.reason == null) return "restored";
+    if (data.ok !== false || entry.status !== "failed") return "unknown";
+    if (entry.reason === "already_paid") return "paid";
+    if (entry.reason === "already_completed") return "processing";
   } catch {
-    return false;
+    // A lost cancellation response does not prove that the payment stopped.
   }
+  return "unknown";
 }
 
 const ROLLBACK_FAILED_MESSAGE =
-  "We couldn't cancel your earlier checkout yet. Buy now will reopen it until it ends, within 30 minutes.";
+  "We couldn't confirm cancellation. Check your orders before trying to pay again.";
 
 export default function BuyNowCheckoutModal({
   listingId,
@@ -114,13 +121,22 @@ export default function BuyNowCheckoutModal({
   const [wrapSelected, setGiftWrapping] = useState(false);
   const giftWrapping = offersGiftWrapping && wrapSelected;
   const [creatingSession, setCreatingSession] = useState(false);
-  const [resumingSession, setResumingSession] = useState(false);
+  const [resumingSession, setResumingSession] = useState(true);
+  const [resumeFailed, setResumeFailed] = useState(false);
+  const [resumeRevision, setResumeRevision] = useState(0);
+  const [rollbackNotice, setRollbackNotice] = useState<{
+    id: string;
+    outcome: Exclude<RollbackOutcome, "restored">;
+  } | null>(null);
   const [rollingBackSession, setRollingBackSession] = useState(false);
-  const [processingSessionId, setProcessingSessionId] = useState<string | null>(
-    null,
-  );
+  const [checkingPayment, setCheckingPayment] = useState(false);
+  const processingId = rollbackNotice?.outcome === "processing" ? rollbackNotice.id : null;
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isOpen && error) errorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [isOpen, error]);
   const creatingSessionRef = useRef(false);
   const createSessionRequestRef = useRef(0);
   const resumeSessionRequestRef = useRef(0);
@@ -130,7 +146,7 @@ export default function BuyNowCheckoutModal({
   const resumeOnlyRef = useRef(resumeOnly);
   const mountedRef = useRef(true);
   const sessionIdRef = useRef<string | null>(null);
-  const rollbackSessionPromiseRef = useRef<Promise<boolean> | null>(null);
+  const rollbackSessionPromiseRef = useRef<Promise<RollbackOutcome> | null>(null);
 
   // The parent passes an inline state setter. Keep the latest callback without
   // making the checkout-resume effect restart and refetch on every render.
@@ -158,8 +174,21 @@ export default function BuyNowCheckoutModal({
     const rollback = rollbackCheckoutSessions([currentSessionId]);
     rollbackSessionPromiseRef.current = rollback;
     void rollback
-      .then((cancelled) => {
-        if (!cancelled) emitToast(ROLLBACK_FAILED_MESSAGE, "error");
+      .then((outcome) => {
+        if (!mountedRef.current || rollbackSessionPromiseRef.current !== rollback) return;
+        if (outcome === "restored") {
+          setRollbackNotice(null);
+          setStep((current) => current === "payment" ? "shipping" : current);
+          return;
+        }
+        setRollbackNotice({ id: currentSessionId, outcome });
+        setStep("payment");
+        if (!isOpenRef.current) {
+          const message = outcome === "paid"
+            ? "Payment received. Check your orders."
+            : outcome === "processing" ? "Your payment is still processing." : ROLLBACK_FAILED_MESSAGE;
+          emitToast(message, outcome === "unknown" ? "error" : "info");
+        }
       })
       .finally(() => {
         if (rollbackSessionPromiseRef.current !== rollback) return;
@@ -183,7 +212,7 @@ export default function BuyNowCheckoutModal({
       setClientSecret(null);
       setSessionId(null);
       setResumedEarlierSession(false);
-      setProcessingSessionId(null);
+      setCheckingPayment(false);
       setSelectedRate(null);
       // Closing may invalidate a request, but it can still create a Session.
       // Do not allow another creation until that request has settled/rolled back.
@@ -239,11 +268,20 @@ export default function BuyNowCheckoutModal({
   useEffect(() => {
     if (!isOpen) {
       resetCheckoutState({ rollback: true });
+      // A later opening may have a different price or no wrapping offer.
       setGiftWrapping(false);
     } else {
       completedRef.current = false;
     }
   }, [isOpen, resetCheckoutState]);
+
+  useEffect(() => {
+    if (!isOpen || !isSignedIn || rollbackNotice?.outcome !== "paid" || completedRef.current) return;
+    completedRef.current = true;
+    onCloseRef.current();
+    router.replace(`/checkout/success?session_id=${encodeURIComponent(rollbackNotice.id)}`);
+    setRollbackNotice(null);
+  }, [isOpen, isSignedIn, rollbackNotice, router]);
 
   // A response can be lost after the server has already reserved the last
   // unit. Recover that buyer/listing-scoped Stripe Session before asking for a
@@ -256,20 +294,29 @@ export default function BuyNowCheckoutModal({
       !isSignedIn ||
       creatingSession ||
       rollingBackSession ||
+      (rollbackNotice && !(processingId && checkingPayment)) ||
       rollbackSessionPromiseRef.current ||
-      clientSecret ||
-      processingSessionId
+      clientSecret
     ) return;
 
     const requestId = resumeSessionRequestRef.current + 1;
     resumeSessionRequestRef.current = requestId;
     const controller = new AbortController();
+    setResumeFailed(false);
     setResumingSession(true);
+    const timeout = setTimeout(() => {
+      if (requestId !== resumeSessionRequestRef.current) return;
+      controller.abort();
+      setResumeFailed(true);
+      setCheckingPayment(false);
+      setResumingSession(false);
+    }, 35_000);
 
     void fetch(
       `/api/cart/checkout/single/resume?listingId=${encodeURIComponent(listingId)}`,
       {
         cache: "no-store",
+        redirect: "error",
         signal: controller.signal,
       },
     )
@@ -278,16 +325,21 @@ export default function BuyNowCheckoutModal({
         if (!response.ok)
           throw new Error(data?.error || "Could not resume checkout.");
         if (
+          controller.signal.aborted ||
           !mountedRef.current ||
           !isOpenRef.current ||
           requestId !== resumeSessionRequestRef.current
         )
           return;
 
-        if (
-          typeof data.completedSessionId === "string" &&
-          data.completedSessionId
-        ) {
+        if (!data || typeof data !== "object" || data.error != null || data.code != null)
+          throw new Error("Unconfirmed checkout");
+        // A completed payment can outlive its lock. An empty lookup or a new
+        // form for the same listing must never clear the previous payment.
+        if (processingId && data.completedSessionId !== processingId && data.processingSessionId !== processingId)
+          throw new Error("Previous payment not confirmed");
+        const noForm = data.clientSecret === null && data.sessionId === null;
+        if (noForm && isCheckoutSessionId(data.completedSessionId) && data.processingSessionId === null) {
           completedRef.current = true;
           onCloseRef.current();
           router.replace(
@@ -296,25 +348,19 @@ export default function BuyNowCheckoutModal({
           return;
         }
 
-        if (
-          typeof data.processingSessionId === "string" &&
-          data.processingSessionId
-        ) {
+        if (noForm && isCheckoutSessionId(data.processingSessionId) && data.completedSessionId === null) {
           setError(null);
           sessionIdRef.current = null;
           setClientSecret(null);
           setSessionId(null);
-          setProcessingSessionId(data.processingSessionId);
+          if (!processingId) setRollbackNotice({ id: data.processingSessionId, outcome: "processing" });
           setStep("payment");
           return;
         }
 
-        if (
-          typeof data.clientSecret === "string" &&
-          data.clientSecret &&
-          typeof data.sessionId === "string" &&
-          data.sessionId
-        ) {
+        if (data.completedSessionId !== null || data.processingSessionId !== null)
+          throw new Error("Conflicting checkout states");
+        if (isCheckoutFormReply(data)) {
           setError(null);
           sessionIdRef.current = data.sessionId;
           setClientSecret(data.clientSecret);
@@ -324,6 +370,8 @@ export default function BuyNowCheckoutModal({
           return;
         }
 
+        if (!noForm) throw new Error("Unconfirmed payment form");
+
         // The held checkout ended before this click, and the page skipped option
         // selection for it. Start again from the refreshed page.
         if (resumeOnlyRef.current) {
@@ -331,40 +379,35 @@ export default function BuyNowCheckoutModal({
           router.refresh();
         }
       })
-      .catch((resumeError: unknown) => {
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          !isOpenRef.current ||
-          requestId !== resumeSessionRequestRef.current
-        )
-          return;
-        setError(
-          resumeError instanceof Error
-            ? resumeError.message
-            : "Could not resume checkout.",
-        );
+      .catch(() => {
+        if (!controller.signal.aborted && mountedRef.current && isOpenRef.current &&
+            requestId === resumeSessionRequestRef.current) setResumeFailed(true);
       })
       .finally(() => {
+        clearTimeout(timeout);
         if (
           mountedRef.current &&
           isOpenRef.current &&
           requestId === resumeSessionRequestRef.current
         ) {
           setResumingSession(false);
+          setCheckingPayment(false);
         }
       });
 
-    return () => controller.abort();
+    return () => { clearTimeout(timeout); controller.abort(); };
   }, [
+    resumeRevision,
     isOpen,
     isSignedIn,
     listingId,
     router,
     creatingSession,
     rollingBackSession,
+    rollbackNotice,
     clientSecret,
-    processingSessionId,
+    processingId,
+    checkingPayment,
   ]);
 
   useEffect(() => {
@@ -387,19 +430,22 @@ export default function BuyNowCheckoutModal({
     function rollbackOpenCheckoutSession() {
       const currentSessionId = sessionIdRef.current;
       if (!completedRef.current && currentSessionId) {
-        void rollbackCheckoutSessions([currentSessionId]);
+        // A page restored from the back-forward cache must not remount a voided form.
+        resetCheckoutState({ rollback: true });
       }
     }
 
     window.addEventListener("pagehide", rollbackOpenCheckoutSession);
     return () =>
       window.removeEventListener("pagehide", rollbackOpenCheckoutSession);
-  }, []);
+  }, [resetCheckoutState]);
 
   async function handleProceedToPayment() {
     if (
       !shippingAddress ||
       !selectedRate ||
+      resumeFailed || resumingSession ||
+      rollbackNotice ||
       creatingSessionRef.current ||
       rollbackSessionPromiseRef.current
     ) return;
@@ -410,6 +456,8 @@ export default function BuyNowCheckoutModal({
     setError(null);
     try {
       const res = await fetch("/api/cart/checkout/single", {
+        redirect: "error",
+        signal: AbortSignal.timeout?.(65_000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -426,19 +474,17 @@ export default function BuyNowCheckoutModal({
       if (!res.ok) {
         throw new Error(data.error ?? "Failed to create payment session");
       }
-      const nextClientSecret =
-        typeof data.clientSecret === "string" ? data.clientSecret : "";
-      const nextSessionId =
-        data.sessionId || sessionIdFromClientSecret(nextClientSecret);
-      if (!nextClientSecret || !nextSessionId) {
-        throw new Error("Failed to create payment session");
-      }
+      if (!isCheckoutFormReply(data)) throw new Error("Could not confirm this payment form.");
+      const { clientSecret: nextClientSecret, sessionId: nextSessionId } = data;
       if (
         !mountedRef.current ||
         !isOpenRef.current ||
         requestId !== createSessionRequestRef.current
       ) {
-        await rollbackCheckoutSessions([nextSessionId]);
+        // A late create can return an existing session paid in another tab.
+        // A still-mounted dialog must remember the result across reopens.
+        if (mountedRef.current) await rollbackEstablishedSession(nextSessionId);
+        else await rollbackCheckoutSessions([nextSessionId]);
         return;
       }
       sessionIdRef.current = nextSessionId;
@@ -464,6 +510,7 @@ export default function BuyNowCheckoutModal({
 
   const giftWrapAmountCents = giftWrapping ? (giftWrappingPriceCents ?? 0) : 0;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
+  const showSteps = !resumeFailed && !resumingSession && !rollingBackSession && !rollbackNotice;
 
   return (
     <div
@@ -528,8 +575,8 @@ export default function BuyNowCheckoutModal({
         <div className="px-5 pt-4">
           <CheckoutSteps
             steps={BUY_NOW_STEPS}
-            current={step}
-            canRevisit={(key) => key === "address" && step === "shipping" && !creatingSession}
+            current={rollbackNotice ? "payment" : step}
+            canRevisit={(key) => key === "address" && step === "shipping" && !creatingSession && showSteps}
             onRevisit={handleReturnToAddress}
           />
         </div>
@@ -537,11 +584,20 @@ export default function BuyNowCheckoutModal({
         {/* Step content */}
         <div className="px-5 pb-5 pt-5">
           {error && (
-            <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
+            <div ref={errorRef} role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
               {error}
             </div>
           )}
 
+          {resumeFailed && !rollingBackSession && !rollbackNotice && (
+            <div role="alert" className="space-y-3 text-sm">
+              <p>We couldn’t check your earlier checkout. Check again before starting a new payment.</p>
+              <button type="button" className="btn btn-secondary" onClick={() => setResumeRevision(n => n + 1)}>
+                Check checkout again
+              </button>
+              <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+            </div>
+          )}
           {resumingSession && (
             <div className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
               Checking for an open checkout...
@@ -549,13 +605,42 @@ export default function BuyNowCheckoutModal({
           )}
 
           {rollingBackSession && (
-            <div className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
+            <div role="status" className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
               Closing your earlier checkout...
             </div>
           )}
 
+          {!rollingBackSession && !resumingSession && rollbackNotice && (
+            <div role="status" className="space-y-3 text-sm text-neutral-700">
+              {rollbackNotice.outcome === "paid" ? (
+                <p>Payment received. Opening your order…</p>
+              ) : (
+                <>
+                  <p>{rollbackNotice.outcome === "processing"
+                    ? resumeFailed
+                      ? "We couldn’t confirm the final payment status. Check your orders before paying again."
+                      : "Your payment is still processing. Check your orders before paying again."
+                    : ROLLBACK_FAILED_MESSAGE}</p>
+                  <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+                  {processingId && (
+                    <button type="button" className="btn btn-secondary" disabled={checkingPayment}
+                      onClick={() => setCheckingPayment(true)}>
+                      Check payment status
+                    </button>
+                  )}
+                  {rollbackNotice.outcome === "unknown" && (
+                    <button type="button" className="btn btn-secondary"
+                      onClick={() => rollbackEstablishedSession(rollbackNotice.id)}>
+                      Retry cancellation
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           {/* Step 1: Address */}
-          {!resumingSession && !rollingBackSession && step === "address" && (
+          {showSteps && step === "address" && (
             <ShippingAddressForm
               isSignedIn={isSignedIn}
               initialAddress={shippingAddress}
@@ -564,7 +649,7 @@ export default function BuyNowCheckoutModal({
           )}
 
           {/* Step 2: Shipping */}
-          {!resumingSession && !rollingBackSession && step === "shipping" && shippingAddress && (
+          {showSteps && step === "shipping" && shippingAddress && (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-4 rounded-xl bg-[#EFEAE0] px-4 py-2 text-sm">
                 <CheckoutAddressSummary address={shippingAddress} label="Checkout address" />
@@ -691,8 +776,7 @@ export default function BuyNowCheckoutModal({
           )}
 
           {/* Step 3: Payment */}
-          {!resumingSession &&
-            !rollingBackSession &&
+          {showSteps &&
             step === "payment" &&
             clientSecret &&
             sessionId && (
@@ -701,7 +785,7 @@ export default function BuyNowCheckoutModal({
                 <p role="status" className="mb-3 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-sm text-neutral-700 ring-1 ring-stone-200/70">
                   You already started checking out this piece. This is that
                   checkout, with the options you chose then. To change them,
-                  close this: that cancels it, and you can choose again.
+                  close this dialog to request cancellation first.
                 </p>
               )}
               {!resumedEarlierSession && shippingAddress && selectedRate && (
@@ -716,6 +800,8 @@ export default function BuyNowCheckoutModal({
                 currentIndex={1}
                 totalCount={1}
                 onComplete={() => {
+                  // Back or close may already have retired this embedded form.
+                  if (!mountedRef.current || !isOpenRef.current || sessionIdRef.current !== sessionId) return;
                   completedRef.current = true;
                   sessionIdRef.current = null;
                   onClose();
@@ -723,8 +809,7 @@ export default function BuyNowCheckoutModal({
                   router.replace(`/checkout/success?session_id=${sessionId}`);
                 }}
               />
-              {/* Cancels this payment first, as closing the dialog does. An
-                  earlier checkout has no address here to go back to. */}
+              {/* A resumed payment has no address here to go back to. */}
               {!resumedEarlierSession && shippingAddress && (
                 <button
                   type="button"
@@ -737,16 +822,6 @@ export default function BuyNowCheckoutModal({
               </>
             )}
 
-          {!resumingSession && !rollingBackSession && step === "payment" && processingSessionId && (
-            <div
-              className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-700"
-              role="status"
-            >
-              Your payment is still processing. This piece remains held for you
-              while we wait for confirmation. Close and reopen checkout to check
-              again.
-            </div>
-          )}
         </div>
       </div>
     </div>

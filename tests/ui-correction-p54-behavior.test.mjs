@@ -25,6 +25,7 @@ function load(path, ports = {}, globals = {}) {
 const concurrency = await import("../src/lib/concurrency.ts");
 const checkoutState = load("src/lib/checkoutSuccessState.ts", {
   "./concurrency.ts": concurrency,
+  "./checkoutSessionHandle.ts": await import("../src/lib/checkoutSessionHandle.ts"),
 });
 const draftState = load("src/lib/formDraftChange.ts");
 const tagState = await import("../src/lib/tags.ts");

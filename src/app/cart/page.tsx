@@ -1,6 +1,7 @@
 // src/app/cart/page.tsx
 "use client";
 
+import { isCheckoutFormReply } from "@/lib/checkoutSessionHandle";
 import * as React from "react";
 import { Suspense } from "react";
 import { flushSync } from "react-dom";
@@ -37,6 +38,7 @@ import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import {
+  cartResumeGroup,
   heldCheckoutFromResume,
   type HeldCheckout,
 } from "@/lib/cartCheckoutHold";
@@ -154,9 +156,16 @@ function CartEmptyState({
 }
 
 export default function CartPageWrapper() {
+  // A new account gets a fresh checkout, including request refs, held
+  // payments, child form drafts and the initial cart load.
+  const [accountRevision, resetCart] = React.useReducer((n: number) => n + 1, 0);
+  React.useEffect(() => {
+    window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, resetCart);
+    return () => window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, resetCart);
+  }, []);
   return (
     <Suspense fallback={<CartLoadingSkeleton />}>
-      <CartPage />
+      <CartPage key={accountRevision} />
     </Suspense>
   );
 }
@@ -214,10 +223,6 @@ type ClientSecretEntry = {
   secret: string;
   sessionId: string;
 };
-
-function sessionIdFromClientSecret(secret: string) {
-  return secret.includes("_secret_") ? secret.split("_secret_")[0] : "";
-}
 
 function newCheckoutGroupId() {
   if (
@@ -594,6 +599,7 @@ function CartPage() {
     (sessionId: string | undefined) => {
       if (!sessionId) return;
       resumeGenerationRef.current += 1;
+      setResumingCheckout(false);
       setCompletedSessionIds((prev) => {
         const next = new Set(prev);
         next.add(sessionId);
@@ -715,70 +721,21 @@ function CartPage() {
         cache: "no-store",
         signal,
       });
-      if (generation !== resumeGenerationRef.current) return "aborted";
+      if (signal.aborted || generation !== resumeGenerationRef.current) return "aborted";
       if (res.status === 401) {
         setNeedsSignIn(true);
         return "failed";
       }
       const data = await res.json();
-      if (generation !== resumeGenerationRef.current) return "aborted";
+      if (signal.aborted || generation !== resumeGenerationRef.current) return "aborted";
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
-      const resumedSecrets: ClientSecretEntry[] = Array.isArray(
-        data.clientSecrets,
-      )
-        ? data.clientSecrets.filter(
-            (entry: unknown): entry is ClientSecretEntry => {
-              if (!entry || typeof entry !== "object") return false;
-              const candidate = entry as Partial<
-                Record<keyof ClientSecretEntry, unknown>
-              >;
-              return (
-                typeof candidate.sellerId === "string" &&
-                candidate.sellerId.length > 0 &&
-                typeof candidate.sellerName === "string" &&
-                candidate.sellerName.length > 0 &&
-                typeof candidate.secret === "string" &&
-                candidate.secret.length > 0 &&
-                typeof candidate.sessionId === "string" &&
-                candidate.sessionId.length > 0
-              );
-            },
-          )
-        : [];
-      const resumedCompletedIds: string[] = Array.isArray(
-        data.completedSessionIds,
-      )
-        ? [
-            ...new Set<string>(
-              (data.completedSessionIds as unknown[]).filter(
-                (sessionId: unknown): sessionId is string =>
-                  typeof sessionId === "string" && sessionId.length > 0,
-              ),
-            ),
-          ]
-        : [];
-      const resumedProcessingSessions: Array<{
-        sellerId: string;
-        sessionId: string;
-      }> = Array.isArray(data.processingSessions)
-        ? data.processingSessions.filter(
-            (
-              entry: unknown,
-            ): entry is { sellerId: string; sessionId: string } => {
-              if (!entry || typeof entry !== "object") return false;
-              const candidate = entry as {
-                sellerId?: unknown;
-                sessionId?: unknown;
-              };
-              return (
-                typeof candidate.sellerId === "string" &&
-                candidate.sellerId.length > 0 &&
-                typeof candidate.sessionId === "string" &&
-                candidate.sessionId.length > 0
-              );
-            },
-          )
-        : [];
+      const group = cartResumeGroup(data);
+      if (!group) throw new Error("Could not verify every payment. Check your orders before trying again.");
+      const {
+        clientSecrets: resumedSecrets,
+        completedSessionIds: resumedCompletedIds,
+        processingSessions: resumedProcessingSessions,
+      } = group;
       if (resumedProcessingSessions.length > 0) {
         const heldEntries = [
           ...resumedSecrets.map((entry) => ({
@@ -841,12 +798,12 @@ function CartPage() {
       router.replace("/cart?step=payment", { scroll: false });
       return "resumed";
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError")
-        return "aborted";
+      if (signal.aborted || generation !== resumeGenerationRef.current ||
+          (err instanceof DOMException && err.name === "AbortError")) return "aborted";
       setError((err as Error).message);
       return "failed";
     } finally {
-      if (!signal.aborted) setResumingCheckout(false);
+      if (!signal.aborted && generation === resumeGenerationRef.current) setResumingCheckout(false);
     }
   }
 
@@ -942,35 +899,6 @@ function CartPage() {
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  React.useEffect(() => {
-    function handleLocalAccountStateCleared() {
-      // A different account (or none) now owns this tab: drop the old rows,
-      // ignore any load still running for the previous account, and load
-      // the cart that belongs to whoever is signed in now.
-      loadRequestRef.current += 1;
-      setItems([]);
-      window.setTimeout(() => void crossTabStateRef.current.load(), 0);
-      setShippingAddress(null);
-      setSelectedRates({});
-      setClientSecrets([]);
-      setCurrentPaymentIndex(0);
-      clearCompletedCheckoutSessions();
-      setHeldCheckout(null);
-      setGiftBySeller({});
-      setStep("review");
-    }
-
-    window.addEventListener(
-      LOCAL_ACCOUNT_STATE_CLEARED_EVENT,
-      handleLocalAccountStateCleared,
-    );
-    return () =>
-      window.removeEventListener(
-        LOCAL_ACCOUNT_STATE_CLEARED_EVENT,
-        handleLocalAccountStateCleared,
-      );
-  }, [clearCompletedCheckoutSessions]);
 
   // Back and Forward change the URL without remounting, so the step follows it.
   const urlStep = searchParams.get("step");
@@ -1866,13 +1794,10 @@ function CartPage() {
           if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
           throw new Error(data?.error || `Checkout failed for ${g.sellerName}`);
         }
-        const clientSecret =
-          typeof data.clientSecret === "string" ? data.clientSecret : "";
-        const sessionId =
-          data.sessionId || sessionIdFromClientSecret(clientSecret);
-        if (!clientSecret || !sessionId) {
+        if (!isCheckoutFormReply(data)) {
           throw new Error(`Checkout failed for ${g.sellerName}`);
         }
+        const { clientSecret, sessionId } = data;
         openedSessionIds.push(sessionId);
         secrets.push({
           sellerId: g.sellerId,
@@ -1955,6 +1880,7 @@ function CartPage() {
           .map((entry) => entry.sessionId)
           .filter((sessionId) => !completedSessionIds.has(sessionId)),
       );
+      if (!routeActiveRef.current) return;
       if (!rollback.ok) {
         const recovery = applyFailedRollbackRecovery(rollback, clientSecrets);
         if (recovery === "payment") {
@@ -2429,6 +2355,7 @@ function CartPage() {
               currentIndex={currentPaymentIndex + 1}
               totalCount={clientSecrets.length}
               onComplete={() => {
+                if (!routeActiveRef.current) return;
                 flushSync(() => {
                   markCheckoutSessionCompleted(
                     clientSecrets[currentPaymentIndex]?.sessionId,
