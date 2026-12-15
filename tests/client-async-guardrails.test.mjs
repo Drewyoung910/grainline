@@ -126,14 +126,14 @@ describe("client async guardrails", () => {
     assert.doesNotMatch(button, /\{isOpen && \(\s*<BuyNowCheckoutModal/);
 
     assert.match(modal, /createSessionRequestRef/);
-    assert.match(modal, /sessionIdRef/);
+    assert.match(modal, /activeFormRef/);
     assert.match(modal, /mountedRef/);
     assert.match(modal, /resetCheckoutState\(\{ rollback: true \}\)/);
     assert.match(modal, /keepalive: true/);
     assert.match(modal, /if \(data\.reused\) \{\s*if \(mountedRef\.current\) historySessionRef\.current = nextSessionId;\s*\} else if \(mountedRef\.current\) await rollbackEstablishedSession\(nextSessionId\);\s*else await rollbackCheckoutSessions\(\[nextSessionId\]\)/);
     assert.match(modal, /requestId !== createSessionRequestRef\.current/);
     assert.match(modal, /completedRef\.current = true/);
-    assert.match(modal, /if \(!completedRef\.current && currentSessionId\)/);
+    assert.match(modal, /if \(!completedRef\.current && current\)/);
     assert.match(modal, /const handleAddressConfirmed = useCallback\(\s*\(address: ShippingAddress\) => \{\s*if \(creatingSessionRef\.current\) return;[\s\S]*?resetCheckoutState\(\{ rollback: true \}\);[\s\S]*?setShippingAddress\(address\);[\s\S]*?setStep\("shipping"\);/);
     assert.match(modal, /const handleReturnToAddress = useCallback\(\(\) => \{\s*if \(creatingSessionRef\.current\) return;[\s\S]*?resetCheckoutState\(\{ rollback: true \}\);[\s\S]*?setStep\("address"\);/);
     assert.match(modal, /const handleRateSelected = useCallback\(\s*\(rate: SelectedShippingRate \| null, chosenByBuyer = false\) => \{\s*if \(creatingSessionRef\.current\) return;[\s\S]*?resetCheckoutState\(\{ rollback: true, keepError: !chosenByBuyer \}\);[\s\S]*?setSelectedRate\(rate\);/);
@@ -157,7 +157,7 @@ describe("client async guardrails", () => {
     assert.doesNotMatch(cartPage, /window\.addEventListener\("pagehide", rollbackOpenCheckoutSessions\)/);
     assert.doesNotMatch(cartPage, /const pendingCheckoutSessionIds = React\.useCallback/);
     assert.doesNotMatch(cartPage, /const checkoutCompletedRef = React\.useRef\(false\)/);
-    assert.match(cartPage, /flushSync\(\(\) => \{\s*markCheckoutSessionCompleted\(\s*clientSecrets\[currentPaymentIndex\]\?\.sessionId,?\s*\)/);
+    assert.match(cartPage, /submittedPaymentRef\.current = activePaymentId;\s*void resumeOpenCartCheckout\(routeSignal\(\)\)/);
     assert.match(cartPage, /const checkoutGroupId = newCheckoutGroupId\(\)/);
     assert.match(cartPage, /checkoutGroupId,/);
     assert.match(cartPage, /async function handleReturnToShippingFromPayment\(\)/);
@@ -175,11 +175,11 @@ describe("client async guardrails", () => {
     assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*cache: "no-store",\s*redirect: "error",\s*signal: checkoutSignal\("standard", signal\),?\s*\},?\s*\)/);
     assert.match(cartPage, /urlStep === "payment"[\s\S]*?resumeOpenCartCheckout\(controller\.signal\)/);
     assert.match(cartPage, /setShippingAddress\(\{ \.\.\.address, line2: address\.line2 \?\? "", phone: address\.phone \?\? "" \}\)/);
-    assert.match(cartPage, /setClientSecrets\(resumedSecrets\.map\(entry => \(\{\s*\.\.\.entry,\s*\.\.\.\(paymentSeen \? \{ paymentSeen: true \} : \{\}\),\s*resumed: true,\s*partialHistory: receiptMayBePartialRef\.current,\s*skippedGiftSellerIds,\s*\}\)\)\)/);
+    assert.match(cartPage, /setClientSecrets\(resumedSecrets\.map\(entry => \(\{\s*\.\.\.entry,\s*\.\.\.\(paymentSeen \? \{ paymentSeen: true \} : \{\}\),\s*resumed: !submitted \|\| previous\.get\(entry\.sessionId\)\?\.resumed === true,\s*partialHistory: receiptMayBePartialRef\.current,\s*skippedGiftSellerIds,\s*\}\)\)\)/);
     assert.match(cartPage, /continuing an earlier checkout/);
     assert.match(cartPage, /setCompletedSessionIds\(new Set\(resumedCompletedIds\)\)/);
     assert.match(cartPage, /setStep\("payment"\)/);
-    assert.match(cartPage, /\.\.\.Array\.from\(completedSessionIds\),\s*\.\.\.clientSecrets\.map\(\(entry\) => entry\.sessionId\)/);
+    assert.match(cartPage, /\[\.\.\.completedSessionIds, activePaymentId\]/);
     assert.match(cartPage, /if \(\s*step === "payment" &&\s*!resumingCheckout &&\s*\(!shippingAddress \|\| clientSecrets\.length === 0\)\s*\)/);
     assert.doesNotMatch(cartPage, /writeCartSessionJson\(CART_CHECKOUTS_KEY/);
 

@@ -83,13 +83,12 @@ function creationFixture(kind, response, ports = {}) {
     creatingSessionRef: { current: false }, createSessionRequestRef: { current: 0 },
     rollbackSessionPromiseRef: { current: null }, rollbackNotice: null,
     reviewListing: false, resumingSession: false, resumeFailed: false, resumeOnlyRef: { current: false },
-    mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null },
-    sharedSessionRef: { current: null }, historySessionRef: { current: null },
+    mountedRef: { current: true }, isOpenRef: { current: true }, activeFormRef: { current: null },
+    historySessionRef: { current: null },
     setCreatingSession: record("creating"), setError: next => {
       const previous = calls.findLast(([name]) => name === "error")?.[1];
       calls.push(["error", typeof next === "function" ? next(previous) : next]);
-    }, setClientSecret: record("secret"),
-    setSessionId: record("session"), setStep: record("step"),
+    }, setPaymentForm: record("secret"), setStep: record("step"),
     fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
     rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true, completedSessionIds: [], processingSessionIds: [] }; },
     rollbackEstablishedSession: async (id) => { calls.push(["rollback", [id]]); return "restored"; },
@@ -101,7 +100,7 @@ function creationFixture(kind, response, ports = {}) {
     interruptedStep: { current: null }, checkoutAttemptRef: { current: 0 }, newCheckoutGroupId: () => "fixture-group",
     effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
     clearCompletedCheckoutSessions: record("clearCompleted"), router: { replace: record("navigate") },
-    setClientSecrets: record("secrets"), setCurrentPaymentIndex: record("index"),
+    setClientSecrets: record("secrets"),
     load: async () => { calls.push(["load"]); }, clearCartSessionStorage: record("clearStorage"), setSelectedRates: record("rates"),
     applyFailedRollbackRecovery: () => { throw new Error("Unexpected rollback recovery"); },
     remainingCheckoutHold, clientSecretMatchesSession, setResumeIssue: record("resumeIssue"),
@@ -665,12 +664,12 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
     checkoutSignal,
     accountSignal: new AbortController().signal,
     isOpen: true, isSignedIn: true, waitingForReturn: false, creatingSession: false, rollingBackSession: false, rollbackNotice: null,
-    clientSecret: null,
+    paymentForm: null,
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
-    mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null },
-    sharedSessionRef: { current: null }, historySessionRef: { current: null },
+    mountedRef: { current: true }, isOpenRef: { current: true }, activeFormRef: { current: null },
+    historySessionRef: { current: null },
     rollbackSessionPromiseRef: { current: null }, resumeOnlyRef: { current: false },
-    setError: (error) => errors.push(error), setClientSecret() {}, setSessionId() {}, setResumedEarlierSession() {},
+    setError: (error) => errors.push(error), setPaymentForm() {},
     setRollbackNotice() {}, setResumeFailed() {}, setStep() {}, setResumingSession() {},
     clientSecretMatchesSession,
     sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
@@ -735,7 +734,7 @@ test("Buy Now tracks and coalesces established-session rollback until it settles
 });
 
 test("a current payable or processing session does not trigger another resume lookup", () => {
-  for (const overrides of [{ clientSecret: "cs_fixture_secret_fixture" }, { rollbackNotice: { id: "cs_processing", outcome: "processing" } }]) {
+  for (const overrides of [{ paymentForm: { clientSecret: "cs_fixture_secret_fixture" } }, { rollbackNotice: { id: "cs_processing", outcome: "processing" } }]) {
     const f = resumeFixture(overrides);
     f.cleanup?.();
     assert.equal(f.requests.length, 0);
@@ -1317,7 +1316,7 @@ test("Remove clears only the matching guest retry before reloading the account c
     },
     fetch: async () => { events.push("removed"); return Response.json({ ok: true }); },
     load: async () => { events.push(saved); return []; }, notifyCartUpdated() {}, clearCartSessionStorage() {},
-    setSelectedRates() {}, setClientSecrets() {}, setCurrentPaymentIndex() {}, clearCompletedCheckoutSessions() {},
+    setSelectedRates() {}, setClientSecrets() {}, clearCompletedCheckoutSessions() {},
   });
   assert.equal(await setQuantity("line", 0), true);
   assert.deepEqual(events, ["removed", ["piece:a,b", 0], [{ lineKey: "piece:c" }]]);
@@ -1332,7 +1331,7 @@ test("a lost Remove reply reconciles once without merging or deleting guest retr
     updateAnonymousCartItem: () => events.push("guest edit"),
     load: async mode => { events.push(mode); return []; },
     notifyCartUpdated() {}, clearCartSessionStorage() {}, toast() {},
-    setSelectedRates() {}, setClientSecrets() {}, setCurrentPaymentIndex() {}, clearCompletedCheckoutSessions() {},
+    setSelectedRates() {}, setClientSecrets() {}, clearCompletedCheckoutSessions() {},
   });
   assert.equal(await setQuantity("line", 0), false);
   assert.deepEqual(events, ["update", "readOnly"]);
@@ -1388,7 +1387,7 @@ test("guest removal across tabs cannot offer Undo for a missing item and ordinar
     writeAnonymousCartItems: items => cart.writeAnonymousCartItems(items, storage),
     cartItemsFromAnonymous: project, setItems: rows => { shown = rows; },
     notifyCartUpdated() {}, clearCartSessionStorage() {}, setSelectedRates() {}, setClientSecrets() {},
-    setCurrentPaymentIndex() {}, clearCompletedCheckoutSessions() {}, toast: message => assert.fail(message),
+    clearCompletedCheckoutSessions() {}, toast: message => assert.fail(message),
   };
   const remove = bindSourceFunction(cartFile, "setQuantity", ports);
   assert.equal(await remove(first.lineKey, 0), true);

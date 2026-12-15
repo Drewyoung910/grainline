@@ -5,7 +5,6 @@ import { validCheckoutDestination } from "@/lib/checkoutAddress";
 import { checkoutSignal } from "@/lib/checkoutRequest";
 import * as React from "react";
 import { Suspense } from "react";
-import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
@@ -542,7 +541,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const [clientSecrets, setClientSecrets] = React.useState<ClientSecretEntry[]>(
     [],
   );
-  const [currentPaymentIndex, setCurrentPaymentIndex] = React.useState(0);
+  // The first entry is the only form we can display. A completion callback
+  // retires it, but the server decides which shops still need payment.
+  const submittedPaymentRef = React.useRef<string | null>(null);
   const [completedSessionIds, setCompletedSessionIds] = React.useState<
     Set<string>
   >(() => new Set());
@@ -579,7 +580,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
   const [resumeIssue, setResumeIssue] = React.useState<
-    "retry" | "sign-in" | "receipt" | "separate-paid" | "changed-hold" | { recentReceipt: string | null } | null
+    "retry" | "rate-limit" | "sign-in" | "receipt" | "separate-paid" | "changed-hold" | { recentReceipt: string | null } | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
   const [paymentView, setPaymentView] = React.useState(0);
@@ -606,7 +607,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Only the displayed payment may advance the sequence. Retire its ID
   // before updating React state, even for two completions in one tick.
   const activePaymentId = step === "payment" && !resumeIssue && !resumingCheckout
-    ? clientSecrets[currentPaymentIndex]?.sessionId ?? null
+    ? clientSecrets[0]?.sessionId ?? null
     : null;
   React.useLayoutEffect(() => {
     activePaymentIdRef.current = activePaymentId;
@@ -625,6 +626,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
   const receiptMayBePartialRef = React.useRef(false);
   const clearCompletedCheckoutSessions = React.useCallback(() => {
+    submittedPaymentRef.current = null;
     receiptMayBePartialRef.current = false;
     setCompletedSessionIds(new Set());
   }, []);
@@ -672,7 +674,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         setCompletedSessionIds(current => new Set([...current, ...rollback.completedSessionIds]));
       }
       setClientSecrets([]);
-      setCurrentPaymentIndex(0);
       setHeldCheckout(remaining);
       setStep("review");
       router.replace("/cart", { scroll: false });
@@ -683,7 +684,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       return "completed";
     }
     setClientSecrets([]);
-    setCurrentPaymentIndex(0);
     setHeldCheckout(null);
     setStep("review");
     router.replace("/cart", { scroll: false });
@@ -694,12 +694,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     signal: AbortSignal,
   ): Promise<ResumeCheckoutResult> {
     if (accountSignal.aborted || signal.aborted || !routeActiveRef.current) return "aborted";
-    // Both manual and browser-restore checks retire the mounted panel.
+    // A manual check, history restore or maker handoff retires the panel.
     // A delayed completion must not attach to a new copy of the same session.
     if (step === "payment") {
       activePaymentIdRef.current = null;
       setPaymentView(++paymentViewRef.current);
     }
+    const submitted = step === "payment" ? submittedPaymentRef.current : null;
     const generation = ++resumeGenerationRef.current;
     setResumingCheckout(true);
     setError(null);
@@ -715,11 +716,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         setNeedsSignIn(true);
         return "failed";
       }
+      if (res.status === 429) {
+        setResumeIssue("rate-limit");
+        return "failed";
+      }
       const data = await res.json();
       if (generation !== resumeGenerationRef.current) return "aborted";
       if (res.status === 409 && data?.code === "SEPARATE_PAID_CHECKOUTS") {
         // This conflict has no IDs and cannot resolve an observed pending payment.
-        setResumeIssue(heldCheckout?.processingSessionIds?.length || (heldCheckout?.multipleCheckouts && completedSessionIds.size)
+        setResumeIssue(submitted || heldCheckout?.processingSessionIds?.length || (heldCheckout?.multipleCheckouts && completedSessionIds.size)
           ? "retry" : "separate-paid");
         return "failed";
       }
@@ -728,7 +733,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       // as permission to start over. The server returns all three lists.
       // The endpoint finds the account's current attempt. Another tab may
       // have started a different one while this payment page was cached.
-      const expectedId = step === "payment" ? clientSecrets[currentPaymentIndex]?.sessionId : null;
+      const expectedId = step === "payment" ? clientSecrets[0]?.sessionId : null;
       // A banner also identifies a specific attempt. When its last hold
       // expires, the account lookup may fall back to a previous purchase.
       // A sibling can finish or expire, but an unrelated result cannot
@@ -743,7 +748,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       // Keep the orders reminder across refreshes. Only this group's
       // verified session IDs can affect progress, payment or receipts.
       const paymentSeen = data.paymentSeen === true || heldCheckout?.paymentSeen ||
-        (step === "payment" && clientSecrets[currentPaymentIndex]?.paymentSeen);
+        (step === "payment" && clientSecrets[0]?.paymentSeen);
       const cancellingSeparate = heldCheckout?.multipleCheckouts && completedSessionIds.size > 0;
       function reconcilePending(
         held: HeldCheckout,
@@ -768,13 +773,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             sessionId, sellerId: held.sellerIds[i],
           })), held.processingSessionIds ?? [], []);
         }
-        if (!held?.multipleCheckouts || completedSessionIds.size ||
+        if (!held?.multipleCheckouts || submitted || completedSessionIds.size ||
             (expectedId && !held.sessionIds.includes(expectedId)) ||
             heldCheckout?.processingSessionIds?.some(id => !held.processingSessionIds?.includes(id))) throw new Error("Could not verify separate checkouts.");
         if (!matchesBanner(new Set(held.sessionIds))) return "failed";
         setResumeIssue(null);
         setClientSecrets([]);
-        setCurrentPaymentIndex(0);
         clearCompletedCheckoutSessions();
         setHeldCheckout(paymentSeen ? { ...held, paymentSeen: true } : held);
         setStep("review");
@@ -790,8 +794,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         ids.add(id);
         return true;
       }
+      const pendingSellers = new Set<string>();
       function acceptSeller(entry: { sellerId: string; sessionId: string }) {
-        return typeof entry?.sellerId === "string" && entry.sellerId.length > 0 && acceptId(entry.sessionId);
+        if (typeof entry?.sellerId !== "string" || !entry.sellerId.trim() ||
+            pendingSellers.has(entry.sellerId) || !acceptId(entry.sessionId)) return false;
+        pendingSellers.add(entry.sellerId);
+        return true;
       }
       const address = data.shippingAddress;
       // A handle-only result can lead only to the processing or cleanup
@@ -815,32 +823,54 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return reconcilePending(heldCheckout, [...resumedSecrets, ...resumedProcessingSessions],
           resumedProcessingSessions.map(entry => entry.sessionId), resumedCompletedIds);
       }
-      // A sibling shop can still be open after a processing payment disappears
-      // from the lookup. Only a paid or still-processing result accounts for it.
-      // An empty lookup can clear a stale cart link, but it cannot tell us
-      // what happened to a form the buyer could already have submitted.
       if (ids.size > 0 && !matchesBanner(ids)) return "failed";
+      // Stale reads can still show a submitted form as open. Preserve
+      // that submission across retries until the same payment is settled
+      // or explicitly processing, even if a webhook removed its lock.
+      const processing = resumedProcessingSessions.map(entry => entry.sessionId);
+      const awaiting = submitted ? [submitted] : heldCheckout?.processingSessionIds ?? [];
       if ((expectedId && !ids.has(expectedId)) ||
           [...completedSessionIds].some(id => !resumedCompletedIds.includes(id)) ||
-          heldCheckout?.processingSessionIds?.some(id =>
-            !resumedCompletedIds.includes(id) && !resumedProcessingSessions.some(entry => entry.sessionId === id)
-          )) {
+          awaiting.some(id => !resumedCompletedIds.includes(id) && !processing.includes(id))) {
         setResumeIssue("retry");
         return "failed";
       }
-      receiptMayBePartialRef.current ||= data.receiptMayBePartial === true;
-      setResumeIssue(null);
-      // Older servers may omit this hint. Never infer payment from a
-      // seller ID or discard a note for a still-open or processing shop.
+      // The server can reorder shops or omit an expired, unsubmitted
+      // form. Do not substitute another checkout, including after a wait
+      // when we have deliberately discarded the payment credentials.
       const pendingShops = [...resumedSecrets, ...resumedProcessingSessions];
-      const participants = new Set(pendingShops.map(shop => shop.sellerId));
+      const previous = new Map<string, Pick<ClientSecretEntry, "sellerId"> & Partial<ClientSecretEntry>>();
+      if (expectedId) {
+        for (const form of clientSecrets) previous.set(form.sessionId, form);
+      } else if (heldCheckout?.processingSessionIds && !heldCheckout.multipleCheckouts) {
+        heldCheckout.sessionIds.forEach((id, i) => previous.set(id, { sellerId: heldCheckout.sellerIds[i] }));
+      }
+      const changedShop = previous.size > 0 &&
+        pendingShops.some(entry => previous.get(entry.sessionId)?.sellerId !== entry.sellerId);
+      const changedForm = expectedId && !holdOnly && resumedSecrets.some(entry => {
+        const prior = previous.get(entry.sessionId);
+        return !prior || prior.secret !== entry.secret || prior.pickup !== entry.pickup;
+      });
+      if (changedShop || changedForm) {
+        setResumeIssue("retry");
+        return "failed";
+      }
+      const missingShop = [...previous.keys()].some(id => !ids.has(id));
+      receiptMayBePartialRef.current ||= missingShop || data.receiptMayBePartial === true;
+      if (submitted) submittedPaymentRef.current = null;
+      setResumeIssue(null);
+      // Older servers may omit seller hints. Ignore any that conflict
+      // with a shop that is still open or processing.
+      const participants = new Set(pendingSellers);
       const paidSellers: unknown = data.completedSellerIds;
       const verifiedSellers: string[] = Array.isArray(paidSellers) &&
         paidSellers.length <= resumedCompletedIds.length &&
         paidSellers.every(id => typeof id === "string" && id.trim() && !participants.has(id))
         ? paidSellers : [];
-      if (pendingShops.length && verifiedSellers.length) retirePaidGifts(verifiedSellers);
-      for (const id of verifiedSellers) participants.add(id);
+      const paidHere = resumedCompletedIds.flatMap(id => previous.get(id)?.sellerId ?? []);
+      const paidShops = new Set([...paidHere, ...verifiedSellers]);
+      if (pendingShops.length) retirePaidGifts([...paidShops]);
+      for (const id of paidShops) participants.add(id);
 
       // Carry local expiry evidence only while the same sessions are
       // accounted for. An extra payment could belong to the released shop.
@@ -849,32 +879,35 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         heldCheckout.sessionIds.every(id => ids.has(id))
         ? heldCheckout.releasedGiftSellerIds.filter(id => !participants.has(id)) : undefined;
       const skipped: unknown = data.skippedGiftSellerIds;
-      const skippedGiftSellerIds = !receiptMayBePartialRef.current && Array.isArray(skipped) &&
-        participants.size === ids.size &&
-        skipped.every(id => typeof id === "string" && id.trim() && !participants.has(id))
-        ? skipped : released;
-      if (resumedProcessingSessions.length > 0) {
-        const heldEntries = [
-          ...resumedSecrets.map((entry) => ({
-            sellerId: entry.sellerId,
-            sessionId: entry.sessionId,
-          })),
-          ...resumedProcessingSessions,
-        ];
+      let skippedGiftSellerIds = released;
+      if (!receiptMayBePartialRef.current) {
+        if (Array.isArray(skipped) && participants.size === ids.size &&
+            skipped.every(id => typeof id === "string" && id.trim() && !participants.has(id))) {
+          skippedGiftSellerIds = skipped;
+        } else if (expectedId && ids.size === previous.size + completedSessionIds.size) {
+          skippedGiftSellerIds = clientSecrets[0].skippedGiftSellerIds?.filter(id => !participants.has(id));
+        }
+      }
+      if (processing.length || (resumedSecrets.length && !address)) {
+        // Hold only identifiers. Never keep the credentials for a shop
+        // that cannot currently accept payment.
         setClientSecrets([]);
-        setCurrentPaymentIndex(0);
         setCompletedSessionIds(new Set(resumedCompletedIds));
         setHeldCheckout({
-          sellerIds: heldEntries.map((entry) => entry.sellerId),
-          sessionIds: heldEntries.map((entry) => entry.sessionId),
+          sellerIds: pendingShops.map(entry => entry.sellerId),
+          sessionIds: pendingShops.map(entry => entry.sessionId),
           cleanupOnly: true,
-          processingSessionIds: resumedProcessingSessions.map(entry => entry.sessionId),
+          ...(processing.length ? { processingSessionIds: processing } : {}),
           ...(paymentSeen ? { paymentSeen: true } : {}),
-          ...(released?.length ? { releasedGiftSellerIds: released } : {}),
+          ...(skippedGiftSellerIds?.length ? { releasedGiftSellerIds: skippedGiftSellerIds } : {}),
         });
         setStep("review");
         router.replace("/cart", { scroll: false });
-        return "processing";
+        if (processing.length) return "processing";
+        setError(
+          "We couldn’t confirm the payment or delivery details for every shop in this checkout. Cancel it before starting again.",
+        );
+        return "cleanup";
       }
       if (resumedSecrets.length === 0 && resumedCompletedIds.length > 0) {
         // A fresh URL has no checkout identity. The account lookup can fall
@@ -891,24 +924,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         replaceWithCompletedCheckout(resumedCompletedIds, skippedGiftSellerIds);
         return "resumed";
       }
-      if (!data.shippingAddress && resumedSecrets.length > 0) {
-        setClientSecrets([]);
-        setCurrentPaymentIndex(0);
-        setCompletedSessionIds(new Set(resumedCompletedIds));
-        setHeldCheckout({
-          sellerIds: resumedSecrets.map((entry) => entry.sellerId),
-          sessionIds: resumedSecrets.map((entry) => entry.sessionId),
-          ...(paymentSeen ? { paymentSeen: true } : {}),
-          ...(released?.length ? { releasedGiftSellerIds: released } : {}),
-          cleanupOnly: true,
-        });
-        setStep("review");
-        router.replace("/cart", { scroll: false });
-        setError(
-          "We couldn’t confirm the payment or delivery details for every shop in this checkout. Cancel it before starting again.",
-        );
-        return "cleanup";
-      }
       if (paymentSeen && !resumedSecrets.length) {
         setResumeIssue({ recentReceipt: null });
         return "failed";
@@ -916,7 +931,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (!data.shippingAddress || resumedSecrets.length === 0) {
         setHeldCheckout(null);
         setClientSecrets([]);
-        setCurrentPaymentIndex(0);
         clearCompletedCheckoutSessions();
         setStep("review");
         router.replace("/cart", { scroll: false });
@@ -929,14 +943,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       setClientSecrets(resumedSecrets.map(entry => ({
         ...entry,
         ...(paymentSeen ? { paymentSeen: true } : {}),
-        resumed: true,
+        resumed: !submitted || previous.get(entry.sessionId)?.resumed === true,
         partialHistory: receiptMayBePartialRef.current,
         skippedGiftSellerIds,
       })));
-      setCurrentPaymentIndex(0);
       setCompletedSessionIds(new Set(resumedCompletedIds));
       setStep("payment");
-      router.replace("/cart?step=payment", { scroll: false });
+      if (!submitted) router.replace("/cart?step=payment", { scroll: false });
       return "resumed";
     } catch {
       if (generation !== resumeGenerationRef.current || signal.aborted || accountSignal.aborted) return "aborted";
@@ -1144,8 +1157,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     if (step === "payment") {
       // Leaving payment must release the hold, as "Back to shipping" does. Once a
       // payment has gone through, that button refuses, so stay put.
-      if (completedSessionIds.size > 0)
+      if (completedSessionIds.size > 0 || submittedPaymentRef.current) {
         router.replace("/cart?step=payment", { scroll: false });
+        return;
+      }
       void handleReturnToShippingFromPayment();
       return;
     }
@@ -1341,7 +1356,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     clearCartSessionStorage();
     setSelectedRates({});
     setClientSecrets([]);
-    setCurrentPaymentIndex(0);
     clearCompletedCheckoutSessions();
   }
 
@@ -1598,7 +1612,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return (
       <CartEmptyState
         title={signIn ? "Sign in to check your payment" : changedHold ? "This checkout changed" : "We couldn’t confirm your payment status"}
-        description="Check your orders before paying again. If you see a charge but no order, contact support."
+        description={resumeIssue === "rate-limit"
+          ? "Wait a minute before checking payment status again. You can view your orders now. If you see a charge but no order, contact support."
+          : "Check your orders before paying again. If you see a charge but no order, contact support."}
       >
         {signIn ? (
           <Link href={signInPathForRedirect("/cart?step=payment")} className="btn btn-primary">
@@ -2252,8 +2268,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
 
       if (attempt !== checkoutAttemptRef.current) return;
+      if (choosingMakers && chosenMakers !== null && secrets.every(entry => !entry.resumed && selectedMakers.has(entry.sellerId))) {
+        const skipped = cartGroups.map(shop => shop.sellerId).filter(id => !selectedMakers.has(id));
+        for (const entry of secrets) entry.skippedGiftSellerIds = skipped;
+      }
       setClientSecrets(secrets);
-      setCurrentPaymentIndex(0);
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
@@ -2304,7 +2323,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (reviewCart || openedSessionIds.length > 0) {
         clearCartSessionStorage();
         setClientSecrets([]);
-        setCurrentPaymentIndex(0);
         clearCompletedCheckoutSessions();
       }
       // An updated picker shows the old price and requests a new choice.
@@ -2389,7 +2407,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       clearCartSessionStorage();
       setClientSecrets([]);
-      setCurrentPaymentIndex(0);
       clearCompletedCheckoutSessions();
       setSelectedRates({});
       if (clientSecrets.some(entry => entry.paymentSeen)) {
@@ -2407,11 +2424,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   }
 
   const itemCount = checkoutItems.reduce((sum, item) => sum + reviewQuantity(item), 0);
-  // A restored list starts at the first open form, whereas an uninterrupted
-  // list still includes forms already completed in this tab.
+  const currentPayment = clientSecrets[0];
   const paymentNumber = completedSessionIds.size + 1;
-  const paymentCount = completedSessionIds.size + clientSecrets.length - currentPaymentIndex;
-  const partialHistory = clientSecrets[currentPaymentIndex]?.partialHistory;
+  const paymentCount = completedSessionIds.size + clientSecrets.length;
+  const partialHistory = currentPayment?.partialHistory;
   const separatePayments = groups.length > 1 && !hasMixedCurrencies && !heldCheckout ? (
     <p className="text-sm text-neutral-700">
       You’ll pay each maker separately. Each payment places an order with that maker.
@@ -2689,7 +2705,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                 clearCartSessionStorage({ includeAddress: true });
                 setSelectedRates({});
                 setClientSecrets([]);
-                setCurrentPaymentIndex(0);
                 clearCompletedCheckoutSessions();
                 setStep("shipping");
                 router.push("/cart?step=shipping", { scroll: false });
@@ -2872,75 +2887,58 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         </div>
       )}
 
-      {step === "payment" && clientSecrets.length > 0 && (
+      {step === "payment" && currentPayment && (
         <div className="mx-auto max-w-[44rem] space-y-6">
           {shippingAddress && (
             <div className="mb-6 p-3 rounded-md bg-[#EFEAE0]">
-              {clientSecrets[currentPaymentIndex]?.pickup
+              {currentPayment.pickup
                 ? <PickupSummary />
                 : <CheckoutAddressSummary address={shippingAddress} />}
             </div>
           )}
 
-          {clientSecrets[currentPaymentIndex]?.resumed && (
+          {currentPayment.resumed && (
             <p role="status" className="mb-3 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-sm text-neutral-700">
               You’re continuing an earlier checkout. Check the items, delivery details and total before paying.
             </p>
           )}
-          {(partialHistory || clientSecrets[currentPaymentIndex]?.paymentSeen) && (
+          {(partialHistory || currentPayment.paymentSeen) && (
             <p role="status" className="text-sm text-neutral-700">
               {partialHistory ? "We couldn’t verify every earlier payment." : "We found a recent payment."} Check{" "}
               <Link href="/account/orders" prefetch={false} className="underline underline-offset-4">your orders</Link>{" "}
               before paying again.
             </p>
           )}
-          {currentPaymentIndex < clientSecrets.length ? (
-            <div inert={rollingBackCheckout} aria-busy={rollingBackCheckout}>
-              <EmbeddedCheckoutPanel
-                key={paymentView + ":" + clientSecrets[currentPaymentIndex].sessionId}
-                clientSecret={clientSecrets[currentPaymentIndex].secret}
-                sellerName={clientSecrets[currentPaymentIndex].sellerName}
-                currentIndex={paymentNumber}
-                totalCount={partialHistory ? null : paymentCount}
-                onComplete={() => {
-                  if (accountSignal.aborted || !routeActiveRef.current || !activePaymentId || paymentView !== paymentViewRef.current) return;
-                  const pending = paymentRollbackRef.current;
-                  if (pending?.id === activePaymentId) {
-                    pending.completed = true;
-                    return;
-                  }
-                  if (activePaymentIdRef.current !== activePaymentId) return;
-                  activePaymentIdRef.current = null;
-                  flushSync(() => {
-                    markCheckoutSessionCompleted(
-                      clientSecrets[currentPaymentIndex]?.sessionId,
-                    );
-                  });
-                  if (currentPaymentIndex < clientSecrets.length - 1) {
-                    retirePaidGifts([clientSecrets[currentPaymentIndex].sellerId]);
-                    setCurrentPaymentIndex((prev) => prev + 1);
-                  } else {
-                    // All payments complete — clean up and redirect
-                    const sessionIds = [...new Set([
-                      ...Array.from(completedSessionIds),
-                      ...clientSecrets.map((entry) => entry.sessionId),
-                    ])];
-                    const skipped = choosingMakers && chosenMakers !== null &&
-                      clientSecrets.every(entry => !entry.resumed && selectedMakers.has(entry.sellerId))
-                      ? cartGroups.map(shop => shop.sellerId).filter(id => !selectedMakers.has(id))
-                      : clientSecrets[currentPaymentIndex].skippedGiftSellerIds;
-                    replaceWithCompletedCheckout(sessionIds, skipped);
-                  }
-                }}
-              />
-            </div>
-          ) : (
-            <div className="text-center py-8">
-              <p className="text-neutral-600">
-                All payments complete. Redirecting...
-              </p>
-            </div>
-          )}
+          <div inert={rollingBackCheckout} aria-busy={rollingBackCheckout}>
+            <EmbeddedCheckoutPanel
+              key={paymentView + ":" + currentPayment.sessionId}
+              clientSecret={currentPayment.secret}
+              sellerName={currentPayment.sellerName}
+              currentIndex={paymentNumber}
+              totalCount={partialHistory ? null : paymentCount}
+              onComplete={() => {
+                if (accountSignal.aborted || !routeActiveRef.current || !activePaymentId || paymentView !== paymentViewRef.current) return;
+                const pending = paymentRollbackRef.current;
+                if (pending?.id === activePaymentId) {
+                  pending.completed = true;
+                  return;
+                }
+                if (activePaymentIdRef.current !== activePaymentId) return;
+                activePaymentIdRef.current = null;
+                if (clientSecrets.length > 1) {
+                  // A sibling may have expired, been paid in another tab,
+                  // or lost its payout destination during this payment.
+                  submittedPaymentRef.current = activePaymentId;
+                  void resumeOpenCartCheckout(routeSignal());
+                  return;
+                }
+                // The receipt page verifies the final payment directly.
+                replaceWithCompletedCheckout(
+                  [...completedSessionIds, activePaymentId], currentPayment.skippedGiftSellerIds,
+                );
+              }}
+            />
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-neutral-600">
             {completedSessionIds.size === 0 ? (
@@ -2949,7 +2947,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                 disabled={rollingBackCheckout}
                 className="hover:text-neutral-900"
               >
-                {clientSecrets[currentPaymentIndex]?.paymentSeen
+                {currentPayment.paymentSeen
                   ? rollingBackCheckout ? "Cancelling..." : "Cancel remaining checkout"
                   : rollingBackCheckout ? "Returning..." : "← Back to shipping"}
               </button>

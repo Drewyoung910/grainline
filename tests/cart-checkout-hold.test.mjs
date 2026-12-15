@@ -1,3 +1,4 @@
+import { checkoutSellers, compile, delivery, resumeRoute } from "./helpers/cart-resume-route.mjs";
 import { z as rollbackZod } from "zod";
 import { validCheckoutDestination } from "../src/lib/checkoutAddress.ts";
 import { isPickupRateObjectId } from "../src/lib/shippingQuoteState.ts";
@@ -137,15 +138,6 @@ test("an open session is a hold; a finished one is not", () => {
   assert.equal(giftNote.match(/disabled=\{disabled\}/g)?.length, 3);
 });
 
-function compile(source) {
-  return ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-    },
-  }).outputText;
-}
-
 test("an open payment that expires during the last cart check cannot be returned", async () => {
   let clock = 1_800_000_000_000;
   const f = resumeRoute({
@@ -179,182 +171,6 @@ test("cart recovery requires the published reservation even for a completed or e
     }
   }
 });
-
-function resumeRoute({
-  destinationCheck = async (_buyer, shops) => shops.every(shop => shop.sellerStripeAccountId === "acct_active"),
-  allow = () => true,
-  retrieveFails = false,
-  sessionOverrides = {},
-  metadataOverrides = {},
-  completedRows = [],
-  pastSession,
-  blocked = false,
-  sessionConfigs,
-  unheldSellers = [],
-  now = Date.now,
-  beforeLock,
-  beforeRetrieve,
-} = {}) {
-  const path = "src/app/api/cart/checkout/resume/route.ts";
-  const group = "6f1d6a5e-6d7b-4c58-9d55-2f1e7f6f0a11";
-  const hash = "A".repeat(32);
-  const configs = sessionConfigs ?? [
-    {
-      sellerId: "seller",
-      sellerName: "Maker",
-      sellerUserId: "maker",
-      sessionId: "cs_1",
-      clientSecret: "cs_1_secret_x",
-      status: "open",
-      paymentStatus: "unpaid",
-    },
-  ];
-  const state = {
-    limiters: [],
-    completedLookups: 0,
-    retrieved: [],
-    retrieveOptions: null,
-    logged: 0,
-  };
-  const checkoutLimiter = { name: "checkout" };
-  const readLimiter = { name: "read" };
-  const stub = () =>
-    new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
-  const dependencies = {
-    "@/lib/checkoutAddress": { validCheckoutDestination },
-    "@/lib/shippingQuoteState": { isPickupRateObjectId },
-    "@/lib/concurrency": { mapWithConcurrency },
-    "@/lib/checkoutStockReservationRepairState": repairPolicy,
-    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
-    "@/lib/ensureUser": {
-      ensureUserByClerkId: async () => ({ id: "buyer" }),
-      isAccountAccessError: () => false,
-    },
-    "@/lib/checkoutSessionLock": {
-      cartCheckoutLockKey: (_cartId, sellerId) => `lock:${sellerId}`,
-      getCheckoutLock: async (checkoutLockKey) => {
-        await beforeLock?.(checkoutLockKey);
-        const config = configs.find(
-          (candidate) => `lock:${candidate.sellerId}` === checkoutLockKey,
-        );
-        return config
-          ? {
-              state: config.lockState ?? "ready",
-              reservationId: config.reservationId,
-              payloadHash: hash,
-              sessionId: config.sessionId,
-              clientSecret: config.clientSecret,
-            }
-          : null;
-      },
-    },
-    "@/lib/stripe": {
-      stripe: {
-        checkout: {
-          sessions: {
-            retrieve: async (id, _params, options) => {
-              state.retrieved.push(id);
-              state.retrieveOptions = options;
-              await beforeRetrieve?.(id, options);
-              if (retrieveFails) throw new Error("Stripe timed out");
-              const config = configs.find(
-                (candidate) => candidate.sessionId === id,
-              );
-              if (!config && pastSession) return typeof pastSession === "function" ? pastSession(id) : pastSession;
-              if (!config) throw new Error("Unknown Session");
-              return {
-                id,
-                mode: "payment", ui_mode: "embedded", livemode: false,
-                status: config.status,
-                expires_at: Math.floor(now() / 1000) + 1800,
-                payment_status: config.paymentStatus,
-                client_secret: config.clientSecret,
-                metadata: {
-                  buyerId: "buyer",
-                  cartId: "cart",
-                  sellerId: config.sellerId,
-                  sellerStripeAccountId: "acct_active",
-                  checkoutLockKey: `lock:${config.sellerId}`,
-                  checkoutPayloadHash: hash,
-                  checkoutGroupId: group,
-                  checkoutReservationId: "reservation",
-                  ...metadataOverrides,
-                  ...config.metadata,
-                },
-                ...sessionOverrides,
-              };
-            },
-          },
-        },
-      },
-    },
-    "@/lib/ratelimit": {
-      checkoutRatelimit: checkoutLimiter,
-      cartReadRatelimit: readLimiter,
-      safeRateLimit: async (limiter, key) => {
-        state.limiters.push(limiter.name);
-        return { success: allow(key), reset: 0 };
-      },
-      rateLimitResponse: () => Response.json({}, { status: 429 }),
-    },
-    "@/lib/privateResponse": {
-      privateJson: (body, init) => Response.json(body, init),
-      privateResponse: (response) => response,
-    },
-    "@/lib/httpStatus": { HTTP_STATUS },
-    "@/lib/sellerCheckoutPrivateAccess": { checkoutDestinationsMatch: destinationCheck },
-    "@/lib/cartOwnerAccess": {
-      ownerCartForCheckoutResume: async () => ({
-        id: "cart",
-        items: [...configs, ...unheldSellers.map(sellerId => ({ sellerId }))].map((config) => ({
-          listing: {
-            id: "piece_" + config.sellerId,
-            sellerId: config.sellerId,
-            seller: {
-              displayName: config.sellerName,
-              userId: config.sellerUserId,
-            },
-          },
-        })),
-      }),
-    },
-    "@/lib/checkoutStockReservationAuthority": {
-      resumeCheckoutStockReservations: async () => {
-        state.completedLookups += 1;
-        return completedRows;
-      },
-    },
-    "@/lib/blocks": { getBlockedUserIdsFor: async () => new Set(blocked ? ["maker"] : []) },
-    "@/lib/serverErrorLogger": {
-      logServerError: () => {
-        state.logged += 1;
-      },
-    },
-  };
-  const exports = {};
-  vm.runInNewContext(
-    compile(readFileSync(path, "utf8")),
-    {
-      Date: { now },
-      exports,
-      Response,
-      URL,
-      Map,
-      Set,
-      Array,
-      console,
-      require: (name) => dependencies[name] ?? stub(),
-    },
-    { filename: path },
-  );
-  return {
-    state,
-    get: (query = "") =>
-      exports.GET(
-        new Request(`https://example.test/api/cart/checkout/resume${query}`),
-      ),
-  };
-}
 
 function rollbackRoute(sessions) {
   const path = "src/app/api/cart/checkout/rollback/route.ts";
@@ -440,11 +256,6 @@ test("the cart's question on load spends no checkout attempts and looks up no fi
     sessionIds: ["cs_1"],
   });
 });
-
-const delivery = {
-  quotedToName: "Test Buyer", quotedToLine1: "1 Sample", quotedToLine2: "Unit 3",
-  quotedToCity: "Austin", quotedToState: "TX", quotedToPostalCode: "78701", quotedToPhone: "5550100",
-};
 
 test("cart hold discovery returns only handles, never a payment secret or delivery details", async () => {
   const subject = resumeRoute({ metadataOverrides: delivery });
@@ -632,7 +443,6 @@ test("mixed cart resume preserves open, processing, and paid sessions without ex
     setNeedsSignIn() {},
     setShippingAddress() {},
     setClientSecrets: (value) => calls.push(["secrets", value]),
-    setCurrentPaymentIndex() {},
     setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
     clearCompletedCheckoutSessions() {},
     setStep: (value) => calls.push(["step", value]),
@@ -745,7 +555,6 @@ test("a stale checkout resume clears its held controls and explains how to resta
     clearCompletedCheckoutSessions: () => calls.push(["clearCompleted"]),
     setShippingAddress() {},
     setClientSecrets: (value) => calls.push(["secrets", value]),
-    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
     setCompletedSessionIds() {},
     setStep: (value) => calls.push(["step", value]),
     setHeldCheckout: (value) => calls.push(["setHeld", value]),
@@ -773,7 +582,6 @@ test("a stale checkout resume clears its held controls and explains how to resta
       [
         "setHeld",
         "secrets",
-        "index",
         "clearCompleted",
         "step",
         "replace",
@@ -782,7 +590,6 @@ test("a stale checkout resume clears its held controls and explains how to resta
     [
       ["setHeld", null],
       ["secrets", []],
-      ["index", 0],
       ["clearCompleted"],
       ["step", "review"],
       ["replace", "/cart"],
@@ -802,7 +609,6 @@ test("an open checkout without delivery details becomes cleanup-only", async () 
     setNeedsSignIn() {},
     setShippingAddress() {},
     setClientSecrets: (value) => calls.push(["secrets", value]),
-    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
     setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
     clearCompletedCheckoutSessions() {},
     setStep: (value) => calls.push(["step", value]),
@@ -866,7 +672,6 @@ test("a complete-but-unpaid checkout becomes a non-cancellable processing hold",
     setNeedsSignIn() {},
     setShippingAddress() {},
     setClientSecrets: (value) => calls.push(["secrets", value]),
-    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
     setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
     clearCompletedCheckoutSessions() {},
     setStep: (value) => calls.push(["step", value]),
@@ -922,7 +727,6 @@ test("malformed resume entries never reach the payment panel", async () => {
     setNeedsSignIn() {},
     setShippingAddress() {},
     setClientSecrets: (value) => calls.push(["secrets", value]),
-    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
     setCompletedSessionIds() {},
     clearCompletedCheckoutSessions: () => calls.push(["clearCompleted"]),
     setStep: (value) => calls.push(["step", value]),
@@ -1117,7 +921,6 @@ function runFailedRollbackRecovery(rollback, attemptedSecrets) {
     },
     setHeldCheckout: (value) => calls.push(["held", value]),
     setClientSecrets: (value) => calls.push(["secrets", value]),
-    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
     setStep: (value) => calls.push(["step", value]),
     router: { replace: (url) => calls.push(["replace", url]) },
     replaceWithCompletedCheckout: (ids) => calls.push(["receipt", ids]),
@@ -1336,7 +1139,6 @@ test("a mixed rollback after partial checkout creation requires cancellation bef
     clearCartSessionStorage: () => calls.push(["clearStorage"]),
     setSelectedRates() {},
     setClientSecrets: (value) => calls.push(["secrets", value]),
-    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
     rollbackCheckoutSessions: async (ids) => {
       calls.push(["rollback", ids]);
       return {
@@ -1406,7 +1208,6 @@ test("Back from payment removes released sessions and keeps failed cancellation 
     clearCartSessionStorage: () => calls.push(["clearStorage"]),
     setClientSecrets: (update) =>
       calls.push(["secrets", update(originalSecrets)]),
-    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
     clearCompletedCheckoutSessions() {},
     setStep: (value) => calls.push(["step", value]),
     router: { replace: (url) => calls.push(["replace", url]) },
@@ -1570,7 +1371,6 @@ test("changing a held line releases the hold before the server judges the change
     clearCartSessionStorage() {},
     setSelectedRates() {},
     setClientSecrets() {},
-    setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
   const names = Object.keys(withCheckoutRefs(scope));
@@ -1614,7 +1414,6 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
     clearCartSessionStorage() {},
     setSelectedRates() {},
     setClientSecrets() {},
-    setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
   const names = Object.keys(withCheckoutRefs(scope));
@@ -1648,7 +1447,6 @@ test("a finished checkout replaces the payment step, so Back can leave the recei
     clearCartSessionStorage() {},
     setShippingAddress() {},
     setClientSecrets() {},
-    setCurrentPaymentIndex() {},
     clearCartGiftNotes() {},
     setCompletedSessionIds() {},
     setStep() {},
@@ -1718,7 +1516,6 @@ test("accepting new prices ends a checkout built on the old ones, before the upd
     clearCartSessionStorage() {},
     setSelectedRates() {},
     setClientSecrets() {},
-    setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
   const names = Object.keys(withCheckoutRefs(scope));
@@ -1767,7 +1564,6 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
     clearCartSessionStorage() {},
     setSelectedRates() {},
     setClientSecrets() {},
-    setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
   const names = Object.keys(withCheckoutRefs(scope));
@@ -1817,7 +1613,6 @@ test("a failed hold release keeps the hold visible and does not mutate the cart"
     clearCartSessionStorage() {},
     setSelectedRates() {},
     setClientSecrets() {},
-    setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
   const names = Object.keys(withCheckoutRefs(scope));
@@ -1846,7 +1641,6 @@ test("a payment finished during a status check makes that check's answer stale",
     setNeedsSignIn() {},
     setShippingAddress() {},
     setClientSecrets: (value) => calls.push(["secrets", value]),
-    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
     setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
     clearCompletedCheckoutSessions() {},
     setStep: (value) => calls.push(["step", value]),
@@ -1909,7 +1703,6 @@ test("accepting updated prices runs once at a time and reloads after a partial f
     clearCartSessionStorage() {},
     setSelectedRates() {},
     setClientSecrets() {},
-    setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
   const names = Object.keys(withCheckoutRefs(scope));
@@ -1927,14 +1720,6 @@ test("accepting updated prices runs once at a time and reloads after a partial f
   assert.equal(errors.at(-1), "That item's price changed again.", "the refusal survives the reload");
   assert.equal(scope.acceptingPricesRef.current, false);
 });
-
-function checkoutSellers(count) {
-  return Array.from({ length: count }, (_, i) => ({
-    sellerId: `seller${i}`, sellerUserId: `owner${i}`, sellerName: `Shop ${i}`,
-    sessionId: `cs_${i}`, clientSecret: `cs_${i}_secret_x`, status: "open", paymentStatus: "unpaid",
-    metadata: { ...delivery, quotedToLine1: `Address ${i}` },
-  }));
-}
 
 for (const processing of [false, true]) {
   for (const reverse of [false, true]) {

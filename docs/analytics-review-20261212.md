@@ -2099,3 +2099,29 @@ The broader run passed 3,076 checks across 187 selected files without skips. Non
 **Checks.** All 3,184 tests in the 192-file selection passed without skips, including the focused checkout regressions. TypeScript, scoped ESLint and the four backlog checks passed.
 
 **Limits.** The [staging checks](deferred-launch-backlog.md#december-13-reservation-repair), full release build and CI remain outstanding.
+
+### December 15 payment between makers
+
+**Scope.** Two groups of locally reproduced checkout defects fixed. Zero stale findings closed. No unvetted reports reclassified. This pass adds a staging check to the [launch backlog](deferred-launch-backlog.md#december-13-reservation-repair). No new database privileges, schema changes, provider configuration, telemetry or production changes.
+
+**Before.** The same eleven component scenarios failed against both main at `545ce55c9b8765155efe29bfd6c448ba5264324a` and the local candidate at `8113137d6`. The cart exposed a cached second payment as soon as the first form called back. A detached Buy Now form could navigate to a receipt after history restoration reopened the same session. These tests demonstrate incorrect form and navigation decisions. They provide no evidence of duplicate charges.
+
+**Decision.** Keep separate orders and payments per maker. A client-side index cannot tell whether another shop was already paid, expired or reconnected during the first payment. Reuse the existing authenticated cart recovery route to verify the next form. [Stripe distinguishes session completion from payment status](https://docs.stripe.com/api/checkout/sessions/object). A submitted session must return as paid or processing. During processing, retain only shop and session identifiers for pending payments. On uncertainty give the buyer a status check, orders and support. Never automatically cancel a submitted payment. The receipt page independently verifies the last session, so a single-shop payment incurs no extra request.
+
+**Continuity.** Allow the server to reorder the remaining shops and skip an expired sibling with an incomplete receipt warning. Bind every remaining form to its shop and session, checking the secret and pickup choice while the original credentials are available. Keep the payment URL on Back while verification runs. Retire confirmed shops’ gift notes and preserve verified skipped-shop drafts. In Buy Now each form has its own lifetime, even when the same session reopens. A stale callback cannot close the new panel. No credentials are persisted.
+
+**Cost.** Each transition adds one status request. There is no automatic polling. The route may reread all ten sessions on each request. A separate local exercise through the same route kept all locks present. The results below exclude initial restoration, creating payments and opening the receipt. Counts are simulated calls, not elapsed times or billing estimates.
+
+| Makers | Intermediate checks | Session reads | Shop destinations checked |
+| ---: | ---: | ---: | ---: |
+| 1 | 0 | 0 | 0 |
+| 2 | 1 | 2 | 1 |
+| 3 | 2 | 6 | 3 |
+| 5 | 4 | 20 | 10 |
+| 10 | 9 | 90 | 45 |
+
+An initial restore adds one more status request. The existing recovery limit is ten requests per buyer per minute shared with Buy Now, separate from payment creation. When recovery is rate-limited the buyer sees how long to wait and can check orders immediately. Check latency, throttling and provider capacity in staging before increasing the shop limit or enabling wider use. A separate endpoint would duplicate the rules for holds, payment state and seller account changes.
+
+**Evidence.** A separate rate-limit test also failed against main and the initial handoff implementation. The first rerun exposed five fixtures that assumed instant advancement and a stale source check. Additional cases found a mismatched URL on Back, an incorrect earlier-checkout notice and a lost shop binding after processing. A shared route fixture now exercises the real cart with the real recovery handler across ten shops, processing, expiry, reconnect and webhook lock removal. Its first array comparison needed normalization across the test VM boundary. The disposable PostgreSQL 17 rehearsal separately exercised distinct database logins, access drift checks, checkout writes through signed webhook replay, variants, per-unit shipping, seller reconnects, refund claims and interrupted labels. Provider and account responses were simulated. These runs do not cover a real payment iframe or production data.
+
+**Final checks.** The 24 targeted cases used the same harness and candidate recovery route throughout, changing only the cart and Buy Now components. Their source bytes matched each named commit. Of these cases, 23 failed with main’s components and 22 with the previous candidate’s. All 24 passed after the change. Several cases exercise the same defect. The final 192-file selection passed 3,208 tests without skips, including the 554 focused tests. TypeScript, scoped ESLint and four launch backlog checks passed. The real browser and provider exercise, full release build and CI remain outstanding.

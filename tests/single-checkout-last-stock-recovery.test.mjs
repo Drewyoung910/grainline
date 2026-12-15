@@ -708,8 +708,8 @@ describe("single-checkout last-stock recovery", () => {
   it("resumes a Buy Now payment before requesting a fresh shipping quote", () => {
     const modal = source("src/components/BuyNowCheckoutModal.tsx");
     assert.match(modal, /api\/cart\/checkout\/single\/resume\?listingId=/);
-    assert.match(modal, /sessionIdRef\.current = data\.sessionId/);
-    assert.match(modal, /setClientSecret\(data\.clientSecret\)/);
+    assert.match(modal, /activeFormRef\.current = form/);
+    assert.match(modal, /setPaymentForm\(form\)/);
     assert.match(modal, /setStep\("payment"\)/);
     assert.match(modal, /data\.processingSessionId/);
     assert.match(modal, /Your payment is still processing/);
