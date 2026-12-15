@@ -61,7 +61,11 @@ export function isCheckoutFormReply(value: unknown): value is {
 // payment panel to reopen, including when another tab won acquisition.
 export function isReadyCheckoutLock(lock: {
   state?: unknown; sessionId?: unknown; clientSecret?: unknown; payloadHash?: unknown; reservationId?: unknown;
-} | null): lock is { state: "ready"; sessionId: string; clientSecret: string; payloadHash: string; reservationId?: string } {
+  formHash?: unknown;
+} | null): lock is {
+  state: "ready"; sessionId: string; clientSecret: string; payloadHash: string; reservationId?: string;
+  formHash?: unknown;
+} {
   return lock?.state === "ready" &&
     (lock.reservationId === undefined || (typeof lock.reservationId === "string" && !!lock.reservationId.trim())) &&
     typeof lock.payloadHash === "string" && /^[A-Za-z0-9_-]{32}$/.test(lock.payloadHash) &&

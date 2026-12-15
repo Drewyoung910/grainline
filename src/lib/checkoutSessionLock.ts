@@ -74,7 +74,8 @@ export async function markCheckoutLockReady(
   sessionId: string,
   clientSecret: string | null,
   reservationId: string,
-): Promise<boolean> {
+  formHash: string,
+): Promise<boolean | null> {
   const lock: CheckoutLock = {
     state: "ready",
     payloadHash,
@@ -82,13 +83,16 @@ export async function markCheckoutLockReady(
     createdAt: Date.now(),
     sessionId,
     reservationId,
+    formHash,
     clientSecret,
   };
   const result = await markCheckoutLockReadyScript.eval(
     [key],
     [payloadHash, ownerToken, JSON.stringify(lock), String(CHECKOUT_LOCK_TTL_SECONDS)],
   );
-  return result === 1;
+  // Only a definite rejection permits the creator to unwind the session.
+  // Replayed writes (2) and unrecognized replies need normal recovery.
+  return result === 1 ? true : result === 0 ? false : null;
 }
 
 export async function releaseCheckoutLock(key: string | null | undefined, expectedSessionId: string): Promise<boolean> {

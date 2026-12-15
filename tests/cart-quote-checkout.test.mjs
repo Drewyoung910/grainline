@@ -757,6 +757,7 @@ test("separate package checkout produces two sessions the direct receipt can ver
   const items = [line("oak", 2), line("maple", 1, { sellerId: "other" })];
   const sessions = [];
   const created = Math.floor(Date.now() / 1000);
+  const formHashes = [];
   for (const item of items) {
     const sellerId = item.listing.sellerId;
     // Quote reads filter to one seller. Checkout rechecks the full cart.
@@ -778,6 +779,8 @@ test("separate package checkout produces two sessions the direct receipt can ver
     });
     assert.equal(response.status, 200, JSON.stringify(await response.json()));
     assert.equal(fixture.state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, sellerId === "seller" ? 12200 : 6100);
+    assert.match(fixture.state.formHash, /^[A-Za-z0-9_-]{43}$/);
+    formHashes.push(fixture.state.formHash);
   }
   // Model only the provider's transition to paid and its distinct IDs.
   const [earlier, last] = sessions.map((session, i) => ({
@@ -792,9 +795,9 @@ test("separate package checkout produces two sessions the direct receipt can ver
     sessionConfigs: [{
       ...checkoutSellers(1)[0], sellerId: last.metadata.sellerId, sessionId: last.id,
       clientSecret: last.id + "_secret_fixture", payloadHash: last.metadata.checkoutPayloadHash,
-      reservationId: last.metadata.checkoutReservationId, metadata: last.metadata,
+      reservationId: last.metadata.checkoutReservationId, metadata: last.metadata, formHash: formHashes[1],
     }],
-    sessionOverrides: { created },
+    sessionOverrides: { created, expires_at: last.expires_at, currency: last.currency },
     completedRows: [{ stripeSessionId: earlier.id, checkoutGroupId: earlier.metadata.checkoutGroupId }],
     pastSession: earlier,
   });

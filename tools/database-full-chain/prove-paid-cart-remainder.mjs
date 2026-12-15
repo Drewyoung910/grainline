@@ -67,14 +67,18 @@ async function paidGiftInput(f, seller, cart, price) {
   assert.equal(response.status, 200);
   const { sessionId, clientSecret } = await response.json();
 
+  assert.match(state.formHash, /^[A-Za-z0-9_-]{43}$/);
   // Freeze the original shop projection to model a reconnect between the
   // first seller read and the last runtime check before returning the form.
   async function retry(destinationCheck, allowed) {
     const attempt = checkoutRouteFixture(routePath, {
       ...options, destinationCheck,
       existingLock: { state: "ready", sessionId, clientSecret, reservationId: f.reservationId,
-        payloadHash: state.metadata.checkoutPayloadHash },
-      retrieveSession: async current => ({ ...current, metadata: state.metadata }),
+        payloadHash: state.metadata.checkoutPayloadHash, formHash: state.formHash },
+      retrieveSession: async current => ({
+        ...current, currency: "usd", amount_subtotal: itemsCents + (price ?? 0),
+        expires_at: state.expiresAt, metadata: state.metadata,
+      }),
     });
     const result = await attempt.post(fields);
     const body = await result.json();

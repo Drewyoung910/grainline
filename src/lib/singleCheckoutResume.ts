@@ -1,3 +1,4 @@
+import { matchesCheckoutForm, type CheckoutForm } from "./checkoutForm.ts";
 import { isPickupRateObjectId } from "./shippingQuoteState.ts";
 import { checkoutFormCurrent, isReadyCheckoutLock, matchesLockedReservation, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
 import {
@@ -8,21 +9,20 @@ import {
 type ReadyCheckoutLock = {
   state?: unknown;
   reservationId?: unknown;
+  formHash?: unknown;
   payloadHash?: unknown;
   sessionId?: unknown;
   clientSecret?: unknown;
 };
 
-type CheckoutSession = {
+type CheckoutSession = CheckoutForm & {
   id?: unknown;
   status?: unknown;
-  expires_at?: unknown;
   payment_status?: unknown;
   mode?: unknown;
   livemode?: unknown;
   ui_mode?: unknown;
   client_secret?: unknown;
-  metadata?: Record<string, string> | null;
 };
 
 export type SingleCheckoutResumeResult =
@@ -165,7 +165,7 @@ export function resolveSingleCheckoutResume(
 
   // The buyer may still release their exact reservation. Never expose
   // the original form, or authorize cancellation from a partial binding.
-  if (metadata.sellerStripeAccountId !== expected.sellerStripeAccountId) {
+  if (metadata.sellerStripeAccountId !== expected.sellerStripeAccountId || !matchesCheckoutForm(lock, session)) {
     return metadata.checkoutReservationId && CHECKOUT_ID_PATTERN.test(metadata.checkoutReservationId)
       ? "cancel_only" : null;
   }

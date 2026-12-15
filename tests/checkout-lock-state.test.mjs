@@ -114,34 +114,28 @@ describe("checkout lock state guards", () => {
       const route = source(path);
       assert.match(route, /releasePreparingCheckoutLock/);
       assert.doesNotMatch(route, /releaseCheckoutLock\(checkoutLockKeyValue\s*\)/);
-      const captureStart = route.indexOf("const lockContext =");
-      assert.notEqual(captureStart, -1);
-      const captureBlock = route.slice(
-        captureStart,
-        route.indexOf("};", captureStart),
-      );
-
-      assert.match(
-        route,
-        /import \{ hashIdentifierForTelemetry \} from "@\/lib\/privacyTelemetry"/,
-      );
-      assert.match(
-        captureBlock,
-        /checkoutLockKeyHash: hashIdentifierForTelemetry\(checkoutLockKeyValue\)/,
-      );
-      assert.doesNotMatch(captureBlock, /checkoutLockKey: checkoutLockKeyValue/);
+      assert.match(route, /await publishCheckout\(retry,/);
+      assert.doesNotMatch(route, /markCheckoutLockReady\(/);
     }
+    const publisher = source("src/lib/checkoutRetry.ts");
+    const captureBlock = publisher.slice(publisher.indexOf("const lockContext ="), publisher.indexOf("const ready ="));
+    assert.match(publisher, /import \{ hashIdentifierForTelemetry \} from "@\/lib\/privacyTelemetry"/);
+    assert.match(captureBlock, /checkoutLockKeyHash: hashIdentifierForTelemetry\(request\.lockKey\)/);
+    assert.doesNotMatch(captureBlock, /checkoutLockKey:|clientSecret|metadata/);
   });
 
   it("does not return live Stripe sessions after ready-transition errors", () => {
     const stockRestore = source("src/lib/checkoutStockRestore.ts");
+    const publisher = source("src/lib/checkoutRetry.ts");
+    assert.match(publisher, /if \(ready === null\) return heldCheckoutResponse\(\);/);
+    assert.match(publisher, /if \(!ready\) \{[\s\S]*?return null;\s*\}\s*\} catch \{[\s\S]*?return heldCheckoutResponse\(\);/);
+    assert.match(publisher, /if \(tooLate\(request, form\.expiresAt\)\) return heldCheckoutResponse\(\);\s*return privateJson\(\{ clientSecret: form\.clientSecret/);
     for (const path of [
       "src/app/api/cart/checkout/single/route.ts",
       "src/app/api/cart/checkout-seller/route.ts",
     ]) {
       const route = source(path);
-      assert.match(route, /if \(ready\) return privateJson\(\{ clientSecret: session\.client_secret, sessionId: session\.id \}\)/);
-      const failure = route.slice(route.indexOf("} catch (lockErr) {"));
+      const failure = route.slice(route.indexOf("if (response) return response;"));
       assert.match(failure, /checkoutConflict = true;[\s\S]*await recoverFailedCheckoutCreation\(\{[\s\S]*status: HTTP_STATUS\.CONFLICT/);
       assert.doesNotMatch(failure, /clientSecret:/);
     }

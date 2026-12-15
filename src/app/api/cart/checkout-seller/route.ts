@@ -1,7 +1,7 @@
 // src/app/api/cart/checkout-seller/route.ts
 import { auth } from "@clerk/nextjs/server";
-import { CHECKOUT_FORM_LIFETIME_SECONDS, clientSecretMatchesSession, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
-import { heldCheckoutResponse, retryCheckout } from "@/lib/checkoutRetry";
+import { CHECKOUT_FORM_LIFETIME_SECONDS, checkoutFormCurrent, clientSecretMatchesSession, matchesCheckoutAttempt, type CreatedCheckout } from "@/lib/checkoutStockReservationRepairState";
+import { heldCheckoutResponse, publishCheckout, retryCheckout } from "@/lib/checkoutRetry";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
@@ -16,7 +16,6 @@ import {
   checkoutPayloadHash,
   checkoutSessionCreateIdempotencyKey,
   getCheckoutLock,
-  markCheckoutLockReady,
   releasePreparingCheckoutLock,
   stripeRefusedCheckoutSessionCreate,
 } from "@/lib/checkoutSessionLock";
@@ -56,7 +55,7 @@ import { APP_BASE_URL } from "@/lib/appBaseUrl";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
-import { hashIdentifierForTelemetry } from "@/lib/privacyTelemetry";
+import { checkoutFormHash, matchesCheckoutForm } from "@/lib/checkoutForm";
 import { checkoutShippingPackageMetadata } from "@/lib/orderItemSnapshot";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import { cartQuantitiesByListing } from "@/lib/stockMutationState";
@@ -702,11 +701,13 @@ export async function POST(req: Request) {
       multiSellerCheckout: cartSellerCount > 1 ? "true" : "false",
     };
 
+    const expiresAt = Math.floor(Date.now() / 1000) + CHECKOUT_FORM_LIFETIME_SECONDS;
+    const formHash = checkoutFormHash(checkoutMetadata, expiresAt, currency);
     checkoutSessionCreateAttempted = true;
     const session = await stripe.checkout.sessions.create({
       ui_mode: "embedded",
       redirect_on_completion: "if_required",
-      expires_at: Math.floor(Date.now() / 1000) + CHECKOUT_FORM_LIFETIME_SECONDS,
+      expires_at: expiresAt,
       mode: "payment",
       payment_method_types: ["card"],
       return_url,
@@ -754,6 +755,9 @@ export async function POST(req: Request) {
       throw new Error("Checkout session did not match the reservation");
     }
     created = { sessionId: session.id, livemode: session.livemode, metadata: checkoutIdentity };
+    if (!checkoutFormCurrent(session.expires_at) || !matchesCheckoutForm({ formHash }, session)) {
+      throw new Error("Checkout terms or expiration did not match the requested form");
+    }
     if (!clientSecretMatchesSession(session.id, session.client_secret)) {
       throw new Error("Checkout session client secret is missing or mismatched");
     }
@@ -769,25 +773,13 @@ export async function POST(req: Request) {
         level: "warning",
         tags: { source: "checkout_stock_reservation_session", route: "cart_checkout_seller" },
       });
-    } else if (await destinationCurrent()) {
-      const lockContext = {
-        tags: { source: "checkout_lock_ready", route: "cart_checkout_seller" },
-        extra: { checkoutLockKeyHash: hashIdentifierForTelemetry(checkoutLockKeyValue) },
-      };
-      try {
-        const ready = await markCheckoutLockReady(
-          checkoutLockKeyValue,
-          payloadHash,
-          checkoutLockOwnerTokenValue,
-          session.id,
-          session.client_secret,
-          checkoutReservationId,
-        );
-        if (ready) return privateJson({ clientSecret: session.client_secret, sessionId: session.id });
-        Sentry.captureMessage("Checkout lock ready transition rejected", { ...lockContext, level: "warning" });
-      } catch (lockErr) {
-        Sentry.captureException(lockErr, lockContext);
-      }
+    } else {
+      const response = await publishCheckout(retry, {
+        route: "cart_checkout_seller", ownerToken: checkoutLockOwnerTokenValue,
+        reservationId: checkoutReservationId, sessionId: session.id,
+        clientSecret: session.client_secret, formHash, expiresAt,
+      });
+      if (response) return response;
     }
     checkoutConflict = true;
   } catch (err: unknown) {
@@ -825,6 +817,7 @@ export async function POST(req: Request) {
     }
   }
 
+  if (checkoutConflict && Date.now() >= cleanupDeadline) return heldCheckoutResponse();
   return checkoutConflict
     ? privateJson({ error: "Checkout state changed. Please try again." }, { status: HTTP_STATUS.CONFLICT })
     : privateJson({ error: "Server error creating checkout session" }, { status: HTTP_STATUS.INTERNAL_SERVER_ERROR });

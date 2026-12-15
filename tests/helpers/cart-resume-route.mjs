@@ -1,3 +1,4 @@
+import * as checkoutForm from "../../src/lib/checkoutForm.ts";
 import { validCheckoutDestination } from "../../src/lib/checkoutAddress.ts";
 import { isPickupRateObjectId } from "../../src/lib/shippingQuoteState.ts";
 import { readFileSync } from "node:fs";
@@ -83,6 +84,7 @@ export function resumeRoute({
       ensureUserByClerkId: async () => ({ id: actor.buyerId }),
       isAccountAccessError: () => false,
     },
+    "@/lib/checkoutForm": checkoutForm,
     "@/lib/checkoutSessionLock": {
       cartCheckoutLockKey: (_cartId, sellerId) => `lock:${sellerId}`,
       getCheckoutLock: async (checkoutLockKey) => {
@@ -94,6 +96,7 @@ export function resumeRoute({
           ? {
               state: config.lockState ?? "ready",
               reservationId: config.reservationId,
+              formHash: config.formHash,
               payloadHash: config.payloadHash ?? hash,
               sessionId: config.sessionId,
               clientSecret: config.clientSecret,

@@ -1,3 +1,7 @@
+import * as Sentry from "@sentry/nextjs";
+import { matchesCheckoutForm } from "@/lib/checkoutForm";
+import { markCheckoutLockReady } from "@/lib/checkoutSessionLock";
+import { hashIdentifierForTelemetry } from "@/lib/privacyTelemetry";
 import type { CheckoutLock } from "@/lib/checkoutLockState";
 import {
   checkoutFormCurrent, checkoutRecoveryOptions, isReadyCheckoutLock, matchesLockedReservation, matchesPaymentSession,
@@ -14,17 +18,65 @@ export function heldCheckoutResponse() {
   }, conflict);
 }
 
-// A ready lock can outlive payment, expiry or a lost webhook. Only an
-// identical retry needs a provider read. Never cancel or replace the winner.
-export async function retryCheckout(lock: CheckoutLock | null, expected: {
-  buyerId: string;
-  sellerId: string;
-  sellerStripeAccountId: string;
+type FormRequest = {
   lockKey: string;
   payloadHash: string;
   deadline: number;
   signal: AbortSignal;
   destinationCurrent: () => Promise<boolean>;
+};
+
+function tooLate(request: FormRequest, expiresAt: number) {
+  return request.signal.aborted || Date.now() >= request.deadline || !checkoutFormCurrent(expiresAt);
+}
+
+// Only called after binding the reservation. Null leaves cleanup to the
+// creator. Once published, another tab may already be using the form.
+export async function publishCheckout(
+  request: FormRequest,
+  form: {
+    route: "single_checkout" | "cart_checkout_seller";
+    ownerToken: string;
+    reservationId: string;
+    sessionId: string;
+    clientSecret: string;
+    formHash: string;
+    expiresAt: number;
+  },
+) {
+  if (tooLate(request, form.expiresAt) || !(await request.destinationCurrent()) ||
+      tooLate(request, form.expiresAt)) return null;
+
+  const lockContext = {
+    tags: { source: "checkout_lock_ready", route: form.route },
+    extra: { checkoutLockKeyHash: hashIdentifierForTelemetry(request.lockKey) },
+  };
+  try {
+    const ready = await markCheckoutLockReady(
+      request.lockKey, request.payloadHash, form.ownerToken, form.sessionId,
+      form.clientSecret, form.reservationId, form.formHash,
+    );
+    if (ready === null) return heldCheckoutResponse();
+    if (!ready) {
+      Sentry.captureMessage("Checkout lock ready transition rejected", { ...lockContext, level: "warning" });
+      return null;
+    }
+  } catch {
+    // A Redis error can include command arguments. Never report the
+    // serialized lock or cancel a payment another tab may have opened.
+    Sentry.captureMessage("Checkout lock publication unconfirmed", { ...lockContext, level: "warning" });
+    return heldCheckoutResponse();
+  }
+  if (tooLate(request, form.expiresAt)) return heldCheckoutResponse();
+  return privateJson({ clientSecret: form.clientSecret, sessionId: form.sessionId });
+}
+
+// A ready lock can outlive payment, expiry or a lost webhook. Only an
+// identical retry needs a provider read. Never cancel or replace the winner.
+export async function retryCheckout(lock: CheckoutLock | null, expected: FormRequest & {
+  buyerId: string;
+  sellerId: string;
+  sellerStripeAccountId: string;
 } & ({ listingId: string } | { cartId: string; checkoutGroupId: string })) {
   if (!isReadyCheckoutLock(lock) || lock.payloadHash !== expected.payloadHash) return heldCheckoutResponse();
 
@@ -59,11 +111,10 @@ export async function retryCheckout(lock: CheckoutLock | null, expected: {
       error: paid ? "Payment received. Check your orders." : "Your payment is still processing.",
     }, conflict);
   }
-  const tooLate = () => expected.signal.aborted || Date.now() >= expected.deadline ||
-    !checkoutFormCurrent(session.expires_at);
   if (session.status !== "open" || session.payment_status !== "unpaid" ||
-      session.client_secret !== lock.clientSecret || tooLate() ||
-      !(await expected.destinationCurrent()) || tooLate()) return heldCheckoutResponse();
+      session.client_secret !== lock.clientSecret || !matchesCheckoutForm(lock, session) ||
+      tooLate(expected, session.expires_at) || !(await expected.destinationCurrent()) ||
+      tooLate(expected, session.expires_at)) return heldCheckoutResponse();
 
   return privateJson({ clientSecret: lock.clientSecret, sessionId: lock.sessionId, reused: true });
 }

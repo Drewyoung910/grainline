@@ -9,6 +9,7 @@ export type CheckoutLock = {
   sessionId?: string;
   // Ready locks written before the checkout retry check omit this field.
   reservationId?: string;
+  formHash?: string;
   clientSecret?: string | null;
 };
 
@@ -18,9 +19,17 @@ if not raw then
   return 0
 end
 
+-- A transport retry can arrive after the write committed. Never extend
+-- the TTL or report a rejection that could cancel a published form.
+if raw == ARGV[3] then
+  return 2
+end
 local ok, current = pcall(cjson.decode, raw)
-if not ok then
-  return 0
+if not ok or type(current) ~= "table" then
+  return -1
+end
+if current["state"] == "ready" and current["ownerToken"] == ARGV[2] then
+  return -1
 end
 
 if current["state"] ~= "preparing"

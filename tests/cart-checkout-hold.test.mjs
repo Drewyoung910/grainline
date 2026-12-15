@@ -1,3 +1,4 @@
+import { checkoutFormHash } from "../src/lib/checkoutForm.ts";
 import { checkoutSellers, compile, delivery, resumeRoute } from "./helpers/cart-resume-route.mjs";
 import { z as rollbackZod } from "zod";
 import { validCheckoutDestination } from "../src/lib/checkoutAddress.ts";
@@ -274,6 +275,34 @@ test("the lost-reply hint compares the verified group without choosing a payment
     assert.doesNotMatch(JSON.stringify(rest), /checkoutGroupId|another-group/);
     const banner = await (await f.get("?open=1", headers)).json();
     assert.equal(banner.checkoutGroupMatches, undefined);
+  }
+});
+
+test("cart reload keeps the cancellation handle but withholds changed order terms", async () => {
+  const expires_at = Math.floor(Date.now() / 1000) + 1800;
+  const metadata = {
+    ...delivery, buyerId: "buyer", cartId: "cart", sellerId: "seller", sellerStripeAccountId: "acct_active",
+    checkoutLockKey: "lock:seller", checkoutPayloadHash: "A".repeat(32), checkoutReservationId: "reservation",
+    checkoutGroupId: resumeRoute().group, selectedRateObjectId: "ground",
+  };
+  const formHash = checkoutFormHash(metadata, expires_at, "usd");
+  const config = { sellerId: "seller", sellerName: "Maker", sellerUserId: "maker", sessionId: "cs_1",
+    clientSecret: "cs_1_secret_x", status: "open", paymentStatus: "unpaid", reservationId: "reservation", formHash };
+  for (const [changed, valid] of [
+    [{}, true], [{ expires_at: expires_at + 1 }, false],
+    [{ metadata: { ...metadata, quotedToLine1: "Other" } }, false],
+    [{ metadata: { ...metadata, selectedRateObjectId: "pickup" } }, false],
+  ]) {
+    const f = resumeRoute({ sessionConfigs: [config], sessionOverrides: { metadata, currency: "usd", expires_at, ...changed } });
+    const response = await f.get();
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.clientSecrets[0].sessionId, config.sessionId);
+    assert.equal(body.clientSecrets[0].secret, valid ? config.clientSecret : undefined);
+    if (!valid) {
+      assert.equal(body.holdOnly, true);
+      assert.equal(body.shippingAddress, null);
+    }
   }
 });
 

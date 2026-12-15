@@ -1,3 +1,4 @@
+import * as checkoutForm from "../../src/lib/checkoutForm.ts";
 import * as addressSchema from "../../src/lib/checkoutAddressSchema.ts";
 import * as shippingState from "../../src/lib/shippingQuoteState.ts";
 import { readFileSync } from "node:fs";
@@ -27,6 +28,7 @@ const authority = loadWithStubs("src/lib/checkoutStockReservationAuthority.ts", 
 export function checkoutRouteFixture(path, {
   listingType = "IN_STOCK",
   createSession,
+  signal,
   retrieveSession = async session => session,
   expireSession = async (session) => ({ ...session, status: "expired" }),
   bindSession = async () => true,
@@ -156,6 +158,7 @@ export function checkoutRouteFixture(path, {
     "@/lib/listingVariants": listingVariants,
     "@/lib/cartCheckoutHold": cartHold,
     "@/lib/checkoutAmounts": checkoutAmounts,
+    "@/lib/checkoutForm": checkoutForm,
     "@/lib/checkoutSessionLock": {
       singleCheckoutLockKey: () => "lock",
       cartCheckoutLockKey,
@@ -163,7 +166,11 @@ export function checkoutRouteFixture(path, {
       checkoutSessionCreateIdempotencyKey: () => "key",
       getCheckoutLock: async () => { state.lockReads++; return state.lockReads > 1 ? racedLock : existingLock; },
       acquireCheckoutLock: async () => racedLock ? null : "owner",
-      markCheckoutLockReady: async (...args) => { state.ready++; return markReady(...args); },
+      markCheckoutLockReady: async (...args) => {
+        state.ready++;
+        state.formHash = args[6];
+        return markReady(...args);
+      },
       releaseCheckoutLock: async (...args) => { state.released.push(args); return true; },
       releasePreparingCheckoutLock: async (...args) => {
         state.released.push(args);
@@ -207,6 +214,7 @@ export function checkoutRouteFixture(path, {
             create: async (params, options) => {
               state.lines = params.line_items;
               state.metadata = params.metadata;
+              state.expiresAt = params.expires_at;
               state.destination = params.payment_intent_data.transfer_data.destination;
               state.shippingOptions = params.shipping_options;
               state.createCalls += 1;
@@ -215,8 +223,12 @@ export function checkoutRouteFixture(path, {
                 id: "cs_test_example", client_secret: "cs_test_example_secret_x",
                 mode: params.mode, ui_mode: params.ui_mode, livemode: false, status: "open", payment_status: "unpaid",
                 expires_at: params.expires_at, metadata: { ...params.metadata },
+                currency: params.line_items[0].price_data.currency,
+                amount_subtotal: params.line_items.reduce((sum, line) =>
+                  sum + line.quantity * line.price_data.unit_amount, 0),
+                shipping_cost: { amount_subtotal: params.shipping_options[0].shipping_rate_data.fixed_amount.amount },
               };
-              session = createSession ? await createSession(created) : created;
+              session = createSession ? await createSession(created, params, options) : created;
               return session;
             },
             expire: async (id, _params, options) => {
@@ -259,7 +271,7 @@ export function checkoutRouteFixture(path, {
   return {
     state,
     post: (fields = {}) => exports.POST(new Request("https://example.test/checkout", {
-      method: "POST",
+      method: "POST", signal,
       body: JSON.stringify({ ...body, ...fields }),
     })),
   };

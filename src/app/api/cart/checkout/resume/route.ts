@@ -1,3 +1,4 @@
+import { matchesCheckoutForm } from "@/lib/checkoutForm";
 import { validCheckoutDestination } from "@/lib/checkoutAddress";
 import { isPickupRateObjectId } from "@/lib/shippingQuoteState";
 import { auth } from "@clerk/nextjs/server";
@@ -139,6 +140,7 @@ export async function GET(req: Request) {
     const processingSessions: { sellerId: string; sessionId: string }[] = [];
     let shippingAddress: ResumedShippingAddress | null = null;
     let earliestExpiry = Infinity;
+    let termsChanged = false;
     let multipleCheckouts = false;
     // Select the active group only after discovering all locks. Never
     // mix evidence from an earlier purchase into a new checkout.
@@ -263,6 +265,7 @@ export async function GET(req: Request) {
       if (!openOnly) {
         // One summary covers every open payment. Once any shop disagrees
         // or lacks an address, keep this group cancellation-only.
+        if (!matchesCheckoutForm(lock, session)) termsChanged = true;
         earliestExpiry = Math.min(earliestExpiry, session.expires_at);
         destinations.push({ sellerId, sellerStripeAccountId: metadata.sellerStripeAccountId, listingIds: seller.listingIds });
         const address = shippingAddressFromMetadata(metadata);
@@ -457,7 +460,8 @@ export async function GET(req: Request) {
       : [];
     // No form can open during processing or without one verified address.
     // Preserve every handle for recovery, never send unused credentials.
-    let holdOnly = clientSecrets.length > 0 && (conflict || !shippingAddress || processingSessions.length > 0);
+    let holdOnly = clientSecrets.length > 0 &&
+      (conflict || termsChanged || !shippingAddress || processingSessions.length > 0);
     if (clientSecrets.length && !holdOnly) {
       // Optional receipt history can spend the provider budget. Keep the
       // final database check inside the route's remaining response window.

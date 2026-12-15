@@ -1,3 +1,4 @@
+import * as checkoutForm from "../src/lib/checkoutForm.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -152,6 +153,31 @@ const sourceListing = {
 };
 
 describe("single-checkout last-stock recovery", () => {
+  it("keeps a verified Buy Now hold cancellation-only if terms change after publication", async () => {
+    const form = { ...session, currency: "usd", metadata: { ...session.metadata, checkoutReservationId: "reservation",
+      quotedShippingAmountCents: "500", giftWrapping: "false" } };
+    const routeLock = { ...lock, reservationId: "reservation",
+      formHash: checkoutForm.checkoutFormHash(form.metadata, form.expires_at, form.currency) };
+    for (const [change, valid] of [
+      [{}, true], [{ expires_at: form.expires_at + 1 }, false],
+      [{ metadata: { ...form.metadata, giftWrapping: "true" } }, false],
+      [{ metadata: { ...form.metadata, quotedShippingAmountCents: "0" } }, false],
+    ]) {
+      const f = singleResumeRouteFixture({ routeLock, session: { ...form, ...change } });
+      const response = await f.get();
+      const body = await response.json();
+      assert.equal(response.status, valid ? 200 : 409);
+      assert.equal(body.clientSecret, valid ? lock.clientSecret : undefined);
+      if (!valid) {
+        assert.equal(body.code, "CANCEL_ONLY");
+        assert.equal(body.cancellationSessionId, lock.sessionId);
+      }
+    }
+    const paid = singleResumeRouteFixture({ routeLock, session: { ...form, status: "complete",
+      payment_status: "paid", expires_at: 1 } });
+    assert.equal((await (await paid.get()).json()).completedSessionId, lock.sessionId);
+  });
+
   it("returns only an exact buyer/listing-scoped open Session", () => {
     assert.deepEqual(resolveSingleCheckoutResume(lock, session, expected), {
       clientSecret: lock.clientSecret,

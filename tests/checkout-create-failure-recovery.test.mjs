@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import Stripe from "stripe";
+import { Redis } from "@upstash/redis";
+import * as lockState from "../src/lib/checkoutLockState.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
 import { checkoutRouteFixture as fixture } from "./helpers/checkout-route-fixture.mjs";
@@ -12,6 +15,40 @@ for (const [label, path, maxDurationMs] of [
   ["Buy Now", "src/app/api/cart/checkout/single/route.ts", 60_000],
   ["cart", "src/app/api/cart/checkout-seller/route.ts", 60_000],
 ]) {
+  for (const [reason, change] of [
+    ["wrong currency", s => ({ ...s, currency: "eur" })],
+    ["wrong items amount", s => ({ ...s, amount_subtotal: 4999 })],
+    ["wrong shipping amount", s => ({ ...s, shipping_cost: { amount_subtotal: 499 } })],
+    ["missing expiry", s => ({ ...s, expires_at: undefined })],
+    ["expired", s => ({ ...s, expires_at: 1 })],
+    ["extended expiry", s => ({ ...s, expires_at: s.expires_at + 600 })],
+    ...Object.entries({
+      selectedRateObjectId: "local_pickup", quotedShippingAmountCents: "0",
+      quotedToLine2: "Other", quotedToPostalCode: "12345", quotedShipToState: "IL",
+      giftWrappingPriceCents: "900", giftWrapping: "true", itemsSubtotalCents: "1",
+      otherMakersInCart: "true",
+    }).map(([field, value]) => [field, s => ({ ...s, metadata: { ...s.metadata, [field]: value } })]),
+  ]) {
+    test(label + " withholds a new form with changed terms: " + reason, async () => {
+      const { post, state } = fixture(path, { createSession: change });
+      const response = await post();
+      assert.equal("clientSecret" in await response.json(), false);
+      assert.equal(response.status, 500);
+      assert.deepEqual([state.binds, state.ready, state.expired, state.aborts, state.restores],
+        [0, 0, ["cs_test_example"], 1, 0]);
+      assert.deepEqual(state.released, [["lock", "owner"]]);
+    });
+  }
+
+  test(label + " accepts reordered metadata with empty optional fields omitted", async () => {
+    const { post } = fixture(path, { createSession: s => ({ ...s,
+      metadata: Object.fromEntries(Object.entries(s.metadata).reverse().filter(([, value]) => value !== "")),
+    }) });
+    const response = await post();
+    assert.equal(response.status, 200);
+    assert.ok((await response.json()).clientSecret);
+  });
+
   for (const timing of ["existingLock", "racedLock"]) {
     test(`${label}: ${timing} only reuses the secret for the exact session`, async () => {
       const payloadHash = () => "A".repeat(32);
@@ -25,6 +62,93 @@ for (const [label, path, maxDurationMs] of [
         assert.equal(subject.state.lockReads, timing === "racedLock" ? 2 : 1);
         assert.deepEqual([subject.state.reservations, subject.state.createCalls, subject.state.released], [0, 0, []]);
       }
+    });
+  }
+
+  test(label + " matches wrap once and allows separately calculated tax", async () => {
+    const opts = { listingOverrides: { seller: { offersGiftWrapping: true, giftWrappingPriceCents: 700 } } };
+    for (const subtotal of [5700, 5000, 6400]) {
+      const { state, post } = fixture(path, { ...opts, createSession: s => ({
+        ...s, amount_subtotal: subtotal, amount_total: subtotal + 500 + 400,
+        shipping_cost: { amount_subtotal: 500, amount_total: 540 },
+      }) });
+      const response = await post({ giftWrapping: true });
+      assert.equal(state.metadata.giftWrappingPriceCents, "700");
+      assert.equal(response.status, subtotal === 5700 ? 200 : 500);
+      assert.equal(state.ready, subtotal === 5700 ? 1 : 0);
+    }
+  });
+
+  test(label + " validates the installed Stripe client's encoded form, including gift text", async () => {
+    const requests = [];
+    const httpClient = Stripe.createFetchHttpClient(async (_url, { method, body }) => {
+      requests.push(method);
+      const values = new URLSearchParams(body);
+      const metadata = {};
+      for (const [key, value] of values) {
+        const match = /^metadata\[([^\]]+)\]$/.exec(key);
+        if (match && value !== "") metadata[match[1]] = value;
+      }
+      return Response.json({
+        id: "cs_test_local", object: "checkout.session", client_secret: "cs_test_local_secret_xyz",
+        mode: values.get("mode"), ui_mode: values.get("ui_mode"), livemode: false, status: "open",
+        payment_status: "unpaid", expires_at: Number(values.get("expires_at")), metadata,
+        currency: values.get("line_items[0][price_data][currency]"), amount_subtotal: null, shipping_cost: null,
+      });
+    });
+    const stripe = new Stripe("local_fixture", { httpClient });
+    const { post, state } = fixture(path, {
+      createSession: (_session, params, options) => stripe.checkout.sessions.create(params, options),
+    });
+    const giftNote = "Mamá + Dad & Co. 🎁";
+    const response = await post({ giftNote });
+    assert.deepEqual(requests, ["POST"]);
+    assert.equal(response.status, 200);
+    assert.equal(state.metadata.giftNote, giftNote);
+    assert.equal((await response.json()).sessionId, "cs_test_local");
+    assert.match(state.formHash, /^[A-Za-z0-9_-]{43}$/);
+  });
+
+  test(label + " distinguishes a disconnect before publication from a lost ready response", async () => {
+    for (const boundary of ["destinationCheck", "markReady"]) {
+      const controller = new AbortController();
+      const published = boundary === "markReady";
+      const { post, state } = fixture(path, {
+        signal: controller.signal,
+        [boundary]: async () => { controller.abort(); return true; },
+      });
+      const response = await post();
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).clientSecret, undefined);
+      assert.deepEqual([state.binds, state.ready, state.expired, state.restores],
+        published ? [1, 1, [], 0] : [1, 0, ["cs_test_example"], 1]);
+    }
+  });
+
+  test(label + " leaves an uncertain expiry for repair even when the form was rejected", async () => {
+    for (const expireSession of [
+      s => ({ ...s, status: "complete", payment_status: "paid" }),
+      s => ({ ...s, status: "expired", id: "cs_test_other" }),
+      () => { throw new Error("timeout"); },
+    ]) {
+      const { post, state } = fixture(path, { createSession: s => ({ ...s, expires_at: undefined }), expireSession });
+      assert.equal((await post()).status, 500);
+      assert.deepEqual([state.expired, state.binds, state.ready, state.aborts, state.restores, state.released],
+        [["cs_test_example"], 0, 0, 0, 0, []]);
+    }
+  });
+
+  for (const boundary of ["destinationCheck", "markReady"]) {
+    test(label + " never returns a new form after a slow " + boundary, async t => {
+      t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+      const { post, state } = fixture(path, {
+        [boundary]: async () => { t.mock.timers.tick(51_000); return true; },
+      });
+      const response = await post();
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).code, "CHECKOUT_HELD");
+      assert.deepEqual([state.binds, state.ready, state.expired, state.aborts, state.restores, state.released],
+        [1, boundary === "markReady" ? 1 : 0, [], 0, 0, []]);
     });
   }
 
@@ -81,20 +205,45 @@ for (const [label, path, maxDurationMs] of [
       "@/lib/checkoutLockState": { CHECKOUT_LOCK_TTL_SECONDS: 1920 },
     });
     const payloadHash = () => "a".repeat(32);
-    const first = fixture(path, { payloadHash, markReady: markCheckoutLockReady });
+    let form;
+    const first = fixture(path, { payloadHash, markReady: markCheckoutLockReady, createSession: s => (form = s) });
     assert.equal((await first.post()).status, 200);
     assert.equal(lock.reservationId, "reservation");
     assert.equal(lock.reservationId, first.state.metadata.checkoutReservationId);
     assert.equal(first.state.lookups.length, 0);
     const retry = fixture(path, {
       payloadHash, existingLock: lock,
-      retrieveSession: async session => ({ ...session, metadata: first.state.metadata }),
+      retrieveSession: () => ({ ...form,
+        metadata: Object.fromEntries(Object.entries(form.metadata).reverse().filter(([, value]) => value !== "")),
+      }),
     });
     const reply = await retry.post();
     assert.equal(reply.status, 200);
     assert.equal((await reply.json()).reused, true);
     assert.equal(retry.state.createCalls, 0);
     assert.equal(retry.state.lookups.length, 1);
+    assert.match(lock.formHash, /^[A-Za-z0-9_-]{43}$/);
+    assert.doesNotMatch(JSON.stringify(lock), /Main|Austin|78701|quotedTo|giftNote/);
+    for (const [modifications, code] of [
+      [{ metadata: { ...form.metadata, selectedRateObjectId: "local_pickup" } }, "CHECKOUT_HELD"],
+      [{ metadata: { ...form.metadata, quotedShippingAmountCents: "0" } }, "CHECKOUT_HELD"],
+      [{ currency: "eur" }, "CHECKOUT_HELD"],
+      [{ amount_subtotal: 2500 }, "CHECKOUT_HELD"],
+      [{ shipping_cost: { amount_subtotal: 27 } }, "CHECKOUT_HELD"],
+      [{ expires_at: form.expires_at + 1 }, "CHECKOUT_HELD"],
+      [{ expires_at: 1, status: "complete", payment_status: "paid" }, "CHECKOUT_PAID"],
+      [{ expires_at: 1, status: "complete", payment_status: "unpaid" }, "CHECKOUT_PROCESSING"],
+    ]) {
+      for (const timing of ["existingLock", "racedLock"]) {
+        const f = fixture(path, { [timing]: lock, payloadHash, retrieveSession: () => ({ ...form, ...modifications }) });
+        const result = await f.post();
+        assert.equal(result.status, 409);
+        const body = await result.json();
+        assert.equal(body.code, code);
+        assert.equal(body.clientSecret, undefined);
+        assert.deepEqual([f.state.expired, f.state.createCalls, f.state.aborts, f.state.released], [[], 0, 0, []]);
+      }
+    }
   });
 
   test(label + " does not send a reused payment after the last database check exceeds the deadline", async t => {
@@ -205,13 +354,53 @@ for (const [label, path, maxDurationMs] of [
     }
   });
 
+  for (const outcome of ["replayed", "reply lost", "malformed reply"]) {
+    test(label + " preserves a possibly published form after Redis " + outcome, async t => {
+      let form;
+      const payloadHash = () => "a".repeat(32);
+      const redis = new Redis({ url: "https://checkout.invalid", token: "local", retry: { retries: 1, backoff: () => 0 } });
+      // Run the installed client. Lose the first HTTP response after the
+      // simulated write and verify that its retry uses the same Lua arguments.
+      const writes = [];
+      t.mock.method(globalThis, "fetch", async (_url, init) => {
+        writes.push(JSON.parse(init.body));
+        if (writes.length === 1 || outcome === "reply lost") throw new Error("Connection lost " + init.body);
+        return Response.json([{ result: outcome === "replayed" ? 2 : null }]);
+      });
+      const { markCheckoutLockReady } = loadWithStubs("src/lib/checkoutSessionLock.ts", {
+        "@/lib/ratelimit": { redis },
+        "@/lib/checkoutLockState": lockState,
+      });
+      const { state, post } = fixture(path, {
+        payloadHash, markReady: markCheckoutLockReady, createSession: s => (form = s),
+      });
+      const result = await post();
+      assert.equal(result.status, 409);
+      assert.equal(writes.length, 2);
+      assert.deepEqual(writes[0], writes[1]);
+      const [command] = writes[0];
+      assert.equal(command[1], lockState.MARK_CHECKOUT_LOCK_READY_SCRIPT);
+      const lock = JSON.parse(command[6]);
+      assert.deepEqual([state.expired, state.released, state.aborts, state.restores], [[], [], 0, 0]);
+      assert.doesNotMatch(JSON.stringify(state.warnings), /cs_test|clientSecret|ownerToken|formHash/);
+      const body = await result.json();
+      assert.equal(body.code, "CHECKOUT_HELD");
+      assert.equal(body.clientSecret, undefined);
+
+      const next = fixture(path, { existingLock: lock, payloadHash, retrieveSession: () => form });
+      const recovered = await next.post();
+      assert.equal(recovered.status, 200);
+      assert.deepEqual(await recovered.json(), { sessionId: lock.sessionId, clientSecret: lock.clientSecret, reused: true });
+      assert.deepEqual([next.state.createCalls, next.state.lookups.length], [0, 1]);
+    });
+  }
+
   const lost = async () => { throw new Error("reply lost"); };
   for (const [failure, options, bound, status] of [
     ["payout changed before publication", { destinationCheck: async () => false }, true, 409],
     ["binding rejected", { bindSession: async () => false }, false, 409],
     ["binding reply lost", { bindSession: lost }, false, 500],
     ["ready rejected", { markReady: async () => false }, true, 409],
-    ["ready reply lost", { markReady: lost }, true, 409],
   ]) {
     test(`${label}: ${failure} only releases the exact expired unpaid checkout`, async () => {
       const { state, post } = fixture(path, options);
@@ -270,7 +459,7 @@ for (const [label, path, maxDurationMs] of [
       assert.equal((await unbound.post()).status, 500);
       assert.equal(unbound.state.aborts, 1);
       assert.deepEqual(unbound.state.released, []);
-      const bound = fixture(path, { markReady: lost, restore: async () => ({ result, checkoutLockKey: null }) });
+      const bound = fixture(path, { markReady: async () => false, restore: async () => ({ result, checkoutLockKey: null }) });
       assert.equal((await bound.post()).status, 409);
       assert.equal(bound.state.restores, 1);
       assert.deepEqual(bound.state.released, []);
