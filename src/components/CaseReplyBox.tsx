@@ -1,5 +1,6 @@
 // src/components/CaseReplyBox.tsx
 "use client";
+import { readApiErrorMessage } from "@/lib/apiError";
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { CASE_MESSAGE_BODY_MAX_CODE_POINTS } from "@/lib/caseMessageBody";
@@ -23,12 +24,15 @@ type PendingEvidence = {
 
 export default function CaseReplyBox({
   caseId,
+  threadHref,
   attachmentsEnabled,
 }: {
   caseId: string;
+  threadHref: string;
   attachmentsEnabled: boolean;
 }) {
   const router = useRouter();
+  const submitting = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [body, setBody] = useState("");
   const replyId = useId();
@@ -36,16 +40,21 @@ export default function CaseReplyBox({
   const replyTooLong = replyLength > CASE_MESSAGE_BODY_MAX_CODE_POINTS;
   const [evidence, setEvidence] = useState<PendingEvidence[]>([]);
   const [loading, setLoading] = useState(false);
+  const [checkThread, setCheckThread] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isUploading = evidence.some((item) => item.uploading);
   const hasUploadError = evidence.some((item) => item.error);
 
   async function uploadEvidence(files: File[]) {
     const remaining = MAX_CASE_MESSAGE_ATTACHMENTS - evidence.length;
-    const selected = files.slice(0, remaining);
-    if (selected.length === 0) return;
+    if (files.length > remaining) {
+      setError(`Choose up to ${remaining} more ${remaining === 1 ? "image" : "images"}. No new images were added.`);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    if (!files.length) return;
 
-    const pending = selected.map((file) => ({
+    const pending = files.map((file) => ({
       id: crypto.randomUUID(),
       name: file.name,
       key: null,
@@ -56,7 +65,7 @@ export default function CaseReplyBox({
     setError(null);
 
     await Promise.all(
-      selected.map(async (file, index) => {
+      files.map(async (file, index) => {
         const pendingItem = pending[index];
         try {
           validateUploadSelection(
@@ -75,12 +84,14 @@ export default function CaseReplyBox({
           form.set("fileIndex", String(evidence.length + index));
           const response = await fetch(`/api/cases/${caseId}/attachments`, {
             method: "POST",
+            redirect: "manual",
+            signal: AbortSignal.timeout?.(90_000),
             body: form,
           });
           const data = (await response.json().catch(() => null)) as
             | { key?: string; error?: string }
             | null;
-          if (!response.ok || !data?.key) {
+          if (!response.ok || typeof data?.key !== "string" || !data.key.trim()) {
             throw new Error(data?.error ?? "Evidence image upload failed.");
           }
           setEvidence((current) =>
@@ -110,12 +121,15 @@ export default function CaseReplyBox({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!body.trim() || isUploading || hasUploadError) return;
+    if (submitting.current || checkThread || !body.trim() || replyTooLong || isUploading || hasUploadError) return;
+    submitting.current = true;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(`/api/cases/${caseId}/messages`, {
         method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout?.(60_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           body,
@@ -124,20 +138,28 @@ export default function CaseReplyBox({
             .filter((key): key is string => Boolean(key)),
         }),
       });
-      const data = await res.json().catch(() => null) as { error?: string } | null;
-      if (!res.ok) {
-        setError(data?.error ?? "Failed to send");
-        setLoading(false);
+      if (res.status >= 400 && res.status < 500 && res.status !== 408) {
+        setError(await readApiErrorMessage(res, "Couldn’t send this reply."));
         return;
+      }
+      // The endpoint returns 200 for a replay and 201 for a new message.
+      const message = res.status === 200 || res.status === 201 ? await res.json() : null;
+      if (message?.caseId !== caseId || typeof message.id !== "string" || !message.id.trim()
+        || !Array.isArray(message.attachments) || message.attachments.length !== evidence.length
+        || !message.attachments.every((item: { id?: unknown } | null) => typeof item?.id === "string" && item.id.trim())
+        || new Set(message.attachments.map((item: { id: string }) => item.id)).size !== evidence.length) {
+        throw new Error("Unconfirmed case reply");
       }
       setBody("");
       setEvidence([]);
-      setLoading(false);
-      router.refresh();
     } catch {
-      setError("Failed to send. Check your connection and try again.");
+      setCheckThread(true);
+      return;
+    } finally {
+      submitting.current = false;
       setLoading(false);
     }
+    router.refresh();
   }
 
   return (
@@ -225,14 +247,26 @@ export default function CaseReplyBox({
           )}
         </div>
       )}
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      <button
-        type="submit"
-        disabled={loading || isUploading || hasUploadError || !body.trim() || replyTooLong}
-        className="btn btn-primary btn-sm"
-      >
-        {loading ? "Sending…" : isUploading ? "Uploading…" : "Send reply"}
-      </button>
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {checkThread ? (
+        <div role="status" className="space-y-2 text-sm">
+          <p>We couldn’t confirm your reply. Check the thread before sending again. Your draft stays in this tab.</p>
+          <div className="flex flex-wrap gap-2">
+            <a href={threadHref} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
+              Check thread (opens in a new tab)
+            </a>
+            <button type="button" className="underline" onClick={() => setCheckThread(false)}>Return to draft</button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="submit"
+          disabled={loading || isUploading || hasUploadError || !body.trim() || replyTooLong}
+          className="btn btn-primary btn-sm"
+        >
+          {loading ? "Sending…" : isUploading ? "Uploading…" : "Send reply"}
+        </button>
+      )}
     </form>
   );
 }

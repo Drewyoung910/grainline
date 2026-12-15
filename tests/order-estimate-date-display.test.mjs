@@ -46,7 +46,7 @@ function order(overrides = {}) {
 // Execute both actual participant pages and their actual timeline with explicit
 // identity/read/no-case ports. This proves display composition, not database
 // authority, a real shipment, Next hydration or a live label operation.
-async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
+async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase = null, unavailable = false, historical = false) {
   const checks = [], reads = [];
   const estimateModule = {
     deliveryEstimatePassed(estimate, reference) {
@@ -78,7 +78,17 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
       buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
       sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
     },
-    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => null },
+    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => activeCase },
+    "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages: [], isHistoricalPage: historical }) },
+    "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ recipientUnavailableReason: unavailable ? "deleted" : null }) },
+    "@/lib/caseActionState": await import("../src/lib/caseActionState.ts"),
+    "@/lib/caseMessagingState": await import("../src/lib/caseMessagingState.ts"),
+    "@/lib/caseLabels": await import("../src/lib/caseLabels.ts"),
+    "@/components/CaseReplyBox": { default: () => "Write a reply" },
+    "@/components/CaseParticipantActions": loadWithStubs(source("src/components/CaseParticipantActions.tsx"), {
+      "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
+    }),
+
     "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: false }) },
@@ -245,3 +255,39 @@ test("both participants see the pending full refund without premature fulfillmen
     assert.doesNotMatch(done.html, /On hold|Fulfillment actions/);
   }
 });
+
+for (const actor of ["buyer", "seller"]) {
+  test(`${actor} action panel keeps escalation when replies are unavailable, even after marking resolved`, async () => {
+    const panel = async (status, marked, unavailable, historical = false, unlock = "2099") => {
+      const activeCase = {
+        id: "case", status, reason: "OTHER", escalateUnlocksAt: new Date(unlock),
+        buyerMarkedResolved: actor === "buyer" ? marked : status === "PENDING_CLOSE" && !marked,
+        sellerMarkedResolved: actor === "seller" ? marked : status === "PENDING_CLOSE" && !marked,
+      };
+      return (await detail(actor, order(), null, undefined, activeCase, unavailable, historical)).html;
+    };
+    for (const marked of [true, false]) {
+      for (const unavailable of [true, false]) {
+        const html = await panel("PENDING_CLOSE", marked, unavailable);
+        assert.equal(html.includes("Escalate to Staff"), unavailable);
+        assert.equal(html.includes("Mark Resolved"), !marked);
+        assert.equal(html.includes("Write a reply"), !unavailable);
+        assert.equal(html.includes("reply to reopen"), !unavailable);
+        assert.equal(html.includes("You marked"), marked);
+        assert.match(html, /7 days of inactivity/);
+      }
+    }
+    for (const status of ["OPEN", "IN_DISCUSSION"]) {
+      const bypass = await panel(status, false, true);
+      assert.match(bypass, /Escalate to Staff/);
+      assert.doesNotMatch(bypass, /Escalation available in|Respond by:|Write a reply/);
+      assert.equal(bypass.includes("Mark Resolved"), status !== "OPEN");
+      assert.doesNotMatch(await panel(status, false, false), /Escalate to Staff/);
+      assert.match(await panel(status, false, false, false, "2020"), /Escalate to Staff/);
+    }
+    for (const status of ["UNDER_REVIEW", "CLOSED", "PENDING_CLOSE"]) {
+      assert.doesNotMatch(await panel(status, false, true, status === "PENDING_CLOSE"),
+        /Escalate to Staff|Mark Resolved|Write a reply/);
+    }
+  });
+}

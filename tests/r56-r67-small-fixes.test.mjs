@@ -39,7 +39,7 @@ describe("R56-R67 small audit follow-up guardrails", () => {
   });
 
   it("handles client fetch lifecycle failures without silent stuck UI", () => {
-    assert.match(source("src/components/CaseReplyBox.tsx"), /catch \{\s*setError\("Failed to send\. Check your connection and try again\."\);\s*setLoading\(false\);/s);
+    assert.match(source("src/components/CaseReplyBox.tsx"), /catch \{\s*setCheckThread\(true\);[\s\S]*?finally \{\s*submitting\.current = false;\s*setLoading\(false\);/s);
     assert.match(source("src/components/BroadcastComposer.tsx"), /const controller = new AbortController\(\)/);
     assert.match(source("src/components/BroadcastComposer.tsx"), /return \(\) => controller\.abort\(\)/);
     assert.match(source("src/components/ThreadMessages.tsx"), /eventSource\?\.close\(\)/);

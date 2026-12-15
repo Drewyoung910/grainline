@@ -9,8 +9,7 @@ import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav from "@/components/CaseMessageHistoryNav";
-import CaseEscalateButton from "@/components/CaseEscalateButton";
-import CaseMarkResolvedButton from "@/components/CaseMarkResolvedButton";
+import CaseParticipantActions from "@/components/CaseParticipantActions";
 import SellerRefundPanel from "@/components/SellerRefundPanel";
 import SellerNotesForm from "@/components/SellerNotesForm";
 import FulfillmentActionForm from "@/components/FulfillmentActionForm";
@@ -210,6 +209,15 @@ export default async function SellerOrderDetailPage({
     ? unavailableCaseRecipientMessage(caseReplyUnavailableReason)
     : null;
 
+  const escalateAvailable = activeCase
+    ? caseEscalationAvailable(
+        activeCase.status,
+        activeCase.escalateUnlocksAt,
+        now,
+        caseReplyUnavailableReason != null,
+      )
+    : false;
+
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
       <ListBackLink href="/dashboard/sales" className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
@@ -310,14 +318,16 @@ export default async function SellerOrderDetailPage({
               {REASON_LABELS[activeCase.reason] ?? activeCase.reason}
             </span>
           </div>
-          <div>
-            Respond by:{" "}
-            <span className="font-medium">
-              {activeCase.sellerRespondBy
-                ? `${fmtTimeRemaining(activeCase.sellerRespondBy, now)} remaining`
-                : "—"}
-            </span>
-          </div>
+          {!caseReplyUnavailableMessage && (
+            <div>
+              Respond by:{" "}
+              <span className="font-medium">
+                {activeCase.sellerRespondBy
+                  ? `${fmtTimeRemaining(activeCase.sellerRespondBy, now)} remaining`
+                  : "—"}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -330,7 +340,7 @@ export default async function SellerOrderDetailPage({
               {REASON_LABELS[activeCase.reason] ?? activeCase.reason}
             </span>
           </div>
-          {activeCase.escalateUnlocksAt && activeCase.escalateUnlocksAt > now && (
+          {!escalateAvailable && activeCase.escalateUnlocksAt && activeCase.escalateUnlocksAt > now && (
             <div className="text-xs">
               Escalation available in{" "}
               {fmtTimeRemaining(activeCase.escalateUnlocksAt, now)}
@@ -342,7 +352,7 @@ export default async function SellerOrderDetailPage({
       {activeCase?.status === "PENDING_CLOSE" && (
         <div className="rounded-md border border-teal-300 bg-teal-50 px-4 py-3 text-sm text-teal-900">
           <div className="font-semibold">Resolution pending confirmation</div>
-          <div>Reply if this isn&apos;t settled. With no reply for 7 days, the case closes with no refund.</div>
+          <div>Check the latest case messages below. After 7 days of inactivity the case can close without a refund.</div>
         </div>
       )}
 
@@ -448,6 +458,8 @@ export default async function SellerOrderDetailPage({
                 <p className="text-sm text-neutral-600">{caseReplyUnavailableMessage}</p>
               ) : (
                 <CaseReplyBox
+                  key={activeCase.id}
+                  threadHref={`/dashboard/sales/${order.id}`}
                   caseId={activeCase.id}
                   attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
                 />
@@ -457,34 +469,18 @@ export default async function SellerOrderDetailPage({
 
           {(activeCase.status === "IN_DISCUSSION" ||
             activeCase.status === "PENDING_CLOSE" ||
-            (activeCase.status === "OPEN" &&
-              caseEscalationAvailable(activeCase.status, activeCase.escalateUnlocksAt, now, caseReplyUnavailableReason != null))) &&
-            !caseMessageHistory.isHistoricalPage && (() => {
-            const escalateAvailable = caseEscalationAvailable(
-              activeCase.status,
-              activeCase.escalateUnlocksAt,
-              now,
-              caseReplyUnavailableReason != null,
-            );
-            const waitingForBuyer =
-              activeCase.sellerMarkedResolved && !activeCase.buyerMarkedResolved;
-            return (
-              <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-3 space-y-2">
-                {waitingForBuyer ? (
-                  <p className="text-sm text-neutral-500">
-                    Waiting for buyer to confirm resolution.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {activeCase.status !== "OPEN" && <CaseMarkResolvedButton caseId={activeCase.id} />}
-                  </div>
-                )}
-                {escalateAvailable && (
-                  <CaseEscalateButton caseId={activeCase.id} />
-                )}
-              </div>
-            );
-          })()}
+            (activeCase.status === "OPEN" && escalateAvailable)) &&
+            !caseMessageHistory.isHistoricalPage && (
+            <CaseParticipantActions
+              key={`${activeCase.id}:${activeCase.status}:${activeCase.sellerMarkedResolved}:${escalateAvailable}`}
+              caseId={activeCase.id}
+              actor="seller"
+              marked={activeCase.sellerMarkedResolved}
+              pendingClose={activeCase.status === "PENDING_CLOSE"}
+              canMark={activeCase.status !== "OPEN"}
+              canEscalate={escalateAvailable}
+            />
+          )}
 
           {activeCase.status === "UNDER_REVIEW" && (
             <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-3 text-sm text-neutral-500">
