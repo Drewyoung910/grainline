@@ -1,4 +1,5 @@
 // src/app/api/cart/route.ts
+import { canOfferGiftWrapping } from "@/lib/cartGiftSelection";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
@@ -105,7 +106,7 @@ export async function GET() {
           freeShippingOver: freeOverCents != null ? freeOverCents / 100 : null,
           freeOverCents: freeOverCents ?? 0,
           allowLocalPickup: !!seller?.allowLocalPickup,
-          offersGiftWrapping: !!seller?.offersGiftWrapping,
+          offersGiftWrapping: canOfferGiftWrapping(seller),
           giftWrappingPriceCents: seller?.giftWrappingPriceCents ?? null,
         },
       };

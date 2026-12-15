@@ -40,6 +40,7 @@ import {
   type HeldCheckout,
 } from "@/lib/cartCheckoutHold";
 import {
+  canOfferGiftWrapping,
   effectiveCartGiftSelection,
   type CartGiftSelection,
 } from "@/lib/cartGiftSelection";
@@ -259,7 +260,7 @@ function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
       sellerVacationMode: false,
       sellerUnavailable: false,
       photos: item.snapshot.imageUrl ? [{ url: item.snapshot.imageUrl }] : [],
-      offersGiftWrapping: !!item.snapshot.offersGiftWrapping,
+      offersGiftWrapping: canOfferGiftWrapping(item.snapshot),
       giftWrappingPriceCents: item.snapshot.giftWrappingPriceCents ?? null,
     },
   }));

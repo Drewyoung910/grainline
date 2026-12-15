@@ -76,7 +76,7 @@ import {
 } from "@/lib/orderRefundProviderReconciliation";
 import { markOrderRefundClaimAmbiguous } from "@/lib/orderRefundReconciliationAuthority";
 import { bindBlockedCheckoutTransfer } from "@/lib/blockedCheckoutTransferAuthority";
-import { resolveCheckoutPaymentIntentRefs } from "@/lib/checkoutPaymentIntentRefs";
+import { assertCheckoutPaymentReference, resolveCheckoutPaymentIntentRefs } from "@/lib/checkoutPaymentIntentRefs";
 import {
   applySignedDisputeWebhook,
   applySignedRefundWebhook,
@@ -628,6 +628,7 @@ export async function POST(req: Request) {
       const shipToCountry = sessionMeta.quotedToCountry ?? shipAddress?.country ?? "US";
 
       // Payment refs
+      assertCheckoutPaymentReference(session.payment_intent, s.payment_intent);
       const {
         paymentIntentId,
         stripeChargeId,

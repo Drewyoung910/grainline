@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { checkoutRouteFixture } from "./helpers/checkout-route-fixture.mjs";
 
 function source(path) {
   return readFileSync(path, "utf8");
@@ -59,3 +60,60 @@ describe("checkout payment method guardrails", () => {
     }
   });
 });
+
+for (const route of ["checkout/single", "checkout-seller"]) {
+  const fixture = (price, offered = true) => checkoutRouteFixture(`src/app/api/cart/${route}/route.ts`, {
+    listingOverrides: { seller: { offersGiftWrapping: offered, giftWrappingPriceCents: price } },
+  });
+
+  for (const cents of [0, 450]) {
+    it(`${route} uses exclusive prices and charges wrapping only once (${cents} cents)`, async () => {
+      const f = fixture(cents);
+      const res = await f.post({ giftWrapping: true, reviewedAmounts: { itemsCents: 5000, wrapCents: cents ?? 0 } });
+      assert.equal(res.status, 200, await res.text());
+      assert.deepEqual(Array.from(f.state.lines, line => line.price_data.unit_amount), cents ? [5000, cents] : [5000]);
+      for (const line of f.state.lines) {
+        assert.equal(line.price_data.tax_behavior, "exclusive");
+        assert.equal(line.quantity, 1);
+      }
+      assert.equal(f.state.shippingOptions[0].shipping_rate_data.tax_behavior, "exclusive");
+      assert.equal(f.state.metadata.giftWrapping, "true");
+      assert.equal(f.state.metadata.giftWrappingPriceCents, String(cents ?? 0));
+    });
+  }
+
+  it(`${route} recovers the same wrapped checkout but never one priced differently`, async () => {
+    let hash;
+    const attempt = (price, existingLock) => checkoutRouteFixture(`src/app/api/cart/${route}/route.ts`, {
+      listingOverrides: { seller: { offersGiftWrapping: true, giftWrappingPriceCents: price } },
+      payloadHash: value => (hash = JSON.stringify(value)), existingLock,
+    });
+    const start = attempt(450);
+    assert.equal((await start.post({ giftWrapping: true })).status, 200);
+    const lock = { state: "ready", payloadHash: hash, clientSecret: "cs_test_saved_secret_x", sessionId: "cs_test_saved" };
+    const same = attempt(450, lock);
+    const recovered = await same.post({ giftWrapping: true });
+    assert.equal((await recovered.json()).reused, true);
+    const changed = attempt(0, lock);
+    const response = await changed.post({ giftWrapping: true });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).clientSecret, undefined);
+    assert.equal(changed.state.createCalls, 0);
+    assert.equal(changed.state.reservations, 0);
+  });
+
+  it(`${route} rejects unavailable wrapping before reserving stock and still accepts gift notes`, async () => {
+    for (const f of [fixture(null), fixture(0, false)]) {
+      const res = await f.post({ giftWrapping: true, reviewedAmounts: { itemsCents: 5000, wrapCents: 0 } });
+      assert.equal(res.status, 400);
+      assert.equal(f.state.reservations, 0);
+      assert.equal(f.state.createCalls, 0);
+    }
+    const f = fixture(null);
+    const res = await f.post({ giftNote: "Congratulations", reviewedAmounts: { itemsCents: 5000, wrapCents: 0 } });
+    assert.equal(res.status, 200, await res.text());
+    assert.equal(f.state.lines.length, 1);
+    assert.equal(f.state.metadata.giftWrapping, "false");
+    assert.equal(f.state.metadata.giftNote, "Congratulations");
+  });
+}
