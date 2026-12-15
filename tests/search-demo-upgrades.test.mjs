@@ -367,6 +367,7 @@ describe("workshop queue", async () => {
 
   const order = (over = {}) => ({
     id: "o1",
+    currency: "USD",
     paidAt: new Date(),
     itemsSubtotalCents: 10000,
     shippingAmountCents: 1000,
@@ -391,7 +392,11 @@ describe("workshop queue", async () => {
     const none = new Map();
     assert.equal(ordersAwaitingFulfillment([order({ sellerRefundAmountCents: 11000 })], none).length, 0);
     assert.equal(ordersAwaitingFulfillment([order({ sellerRefundAmountCents: 500 })], none).length, 1);
-    const provider = new Map([["o1", { amountCents: 11000, status: "succeeded" }]]);
+    const provider = new Map([["o1", { amountCents: 11000, status: "succeeded", currency: "usd" }]]);
+    assert.equal(ordersAwaitingFulfillment([order()], provider).length, 0);
+    provider.set("o1", { amountCents: 500, status: "pending", currency: "usd" });
+    assert.equal(ordersAwaitingFulfillment([order()], provider).length, 1);
+    provider.set("o1", { amountCents: 500, status: "succeeded", currency: "cad" });
     assert.equal(ordersAwaitingFulfillment([order()], provider).length, 0);
   });
 
