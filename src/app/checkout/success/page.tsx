@@ -160,12 +160,19 @@ export default async function CheckoutSuccessPage({
 
   // Share a deadline across the primary read and the bounded extra reads.
   const deadline = Date.now() + 10_000;
-  const charges = new Map<string, { amount: number | null; currency: string | null }>();
+  const charges = new Map<string, { amount: number | null; currency: string | null; units?: string }>();
   async function retrieveSession(id: string) {
     const timeout = Math.min(5_000, deadline - Date.now());
     if (timeout <= 0) throw new Error("Receipt verification timed out");
     const session = await stripe.checkout.sessions.retrieve(id, {}, { timeout, maxNetworkRetries: 0 });
-    charges.set(id, { amount: session.amount_total, currency: session.currency });
+    // Older sessions may have no count. Never infer it from today's cart
+    // or the number of payment lines, which can include gift wrapping.
+    const meta = session.metadata;
+    charges.set(id, {
+      amount: session.amount_total,
+      currency: session.currency,
+      units: meta?.cartUnitCount ?? (meta?.listingId ? meta.quantity : undefined),
+    });
     return session;
   }
 
@@ -200,7 +207,7 @@ export default async function CheckoutSuccessPage({
     if (s.ui_mode === "embedded" && s.payment_status === "unpaid" &&
         (s.status === "open" || s.status === "expired") &&
         listingId && extractRouteId(listingId) === listingId &&
-        sessionMetadata.cartId === undefined && sessionMetadata.checkoutGroupId === undefined) {
+        source === null) {
       return <PaymentUnconfirmed notice={null} unpaid={s.status} listingId={listingId} />;
     }
     redirect("/cart");
@@ -290,9 +297,11 @@ export default async function CheckoutSuccessPage({
     for (const order of orders) {
       const charge = charges.get(sessionIds[order.paymentIndex]);
       const total = calculateOrderTotalCents(order);
+      const units = order.items.reduce((sum, item) => sum + item.quantity, 0);
       combined += total;
       if (!charge || !Number.isSafeInteger(charge.amount) || !Number.isSafeInteger(combined)
-        || charge.amount !== total || charge.currency !== order.currency) {
+        || charge.amount !== total || charge.currency !== order.currency
+        || (charge.units !== undefined && charge.units !== String(units))) {
         chargeMismatch = true;
         throw new Error("Receipt does not match payment");
       }
@@ -300,7 +309,7 @@ export default async function CheckoutSuccessPage({
   } catch {
     // Receipt validation and database failures are not proof of an empty
     // order list. Keep the verified payment count but never infer a total.
-    logServerError(new Error(chargeMismatch ? "Buyer receipt amount or currency mismatch" : "Buyer receipt lookup failed"),
+    logServerError(new Error(chargeMismatch ? "Buyer receipt payment mismatch" : "Buyer receipt lookup failed"),
       { source: "checkout_receipt_read" });
     orders = [];
     readFailed = true;
@@ -310,8 +319,11 @@ export default async function CheckoutSuccessPage({
   const hasNotice = orders.some(order => order.notice);
   // Never poll just because a form is open or expired. A confirmed
   // earlier payment can still be waiting for its order to be recorded.
-  const needsRefresh = pendingCount > 0 || primaryPending || (!unfinishedCart && unconfirmedCount > 0);
-  const showStatus = groupConflict || historyUnavailable || needsRefresh || !!unfinishedCart;
+  // Extra IDs still warrant a warning when verification is unavailable.
+  // Only an attempted group lookup can justify polling for those IDs.
+  const pendingPaymentOrOrder = pendingCount > 0 || primaryPending;
+  const needsRefresh = pendingPaymentOrOrder || (groupCheckAllowed && !unfinishedCart && unconfirmedCount > 0);
+  const showStatus = groupConflict || historyUnavailable || pendingPaymentOrOrder || unconfirmedCount > 0 || !!unfinishedCart;
   const notice = receiptNotice(missingShops, !showStatus);
   // Keep checking a known pending payment even if optional history failed.
   // Never poll a failed receipt read or encourage a retry on a mismatch.

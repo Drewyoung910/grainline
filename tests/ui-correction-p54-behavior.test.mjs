@@ -452,6 +452,17 @@ test("legacy payments never absorb a cart with a missing cart ID in either order
   }
 });
 
+test("a cart count alone never downgrades a damaged receipt to legacy group matching", async () => {
+  const result = await receiptFixture("same", {
+    override: id => ({ metadata: { buyerId: "buyer", checkoutGroupId: "current",
+      ...(id === "cs_primary" ? { cartUnitCount: "1" } : {}) } }),
+  });
+  assert.deepEqual(result.retrieves, ["cs_primary"]);
+  assert.deepEqual(result.reads, [["cs_primary"]]);
+  assert.match(result.text, /don’t pay again/);
+  assert.doesNotMatch(result.text, /CENTS:60000/);
+});
+
 test("an incomplete direct cart identity preserves the paid order without prompting another checkout", async () => {
   const s = directSession("cs_primary");
   delete s.metadata.sellerId;
@@ -593,7 +604,7 @@ for (const state of ["open", "expired"]) {
     assert.ok(!nodes(result.tree).some(n => n.type === "processing-refresh"));
     assert.doesNotMatch(result.text, /CENTS:|Thanks for buying/);
     for (const change of [{ buyerId: "other" }, { listingId: "../private" }, { listingId: "listing_123--other" },
-      { cartId: "cart" }, { checkoutGroupId: "group" }]) {
+      { cartId: "cart" }, { checkoutGroupId: "group" }, { cartUnitCount: "2" }]) {
       await assert.rejects(receiptFixture("expired", {
         override: () => ({ ...session, metadata: { ...session.metadata, ...change } }),
       }), /redirect:\/cart/);
@@ -872,8 +883,29 @@ test("checkout retains confirmed same-group receipts and rejects other groups or
     assert.doesNotMatch(result.text, /CENTS:60000|couldn’t confirm/);
   }
 });
+test("unusable extra IDs alone never start a payment timer", async () => {
+  for (const override of [
+    () => ({ metadata: { buyerId: "buyer", listingId: "bench" } }),
+    () => directSession("cs_primary", false, 1),
+    () => ({ metadata: { buyerId: "buyer" } }),
+  ]) {
+    const result = await receiptFixture("same", { override });
+    assert.deepEqual(result.retrieves, ["cs_primary"]);
+    assert.match(result.text, /couldn’t confirm/);
+    assert.ok(!nodes(result.tree).some(n => n.type === "processing-refresh" || n.props?.href === "/cart"));
+  }
+});
+
+test("a spent group budget still checks a confirmed payment awaiting an order", async () => {
+  const result = await receiptFixture("limited", { override: id => directSession(id), readOrders: () => [] });
+  assert.deepEqual(result.retrieves, ["cs_primary"]);
+  assert.deepEqual(result.reads, [["cs_primary"], ["cs_primary"]]);
+  assert.deepEqual(nodes(result.tree).filter(n => n.type === "processing-refresh").map(n => !!n.props.manualOnly), [false]);
+});
+
 test("a spent receipt budget never fans URL-controlled ids out to Stripe", async () => {
   const result = await receiptFixture("limited");
+  assert.ok(!nodes(result.tree).some(n => n.type === "processing-refresh"));
   assert.deepEqual(result.retrieves, ["cs_primary"]);
   assert.deepEqual(result.reads, [["cs_primary"]]);
   assert.match(result.text, /couldn’t confirm\s+another checkout session/);
@@ -1418,7 +1450,7 @@ for (const scenario of ["missing", "delayed sibling", "read error", "unknown", "
     }
     assert.doesNotMatch(result.text, /check your cart|return to remaining makers/i);
     assert.deepEqual(nodes(result.tree).filter(n => n.type === "processing-refresh").map(n => !!n.props.manualOnly),
-      [scenario === "read error"]);
+      scenario === "limited" ? [] : [scenario === "read error"]);
   });
 }
 
@@ -1450,6 +1482,29 @@ test("ambiguous receipt links retain the warning through sign-in without expandi
     assert.match(result.text, /partial receipt/i);
     assert.equal(result.returnUrl, "/checkout/success?session_id=cs_primary&partial=1");
     assert.ok(!nodes(result.tree).some(n => n.props?.href === "/cart"));
+  }
+});
+
+test("a delayed order never borrows the absent maker’s unit count", async () => {
+  for (const quantity of [2, 3]) {
+    const result = await receiptFixture("same", {
+      override(id) {
+        const session = directSession(id);
+        session.metadata.cartUnitCount = id === "cs_primary" ? "3" : "2";
+        return session;
+      },
+      readOrders: (_, ids, orders) => [{ ...orders[ids[1]], items: [{ quantity }] }],
+    });
+    if (quantity === 2) {
+      assert.match(result.text, /CENTS:50000/);
+      assert.match(result.text, /Recorded orders only/);
+      assert.ok(nodes(result.tree).some(n => n.type === "processing-refresh"));
+    } else {
+      assert.match(result.text, /matches your payment/);
+      assert.doesNotMatch(result.text, /CENTS/);
+      assert.ok(!nodes(result.tree).some(n => n.type === "processing-refresh"));
+      assert.doesNotMatch(JSON.stringify(result.reports), /cs_primary|cs_other|50000/);
+    }
   }
 });
 

@@ -164,6 +164,51 @@ describe("Buyer checkout payment messages", () => {
     assert.equal(reads, 0);
   });
 
+  it("checks paid quantities per maker even when the totals and combined unit count agree", async () => {
+    const first = row({ payment_index: 1n });
+    const second = row({ order_id: "order-1", payment_index: 0n, created_at_epoch_millis: 1_699_999_999_000,
+      items: [{ ...first.items[0], priceCents: 250, quantity: 2 }] });
+    // Receipt rows are newest first, independent of the payment order.
+    for (const swapped of [false, true]) {
+      const reader = receiptPage({ $queryRaw: async sql =>
+        sql.text.includes("grainline_order_buyer_receipts_by_sessions") ? [first, second] : [] },
+      async id => ({
+        id, mode: "payment", livemode: false, status: "complete", payment_status: "paid",
+        ui_mode: "embedded", created: 1700000000, currency: "usd", amount_total: 675,
+        metadata: { buyerId: "buyer-a", cartId: "cart", checkoutGroupId: "group", sellerId: "shop_" + id,
+          checkoutReservationId: "hold_" + id, multiSellerCheckout: "true", cartSellerCount: "2",
+          cartUnitCount: (id === "cs_first") !== swapped ? "2" : "1" },
+      }));
+      const html = await reader.render("buyer-a", ["cs_first", "cs_second"], 675);
+      if (!swapped) {
+        assert.match(html, /cents-1350/);
+        assert.match(html, /Gift wrapping/);
+      } else {
+        assert.match(html, /matches your payment/);
+        assert.match(html, /don’t pay again/);
+        assert.doesNotMatch(html, /cents-|Snapshot title|Checkout Buyer|href="\/cart"/);
+      }
+    }
+  });
+
+  it("checks Buy Now units without counting wrap or requiring a count on older payments", async () => {
+    for (const quantity of [undefined, "1", "2", "01", "0", "1.0"]) {
+      const reader = receiptPage({ $queryRaw: async sql =>
+        sql.text.includes("grainline_order_buyer_receipts_by_sessions") ? [row()] : [] },
+      async id => ({
+        id, mode: "payment", livemode: false, status: "complete", payment_status: "paid",
+        ui_mode: "embedded", currency: "usd", amount_total: 675,
+        metadata: { buyerId: "buyer-a", listingId: "listing-1", quantity },
+      }));
+      const html = await reader.render("buyer-a", ["cs_first"], 675);
+      if (quantity === undefined || quantity === "1") assert.match(html, /cents-675/);
+      else {
+        assert.match(html, /matches your payment/);
+        assert.doesNotMatch(html, /cents-|Snapshot title|Checkout Buyer/);
+      }
+    }
+  });
+
   it("renders separate maker receipts and matches refunds by order ID in a single batch", async () => {
     const queries = [];
     const reader = receiptPage({ $queryRaw: async sql => {

@@ -106,7 +106,7 @@ export function receiptGroupSource(session: ReceiptSession) {
   const groupId = meta?.checkoutGroupId;
   if (!meta) return null;
   const hasCart = meta.cartId !== undefined || meta.multiSellerCheckout !== undefined ||
-    meta.cartSellerCount !== undefined || meta.otherMakersInCart !== undefined;
+    meta.cartSellerCount !== undefined || meta.cartUnitCount !== undefined || meta.otherMakersInCart !== undefined;
   const incomplete = { kind: "incomplete" } as const;
   if (!receiptIdentity(groupId, 100) || meta.listingId !== undefined) {
     return hasCart || groupId !== undefined ? incomplete : null;
