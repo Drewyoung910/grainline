@@ -5,7 +5,7 @@ import { expireClosedSellerAccountSessions } from "../src/lib/orderSellerClosure
 
 const scope = { sellerId: "seller-1", accountId: "acct_closed", nowSeconds: 2_000_000_000 };
 const session = (id, status = "open", account = "acct_closed", seller = "seller-1") => ({
-  id, status, metadata: { sellerId: seller, ...(account ? { sellerStripeAccountId: account } : {}) },
+  id, status, payment_status: status === "complete" ? "paid" : "unpaid", metadata: { sellerId: seller, ...(account ? { sellerStripeAccountId: account } : {}) },
 });
 function harness(initial) {
   const rows = new Map(initial.map((s) => [s.id, s]));
@@ -179,4 +179,16 @@ test("real adapters preserve the destination witness and throwing completion bou
   assert.match(route, /await expireCheckoutSessionsForClosedAccount\(\{/);
   assert.match(route, /const response = await handler\(\);\s*await markStripeWebhookEventProcessed/);
   assert.match(route, /await markCurrentStripeWebhookEventFailed\(handlerErr\);\s*throw handlerErr/);
+});
+
+test("seller closure keeps conflicting expired sessions retryable even on replay", async () => {
+  for (const payment_status of ["paid", null]) {
+    const expired = { ...session("cs_old", "expired"), payment_status };
+    for (const initial of [session("cs_old"), expired]) {
+      const h = harness([initial]);
+      h.deps.expire = async () => expired;
+      await assert.rejects(expireClosedSellerAccountSessions(scope, h.deps), /unresolved/);
+      assert.deepEqual(h.calls.restore, []);
+    }
+  }
 });

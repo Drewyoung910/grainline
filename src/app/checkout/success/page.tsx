@@ -117,6 +117,10 @@ function ReceiptLines({
   );
 }
 
+function retrieveSession(id: string) {
+  return stripe.checkout.sessions.retrieve(id, {}, { timeout: 5000, maxNetworkRetries: 0 });
+}
+
 export default async function CheckoutSuccessPage({
   searchParams,
 }: {
@@ -137,16 +141,16 @@ export default async function CheckoutSuccessPage({
     }`,
   );
 
-  let s: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
-  try {
-    s = await stripe.checkout.sessions.retrieve(sessionId);
-  } catch {
-    redirect("/cart");
-  }
-
-  if (s.payment_status !== "paid") redirect("/cart");
+  const s = await retrieveSession(sessionId).catch(() => null);
+  if (!s || s.id !== sessionId) return <PaymentProcessing orderCount={0} />;
   const sessionMetadata = (s.metadata ?? {}) as Record<string, string | undefined>;
   if (!sessionMetadata.buyerId || sessionMetadata.buyerId !== me.id) redirect("/cart");
+  if (s.payment_status !== "paid") {
+    if (s.payment_status === "unpaid" && (s.status === "open" || s.status === "expired")) {
+      redirect("/cart");
+    }
+    return <PaymentProcessing orderCount={0} />;
+  }
 
   // The other session IDs come from the address, so keep only the ones
   // Stripe says belong to this same checkout: one buyer, one checkout group.
@@ -170,7 +174,10 @@ export default async function CheckoutSuccessPage({
         buyerId: me.id,
         checkoutGroupId: primaryGroupId,
         retrieveMetadata: async (id) => {
-          const other = await stripe.checkout.sessions.retrieve(id);
+          const other = await retrieveSession(id);
+          if (other.id !== id) throw new Error("Unconfirmed checkout identity");
+          if (other.metadata?.buyerId !== me.id || other.metadata.checkoutGroupId !== primaryGroupId) return {};
+          if (other.payment_status !== "paid") throw new Error("Unconfirmed group payment");
           return (other.metadata ?? {}) as Record<string, string | undefined>;
         },
       })
@@ -196,7 +203,7 @@ export default async function CheckoutSuccessPage({
     requestedOrders = await readRequestedReceipts();
   }
 
-  if (sessionIds.length > 1 || unconfirmedCount > 0) {
+  if (sessionIds.length > 1 || unconfirmedCount > 0 || truncatedCount > 0) {
     const orders = requestedOrders;
 
     if (orders.length > 0) {
@@ -225,7 +232,7 @@ export default async function CheckoutSuccessPage({
               {/* Keeps looking while the rest are recorded. */}
               <ProcessingRefresh />
               {pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being processed and will appear here shortly.</p>}
-              {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet. We’re checking again; only confirmed receipts are included in the total above.</p>}
+              {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet. Only confirmed receipts are included below. Check your orders before paying again.</p>}
               <Link href="/dashboard/orders" className="underline underline-offset-4">See your orders</Link>
             </div>
           )}
@@ -277,7 +284,7 @@ export default async function CheckoutSuccessPage({
       );
     }
 
-    return <PaymentProcessing orderCount={sessionIds.length + unconfirmedCount + truncatedCount} />;
+    return <PaymentProcessing orderCount={sessionIds.length} />;
   }
 
   const order = requestedOrders[0] ?? null;
@@ -321,34 +328,27 @@ export default async function CheckoutSuccessPage({
   );
 }
 
-// Shown when payment went through but the order is not recorded yet.
+// Zero means we cannot confirm payment. Never send the buyer back to pay
+// again or notify the cart of a purchase in that state.
 function PaymentProcessing({ orderCount }: { orderCount: number }) {
+  const confirmed = orderCount > 0;
   return (
     <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
-      <ProcessingRefresh />
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-semibold">
-          Payment successful!
+          {confirmed ? "Payment successful!" : "We couldn’t confirm your payment yet"}
         </h1>
         <p className="text-neutral-600 text-sm">
-          {orderCount > 1
-            ? `Your ${orderCount} orders are being processed. This page will show them once they're recorded.`
-            : "Your order is being processed. This page will show it once it's recorded."}
+          {confirmed && (orderCount > 1
+            ? `Your ${orderCount} orders are being processed. `
+            : "Your order is being processed. ")}
+          Please don’t pay again. Check your orders or contact support if your receipt doesn’t appear.
         </p>
       </header>
       <div className="flex flex-wrap gap-3">
-        <Link
-          href="/dashboard/orders"
-          className="btn btn-primary"
-        >
-          View my orders
-        </Link>
-        <Link
-          href="/browse"
-          className="btn btn-secondary"
-        >
-          Keep shopping
-        </Link>
+        <ProcessingRefresh automatic={confirmed} />
+        <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/support" className="btn btn-secondary">Contact support</Link>
       </div>
     </main>
   );

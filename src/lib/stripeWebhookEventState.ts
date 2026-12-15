@@ -36,17 +36,6 @@ function stripeWebhookClaimGeneration(value: unknown): bigint {
   throw new Error("Stripe webhook lease returned an invalid claim generation");
 }
 
-export function isStripeSessionUniqueConstraintError(error: unknown) {
-  if (!error || typeof error !== "object" || !("code" in error)) return false;
-  if ((error as { code?: unknown }).code !== "P2002") return false;
-  const target = "meta" in error
-    ? (error as { meta?: { target?: unknown } }).meta?.target
-    : undefined;
-  return Array.isArray(target)
-    ? target.includes("stripeSessionId")
-    : typeof target === "string" && target.includes("stripeSessionId");
-}
-
 export function stripeWebhookEventReservationFromRows(
   rows: readonly Readonly<{ action: unknown; claim_generation: unknown }>[],
 ): StripeWebhookEventReservation {

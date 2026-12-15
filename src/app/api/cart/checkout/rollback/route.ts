@@ -9,6 +9,7 @@ import {
   safeRateLimit,
 } from "@/lib/ratelimit";
 import { isCheckoutSessionId } from "@/lib/checkoutSessionHandle";
+import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import {
   restoreBuyerExpiredCheckoutStockOnce,
@@ -137,13 +138,7 @@ export async function POST(req: Request) {
       if (session.status === "open") {
         try {
           const expired = await stripe.checkout.sessions.expire(sessionId);
-          // The retrieval predates the cancellation. Restore stock only for
-          // the exact unpaid Session that Stripe confirms has expired.
-          if (expired.id !== sessionId || expired.status !== "expired" ||
-              expired.payment_status !== "unpaid") {
-            results.push({ sessionId, status: "failed", reason: "expire_failed" });
-            continue;
-          }
+          requireUnpaidExpiry(sessionId, expired);
           shouldRestore = true;
         } catch (error) {
           Sentry.captureException(error, {

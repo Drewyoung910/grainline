@@ -1,3 +1,4 @@
+import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
 import * as handles from "../src/lib/checkoutSessionHandle.ts";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -347,6 +348,7 @@ async function buyNowBack(t, { closeDuringCreation = false, pageHide = false, la
 async function rollbackReply(f, session, buyerId = "buyer") {
   const actions = [];
   const { POST } = loadWithStubs(source("src/app/api/cart/checkout/rollback/route.ts"), {
+    "@/lib/checkoutStockReservationRepairState": repair,
     zod: await import("zod"),
     "@/lib/checkoutSessionHandle": handles,
     "@/lib/privateResponse": await import("../src/lib/privateResponse.ts"),

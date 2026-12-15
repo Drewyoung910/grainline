@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
@@ -694,7 +695,8 @@ export async function POST(req: Request) {
           extra: { checkoutReservationId, stripeSessionId: session.id },
         });
         let staleSessionExpired = false;
-        await stripe.checkout.sessions.expire(session.id).then(() => {
+        await stripe.checkout.sessions.expire(session.id).then((expired) => {
+          requireUnpaidExpiry(session.id, expired);
           staleSessionExpired = true;
           createdCheckoutSessionExpired = true;
         }).catch((error) => {
@@ -739,7 +741,8 @@ export async function POST(req: Request) {
           },
         });
         let staleSessionExpired = false;
-        await stripe.checkout.sessions.expire(session.id).then(() => {
+        await stripe.checkout.sessions.expire(session.id).then((expired) => {
+          requireUnpaidExpiry(session.id, expired);
           staleSessionExpired = true;
           createdCheckoutSessionExpired = true;
         }).catch((error) => {
@@ -770,7 +773,8 @@ export async function POST(req: Request) {
         },
       });
       let staleSessionExpired = false;
-      await stripe.checkout.sessions.expire(session.id).then(() => {
+      await stripe.checkout.sessions.expire(session.id).then((expired) => {
+        requireUnpaidExpiry(session.id, expired);
         staleSessionExpired = true;
         createdCheckoutSessionExpired = true;
       }).catch((error) => {
@@ -810,7 +814,9 @@ export async function POST(req: Request) {
     });
 
     if (createdCheckoutSessionId && !createdCheckoutSessionExpired) {
-      await stripe.checkout.sessions.expire(createdCheckoutSessionId).then(() => {
+      const expectedId = createdCheckoutSessionId;
+      await stripe.checkout.sessions.expire(createdCheckoutSessionId).then((expired) => {
+        requireUnpaidExpiry(expectedId, expired);
         createdCheckoutSessionExpired = true;
       }).catch((expireError) => {
         Sentry.captureException(expireError, {

@@ -40,7 +40,7 @@ function text(tree) { return nodes(tree).filter((node) => typeof node !== "objec
 
 // Execute the actual page, not a duplicate receipt algorithm. All ports are
 // no-network fixtures: receipt authority deliberately knows buyer, not group.
-async function receiptFixture(status) {
+async function receiptFixture(status, { replies = {}, missing = false } = {}) {
   const reads = [];
   const retrieves = [];
   let returnUrl;
@@ -55,7 +55,8 @@ async function receiptFixture(status) {
     "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async (id) => {
       retrieves.push(id);
       if (id !== "cs_primary" && status === "unknown") throw new Error("controlled lookup failure");
-      return { payment_status: "paid", metadata: { buyerId: status === "other-buyer" && id !== "cs_primary" ? "another-buyer" : "buyer", checkoutGroupId: id === "cs_primary" || status === "same" ? "current" : "older" } };
+      if (replies[id] === null) throw new Error("offline");
+      return { id, status: "complete", payment_status: "paid", metadata: { buyerId: status === "other-buyer" && id !== "cs_primary" ? "another-buyer" : "buyer", checkoutGroupId: id === "cs_primary" || status === "same" ? "current" : "older" }, ...replies[id] };
     } } } } },
     "@/components/LocalDate": { __esModule: true, default: "date" },
     "./CartCountRefresh": { __esModule: true, default: "cart-refresh" },
@@ -68,6 +69,7 @@ async function receiptFixture(status) {
     "@/lib/orderCheckoutReceiptAuthority": { readBuyerCheckoutReceipts: async (buyer, ids) => {
       assert.equal(buyer, "buyer");
       reads.push([...ids]);
+      if (missing) return [];
       return ids.map((id) => orders[id]).filter(Boolean);
     } },
     "@/lib/ratelimit": {
@@ -75,7 +77,8 @@ async function receiptFixture(status) {
       safeRateLimitOpen: async () => ({ success: status !== "limited", reset: Date.now() + 60_000 }),
     },
   }).default;
-  const tree = await Page({ searchParams: Promise.resolve({ session_id: "cs_primary", session_ids: "cs_other" }) });
+  const page = await Page({ searchParams: Promise.resolve({ session_id: "cs_primary", session_ids: "cs_other" }) });
+  const tree = typeof page.type === "function" ? page.type(page.props) : page;
   return { reads, retrieves, returnUrl, text: text(tree), tree };
 }
 test("unknown checkout sessions never count older buyer-owned orders as this purchase", async () => {
@@ -235,4 +238,46 @@ test("tag-only removal and variant-only removal signal meaningful draft changes"
     const hidden = nodes(tree).find((node) => node.type === "input" && node.props.type === "hidden");
     assert.equal(hidden.props.value, kind === "tag" ? '["handmade"]' : "[]");
   }
+});
+
+test("uncertain primary payment offers status recovery without another checkout or receipt query", async () => {
+  for (const reply of [null, { id: "cs_unrelated" }, { payment_status: "unpaid" }, { payment_status: undefined }]) {
+    const result = await receiptFixture("same", { replies: { cs_primary: reply } });
+    assert.deepEqual(result.retrieves, ["cs_primary"]);
+    assert.deepEqual(result.reads, []);
+    assert.match(result.text, /don’t pay again/);
+    assert.doesNotMatch(result.text, /successful|CENTS/);
+    const elements = nodes(result.tree);
+    assert.equal(elements.find(n => n.type === "processing-refresh").props.automatic, false);
+    assert.deepEqual(elements.filter(n => n.type === "a").map(n => n.props.href), ["/dashboard/orders", "/support"]);
+  }
+  for (const reply of [{ metadata: { buyerId: "other" } }, { payment_status: "unpaid", status: "expired" }]) {
+    await assert.rejects(receiptFixture("same", { replies: { cs_primary: reply } }), /redirect:\/cart/);
+  }
+});
+
+test("unverified group payments never inflate the total or the paid order count during webhook delay", async () => {
+  for (const cs_other of [{ id: "cs_unrelated" }, { payment_status: "unpaid" }, null]) {
+    const replies = { cs_other };
+    const partial = await receiptFixture("same", { replies });
+    assert.deepEqual(partial.reads, [["cs_primary"]]);
+    assert.match(partial.text, /couldn’t confirm/);
+    const delayed = await receiptFixture("same", { replies, missing: true });
+    assert.deepEqual(delayed.reads, [["cs_primary"], ["cs_primary"]]);
+    assert.match(delayed.text, /Your order is being processed/);
+    assert.doesNotMatch(delayed.text, /2 orders/);
+  }
+});
+
+test("manual receipt check refreshes without triggering any cart updates or automatic lookups", () => {
+  let calls = 0;
+  const Refresh = load("src/app/checkout/success/ProcessingRefresh.tsx", {
+    react: { useEffect: fn => fn(), useTransition: () => [false, fn => fn()] },
+    "next/navigation": { useRouter: () => ({ refresh: () => calls++ }) },
+    "@/lib/cartEvents": { notifyCartUpdated: () => assert.fail("unexpected cart update") },
+  }).default;
+  const button = Refresh({ automatic: false });
+  assert.equal(calls, 0);
+  button.props.onClick();
+  assert.equal(calls, 1);
 });

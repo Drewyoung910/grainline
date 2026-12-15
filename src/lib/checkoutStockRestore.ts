@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { releaseCheckoutLock } from "@/lib/checkoutSessionLock";
 import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import { stripe } from "@/lib/stripe";
-import { checkoutStockReservationRepairAction } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutStockReservationRepairAction, requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import {
   claimStaleCheckoutStockReservations,
   bindCheckoutStockReservationSession,
@@ -94,7 +94,7 @@ export async function restoreStaleCheckoutStockReservations(input: {
       let outcome: Parameters<typeof finalizeCheckoutStockReservationRepair>[0]["outcome"] =
         "NO_SESSION_RESTORE";
       if (reservation.stripeSessionId) {
-        let session: { status?: string | null; payment_status?: string | null };
+        let session: { id: string; status?: string | null; payment_status?: string | null };
         try {
           session = await stripe.checkout.sessions.retrieve(reservation.stripeSessionId);
         } catch (error) {
@@ -121,7 +121,7 @@ export async function restoreStaleCheckoutStockReservations(input: {
           continue;
         }
 
-        const action = checkoutStockReservationRepairAction(session);
+        const action = session.id === reservation.stripeSessionId ? checkoutStockReservationRepairAction(session) : "skip_unrecognized";
         if (action === "skip_paid_or_complete") {
           Sentry.captureMessage("Paid checkout session missing local order during stock reservation repair", {
             level: "warning",
@@ -148,7 +148,7 @@ export async function restoreStaleCheckoutStockReservations(input: {
           outcome = "UNRECOGNIZED";
         } else if (action === "expire_and_restore") {
           try {
-            await stripe.checkout.sessions.expire(reservation.stripeSessionId);
+            requireUnpaidExpiry(reservation.stripeSessionId, await stripe.checkout.sessions.expire(reservation.stripeSessionId));
             outcome = "SESSION_EXPIRED_RESTORE";
           } catch (error) {
             const err = error as { code?: string; name?: string };

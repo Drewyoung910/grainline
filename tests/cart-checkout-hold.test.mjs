@@ -1,3 +1,4 @@
+import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
 import { z } from "zod";
 import * as handles from "../src/lib/checkoutSessionHandle.ts";
 import assert from "node:assert/strict";
@@ -250,6 +251,7 @@ function rollbackRoute(sessions, expiry = {}) {
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@/lib/checkoutStockReservationRepairState": repair,
     "@sentry/nextjs": { captureException() {} },
     zod: { z },
     "@/lib/checkoutSessionHandle": handles,

@@ -73,6 +73,7 @@ describe("checkout success session parsing", () => {
     });
 
     assert.equal(result.sessionIds.length, CHECKOUT_SUCCESS_SESSION_LIMIT);
+    assert.deepEqual(result.sessionIds, [...ids.slice(0, CHECKOUT_SUCCESS_SESSION_LIMIT - 1), ids.at(-1)]);
     assert.equal(result.truncatedCount, 2);
   });
 

@@ -21,8 +21,14 @@ export function checkoutSuccessSessionIds(input: {
     // else (a NUL, for one) would reach the receipt query and fail as a 500.
     .filter(isCheckoutSessionId);
   const uniqueIds = [...new Set(orderedIds)];
+  // The page always retrieves the primary. Count it within the provider budget.
+  const sessionIds = uniqueIds.slice(0, limit);
+  const primary = input.sessionId?.trim();
+  if (limit > 0 && isCheckoutSessionId(primary) && !sessionIds.includes(primary)) {
+    sessionIds[sessionIds.length - 1] = primary;
+  }
   return {
-    sessionIds: uniqueIds.slice(0, limit),
+    sessionIds,
     truncatedCount: Math.max(0, uniqueIds.length - limit),
   };
 }
