@@ -27,6 +27,7 @@ function withCheckoutRefs(scope) {
   scope.remainingCheckoutHold ??= remainingCheckoutHold;
   scope.heldActionRef ??= { current: null };
   scope.missingReplyRef ??= { current: null };
+  scope.paidBanner ??= false;
   scope.step ??= "review";
   scope.enteredAtPayment ??= false;
   scope.heldCheckout ??= null;
@@ -2034,6 +2035,14 @@ async function bannerActions(payload) {
   return calls;
 }
 
+test("older or malformed discovery history never identifies a receipt or a cancellable hold", async () => {
+  for (const completedSessionIds of [null, "cs_paid", ["cs_paid"], ["cs_1_secret_x"], ["cs_1", "cs_1"]]) {
+    for (const clientSecrets of [[], [openEntry]]) {
+      assert.deepEqual(await bannerActions({ completedSessionIds, clientSecrets }), ["retry", false]);
+    }
+  }
+});
+
 for (const paid of [false, true]) {
   test("an uncertain last shop needs a payment check, paid sibling=" + paid, async () => {
     for (const failure of ["provider", "preparing", "identity", "invalid", "expired clock"]) {
@@ -2072,6 +2081,7 @@ test("a payment recheck retries the unknown shop and only offers its verified fo
   assert.deepEqual(await bannerActions(await (await subject.get("?open=1")).json()), ["incomplete-paid", false]);
   const issues = [], forms = [], payments = [];
   const scope = withCheckoutRefs({
+    paidBanner: true,
     fetch: () => issues.length === 1 ? new Response(null, { status: 429 }) : subject.get(),
     setError() {}, setResumingCheckout() {}, setHeldCheckout() {},
     setShippingAddress() {}, setStep() {}, router: { replace() {} },
@@ -2081,7 +2091,7 @@ test("a payment recheck retries the unknown shop and only offers its verified fo
   });
   const resume = new Function(...Object.keys(scope),
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`)(...Object.values(scope));
-  const check = () => resume(new AbortController().signal, "paid-banner");
+  const check = () => resume(new AbortController().signal);
   assert.equal(await check(), "failed");
   assert.deepEqual(issues, ["incomplete-paid"]);
   assert.equal(await check(), "failed");

@@ -2351,3 +2351,13 @@ Thirteen local Chrome scenarios passed with simulated services. At 393 and 1280 
 **Verification.** The broader selection passed 3,712 tests without skips. TypeScript and scoped lint passed. The route and client handler tests cover all six fixtures, invalid payment status, elapsed form expiry, empty and expired holds, storage outage and recovery after timeout and throttling. In the recovered pair the only form was for the unpaid shop. The disposable PostgreSQL 17 rehearsal separately confirmed distinct charges, four parcels and both receipts through delayed and repeated events.
 
 **Remaining gates.** [Signed-in staging](deferred-launch-backlog.md#december-13-reservation-repair), real provider responses, browser acceptance, full build and CI remain open. No schema, permissions or payment provider configuration changed.
+
+### December 15 cart history restore
+
+**Two reproduced gaps at 1b02733d7.** A manual recheck carried a confirmed-payment reminder, but a history restore during that request lost it. An empty response could then reveal the editable cart. In a separate compatibility check, the older discovery route at `545ce55c9` returned completed handles instead of the current reminder. The newer screen ignored them with and without an open form. Three screen tests failed before the change. The uninterrupted control passed.
+
+**Fix.** Derive the reminder from the current cart notice for every retry. A late response from before navigation cannot replace the fresh result. Older and malformed discovery histories require a full status check before edits or cancellation. Never use those handles to select a receipt, infer progress or claim payment.
+
+**Local acceptance.** In headless Chrome the cart rendered a payment notice, a rate limit, a suspended request, an empty refresh and a late payable reply. At both tested widths the notice kept keyboard focus, the orders link remained available, no payment form reappeared and there was no horizontal overflow. The harness used mock navigation, synthetic page transitions and simulated network and payment responses. Actual browser cache restoration, Safari, signed-in staging and provider verification remain in the [launch checklist](deferred-launch-backlog.md#december-13-reservation-repair).
+
+TypeScript, scoped lint and all 3,717 selected regression tests passed without skips. This pass changed no database or provider behavior.

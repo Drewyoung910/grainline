@@ -584,6 +584,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     "retry" | "delivery" | "incomplete-paid" | "limited-paid" | "interrupted" | "rate-limit" | "sign-in" | "separate-paid" | "changed-hold"
     | { recentReceipt: string | null } | { receiptPath: string } | null
   >(null);
+  // Keep this reminder on manual retries and automatic history restores.
+  // It does not identify any shop, session or receipt.
+  const paidBanner = resumeIssue === "incomplete-paid" || resumeIssue === "limited-paid";
   const activePaymentIdRef = React.useRef<string | null>(null);
   const [paymentView, setPaymentView] = React.useState(0);
   const paymentViewRef = React.useRef(0);
@@ -711,7 +714,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
   async function resumeOpenCartCheckout(
     signal: AbortSignal,
-    source: "check" | "handoff" | "paid-banner" = "check",
+    source: "check" | "handoff" = "check",
   ): Promise<ResumeCheckoutResult> {
     if (accountSignal.aborted || signal.aborted || !routeActiveRef.current || heldActionRef.current) return "aborted";
     heldActionRef.current = "lookup";
@@ -742,7 +745,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return "failed";
       }
       if (res.status === 429) {
-        setResumeIssue(source === "paid-banner" ? "limited-paid" : "rate-limit");
+        setResumeIssue(paidBanner ? "limited-paid" : "rate-limit");
         return "failed";
       }
       const data = await res.json();
@@ -775,7 +778,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         !heldCheckout || heldCheckout.sessionIds.some(id => ids.has(id));
       // Keep the orders reminder across refreshes. Only this group's
       // verified session IDs can affect progress, payment or receipts.
-      const paymentSeen = source === "paid-banner" || data.paymentSeen === true || heldCheckout?.paymentSeen ||
+      const paymentSeen = paidBanner || data.paymentSeen === true || heldCheckout?.paymentSeen ||
         (step === "payment" && clientSecrets[0]?.paymentSeen);
       // Keep session identity and the observed choice even if another tab
       // temporarily splits the lookup across independent checkout groups.
@@ -1031,7 +1034,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       return "resumed";
     } catch {
       if (generation !== resumeGenerationRef.current || signal.aborted || accountSignal.aborted) return "aborted";
-      setResumeIssue(source === "paid-banner" ? "incomplete-paid" : "retry");
+      setResumeIssue(paidBanner ? "incomplete-paid" : "retry");
       return "failed";
     } finally {
       if (generation === resumeGenerationRef.current && !signal.aborted && !accountSignal.aborted) {
@@ -1086,6 +1089,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (!res.ok) throw new Error("Checkout lookup failed");
       const data = await res.json();
       if (!current()) return;
+      // Older discovery responses included paid IDs and could omit a shop
+      // on provider failure. Recheck before offering edits or cancellation.
+      const completed = data?.completedSessionIds;
+      if (completed !== undefined && (!Array.isArray(completed) || completed.length > 0)) {
+        // No current group binding. Require a fresh check without claiming
+        // payment or using these IDs for progress, receipts or cancellation.
+        setResumeIssue("retry");
+        return;
+      }
       const held = heldCheckoutFromResume(data);
       if (!held) {
         const empty = Array.isArray(data?.clientSecrets) && data.clientSecrets.length === 0 &&
@@ -1710,7 +1722,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     const signIn = resumeIssue === "sign-in";
     const changedHold = resumeIssue === "changed-hold";
     const interrupted = resumeIssue === "interrupted";
-    const paidBanner = resumeIssue === "incomplete-paid" || resumeIssue === "limited-paid";
     // The account lookup can lose a lock or find a newer checkout. Offer
     // a separate, read-only check of the original form or sole processing
     // payment. Never pick an unsubmitted sibling or join separate groups.
@@ -1747,7 +1758,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           </Link>
         ) : (
           <button type="button" className="btn btn-primary" disabled={resumingCheckout}
-            onClick={() => void resumeOpenCartCheckout(routeSignal(), paidBanner ? "paid-banner" : "check")}>
+            onClick={() => void resumeOpenCartCheckout(routeSignal())}>
             Check payment status
           </button>
         )}

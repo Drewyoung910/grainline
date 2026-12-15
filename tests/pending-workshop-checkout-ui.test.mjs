@@ -3936,6 +3936,50 @@ for (const back of [false, true]) {
   });
 }
 
+for (const interrupted of [false, true]) {
+  test("a known payment survives an empty status recheck, history return=" + interrupted, async t => {
+    const stale = deferred();
+    let reads = 0;
+    const f = heldCartScreen(t, () => {
+      if (++reads === 1 && interrupted) return stale.promise;
+      return response({ ...paidCart, completedSessionIds: [] });
+    }, null, { ...paidCart, completedSessionIds: [], verificationRequired: true, paymentSeen: true });
+    f.view();
+    await flush();
+    f.view().find(n => n.props.children === "Check payment status").props.onClick();
+    f.view();
+    if (interrupted) {
+      cartHistoryEvent("pagehide");
+      cartHistoryEvent("pageshow");
+      stale.resolve(response(openCart));
+    }
+    await flush();
+    const view = f.view();
+    assert.equal(reads, interrupted ? 2 : 1);
+    assert.ok(view.some(n => n.props.children === "Refresh cart"));
+    assert.ok(view.some(n => n.props.href === "/account/orders"));
+    assert.ok(!view.some(n => n.type === "panel" || continueButton(n) || n.props.children === "Remove"));
+    assert.ok(!f.navigation.some(url => url.includes("session_id")));
+  });
+}
+
+for (const extra of [{}, openCart]) {
+  test("older cart discovery with payment history requires rechecking before edits, open=" + !!extra.clientSecrets, async t => {
+    const f = heldCartScreen(t, () => response({ ...openCart, completedSessionIds: ["cs_paid"] }), null,
+      { ...paidCart, ...extra, completedSessionIds: ["cs_paid"] });
+    f.view();
+    await flush();
+    const view = f.view();
+    assert.ok(view.some(n => n.props.href === "/account/orders"));
+    assert.ok(!view.some(n => n.type === "panel" || continueButton(n) || n.props.children === "Cancel checkout"));
+    view.find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+    const panel = f.view().find(n => n.type === "panel").props;
+    assert.equal(panel.currentIndex, 2);
+    assert.equal(panel.clientSecret, openCart.clientSecrets[0].secret);
+  });
+}
+
 test("paid banner still lets the buyer resume the verified remaining maker", async t => {
   const f = heldCartScreen(t, () => response({ ...openCart, completedSessionIds: ["cs_paid"] }), null,
     { paymentSeen: true, clientSecrets: [{ sellerId: "shop", sessionId: "cs_open" }] });
