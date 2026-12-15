@@ -101,10 +101,10 @@ export function cartReceiptSource(session: ReceiptSession) {
   const meta = session.metadata;
   const shops = Number(meta?.cartSellerCount);
   const created = session.created;
-  if (session.ui_mode !== "embedded" || meta?.multiSellerCheckout !== "true" ||
+  if (session.ui_mode !== "embedded" || meta?.multiSellerCheckout !== String(shops > 1) ||
       meta.listingId !== undefined || !meta.cartId?.trim() || !meta.checkoutReservationId?.trim() ||
       !meta.checkoutGroupId?.trim() || meta.checkoutGroupId.length > 100 || !meta.sellerId?.trim() ||
-      !Number.isInteger(shops) || shops < 2 || shops > CHECKOUT_SUCCESS_SESSION_LIMIT ||
+      !Number.isInteger(shops) || shops < 1 || shops > CHECKOUT_SUCCESS_SESSION_LIMIT ||
       String(shops) !== meta.cartSellerCount || typeof created !== "number" || !Number.isSafeInteger(created) ||
       created <= 0) return null;
   return { sellerId: meta.sellerId, reservationId: meta.checkoutReservationId, shops, created };

@@ -1702,6 +1702,17 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     const signIn = resumeIssue === "sign-in";
     const changedHold = resumeIssue === "changed-hold";
     const interrupted = resumeIssue === "interrupted";
+    // The account lookup can lose a lock or find a newer checkout. Offer
+    // a separate, read-only check of the original form or sole processing
+    // payment. Never pick an unsubmitted sibling or join separate groups.
+    const processing = heldCheckout?.processingSessionIds;
+    const original = step === "payment" ? clientSecrets[0]?.sessionId
+      : !heldCheckout?.multipleCheckouts && processing?.length === 1 ? processing[0] : null;
+    // A processing hold can come from an open-only lookup with no history.
+    // Limit its link to the known IDs, even if the hold later settles.
+    const statusPath = (resumeIssue === "retry" || resumeIssue === "delivery") && isCheckoutSessionId(original)
+      ? checkoutReceiptPath(original, [...completedSessionIds], step !== "payment" || clientSecrets[0]?.partialHistory)
+      : null;
     return (
       <CartEmptyState
         title={interrupted ? "Checkout was interrupted"
@@ -1726,6 +1737,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             onClick={() => void resumeOpenCartCheckout(routeSignal())}>
             Check payment status
           </button>
+        )}
+        {statusPath && (
+          <Link href={statusPath} prefetch={false} className="btn btn-secondary">
+            View original payment
+          </Link>
         )}
         {changedHold && (
           <button type="button" className="btn btn-secondary" onClick={resetCart} disabled={resumingCheckout}>

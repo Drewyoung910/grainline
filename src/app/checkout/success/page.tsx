@@ -184,8 +184,12 @@ export default async function CheckoutSuccessPage({
   }
   // The return URL names the last shop. Its payment may still be
   // processing after earlier shops in this cart have been paid.
+  const primaryPaid = s.payment_status === "paid";
   const primaryPending = s.status === "complete" && s.payment_status === "unpaid";
-  if (s.payment_status !== "paid" && !primaryPending) {
+  const cartSource = cartReceiptSource(s);
+  const unfinishedCart = cartSource && s.payment_status === "unpaid" &&
+    (s.status === "open" || s.status === "expired") ? s.status : null;
+  if (!primaryPaid && !primaryPending && !unfinishedCart) {
     if (s.status === "complete") return <PaymentUnconfirmed notice={receiptNotice()} refresh={refresh} />;
     // A lost Buy Now hold can still have a verifiable provider status.
     // Returning to the cart would show unrelated items. Never reopen a
@@ -195,7 +199,7 @@ export default async function CheckoutSuccessPage({
         (s.status === "open" || s.status === "expired") &&
         listingId && extractRouteId(listingId) === listingId &&
         sessionMetadata.cartId === undefined && sessionMetadata.checkoutGroupId === undefined) {
-      return <PaymentUnconfirmed notice={null} buyNow={{ status: s.status, listingId }} />;
+      return <PaymentUnconfirmed notice={null} unpaid={s.status} listingId={listingId} />;
     }
     redirect("/cart");
   }
@@ -206,16 +210,15 @@ export default async function CheckoutSuccessPage({
   const primaryGroupId = sessionMetadata.checkoutGroupId;
   const cartId = sessionMetadata.cartId;
   const hasCart = typeof cartId === "string" && cartId.trim().length > 0;
-  // An embedded provider redirect can return only the current session.
-  // Use the same recent, buyer-scoped history as cart resume. Never fall
-  // back to the buyer's latest checkout, or expand an explicit partial link.
   const originalShops = Number(sessionMetadata.cartSellerCount);
-  const cartSource = cartReceiptSource(s);
+  // A provider redirect can return just one ID. Discover siblings only
+  // for completed, recent, multi-maker returns with no partial hint.
+  // Open and expired forms can show only explicitly supplied earlier IDs.
   const now = Date.now();
-  const directCart = !others.length && !partial && cartSource &&
+  const directCart = !unfinishedCart && !others.length && !partial && cartSource && cartSource.shops > 1 &&
     cartSource.created * 1000 >= now - 2 * 60 * 60 * 1000 && cartSource.created * 1000 <= now ? cartSource : null;
   const groupCheckAllowed = (others.length > 0 || directCart) && sessionMetadata.listingId === undefined &&
-    (hasCart || (!primaryPending && cartId === undefined)) &&
+    sessionMetadata.multiSellerCheckout !== "false" && (hasCart || (primaryPaid && cartId === undefined)) &&
     typeof primaryGroupId === "string" && primaryGroupId.trim().length > 0 && primaryGroupId.length <= 100 &&
     (await safeRateLimitOpen(
       checkoutReceiptRatelimit,
@@ -252,8 +255,15 @@ export default async function CheckoutSuccessPage({
         retrieveSession,
       })
     : others.map((id) => ({ id, status: "unknown" as const }));
-  const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(primaryPending ? null : sessionId, checked);
-  if (!sessionIds.length) return <PaymentUnconfirmed notice={receiptNotice()} refresh={refresh} />;
+  const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(primaryPaid ? sessionId : null, checked);
+  if (!sessionIds.length) {
+    if (unfinishedCart) return (
+      <PaymentUnconfirmed unpaid={unfinishedCart} notice={originalShops > 1 || partial ? (
+        <p>Each maker is paid separately. Check your orders for any earlier payments.</p>
+      ) : null} />
+    );
+    return <PaymentUnconfirmed notice={receiptNotice()} refresh={refresh} />;
+  }
 
   // A maker count can signal missing history, never a payment.
   const missingShops = Number.isSafeInteger(originalShops) && originalShops > sessionIds.length;
@@ -261,7 +271,7 @@ export default async function CheckoutSuccessPage({
   // Even a single paid order may belong to an earlier maker. The
   // database payment index is relative to this exact list of paid IDs.
   const readRequestedReceipts = () =>
-    primaryPending || sessionIds.length > 1
+    !primaryPaid || sessionIds.length > 1
       ? readBuyerCheckoutReceipts(me.id, sessionIds)
       : readBuyerCheckoutReceipts(me.id, [sessionId]);
   let orders: OrderCheckoutReceipt[];
@@ -301,17 +311,20 @@ export default async function CheckoutSuccessPage({
 
   const pendingCount = sessionIds.length - orders.length;
   const hasNotice = orders.some(order => order.notice);
-  const needsRefresh = primaryPending || pendingCount > 0 || unconfirmedCount > 0;
-  const waiting = historyUnavailable || needsRefresh;
-  const notice = receiptNotice(missingShops, !waiting);
+  // Never poll just because a form is open or expired. A confirmed
+  // earlier payment can still be waiting for its order to be recorded.
+  const needsRefresh = pendingCount > 0 || primaryPending || (!unfinishedCart && unconfirmedCount > 0);
+  const showStatus = historyUnavailable || needsRefresh || !!unfinishedCart;
+  const notice = receiptNotice(missingShops, !showStatus);
   const autoCheck = !readFailed && needsRefresh;
   const confirmation = (
     <p className="text-neutral-600 text-sm">
       {sessionIds.length} {sessionIds.length === 1 ? "payment" : "payments"} confirmed.
     </p>
   );
-  const status = waiting ? (
+  const status = showStatus ? (
     <div className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+      {unfinishedCart && <p>{unpaidTitle(unfinishedCart)}. No completed payment was found for this attempt.</p>}
       {historyUnavailable && <p>We couldn’t check the other shops. See your orders or refresh this page.</p>}
       {primaryPending && <p>One payment is unconfirmed. It’s excluded from this receipt.</p>}
       {chargeMismatch ? (
@@ -332,7 +345,7 @@ export default async function CheckoutSuccessPage({
 
   // A missing maker can mean a separate unpaid shop, a delayed order or
   // incomplete history. Offer cart review only after all known orders arrive.
-  const canReviewCart = !waiting && !partial && !hasNotice &&
+  const canReviewCart = !showStatus && !partial && !hasNotice &&
     (missingShops || sessionMetadata.otherMakersInCart === "true");
   const actions = (
     <div className="flex flex-wrap gap-3">
@@ -351,7 +364,7 @@ export default async function CheckoutSuccessPage({
     return (
       <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
         <header className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold">{primaryPending ? "Payment status" : "Payment received"}</h1>
+          <h1 className="font-display text-2xl font-semibold">{!primaryPaid ? "Payment status" : "Payment received"}</h1>
           {confirmation}
         </header>
         {status}
@@ -362,7 +375,7 @@ export default async function CheckoutSuccessPage({
     );
   }
 
-  if (sessionIds.length > 1 || waiting) {
+  if (sessionIds.length > 1 || showStatus) {
     const currencies = [...new Set(orders.map((order) => order.currency || DEFAULT_CURRENCY))];
     const currency = currencies[0] ?? DEFAULT_CURRENCY;
     const totalChargedCents = orders.reduce(
@@ -375,7 +388,7 @@ export default async function CheckoutSuccessPage({
       <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
         <CartCountRefresh recordedOrders={orders.length} />
         <header className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold">{hasNotice || waiting ? "Payment receipts" : "Thanks for buying handmade."}</h1>
+          <h1 className="font-display text-2xl font-semibold">{hasNotice || showStatus ? "Payment receipts" : "Thanks for buying handmade."}</h1>
           {confirmation}
         </header>
         {status}
@@ -391,7 +404,7 @@ export default async function CheckoutSuccessPage({
               </div>
             </div>
             <div className="text-right text-sm font-semibold">
-              {!hasMixedCurrencies && (waiting || partial || missingShops) && (
+              {!hasMixedCurrencies && (showStatus || partial || missingShops) && (
                 <div className="text-xs font-normal text-neutral-600">Recorded orders only</div>
               )}
               {hasNotice && !hasMixedCurrencies && <div className="text-xs font-normal">Original charges</div>}
@@ -468,27 +481,32 @@ export default async function CheckoutSuccessPage({
   );
 }
 
-function PaymentUnconfirmed({ refresh, notice, buyNow }: {
+function unpaidTitle(status: "open" | "expired") {
+  return status === "open" ? "This checkout is still open" : "This checkout has expired";
+}
+
+function PaymentUnconfirmed({ refresh, notice, unpaid, listingId }: {
   refresh?: React.ReactElement;
   notice: React.ReactNode;
-  buyNow?: { status: "open" | "expired"; listingId: string };
+  unpaid?: "open" | "expired";
+  listingId?: string;
 }) {
   return (
     <main className="mx-auto max-w-3xl space-y-6 p-4 pb-10 sm:p-8">
       <h1 className="font-display text-2xl font-semibold">
-        {buyNow ? (buyNow.status === "open" ? "This checkout is still open" : "This checkout has expired")
+        {unpaid ? unpaidTitle(unpaid)
           : refresh ? "Waiting for payment confirmation" : "We couldn’t check your payment"}
       </h1>
       <p className="text-neutral-700">
-        {buyNow ? "No completed payment was found for this checkout. " : !refresh && "Refresh this page to check again. "}
+        {unpaid ? "No completed payment was found for this attempt. " : !refresh && "Refresh this page to check again. "}
         Check your orders before paying again. If you see a charge but no order, contact support.
       </p>
       {refresh}
       {notice}
       <div className="flex flex-wrap gap-3">
         <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
-        {buyNow && (
-          <Link href={publicListingPath(buyNow.listingId)} prefetch={false} className="btn btn-secondary">Back to listing</Link>
+        {listingId && (
+          <Link href={publicListingPath(listingId)} prefetch={false} className="btn btn-secondary">Back to listing</Link>
         )}
         <Link href="/support" className="btn btn-secondary">Contact support</Link>
       </div>

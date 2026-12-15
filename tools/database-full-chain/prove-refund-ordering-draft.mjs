@@ -2932,6 +2932,16 @@ try {
   assert.match(pending, /Partially refunded/);
   assert.doesNotMatch(pending, /Fully refunded|orders\/individual|cents-38997|href="\/cart"/);
   console.log("PG17 buyer receipts kept two paid orders and their refund notices during a pending final payment");
+  for (const primaryStatus of ["open", "expired"]) {
+    const original = await receipts.render("buyer", ["cs_individual", "cs_normal", "cs_partial"],
+      12999, { primaryStatus, directShops: 3 });
+    assert.match(original, primaryStatus === "open" ? /still open/ : /has expired/);
+    assert.match(original, /cents-25998/);
+    assert.match(original, /Refund processing/);
+    assert.match(original, /Partially refunded/);
+    assert.doesNotMatch(original, /Fully refunded|orders\/individual|cents-38997|href="\/cart"|Thanks for buying/);
+  }
+  console.log("PG17 original cart status excluded open and expired charges and preserved earlier paid orders");
   // Provider redirect with only one ID. Exercise both projections
   // through the restricted runtime login. Track only the rows we add.
   const receiptHolds = await owner.query(`INSERT INTO public."CheckoutStockReservation"

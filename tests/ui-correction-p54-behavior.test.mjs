@@ -437,6 +437,56 @@ test("explicit cart receipts reject duplicate holds and excess makers regardless
   }
 });
 
+function unfinishedCart(id, state, count = 2) {
+  const session = directSession(id, true);
+  if (id === "cs_primary") session.status = state;
+  session.metadata.cartSellerCount = String(count);
+  session.metadata.multiSellerCheckout = String(count > 1);
+  return session;
+}
+
+for (const state of ["open", "expired"]) {
+  for (const kind of ["single", "no previous ID", "prior paid", "delayed", "foreign", "bad charge", "limited"]) {
+    test("original cart status for " + state + " with " + kind, async () => {
+      const single = kind === "single";
+      const known = ["prior paid", "delayed", "bad charge"].includes(kind);
+      const r = await receiptFixture(kind === "limited" ? "limited" : "same", {
+        extras: kind === "no previous ID" ? "" : "cs_other",
+        override(id) {
+          const session = unfinishedCart(id, state, single ? 1 : 2);
+          if (id === "cs_other" && kind === "foreign") session.metadata.buyerId = "other";
+          if (id === "cs_other" && kind === "bad charge") session.amount_total = 123;
+          return session;
+        },
+        readOrders: kind === "delayed" ? () => [] : recorded,
+      });
+      assert.deepEqual(r.lookups, []);
+      assert.deepEqual(r.retrieves, single || kind === "no previous ID" || kind === "limited"
+        ? ["cs_primary"] : ["cs_primary", "cs_other"]);
+      assert.deepEqual(r.reads, !known ? [] : kind === "delayed" ? [["cs_other"], ["cs_other"]] : [["cs_other"]]);
+      assert.match(r.text, state === "open" ? /still open/i : /has expired/i);
+      assert.match(r.text, /before paying again|don’t pay again/i);
+      assert.doesNotMatch(r.text, /Thanks for buying|CENTS:10000|CENTS:60000|cs_other|cs_primary|2 payments/);
+      assert.equal(/CENTS:50000/.test(r.text), kind === "prior paid");
+      if (kind === "prior paid") assert.match(r.text, /Recorded orders only/);
+      if (kind === "bad charge") assert.match(r.text, /matches your payment/);
+      const links = nodes(r.tree).map(n => n.props?.href);
+      assert.ok(links.includes("/account/orders") && links.includes("/support"));
+      assert.equal(links.includes("/dashboard/orders/older"), kind === "prior paid");
+      assert.ok(!links.includes("/dashboard/orders/primary") && !links.includes("/cart?step=payment"));
+      assert.equal(nodes(r.tree).some(n => n.type === "processing-refresh"), kind === "delayed");
+    });
+  }
+  test("original cart status rejects incomplete identities when " + state, async () => {
+    for (const patch of [{ sellerId: "" }, { buyerId: "other" }, { cartId: " " }, { checkoutReservationId: "" },
+      { checkoutGroupId: undefined }, { listingId: "alsoBuyNow" }, { cartSellerCount: "0" }, { multiSellerCheckout: "false" }]) {
+      const session = unfinishedCart("cs_primary", state);
+      Object.assign(session.metadata, patch);
+      await assert.rejects(receiptFixture("same", { override: () => session }), /redirect:\/cart/);
+    }
+  });
+}
+
 test("receipt refresh rejects another buyer or expired checkout before showing payment status", async () => {
   for (const status of ["foreign-pending", "expired", "wrong-id"]) {
     await assert.rejects(receiptFixture(status), /redirect:\/cart/);

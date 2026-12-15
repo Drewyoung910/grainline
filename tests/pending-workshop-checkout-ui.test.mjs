@@ -2755,6 +2755,101 @@ test("a restored payment survives an outage without switching to an unrelated ch
   assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_open");
 });
 
+const originalStatus = view => view.filter(n => n.props.href?.startsWith("/checkout/success?"));
+for (const failure of ["lost", "older order", "service failure", "delivery", "handoff", "partial"]) {
+  test("original cart payment remains checkable after " + failure, async t => {
+    const handoff = failure === "handoff";
+    const partial = failure === "partial";
+    let lookup = response({
+      ...(handoff ? twoShopCart : openCart),
+      completedSessionIds: ["cs_earlier"],
+      receiptMayBePartial: partial,
+    });
+    const f = cartScreen(t, [line], () => lookup);
+    f.view();
+    await flush();
+    const before = f.view();
+    const form = before.find(n => n.type === "panel").props;
+    assert.equal(originalStatus(before).length, 0);
+    lookup = failure === "delivery" ? response({ ...openCart, completedSessionIds: ["cs_earlier"],
+      clientSecrets: [{ ...openCart.clientSecrets[0], pickup: true }] })
+      : failure === "older order" ? response(paidCart)
+      : failure === "lost" ? response({ ...paidCart, completedSessionIds: [] }) : response({}, 503);
+    if (handoff) form.onComplete();
+    else before.find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+    const retry = f.view();
+    assert.deepEqual(originalStatus(retry).map(n => [n.props.href, n.props.prefetch]), [
+      ["/checkout/success?session_id=cs_open&session_ids=cs_earlier" + (partial ? "&partial=1" : ""), false],
+    ]);
+    assert.ok(retry.some(n => n.props.href === "/account/orders"));
+    assert.ok(!retry.some(n => n.type === "panel" || continueButton(n) || n.props.children === "Cancel checkout"));
+    assert.deepEqual(f.navigation, ["/cart?step=payment"]);
+    lookup = response({ ...paidCart, completedSessionIds: ["cs_earlier", "cs_open"] });
+    retry.find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+    // When the remaining shop disappears on recheck, warn that the
+    // checkout is incomplete even if both known payments are settled.
+    assert.equal(f.navigation.at(-1), originalStatus(retry)[0].props.href + (handoff ? "&partial=1" : ""));
+    assert.ok(!f.requests.some(url => url.endsWith("/rollback")));
+  });
+}
+
+test("original cart payment uses only a single known processing session on lookup failure", async t => {
+  const f = heldCartScreen(t, () => response({}, 503), null, {
+    clientSecrets: [nextShop], processingSessions: [{ sellerId: "shop", sessionId: "cs_open" }],
+  });
+  f.view();
+  await flush();
+  const before = f.view();
+  before.find(n => n.props.children === "Check payment status").props.onClick();
+  await flush();
+  assert.deepEqual(originalStatus(f.view()).map(n => n.props.href), ["/checkout/success?session_id=cs_open&partial=1"]);
+});
+
+test("original cart payment retains incomplete history when a form becomes a processing hold", async t => {
+  let lookup = response({ ...openCart, completedSessionIds: ["cs_first"], receiptMayBePartial: true });
+  const f = cartScreen(t, [line], () => lookup);
+  f.view();
+  await flush();
+  const check = async () => {
+    f.view().find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+  };
+  lookup = response({ ...paidCart, completedSessionIds: ["cs_first"],
+    processingSessions: [{ sellerId: "shop", sessionId: "cs_open" }] });
+  await check();
+  lookup = response({}, 503);
+  await check();
+  assert.deepEqual(originalStatus(f.view()).map(n => n.props.href),
+    ["/checkout/success?session_id=cs_open&session_ids=cs_first&partial=1"]);
+});
+
+for (const state of ["first lookup", "multiple payments", "separate groups", "unsubmitted banner", "rate limit"]) {
+  test("original cart payment cannot be guessed from " + state, async t => {
+    const multiple = state === "multiple payments";
+    const first = state === "first lookup";
+    const limited = state === "rate limit";
+    let count = 0;
+    const lookup = () => response({}, limited ? 429 : 503);
+    const f = first || limited
+      ? cartScreen(t, [line], () => limited && ++count === 1 ? response(openCart) : lookup())
+      : heldCartScreen(t, lookup, null, multiple
+        ? { clientSecrets: [], processingSessions: [openCart.clientSecrets[0], nextShop] }
+        : state === "separate groups" ? separateHolds : openCart);
+    f.view();
+    await flush();
+    if (!first) {
+      const action = state === "unsubmitted banner" ? "Continue to payment" : "Check payment status";
+      f.view().find(n => n.props.children === action).props.onClick();
+      await flush();
+    }
+    const retry = f.view();
+    assert.ok(retry.some(n => n.props.href === "/account/orders"));
+    assert.deepEqual(originalStatus(retry), []);
+  });
+}
+
 test("a manual recheck retires the prior panel even when the same session remains open", async t => {
   const pending = deferred();
   const cart = { ...openCart, completedSessionIds: ["cs_first"] };

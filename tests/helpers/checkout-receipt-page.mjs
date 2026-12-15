@@ -21,7 +21,7 @@ export function receiptPage(prisma) {
     "@/lib/orderPaymentEventReadAuthority": outcomes,
   });
   const reservations = loadWithStubs("src/lib/checkoutStockReservationAuthority.ts", db);
-  const render = async (buyerId, ids, amount, { primaryPending = false, directShops, retrieved } = {}) => {
+  const render = async (buyerId, ids, amount, { primaryPending = false, primaryStatus = "complete", directShops, retrieved } = {}) => {
     const page = loadWithStubs("src/app/checkout/success/page.tsx", {
       "next/link": { default: ({ href, children }) => createElement("a", { href }, children) },
       "next/navigation": { redirect() { throw new Error("Unexpected redirect"); } },
@@ -38,8 +38,9 @@ export function receiptPage(prisma) {
       "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async id => {
         retrieved?.push(id);
         return {
-          id, currency: "usd", amount_total: amount, mode: "payment", livemode: false, status: "complete",
-          payment_status: primaryPending && id === ids[0] ? "unpaid" : "paid",
+          id, currency: "usd", amount_total: amount, mode: "payment", livemode: false,
+          status: id === ids[0] ? primaryStatus : "complete",
+          payment_status: (primaryPending || primaryStatus !== "complete") && id === ids[0] ? "unpaid" : "paid",
           ui_mode: "embedded", created: Math.floor(Date.now() / 1000),
           metadata: {
             buyerId, cartId: "cart", checkoutGroupId: "group", otherMakersInCart: "true",
