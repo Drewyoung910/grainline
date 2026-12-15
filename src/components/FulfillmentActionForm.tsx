@@ -6,16 +6,23 @@ import { useRouter } from "next/navigation";
 import { TRACKING_NUMBER_RE, TRACKING_FORMAT_HINT } from "@/lib/carrierTracking";
 import { readApiErrorMessage } from "@/lib/apiError";
 
+// Match the package writer's comparison. Hyphens can distinguish numbers.
+function trackingKey(number: string) {
+  return number.replaceAll(" ", "").toUpperCase();
+}
+
 // Posts with fetch so a refusal (an open case or dispute, a bad tracking
 // number) shows here on the order page instead of a raw JSON page.
 export default function FulfillmentActionForm({
   orderId,
   action,
   packageId,
+  usedTracking = [],
   replacement = false,
 }: {
   orderId: string;
   packageId?: string;
+  usedTracking?: readonly string[];
   replacement?: boolean;
   action: "shipped" | "ready_for_pickup";
 }) {
@@ -25,7 +32,7 @@ export default function FulfillmentActionForm({
   // Show validation beside the fields rather than in the
   // browser's own "select an item in the list" bubble, which flickers over
   // the menu it points at.
-  const [missing, setMissing] = useState<"carrier" | "number" | "format" | null>(null);
+  const [missing, setMissing] = useState<"carrier" | "number" | "format" | "duplicate" | null>(null);
   const carrierRef = useRef<HTMLSelectElement>(null);
   const numberRef = useRef<HTMLInputElement>(null);
   const errorId = useId();
@@ -41,7 +48,8 @@ export default function FulfillmentActionForm({
     if (action === "shipped") {
       const gap = !form.get("trackingCarrier") ? "carrier"
         : !trackingNumber ? "number"
-        : !TRACKING_NUMBER_RE.test(trackingNumber) ? "format" : null;
+        : !TRACKING_NUMBER_RE.test(trackingNumber) ? "format"
+        : usedTracking.some(value => trackingKey(value) === trackingKey(trackingNumber)) ? "duplicate" : null;
       setMissing(gap);
       if (gap) {
         (gap === "carrier" ? carrierRef : numberRef).current?.focus();
@@ -101,7 +109,7 @@ export default function FulfillmentActionForm({
     );
   }
 
-  const numberInvalid = missing === "number" || missing === "format";
+  const numberInvalid = missing !== null && missing !== "carrier";
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-2">
       {action === "shipped" ? (
@@ -149,6 +157,7 @@ export default function FulfillmentActionForm({
       {missing && (
         <p id={errorId} role="alert" className="text-sm text-red-700">
           {missing === "carrier" ? "Choose the carrier."
+            : missing === "duplicate" ? "This tracking number is already on the order. Enter a different number for this package."
             : missing === "format" ? TRACKING_FORMAT_HINT : "Enter the tracking number."}
         </p>
       )}

@@ -40,7 +40,7 @@ const VALID_TRACKING_CARRIERS = new Set(["UPS", "USPS", "FedEx", "DHL", "Other"]
 const FULFILLMENT_JSON_BODY_MAX_BYTES = 24 * 1024;
 const FULFILLMENT_FORM_BODY_MAX_BYTES = 24 * 1024;
 
-function conflictResponse(reason: OrderFulfillmentConflictReason) {
+function conflictResponse(reason: OrderFulfillmentConflictReason, packageId?: string) {
   switch (reason) {
     case "active_case":
       return privateJson(
@@ -82,7 +82,9 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
     case "unpaid":
     case "state_changed":
       return privateJson(
-        { error: "Order state changed. Refresh and try again." },
+        { error: packageId && reason === "state_changed"
+          ? "Refresh the order and check which package needs tracking. Use a new tracking number for each package or replacement."
+          : "Order state changed. Refresh and try again." },
         { status: HTTP_STATUS.CONFLICT },
       );
   }
@@ -223,7 +225,7 @@ export async function POST(
       if (result.outcome === "unauthorized") {
         return privateJson({ error: "Forbidden" }, { status: 403 });
       }
-      if (result.outcome === "conflict") return conflictResponse(result.reason);
+      if (result.outcome === "conflict") return conflictResponse(result.reason, payload.packageId);
       if (req.headers.get("X-Grainline-Receipt") === "1") {
         return privateJson({
           ok: true, orderId: result.orderId, action: payload.action,

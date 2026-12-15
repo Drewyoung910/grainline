@@ -134,6 +134,20 @@ test("outside replacement tracking must explicitly target a shipment package", a
   assert.equal(subject.state.finalized[0].packageId, packageId);
 });
 
+test("a changed package prompts a status and tracking check without diagnosing a duplicate", async () => {
+  const subject = route({ outcome: "conflict", reason: "state_changed" });
+  for (const action of ["shipped", "replace_tracking"]) {
+    const input = { action, packageId: "2bb37910-32f7-468a-b85a-c578517feaba", trackingCarrier: "UPS", trackingNumber: "TRACK123" };
+    const res = await subject.postJson(input);
+    assert.equal(res.status, 409);
+    const { error } = await res.json();
+    assert.match(error, /refresh/i);
+    assert.match(error, /tracking number/i);
+    assert.doesNotMatch(error, /TRACK123/);
+  }
+  assert.doesNotMatch((await (await subject.postJson({ action: "ready_for_pickup" })).json()).error, /tracking/i);
+});
+
 test("opt-in order confirmations bind package, replacement and receipt while old clients keep 303", async () => {
   const headers = { "X-Grainline-Receipt": "1" };
   const packageId = "2bb37910-32f7-468a-b85a-c578517feaba";

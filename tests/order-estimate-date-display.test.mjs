@@ -128,7 +128,8 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
   assert.deepEqual(reads, [[actor, fixtureOrder.id]]);
   assert.deepEqual(fixtureOrder, before, "display must not rewrite the stored estimate or order");
   const actionKey = nodes(tree).find(node => node.type === sellerActions.default)?.key;
-  return { timelineHtml, html, checks, props: timeline.props, actionKey };
+  const trackingForm = nodes(tree).find(node => node.props?.action === "shipped" && node.props.packageId);
+  return { timelineHtml, html, checks, props: timeline.props, actionKey, trackingForm: trackingForm?.props };
 }
 
 test("a reconstructed subtotal is for display only, never a seller refund confirmation", async () => {
@@ -606,6 +607,9 @@ test("replacement tracking takes the original box position without reviving a vo
     { id: "box1", itemId: "item", unit: 1, carrier: "UPS", tracking: "VOID", cents: 6100, voided: true },
     { id: "box2", itemId: "item", unit: 2, carrier: "UPS", tracking: "GOOD", cents: 6100 },
   ];
+  const replacement = await detail("seller", shipped, null, undefined, parcels);
+  assert.equal(replacement.trackingForm.packageId, "box1");
+  assert.deepEqual(replacement.trackingForm.usedTracking, ["GOOD"]);
   const view = async kind => (await detail(kind, shipped, null, undefined, parcels)).html;
   for (const kind of ["buyer", "seller"]) {
     const html = await view(kind);
@@ -785,7 +789,9 @@ test("the next box shows gross label purchases, voided amounts and missing outsi
     { id: "three", itemId: "item", unit: 3, carrier: "UPS", tracking: "TRACK3", cents: 6200, voided: true, replacement: true },
     { id: "four", itemId: "item", unit: 4, carrier: null, tracking: null, cents: null },
   ];
-  const seller = (await detail("seller", pending, null, undefined, boxes)).html;
+  const { html: seller, trackingForm } = await detail("seller", pending, null, undefined, boxes);
+  assert.equal(trackingForm.packageId, "four");
+  assert.deepEqual(trackingForm.usedTracking, ["TRACK1", "TRACK2", "TRACK3"]);
   assert.match(seller, /Buyer paid \$122\.00 for all packages/);
   assert.match(seller, /Grainline labels so far: \$123\.00/);
   assert.match(seller, /includes \$62\.00 in voided labels before any credits/);

@@ -106,6 +106,10 @@ export default async function SellerOrderDetailPage({
   const { packages, labelHeld } = order;
   const { summary, partial, replacementBox, hasVoidedLabel } = packageProgress(packages);
   const nextBox = replacementBox ?? packages.find(parcel => !parcel.carrier);
+  // Only pass tracking already shown to this seller. The database also
+  // checks retired numbers and changes made since the page loaded.
+  const usedTracking = packages.flatMap(parcel =>
+    parcel.carrier && parcel.tracking && (!parcel.voided || parcel.replacement) ? [parcel.tracking] : []);
   const voidedCostCents = packages.reduce((sum, parcel) => sum + (parcel.voided ? parcel.cents ?? 0 : 0), 0);
   const postageReview = voidedCostCents > 0 || labelHeld;
   const hasOutsidePostage = packages.some(parcel => parcel.replacement || (parcel.carrier && parcel.cents === null));
@@ -789,7 +793,7 @@ export default async function SellerOrderDetailPage({
                       <>
                         <p className="text-sm">The original label was voided or reconciled. If you shipped this box with a replacement label bought elsewhere, enter its new tracking number. This won’t buy postage or issue a credit.</p>
                         {status === "SHIPPED" && <p className="text-sm">The buyer will see the new tracking on this order. The original shipment date and delivery estimate stay the same.</p>}
-                        <FulfillmentActionForm orderId={order.id} packageId={replacementBox.id} replacement action="shipped" />
+                        <FulfillmentActionForm orderId={order.id} packageId={replacementBox.id} usedTracking={usedTracking} replacement action="shipped" />
                         <p className="text-xs text-neutral-600">Contact support if you need to cancel or check a postage credit.</p>
                       </>
                     ) : (
@@ -799,7 +803,7 @@ export default async function SellerOrderDetailPage({
                           labelStatus={null} labelCarrier={null} labelTrackingNumber={null} labelPurchasedAt={null}
                           fulfillmentStatus={status} shippingAmountCents={shipping} shippingTitle={order.shippingTitle} currency={currency} /> : missingDestination}
                         <p className="text-sm">Already shipped this box? Enter its tracking number below.</p>
-                        <FulfillmentActionForm orderId={order.id} packageId={nextBox.id} action="shipped" />
+                        <FulfillmentActionForm orderId={order.id} packageId={nextBox.id} usedTracking={usedTracking} action="shipped" />
                         <p className="text-xs text-neutral-600">The order is marked shipped after the last package.</p>
                       </>
                     )}

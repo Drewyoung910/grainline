@@ -2511,3 +2511,9 @@ Checkout can show twelve carrier rates. The seller label quote stores only four,
 The client sends the order title only as a quote preference. It cannot supply a rate, establish a delivery promise, or authorize a purchase. The picker marks a matching name and leaves all options unselected. Older names with day suffixes get no fuzzy match. The maker must review the current price and select a rate for the relevant package. No schema, grant, RLS or activation change.
 
 The selected checkout, receipt, carrier, label and fulfillment tests passed (1,802 with no skips), including a duplicate fifth service, absent and partial matches, package attribution and explicit selection after retry. TypeScript, changed-file ESLint and diff checks passed. Carrier responses were fixtures. No provider call, deployment or production migration. Per-unit shipping remains gated.
+
+## December 15 manual tracking recovery
+
+A maker repeating a tracking number from an earlier package received a generic order-change refusal and had to reload. The form now compares visible tracking numbers from this seller order before claiming the shared action lock. It ignores spaces and case and preserves hyphens, matching the staged package writer. A duplicate focuses the field for correction. The form receives current replacement numbers and excludes voided originals. The database still handles hidden historical numbers and concurrent changes. Its state-changed response now reminds the maker to check the current package and use fresh tracking without falsely diagnosing the conflict.
+
+Two focused checks failed before the change. Afterward 1,820 selected tests passed without skips, including rendered seller page props, replacement and ordinary submissions, pickup, stale responses, payment and refund controls. TypeScript, scoped lint and whitespace checks passed. Local fixtures only. No change to database functions, RLS, release gates or live shipping.

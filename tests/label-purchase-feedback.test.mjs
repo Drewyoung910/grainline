@@ -152,7 +152,7 @@ test("manual fulfillment focuses missing fields and submits once for the intende
   }).default;
   for (const action of ["shipped", "replace_tracking", "ready_for_pickup"]) {
     const delivery = action !== "ready_for_pickup";
-    const tree = Form({ orderId: "order", packageId: delivery ? "unit2" : undefined,
+    const tree = Form({ orderId: "order", packageId: delivery ? "unit2" : undefined, usedTracking: ["ABC 123", "track-123"],
       action: delivery ? "shipped" : action, replacement: action === "replace_tracking" });
     const submit = currentTarget => tree.props.onSubmit({ preventDefault() {}, currentTarget });
     const fields = {};
@@ -165,7 +165,7 @@ test("manual fulfillment focuses missing fields and submits once for the intende
       fields.trackingNumber = "   ";
       await submit(fields);
       assert.deepEqual(focused.splice(0), ["trackingCarrier", "trackingNumber"]);
-      for (const invalid of ["BOX0", "-1234", "AB/123", "A".repeat(101)]) {
+      for (const invalid of ["BOX0", "-1234", "AB/123", "A".repeat(101), " abc123 ", "A B C 1 2 3", "TRACK-123"]) {
         await submit({ ...fields, trackingNumber: invalid });
         assert.equal(sent.length, 0, invalid);
         assert.deepEqual(focused.splice(0), ["trackingNumber"]);
