@@ -245,16 +245,18 @@ describe("refund after a checkout we could not complete", () => {
       checkoutNotCompleted: true,
     });
     assert.match(subject, /could not be completed/);
-    assert.match(html, /refunded you in full/);
+    assert.match(html, /started a full refund/);
+    assert.doesNotMatch(html, /refunded you|weren't charged/i);
+    assert.match(html, /61\.70/);
   });
 
-  it("leaves an ordinary refund alone", () => {
+  it("describes the start of an ordinary refund without promising settlement", () => {
     const { subject } = email.renderRefundIssuedEmail({
       buyer: { email: "a@example.com" },
       refundAmountCents: 6170,
       currency: "usd",
       orderId: "order-1",
     });
-    assert.match(subject, /Your refund has been issued/);
+    assert.match(subject, /Refund started/);
   });
 });

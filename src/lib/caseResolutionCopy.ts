@@ -17,10 +17,10 @@ export function caseResolutionCopy(
 ) {
   if (resolution === "REFUND_FULL") {
     return {
-      notificationTitle: "Full refund issued",
-      body: "A full refund has been issued to your original payment method.",
-      emailSubject: "Full refund issued for your case",
-      emailHeading: "Full Refund Issued",
+      notificationTitle: "Full refund approved",
+      body: "A full refund was approved for your case.",
+      emailSubject: "Full refund approved for your case",
+      emailHeading: "Full Refund Approved",
       refunding: true,
     };
   }
@@ -30,12 +30,12 @@ export function caseResolutionCopy(
       ? formatCaseRefundAmount(refundAmountCents, currency)
       : null;
     return {
-      notificationTitle: "Partial refund issued",
+      notificationTitle: "Partial refund approved",
       body: amount
-        ? `A partial refund of ${amount} has been issued to your original payment method.`
-        : "A partial refund has been issued to your original payment method.",
-      emailSubject: "Partial refund issued for your case",
-      emailHeading: "Partial Refund Issued",
+        ? `A partial refund of ${amount} was approved for your case.`
+        : "A partial refund was approved for your case.",
+      emailSubject: "Partial refund approved for your case",
+      emailHeading: "Partial Refund Approved",
       refunding: true,
     };
   }

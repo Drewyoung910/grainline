@@ -60,8 +60,8 @@ export async function finalizeSellerOrderRefund(input: {
     await createNotificationOrThrow({
       userId: result.buyerUserId,
       type: "REFUND_ISSUED",
-      title: "Refund issued",
-      body: "Your refund has been issued.",
+      title: "Refund started",
+      body: "Your maker started a refund for your order.",
       sourceType: NOTIFICATION_SOURCE_TYPES.ORDER_PAYMENT,
       sourceId: sourceId,
       relatedUserId: input.actorUserId,
@@ -139,8 +139,8 @@ export async function finalizeBlockedCheckoutOrderRefund(input: {
     await createNotificationOrThrow({
       userId: result.buyerUserId,
       type: "REFUND_ISSUED",
-      title: "Payment refunded",
-      body: "Your payment was refunded because this order could not be completed.",
+      title: "Refund started",
+      body: "We started a refund because checkout could not be completed.",
       sourceType: NOTIFICATION_SOURCE_TYPES.ORDER_PAYMENT,
       sourceId,
     }, tx);

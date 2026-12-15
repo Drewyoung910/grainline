@@ -172,6 +172,16 @@ describe("structured email outbox renderer", () => {
     }
   });
 
+  it("keeps delayed refund mail accurate without a provider status", () => {
+    for (const template of ["refund_issued", "case_resolved"]) {
+      const mail = renderStructuredEmailOutboxClaim(claim(template, payloads[template]));
+      assert.doesNotMatch(mail.subject + mail.html, /refund issued|has been issued|refunded you/i);
+      assert.match(mail.html, /\$10\.00/);
+      assert.match(mail.html, /dashboard\/orders\/order-1/);
+      assert.match(mail.html, /Once processed/);
+    }
+  });
+
   it("derives the case-message destination from a closed recipient-side enum", () => {
     const buyer = renderStructuredEmailOutboxClaim(claim("case_message", payloads.case_message));
     assert.equal(viewConversationUrl(buyer.html).pathname, "/dashboard/orders/order-1");

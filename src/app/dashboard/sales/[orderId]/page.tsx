@@ -369,7 +369,7 @@ export default async function SellerOrderDetailPage({
           <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <div className="font-semibold">
               Case resolved:{" "}
-              {activeCase.resolution === "REFUND_FULL" ? "full refund issued" : "partial refund issued"}
+              {activeCase.resolution === "REFUND_FULL" ? "full refund approved" : "partial refund approved"}
             </div>
             {activeCase.refundAmountCents != null && (
               <div>

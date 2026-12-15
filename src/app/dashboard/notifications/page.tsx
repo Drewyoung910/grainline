@@ -216,8 +216,8 @@ export default async function NotificationsPage({
                 )}
                 <Icon size={18} className={`mt-0.5 shrink-0 ${n.read ? "opacity-60 " : ""}${color}`} />
                 <div className="min-w-0 flex-1">
-                  <p className={`text-sm leading-tight ${n.read ? "font-normal text-neutral-600" : "font-semibold text-neutral-900"}`}>{presentNotificationText(n.title)}</p>
-                  <p className={`text-sm mt-0.5 ${n.read ? "text-neutral-500" : "text-neutral-700"}`}>{presentNotificationText(n.body)}</p>
+                  <p className={`text-sm leading-tight ${n.read ? "font-normal text-neutral-600" : "font-semibold text-neutral-900"}`}>{presentNotificationText(n.title, n.type)}</p>
+                  <p className={`text-sm mt-0.5 ${n.read ? "text-neutral-500" : "text-neutral-700"}`}>{presentNotificationText(n.body, n.type)}</p>
                   <p className="text-xs text-neutral-500 mt-1">
                     <LocalDate date={n.createdAt} />
                   </p>

@@ -641,6 +641,8 @@ export function renderCaseUpdateEmail(opts: {
   };
 }
 
+const REFUND_TIMING = "Once processed, refunds typically appear on your original payment method within 5–10 business days, depending on your bank.";
+
 export function renderCaseResolvedEmail(opts: {
   orderId: string;
   buyer: { name?: string | null; email: string };
@@ -655,7 +657,7 @@ export function renderCaseResolvedEmail(opts: {
 
   const refundNote =
     resolutionCopy.refunding
-      ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">Refunds typically appear within 5–10 business days.</p>`
+      ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">${REFUND_TIMING}</p>`
       : "";
 
   const body = `
@@ -834,17 +836,17 @@ export function renderRefundIssuedEmail(opts: {
 
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, ${checkoutNotCompleted
-      ? "we couldn't complete your order and have refunded you in full. You weren't charged for anything else."
-      : "a refund has been issued for your order."}</p>
+      ? "we couldn't complete your order, so we started a full refund."
+      : "we started a refund for your order."}</p>
     <p style="font-size:28px;font-weight:700;color:#2C1F1A;margin:0 0 8px;">${fmtCents(refundAmountCents, currency)}</p>
-    <p style="font-size:13px;color:#6B6A66;margin:0 0 20px;">Refunds typically appear within 5–10 business days depending on your bank.</p>
+    <p style="font-size:13px;color:#6B6A66;margin:0 0 20px;">${REFUND_TIMING}</p>
     ${btn("View order", orderUrl)}
   `;
 
   return {
     to: buyer.email,
-    subject: `${checkoutNotCompleted ? "Your order could not be completed" : "Your refund has been issued"}${orderSubjectSuffix(orderId)}`,
-    html: baseTemplate("Refund Issued", body),
+    subject: `${checkoutNotCompleted ? "Your order could not be completed" : "Refund started"}${orderSubjectSuffix(orderId)}`,
+    html: baseTemplate("Refund Started", body),
   };
 }
 
