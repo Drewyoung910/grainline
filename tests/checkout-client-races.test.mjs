@@ -338,7 +338,7 @@ test("closing a mounted Buy Now dialog before a reused reply leaves the original
   pending.resolve(Response.json({ ...await readySession().json(), reused: true }));
   await first;
   assert.deepEqual(f.scope.historySessionRef.current, {
-    sessionId: "cs_fixture", pickup: false, origin: "resumed",
+    sessionId: "cs_fixture", pickup: false, quantity: 1, origin: "resumed",
   });
   assert.deepEqual(f.calls.filter(([action]) => ["secret", "rollback"].includes(action)), []);
   assert.equal(f.scope.creatingSessionRef.current, false);

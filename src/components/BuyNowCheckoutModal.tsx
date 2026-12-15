@@ -31,6 +31,7 @@ const EmbeddedCheckoutPanel = dynamic(() => import("./EmbeddedCheckoutPanel"), {
 type PaymentContext = Readonly<{
   sessionId: string;
   pickup: boolean;
+  quantity?: number;
   origin: "created" | "reused" | "resumed";
 }>;
 
@@ -382,6 +383,7 @@ export default function BuyNowCheckoutModal({
         if (response.status === 409 && data?.code === "CANCEL_ONLY" &&
             isCheckoutSessionId(data.cancellationSessionId) && (!restoredId || restoredId === data.cancellationSessionId) &&
             data.sessionId === undefined && data.clientSecret === undefined &&
+            data.quantity === undefined && data.pickup === undefined &&
             data.completedSessionId === undefined && data.processingSessionId === undefined) {
           setError(null);
           historySessionRef.current = null;
@@ -392,7 +394,7 @@ export default function BuyNowCheckoutModal({
             data.error !== undefined || data.code !== undefined)
           throw new Error(typeof data?.error === "string" ? data.error : "We couldn’t check your previous checkout.");
         const noForm = data.sessionId === null && data.clientSecret === null;
-        if (noForm && data.pickup !== undefined) throw new Error("We couldn’t verify your previous checkout.");
+        if (noForm && (data.pickup !== undefined || data.quantity !== undefined)) throw new Error("We couldn’t verify your previous checkout.");
         if (restoredId && ![data.sessionId, data.completedSessionId, data.processingSessionId].includes(restoredId)) {
           throw new Error("Your earlier checkout may have changed in another tab.");
         }
@@ -417,13 +419,20 @@ export default function BuyNowCheckoutModal({
           if ((data.pickup !== undefined && data.pickup !== true) ||
               !isCheckoutSessionId(data.sessionId) || !clientSecretMatchesSession(data.sessionId, data.clientSecret))
             throw new Error("We couldn’t verify your previous checkout.");
+          if (data.quantity !== undefined && (!Number.isSafeInteger(data.quantity) ||
+              data.quantity < 1 || data.quantity > 99 ||
+              (context?.quantity !== undefined && context.quantity !== data.quantity)))
+            throw new Error("We couldn’t verify the quantity for your payment.");
           if (context && context.pickup !== (data.pickup === true))
             throw new Error("We couldn’t verify the delivery method for your payment.");
           setError(null);
           historySessionRef.current = null;
           const form: PaymentForm = {
             clientSecret: data.clientSecret,
-            context: context ?? { sessionId: data.sessionId, origin: "resumed", pickup: data.pickup === true },
+            context: {
+              sessionId: data.sessionId, origin: context?.origin ?? "resumed",
+              pickup: data.pickup === true, quantity: data.quantity ?? context?.quantity,
+            },
           };
           activeFormRef.current = form;
           setPaymentForm(form);
@@ -627,6 +636,7 @@ export default function BuyNowCheckoutModal({
       const { sessionId: nextSessionId, clientSecret: nextClientSecret } = data;
       const context: PaymentContext = {
         sessionId: nextSessionId,
+        quantity,
         origin: data.reused ? "reused" : "created",
         pickup: isPickupRateObjectId(selectedRate.objectId),
       };
@@ -686,6 +696,8 @@ export default function BuyNowCheckoutModal({
   const needsReview = reviewListing && step !== "payment" && !rollbackNotice;
   // A recovered session may have different choices from this dialog.
   const pickup = paymentForm?.context.pickup ?? isPickupRateObjectId(selectedRate?.objectId);
+  const heldQuantity = resumedEarlierSession ? paymentForm.context.quantity : undefined;
+  const previousPayment = rollbackNotice || resumedEarlierSession || resumeFailed || rollingBackSession || resumeOnly;
   const showSteps = !accountChanged && !needsReview && !checking && !resumeFailed && !rollingBackSession && !rollbackNotice &&
     (!resumeOnly || step === "payment");
 
@@ -723,8 +735,9 @@ export default function BuyNowCheckoutModal({
                 {listingTitle}
               </p>
               <p className="text-xs text-neutral-500">
-                {rollbackNotice || (resumedEarlierSession && step === "payment")
-                  ? "Your earlier checkout"
+                {checking ? "Checking for an open checkout…"
+                  : heldQuantity !== undefined ? `Your earlier checkout · Quantity ${heldQuantity}`
+                  : previousPayment ? "Your earlier checkout"
                   : <>
                       {formatCurrencyCents(priceCents, displayCurrency)}
                       {quantity > 1 && ` × ${quantity}`}
@@ -1000,9 +1013,11 @@ export default function BuyNowCheckoutModal({
               <>
               {resumedEarlierSession && (
                 <p role="status" className="mb-3 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-sm text-neutral-700 ring-1 ring-stone-200/70">
-                  You already started checking out this piece. This is that
-                  checkout, with the options you chose then. To change them,
-                  close this dialog to request cancellation first.
+                  {heldQuantity !== undefined && !resumeOnly && heldQuantity !== quantity && (
+                    <strong>This checkout has a different quantity from your current selection. </strong>
+                  )}
+                  This payment uses your earlier choices. Check the items and total before paying.
+                  To change your choices, close this dialog to request cancellation first.
                 </p>
               )}
               {pickup ? (

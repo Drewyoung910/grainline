@@ -540,6 +540,34 @@ for (const source of ["form", "lookup", "held listing"]) {
   });
 }
 
+test("Buy Now displays the held quantity, hides the new price during lookup and refuses a changed count on retry", async t => {
+  let reads = 0;
+  const f = buyNowDialog(t, () => response({ ...resumedForm, quantity: ++reads === 1 ? 2 : 1 }));
+  const header = () => f.view().find(n => n.type === "p" && n.props.className === "text-xs text-neutral-500").props.children;
+  assert.equal(header(), "Checking for an open checkout…");
+  await flush();
+  assert.ok(f.get("payment-panel"));
+  assert.equal(header(), "Your earlier checkout · Quantity 2");
+  assert.ok(f.view().some(n => n.props.role === "status" && JSON.stringify(n.props.children).includes("different quantity")));
+  assert.equal(f.get("address-summary"), undefined);
+  f.view().find(n => n.props.children === "Check payment status").props.onClick();
+  f.view();
+  await flush();
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.ok(f.view().some(n => n.props.children === "Check original payment"));
+  assert.equal(f.requests.length, 2);
+});
+
+test("Buy Now last-unit recovery shows the original count without comparing against a placeholder", async t => {
+  const f = buyNowDialog(t, () => response({ ...resumedForm, quantity: 2, pickup: true }), { resumeOnly: true });
+  f.view();
+  await flush();
+  assert.ok(f.view().some(n => n.props.children === "Your earlier checkout · Quantity 2"));
+  assert.equal(f.view().some(n => n.type === "strong" && /different quantity/.test(n.props.children)), false);
+  assert.ok(f.get("pickup-summary"));
+  assert.ok(f.get("payment-panel"));
+});
+
 test("Buy Now leaving a second tab cannot expire a resumed payment", async (t) => {
   const f = buyNowDialog(t, () => response(resumedForm));
   f.view();
@@ -760,6 +788,8 @@ for (const [reason, conflict] of [
   ["error with an empty result", { ...emptyLookup, error: "Try later" }],
   ["payable and paid", { ...resumedForm, code: "CHECKOUT_PAID" }],
   ["pickup without a form", { ...emptyLookup, pickup: true }],
+  ["quantity without a form", { ...emptyLookup, quantity: 2 }],
+  ...[null, "2", 0, 1.5, 100].map(quantity => ["invalid quantity " + quantity, { ...resumedForm, quantity }]),
 ]) {
   test("Buy Now requires another lookup on conflicting recovery: " + reason, async t => {
     const f = buyNowDialog(t, () => response(conflict));

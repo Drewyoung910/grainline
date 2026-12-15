@@ -1,3 +1,4 @@
+import { checkoutRouteFixture } from "./helpers/checkout-route-fixture.mjs";
 import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
 import * as checkoutForm from "../src/lib/checkoutForm.ts";
 import assert from "node:assert/strict";
@@ -163,6 +164,67 @@ const sourceListing = {
 };
 
 describe("single-checkout last-stock recovery", () => {
+  it("recovers the actual Buy Now item count from the created payment without counting gift wrapping", async () => {
+    let published;
+    let payment;
+    const create = checkoutRouteFixture("src/app/api/cart/checkout/single/route.ts", {
+      buyerId: expected.buyerId, sellerStripeAccountId: expected.sellerStripeAccountId,
+      listingOverrides: { id: expected.listingId, sellerId: expected.sellerId, stockQuantity: 2,
+        seller: { id: expected.sellerId, offersGiftWrapping: true, giftWrappingPriceCents: 450 } },
+      payloadHash: () => lock.payloadHash,
+      createSession: async created => { payment = created; return created; },
+      markReady: async (key, payloadHash, owner, sessionId, clientSecret, reservationId, formHash) => {
+        published = { state: "ready", payloadHash, sessionId, clientSecret, reservationId, formHash };
+        return true;
+      },
+    });
+    const reply = await create.post({ listingId: expected.listingId, quantity: 2,
+      giftWrapping: true, giftNote: "Private note", reviewedAmounts: { itemsCents: 10000, wrapCents: 450 } });
+    assert.equal(reply.status, 200, JSON.stringify(await reply.json()));
+    assert.deepEqual(Array.from(create.state.lines, line => line.quantity), [2, 1]);
+    const recovered = resolveSingleCheckoutResume(published, payment, { ...expected, checkoutLockKey: "lock" });
+    assert.equal(recovered.quantity, 2);
+    assert.equal(recovered.sessionId, payment.id);
+    assert.doesNotMatch(JSON.stringify(recovered), /Private note|1 Main|quotedTo/);
+    const altered = { ...payment, metadata: { ...payment.metadata, quantity: "1", reservedStock: expected.listingId + ":1" } };
+    assert.equal(resolveSingleCheckoutResume(published, altered, { ...expected, checkoutLockKey: "lock" }), "cancel_only");
+  });
+
+  it("returns only the quantity bound to the open Buy Now reservation, never private delivery or gift fields", async () => {
+    const metadata = { ...session.metadata, checkoutReservationId: "reservation",
+      quantity: "2", reservedStock: expected.listingId + ":2", quotedToName: "Private buyer",
+      quotedToLine1: "Private street", giftNote: "Private note", selectedRateObjectId: "pickup" };
+    const form = { ...session, currency: "usd", metadata };
+    const bound = fields => ({ ...lock, reservationId: "reservation",
+      formHash: checkoutForm.checkoutFormHash(fields, form.expires_at, form.currency) });
+    const routeLock = bound(metadata);
+    const read = async (session, routeLock) => {
+      const f = singleResumeRouteFixture({ session, routeLock });
+      const response = await f.get();
+      const data = await response.json();
+      assert.doesNotMatch(JSON.stringify(data), /Private|quotedTo|giftNote|reservedStock/);
+      return data;
+    };
+    const open = await read(form, routeLock);
+    assert.equal(open.quantity, 2);
+    assert.equal(open.pickup, true);
+    assert.equal(open.clientSecret, lock.clientSecret);
+    assert.equal((await read(form, lock)).quantity, undefined);
+    for (const change of [{ quantity: "0" }, { quantity: "02" }, { quantity: "100" },
+      { quantity: "1" }, { reservedStock: "other:2" }]) {
+      const changed = { ...metadata, ...change };
+      const rejected = await read({ ...form, metadata: changed }, bound(changed));
+      assert.equal(rejected.code, "CANCEL_ONLY");
+      assert.equal(rejected.quantity, undefined);
+      assert.equal(rejected.clientSecret, undefined);
+    }
+    for (const payment_status of ["paid", "unpaid"]) {
+      const complete = await read({ ...form, status: "complete", payment_status }, routeLock);
+      assert.equal(complete.quantity, undefined);
+      assert.equal(complete.clientSecret, null);
+    }
+  });
+
   it("keeps a verified Buy Now hold cancellation-only if terms change after publication", async () => {
     const form = { ...session, currency: "usd", metadata: { ...session.metadata, checkoutReservationId: "reservation",
       quotedShippingAmountCents: "500", giftWrapping: "false" } };

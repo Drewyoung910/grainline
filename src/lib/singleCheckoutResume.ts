@@ -29,6 +29,7 @@ export type SingleCheckoutResumeResult =
   | {
       clientSecret: string;
       pickup?: true;
+      quantity?: number;
       sessionId: string;
       completedSessionId: null;
       processingSessionId: null;
@@ -165,13 +166,21 @@ export function resolveSingleCheckoutResume(
 
   // The buyer may still release their exact reservation. Never expose
   // the original form, or authorize cancellation from a partial binding.
-  if (metadata.sellerStripeAccountId !== expected.sellerStripeAccountId || !matchesCheckoutForm(lock, session)) {
+  // Only report a count bound by the stored form fingerprint. Older locks
+  // cannot attest to the quantity, even if their session has a plausible one.
+  const quantity = lock.formHash !== undefined ? metadata.quantity : undefined;
+  const inconsistentCount = lock.formHash !== undefined &&
+    (quantity !== undefined || metadata.reservedStock !== undefined) &&
+    (typeof quantity !== "string" || !/^[1-9][0-9]?$/.test(quantity) ||
+      metadata.reservedStock !== `${expected.listingId}:${quantity}`);
+  if (metadata.sellerStripeAccountId !== expected.sellerStripeAccountId || inconsistentCount || !matchesCheckoutForm(lock, session)) {
     return metadata.checkoutReservationId && CHECKOUT_ID_PATTERN.test(metadata.checkoutReservationId)
       ? "cancel_only" : null;
   }
 
   return {
     clientSecret: session.client_secret,
+    ...(quantity !== undefined ? { quantity: Number(quantity) } : {}),
     ...(isPickupRateObjectId(metadata.selectedRateObjectId) ? { pickup: true as const } : {}),
     sessionId: lock.sessionId,
     completedSessionId: null,
