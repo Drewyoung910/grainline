@@ -216,12 +216,12 @@ export default async function SellerOrderDetailPage({
         </h1>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState)}
+            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, conflict)}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {refundHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState)
+              ? orderPaymentPresentationLabel(paymentState, conflict)
               : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
           {order.reviewNeeded && <Badge>Review needed</Badge>}
@@ -581,12 +581,12 @@ export default async function SellerOrderDetailPage({
           {hasRefund && (refundCents != null || conflict) && (
             <>
               <div className="flex items-center justify-between text-amber-700">
-                <span>{refundProcessing ? "Refund processing" : "Refund issued"}</span>
-                {refundCents != null && <span className="font-medium">{fmtMoney(refundCents, currency)}</span>}
+                <span>{conflict ? "Refund needs review" : refundProcessing ? "Refund processing" : "Refund issued"}</span>
+                {!conflict && refundCents != null && <span className="font-medium">{fmtMoney(refundCents, currency)}</span>}
               </div>
               <p className="text-xs text-neutral-500">
                 {conflict
-                  ? "The refund details don’t match. Contact support before taking further action."
+                  ? "We can’t confirm this refund. Contact support before shipping or trying another refund."
                   : refundProcessing
                   ? "Stripe is still processing this refund. It is not final yet."
                   : sellerPrivate.manualStripeReconciliationNeeded
@@ -694,7 +694,7 @@ export default async function SellerOrderDetailPage({
           providerRefundPending={false}
         />
       )}
-      {sellerRefundState !== "NONE" && (
+      {!conflict && sellerRefundState !== "NONE" && (
         <SellerRefundPanel
           orderId={order.id}
           currency={currency}
@@ -704,7 +704,7 @@ export default async function SellerOrderDetailPage({
           providerRefundPending={providerRefundPending}
         />
       )}
-      {sellerRefundState === "NONE" && externalRefund && (
+      {!conflict && sellerRefundState === "NONE" && externalRefund && (
         <SellerRefundPanel
           orderId={order.id}
           currency={currency}

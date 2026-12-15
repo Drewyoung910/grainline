@@ -307,12 +307,12 @@ export default async function BuyerOrderDetailPage({
         </h1>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState)}
+            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, conflict)}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {refundHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState)
+              ? orderPaymentPresentationLabel(paymentState, conflict)
               : fulfillmentStatusLabel(status, { audience: "buyer" })}
           </Badge>
         </div>
@@ -367,7 +367,7 @@ export default async function BuyerOrderDetailPage({
             : "border-green-300 bg-green-50 text-green-900"
         }`}>
           {conflict ? (
-            "We can’t confirm the refund amount yet. Contact support for help with this order."
+            "We can’t confirm this refund yet. Contact support for help with this order."
           ) : (
             <>
               {refundCents != null ? (
@@ -476,7 +476,7 @@ export default async function BuyerOrderDetailPage({
             </div>
           )}
           <hr className="my-1 border-neutral-100" />
-          {hasRefund && refundCents != null && (
+          {hasRefund && !conflict && refundCents != null && (
             refundPending ? (
               <div className="flex items-center justify-between text-neutral-600">
                 <div>Refund pending</div>

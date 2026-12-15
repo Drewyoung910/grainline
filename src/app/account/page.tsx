@@ -70,7 +70,7 @@ async function AccountPageContent() {
   const refunds = await buyerRefundOutcomes(me.id, lookbackOrders.map((order) => order.id));
   function paymentFor(order: (typeof lookbackOrders)[number]) {
     const provider = refunds.get(order.id);
-    const { paymentState, refundHold } = orderRefundPresentation({
+    const { paymentState, refundHold, conflict } = orderRefundPresentation({
       paid: order.paidAt != null,
       orderTotalCents: orderTotalCents(order),
       currency: order.currency,
@@ -81,6 +81,7 @@ async function AccountPageContent() {
     });
     return {
       paymentState,
+      conflict,
       onHold: refundHold,
       settled: suppressActiveFulfillmentForPaymentState(paymentState, order.fulfillmentStatus),
     };
@@ -205,7 +206,7 @@ async function AccountPageContent() {
               const firstItem = order.items[0];
               const thumb = firstItem?.imageUrl;
               const total = orderTotalCents(order);
-              const { paymentState, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
+              const { paymentState, conflict, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
               return (
                 <li key={order.id}>
                   <Link
@@ -234,7 +235,7 @@ async function AccountPageContent() {
                           : statusColor(order.fulfillmentStatus)
                       }`}>
                         {onHold || suppressActiveFulfillment
-                          ? orderPaymentPresentationLabel(paymentState)
+                          ? orderPaymentPresentationLabel(paymentState, conflict)
                           : formatStatus(order.fulfillmentStatus)}
                       </span>
                     </div>

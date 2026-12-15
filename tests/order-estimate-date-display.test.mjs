@@ -261,3 +261,19 @@ test("one successful refund cannot settle a different order amount", async () =>
     }
   }
 });
+
+test("review evidence holds partial refunds without claiming payment or prompting a retry", async () => {
+  for (const kind of ["buyer", "seller"]) {
+    const fixture = order({
+      fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+      sellerRefundState: "RECORDED", sellerRefundAmountCents: 500,
+    });
+    for (const status of ["needs_review", "failed", "canceled", "cancelled"]) {
+      const { html } = await detail(kind, fixture, undefined, { amountCents: 500, currency: "usd", status });
+      assert.match(html, /Refund needs review/);
+      assert.match(html, /On hold/);
+      assert.match(html, /Contact support/);
+      assert.doesNotMatch(html, /Refund issued|Net total|Fulfillment actions|Stripe is still processing|Partially refunded/);
+    }
+  }
+});

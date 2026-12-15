@@ -140,7 +140,7 @@ describe("My Account recent-order status (#1256)", () => {
     const order = summaryOrder({ sellerRefundAmountCents: 10000 });
     const outcomes = new Map([[order.id, { amountCents: 3000, status: "succeeded", currency: "usd" }]]);
     for (const render of [myAccountRow, accountOrdersRow]) {
-      assert.equal(statusBadge(render(order, outcomes)), "Refund processing");
+      assert.equal(statusBadge(render(order, outcomes)), "Refund needs review");
     }
   });
 
@@ -312,6 +312,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
       giftWrapping: 0,
       hasRefund: true,
       refundCents: 4000,
+      conflict: false,
       currency: "usd",
       total: 10000,
       refundPending,

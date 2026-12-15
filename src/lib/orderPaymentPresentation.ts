@@ -52,7 +52,8 @@ export function orderRefundPresentation(input: {
   const { outcome, recordedCents, orderTotalCents } = input;
   const amount = recordedCents ?? outcome?.amountCents ?? null;
   const conflict = outcome != null && (
-    outcome.currency !== input.currency.toLowerCase()
+    ["needs_review", "failed", "canceled", "cancelled"].includes(outcome.status?.toLowerCase() ?? "")
+    || outcome.currency !== input.currency.toLowerCase()
     || outcome.amountCents == null || outcome.amountCents <= 0
     || outcome.amountCents > orderTotalCents
     || outcome.amountCents !== amount
@@ -76,7 +77,8 @@ export function orderRefundPresentation(input: {
   };
 }
 
-export function orderPaymentPresentationLabel(state: OrderPaymentPresentationState) {
+export function orderPaymentPresentationLabel(state: OrderPaymentPresentationState, conflict = false) {
+  if (conflict && state === "REFUND_PROCESSING") return "Refund needs review";
   switch (state) {
     case "UNPAID": return "Unpaid";
     case "PAID": return "Paid";

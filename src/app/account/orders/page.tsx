@@ -120,7 +120,7 @@ export default async function AccountOrdersPage({
           {orders.map((order) => {
             const total = orderTotalCents(order);
             const refundOutcome = refundOutcomes.get(order.id) ?? null;
-            const { paymentState, refundCents: refundAmountCents } = orderRefundPresentation({
+            const { paymentState, refundCents: refundAmountCents, conflict } = orderRefundPresentation({
               paid: order.paidAt != null,
               orderTotalCents: total,
               currency: order.currency,
@@ -154,7 +154,7 @@ export default async function AccountOrdersPage({
                         : statusColor(order.fulfillmentStatus)
                     }`}>
                       {paymentState === "REFUND_PROCESSING" || suppressActiveFulfillment
-                        ? orderPaymentPresentationLabel(paymentState)
+                        ? orderPaymentPresentationLabel(paymentState, conflict)
                         : formatStatus(order.fulfillmentStatus)}
                     </span>
                   </div>
@@ -201,7 +201,7 @@ export default async function AccountOrdersPage({
                     <span className="font-semibold">
                       {formatCurrencyCents(total, order.currency)}
                     </span>
-                    {(refundAmountCents ?? 0) > 0 && (
+                    {!conflict && (refundAmountCents ?? 0) > 0 && (
                       <span className="text-sm text-red-600 ml-2">
                         ({paymentState === "REFUND_PROCESSING" ? "Pending refund " : "Refund: -"}{formatCurrencyCents(refundAmountCents!, order.currency)})
                       </span>

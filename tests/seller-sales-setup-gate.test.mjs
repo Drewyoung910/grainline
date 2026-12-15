@@ -163,3 +163,13 @@ test("a partial success cannot close a larger refund or restore the shipping pro
   assert.match(html, /On hold/);
   assert.doesNotMatch(html, /Late:|Ship by|Fully refunded|Refund issued/);
 });
+
+test("a matching pending partial refund keeps the existing shipping deadline visible", async () => {
+  const { html } = await renderTabbedSales({
+    tab: "to-ship", rows: [orderRow({ sellerRefundAmountCents: 200 })],
+    outcome: { amountCents: 200, currency: "usd", status: "pending" },
+  });
+  assert.match(html, /Late: was due/);
+  assert.match(html, /Refund processing/);
+  assert.doesNotMatch(html, /On hold|Refund issued/);
+});
