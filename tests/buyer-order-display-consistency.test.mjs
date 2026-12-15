@@ -10,7 +10,7 @@ import * as tracking from "../src/lib/carrierTracking.ts";
 import * as money from "../src/lib/money.ts";
 import * as paymentPresentation from "../src/lib/orderPaymentPresentation.ts";
 import { canOfferBuyerReceiptConfirmation } from "../src/lib/orderReceiptOfferState.ts";
-import { fulfillmentStatusLabel } from "../src/lib/fulfillmentLabels.ts";
+import { fulfillmentChargeLabel, fulfillmentStatusLabel } from "../src/lib/fulfillmentLabels.ts";
 
 // Renders the real JSX/logic slices of the buyer order pages (#1256, #1257,
 // #1260) so the displayed status, receipt and case guidance are exercised,
@@ -395,6 +395,8 @@ describe("buyer order detail refund presentation (#1257)", () => {
     {
       fmtMoney,
       itemsSubtotal: 9000,
+      method: "SHIPPING",
+      fulfillmentChargeLabel,
       order: { shippingTitle: null, shippingCarrier: null, shippingService: null },
       shipping: 1000,
       tax: 0,

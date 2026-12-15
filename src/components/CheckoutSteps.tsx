@@ -4,12 +4,14 @@ export type CheckoutStep<Key extends string> = { key: Key; label: string };
 export default function CheckoutSteps<Key extends string>({
   steps,
   current,
+  currentDetail,
   canRevisit,
   onRevisit,
   className = "",
 }: {
   steps: readonly CheckoutStep<Key>[];
   current: Key;
+  currentDetail?: string;
   canRevisit?: (key: Key) => boolean;
   onRevisit?: (key: Key) => void;
   className?: string;
@@ -54,7 +56,10 @@ export default function CheckoutSteps<Key extends string>({
                 {entry.label}
               </button>
             ) : (
-              entry.label
+              <>
+                {entry.label}
+                {current === entry.key && currentDetail && <span className="sr-only"> {currentDetail}</span>}
+              </>
             )}
           </li>
         ))}

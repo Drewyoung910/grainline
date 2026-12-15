@@ -121,6 +121,18 @@ describe("Buyer checkout payment messages", () => {
     }
   });
 
+  it("describes the quoted option without treating a pickup or a carrier name as fulfillment evidence", async () => {
+    for (const title of ["Local Pickup (Free)", "Parcel Pickup Point", "Ground", null]) {
+      const reader = receiptPage({ $queryRaw: async sql =>
+        sql.text.includes("grainline_order_buyer_receipts_by_sessions")
+          ? [row({ shipping_title: title, shipping_amount_cents: 0 })] : [] });
+      const html = await reader.render("buyer-a", ["cs_first"], 575);
+      assert.ok(html.includes(title ? "Delivery option · " + title : "Delivery option"));
+      assert.doesNotMatch(html, /Shipping \(|Ready for pickup/);
+      assert.match(html, /cents-575/);
+    }
+  });
+
   it("renders separate maker receipts and matches refunds by order ID in a single batch", async () => {
     const queries = [];
     const reader = receiptPage({ $queryRaw: async sql => {

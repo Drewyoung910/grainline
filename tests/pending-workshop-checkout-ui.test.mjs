@@ -1656,6 +1656,103 @@ test("a throttled payment check explains the wait and keeps a retry without expo
   assert.deepEqual(hints, [null, "1", null]);
 });
 
+function currentStepText(view) {
+  const stepBar = view.find(n => n.props.steps);
+  const StepBar = loadWithStubs(source("src/components/CheckoutSteps.tsx"), { "react/jsx-runtime": jsx }).default;
+  const current = nodes(StepBar(stepBar.props)).find(n => n.props["aria-current"] === "step");
+  assert.equal(current.props.tabIndex, -1);
+  const text = value => typeof value === "string" ? value
+    : Array.isArray(value) ? value.map(text).join("")
+    : value?.props ? text(value.props.children) : "";
+  return text(current);
+}
+
+function captureCheckoutFocus() {
+  const events = [];
+  window.matchMedia = () => ({ matches: true });
+  document.querySelector = () => ({
+    querySelector: selector => ({
+      focus: options => {
+        assert.equal(options.preventScroll, true);
+        events.push(selector);
+      },
+    }),
+    scrollIntoView: options => events.push(options.behavior),
+  });
+  return events;
+}
+
+test("maker handoff announces each verified payment once, including a slow initial cart read", async t => {
+  const rows = deferred();
+  const status = deferred();
+  let reads = 0;
+  const f = cartScreen(t, [line], () => ++reads === 1 ? response(twoShopCart) : status.promise,
+    { query: "step=payment", read: () => rows.promise });
+  const events = captureCheckoutFocus();
+  const step = ['[aria-current="step"]', "auto"];
+  f.view();
+  await flush();
+  f.view();
+  f.view();
+  assert.deepEqual(events, [], "the cart is still a loading skeleton");
+  rows.resolve(response({ items: [line] }));
+  await flush();
+  const first = f.view();
+  assert.deepEqual(events, step);
+  assert.equal(currentStepText(first), "Payment 1 of 2 for Maker");
+  first.find(n => n.type === "panel").props.onComplete();
+  f.view();
+  assert.deepEqual(events, step, "no premature focus while checking payment");
+  status.resolve(response(verifiedNext));
+  await flush();
+  const second = f.view();
+  assert.equal(currentStepText(second), "Payment 2 of 2 for Other");
+  f.view();
+  assert.deepEqual(events, [...step, ...step]);
+});
+
+test("a late payment restore respects focus the buyer moved outside checkout", async t => {
+  const pending = deferred();
+  const f = cartScreen(t, [line], () => pending.promise);
+  const events = captureCheckoutFocus();
+  f.view();
+  await flush();
+  const cart = document.querySelector();
+  document.activeElement = { id: "search" };
+  document.querySelector = () => ({ ...cart, contains: () => false });
+  pending.resolve(response(openCart));
+  await flush();
+  f.view();
+  const restored = f.view();
+  assert.equal(currentStepText(restored), "Payment for Maker");
+  assert.deepEqual(events, []);
+});
+
+test("payment status errors and a verified retry restore focus without guessing partial progress", async t => {
+  let lookup = response(twoShopCart);
+  const f = cartScreen(t, [line], () => lookup);
+  const events = captureCheckoutFocus();
+  f.view();
+  await flush();
+  f.view();
+  const first = f.view().find(n => n.type === "panel");
+  events.length = 0;
+  lookup = response({}, 429);
+  first.props.onComplete();
+  f.view();
+  await flush();
+  const failed = f.view();
+  assert.deepEqual(events, ["[data-cart-notice]", "auto"]);
+  assert.equal(failed.some(n => n.type === "panel"), false);
+  lookup = response({ ...verifiedNext, receiptMayBePartial: true });
+  failed.find(n => n.props.children === "Check payment status").props.onClick();
+  f.view();
+  await flush();
+  const ready = f.view();
+  assert.equal(currentStepText(ready), "Payment for Other");
+  assert.deepEqual(events, ["[data-cart-notice]", "auto", '[aria-current="step"]', "auto"]);
+});
+
 test("maker handoff waits for a fresh check before exposing another shop", async t => {
   const pending = deferred();
   let reads = 0;
@@ -1788,6 +1885,40 @@ test("maker handoff marks an incomplete receipt if the unsubmitted sibling expir
   assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_open&partial=1");
   assert.equal(f.view().some(n => n.type === "panel"), false);
 });
+
+for (const [name, initial, path] of [
+  ["one maker", openCart, "/checkout/success?session_id=cs_open"],
+  ["multiple makers", verifiedNext, "/checkout/success?session_id=cs_next&session_ids=cs_open"],
+  ["incomplete history", { ...verifiedNext, receiptMayBePartial: true },
+    "/checkout/success?session_id=cs_next&session_ids=cs_open&partial=1"],
+]) {
+  test("an interrupted receipt navigation offers only the original status link and orders for " + name, async t => {
+    const edits = { query: "step=payment", read: () => response({ items: [line] }) };
+    let reads = 0;
+    const f = cartScreen(t, [line], () => { reads++; return response(initial); }, edits);
+    f.view();
+    await flush();
+    const pay = f.view().find(n => n.type === "panel").props.onComplete;
+    f.navigation.length = 0;
+    pay();
+    f.view();
+    // Simulate Back superseding the pending Next.js transition.
+    for (const query of ["step=address", "", "step=payment"]) {
+      edits.query = query;
+      f.view();
+      const view = f.view();
+      const retry = view.find(n => n.props.href === path);
+      assert.ok(retry);
+      assert.equal(retry.props.replace, true);
+      assert.equal(retry.props.prefetch, false);
+      assert.ok(view.some(n => n.props.href === "/account/orders"));
+      assert.equal(view.some(n => n.type === "panel" || n.type === "cart-address" || n.type === "cart-rates"), false);
+      pay();
+    }
+    assert.deepEqual(f.navigation, [path]);
+    assert.equal(reads, 1);
+  });
+}
 
 test("browser Back during the maker handoff cannot roll back the payment or leave the wrong step in history", async t => {
   const pending = deferred();

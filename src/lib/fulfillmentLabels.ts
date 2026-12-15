@@ -45,3 +45,10 @@ export function participantFulfillmentMethod(order: {
     default: return null;
   }
 }
+
+// Display only. A legacy rate name can mention pickup even for a shipment.
+export function fulfillmentChargeLabel(method: "SHIPPING" | "PICKUP" | null, title: string | null) {
+  if (method === "PICKUP") return "Local pickup";
+  if (method === null) return "Delivery option";
+  return title ? "Shipping · " + title : "Shipping";
+}

@@ -17,7 +17,7 @@ import { ArrowLeft, Truck, Gift } from "@/components/icons";
 import OrderTimeline from "@/components/OrderTimeline";
 import BuyerReceiptConfirmationForm from "@/components/BuyerReceiptConfirmationForm";
 import { caseStatusLabel } from "@/lib/caseLabels";
-import { fulfillmentStatusLabel, participantFulfillmentMethod } from "@/lib/fulfillmentLabels";
+import { fulfillmentChargeLabel, fulfillmentStatusLabel, participantFulfillmentMethod } from "@/lib/fulfillmentLabels";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
@@ -457,8 +457,8 @@ export default async function BuyerOrderDetailPage({
           </div>
           <div className="flex items-center justify-between">
             <div className="text-neutral-600">
-              Shipping{order.shippingTitle ? ` · ${order.shippingTitle}` : ""}
-              {order.shippingCarrier || order.shippingService ? (
+              {fulfillmentChargeLabel(method, order.shippingTitle)}
+              {method === "SHIPPING" && (order.shippingCarrier || order.shippingService) ? (
                 <>
                   {" "}
                   ·{" "}

@@ -146,13 +146,13 @@ function CartEmptyState({
   description?: string;
 }) {
   return (
-    <main className="mx-auto max-w-2xl p-4 sm:p-8">
+    <main data-cart-recovery data-scroll-anchor className="mx-auto max-w-2xl p-4 sm:p-8">
       <h1 className="font-display text-2xl font-semibold mb-6">Your cart</h1>
       <div className="p-10 text-center">
         <div className="float-gently mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#EFEAE0] text-[#2C1F1A]">
           <ShoppingBag size={28} />
         </div>
-        <h2 className="text-lg font-medium text-neutral-900 mb-2">{title}</h2>
+        <h2 data-cart-notice tabIndex={-1} className="text-lg font-medium text-neutral-900 mb-2">{title}</h2>
         <p className="text-sm text-neutral-500 max-w-sm mx-auto mb-6">
           {description}
         </p>
@@ -580,7 +580,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
   const [resumeIssue, setResumeIssue] = React.useState<
-    "retry" | "rate-limit" | "sign-in" | "receipt" | "separate-paid" | "changed-hold" | { recentReceipt: string | null } | null
+    "retry" | "rate-limit" | "sign-in" | "separate-paid" | "changed-hold"
+    | { recentReceipt: string | null } | { receiptPath: string } | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
   const [paymentView, setPaymentView] = React.useState(0);
@@ -592,17 +593,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const [loadedStep] = React.useState(step);
   const [stepChanged, setStepChanged] = React.useState(false);
   if (step !== loadedStep && !stepChanged) setStepChanged(true);
-  React.useEffect(() => {
-    if (!stepChanged) return;
-    const reduceMotion = window.matchMedia?.(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    const cart = document.querySelector("main[data-cart-steps]");
-    // The previous step's submit button has unmounted. Announce the new
-    // step without opening the mobile keyboard or jumping past the form.
-    cart?.querySelector<HTMLElement>('[aria-current="step"]')?.focus({ preventScroll: true });
-    cart?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
-  }, [stepChanged, step]);
 
   // Only the displayed payment may advance the sequence. Retire its ID
   // before updating React state, even for two completions in one tick.
@@ -613,6 +603,29 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     activePaymentIdRef.current = activePaymentId;
     return () => { activePaymentIdRef.current = null; };
   }, [activePaymentId, paymentView]);
+  // A recheck replaces the entire form, even when the step stays "payment".
+  // Wait for the destination to mount before moving focus. A cart reload or
+  // a late quote on an already visible step must not interrupt typing.
+  const showingSkeleton = (loading && !hasLoadedCart) || checkingHeldCheckout || (creatingSession && step !== "shipping");
+  const openingReceipt = !!resumeIssue && typeof resumeIssue === "object" && "receiptPath" in resumeIssue;
+  const showingStatus = !openingReceipt && resumingCheckout && (!clientSecrets.length || step === "payment");
+  const focusTarget = showingStatus ? null
+    : resumeIssue ? "notice"
+    : showingSkeleton || !stepChanged ? null
+    : step;
+  React.useEffect(() => {
+    if (!focusTarget) return;
+    const notice = focusTarget === "notice";
+    const cart = document.querySelector(notice ? "main[data-cart-recovery]" : "main[data-cart-steps]");
+    const target = cart?.querySelector<HTMLElement>(notice ? "[data-cart-notice]" : '[aria-current="step"]');
+    if (!cart || !target) return;
+    // A slow reload can finish while the buyer is using the site header.
+    if (document.activeElement && document.activeElement !== document.body && !cart.contains(document.activeElement)) return;
+    target.focus({ preventScroll: true });
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    cart.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
+  }, [focusTarget, activePaymentId]);
+
   // Undo for a removed line only makes sense on the Cart step: once checkout
   // moves on, a re-added line would not match the payment sessions it opens.
   // Leaving the step takes any Undo toast with it.
@@ -645,7 +658,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   );
 
   function replaceWithCompletedCheckout(sessionIds: string[], skippedGiftSellerIds?: readonly string[]) {
-    setResumeIssue("receipt");
+    // Back can cancel a pending route change. Retire the payment form and
+    // keep the same bounded receipt URL available until navigation succeeds.
+    const receiptPath = checkoutReceiptPath(
+      sessionIds[sessionIds.length - 1], sessionIds, receiptMayBePartialRef.current,
+    );
+    setResumeIssue({ receiptPath });
+    setClientSecrets([]);
     clearCartSessionStorage({ includeAddress: true });
     const keep = new Set(skippedGiftSellerIds);
     const remaining = Object.fromEntries(items
@@ -654,9 +673,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       .map(id => [id, giftDrafts.current[id]]));
     saveGiftDrafts(remaining);
     setHeldCheckout(null);
-    router.replace(checkoutReceiptPath(
-      sessionIds[sessionIds.length - 1], sessionIds, receiptMayBePartialRef.current,
-    ));
+    router.replace(receiptPath);
   }
 
   function applyFailedRollbackRecovery(
@@ -1139,7 +1156,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const urlStep = searchParams.get("step");
   const lastUrlStepRef = React.useRef(urlStep);
   React.useEffect(() => {
-    if (lastUrlStepRef.current === urlStep) return;
+    if (openingReceipt || lastUrlStepRef.current === urlStep) return;
     lastUrlStepRef.current = urlStep;
     const stepFromUrl: CheckoutStep =
       urlStep === "address" || urlStep === "shipping" || urlStep === "payment"
@@ -1178,10 +1195,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     if (stepFromUrl === "review" && !interruptedStep.current) refreshCartReview();
     setStep(stepFromUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlStep]);
+  }, [urlStep, openingReceipt]);
 
   // Safety guards
   React.useEffect(() => {
+    if (openingReceipt) return;
     if (step === "shipping" && !shippingAddress) {
       setStep("address");
       router.replace("/cart?step=address", { scroll: false });
@@ -1195,13 +1213,14 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       router.replace("/cart?step=shipping", { scroll: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, shippingAddress, clientSecrets, resumingCheckout]);
+  }, [step, shippingAddress, clientSecrets, resumingCheckout, openingReceipt]);
 
   // Do not let a deep link or stale client-side navigation send someone
   // through address and rate selection when new Checkout Sessions are closed.
   // Existing sessions remain resumable and payable.
   React.useEffect(() => {
     if (
+      openingReceipt ||
       newCheckoutEnabled !== false ||
       step === "review" ||
       heldCheckout ||
@@ -1216,6 +1235,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     clientSecrets.length,
     heldCheckout,
     newCheckoutEnabled,
+    openingReceipt,
     resumingCheckout,
     router,
     step,
@@ -1571,10 +1591,24 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
   }
 
-  if (resumeIssue === "receipt" || (resumingCheckout && (!clientSecrets.length || step === "payment")))
+  if (openingReceipt) {
+    return (
+      <CartEmptyState
+        title="Opening your receipt…"
+        description="If it doesn’t open, check this payment or view your orders before paying again."
+      >
+        <Link href={resumeIssue.receiptPath} replace prefetch={false} className="btn btn-primary">
+          Check payment
+        </Link>
+        <Link href="/account/orders" prefetch={false} className="btn btn-secondary">View orders</Link>
+      </CartEmptyState>
+    );
+  }
+
+  if (showingStatus)
     return (
       <main className="mx-auto max-w-3xl p-4 sm:p-8" role="status">
-        {resumeIssue === "receipt" ? "Opening your receipt…" : "Checking payment status…"}
+        Checking payment status…
       </main>
     );
 
@@ -1640,7 +1674,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     );
   }
 
-  if ((loading && !hasLoadedCart) || checkingHeldCheckout || (creatingSession && step !== "shipping"))
+  if (showingSkeleton)
     return <CartLoadingSkeleton />;
 
   // A processing payment can still be checked, but its cart cannot be edited.
@@ -2431,6 +2465,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const paymentNumber = completedSessionIds.size + 1;
   const paymentCount = completedSessionIds.size + clientSecrets.length;
   const partialHistory = currentPayment?.partialHistory;
+  const paymentDetail = currentPayment && step === "payment"
+    ? partialHistory || paymentCount === 1
+      ? "for " + currentPayment.sellerName
+      : paymentNumber + " of " + paymentCount + " for " + currentPayment.sellerName
+    : undefined;
   const separatePayments = groups.length > 1 && !hasMixedCurrencies && !heldCheckout ? (
     <p className="text-sm text-neutral-700">
       You’ll pay each maker separately. Each payment places an order with that maker.
@@ -2484,6 +2523,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         className="max-w-md"
         steps={checkoutSteps}
         current={step}
+        currentDetail={paymentDetail}
         canRevisit={canRevisitStep}
         onRevisit={revisitStep}
       />

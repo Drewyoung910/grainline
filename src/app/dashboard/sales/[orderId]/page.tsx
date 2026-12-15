@@ -21,7 +21,7 @@ import { ArrowLeft, Gift } from "@/components/icons";
 import LocalDate from "@/components/LocalDate";
 import OrderTimeline from "@/components/OrderTimeline";
 import { caseStatusLabel } from "@/lib/caseLabels";
-import { fulfillmentStatusLabel, participantFulfillmentMethod } from "@/lib/fulfillmentLabels";
+import { fulfillmentChargeLabel, fulfillmentStatusLabel, participantFulfillmentMethod } from "@/lib/fulfillmentLabels";
 import {
   unavailableCaseRecipientMessage,
 } from "@/lib/caseMessagingState";
@@ -595,8 +595,8 @@ export default async function SellerOrderDetailPage({
           </div>
           <div className="flex items-center justify-between">
             <span className="text-neutral-600">
-              Shipping{order.shippingTitle ? ` · ${order.shippingTitle}` : ""}
-              {order.shippingCarrier || order.shippingService ? (
+              {fulfillmentChargeLabel(method, order.shippingTitle)}
+              {method === "SHIPPING" && (order.shippingCarrier || order.shippingService) ? (
                 <>
                   {" "}
                   ·{" "}

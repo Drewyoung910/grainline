@@ -933,15 +933,28 @@ for (const kind of ["buyer", "seller"]) {
     if (kind === "buyer") assert.match(html, /Received your order/);
   });
 
+  test(kind + ": totals name pickup once and retain carrier detail only for shipping", async () => {
+    const option = { shippingTitle: "Local Pickup (Free)", shippingAmountCents: 0, shippingCarrier: "Old carrier", shippingService: "Old service" };
+    const pickup = await detail(kind, order({ ...option, fulfillmentMethod: "PICKUP", fulfillmentStatus: "PICKED_UP" }));
+    assert.match(pickup.html, /items subtotal[^]*?>Local pickup</i);
+    assert.doesNotMatch(pickup.html, /Shipping · Local Pickup|Old carrier|Old service/);
+    const delivery = await detail(kind, order({ ...option, shippingTitle: "Ground" }));
+    assert.match(delivery.html, /Shipping · Ground/);
+    assert.match(delivery.html, /Old carrier Old service/);
+  });
+
   test(kind + ": a rate title cannot authorize pickup or override shipment evidence", async () => {
     const legacy = { fulfillmentMethod: null, fulfillmentStatus: "PENDING", shippedAt: null,
       trackingNumber: null, trackingCarrier: null, shippingTitle: "Parcel Pickup Point", shippingAmountCents: 0 };
     const shipping = await detail(kind, order(legacy));
     assert.doesNotMatch(shipping.html, /Local pickup|[Cc]oordinate pickup|Delivery method unconfirmed/);
     assert.match(shipping.html, /Fixture street/);
+    assert.match(shipping.html, /Shipping · Parcel Pickup Point/);
     for (const fulfillmentStatus of ["PENDING", "READY_FOR_PICKUP"]) {
       const { html } = await detail(kind, order({ ...legacy, ...noStreetAddress, fulfillmentStatus }));
       assert.match(html, /Delivery method unconfirmed/);
+      assert.match(html, /Delivery option/);
+      assert.doesNotMatch(html, /Shipping · Parcel Pickup Point/);
       assert.match(html, /Contact support/);
       assert.doesNotMatch(html, /Local pickup|[Cc]oordinate pickup|Picked up your order|Received your order|Fulfillment actions|Enter tracking manually|Get label rates|Ships in|Your maker is on it|Estimated delivery/);
     }
