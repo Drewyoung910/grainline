@@ -73,7 +73,7 @@ test("isolated staff role receives the reviewed operations and no tables", () =>
   }
   assert.match(
     script,
-    /GRANT EXECUTE ON FUNCTION\s+public\.grainline_user_clerk_lifecycle_claim\(text\),\s+public\.grainline_user_clerk_lifecycle_complete\(text, bigint, uuid\),\s+public\.grainline_user_clerk_lifecycle_fail\(text, bigint, uuid, text\)\s+TO :"staff_role"/u,
+    /GRANT EXECUTE ON FUNCTION\s+public\.grainline_user_clerk_lifecycle_repair_enqueue\(text, text\),\s+public\.grainline_user_clerk_lifecycle_claim\(text\),\s+public\.grainline_user_clerk_lifecycle_complete\(text, bigint, uuid\),\s+public\.grainline_user_clerk_lifecycle_fail\(text, bigint, uuid, text\),\s+public\.grainline_user_clerk_lifecycle_health\(timestamp without time zone\)\s+TO :"staff_role"/u,
   );
   for (const signature of [
     'public."grainline_maker_verification_staff_pending_count"(text)',
