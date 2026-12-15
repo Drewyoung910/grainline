@@ -12,7 +12,7 @@ import { stripe } from "@/lib/stripe";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import {
   checkoutRecoveryOptions, checkoutStockReservationRepairAction,
-  matchesPaymentSession, matchesReservedSession, sameCheckoutIdentity,
+  isCheckoutSessionId, matchesPaymentSession, matchesReservedSession, sameCheckoutIdentity,
 } from "@/lib/checkoutStockReservationRepairState";
 import {
   restoreBuyerExpiredCheckoutStockOnce,
@@ -27,7 +27,7 @@ import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 
 const RollbackSchema = z.object({
-  sessionIds: z.array(z.string().regex(/^cs_[A-Za-z0-9_]{1,252}$/)).min(1).max(20),
+  sessionIds: z.array(z.string().refine(isCheckoutSessionId)).min(1).max(20),
 });
 
 export const runtime = "nodejs";

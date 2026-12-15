@@ -150,7 +150,7 @@ test("installed SDK uses the remaining time and does not retry a 503 on expiry",
 });
 
 test("rollback validates identifiers before making provider calls", async () => {
-  for (const invalid of ["bad session", "cs_" + "a".repeat(253), "cs_"]) {
+  for (const invalid of ["bad session", "cs_" + "a".repeat(253), "cs_", "cs_test_box_secret_token"]) {
     const f = fixture();
     assert.equal((await f.cancel([ids[1], invalid])).status, 400);
     assert.deepEqual(f.calls, []);

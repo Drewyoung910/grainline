@@ -234,10 +234,11 @@ describe("guards behind the browser checks", () => {
     assert.doesNotMatch(map, /markers\.forEach\([^\n]+\.remove\(\)\);\s*markers\.length = 0/);
   });
 
-  it("closes dialogs before Buy Now success navigation", () => {
+  it("retires the Buy Now form before navigating and keeps an unprefetched receipt fallback", () => {
     const checkout = source("src/components/BuyNowCheckoutModal.tsx");
-    assert.match(checkout, /completedRef\.current = true;\s*onCloseRef\.current\(\);\s*router\.replace/);
-    assert.match(checkout, /activeFormRef\.current = null;\s*onClose\(\);\s*\/\/[^\n]*\s*router\.replace/);
+    assert.match(checkout, /activeFormRef\.current = null;\s*setPaymentForm\(null\);\s*setRollbackNotice\(\{ id: paymentForm\.sessionId/);
+    assert.match(checkout, /completedRef\.current = true;\s*router\.replace\(receiptPath\)/);
+    assert.match(checkout, /href=\{receiptPath\} replace prefetch=\{false\}/);
   });
 
   it("keeps small-screen controls stable while async work runs", () => {

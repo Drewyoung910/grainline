@@ -116,9 +116,18 @@ test("receipt refresh rejects another buyer or expired checkout before showing p
 });
 
 test("receipt refresh rejects invalid primary session IDs even with valid extras", async () => {
-  for (const primary of ["", "cs_bad id", "cs_" + "x".repeat(253), "cs_a\u0000", "x"]) {
+  for (const primary of ["", "cs_primary_secret_value", "cs_bad id", "cs_" + "x".repeat(253), "cs_a\u0000", "x"]) {
     await assert.rejects(receiptFixture("same", { primary }), /redirect:\/cart/);
   }
+});
+
+test("a secret-shaped extra never enters a provider read, receipt or sign-in URL", async () => {
+  const result = await receiptFixture("same", { extras: "cs_other_secret_value" });
+  assert.deepEqual(result.retrieves, ["cs_primary"]);
+  assert.deepEqual(result.reads, [["cs_primary"]]);
+  assert.equal(result.returnUrl, "/checkout/success?session_id=cs_primary&partial=1");
+  assert.doesNotMatch(result.text, /_secret_/);
+  assert.match(result.text, /partial receipt/i);
 });
 
 test("unpaid sessions in the same checkout cannot increase a paid total", async () => {

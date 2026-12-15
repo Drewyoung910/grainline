@@ -4,6 +4,25 @@ import type { CheckoutReservationTransition } from "./checkoutStockReservationAu
 type Session = Stripe.Checkout.Session;
 export type SweepSession = Pick<Session, "id" | "mode" | "livemode" | "status" | "payment_status" | "metadata">;
 
+// Session handles can appear in receipt links. A client secret has the
+// same prefix and often the same alphabet, but must never travel as an ID.
+export function isCheckoutSessionId(value: unknown): value is string {
+  return typeof value === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(value) && !value.includes("_secret_");
+}
+
+// Both creation endpoints return an explicit handle. A missing handle or
+// ambiguous reuse flag cannot authorize a payment or automatic cancellation.
+export function isCheckoutFormReply(value: unknown): value is {
+  sessionId: string; clientSecret: string; reused?: boolean;
+} {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return data.code === undefined && data.error === undefined &&
+    data.completedSessionId == null && data.processingSessionId == null && data.cancellationSessionId == null &&
+    (data.reused === undefined || typeof data.reused === "boolean") &&
+    isCheckoutSessionId(data.sessionId) && clientSecretMatchesSession(data.sessionId, data.clientSecret);
+}
+
 // Redis is read as JSON. A truthy value alone cannot identify the
 // payment panel to reopen, including when another tab won acquisition.
 export function isReadyCheckoutLock(lock: {
@@ -12,8 +31,7 @@ export function isReadyCheckoutLock(lock: {
   return lock?.state === "ready" &&
     (lock.reservationId === undefined || (typeof lock.reservationId === "string" && !!lock.reservationId.trim())) &&
     typeof lock.payloadHash === "string" && /^[A-Za-z0-9_-]{32}$/.test(lock.payloadHash) &&
-    typeof lock.sessionId === "string" && lock.sessionId.length <= 255 &&
-    /^cs_[A-Za-z0-9_]+$/.test(lock.sessionId) &&
+    isCheckoutSessionId(lock.sessionId) &&
     clientSecretMatchesSession(lock.sessionId, lock.clientSecret);
 }
 
@@ -23,8 +41,7 @@ export function matchesPaymentSession<T extends { id?: unknown; mode?: unknown; 
   session: T | null | undefined,
   sessionId: string,
 ): session is T {
-  return !!session && typeof sessionId === "string" && sessionId.length <= 255
-    && /^cs_[A-Za-z0-9_]+$/.test(sessionId)
+  return !!session && isCheckoutSessionId(sessionId)
     && session.id === sessionId && session.mode === "payment"
     && typeof session.livemode === "boolean"
     && (!sessionId.startsWith("cs_live_") || session.livemode)

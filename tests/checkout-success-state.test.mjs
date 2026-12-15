@@ -6,6 +6,7 @@ const {
   CHECKOUT_SUCCESS_STRIPE_CONCURRENCY,
   CHECKOUT_SUCCESS_SESSION_LIMIT,
   checkCheckoutSessionGroup,
+  checkoutReceiptPath,
   checkoutSuccessParams,
   checkoutSuccessSessionIds,
 } = await import("../src/lib/checkoutSuccessState.ts");
@@ -106,6 +107,15 @@ describe("checkout success session parsing", () => {
     assert.equal(checked.find(({ id }) => id === "cs_6")?.status, "unknown");
     assert.equal(checked.find(({ id }) => id === "cs_7")?.status, "foreign");
     assert.equal(checked.find(({ id }) => id === "cs_0")?.status, "same");
+  });
+
+  it("keeps client secrets out of receipt links and the sign-in return path", () => {
+    const secret = "cs_test_one_secret_abc";
+    const params = checkoutSuccessParams({ session_id: "cs_a", session_ids: "cs_b," + secret });
+    assert.equal(params.partial, true);
+    assert.deepEqual(checkoutSuccessSessionIds(params).sessionIds, ["cs_b", "cs_a"]);
+    assert.equal(checkoutReceiptPath(secret, ["cs_a"]), "/account/orders");
+    assert.equal(checkoutReceiptPath("cs_a", [secret, "cs_b"]), "/checkout/success?session_id=cs_a&session_ids=cs_b&partial=1");
   });
 
   it("rejects overlong checkout session ids before the database boundary", () => {

@@ -490,6 +490,54 @@ test("Buy Now keeps a processing payment visible across close and reopen when th
 
 const resumedForm = { ...emptyLookup, sessionId: "cs_test_one", clientSecret: "cs_test_one_secret_abc" };
 
+async function checkBuyNowReceiptRecovery(f) {
+  const path = "/checkout/success?session_id=" + f.id;
+  const requests = f.requests.length;
+  function assertRecovery() {
+    const view = f.view();
+    assert.equal(f.props.isOpen, true);
+    assert.deepEqual(f.navigations, [path]);
+    const check = view.find(n => n.props.href === path);
+    assert.equal(check?.props.replace, true);
+    assert.equal(check.props.prefetch, false);
+    assert.equal(check.props.children, "Check payment");
+    assert.ok(view.some(n => n.props.href === "/account/orders" && n.props.prefetch === false));
+    assert.equal(view.some(n => ["address-form", "rates", "payment-panel"].includes(n.type)), false);
+    assert.equal(f.requests.length, requests);
+  }
+  assertRecovery();
+  f.props.onClose();
+  f.view();
+  window.dispatchEvent(new Event("pagehide"));
+  window.dispatchEvent(new Event("pageshow"));
+  f.props.priceCents = 4800;
+  f.props.isOpen = true;
+  f.view();
+  await flush();
+  assertRecovery();
+  f.unmount();
+  assert.equal(f.requests.length, requests);
+}
+
+for (const source of ["form", "lookup", "held listing"]) {
+  test("Buy Now recovers interrupted receipt navigation from " + source, async (t) => {
+    let reads = 0;
+    const f = buyNowDialog(t, () => response(++reads > 1 ? emptyLookup : source === "form"
+      ? resumedForm : { ...emptyLookup, completedSessionId: resumedForm.sessionId }),
+      { resumeOnly: source === "held listing" });
+    f.view();
+    await flush();
+    if (source === "form") {
+      const panel = f.get("payment-panel");
+      panel.onComplete();
+      panel.onComplete();
+      window.dispatchEvent(new Event("pagehide"));
+    }
+    await checkBuyNowReceiptRecovery(f);
+    assert.equal(reads, 1);
+  });
+}
+
 test("Buy Now leaving a second tab cannot expire a resumed payment", async (t) => {
   const f = buyNowDialog(t, () => response(resumedForm));
   f.view();
@@ -556,6 +604,7 @@ test("Buy Now ignores a detached panel after the same form is restored", async t
   assert.equal(current.clientSecret, old.clientSecret);
   current.onComplete();
   current.onComplete();
+  f.view();
   assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
   assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
 });
@@ -645,6 +694,71 @@ for (const scenario of ["conflict", "lost response", "request timeout"]) {
     assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
   });
 }
+
+for (const [reason, fields] of [
+  ["missing handle", { sessionId: undefined }],
+  ["blank handle", { sessionId: "" }],
+  ["ambiguous reuse", { reused: "false" }],
+  ["open and paid", { code: "CHECKOUT_PAID" }],
+]) {
+  test("Buy Now verifies ambiguous form replies before retrying: " + reason, async t => {
+    let reads = 0;
+    const f = buyNowDialog(t, () => response(++reads === 1 ? emptyLookup : { ...emptyLookup, processingSessionId: "cs_prior" }),
+      { createReply: () => response({ sessionId: resumedForm.sessionId, clientSecret: resumedForm.clientSecret, ...fields }) });
+    f.view();
+    await flush();
+    f.get("address-form").onConfirm({ name: "Test" });
+    f.get("rates").onSelect({ objectId: "rate", amountCents: 500 });
+    await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    f.view();
+    await flush();
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.equal(reads, 2);
+    assert.ok(f.view().some(n => n.props.href === "/checkout/success?session_id=cs_prior"));
+    assert.deepEqual(f.navigations, []);
+    assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
+  });
+}
+
+for (const field of ["processingSessionId", "completedSessionId"]) {
+  test("Buy Now excludes a secret-shaped " + field + " from links and navigation", async t => {
+    const f = buyNowDialog(t, () => response({ ...emptyLookup, [field]: resumedForm.clientSecret }));
+    f.view();
+    await flush();
+    const view = f.view();
+    assert.ok(view.some(n => n.props.children === "Check again"));
+    assert.equal(view.some(n => n.props.href?.includes("_secret_")), false);
+    assert.deepEqual(f.navigations, []);
+  });
+}
+
+for (const [reason, conflict] of [
+  ["error with an empty result", { ...emptyLookup, error: "Try later" }],
+  ["payable and paid", { ...resumedForm, code: "CHECKOUT_PAID" }],
+  ["pickup without a form", { ...emptyLookup, pickup: true }],
+]) {
+  test("Buy Now requires another lookup on conflicting recovery: " + reason, async t => {
+    const f = buyNowDialog(t, () => response(conflict));
+    f.view();
+    await flush();
+    const view = f.view();
+    assert.equal(view.some(n => ["address-form", "rates", "payment-panel"].includes(n.type)), false);
+    assert.ok(view.some(n => n.props.children === "Check again"));
+    assert.deepEqual(f.navigations, []);
+  });
+}
+
+test("clearing the account between Buy Now submission and receipt prevents a late navigation", async t => {
+  const f = buyNowDialog(t, () => response(resumedForm));
+  f.view();
+  await flush();
+  f.get("payment-panel").onComplete();
+  accountState.clearSignedOutLocalAccountState();
+  assert.equal(f.view().some(n => n.props.href?.includes("session_id=")), false);
+  f.unmount();
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
+});
 
 for (const badSecret of ["cs_other_secret_x", "cs_test_one_secret_%2G"]) {
   test(`Buy Now refuses inconsistent payment details during creation and recovery (${badSecret})`, async t => {
@@ -858,7 +972,7 @@ for (const code of ["CHECKOUT_PAID", "CHECKOUT_PROCESSING"]) {
     assert.equal(f.get("rates"), undefined);
     assert.equal(f.get("payment-panel"), undefined);
     assert.equal(f.requests.length, 2);
-    if (code === "CHECKOUT_PAID") assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+    if (code === "CHECKOUT_PAID") await checkBuyNowReceiptRecovery(f);
     else assert.ok(f.view().some(n => n.props.children === "Check payment status"));
   });
 }
@@ -934,8 +1048,7 @@ test("Buy Now Back remembers payment while closed and checks the receipt only af
   f.props.isOpen = true;
   f.view();
   await flush();
-  f.view();
-  assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+  await checkBuyNowReceiptRecovery(f);
 });
 
 test("Buy Now Back keeps an ambiguous expiry out of payment until a retry verifies the result", async (t) => {

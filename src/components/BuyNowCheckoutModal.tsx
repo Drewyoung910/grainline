@@ -15,7 +15,7 @@ import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } fro
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { ChevronRight } from "@/components/icons";
-import { checkoutRollbackOutcomes, clientSecretMatchesSession, type RollbackOutcome } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutRollbackOutcomes, clientSecretMatchesSession, isCheckoutFormReply, isCheckoutSessionId, type RollbackOutcome } from "@/lib/checkoutStockReservationRepairState";
 import { localAccountSignal } from "@/lib/localAccountState";
 import { emitToast } from "@/components/Toast";
 
@@ -62,10 +62,6 @@ type Props = {
   isSignedIn: boolean;
   resumeOnly?: boolean;
 };
-
-function sessionIdFromClientSecret(secret: string) {
-  return secret.includes("_secret_") ? secret.split("_secret_")[0] : "";
-}
 
 // The order writer can clear the ready lock before the next resume lookup.
 // Keep the exact Session's result, even when the request itself returned 200.
@@ -132,10 +128,15 @@ export default function BuyNowCheckoutModal({
   const [resumeFailed, setResumeFailed] = useState(false);
   const [resumeAttempt, setResumeAttempt] = useState(0);
   const [waitingForReturn, setWaitingForReturn] = useState(false);
+  // The embedded form can finish before the provider confirms payment.
+  // Keep the exact session in this account's dialog until navigation commits.
   const [rollbackNotice, setRollbackNotice] = useState<{
     id: string;
-    outcome: Exclude<RollbackOutcome, "restored"> | "cancel_only";
+    outcome: Exclude<RollbackOutcome, "restored"> | "cancel_only" | "submitted";
   } | null>(null);
+  const receiptPath = rollbackNotice?.outcome === "paid" || rollbackNotice?.outcome === "submitted"
+    ? `/checkout/success?session_id=${encodeURIComponent(rollbackNotice.id)}`
+    : null;
   const [rollingBackSession, setRollingBackSession] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -175,8 +176,9 @@ export default function BuyNowCheckoutModal({
     resumeOnlyRef.current = resumeOnly;
   }, [onClose, resumeOnly]);
 
-  useDialogFocus(isOpen, dialogRef, onClose);
-  useBodyScrollLock(isOpen);
+  const visible = isOpen && isSignedIn && !accountSignal.aborted;
+  useDialogFocus(visible, dialogRef, onClose);
+  useBodyScrollLock(visible);
 
   useEffect(() => {
     isOpenRef.current = isOpen;
@@ -287,8 +289,8 @@ export default function BuyNowCheckoutModal({
     if (!isOpen) {
       historySessionRef.current = null;
       setWaitingForReturn(false);
-      // Reopening should look up the hold again. Only an explicit cancel
-      // may expire a form that could still be active in a different tab.
+      // Recheck a cancellation-only hold on reopen. Keep submitted and
+      // unresolved outcomes even after the server removes its hold.
       setRollbackNotice(current => current?.outcome === "cancel_only" ? null : current);
       setPreviousChoice(undefined);
       setReviewListing(false);
@@ -297,18 +299,16 @@ export default function BuyNowCheckoutModal({
       setResumingSession(true);
       // A later opening may have a different price or no wrapping offer.
       setGiftWrapping(false);
-    } else {
-      completedRef.current = false;
     }
   }, [isOpen, resetCheckoutState]);
 
   useEffect(() => {
-    if (accountSignal.aborted || !isOpen || !isSignedIn || rollbackNotice?.outcome !== "paid" || completedRef.current) return;
+    if (!visible || accountSignal.aborted || !receiptPath || completedRef.current) return;
+    // Back can interrupt replace after the webhook has removed the hold.
+    // Reopening must offer the same status link without redirecting again.
     completedRef.current = true;
-    onCloseRef.current();
-    router.replace(`/checkout/success?session_id=${encodeURIComponent(rollbackNotice.id)}`);
-    setRollbackNotice(null);
-  }, [accountSignal, isOpen, isSignedIn, rollbackNotice, router]);
+    router.replace(receiptPath);
+  }, [accountSignal, visible, receiptPath, router]);
 
   // A response can be lost after the server has already reserved the last
   // unit. Recover that buyer/listing-scoped Stripe Session before asking for a
@@ -355,10 +355,9 @@ export default function BuyNowCheckoutModal({
 
         // Only the explicit empty response means there is no held checkout.
         // Missing, mixed or partial state must not offer a new payment.
-        const validId = (id: unknown) => typeof id === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(id);
         const restoredId = historySessionRef.current;
         if (response.status === 409 && data?.code === "CANCEL_ONLY" &&
-            validId(data.cancellationSessionId) && (!restoredId || restoredId === data.cancellationSessionId) &&
+            isCheckoutSessionId(data.cancellationSessionId) && (!restoredId || restoredId === data.cancellationSessionId) &&
             data.sessionId === undefined && data.clientSecret === undefined &&
             data.completedSessionId === undefined && data.processingSessionId === undefined) {
           setError(null);
@@ -366,20 +365,21 @@ export default function BuyNowCheckoutModal({
           setRollbackNotice({ id: data.cancellationSessionId, outcome: "cancel_only" });
           return;
         }
-        if (!response.ok || !data || data.cancellationSessionId !== undefined)
+        if (!response.ok || !data || data.cancellationSessionId !== undefined ||
+            data.error !== undefined || data.code !== undefined)
           throw new Error(typeof data?.error === "string" ? data.error : "We couldn’t check your previous checkout.");
         const noForm = data.sessionId === null && data.clientSecret === null;
+        if (noForm && data.pickup !== undefined) throw new Error("We couldn’t verify your previous checkout.");
         if (restoredId && ![data.sessionId, data.completedSessionId, data.processingSessionId].includes(restoredId)) {
           throw new Error("Your earlier checkout may have changed in another tab.");
         }
-        if (noForm && validId(data.completedSessionId) && data.processingSessionId === null) {
-          completedRef.current = true;
-          onCloseRef.current();
-          router.replace(`/checkout/success?session_id=${encodeURIComponent(data.completedSessionId)}`);
+        if (noForm && isCheckoutSessionId(data.completedSessionId) && data.processingSessionId === null) {
+          setError(null);
+          setRollbackNotice({ id: data.completedSessionId, outcome: "paid" });
           return;
         }
 
-        if (noForm && validId(data.processingSessionId) && data.completedSessionId === null) {
+        if (noForm && isCheckoutSessionId(data.processingSessionId) && data.completedSessionId === null) {
           setError(null);
           // Keep the exact pending payment even if the webhook clears the
           // lookup lock before this dialog is reopened.
@@ -392,7 +392,7 @@ export default function BuyNowCheckoutModal({
           throw new Error("We couldn’t verify your previous checkout.");
         if (!noForm) {
           if ((data.pickup !== undefined && data.pickup !== true) ||
-              !validId(data.sessionId) || !clientSecretMatchesSession(data.sessionId, data.clientSecret))
+              !isCheckoutSessionId(data.sessionId) || !clientSecretMatchesSession(data.sessionId, data.clientSecret))
             throw new Error("We couldn’t verify your previous checkout.");
           setError(null);
           historySessionRef.current = null;
@@ -543,7 +543,7 @@ export default function BuyNowCheckoutModal({
         // A verified retry can finish while the form is being requested.
         // Preserve its result even when the ready lock has already gone.
         if (res.status === 409 && (data?.code === "CHECKOUT_PAID" || data?.code === "CHECKOUT_PROCESSING") &&
-            typeof data.sessionId === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(data.sessionId) &&
+            isCheckoutSessionId(data.sessionId) &&
             data.clientSecret === undefined) {
           if (mountedRef.current) {
             setRollbackNotice({ id: data.sessionId, outcome: data.code === "CHECKOUT_PAID" ? "paid" : "processing" });
@@ -565,14 +565,8 @@ export default function BuyNowCheckoutModal({
         }
         throw new Error(data?.error ?? "Failed to create payment session");
       }
-      const nextClientSecret =
-        typeof data.clientSecret === "string" ? data.clientSecret : "";
-      const nextSessionId =
-        data.sessionId || sessionIdFromClientSecret(nextClientSecret);
-      if (typeof nextSessionId !== "string" || !/^cs_[A-Za-z0-9_]{1,252}$/.test(nextSessionId) ||
-          !clientSecretMatchesSession(nextSessionId, nextClientSecret)) {
-        throw new Error("Failed to create payment session");
-      }
+      if (!isCheckoutFormReply(data)) throw new Error("Failed to create payment session");
+      const { sessionId: nextSessionId, clientSecret: nextClientSecret } = data;
       if (
         !mountedRef.current ||
         !isOpenRef.current ||
@@ -613,7 +607,7 @@ export default function BuyNowCheckoutModal({
     }
   }
 
-  if (!isOpen) return null;
+  if (!visible) return null;
 
   const giftWrapAmountCents = giftWrapping ? (giftWrappingPriceCents ?? 0) : 0;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
@@ -660,7 +654,7 @@ export default function BuyNowCheckoutModal({
                 {listingTitle}
               </p>
               <p className="text-xs text-neutral-500">
-                {resumedEarlierSession && step === "payment"
+                {rollbackNotice || (resumedEarlierSession && step === "payment")
                   ? "Your earlier checkout"
                   : <>
                       {formatCurrencyCents(priceCents, displayCurrency)}
@@ -731,8 +725,14 @@ export default function BuyNowCheckoutModal({
 
           {!rollingBackSession && rollbackNotice && (
             <div role="status" className="space-y-3 text-sm text-neutral-700">
-              {rollbackNotice.outcome === "paid" ? (
-                <p>Payment received. Opening your order…</p>
+              {receiptPath ? (
+                <>
+                  <p>Checkout submitted. Check your payment or view your orders before paying again.</p>
+                  <div className="flex flex-wrap gap-3">
+                    <Link href={receiptPath} replace prefetch={false} className="btn btn-primary">Check payment</Link>
+                    <Link href="/account/orders" prefetch={false} className="btn btn-secondary">View orders</Link>
+                  </div>
+                </>
               ) : rollbackNotice.outcome === "cancel_only" ? (
                 <>
                   <p>We couldn’t confirm the shop’s payment details for this checkout. Cancel it to release the hold, or wait about 30 minutes for it to expire.</p>
@@ -936,11 +936,9 @@ export default function BuyNowCheckoutModal({
                 onComplete={() => {
                   // Back or close may already have retired this embedded form.
                   if (accountSignal.aborted || !mountedRef.current || !isOpenRef.current || activeFormRef.current !== paymentForm) return;
-                  completedRef.current = true;
                   activeFormRef.current = null;
-                  onClose();
-                  // Replace, so Back cannot land on the listing as it was before the sale.
-                  router.replace(`/checkout/success?session_id=${paymentForm.sessionId}`);
+                  setPaymentForm(null);
+                  setRollbackNotice({ id: paymentForm.sessionId, outcome: "submitted" });
                 }}
               />
               {/* A resumed payment has no address here to go back to. */}

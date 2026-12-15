@@ -33,7 +33,7 @@ import {
   writeCartSessionJson,
 } from "@/lib/cartSessionStorage";
 import { checkoutReceiptPath } from "@/lib/checkoutSuccessState";
-import { checkoutRollbackOutcomes, clientSecretMatchesSession } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutRollbackOutcomes, clientSecretMatchesSession, isCheckoutFormReply, isCheckoutSessionId } from "@/lib/checkoutStockReservationRepairState";
 import { localAccountSignal } from "@/lib/localAccountState";
 import {
   addAnonymousCartItemWithStockFallback,
@@ -232,10 +232,6 @@ type ClientSecretEntry = {
   partialHistory?: boolean;
   skippedGiftSellerIds?: string[];
 };
-
-function sessionIdFromClientSecret(secret: string) {
-  return secret.includes("_secret_") ? secret.split("_secret_")[0] : "";
-}
 
 function newCheckoutGroupId() {
   if (
@@ -810,7 +806,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       const resumedProcessingSessions: { sellerId: string; sessionId: string }[] = data.processingSessions;
       const ids = new Set<string>();
       function acceptId(id: string) {
-        if (typeof id !== "string" || !/^cs_[A-Za-z0-9_]{1,252}$/.test(id) || ids.has(id)) return false;
+        if (!isCheckoutSessionId(id) || ids.has(id)) return false;
         ids.add(id);
         return true;
       }
@@ -2271,7 +2267,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         if (!res.ok) {
           const terminal = res.status === 409 &&
             (data?.code === "CHECKOUT_PAID" || data?.code === "CHECKOUT_PROCESSING");
-          if (terminal && typeof data.sessionId === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(data.sessionId) &&
+          if (terminal && isCheckoutSessionId(data.sessionId) &&
               data.clientSecret === undefined && !secrets.some(entry => entry.sessionId === data.sessionId)) {
             finishedRetry = { sellerId: g.sellerId, sessionId: data.sessionId, paid: data.code === "CHECKOUT_PAID" };
           }
@@ -2281,15 +2277,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
           throw new Error(data?.error || `Checkout failed for ${g.sellerName}`);
         }
-        const clientSecret =
-          typeof data.clientSecret === "string" ? data.clientSecret : "";
-        const sessionId =
-          data.sessionId || sessionIdFromClientSecret(clientSecret);
-        if (typeof sessionId !== "string" || !/^cs_[A-Za-z0-9_]{1,252}$/.test(sessionId) ||
-            !clientSecretMatchesSession(sessionId, clientSecret) ||
-            secrets.some(entry => entry.sessionId === sessionId)) {
+        if (!isCheckoutFormReply(data) || secrets.some(entry => entry.sessionId === data.sessionId)) {
           throw new Error(`Checkout failed for ${g.sellerName}`);
         }
+        const { sessionId, clientSecret } = data;
         needsStatusCheck = false;
         // A reused payment may still be open in a different tab. Automatic
         // cleanup owns only new sessions, even when navigation interrupts us.

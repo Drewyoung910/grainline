@@ -20,6 +20,8 @@ function withCheckoutRefs(scope) {
   scope.validCheckoutDestination ??= validCheckoutDestination;
   scope.isPickupRateObjectId ??= isPickupRateObjectId;
   scope.clientSecretMatchesSession ??= repairPolicy.clientSecretMatchesSession;
+  scope.isCheckoutFormReply ??= repairPolicy.isCheckoutFormReply;
+  scope.isCheckoutSessionId ??= repairPolicy.isCheckoutSessionId;
   scope.checkoutRollbackOutcomes ??= repairPolicy.checkoutRollbackOutcomes;
   scope.remainingCheckoutHold ??= remainingCheckoutHold;
   scope.heldActionRef ??= { current: false };
@@ -60,6 +62,7 @@ test("a checkout holding stock still lets a buyer go from three to two without g
 test("a cart hold never offers partial cancellation from inconsistent session handles", () => {
   for (const extra of [
     { processingSessions: [null] },
+    { processingSessions: [{ sellerId: "other", sessionId: "cs_2_secret_fixture" }] },
     { processingSessions: {} },
     { processingSessions: [{ sellerId: "other", sessionId: "cs_1" }] },
     { clientSecrets: [openEntry, { sellerId: "other", sessionId: "" }] },
@@ -1134,7 +1137,6 @@ test("a mixed rollback after partial checkout creation requires cancellation bef
     newCheckoutGroupId: () => "group",
     effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
     fetch: async () => responses.shift(),
-    sessionIdFromClientSecret: () => null,
     load: async () => {},
     clearCartSessionStorage: () => calls.push(["clearStorage"]),
     setSelectedRates() {},

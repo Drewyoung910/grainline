@@ -1,3 +1,5 @@
+import { isCheckoutSessionId } from "./checkoutStockReservationRepairState.ts";
+
 // One session per maker. A single checkout must fit the creation window.
 export const MAX_CHECKOUT_MAKERS = 10;
 
@@ -49,7 +51,7 @@ export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
   if (!held.length) return null;
   for (const entry of held) {
     if (typeof entry?.sellerId !== "string" || !entry.sellerId.trim() ||
-        typeof entry.sessionId !== "string" || !/^cs_[A-Za-z0-9_]{1,252}$/.test(entry.sessionId) ||
+        !isCheckoutSessionId(entry.sessionId) ||
         seen.has(entry.sessionId)) return null;
     seen.add(entry.sessionId);
   }

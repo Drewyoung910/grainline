@@ -11,7 +11,7 @@ import * as rateBounds from "../src/lib/shippingRateBounds.ts";
 import { isPickupRateObjectId, preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
 import { addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount } from "../src/lib/anonymousCartMerge.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
-import { checkoutRollbackOutcomes, clientSecretMatchesSession } from "../src/lib/checkoutStockReservationRepairState.ts";
+import { checkoutRollbackOutcomes, clientSecretMatchesSession, isCheckoutFormReply, isCheckoutSessionId } from "../src/lib/checkoutStockReservationRepairState.ts";
 import { remainingCheckoutHold, heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_CHECKOUT_UI_BASELINE_ROOT || process.cwd(), file);
@@ -92,7 +92,7 @@ function creationFixture(kind, response, ports = {}) {
     fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
     rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true, completedSessionIds: [], processingSessionIds: [] }; },
     rollbackEstablishedSession: async (id) => { calls.push(["rollback", [id]]); return "restored"; },
-    sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
+    isCheckoutSessionId,
     accountSignal: new AbortController().signal, routeActiveRef: { current: true },
     choosingMakers: false, hasBlockingCartChange: false,
     groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", subtotalCents: 12500, items: [{ listing: {} }] }],
@@ -103,7 +103,7 @@ function creationFixture(kind, response, ports = {}) {
     setClientSecrets: record("secrets"),
     load: async () => { calls.push(["load"]); }, clearCartSessionStorage: record("clearStorage"), setSelectedRates: record("rates"),
     applyFailedRollbackRecovery: () => { throw new Error("Unexpected rollback recovery"); },
-    remainingCheckoutHold, clientSecretMatchesSession, setResumeIssue: record("resumeIssue"),
+    remainingCheckoutHold, isCheckoutFormReply, setResumeIssue: record("resumeIssue"),
     setResumingSession: record("checking"), setResumeAttempt: record("recheck"),
     findHeldCheckout: async () => {}, routeSignal: () => new AbortController().signal,
     ...ports,
@@ -397,6 +397,10 @@ for (const [reason, reply] of [
   ["server error", () => Response.json({ error: "Server error" }, { status: 500 })],
   ["mismatched payment", () => Response.json({ sessionId: "cs_second", clientSecret: "cs_other_secret_x" })],
   ["missing payment", () => Response.json({})],
+  ["missing session handle", () => Response.json({ clientSecret: "cs_second_secret_fixture" })],
+  ["invalid reuse flag", () => Response.json({ sessionId: "cs_second", clientSecret: "cs_second_secret_x", reused: "false" })],
+  ["contradictory paid form", () => Response.json({ sessionId: "cs_second", clientSecret: "cs_second_secret_x", code: "CHECKOUT_PAID" })],
+  ["secret-shaped handle", () => Response.json({ sessionId: "cs_second_secret_x", clientSecret: "cs_second_secret_x_secret_y" })],
 ]) {
   for (const prior of [false, true]) {
     test(`cart requires status verification after ${reason} (prior shop ${prior})`, async () => {
@@ -673,7 +677,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
     setError: (error) => errors.push(error), setPaymentForm() {},
     setRollbackNotice() {}, setResumeFailed() {}, setStep() {}, setResumingSession() {},
     clientSecretMatchesSession,
-    sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
+    isCheckoutSessionId,
     fetch: (url, options) => { requests.push({ url, ...options }); return response(); },
     ...overrides,
   };

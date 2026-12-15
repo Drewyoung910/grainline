@@ -135,8 +135,10 @@ Production promotion.
   rejected save returns to the server-confirmed quantity.
 - [x] Checkout progress uses a restrained moving underline rather than a white
   pill nested inside another pill.
-- [x] Buy Now closes its dialog before success navigation, and checkout step
-  motion re-arms without stranding the next step at the prior scroll position.
+- [x] Buy Now retires the payment form before success navigation. The
+  [December 15 recovery check](analytics-review-20261212.md#december-15-buy-now-receipt-recovery)
+  supersedes automatic dialog dismissal. Keep the payment link available if
+  navigation stalls. Checkout step motion re-arms at the new step.
 - [x] Stock-alert actions keep their full label and focus while a request is in
   flight instead of collapsing to a dim ellipsis.
 - [ ] Accept real signed-in cart, Clerk, and Stripe interactions on the canary.

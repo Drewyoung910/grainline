@@ -1,4 +1,4 @@
-import { matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
+import { isCheckoutSessionId, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 
 // The reservation resume authority and rollback endpoint both cap a checkout
@@ -6,9 +6,7 @@ import { mapWithConcurrency } from "./concurrency.ts";
 export const CHECKOUT_SUCCESS_SESSION_LIMIT = 20;
 export const CHECKOUT_SUCCESS_STRIPE_CONCURRENCY = 3;
 
-export function isCheckoutSessionId(value: unknown): value is string {
-  return typeof value === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(value);
-}
+export { isCheckoutSessionId };
 
 export function checkoutSuccessSessionIds(input: {
   sessionId?: string | null;
@@ -40,11 +38,13 @@ export function checkoutSuccessSessionIds(input: {
 // Keep the primary even on very large carts. The partial flag is only a
 // display hint. It never changes which orders can be read or counted.
 export function checkoutReceiptPath(sessionId: string, sessionIds: readonly string[], partial = false) {
-  const bounded = checkoutSuccessSessionIds({ sessionId, sessionIds: sessionIds.join(",") });
+  if (!isCheckoutSessionId(sessionId)) return "/account/orders";
+  const handles = sessionIds.filter(isCheckoutSessionId);
+  const bounded = checkoutSuccessSessionIds({ sessionId, sessionIds: handles.join(",") });
   const params = new URLSearchParams({ session_id: sessionId });
   const others = bounded.sessionIds.filter(id => id !== sessionId);
   if (others.length) params.set("session_ids", others.join(","));
-  if (partial || bounded.truncatedCount > 0) params.set("partial", "1");
+  if (partial || handles.length !== sessionIds.length || bounded.truncatedCount > 0) params.set("partial", "1");
   return `/checkout/success?${params}`;
 }
 
