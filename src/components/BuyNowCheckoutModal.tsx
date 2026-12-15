@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import ShippingAddressForm from "./ShippingAddressForm";
 import ShippingRateSelector from "./ShippingRateSelector";
+import CheckoutAddressSummary, { PickupSummary } from "@/components/CheckoutAddressSummary";
 import CheckoutSteps from "./CheckoutSteps";
 import GiftNoteSection from "./GiftNoteSection";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
@@ -110,7 +111,8 @@ export default function BuyNowCheckoutModal({
   // may have been started with different options than the ones on screen.
   const [resumedEarlierSession, setResumedEarlierSession] = useState(false);
   const [giftNote, setGiftNote] = useState("");
-  const [giftWrapping, setGiftWrapping] = useState(false);
+  const [wrapSelected, setGiftWrapping] = useState(false);
+  const giftWrapping = offersGiftWrapping && wrapSelected;
   const [creatingSession, setCreatingSession] = useState(false);
   const [resumingSession, setResumingSession] = useState(false);
   const [rollingBackSession, setRollingBackSession] = useState(false);
@@ -237,6 +239,7 @@ export default function BuyNowCheckoutModal({
   useEffect(() => {
     if (!isOpen) {
       resetCheckoutState({ rollback: true });
+      setGiftWrapping(false);
     } else {
       completedRef.current = false;
     }
@@ -564,14 +567,7 @@ export default function BuyNowCheckoutModal({
           {!resumingSession && !rollingBackSession && step === "shipping" && shippingAddress && (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-4 rounded-xl bg-[#EFEAE0] px-4 py-2 text-sm">
-                <span className="min-w-0 text-neutral-600">
-                  <span className="font-medium text-neutral-900">
-                    Delivering to:
-                  </span>{" "}
-                  {shippingAddress.name}, {shippingAddress.line1},{" "}
-                  {shippingAddress.city},{" "}
-                  {shippingAddress.state} {shippingAddress.postalCode}
-                </span>
+                <CheckoutAddressSummary address={shippingAddress} label="Checkout address" />
                 <button
                   onClick={handleReturnToAddress}
                   disabled={creatingSession}
@@ -623,7 +619,7 @@ export default function BuyNowCheckoutModal({
                   </span>
                 </div>
                 <div className="flex justify-between text-neutral-600">
-                  <span>Shipping</span>
+                  <span>{selectedRate?.objectId === "pickup" ? "Local pickup" : "Shipping"}</span>
                   <span>
                     {selectedRate ? (
                       selectedRate.amountCents === 0 ? (
@@ -707,6 +703,12 @@ export default function BuyNowCheckoutModal({
                   checkout, with the options you chose then. To change them,
                   close this: that cancels it, and you can choose again.
                 </p>
+              )}
+              {!resumedEarlierSession && shippingAddress && selectedRate && (
+                <div className="mb-3 rounded-xl bg-[#EFEAE0] px-4 py-3">
+                  {selectedRate.objectId === "pickup" ? <PickupSummary />
+                    : <CheckoutAddressSummary address={shippingAddress} />}
+                </div>
               )}
               <EmbeddedCheckoutPanel
                 clientSecret={clientSecret}

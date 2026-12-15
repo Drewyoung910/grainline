@@ -510,7 +510,7 @@ test("a confirmed resumed payment clears the earlier failure, while an absent se
   }
 });
 
-function shippingFixture(t, oldResponse) {
+function shippingFixture(t, oldResponse, nextRates) {
   const original = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
   t.after(() => Object.assign(globalThis, original));
   let timerId = 0;
@@ -522,7 +522,7 @@ function shippingFixture(t, oldResponse) {
   const fresh = { label: "New address shipping", objectId: "fresh-rate", token: "fresh-token", amountCents: 1234, carrier: "fixture", service: "ground", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
   globalThis.fetch = async (_url, options) => {
     requests.push(options);
-    return requests.length === 1 ? oldResponse : { ok: true, json: async () => ({ rates: [fresh] }) };
+    return requests.length === 1 ? oldResponse : { ok: true, json: async () => ({ rates: nextRates ?? [fresh] }) };
   };
   const slots = [];
   let cursor = 0;
@@ -552,10 +552,10 @@ function shippingFixture(t, oldResponse) {
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
   }).default;
-  const render = (postalCode) => {
+  const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
     effects = [];
-    const tree = Selector({ sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate: null });
+    const tree = Selector({ sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate, disabled });
     for (const effect of effects) effect();
     return tree;
   };
@@ -588,4 +588,104 @@ test("an aborted old-address error body cannot clear the new quote or show its s
   await flush();
   assert.deepEqual(f.selections.map((rate) => rate?.objectId), ["fresh-rate"]);
   assert.equal(f.render("78702").type, "fieldset", "the current rates remain usable, not a stale error state");
+});
+
+const chosen = {
+  objectId: "original", label: "Ground", amountCents: 6100, carrier: "Carrier", currency: "usd",
+  estDays: 4, subjectHash: "subject", expiresAt: Math.floor(Date.now() / 1000) + 1800, token: "old",
+};
+for (const [change, patch] of Object.entries({
+  price: { amountCents: 27000 }, currency: { currency: "cad" }, transit: { estDays: 8 },
+  pickup: { objectId: "pickup", amountCents: 0 }, service: { label: "Express" },
+  carrier: { carrier: "Different" }, package: { subjectHash: "another" },
+})) {
+  test(`refresh requires a new choice after a change of ${change}, even if the rate ID stays the same`, async t => {
+    const f = shippingFixture(t, { ok: true, json: async () => ({ rates: [chosen] }) },
+      [{ ...chosen, token: "new", ...patch }]);
+    f.render("78701");
+    await flush();
+    const original = f.selections.at(-1);
+    f.render("78701", original);
+    [...f.timers.values()][0]();
+    f.render("78701", original);
+    assert.equal(f.selections.at(-1), null, "remove the old token while refreshing");
+    await flush();
+    assert.equal(f.selections.at(-1), null);
+    f.render("78701");
+    [...f.timers.values()][0]();
+    f.render("78701");
+    await flush();
+    assert.equal(f.selections.at(-1), null, "do not auto-select on the next refresh either");
+  });
+}
+
+test("refresh retains an identical service with a new ID and token, even alongside a cheaper option", async t => {
+  const f = shippingFixture(t, { ok: true, json: async () => ({ rates: [chosen] }) }, [
+    { ...chosen, objectId: "cheap", label: "Economy", amountCents: 3000 },
+    { ...chosen, objectId: "replacement", token: "new" },
+  ]);
+  f.render("78701");
+  await flush();
+  const original = f.selections.at(-1);
+  f.render("78701", original);
+  [...f.timers.values()][0]();
+  f.render("78701", original);
+  await flush();
+  assert.equal(f.selections.at(-1).objectId, "replacement");
+  assert.equal(f.selections.at(-1).token, "new");
+});
+
+test("an overdue quote body cannot overwrite Retry with stale options", async t => {
+  const body = deferred();
+  const f = shippingFixture(t, { ok: true, json: () => body.promise });
+  f.render("78701");
+  await flush();
+  [...f.timers.values()][0]();
+  assert.equal(f.requests[0].signal.aborted, true);
+  assert.equal(f.selections.at(-1), null);
+  body.resolve({ rates: [chosen] });
+  await flush();
+  assert.equal(f.selections.at(-1), null);
+  assert.match(JSON.stringify(f.render("78701")), /Retry/);
+});
+
+test("a quote received during payment preparation never swaps a maker's selection", async t => {
+  const body = deferred();
+  const f = shippingFixture(t, { ok: true, json: () => body.promise });
+  f.render("78701");
+  await flush();
+  f.render("78701", null, true);
+  body.resolve({ rates: [chosen] });
+  await flush();
+  assert.deepEqual(f.selections, []);
+  f.render("78701");
+  f.render("78701");
+  await flush();
+  assert.equal(f.selections.at(-1).objectId, "fresh-rate");
+});
+
+for (const rates of [[chosen, chosen], [{ ...chosen, amountCents: -1 }],
+  [chosen, { ...chosen, objectId: "foreign", currency: "cad" }],
+  [chosen, { ...chosen, objectId: "pickup" }], [chosen, { ...chosen, objectId: "missing", token: "" }]]) {
+  test("invalid shipping set requires Retry instead of a partial selection: " + (rates.at(-1).objectId + rates.length), async t => {
+    const f = shippingFixture(t, { ok: true, json: async () => ({ rates }) });
+    f.render("78701");
+    await flush();
+    assert.equal(f.selections.at(-1), null);
+    assert.match(JSON.stringify(f.render("78701")), /Retry/);
+  });
+}
+
+test("each cart payment keeps its own maker's delivery method", async () => {
+  let i = 0;
+  const f = creationFixture("cart", () => {
+    const sessionId = "cs_shop" + i++;
+    return { ok: true, json: async () => ({ sessionId, clientSecret: sessionId + "_secret_fixture" }) };
+  }, {
+    groups: ["pickupShop", "shipShop"].map(sellerId => ({ sellerId, sellerName: sellerId, items: [{ listing: {} }] })),
+    selectedRates: { pickupShop: { objectId: "pickup" }, shipShop: { objectId: "free-shipping" } },
+  });
+  await f.proceed();
+  const entries = f.calls.find(([name]) => name === "secrets")[1];
+  assert.deepEqual(entries.map(entry => [entry.sellerId, entry.pickup]), [["pickupShop", true], ["shipShop", false]]);
 });

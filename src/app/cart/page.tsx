@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
+import CheckoutAddressSummary, { PickupSummary } from "@/components/CheckoutAddressSummary";
 import CheckoutSteps from "@/components/CheckoutSteps";
 import GiftNoteSection from "@/components/GiftNoteSection";
 import ShippingAddressForm from "@/components/ShippingAddressForm";
@@ -207,6 +208,7 @@ type CheckoutAvailability = {
 };
 
 type ClientSecretEntry = {
+  pickup?: boolean;
   sellerId: string;
   sellerName: string;
   secret: string;
@@ -1876,6 +1878,7 @@ function CartPage() {
           sellerId: g.sellerId,
           sellerName: g.sellerName,
           secret: clientSecret,
+          pickup: rate.objectId === "pickup",
           sessionId,
         });
       }
@@ -2018,12 +2021,9 @@ function CartPage() {
   };
 
   const addressSummary = shippingAddress && (
-    <p className="min-w-0 text-sm text-neutral-600">
-      <span className="font-medium text-neutral-900">Delivering to:</span>{" "}
-      {shippingAddress.name}, {shippingAddress.line1}, {shippingAddress.city},{" "}
-      {shippingAddress.state} {shippingAddress.postalCode}
-    </p>
+    <CheckoutAddressSummary address={shippingAddress} label="Checkout address" />
   );
+  const payingShop = clientSecrets[currentPaymentIndex];
 
   return (
     <main
@@ -2409,7 +2409,14 @@ function CartPage() {
 
       {step === "payment" && clientSecrets.length > 0 && (
         <>
-          <div className="max-w-[704px] rounded-xl bg-[#EFEAE0] px-4 py-3">{addressSummary}</div>
+          {payingShop && (
+            <div className="max-w-[704px] rounded-xl bg-[#EFEAE0] px-4 py-3">
+              {payingShop.pickup === true ? <PickupSummary />
+                : payingShop.pickup === false && shippingAddress
+                  ? <CheckoutAddressSummary address={shippingAddress} />
+                  : addressSummary}
+            </div>
+          )}
 
           {/* As wide as it has always been: Stripe's form picks its own layout
               from this. */}
