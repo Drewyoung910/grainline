@@ -1,3 +1,6 @@
+import { isPickupRateObjectId } from "../src/lib/shippingQuoteState.ts";
+import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
+import * as checkoutAddress from "../src/lib/checkoutAddress.ts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
@@ -81,7 +84,14 @@ function fixture(t, file, props, request, modules = {}) {
     requests.push(entry);
     return request(entry);
   };
-  const Component = loadWithStubs(source(file), { react: h.react, "react/jsx-runtime": jsx, ...modules }).default;
+  const Component = loadWithStubs(source(file), {
+    react: h.react, "react/jsx-runtime": jsx,
+    "@/lib/shippingQuoteState": { isPickupRateObjectId },
+    "@/lib/checkoutAddress": checkoutAddress,
+    "@/lib/checkoutRequest": checkoutRequest,
+    "@/components/CheckoutAddressSummary": { default: "address-summary", PickupSummary: "pickup-summary" },
+    ...modules,
+  }).default;
   t.after(() => { h.unmount(); globalThis.fetch = originalFetch; });
   return { ...h, requests, renderChild: h.render, render: () => h.render(Component, props) };
 }
@@ -286,7 +296,11 @@ function shipping(t, put, initialAddress = address) {
   const f = fixture(t, "src/components/ShippingAddressForm.tsx", {
     isSignedIn: true, initialAddress,
     onConfirm: (value) => confirmations.push(value), onBack: () => { back += 1; },
-  }, put, { "@/lib/usStates": states });
+  }, put, {
+    "@/lib/usStates": states,
+    "@/lib/localAccountState": accountState,
+    "@/lib/checkoutAddress": checkoutAddress,
+  });
   f.render();
   return { ...f, confirmations, backCount: () => back,
     submit: () => nodes(f.render()).find((node) => node.type === "form").props.onSubmit({ preventDefault() {} }) };
@@ -338,7 +352,7 @@ test("pending address fields are locked but Back remains available", async (t) =
 
 test("a refused address save keeps the address and permits a deliberate retry", async (t) => {
   let requests = 0;
-  const f = shipping(t, async () => response({}, ++requests === 1 ? 500 : 200));
+  const f = shipping(t, async () => ++requests === 1 ? response({}, 500) : response({ ok: true }));
   chooseSave(f);
   await f.submit();
   assert.deepEqual(f.confirmations, []);
@@ -969,7 +983,7 @@ function cartScreen(t, items, lookup, edits) {
     if (edits?.add && url === "/api/cart/add") return edits.add(JSON.parse(init.body));
     if (edits?.create && url.endsWith("/checkout-seller")) return edits.create(JSON.parse(init.body));
     if (edits?.rollback && url.endsWith("/rollback")) return edits.rollback(JSON.parse(init.body));
-    if (edits && url === "/api/cart/update") return edits.update(JSON.parse(init.body));
+    if (edits && url === "/api/cart/update") return edits.update(JSON.parse(init.body), init.signal);
     if (edits && url === "/api/cart") return edits.read();
     requests.push(url);
     if (url === "/api/cart") return response({ items, checkoutAvailability: { newCheckoutEnabled: true } });
@@ -984,6 +998,10 @@ function cartScreen(t, items, lookup, edits) {
   page.react.useReducer = wrapper.react.useReducer.bind(wrapper.react);
   const dismiss = () => {};
   const Wrapper = loadWithStubs(source("src/app/cart/page.tsx"), {
+    "@/lib/shippingQuoteState": { isPickupRateObjectId },
+    "@/lib/checkoutAddress": checkoutAddress,
+    "@/lib/checkoutRequest": checkoutRequest,
+    "@/components/CheckoutAddressSummary": { default: "address-summary", PickupSummary: "pickup-summary" },
     "@/lib/cartEvents": loadWithStubs(source("src/lib/cartEvents.ts")),
     react: page.react,
     "react-dom": { flushSync: fn => fn() },
@@ -1269,6 +1287,10 @@ const openCart = {
 };
 for (const [scenario, payload] of Object.entries({
   "incomplete result": {},
+  "unverified address state": { ...openCart, shippingAddress: { ...openCart.shippingAddress, state: "ZZ" } },
+  "hold with delivery details": { ...openCart, holdOnly: true },
+  "hold with a payment secret": { ...openCart, holdOnly: true, shippingAddress: null },
+  "invalid pickup marker": { ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], pickup: "false" }] },
   "partial lookup": { ...openCart, verificationRequired: true },
   "unrelated credential": { ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], secret: "cs_wrong_secret_example" }] },
   "contradictory status": { ...openCart, completedSessionIds: ["cs_open"] },
@@ -2940,3 +2962,165 @@ for (const outcome of ["newer quantity", "lost reply", "bad reply", "read failed
     assert.match(messages.at(-1), outcome === "newer quantity" ? /kept/i : /check your cart/i);
   });
 }
+
+test("checkout requires a confirmed save and lets the buyer keep the draft without another write", async t => {
+  for (const result of [response({}), response({ ok: "true" }), response({ ok: true }, 202),
+    { ...response({ ok: true }), redirected: true }, new Response("<html>Sign in</html>")]) {
+    const f = shipping(t, async () => result);
+    chooseSave(f);
+    await f.submit();
+    assert.deepEqual(f.confirmations, []);
+    assert.ok(nodes(f.render()).some(n => n.props.id === "sa-save-error"));
+    nodes(f.render()).find(n => n.props.type === "checkbox").props.onChange({ target: { checked: false } });
+    await f.submit();
+    assert.deepEqual(f.confirmations, [address]);
+    assert.equal(f.requests.length, 1);
+    f.unmount();
+  }
+});
+
+test("a failed address read is retryable and replacing the draft requires fresh save consent", async t => {
+  for (const first of [
+    () => response({ name: "Partial" }),
+    () => response({ ...address, line2: false }),
+    () => { throw new DOMException("Network aborted", "AbortError"); },
+  ]) {
+    let calls = 0;
+    const f = shipping(t, async () => ++calls === 1 ? first() : response(address), null);
+    await flush();
+    const field = id => nodes(f.render()).find(n => n.props.id === id).props;
+    assert.equal(field("sa-name").value, "");
+    chooseSave(f);
+    nodes(f.render()).find(n => n.props.children === "Try again").props.onClick();
+    f.render();
+    await flush();
+    assert.equal(field("sa-name").value, address.name);
+    assert.equal(nodes(f.render()).find(n => n.props.type === "checkbox").props.checked, false);
+    await f.submit();
+    assert.deepEqual(f.confirmations, [address]);
+    assert.equal(f.requests.length, 2);
+    f.unmount();
+  }
+});
+
+test("late address saves cannot advance checkout across an account change", async t => {
+  const pending = deferred();
+  const f = shipping(t, () => pending.promise);
+  chooseSave(f);
+  const saving = f.submit();
+  accountState.clearSignedOutLocalAccountState();
+  pending.resolve(response({ ok: true }));
+  await saving;
+  await f.submit();
+  assert.deepEqual(f.confirmations, []);
+  assert.equal(f.requests.length, 1);
+});
+
+test("overlong address fields are editable and explained before payment or saving", async t => {
+  const f = shipping(t, async () => response({ ok: true }));
+  chooseSave(f);
+  for (const [key, limit] of Object.entries({ name: 100, line1: 200, line2: 200, city: 100, phone: 20 })) {
+    const field = () => nodes(f.render()).find(n => n.props.id === "sa-" + key).props;
+    for (const value of ["a".repeat(limit + 1), "ﬃ".repeat(limit / 2)]) {
+      field().onChange({ target: { value } });
+      await f.submit();
+      assert.equal(field()["aria-invalid"], true);
+      assert.ok(nodes(f.render()).some(n => n.props.id === field()["aria-describedby"] && n.props.role === "alert"));
+    }
+    field().onChange({ target: { value: address[key] } });
+  }
+  assert.deepEqual(f.requests, []);
+  assert.deepEqual(f.confirmations, []);
+  await f.submit();
+  assert.deepEqual(f.confirmations, [address]);
+});
+
+test("a stalled quantity update discards queued edits and verifies the saved quantity", async t => {
+  const timers = new Map();
+  // Identify the active write by its signal, independent of concurrent reads.
+  t.mock.method(AbortSignal, "timeout", ms => {
+    const timer = new AbortController();
+    timers.set(timer, ms);
+    return timer.signal;
+  });
+  const writes = [];
+  const f = quantityFixture(t, (body, signal) => {
+    writes.push(body.quantity);
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  }, render => render(2));
+  f.view();
+  await flush();
+  timers.clear();
+  f.choose(2);
+  f.choose(3);
+  await flush();
+  assert.equal(timers.size, 1);
+  for (const [timer, ms] of timers) {
+    assert.equal(ms, 45_000);
+    timer.abort(new DOMException("timed out", "TimeoutError"));
+  }
+  await flush();
+  assert.deepEqual(writes, [2]);
+  assert.equal(f.picker().value, 2);
+});
+
+test("a stalled address save leaves the buyer a way forward with no second save", async t => {
+  const timer = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => timer.signal);
+  const f = shipping(t, ({ signal }) => new Promise((_, reject) =>
+    signal.addEventListener("abort", () => reject(signal.reason))));
+  chooseSave(f);
+  const saving = f.submit();
+  timer.abort(new DOMException("timed out", "TimeoutError"));
+  assert.equal(f.requests[0].signal.aborted, true);
+  await saving;
+  assert.deepEqual(f.confirmations, []);
+  const tree = nodes(f.render());
+  assert.ok(tree.find(n => n.props.id === "sa-save-error"));
+  tree.find(n => n.props.type === "checkbox").props.onChange({ target: { checked: false } });
+  await f.submit();
+  assert.deepEqual(f.confirmations, [address]);
+  assert.equal(f.requests.length, 1);
+});
+
+test("resumed cart switches the pickup notice to the actual delivery address for the next shop", async t => {
+  const second = { sellerId: "other", sellerName: "Other", sessionId: "cs_next", secret: "cs_next_secret_ok" };
+  const f = cartScreen(t, [line], () => response({
+    ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], pickup: true }, second],
+  }), { query: "step=payment", read: () => response({ items: [line] }) });
+  f.view();
+  await flush();
+  assert.ok(f.view().some(n => n.type === "pickup-summary"));
+  assert.equal(f.view().some(n => n.type === "address-summary"), false);
+  f.view().find(n => n.type === "panel").props.onComplete();
+  assert.equal(f.view().some(n => n.type === "pickup-summary"), false);
+  assert.equal(f.view().find(n => n.type === "address-summary").props.address.line1, "123 Example");
+});
+
+for (const resumed of [true, false]) {
+  test("Buy Now pickup never describes the buyer's street as a delivery destination, resumed=" + resumed, async t => {
+    const f = buyNowDialog(t, () => response(resumed ? { ...resumedForm, pickup: true } : emptyLookup));
+    f.view();
+    await flush();
+    if (!resumed) {
+      f.get("address-form").onConfirm(address);
+      f.get("rates").onSelect({ objectId: "pickup", displayName: "Pickup", amountCents: 0, currency: "usd" });
+      assert.equal(f.get("address-summary").label, "Checkout address");
+      await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    }
+    assert.ok(f.get("payment-panel"));
+    assert.ok(f.get("pickup-summary"));
+    assert.equal(f.get("address-summary"), undefined);
+  });
+}
+
+test("explicit address hold keeps cancellation available without any payment credentials", async t => {
+  const body = { ...openCart, holdOnly: true, shippingAddress: null,
+    clientSecrets: [{ sellerId: "shop", sessionId: "cs_open" }] };
+  const f = cartScreen(t, [line], () => response(body));
+  f.view();
+  await flush();
+  const view = f.view();
+  assert.equal(view.some(n => n.type === "panel" || n.props.children === "Continue to payment"), false);
+  assert.ok(view.some(n => n.props.children === "Cancel checkout"));
+});

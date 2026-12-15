@@ -9,7 +9,7 @@ delete process.env.SHIPPING_RATE_SECRET_PREVIOUS;
 
 const helpers = { zod: { z } };
 for (const name of [
-  "stockMutationState", "cartPriceReviewState", "usStates", "locationDisplay", "shippingQuoteState", "sellerOrderState", "addressFields",
+  "stockMutationState", "cartPriceReviewState", "usStates", "locationDisplay", "shippingQuoteState", "sellerOrderState", "checkoutAddress", "addressFields",
   "requestBody", "privateResponse", "httpStatus", "shippingQuoteProvider", "listingVariants", "orderItemSnapshot",
 ]) helpers["@/lib/" + name] = await import("../src/lib/" + name + ".ts");
 

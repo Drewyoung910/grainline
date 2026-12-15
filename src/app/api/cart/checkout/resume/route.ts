@@ -1,3 +1,5 @@
+import { validCheckoutDestination } from "@/lib/checkoutAddress";
+import { isPickupRateObjectId } from "@/lib/shippingQuoteState";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import {
@@ -48,24 +50,17 @@ type ResumedShippingAddress = {
 function shippingAddressFromMetadata(
   metadata: Record<string, string>,
 ): ResumedShippingAddress | null {
-  const name = metadata.quotedToName;
-  const line1 = metadata.quotedToLine1;
-  const city = metadata.quotedToCity;
-  const state = metadata.quotedToState;
-  const postalCode = metadata.quotedToPostalCode;
-  if (
-    ![name, line1, city, state, postalCode].every(value => typeof value === "string" && value.trim()) ||
-    (metadata.quotedToCountry !== undefined && metadata.quotedToCountry !== "US")
-  ) return null;
-  return {
-    name,
-    line1,
-    line2: metadata.quotedToLine2 || null,
-    city,
-    state,
-    postalCode,
-    phone: metadata.quotedToPhone || null,
+  if (metadata.quotedToCountry !== undefined && metadata.quotedToCountry !== "US") return null;
+  const address = {
+    name: metadata.quotedToName,
+    line1: metadata.quotedToLine1,
+    line2: metadata.quotedToLine2 === "" ? null : metadata.quotedToLine2 ?? null,
+    city: metadata.quotedToCity,
+    state: metadata.quotedToState,
+    postalCode: metadata.quotedToPostalCode,
+    phone: metadata.quotedToPhone === "" ? null : metadata.quotedToPhone ?? null,
   };
+  return validCheckoutDestination(address) ? address : null;
 }
 
 function unverifiedCheckout() {
@@ -117,6 +112,7 @@ export async function GET(req: Request) {
       sellerId: string;
       sellerName: string;
       secret: string;
+      pickup?: true;
       sessionId: string;
     }[] = [];
     // A finished payment can outlive its cart line. Use its group only
@@ -251,6 +247,7 @@ export async function GET(req: Request) {
         sellerId,
         sellerName: seller.name,
         secret: lock.clientSecret,
+        ...(isPickupRateObjectId(metadata.selectedRateObjectId) ? { pickup: true as const } : {}),
         sessionId: session.id,
       });
     }
@@ -409,8 +406,12 @@ export async function GET(req: Request) {
       participants.size === knownShops
       ? [...sellers.keys()].filter(id => unheld.has(id) && !participants.has(id))
       : [];
+    // No form can open during processing or without one verified address.
+    // Preserve every handle for recovery, never send unused credentials.
+    const holdOnly = clientSecrets.length > 0 && (!shippingAddress || processingSessions.length > 0);
     return privateJson({
-      clientSecrets,
+      ...(holdOnly ? { holdOnly: true } : {}),
+      clientSecrets: holdOnly ? clientSecrets.map(({ sellerId, sessionId }) => ({ sellerId, sessionId })) : clientSecrets,
       completedSessionIds,
       // A paid cart lock outside this group can warrant an orders link,
       // but never add that session to this payment sequence or receipt.
@@ -420,7 +421,7 @@ export async function GET(req: Request) {
       ...(completedSellerIds.length && (clientSecrets.length || processingSessions.length || skippedGiftSellerIds.length)
         ? { completedSellerIds } : {}),
       processingSessions,
-      shippingAddress,
+      shippingAddress: holdOnly ? null : shippingAddress,
       ...(partial ? { receiptMayBePartial: true } : {}),
     });
   } catch (err) {

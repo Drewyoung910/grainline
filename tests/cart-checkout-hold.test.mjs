@@ -1,3 +1,6 @@
+import { validCheckoutDestination } from "../src/lib/checkoutAddress.ts";
+import { isPickupRateObjectId } from "../src/lib/shippingQuoteState.ts";
+import { checkoutSignal } from "../src/lib/checkoutRequest.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -11,6 +14,9 @@ import { cartQuantityLimit, heldCheckoutFromResume, remainingCheckoutHold } from
 // The cart page's checkout functions also read the route-lifetime and
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
+  scope.checkoutSignal ??= checkoutSignal;
+  scope.validCheckoutDestination ??= validCheckoutDestination;
+  scope.isPickupRateObjectId ??= isPickupRateObjectId;
   scope.clientSecretMatchesSession ??= repairPolicy.clientSecretMatchesSession;
   scope.checkoutRollbackOutcomes ??= repairPolicy.checkoutRollbackOutcomes;
   scope.remainingCheckoutHold ??= remainingCheckoutHold;
@@ -179,6 +185,8 @@ function resumeRoute({
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
+    "@/lib/checkoutAddress": { validCheckoutDestination },
+    "@/lib/shippingQuoteState": { isPickupRateObjectId },
     "@/lib/concurrency": { mapWithConcurrency },
     "@/lib/checkoutStockReservationRepairState": repairPolicy,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
@@ -580,11 +588,10 @@ test("mixed cart resume preserves open, processing, and paid sessions without ex
   assert.equal(response.status, 200);
   const payload = await response.json();
   assert.deepEqual(payload, {
+    holdOnly: true,
     clientSecrets: [
       {
         sellerId: "seller-open",
-        sellerName: "Open maker",
-        secret: "cs_open_secret_x",
         sessionId: "cs_open",
       },
     ],
@@ -2011,6 +2018,8 @@ for (const [label, changes] of Object.entries({
       const subject = resumeRoute({ sessionConfigs });
       const data = await (await subject.get()).json();
       assert.equal(data.shippingAddress, null);
+      assert.equal(data.holdOnly, true);
+      assert.doesNotMatch(JSON.stringify(data), /secret_|Sample|555010/);
       assert.deepEqual(data.clientSecrets.map(shop => shop.sessionId), ["cs_0", "cs_1", "cs_2"]);
       const banner = await (await subject.get("?open=1")).json();
       assert.deepEqual(heldCheckoutFromResume(banner).sessionIds, ["cs_0", "cs_1", "cs_2"]);
@@ -2170,7 +2179,7 @@ test("bounded recovery never offers cancellation of only the known part of a che
     assert.doesNotMatch(JSON.stringify(payload), /cs_|Address 0|another|Lock read failed/);
     const calls = [];
     const scope = {
-      fetch: async () => Response.json(payload), heldCheckoutFromResume, checkoutAttemptRef: { current: 0 },
+      checkoutSignal, fetch: async () => Response.json(payload), heldCheckoutFromResume, checkoutAttemptRef: { current: 0 },
       routeActiveRef: { current: true }, accountSignal: new AbortController().signal,
       setResumeIssue: issue => calls.push(issue), setCheckingHeldCheckout: value => calls.push(value),
       setHeldCheckout: () => calls.push("unexpected hold"),
@@ -2363,4 +2372,49 @@ test("an ambiguous expiry never preserves a gift draft as released", () => {
   });
   assert.deepEqual(next.releasedGiftSellerIds, ["clear"]);
   assert.deepEqual(next.sessionIds, ["cs_wait", "cs_unknown"]);
+});
+
+test("cart recovery identifies pickup per payment without returning the rate or expanding the cart banner", async () => {
+  const sessionConfigs = checkoutSellers(2);
+  for (const [i, shop] of sessionConfigs.entries()) {
+    shop.metadata = { ...delivery, selectedRateObjectId: i ? "private-carrier-rate" : "pickup" };
+  }
+  const subject = resumeRoute({ sessionConfigs });
+  const body = await (await subject.get()).json();
+  assert.deepEqual(body.clientSecrets.map(entry => entry.pickup), [true, undefined]);
+  assert.doesNotMatch(JSON.stringify(body), /private-carrier-rate/);
+  assert.doesNotMatch(JSON.stringify(await (await subject.get("?open=1")).json()), /pickup|secret_|Sample|555010/);
+});
+
+for (const [field, value] of Object.entries({
+  quotedToState: "ZZ", quotedToPostalCode: "0000", quotedToLine2: "a".repeat(201),
+  quotedToCity: "Austin\nTexas", quotedToPhone: 3, quotedToLine1: "x".repeat(201),
+})) {
+  test("cart recovery returns only a hold for a malformed " + field, async () => {
+    const subject = resumeRoute({ metadataOverrides: { ...delivery, [field]: value } });
+    const result = await (await subject.get()).json();
+    assert.equal(result.holdOnly, true);
+    assert.deepEqual(result.clientSecrets, [{ sellerId: "seller", sessionId: "cs_1" }]);
+    assert.equal(result.shippingAddress, null);
+    assert.doesNotMatch(JSON.stringify(result), /secret_|Sample|555010/);
+  });
+}
+
+test("a processing shop with a valid sibling address suppresses secrets until the next payment check", async () => {
+  const shops = checkoutSellers(2);
+  for (const shop of shops) shop.metadata = { ...delivery };
+  shops[1].status = "complete";
+  const subject = resumeRoute({ sessionConfigs: shops });
+  const result = await (await subject.get()).json();
+  assert.equal(result.holdOnly, true);
+  assert.equal(result.shippingAddress, null);
+  assert.deepEqual(result.clientSecrets, [{ sellerId: "seller0", sessionId: "cs_0" }]);
+  assert.deepEqual(result.processingSessions, [{ sellerId: "seller1", sessionId: "cs_1" }]);
+  assert.doesNotMatch(JSON.stringify(result), /secret_|Sample|555010/);
+  shops[1].paymentStatus = "paid";
+  const next = await (await subject.get()).json();
+  assert.equal(next.holdOnly, undefined);
+  assert.equal(next.shippingAddress.line1, delivery.quotedToLine1);
+  assert.equal(next.clientSecrets[0].secret, shops[0].clientSecret);
+  assert.deepEqual(next.completedSessionIds, ["cs_1"]);
 });

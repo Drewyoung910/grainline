@@ -77,22 +77,16 @@ describe("user text normalization followups", () => {
       },
     );
 
-    assert.match(route, /const RawAddressSchema = z\.object/);
-    assert.match(route, /function normalizeShippingAddressInput/);
-    assert.match(route, /body = AddressSchema\.parse\(normalizeShippingAddressInput\(\s*RawAddressSchema\.parse/s);
-    assert.match(route, /name: sanitizeAddressName\(raw\.name\)/);
-    assert.match(route, /line1: sanitizeAddressField\(raw\.line1, 200\)/);
-    assert.match(route, /city: sanitizeAddressField\(raw\.city, 100\)/);
-    assert.match(route, /state: sanitizeAddressField\(raw\.state, 2\)\.toUpperCase\(\)/);
+    assert.match(route, /body = savedAddressSchema\.parse\(await readBoundedJson/);
     assert.match(route, /updateUserOwnerShippingAddress\(prisma, \{\s*userId: user\.id,\s*\.\.\.body,/s);
     assert.match(ownerPrivateAccess, /\$\{input\.name\}::text/);
     assert.match(ownerPrivateAccess, /\$\{input\.line1\}::text/);
     assert.match(seller, /shipFromLine1[\s\S]*sanitizeAddressField\(rawShipFromLine1, 200\)/);
     assert.match(seller, /shipFromPhone[\s\S]*sanitizeOptionalE164Phone\(rawShipFromPhone\)/);
     assert.match(seller, /shipFromPhone !== null && !isE164Phone\(shipFromPhone\)/);
-    assert.match(checkoutSeller, /const shippingAddress = normalizeCheckoutShippingAddress\(body\.shippingAddress\)/);
-    assert.match(checkoutSingle, /const shippingAddress = normalizeCheckoutShippingAddress\(body\.shippingAddress\)/);
-    assert.match(quote, /const sanitizedToCity = sanitizeAddressField\(body\.toCity, 100\)/);
+    assert.match(checkoutSeller, /shippingAddress: checkoutAddressSchema/);
+    assert.match(checkoutSingle, /shippingAddress: checkoutAddressSchema/);
+    assert.match(quote, /const sanitizedToCity = sanitizeAddressField\(body\.toCity, addressLimits\.city\)/);
     assert.match(quote, /const sanitizedToState = sanitizeAddressField\(body\.toState, 2\)/);
     assert.match(quote, /const sanitizedToCountry = sanitizeAddressField\(body\.toCountry, 2\)/);
     assert.match(quote, /postal: sanitizeAddressField\(body\.toPostal, 20\)/);

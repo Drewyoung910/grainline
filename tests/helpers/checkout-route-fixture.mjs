@@ -1,3 +1,4 @@
+import * as addressSchema from "../../src/lib/checkoutAddressSchema.ts";
 import * as shippingState from "../../src/lib/shippingQuoteState.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -117,8 +118,7 @@ export function checkoutRouteFixture(path, {
       MARKETPLACE_TRANSACTIONS_RETRY_AFTER_SECONDS: 3600,
       marketplaceTransactionsEnabled: () => transactionsEnabled,
     },
-    "@/lib/addressFields": { normalizeCheckoutShippingAddress: (address) => address },
-    "@/lib/usStates": { normalizeUsState: (value) => value },
+    "@/lib/checkoutAddressSchema": addressSchema,
     "@/lib/shipping-token": shippingToken ?? {
       shippingRateExpiresAtIsTooFarFuture: () => false,
       shippingRateSubjectHash: () => "subject",

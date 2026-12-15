@@ -38,7 +38,7 @@ import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrd
 import { DEFAULT_CURRENCY } from "@/lib/money";
 import { isPickupRateObjectId, sellerShippingRateChanged } from "@/lib/shippingQuoteState";
 import { SHIPPING_ESTIMATED_DAYS_MAX } from "@/lib/stripeWebhookState";
-import { normalizeCheckoutShippingAddress } from "@/lib/addressFields";
+import { checkoutAddressSchema } from "@/lib/checkoutAddressSchema";
 import {
   isInvalidJsonBodyError,
   isRequestBodyTooLargeError,
@@ -55,7 +55,6 @@ import { HTTP_STATUS } from "@/lib/httpStatus";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import { hashIdentifierForTelemetry } from "@/lib/privacyTelemetry";
 import { buyNowListingProductMetadata } from "@/lib/orderItemSnapshot";
-import { normalizeUsState } from "@/lib/usStates";
 import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess";
 import { sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
 import { sellerSingleCheckoutSource } from "@/lib/sellerTransactionAccess";
@@ -68,18 +67,7 @@ import {
 const CheckoutSingleSchema = z.object({
   listingId: z.string().min(1),
   quantity: z.number().int().min(1).max(99).default(1),
-  shippingAddress: z.object({
-    name: z.string().min(1).max(100),
-    line1: z.string().min(1).max(200),
-    line2: z.string().max(200).optional().nullable(),
-    city: z.string().min(1).max(100),
-    state: z.string().length(2).refine(
-      (value) => normalizeUsState(value) !== "",
-      "Select a valid US state.",
-    ),
-    postalCode: z.string().regex(/^\d{5}(-\d{4})?$/),
-    phone: z.string().max(20).optional().nullable(),
-  }),
+  shippingAddress: checkoutAddressSchema,
   selectedRate: z.object({
     objectId: z.string().min(1),
     amountCents: z.number().int().min(0),
@@ -167,10 +155,7 @@ export async function POST(req: Request) {
       }
       throw e;
     }
-    const shippingAddress = normalizeCheckoutShippingAddress(body.shippingAddress);
-    if (!shippingAddress.name || !shippingAddress.line1 || !shippingAddress.city) {
-      return privateJson({ error: "Shipping address is incomplete." }, { status: HTTP_STATUS.BAD_REQUEST });
-    }
+    const { shippingAddress } = body;
 
     const listing = await sellerSingleCheckoutSource(me.id, body.listingId);
     if (!listing) return privateJson({ error: "Listing not found" }, { status: HTTP_STATUS.NOT_FOUND });

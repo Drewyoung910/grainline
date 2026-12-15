@@ -1,6 +1,8 @@
 // src/app/cart/page.tsx
 "use client";
 
+import { validCheckoutDestination } from "@/lib/checkoutAddress";
+import { checkoutSignal } from "@/lib/checkoutRequest";
 import * as React from "react";
 import { Suspense } from "react";
 import { flushSync } from "react-dom";
@@ -9,7 +11,8 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import GiftNoteSection from "@/components/GiftNoteSection";
 import CheckoutSteps from "@/components/CheckoutSteps";
-import CheckoutAddressSummary from "@/components/CheckoutAddressSummary";
+import { isPickupRateObjectId } from "@/lib/shippingQuoteState";
+import CheckoutAddressSummary, { PickupSummary } from "@/components/CheckoutAddressSummary";
 import ShippingAddressForm from "@/components/ShippingAddressForm";
 import ShippingRateSelector from "@/components/ShippingRateSelector";
 import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } from "@/types/checkout";
@@ -224,6 +227,7 @@ type ClientSecretEntry = {
   sellerName: string;
   secret: string;
   sessionId: string;
+  pickup?: true;
   resumed?: boolean;
   paymentSeen?: boolean;
   partialHistory?: boolean;
@@ -287,6 +291,8 @@ function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
 // an incremental Add, including on a server predating the restore contract.
 async function restoreAccountLine(listingId: string, quantity: number, selectedVariantOptionIds?: string[]) {
   const res = await fetch("/api/cart/add", {
+    redirect: "error",
+    signal: checkoutSignal("standard"),
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ restore: { listingId, quantity, selectedVariantOptionIds } }),
@@ -399,6 +405,8 @@ async function rollbackCheckoutSessions(
     let result: unknown;
     try {
       const response = await fetch("/api/cart/checkout/rollback", {
+        redirect: "error",
+        signal: checkoutSignal("payment", accountSignal),
         method: "POST",
         keepalive: true,
         headers: { "content-type": "application/json" },
@@ -698,7 +706,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     try {
       const res = await fetch("/api/cart/checkout/resume", {
         cache: "no-store",
-        signal,
+        redirect: "error",
+        signal: checkoutSignal("standard", signal),
       });
       if (generation !== resumeGenerationRef.current) return "aborted";
       if (res.status === 401) {
@@ -785,21 +794,22 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return typeof entry?.sellerId === "string" && entry.sellerId.length > 0 && acceptId(entry.sessionId);
       }
       const address = data.shippingAddress;
+      // A handle-only result can lead only to the processing or cleanup
+      // paths below. Older servers return full entries even for those paths.
+      const holdOnly = data.holdOnly === true;
       if (
         data.verificationRequired === true ||
+        (data.holdOnly !== undefined && !holdOnly) ||
         !Array.isArray(resumedSecrets) ||
-        !resumedSecrets.every(entry => acceptSeller(entry) &&
-          typeof entry.sellerName === "string" && entry.sellerName.length > 0 &&
-          clientSecretMatchesSession(entry.sessionId, entry.secret)) ||
+        (holdOnly && (address !== null || !resumedSecrets.length)) ||
+        !resumedSecrets.every(entry => acceptSeller(entry) && (holdOnly
+          ? entry.secret === undefined && entry.sellerName === undefined && entry.pickup === undefined
+          : (entry.pickup === undefined || entry.pickup === true) &&
+            typeof entry.sellerName === "string" && entry.sellerName.length > 0 &&
+            clientSecretMatchesSession(entry.sessionId, entry.secret))) ||
         !Array.isArray(resumedCompletedIds) || !resumedCompletedIds.every(acceptId) ||
         !Array.isArray(resumedProcessingSessions) || !resumedProcessingSessions.every(acceptSeller) ||
-        (address !== null && (
-          !address || !resumedSecrets.length ||
-          ![address.name, address.line1, address.city, address.state, address.postalCode].every(
-            field => typeof field === "string" && field.trim().length > 0,
-          ) ||
-          ![address.line2, address.phone].every(field => field == null || typeof field === "string")
-        ))
+        (address !== null && (!resumedSecrets.length || !validCheckoutDestination(address)))
       ) throw new Error("Could not verify checkout status.");
       if (cancellingSeparate) {
         return reconcilePending(heldCheckout, [...resumedSecrets, ...resumedProcessingSessions],
@@ -957,7 +967,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     try {
       const res = await fetch("/api/cart/checkout/resume?open=1", {
         cache: "no-store",
-        signal,
+        redirect: "error",
+        signal: checkoutSignal("standard", signal),
       });
       if (!res.ok) throw new Error("Checkout lookup failed");
       const data = await res.json();
@@ -1222,7 +1233,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     setCartLoadFailed(false);
     try {
       const anonymousItems = readAnonymousCartItems();
-      const res = await fetch("/api/cart", { cache: "no-store" });
+      const res = await fetch("/api/cart", { cache: "no-store", redirect: "error", signal: checkoutSignal("standard", accountSignal) });
       if (isStale()) return;
       if (res.status === 401) {
         setNeedsSignIn(true);
@@ -1260,7 +1271,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         } else if (mergeResult.rejectedCount > 0) {
           setError(mergeResult.errors.join(" "));
         }
-        const refreshed = await fetch("/api/cart", { cache: "no-store" });
+        const refreshed = await fetch("/api/cart", { cache: "no-store", redirect: "error", signal: checkoutSignal("standard", accountSignal) });
         if (!refreshed.ok) {
           const data = await refreshed.json().catch(() => ({}));
           throw new Error(data?.error || "Failed to load cart");
@@ -1285,7 +1296,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       return data.items;
     } catch (e) {
       if (isStale()) return;
-      setError((e as Error).message || "Failed to load cart");
+      setError(e instanceof DOMException && e.name === "TimeoutError"
+        ? "Your cart took too long to load. Please try again."
+        : (e as Error).message || "Failed to load cart");
       setCartLoadFailed(true);
     } finally {
       if (!isStale()) {
@@ -1339,6 +1352,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   )) {
     try {
       const res = await fetch("/api/cart/update", {
+        redirect: "error",
+        signal: checkoutSignal("standard", accountSignal),
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -2090,6 +2105,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   ));
 
   // Calculate total shipping
+  const pickupCount = groups.filter(g => isPickupRateObjectId(selectedRates[g.sellerId]?.objectId)).length;
   const totalShippingCents = groups.reduce((sum, g) => {
     const rate = selectedRates[g.sellerId];
     return sum + (rate ? rate.amountCents : 0);
@@ -2171,6 +2187,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
         needsStatusCheck = true;
         const res = await fetch("/api/cart/checkout-seller", {
+          redirect: "error",
+          signal: checkoutSignal("payment", accountSignal),
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -2214,6 +2232,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           secret: clientSecret,
           sessionId,
           resumed: data.reused === true,
+          ...(isPickupRateObjectId(rate.objectId) ? { pickup: true as const } : {}),
         });
       }
 
@@ -2677,7 +2696,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         <>
           {/* Address summary */}
           <div className="flex items-center justify-between gap-4 mb-6 p-3 rounded-md bg-[#EFEAE0]">
-            <CheckoutAddressSummary address={shippingAddress} />
+            <CheckoutAddressSummary address={shippingAddress} label="Checkout address" />
             <button
               type="button"
               disabled={creatingSession}
@@ -2760,7 +2779,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span className="text-neutral-600">Shipping</span>
+                  <span className="text-neutral-600">
+                    {pickupCount === 0 ? "Shipping" : pickupCount === groups.length ? "Local pickup" : "Shipping and pickup"}
+                  </span>
                   <span className="font-medium">
                     {allRatesSelected ? (
                       <RollingAmount
@@ -2840,7 +2861,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         <div className="mx-auto max-w-[44rem] space-y-6">
           {shippingAddress && (
             <div className="mb-6 p-3 rounded-md bg-[#EFEAE0]">
-              <CheckoutAddressSummary address={shippingAddress} />
+              {clientSecrets[currentPaymentIndex]?.pickup
+                ? <PickupSummary />
+                : <CheckoutAddressSummary address={shippingAddress} />}
             </div>
           )}
 

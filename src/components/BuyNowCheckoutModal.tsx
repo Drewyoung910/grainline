@@ -1,10 +1,12 @@
 "use client";
 
+import { checkoutSignal } from "@/lib/checkoutRequest";
 import { useState, useCallback, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import CheckoutAddressSummary from "@/components/CheckoutAddressSummary";
+import { isPickupRateObjectId } from "@/lib/shippingQuoteState";
+import CheckoutAddressSummary, { PickupSummary } from "@/components/CheckoutAddressSummary";
 import CheckoutSteps from "./CheckoutSteps";
 import ShippingAddressForm from "./ShippingAddressForm";
 import ShippingRateSelector from "./ShippingRateSelector";
@@ -61,6 +63,8 @@ function sessionIdFromClientSecret(secret: string) {
 async function rollbackCheckoutSessions(sessionIds: [string]): Promise<RollbackOutcome> {
   try {
     const response = await fetch("/api/cart/checkout/rollback", {
+      redirect: "error",
+      signal: checkoutSignal("payment"),
       method: "POST",
       keepalive: true,
       headers: { "content-type": "application/json" },
@@ -114,7 +118,7 @@ export default function BuyNowCheckoutModal({
   const [sessionId, setSessionId] = useState<string | null>(null);
   // Set when the payment form is an earlier checkout for this piece, which
   // may have been started with different options than the ones on screen.
-  const [resumedEarlierSession, setResumedEarlierSession] = useState(false);
+  const [resumedEarlierSession, setResumedEarlierSession] = useState<"pickup" | "checkout" | null>(null);
   const [giftNote, setGiftNote] = useState("");
   const [giftWrapping, setGiftWrapping] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
@@ -224,7 +228,7 @@ export default function BuyNowCheckoutModal({
 
       setClientSecret(null);
       setSessionId(null);
-      setResumedEarlierSession(false);
+      setResumedEarlierSession(null);
       setSelectedRate(null);
       // Closing may invalidate a request, but it can still create a Session.
       // Do not allow another creation until that request has settled/rolled back.
@@ -334,7 +338,8 @@ export default function BuyNowCheckoutModal({
       `/api/cart/checkout/single/resume?listingId=${encodeURIComponent(listingId)}`,
       {
         cache: "no-store",
-        signal: controller.signal,
+        redirect: "error",
+        signal: checkoutSignal("standard", controller.signal),
       },
     )
       .then(async (response) => {
@@ -377,7 +382,8 @@ export default function BuyNowCheckoutModal({
         if (data.completedSessionId !== null || data.processingSessionId !== null)
           throw new Error("We couldn’t verify your previous checkout.");
         if (!noForm) {
-          if (!validId(data.sessionId) || !clientSecretMatchesSession(data.sessionId, data.clientSecret))
+          if ((data.pickup !== undefined && data.pickup !== true) ||
+              !validId(data.sessionId) || !clientSecretMatchesSession(data.sessionId, data.clientSecret))
             throw new Error("We couldn’t verify your previous checkout.");
           setError(null);
           historySessionRef.current = null;
@@ -385,7 +391,7 @@ export default function BuyNowCheckoutModal({
           sessionIdRef.current = data.sessionId;
           setClientSecret(data.clientSecret);
           setSessionId(data.sessionId);
-          setResumedEarlierSession(true);
+          setResumedEarlierSession(data.pickup === true ? "pickup" : "checkout");
           setStep("payment");
           return;
         }
@@ -408,7 +414,7 @@ export default function BuyNowCheckoutModal({
           return;
         setResumeFailed(true);
         setError(
-          resumeError instanceof Error
+          resumeError instanceof Error && !(resumeError instanceof DOMException)
             ? resumeError.message
             : "Could not resume checkout.",
         );
@@ -507,6 +513,8 @@ export default function BuyNowCheckoutModal({
     let refusal: string | undefined;
     try {
       const res = await fetch("/api/cart/checkout/single", {
+        redirect: "error",
+        signal: checkoutSignal("payment", accountSignal),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -590,6 +598,10 @@ export default function BuyNowCheckoutModal({
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
   const checking = resumingSession && !rollingBackSession && !rollbackNotice;
   const needsReview = reviewListing && step !== "payment" && !rollbackNotice;
+  // A recovered session may have different choices from this dialog.
+  const pickup = resumedEarlierSession
+    ? resumedEarlierSession === "pickup"
+    : isPickupRateObjectId(selectedRate?.objectId);
   const showSteps = !needsReview && !checking && !resumeFailed && !rollingBackSession && !rollbackNotice &&
     (!resumeOnly || step === "payment");
 
@@ -743,7 +755,7 @@ export default function BuyNowCheckoutModal({
           {showSteps && step === "shipping" && shippingAddress && (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-4 @max-[16rem]:flex-col @max-[16rem]:items-start @max-[16rem]:gap-1 rounded-xl bg-[#EFEAE0] px-4 py-2 text-sm">
-                <CheckoutAddressSummary address={shippingAddress} />
+                <CheckoutAddressSummary address={shippingAddress} label="Checkout address" />
                 <button
                   onClick={handleReturnToAddress}
                   disabled={creatingSession}
@@ -798,7 +810,7 @@ export default function BuyNowCheckoutModal({
                   </span>
                 </div>
                 <div className="flex flex-wrap justify-between gap-x-2 text-neutral-600">
-                  <span>Shipping</span>
+                  <span>{pickup ? "Local pickup" : "Shipping"}</span>
                   <span>
                     {selectedRate ? (
                       selectedRate.amountCents === 0 ? (
@@ -882,6 +894,11 @@ export default function BuyNowCheckoutModal({
                   close this dialog to request cancellation first.
                 </p>
               )}
+              {pickup ? (
+                <PickupSummary />
+              ) : !resumedEarlierSession && shippingAddress ? (
+                <CheckoutAddressSummary address={shippingAddress} />
+              ) : null}
               <EmbeddedCheckoutPanel
                 clientSecret={clientSecret}
                 sellerName={sellerName}

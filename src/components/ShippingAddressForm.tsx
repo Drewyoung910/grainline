@@ -3,6 +3,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ChevronDown } from "@/components/icons";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
+import { addressFieldFits, addressLimits, usPostalCode } from "@/lib/checkoutAddress";
+import { checkoutSignal } from "@/lib/checkoutRequest";
+import { localAccountSignal } from "@/lib/localAccountState";
 import type { ShippingAddress } from "@/types/checkout";
 
 export type { ShippingAddress };
@@ -28,6 +31,7 @@ export function formatUsPhoneForInput(value: string): string {
 }
 
 export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, initialAddress = null }: Props) {
+  const [accountSignal] = useState(localAccountSignal);
   const [name, setName] = useState(initialAddress?.name ?? "");
   const [line1, setLine1] = useState(initialAddress?.line1 ?? "");
   const [line2, setLine2] = useState(initialAddress?.line2 ?? "");
@@ -69,18 +73,17 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   // field, blank ones included, so a retry never mixes it with a draft typed
   // while the first read was failing.
   const loadSavedAddress = useCallback(async (signal: AbortSignal, replace = false): Promise<boolean> => {
+    if (accountSignal.aborted) return false;
     try {
-      const res = await fetch("/api/account/shipping-address", { cache: "no-store", signal });
-      if (!res.ok) {
-        if (!signal.aborted) {
-          setLoadFailed(true);
-          setSaveAddress(false);
-        }
-        return false;
-      }
+      const res = await fetch("/api/account/shipping-address", {
+        cache: "no-store",
+        redirect: "error",
+        signal: checkoutSignal("standard", signal),
+      });
+      if (res.status !== 200 || res.redirected) throw new Error("Address unavailable");
       const data = await res.json();
-      if (signal.aborted) return false;
-      setLoadFailed(false);
+      if (signal.aborted || accountSignal.aborted) return false;
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid address");
       const fields: Array<[unknown, (value: string) => void]> = [
         [data.name, setName],
         [data.line1, setLine1],
@@ -90,6 +93,10 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
         [data.postalCode, setPostalCode],
         [typeof data.phone === "string" ? formatUsPhoneForInput(data.phone) : data.phone, setPhone],
       ];
+      if (fields.some(([value]) => value !== null && typeof value !== "string")) {
+        throw new Error("Incomplete address response");
+      }
+      setLoadFailed(false);
       // With no saved address there is nothing to replace the draft with.
       const hasSaved = fields.some(([value]) => typeof value === "string" && value);
       for (const [value, set] of fields) {
@@ -97,17 +104,16 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
         else if (replace && hasSaved) set("");
       }
       return true;
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return false;
-      if (!signal.aborted) {
+    } catch {
+      if (!signal.aborted && !accountSignal.aborted) {
         setLoadFailed(true);
         setSaveAddress(false);
       }
       return false;
     } finally {
-      if (!signal.aborted) setLoading(false);
+      if (!signal.aborted && !accountSignal.aborted) setLoading(false);
     }
-  }, []);
+  }, [accountSignal]);
 
   useEffect(() => {
     if (!isSignedIn || initialAddress) {
@@ -123,17 +129,23 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
 
   function validate(): FieldErrors {
     const e: FieldErrors = {};
+    const fields = { name, line1, line2, city, phone };
+    for (const key of Object.keys(fields) as Array<keyof typeof fields>) {
+      if (!addressFieldFits(fields[key].trim(), addressLimits[key])) {
+        e[key] = "Use " + addressLimits[key] + " characters or fewer.";
+      }
+    }
     if (!name.trim()) e.name = "Full name is required";
     if (!line1.trim()) e.line1 = "Address is required";
     if (!city.trim()) e.city = "City is required";
     if (!state || !STATE_CODES.has(state as typeof US_STATES[number]["code"])) e.state = "Select a state";
-    if (!/^\d{5}(-\d{4})?$/.test(postalCode)) e.postalCode = "Enter a valid ZIP code";
+    if (!usPostalCode.test(postalCode)) e.postalCode = "Enter a valid ZIP code";
     return e;
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (savingRef.current) return;
+    if (savingRef.current || accountSignal.aborted) return;
     const fieldErrors = validate();
     setSaveError(null);
     if (Object.keys(fieldErrors).length > 0) {
@@ -157,16 +169,18 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
       try {
         const res = await fetch("/api/account/shipping-address", {
           method: "PUT",
+          redirect: "error",
+          signal: checkoutSignal("standard", accountSignal),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(address),
         });
-        if (!res.ok) {
-          setSaveError("We couldn't save this address. Try again or uncheck save to continue.");
-          return;
+        if (res.status !== 200 || res.redirected || (await res.json())?.ok !== true) {
+          throw new Error("Unconfirmed address save");
         }
-      } catch (err) {
-        console.error("Failed to save shipping address:", err);
-        setSaveError("We couldn't save this address. Try again or uncheck save to continue.");
+      } catch {
+        if (mountedRef.current && !accountSignal.aborted) {
+          setSaveError("We couldn't confirm the save. Check your saved address later. Try again or uncheck save to continue.");
+        }
         return;
       } finally {
         savingRef.current = false;
@@ -174,7 +188,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
       }
     }
 
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || accountSignal.aborted) return;
     onConfirm(address);
   }
 
@@ -198,7 +212,9 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
             className="btn btn-secondary btn-sm"
             disabled={saving}
             onClick={() => {
-              if (savingRef.current) return;
+              if (savingRef.current || accountSignal.aborted) return;
+              setSaveAddress(false);
+              setSaveError(null);
               setLoadFailed(false);
               setLoading(true);
               // Cancel on unmount just like the initial read. Loading an
@@ -252,9 +268,12 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
           autoComplete="address-line2"
           value={line2}
           onChange={(e) => setLine2(e.target.value)}
+          aria-invalid={Boolean(errors.line2)}
+          aria-describedby={errors.line2 ? "sa-line2-error" : undefined}
           placeholder="Apt, suite, etc."
           className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
         />
+        {errors.line2 && <p id="sa-line2-error" role="alert" className="text-sm text-red-600 mt-1">{errors.line2}</p>}
       </div>
 
       {/* City + State + ZIP row */}
@@ -324,9 +343,12 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
           autoComplete="tel"
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
+          aria-invalid={Boolean(errors.phone)}
+          aria-describedby={errors.phone ? "sa-phone-error" : undefined}
           placeholder="555-123-4567"
           className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
         />
+        {errors.phone && <p id="sa-phone-error" role="alert" className="text-sm text-red-600 mt-1">{errors.phone}</p>}
       </div>
 
       {/* Save checkbox */}

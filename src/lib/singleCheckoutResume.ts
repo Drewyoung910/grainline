@@ -1,3 +1,4 @@
+import { isPickupRateObjectId } from "./shippingQuoteState.ts";
 import { isReadyCheckoutLock, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
 import {
   sellerOrderBlockReason,
@@ -25,6 +26,7 @@ type CheckoutSession = {
 export type SingleCheckoutResumeResult =
   | {
       clientSecret: string;
+      pickup?: true;
       sessionId: string;
       completedSessionId: null;
       processingSessionId: null;
@@ -156,6 +158,7 @@ export function resolveSingleCheckoutResume(
 
   return {
     clientSecret: session.client_secret,
+    ...(isPickupRateObjectId(metadata.selectedRateObjectId) ? { pickup: true as const } : {}),
     sessionId: lock.sessionId,
     completedSessionId: null,
     processingSessionId: null,

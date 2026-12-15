@@ -1,3 +1,5 @@
+import { validCheckoutDestination } from "../src/lib/checkoutAddress.ts";
+import { checkoutSignal } from "../src/lib/checkoutRequest.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -6,7 +8,7 @@ import ts from "typescript";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
 import * as rateBounds from "../src/lib/shippingRateBounds.ts";
-import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
+import { isPickupRateObjectId, preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
 import { addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount } from "../src/lib/anonymousCartMerge.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
 import { checkoutRollbackOutcomes, clientSecretMatchesSession } from "../src/lib/checkoutStockReservationRepairState.ts";
@@ -24,6 +26,7 @@ const deferred = () => {
 // Execute the actual checkout handler with explicit local ports. No Stripe,
 // database, storage or real network operation is reachable from this fixture.
 function bindSourceFunction(file, name, scope) {
+  scope = { checkoutSignal, validCheckoutDestination, isPickupRateObjectId, ...scope };
   const text = readFileSync(source(file), "utf8");
   const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let handler;
@@ -47,6 +50,7 @@ function bindSourceFunction(file, name, scope) {
 }
 
 function bindSourceCallback(file, name, scope) {
+  scope = { checkoutSignal, validCheckoutDestination, isPickupRateObjectId, ...scope };
   const text = readFileSync(source(file), "utf8");
   const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let callback;
@@ -164,7 +168,7 @@ test("an older cart body cannot replace checkout availability after the latest l
   const first = f.load();
   await flush();
   await f.load();
-  const beforeLateBody = structuredClone(f.calls);
+  const beforeLateBody = f.calls.slice();
   body.resolve(old);
   await first;
   assert.deepEqual(f.calls, beforeLateBody, "the obsolete body must perform no UI writes");
@@ -180,7 +184,7 @@ test("an invalidated cart body cannot start restoring the guest snapshot it capt
   const first = f.load();
   await flush();
   f.scope.loadRequestRef.current += 1;
-  const beforeLateBody = structuredClone(f.calls);
+  const beforeLateBody = f.calls.slice();
   body.resolve({ items: [], checkoutAvailability: { newCheckoutEnabled: true } });
   await first;
   assert.deepEqual(f.calls, beforeLateBody);
@@ -207,7 +211,7 @@ test("a cart response arriving after departure cannot write state or start a gue
   const first = f.load();
   await flush();
   f.scope.routeActiveRef.current = false;
-  const beforeDeparture = structuredClone(f.calls);
+  const beforeDeparture = f.calls.slice();
   response.resolve({ ok: true, json: async () => ({ items: [] }) });
   await first;
   assert.deepEqual(f.calls, beforeDeparture);
@@ -249,7 +253,7 @@ test("cart lifetime cleanup invalidates an old load even if effects immediately 
   const stop = setup();
   assert.equal(oldController.signal.aborted, true);
   assert.equal(f.scope.routeActiveRef.current, true);
-  const beforeLateResponse = structuredClone(f.calls);
+  const beforeLateResponse = f.calls.slice();
   response.resolve({ ok: true, json: async () => ({ items: [] }) });
   await first;
   assert.deepEqual(f.calls, beforeLateResponse);
@@ -618,6 +622,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const requests = [];
   const errors = [];
   const scope = {
+    checkoutSignal,
     accountSignal: new AbortController().signal,
     isOpen: true, isSignedIn: true, waitingForReturn: false, creatingSession: false, rollingBackSession: false, rollbackNotice: null,
     clientSecret: null,
@@ -756,6 +761,7 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
     "@/lib/shippingRateBounds": rateBounds,
+    "@/lib/checkoutRequest": { checkoutSignal },
   }).default;
   const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
@@ -1455,4 +1461,59 @@ test("cart badge distinguishes a failed read from an empty cart and ignores late
   await answer(new Response(null, { status: 401 }));
   assert.deepEqual(updates, [5, 0, null]);
   assert.equal(cartCountFailedRef.current, false);
+});
+
+for (const kind of ["cart", "single"]) {
+  test(kind + " checkout deadline during a response body requires a status check without replay", async t => {
+    const timer = new AbortController();
+    t.mock.method(AbortSignal, "timeout", ms => {
+      assert.equal(ms, 75_000);
+      return timer.signal;
+    });
+    const f = creationFixture(kind, () => ({
+      ok: true,
+      json: () => new Promise((_, reject) =>
+        f.calls.find(([key]) => key === "fetch")[2].signal.addEventListener("abort", () => reject(timer.signal.reason))),
+    }));
+    const attempt = f.proceed();
+    await flush();
+    const init = f.calls.find(([key]) => key === "fetch")[2];
+    assert.equal(init.redirect, "error");
+    assert.equal(init.signal.aborted, false);
+    timer.abort(new DOMException("provider detail", "TimeoutError"));
+    assert.equal(init.signal.aborted, true);
+    await attempt;
+    assert.equal(f.scope.accountSignal.aborted, false);
+    assert.equal(f.calls.filter(([key]) => key === "fetch").length, 1);
+    assert.equal(f.calls.some(([key]) => ["rollback", "secrets", "secret", "navigate"].includes(key)), false);
+    assert.ok(f.calls.some(([key, value]) => kind === "cart"
+      ? key === "resumeIssue" && value === "retry"
+      : key === "checking" && value === true));
+    assert.doesNotMatch(JSON.stringify(f.calls), /provider detail/);
+  });
+}
+
+test("quote deadline clears the chosen rate and a manual retry has a fresh signal", async t => {
+  const timer = new AbortController();
+  let attempts = 0;
+  t.mock.method(AbortSignal, "timeout", ms => {
+    assert.equal(ms, 45_000);
+    return ++attempts === 1 ? timer.signal : new AbortController().signal;
+  });
+  const pending = deferred();
+  const f = shippingFixture(t, pending.promise);
+  f.render("78701");
+  timer.abort(new DOMException("timed out", "TimeoutError"));
+  assert.equal(f.requests[0].signal.aborted, true);
+  pending.reject(timer.signal.reason);
+  await flush();
+  assert.equal(f.selections.at(-1), null);
+  const retry = f.render("78701").props.children[1].props.children.find(n => n.type === "button");
+  assert.equal(retry.props.children, "Retry");
+  retry.props.onClick();
+  f.render("78701");
+  await flush();
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests[1].signal.aborted, false);
+  assert.equal(f.selections.at(-1)?.objectId, "fresh-rate");
 });

@@ -69,9 +69,9 @@ describe("client async guardrails", () => {
     assert.match(recentlyViewed, /error instanceof DOMException && error\.name === "AbortError"/);
 
     assert.match(shippingAddressForm, /loadSavedAddress = useCallback\(async \(signal: AbortSignal, replace = false\)/);
-    assert.match(shippingAddressForm, /cache: "no-store", signal/);
+    assert.match(shippingAddressForm, /cache: "no-store",\s*redirect: "error",\s*signal: checkoutSignal\("standard", signal\)/);
     assert.match(shippingAddressForm, /return \(\) => controller\.abort\(\)/);
-    assert.match(shippingAddressForm, /if \(!signal\.aborted\) setLoading\(false\)/);
+    assert.match(shippingAddressForm, /if \(!signal\.aborted && !accountSignal\.aborted\) setLoading\(false\)/);
   });
 
   it("does not claim a signed-in shipping address was saved when the save request fails", () => {
@@ -79,10 +79,9 @@ describe("client async guardrails", () => {
 
     assert.match(shippingAddressForm, /const \[saveError, setSaveError\]/);
     assert.match(shippingAddressForm, /const res = await fetch\("\/api\/account\/shipping-address"/);
-    assert.match(shippingAddressForm, /if \(!res\.ok\) \{/);
-    assert.match(shippingAddressForm, /setSaveError\("We couldn't save this address/);
-    assert.match(shippingAddressForm, /if \(!res\.ok\) \{[\s\S]*?setSaveError[\s\S]*?return;\s*\}/);
-    assert.match(shippingAddressForm, /catch \(err\) \{[\s\S]*?setSaveError[\s\S]*?return;\s*\}/);
+    assert.match(shippingAddressForm, /res\.status !== 200 \|\| res\.redirected \|\| \(await res\.json\(\)\)\?\.ok !== true/);
+    assert.match(shippingAddressForm, /catch \{[\s\S]*?setSaveError\("We couldn't confirm the save[\s\S]*?return;\s*\} finally/);
+    assert.doesNotMatch(shippingAddressForm, /console\.error/);
     assert.match(shippingAddressForm, /role="alert"/);
   });
 
@@ -174,7 +173,7 @@ describe("client async guardrails", () => {
     const authority = source("docs/rls-drafts/checkout-stock-reservation-authority.sql")
       .replace(/\s+/g, " ");
 
-    assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*cache: "no-store",\s*signal,?\s*\},?\s*\)/);
+    assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*cache: "no-store",\s*redirect: "error",\s*signal: checkoutSignal\("standard", signal\),?\s*\},?\s*\)/);
     assert.match(cartPage, /urlStep === "payment"[\s\S]*?resumeOpenCartCheckout\(controller\.signal\)/);
     assert.match(cartPage, /setShippingAddress\(\{ \.\.\.address, line2: address\.line2 \?\? "", phone: address\.phone \?\? "" \}\)/);
     assert.match(cartPage, /setClientSecrets\(resumedSecrets\.map\(entry => \(\{\s*\.\.\.entry,\s*\.\.\.\(paymentSeen \? \{ paymentSeen: true \} : \{\}\),\s*resumed: true,\s*partialHistory: receiptMayBePartialRef\.current,\s*skippedGiftSellerIds,\s*\}\)\)\)/);

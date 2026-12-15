@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-const Summary = loadWithStubs("src/components/CheckoutAddressSummary.tsx").default;
+const { default: Summary, PickupSummary } = loadWithStubs("src/components/CheckoutAddressSummary.tsx");
 const address = {
   name: "A & B", line1: "123 Main St", city: "Austin",
   state: "TX", postalCode: "78701", phone: "555-0100",
@@ -40,4 +40,13 @@ test("cart shipping, cart payment and Buy Now shipping use the same address prev
       }
     }
   }
+});
+
+test("choosing rates is neutral and pickup never presents a shipping destination", () => {
+  const pending = renderToStaticMarkup(createElement(Summary, { address, label: "Checkout address" }));
+  assert.match(pending, /Checkout address:/);
+  assert.doesNotMatch(pending, /Delivering to/);
+  const pickup = renderToStaticMarkup(createElement(PickupSummary));
+  assert.match(pickup, /Local pickup/);
+  assert.doesNotMatch(pickup, /Delivering to|123 Main St|Austin|78701|555-0100/);
 });

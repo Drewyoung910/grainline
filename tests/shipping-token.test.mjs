@@ -307,7 +307,7 @@ describe("shipping rate tokens", () => {
     assert.match(quoteRoute, /buyerCountry: shipTo\.country/);
 
     for (const source of [sellerCheckout, singleCheckout]) {
-      assert.match(source, /normalizeUsState\(value\) !== ""/);
+      assert.match(source, /shippingAddress: checkoutAddressSchema/);
       assert.match(source, /buyerCity: shippingAddress\.city/);
       assert.match(source, /buyerState: shippingAddress\.state/);
       assert.match(source, /buyerCountry: "US"/);

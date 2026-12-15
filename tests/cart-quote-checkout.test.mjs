@@ -11,7 +11,7 @@ delete process.env.SHIPPING_RATE_SECRET_PREVIOUS;
 
 const modules = { zod: { z } };
 for (const name of [
-  "unitShipping", "usStates", "shippingQuoteState", "sellerOrderState", "addressFields", "requestBody",
+  "unitShipping", "usStates", "checkoutAddressSchema", "shippingQuoteState", "sellerOrderState", "checkoutAddress", "addressFields", "requestBody",
   "privateResponse", "httpStatus", "shippingQuoteProvider", "listingVariants", "orderItemSnapshot",
   "stockMutationState", "cartPriceReviewState",
 ]) modules["@/lib/" + name] = await import("../src/lib/" + name + ".ts");
@@ -873,6 +873,73 @@ test("carrier service outages still allow a maker backup for one box and repeate
           { timeoutMs: 500 }, async () => new Response(null, { status })) });
       assert.deepEqual(result.rates.map(rate => rate.amountCents), [795]);
       assert.deepEqual(result.outcomes, [["seller"]]);
+    }
+  }
+});
+
+const validAddress = { name: "Buyer", line1: "1 Main", line2: "", city: "Austin", state: "TX", postalCode: "78701", phone: "" };
+
+function addressWriter() {
+  const writes = [];
+  const { PUT } = loadWithStubs("src/app/api/account/shipping-address/route.ts", {
+    ...modules,
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "signed-in" }) },
+    "@/lib/db": { prisma: {} },
+    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "@/lib/userOwnerPrivateAccess": {
+      updateUserOwnerShippingAddress: async (_, body) => { writes.push(body); return true; },
+    },
+  });
+  return { writes, put: (fields) => PUT(new Request("https://example.test/api/account/shipping-address", {
+    method: "PUT", body: JSON.stringify({ ...validAddress, ...fields }),
+  })) };
+}
+
+test("saved address uses the whole state name and never guesses from the first two characters", async () => {
+  const f = addressWriter();
+  for (const state of ["Maryland", "md", " MD "]) {
+    const result = await f.put({ state, city: " Baltimore ", postalCode: "21201" });
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { ok: true });
+    assert.equal(f.writes.at(-1).userId, "buyer");
+    assert.equal(f.writes.at(-1).state, "MD");
+    assert.equal(f.writes.at(-1).city, "Baltimore");
+  }
+  for (const state of ["MA-extra", "TX city", "Mary", "XX", ""]) {
+    assert.equal((await f.put({ state })).status, 400);
+  }
+  assert.equal(f.writes.length, 3);
+});
+
+test("address saves and both payment routes reject invalid delivery fields before writing or charging", async () => {
+  const saver = addressWriter();
+  const routes = ["checkout/single", "checkout-seller"].map(path =>
+    checkoutRouteFixture("src/app/api/cart/" + path + "/route.ts"));
+  for (const fields of [
+    { name: " " }, { line1: " " }, { city: " " }, { state: "ZZ" }, { postalCode: "123" },
+    { name: "a".repeat(101) }, { line1: "a".repeat(201) }, { line2: "a".repeat(201) },
+    { city: "a".repeat(101) }, { phone: "1".repeat(21) },
+    { line1: "ﬃ".repeat(70) + " Apt 2" }, { city: "ﬃ".repeat(34) },
+  ]) {
+    assert.equal((await saver.put(fields)).status, 400);
+    for (const route of routes) {
+      assert.equal((await route.post({ shippingAddress: { ...validAddress, ...fields } })).status, 400);
+      assert.equal(route.state.createCalls, 0);
+    }
+  }
+  assert.deepEqual(saver.writes, []);
+});
+
+test("a city that disappears or overflows during cleanup cannot produce a signed delivery quote", async () => {
+  for (const mode of ["cart", "single"]) {
+    for (const toCity of ["<b></b>", "ﬃ".repeat(34)]) {
+      const result = await quote([line("oak", 1)], {
+        mode, toCity,
+        ...(mode === "single" ? { listingId: "chair", quantity: 1, selectedVariantOptionIds: ["oak"] } : {}),
+      });
+      assert.equal(result.status, 400);
+      assert.deepEqual(result.calls, []);
     }
   }
 });

@@ -27,6 +27,7 @@ import {
 import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrderState";
 import { shippingQuoteRatelimit, safeRateLimit, rateLimitResponse } from "@/lib/ratelimit";
 import { DEFAULT_CURRENCY } from "@/lib/money";
+import { addressFieldFits, addressLimits } from "@/lib/checkoutAddress";
 import { sanitizeAddressField } from "@/lib/addressFields";
 import { logServerError } from "@/lib/serverErrorLogger";
 import {
@@ -75,7 +76,7 @@ const ShippingQuoteSchema = z.object({
     (value) => normalizeUsState(value) !== "",
     "Select a valid US state.",
   ),
-  toCity: z.string().trim().min(1).max(100),
+  toCity: z.string().trim().min(1).refine(value => addressFieldFits(value, addressLimits.city), "City is too long."),
   toCountry: z.string().trim().length(2).refine(
     (value) => value.toUpperCase() === "US",
     "Only US shipping addresses are supported.",
@@ -296,7 +297,8 @@ export async function POST(req: Request) {
     // Zod establishes the US destination shape before sanitization. The HMAC
     // below binds the normalized city/state/postal/country and checkout derives
     // the same fields from body.shippingAddress.
-    const sanitizedToCity = sanitizeAddressField(body.toCity, 100);
+    const sanitizedToCity = sanitizeAddressField(body.toCity, addressLimits.city);
+    if (!sanitizedToCity) return quoteBlockedResponse("Enter a city for the shipping address.");
     const sanitizedToState = sanitizeAddressField(body.toState, 2);
     const sanitizedToCountry = sanitizeAddressField(body.toCountry, 2);
     const shipTo = {

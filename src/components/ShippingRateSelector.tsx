@@ -1,5 +1,6 @@
 "use client";
 
+import { checkoutSignal } from "@/lib/checkoutRequest";
 import { useState, useEffect, useRef } from "react";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { formatCurrencyCents } from "@/lib/money";
@@ -154,7 +155,8 @@ export default function ShippingRateSelector({
         const res = await fetch("/api/shipping/quote", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          signal: ac.signal,
+          redirect: "error",
+          signal: checkoutSignal("standard", ac.signal),
           body: JSON.stringify({
             mode: "cart",
             sellerId,

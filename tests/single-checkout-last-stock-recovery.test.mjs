@@ -705,3 +705,17 @@ it("Buy Now shares the cart recovery budget and refuses reads when exhausted", a
   assert.equal(reads, 0);
   assert.equal(denied.state.listingReads, 0);
 });
+
+it("only the verified open Buy Now form can indicate pickup, without returning private delivery fields", async () => {
+  const pickup = { ...session, metadata: {
+    ...session.metadata, selectedRateObjectId: "pickup", quotedToLine1: "Private street", quotedToPhone: "5550000",
+  } };
+  const subject = singleResumeRouteFixture({ session: pickup });
+  const body = await (await subject.get()).json();
+  assert.equal(body.pickup, true);
+  assert.doesNotMatch(JSON.stringify(body), /Private street|5550000|quotedTo|selectedRateObjectId/);
+  for (const payment_status of ["paid", "unpaid"]) {
+    const terminal = singleResumeRouteFixture({ session: { ...pickup, status: "complete", payment_status } });
+    assert.doesNotMatch(JSON.stringify(await (await terminal.get()).json()), /pickup|secret_|Private street|5550000/);
+  }
+});

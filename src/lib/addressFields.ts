@@ -1,3 +1,5 @@
+import { addressLimits } from "./checkoutAddress.ts";
+import { normalizeUsState } from "./usStates.ts";
 import { sanitizeText, sanitizeUserName, truncateText } from "./sanitize.ts";
 
 const ADDRESS_LINE_BREAKS = /[\r\n\u0085\u2028\u2029]+/g;
@@ -49,12 +51,12 @@ export type CheckoutShippingAddressInput = {
 
 export function normalizeCheckoutShippingAddress(address: CheckoutShippingAddressInput) {
   return {
-    name: sanitizeAddressName(address.name, 100),
-    line1: sanitizeAddressField(address.line1, 200),
-    line2: sanitizeOptionalAddressField(address.line2, 200),
-    city: sanitizeAddressField(address.city, 100),
-    state: sanitizeAddressField(address.state, 2).toUpperCase(),
+    name: sanitizeAddressName(address.name, addressLimits.name),
+    line1: sanitizeAddressField(address.line1, addressLimits.line1),
+    line2: sanitizeOptionalAddressField(address.line2, addressLimits.line2),
+    city: sanitizeAddressField(address.city, addressLimits.city),
+    state: normalizeUsState(address.state),
     postalCode: sanitizeAddressField(address.postalCode, 20),
-    phone: sanitizeOptionalAddressField(address.phone, 20),
+    phone: sanitizeOptionalAddressField(address.phone, addressLimits.phone),
   };
 }
