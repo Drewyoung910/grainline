@@ -407,6 +407,82 @@ async function proveInterruptedReservations(owner, prisma) {
   console.log("PG17 concurrent cancellation, lost expiry, paid hold, lease takeover and stock replay passed");
 }
 
+function createPaidOrder(pay, f) {
+  return pay.query("SELECT * FROM public.grainline_stripe_checkout_order_create($1,1,$2,$3,$4::timestamp,$5::jsonb)",
+    [f.eventId, f.reservationId, f.sessionId, f.paidAt, JSON.stringify(f.provider)]);
+}
+
+// Keep the second shop in this buyer's cart while the first webhook replays.
+// Provider responses are simulated. Both orders, reservations, seller records,
+// package snapshots and receipt reads use the staged PostgreSQL functions.
+async function proveSecondShop({ owner, pay, prisma, first, second, group, firstOrderId }) {
+  const created = Math.floor(Date.now() / 1000);
+  const ids = [second.sessionId, first.sessionId];
+  const buyer = first.buyerId;
+  let paid = false;
+  const receipt = receiptPage(prisma, async id => {
+    assert.ok(ids.includes(id));
+    const f = id === first.sessionId ? first : second;
+    const complete = paid || f === first;
+    return {
+      id, created, mode: "payment", ui_mode: "embedded", livemode: false, currency: "usd",
+      amount_total: f.provider.chargedTotalCents, status: complete ? "complete" : "open",
+      payment_status: complete ? "paid" : "unpaid",
+      metadata: { buyerId: buyer, cartId: buyer, checkoutGroupId: group, cartSellerCount: "2",
+        multiSellerCheckout: "true", sellerId: f.shop.sellerProfileId, checkoutReservationId: f.reservationId },
+    };
+  });
+  const partial = await receipt.render(buyer, ids);
+  assert.match(partial, /still open/);
+  assert.match(partial, /cents-16075/);
+  assert.ok(partial.includes("/dashboard/orders/" + firstOrderId));
+  assert.doesNotMatch(partial, /2 payments confirmed|cents-22725|Thanks for buying/);
+
+  // The second charge settled before its order writer ran.
+  paid = true;
+  const direct = () => receipt.render(buyer, [second.sessionId]);
+  const delayed = await direct();
+  assert.match(delayed, /2 payments confirmed/);
+  assert.match(delayed, /1 receipt is unavailable/);
+  assert.match(delayed, /cents-16075/);
+  assert.doesNotMatch(delayed, /cents-22725|Thanks for buying/);
+  const result = (await createPaidOrder(pay, second)).rows[0];
+  assert.equal(result.outcome, "created");
+  assert.ok(!result.invalid_reason);
+  assert.equal((await createPaidOrder(pay, second)).rows[0].outcome, "replayed");
+  assert.equal((await comparePaid(owner, second)).matched, 1);
+  for (const html of [await direct(), await receipt.render(buyer, ids)]) {
+    assert.match(html, /2 payments confirmed/);
+    assert.match(html, /cents-22725/);
+    assert.ok(html.includes("/dashboard/orders/" + firstOrderId));
+    assert.ok(html.includes("/dashboard/orders/" + result.order_id));
+    assert.doesNotMatch(html, /unavailable|partial receipt|don’t pay again/);
+  }
+  for (const { shop } of [first, second]) assert.deepEqual(await receipt.read(shop.userId, ids), []);
+  const rows = await owner.query(`SELECT o."sellerProfileId", o."chargedTotalCents", count(p.id)::int AS packages
+    FROM public."Order" o LEFT JOIN public."OrderPackage" p ON p."orderId" = o.id
+    WHERE o."stripeSessionId" = ANY($1::text[]) GROUP BY o.id ORDER BY o."chargedTotalCents" DESC`, [ids]);
+  assert.deepEqual(rows.rows, [
+    { sellerProfileId: first.shop.sellerProfileId, chargedTotalCents: 16075, packages: 3 },
+    { sellerProfileId: second.shop.sellerProfileId, chargedTotalCents: 6650, packages: 0 },
+  ]);
+  // One unit ships with its existing order-level label. The three
+  // additional package records belong exclusively to the other maker.
+  const preflight = async (shop, id) => (await pay.query(
+    "SELECT public.grainline_order_seller_label_preflight($1,$2) AS result", [shop.userId, id],
+  )).rows[0].result;
+  assert.equal(await preflight(first.shop, result.order_id), null);
+  assert.equal(await preflight(second.shop, firstOrderId), null);
+  const single = await preflight(second.shop, result.order_id);
+  assert.equal(single.outcome, "ready", single.reason);
+  assert.equal(single.packageId, null);
+  assert.equal(single.packageSource, "CHECKOUT_SNAPSHOT");
+  assert.deepEqual([single.packageWeightGrams, single.packageLengthCm, single.packageWidthCm, single.packageHeightCm],
+    [45360, 20, 10, 5]);
+  console.log("PG17 two shops kept distinct charges, four parcels and both receipts through delay and replay");
+  return result.order_id;
+}
+
 export async function provePaidCartRemainder({ owner, direct, target, root, lab, inspect }) {
   assertDisposablePostgresTarget(direct, undefined, { expectedMajor: "17" });
   assert.equal(direct.host, "127.0.0.1:55191");
@@ -503,13 +579,24 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       const f = await seedBlockedPair(owner, seller, blocked ? "buyer_blocks_seller" : "seller_blocks_buyer",
         { cartItemId: line, quantity, weightGrams, extraLine });
       const group = "36427b16-61fb-4056-9a1f-491071e62c08";
+      let second;
       if (!blocked) {
+        const shop = await seedSellerProfilePrivateFixture(owner, { suffix: "secondshop" });
+        second = await seedBlockedPair(owner, shop, "seller_blocks_buyer", {
+          existingBuyerId: f.buyerId, fixtureSuffix: "secondshop", cartItemId: "second_line", weightGrams,
+        });
+        second.shop = shop;
+        Object.assign(second.provider, {
+          buyerEmail: f.provider.buyerEmail, shippingAmountCents: 6100, quotedShippingAmountCents: 6100,
+          chargedTotalCents: 6650, shippingCarrier: "UPS", shippingService: "Ground",
+        });
+        await owner.query('DELETE FROM "Block" WHERE "blockerId"=$1 AND "blockedId"=$2', [shop.userId, f.buyerId]);
         // The history window uses UTC timestamps without time zone.
         // Do not compare a pg fixture's machine-local wall clock to database UTC.
         await owner.query(`UPDATE public."CheckoutStockReservation"
           SET "checkoutGroupId"=$2, "createdAt"=timezone('UTC',now()),
               "expiresAt"=timezone('UTC',now()) + interval '30 minutes'
-          WHERE id=$1`, [f.reservationId, group]);
+          WHERE id IN ($1, $3)`, [f.reservationId, group, second.reservationId]);
         const lookups = [];
         const quote = await quoteUnitShipping([
           { quantity, weightGrams, lengthCm: 20, widthCm: 10, heightCm: 5 },
@@ -540,6 +627,8 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       if (extraLine) {
         await edit.query('INSERT INTO "CartItem" (id,"cartId","listingId",quantity,"priceCents") VALUES ($1,$2,$3,1,500)',
           [extraLine.cartItemId, f.buyerId, extraLine.listingId]);
+        await edit.query('INSERT INTO "CartItem" (id,"cartId","listingId",quantity,"priceCents") VALUES ($1,$2,$3,1,500)',
+          ["second_line", f.buyerId, second.listingId]);
         // Maker edits after reservation must not change the label measurements.
         await owner.query('UPDATE public."Listing" SET "packagedWeightGrams"=1200, "packagedWidthCm"=22 WHERE id IN ($1,$2)',
           [f.listingId, extraLine.listingId]);
@@ -567,11 +656,10 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       });
       // The header shows units, not distinct lines. Its transaction must
       // leave no actor behind for the next buyer or an unscoped read.
-      assert.equal(await ownerCartQuantity(f.buyerId), quantity + Number(!!extraLine));
+      assert.equal(await ownerCartQuantity(f.buyerId), quantity + Number(!!extraLine) + Number(!!second));
       assert.equal(await ownerCartQuantity(seller.userId), 0);
       assert.equal((await prisma.cartItem.aggregate({ _sum: { quantity: true } }))._sum.quantity, null);
-      const create = () => pay.query("SELECT * FROM public.grainline_stripe_checkout_order_create($1,1,$2,$3,$4::timestamp,$5::jsonb)",
-        [f.eventId, f.reservationId, f.sessionId, f.paidAt, JSON.stringify(f.provider)]);
+      const create = () => createPaidOrder(pay, f);
       const compare = () => comparePaid(owner, f);
       const gap = await compare();
       assert.equal(gap.noOrder, 1);
@@ -662,6 +750,10 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
         WHERE p."orderId"=$1 ORDER BY p."itemId",p.unit`, [orderId]);
       if (blocked) assert.equal(parcels.rowCount, 0);
       else {
+        assert.equal(await ownerCartQuantity(f.buyerId), 2);
+        const secondOrderId = await proveSecondShop({
+          owner, pay, prisma, first: { ...f, shop: seller }, second, group, firstOrderId: orderId,
+        });
         assert.deepEqual((await edit.query('SELECT id, quantity FROM "CartItem" WHERE "cartId"=$1', [f.buyerId])).rows,
           [{ id: line, quantity: 1 }]);
         const order = await owner.query('SELECT "shippingAmountCents","chargedTotalCents" FROM "Order" WHERE id=$1', [orderId]);
@@ -699,9 +791,17 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
           assert.match(held, /Refund processing/);
           // A post-shipment review cannot erase the three real handoffs.
           const shippedHistory = await historyPage();
-          assert.match(shippedHistory, /Shipped/);
-          assert.match(shippedHistory, /View order and tracking/);
-          assert.doesNotMatch(shippedHistory, /Preparing|Ready for pickup/);
+          // Pair each header and action with its own order regardless of sort order.
+          const orderText = id => shippedHistory.split(/<li\b/)
+            .filter(part => part.includes("/dashboard/orders/" + id)).join(" ");
+          const shippedCard = orderText(orderId);
+          assert.match(shippedCard, /Shipped/);
+          assert.match(shippedCard, /View order and tracking/);
+          assert.doesNotMatch(shippedCard, /Preparing|Ready for pickup/);
+          const preparingCard = orderText(secondOrderId);
+          assert.match(preparingCard, /Preparing/);
+          assert.match(preparingCard, /View details/);
+          assert.doesNotMatch(preparingCard, /Shipped|View order and tracking|Ready for pickup/);
           for (const html of [review, held]) {
             assert.match(html, /Original charge/);
             assert.doesNotMatch(html, /Thanks for buying|has been paid|href="\/cart"/);

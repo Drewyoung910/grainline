@@ -11,7 +11,7 @@ import * as payments from "../../src/lib/orderPaymentEventReadState.ts";
 
 // Run the page, the actual receipt queries and their decoders under a supplied
 // runtime client. No external authentication, payment lookup or client effects.
-export function receiptPage(prisma) {
+export function receiptPage(prisma, retrieveSession) {
   const db = { "@/lib/db": { prisma }, "@prisma/client": { Prisma } };
   const outcomes = loadWithStubs("src/lib/orderPaymentEventReadAuthority.ts", {
     ...db, "@/lib/orderPaymentEventReadState": payments,
@@ -35,7 +35,7 @@ export function receiptPage(prisma) {
       "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: cents => "cents-" + cents },
       "@/lib/publicPaths": { publicListingPath: () => "/listing/example" },
       "@/lib/ratelimit": { safeRateLimitOpen: async () => ({ success: true }) },
-      "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async id => {
+      "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: retrieveSession ?? (async id => {
         retrieved?.push(id);
         return {
           id, currency: "usd", amount_total: amount, mode: "payment", livemode: false,
@@ -48,7 +48,7 @@ export function receiptPage(prisma) {
             ...(directShops ? { multiSellerCheckout: "true", cartSellerCount: String(directShops) } : {}),
           },
         };
-      } } } } },
+      }) } } } },
     }).default;
     return renderToStaticMarkup(await page({
       searchParams: Promise.resolve({ session_id: ids[0], session_ids: ids.slice(1).join(",") }),

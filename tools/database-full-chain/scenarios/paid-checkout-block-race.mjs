@@ -110,10 +110,12 @@ async function asRuntime(database, sql, params = []) {
   }
 }
 
-export async function seedBlockedPair(database, seller, direction, { cartItemId, quantity = 1, weightGrams = 900, extraLine, fixtureSuffix } = {}) {
+export async function seedBlockedPair(database, seller, direction, {
+  cartItemId, quantity = 1, weightGrams = 900, extraLine, fixtureSuffix, existingBuyerId,
+} = {}) {
   const suffix = fixtureSuffix ?? (direction === "buyer_blocks_seller" ? "buyer" : "seller");
   const now = new Date();
-  const buyerId = `full_chain_702_buyer_${suffix}`;
+  const buyerId = existingBuyerId ?? `full_chain_702_buyer_${suffix}`;
   const listingId = `full_chain_702_listing_${suffix}`;
   const eventId = `evt_fullchain702_${suffix}`;
   const sessionId = `cs_test_fullchain702${suffix}`;
@@ -139,7 +141,7 @@ export async function seedBlockedPair(database, seller, direction, { cartItemId,
     provider.chargedTotalCents = provider.itemsSubtotalCents + provider.shippingAmountCents + provider.taxAmountCents;
   }
 
-  await database.query(
+  if (existingBuyerId === undefined) await database.query(
     `INSERT INTO public."User"
       (id, "clerkId", email, name, "createdAt", "updatedAt",
        "termsAcceptedAt", "termsVersion", "ageAttestedAt")
