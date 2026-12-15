@@ -855,6 +855,7 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   "grainline_order_staff_mark_reviewed_v2",
   "grainline_package_sync",
   "grainline_next_package",
+  "grainline_label_download_allowed",
   "grainline_order_staff_packages",
   "grainline_order_staff_package_void",
   "grainline_seller_profile_deauthorize_compat",

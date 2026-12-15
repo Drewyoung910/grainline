@@ -11,7 +11,7 @@ import { auditLiveDatabase, deriveGrantInventory } from "./audit-runtime-db-gran
 
 export const CASE_MIGRATION = "20261130010000_correct_pending_order_case_eligibility";
 export const PACKAGE_MIGRATION = "20261213010000_prepare_order_unit_packages";
-export const PACKAGE_SHA = "c2b30df35bc8fcb953661fc788e7e6cce26188b75ff630681d51b4f999358a24";
+export const PACKAGE_SHA = "b6999c0791460a53dad183711a9f39051dba4368f9c6d54faacace61c72b3eeb";
 export const REFUND_MIGRATION = "20261213020000_prepare_refund_lifecycle";
 export const CART_MIGRATION = "20261214010000_preserve_paid_cart_remainder";
 export const RELEASE_TARGETS = Object.freeze([CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION, CART_MIGRATION]);
@@ -157,12 +157,12 @@ export async function inspectPackageRelease(client, root, destination, requested
          'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
          'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
          'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
-         'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
+         'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_label_download_allowed','grainline_order_packages',
          'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship') OR ($1::boolean AND proname IN ('grainline_order_staff_page','grainline_order_ops_health_summary','grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release')))`, [installed])).rows;
     assert.equal(catalog.installed, installed, "Package table and ledger disagree");
     assert.equal(catalog.owned, true);
     assert.equal(catalog.digest, state === "case-required" ? "a5e6557889b5d7cbd432540fa6279c12355c1a8ab975f677968e1200fc4e28de" : installed
-      ? "c2234027af56c72e0d34745c8f705cdb520c1257b8d22958b6febac40c1f9a1a"
+      ? "c176af8c05af1b74581d95e573644d8677eeb18415f38f1e8f554eafb3da6a49"
       : "258327b82ad6aac5fb1f49449e18eb669e6cc745cc28db4772bbf92794b38730",
     "Package routine definitions changed");
     stagePackageCatalog(root, destination, sources, state);

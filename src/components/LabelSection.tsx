@@ -31,7 +31,7 @@ type LabelQuote = {
 export type LabelSectionProps = {
   orderId: string;
   packageId?: string;
-  allowDownload?: boolean;
+  allowDownload: boolean;
   previousCostCents?: number;
   voidedCostCents?: number;
   hasOutsidePostage?: boolean;
@@ -54,7 +54,7 @@ const TERMINAL_STATUSES = ["SHIPPED", "DELIVERED", "PICKED_UP"];
 export default function LabelSection({
   orderId,
   packageId,
-  allowDownload = true,
+  allowDownload,
   previousCostCents = 0,
   voidedCostCents = 0,
   hasOutsidePostage = false,

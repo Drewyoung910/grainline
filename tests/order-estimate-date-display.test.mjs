@@ -38,7 +38,7 @@ function order(overrides = {}) {
     shippedAt: new Date("2026-11-05T12:00:00Z"), deliveredAt: null,
     estimatedDeliveryDate: new Date("2026-11-10T12:00:00Z"),
     shipToLine1: "Fixture street", shipToCity: "Austin", shipToState: "TX", shipToCountry: "US",
-    sellerRefundState: "NONE", labelStatus: null, trackingNumber: "tracking-fixture", trackingCarrier: "UPS",
+    sellerRefundState: "NONE", labelDownloadAllowed: true, labelStatus: null, trackingNumber: "tracking-fixture", trackingCarrier: "UPS",
     items: [{
       id: "item", listingId: "listing", listingLinkAvailable: true, priceCents: 5000, quantity: 1,
       snapshot: { title: "Tray", sellerName: "Maker", imageUrls: [], listingType: "MADE_TO_ORDER", processingTimeMinDays: 3, processingTimeMaxDays: 5 },
@@ -107,6 +107,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: false }) },
     "@/lib/orderItemSnapshot": snapshot, "@/lib/orderTotals": totals,
+    "@/lib/orderReviewHolds": await import("../src/lib/orderReviewHolds.ts"),
     "@/lib/orderPaymentPresentation": payment, "@/lib/orderReceiptOfferState": receiptOffer,
     "@/lib/caseCreateState": caseWindow, "@/lib/fulfillmentLabels": fulfillment,
     "@/lib/sellerFacingUser": sellerFacing, "@/lib/money": money,
@@ -230,7 +231,7 @@ function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentS
     "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
   }).default;
   return renderToStaticMarkup(React.createElement(Label, {
-    orderId: "order-fixture", labelStatus, labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture",
+    allowDownload: true, orderId: "order-fixture", labelStatus, labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture",
     labelPurchasedAt: date, fulfillmentStatus, shippingAmountCents, currency: "usd",
   }));
 }
@@ -368,13 +369,15 @@ for (const kind of ["buyer", "seller"]) {
     for (const status of ["pending", "succeeded", null]) {
       const result = await detail(kind, fixture, undefined, { status, amountCents: 5500 });
       assert.doesNotMatch(result.html, /coordinate pickup|Ready for pickup since|[Ss]et a time|Over to the buyer|Waiting for the buyer/);
-      assert.match(result.timelineHtml, /Ready for pickup/);
-      assert.doesNotMatch(result.timelineHtml, /Picked up|Ready for pickup in/);
+      assert.match(result.timelineHtml, /Previously marked ready for pickup/);
+      assert.doesNotMatch(result.timelineHtml, /Picked up|>Ready for pickup/);
       if (status === "succeeded") assert.match(result.timelineHtml, /Refund issued/);
       else assert.doesNotMatch(result.timelineHtml, /Refund issued/);
     }
     const payable = await detail(kind, { ...fixture, sellerRefundState: "NONE", sellerRefundAmountCents: null });
     assert.match(payable.html, /coordinate pickup/i);
+    assert.match(payable.timelineHtml, />Ready for pickup</);
+    assert.doesNotMatch(payable.timelineHtml, /Previously marked ready for pickup/);
     const collected = await detail(kind, { ...fixture, fulfillmentStatus: "PICKED_UP", pickedUpAt: new Date("2026-11-06T12:00:00Z") });
     assert.match(collected.timelineHtml, /Picked up/);
     assert.doesNotMatch(collected.html, /coordinate pickup|Ready for pickup since/i);
@@ -522,8 +525,10 @@ test("package tracking survives a full refund hold without offering a label to s
   assert.match(seller, /Download label 1/);
   assert.match(seller, /label\?package=box1/);
   assert.match(await view("seller", { sellerRefundState: "RECORDED", sellerRefundAmountCents: 500 }), /Download label 1/);
+  const disconnected = await view("seller", { deauthorizedReviewHold: true });
+  assert.match(disconnected, /Staff must review payout and fulfillment/);
   for (const html of [await view("buyer"), await view("seller", { sellerRefundState: "PROCESSING" }),
-    await view("seller", { deauthorizedReviewHold: true }),
+    disconnected,
     await view("seller", { sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 }),
     await view("seller", { labelStatus: "VOIDED" }),
     await view("seller", { sellerRefundState: "AMBIGUOUS" })]) {
@@ -637,6 +642,28 @@ for (const kind of ["buyer", "seller"]) {
     assert.match(updated.timelineHtml, /Original estimate: Nov 10, 2026/);
   });
 }
+
+test("label holds on shipped orders preserve tracking without offering a dead download link", async () => {
+  const parcels = [{ id: "box", itemId: "item", unit: 1, carrier: "UPS", tracking: "BOX1", cents: 6100 }];
+  for (const packages of [[], parcels]) {
+    const render = async (changes = {}, refund) => (await detail("seller",
+      order({ labelStatus: "PURCHASED", ...changes }), null, refund, packages)).html;
+    const link = /href="\/api\/orders\/order-fixture\/label/;
+    assert.match(await render(), link);
+    assert.match(await render({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 500 }), link);
+    for (const html of [
+      await render({ labelDownloadAllowed: false }),
+      await render({ sellerRefundState: "PROCESSING" }),
+      await render({ sellerRefundState: "AMBIGUOUS" }),
+      await render({}, { status: "pending", amountCents: 5500 }),
+      await render({}, { status: "needs_review", amountCents: 500 }),
+      await render({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 }),
+    ]) {
+      assert.doesNotMatch(html, link);
+      assert.match(html, packages.length ? /tracknum=BOX1/ : /tracking-fixture/);
+    }
+  }
+});
 
 test("an open case on an unfinished order pauses label printing without losing tracking", async () => {
   const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, labelStatus: "PURCHASED" });

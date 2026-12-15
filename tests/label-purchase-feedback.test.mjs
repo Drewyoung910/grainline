@@ -121,7 +121,9 @@ test("label downloads always use the seller endpoint and preserve the package se
     react: { useRef: () => ({}), useState: value => [value] },
   }).default;
   for (const [packageId, suffix] of [[undefined, ""], ["one&two", "?package=one%26two"]]) {
-    const tree = Label({ orderId: "order", packageId, labelStatus: "PURCHASED" });
+    const receipt = { orderId: "order", packageId, labelStatus: "PURCHASED" };
+    assert.equal(controls(Label(receipt)).some(n => n.type === "a"), false);
+    const tree = Label({ ...receipt, allowDownload: true });
     assert.equal(controls(tree).find(n => n.type === "a").props.href, "/api/orders/order/label" + suffix);
   }
 });

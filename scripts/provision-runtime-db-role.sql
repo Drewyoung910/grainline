@@ -5550,6 +5550,7 @@ WITH order_label_authority(function_signature) AS (
     ('public."grainline_order_staff_packages"(text, text)'),
     ('public."grainline_order_staff_package_void"(text, text, uuid, text)'),
     ('public."grainline_next_package"(text)'),
+    ('public."grainline_label_download_allowed"(text)'),
     ('public."grainline_package_seed"()'),
     ('public."grainline_package_sync"()'),
     ('public."grainline_order_packages"(text, text)'),

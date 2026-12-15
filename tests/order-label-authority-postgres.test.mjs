@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { Prisma } from "@prisma/client";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { PGlite } from "@electric-sql/pglite";
 import { buildOrderLabelClawbackClock, orderLabelClawbackClockDefinition } from "../scripts/build-order-label-clawback-clock.mjs";
 import {
@@ -256,8 +258,52 @@ async function createPartialRefundLabelDatabase() {
   return database;
 }
 
+// Only the v5 detail projection is reduced here. Run the app query against
+// the real purchase preflight and receipt routines with a completed partial refund.
+async function checkReprints(database) {
+  await database.exec(`
+    CREATE FUNCTION public.grainline_order_seller_detail_v5(text,text)
+    RETURNS TABLE(order_id text, paid_at_epoch_millis bigint, deauthorized_review_hold boolean,
+      buyer_data_purged_at_epoch_millis bigint, label_status text, fulfillment_method text, fulfillment_status text)
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+      SELECT o.id, CASE WHEN o."paidAt" IS NOT NULL THEN 1::bigint END, o."sellerDeauthorizedAt" IS NOT NULL,
+        CASE WHEN o."buyerDataPurgedAt" IS NOT NULL THEN 1::bigint END,
+        o."labelStatus"::text, o."fulfillmentMethod"::text, o."fulfillmentStatus"::text
+      FROM public."Order" o JOIN public."SellerProfile" s ON s.id=o."sellerProfileId"
+      WHERE s."userId"=$1 AND o.id=$2
+    $$;
+    GRANT EXECUTE ON FUNCTION public.grainline_order_seller_detail_v5(text,text) TO grainline_app_runtime;
+  `);
+  const { sellerLabelDownload } = loadWithStubs("src/lib/orderLabelAuthority.ts", {
+    "@prisma/client": { Prisma },
+    "@/lib/shipping-token": { PACKAGE_FULFILLMENT: false },
+    "@/lib/dbUserContextState": await import("../src/lib/dbUserContextState.ts"),
+    "@/lib/money": await import("../src/lib/money.ts"),
+    "@/lib/textLength": await import("../src/lib/textLength.ts"),
+  });
+  const read = (actorUserId = "seller-user-1") => sellerLabelDownload({ actorUserId, orderId: "order-1" }, {
+    $queryRaw: async query => (await asRuntime(database, query.text, query.values)).rows,
+  });
+  const held = { outcome: "conflict", reason: "label_unavailable" };
+  assert.equal((await read("seller-user-2")).outcome, "unauthorized");
+  assert.equal((await read()).transactionId, "txn-partial");
+  await database.exec(`UPDATE public."Order" SET "paymentOpenDisputeBlocked"=true WHERE id='order-1'`);
+  assert.deepEqual(await read(), held);
+  await database.exec(`UPDATE public."Order" SET "paymentOpenDisputeBlocked"=false WHERE id='order-1';
+    INSERT INTO public."Case" VALUES ('case-1','order-1','OPEN')`);
+  assert.deepEqual(await read(), held);
+  await database.exec(`UPDATE public."Case" SET status='CLOSED';
+    UPDATE public."Order" SET "fulfillmentStatus"='PENDING' WHERE id='order-1'`);
+  assert.equal((await read()).transactionId, "txn-partial");
+  await database.exec(`UPDATE public."Order" SET "sellerRefundAmountCents"=2000 WHERE id='order-1'`);
+  assert.deepEqual(await read(), held);
+  await database.exec(`UPDATE public."Order" SET "sellerRefundAmountCents"=500, "fulfillmentStatus"='DELIVERED',
+    "buyerDataPurgedAt"=now() WHERE id='order-1'`);
+  assert.deepEqual(await read(), held);
+}
+
 describe("Order label partial-refund successor in PostgreSQL", () => {
-  it("allows preflight, quote, claim, and provider success after a completed partial refund", async () => {
+  it("allows a completed partial refund through purchase and reprint while enforcing later holds", async () => {
     const database = await createPartialRefundLabelDatabase();
     try {
       await database.exec(`
@@ -300,6 +346,7 @@ describe("Order label partial-refund successor in PostgreSQL", () => {
       assert.equal(Number((await database.query(`
         SELECT pg_catalog.count(*) AS count FROM public."Notification"
       `)).rows[0].count), 1);
+      await checkReprints(database);
     } finally {
       await database.close();
     }

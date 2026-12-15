@@ -465,17 +465,48 @@ export async function claimLabelClawbackBatch(
   });
 }
 
+function legacyLabelDownload(actor: string, orderId: string) {
+  // The legacy download authority proves ownership and the purchased receipt,
+  // but retained shipment evidence can outlive the buyer's address. Evaluate
+  // both existing seller gates in that same snapshot, returning no detail row.
+  return Prisma.sql`
+    WITH receipt AS MATERIALIZED (
+      SELECT public.grainline_order_seller_label_download(${actor}::text, ${orderId}::text) AS proof
+    )
+    SELECT CASE
+      WHEN proof->>'outcome' IS DISTINCT FROM 'ready' THEN proof
+      WHEN EXISTS (
+        SELECT FROM public.grainline_order_seller_detail_v5(${actor}::text, ${orderId}::text) d
+        WHERE d.order_id = ${orderId}::text AND d.buyer_data_purged_at_epoch_millis IS NULL
+          AND d.paid_at_epoch_millis IS NOT NULL AND d.deauthorized_review_hold IS FALSE
+          AND d.label_status = 'PURCHASED' AND COALESCE(d.fulfillment_method, 'SHIPPING') = 'SHIPPING'
+          -- Purchase preflight checks refunds, disputes, Cases and seller
+          -- deauthorization before these two normal repeat-purchase refusals.
+          AND public.grainline_order_seller_label_preflight(${actor}::text, d.order_id) =
+            CASE WHEN d.fulfillment_status = 'PENDING'
+              THEN '{"outcome":"conflict","reason":"label_purchased"}'::jsonb
+              WHEN d.fulfillment_status IN ('SHIPPED','DELIVERED')
+              THEN '{"outcome":"conflict","reason":"state_changed"}'::jsonb
+            END
+      ) THEN proof
+      ELSE '{"outcome":"conflict","reason":"label_unavailable"}'::jsonb
+    END AS result FROM receipt
+  `;
+}
+
 export async function sellerLabelDownload(
   input: { actorUserId: string; orderId: string; packageId?: string },
   client: LabelAuthorityClient = prisma,
 ): Promise<SellerLabelDownloadResult> {
   const actor = normalizeDbUserContextUserId(input.actorUserId);
   const orderId = id(input.orderId, "Order label Order id", 191);
-  const value = await oneResult(client, input.packageId ? Prisma.sql`
+  if (input.packageId && PACKAGE_FULFILLMENT !== true) return { outcome: "conflict", reason: "label_unavailable" };
+  const query = input.packageId ? Prisma.sql`
     SELECT public.grainline_order_package_download(${actor}::text, ${orderId}::text, ${input.packageId}::uuid) AS result
-  ` : Prisma.sql`
+  ` : PACKAGE_FULFILLMENT === true ? Prisma.sql`
     SELECT public.grainline_order_seller_label_download(${actor}::text, ${orderId}::text) AS result
-  `, "Order label download");
+  ` : legacyLabelDownload(actor, orderId);
+  const value = await oneResult(client, query, "Order label download");
   const unauthorized = nullableAuthority(value);
   if (unauthorized) return unauthorized;
   const row = record(value, "Order label download");
@@ -516,7 +547,12 @@ export function participantOrderColumns(actor: string) {
 export function parseOrderShipping(value: unknown) {
   const state = record(value, "Order shipping");
   if (typeof state.held !== "boolean") throw new TypeError("Invalid label hold");
-  return { labelHeld: state.held, packages: parsePackages(state.packages) };
+  // Only the seller projection can opt a purchased label into printing.
+  return {
+    labelHeld: state.held,
+    labelDownloadAllowed: state.downloadAllowed === true,
+    packages: parsePackages(state.packages),
+  };
 }
 
 function parsePackages(value: unknown): OrderPackage[] {

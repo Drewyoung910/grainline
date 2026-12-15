@@ -302,6 +302,27 @@ REVOKE ALL ON FUNCTION public.grainline_package_sync() FROM PUBLIC, grainline_ap
 CREATE TRIGGER grainline_package_sync AFTER UPDATE OF "shippoRateObjectId","labelClawbackReversalId","labelStatus"
   ON public."Order" FOR EACH ROW EXECUTE FUNCTION public.grainline_package_sync();
 
+-- Both download readers check ownership first. Recheck the current order
+-- hold even for a label issued before the hold or a bookmarked legacy URL.
+-- Never gate a paid sibling on an unrelated package purchase failure.
+CREATE FUNCTION public.grainline_label_download_allowed(target text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT o."paidAt" IS NOT NULL AND o."buyerDataPurgedAt" IS NULL
+    AND o."sellerDeauthorizedAt" IS NULL AND NOT o."paymentOpenDisputeBlocked"
+    AND NOT EXISTS (
+      SELECT FROM public."Case" c WHERE c."orderId"=o.id
+        AND c.status::text IN ('OPEN','IN_DISCUSSION','PENDING_CLOSE','UNDER_REVIEW')
+    )
+    AND NOT public.grainline_order_refund_blocks_fulfillment(
+      o.id,o."sellerRefundId",o."sellerRefundLockedAt",o."paymentRefundBlocked",
+      o."sellerRefundAmountCents",coalesce(o."chargedTotalCents",
+        coalesce(o."itemsSubtotalCents",0) + coalesce(o."shippingAmountCents",0)
+        + coalesce(o."giftWrappingPriceCents",0) + coalesce(o."taxAmountCents",0)))
+  FROM public."Order" o WHERE o.id=target;
+$$;
+REVOKE ALL ON FUNCTION public.grainline_label_download_allowed(text)
+  FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
 CREATE FUNCTION public.grainline_order_packages(actor text, target text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   SELECT jsonb_build_object(
@@ -316,6 +337,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
       ) ORDER BY p."itemId",p.unit)
       FROM public."OrderPackage" p WHERE p."orderId"=o.id
     ),'[]'::jsonb))
+    || CASE WHEN s."userId"=actor AND o."labelStatus"='PURCHASED'
+      THEN jsonb_build_object('downloadAllowed',public.grainline_label_download_allowed(o.id))
+      ELSE '{}'::jsonb END
   FROM public."Order" o
     JOIN public."User" u ON u.id=actor AND NOT u.banned AND u."deletedAt" IS NULL
     LEFT JOIN public."SellerProfile" s ON s.id=o."sellerProfileId"
@@ -323,8 +347,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
 $$;
 CREATE FUNCTION public.grainline_order_package_download(actor text, target text, parcel uuid) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
-  SELECT jsonb_build_object('orderId',o.id,'outcome','ready','transactionId',p."transactionId",
-    'rateObjectId',p."rateId",'amountCents',p.cents,'currency',lower(o.currency))
+  SELECT CASE WHEN public.grainline_label_download_allowed(o.id) IS NOT TRUE
+    THEN jsonb_build_object('outcome','conflict','reason','label_unavailable')
+    ELSE jsonb_build_object('orderId',o.id,'outcome','ready','transactionId',p."transactionId",
+      'rateObjectId',p."rateId",'amountCents',p.cents,'currency',lower(o.currency)) END
   FROM public."OrderPackage" p JOIN public."Order" o ON o.id=p."orderId"
     JOIN public."SellerProfile" s ON s.id=o."sellerProfileId" AND s."userId"=actor
     JOIN public."User" u ON u.id=actor AND NOT u.banned AND u."deletedAt" IS NULL
@@ -418,12 +444,21 @@ BEGIN
      'a140db4465074d863e132c53988d6ec4431b3311c123e711c0f86bd7d0b472b6'
      OR prior.proowner<>current_user::regrole OR NOT prior.prosecdef
      OR prior.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+     OR prior.proparallel<>'s' OR NOT has_function_privilege('grainline_app_runtime',prior.oid,'EXECUTE')
+     OR EXISTS (
+       SELECT FROM aclexplode(coalesce(prior.proacl,acldefault('f',prior.proowner))) a
+       WHERE a.grantee<>prior.proowner AND
+         (a.grantee<>'grainline_app_runtime'::regrole OR a.is_grantable OR a.grantor<>prior.proowner)
+     )
      OR strpos(prior.prosrc,marker)=0 THEN
     RAISE EXCEPTION 'Label download predecessor drift';
   END IF;
   EXECUTE replace(pg_get_functiondef(prior.oid), marker,
     'WHEN EXISTS (SELECT FROM public."OrderPackage" p WHERE p."orderId"=source_order.id)
+      OR public.grainline_label_download_allowed(source_order.id) IS NOT TRUE
       OR source_order."labelStatus"');
+  -- The refund review predicate can consult parallel-unsafe routines.
+  ALTER FUNCTION public.grainline_order_seller_label_download(text,text) PARALLEL UNSAFE;
 END $download$;
 
 -- Retain the exact reviewed refund, account, address, dispute, case,
@@ -754,9 +789,9 @@ BEGIN
      'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
      'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
      'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
-     'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
+     'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_label_download_allowed','grainline_order_packages',
      'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship');
-  IF definitions IS DISTINCT FROM 'c2234027af56c72e0d34745c8f705cdb520c1257b8d22958b6febac40c1f9a1a' THEN
+  IF definitions IS DISTINCT FROM 'c176af8c05af1b74581d95e573644d8677eeb18415f38f1e8f554eafb3da6a49' THEN
     RAISE EXCEPTION 'Package routine definitions changed %', definitions;
   END IF;
   IF NOT EXISTS (
@@ -773,7 +808,7 @@ BEGIN
     SELECT FROM pg_proc p
     CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
     WHERE p.pronamespace='public'::regnamespace AND p.proname IN
-      ('grainline_package_seed','grainline_package_sync','grainline_next_package',
+      ('grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_label_download_allowed',
        'grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_packages',
        'grainline_order_package_download','grainline_order_package_ship')
       AND (p.proowner<>current_user::regrole OR (a.grantee<>p.proowner AND

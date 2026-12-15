@@ -1889,3 +1889,11 @@ In the [471-migration PostgreSQL 17 rehearsal](../tools/database-full-chain/prov
 The [participant rendering checks](../tests/buyer-order-display-consistency.test.mjs) also cover the package-aware version of both detail pages, including a claim before a receipt, review after a partial amount, ordinary pickup and completed refunds. Paused pickup now describes an earlier ready milestone as history. Keep the full package and staff logic when reconciling the app branch. These checks exercise selected JSX and payment decisions, not a signed-in browser.
 
 The final delivery selection passed 564 tests with no skips, project TypeScript, scoped lint and whitespace checks. The two candidates have overlapping coverage. No change to SQL, grants, providers or Production. Keep release on hold until the predecessor, worker drain, recovery and manual review requirements above are satisfied. An empty later scan cannot establish settlement.
+
+## December 14 · Label downloads after shipment
+
+[Download and retention checks](order-package-access-review.md#label-download-holds) supersede the earlier assumption that the second carrier check alone detected every hold. Both reads could still return a valid purchased receipt after address removal. The staged package migration now checks current eligibility inside each reader. The legacy app bridge uses existing seller functions. Keep the package-aware route when integrating the app-only refund fixes. The default shipping stage remains legacy.
+
+Both PostgreSQL 17 histories passed with the refund draft, including the 471-migration replay, interrupted installation, grant drift, role provisioning, buyer and seller separation, a mid-read hold, sibling labels, disputes and age-based cleanup. The first full-history aging fixture used a hyphen in a synthetic transfer ID. Corrected the fixture and reran with the payout constraint intact. The staged migration SHA-256 is `b6999c0791460a53dad183711a9f39051dba4368f9c6d54faacace61c72b3eeb`. It remains outside automatic migrations.
+
+The selected suite passed 1,341 tests with no skips. The order display suite also passed all 54 checks with the real seller disconnection message. TypeScript, scoped lint and whitespace checks passed. These tests overlap the app-only selection. No live carrier, signed-in browser, deployment or shared database was used.

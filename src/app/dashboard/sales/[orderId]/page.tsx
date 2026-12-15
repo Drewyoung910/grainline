@@ -220,6 +220,12 @@ export default async function SellerOrderDetailPage({
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
   const canManageFulfillment = !!order.paidAt && !shippingPurged
     && !refundHold && !providerRefundReview && !suppressActiveFulfillment;
+  // Keep tracking visible after shipment. Printing still requires clearance
+  // on this snapshot and a fresh authorization at download time.
+  const allowLabelDownload = order.labelDownloadAllowed && order.labelStatus === "PURCHASED"
+    && canManageFulfillment && !caseUnresolved && !deauthorizedReviewHold && !order.buyerDataPurgedAt
+    && !claimPending && paymentState !== "FULLY_REFUNDED"
+    && !(refundProcessing && (refundCents ?? 0) >= orderTotal);
   const due = order.paidAt && status === "PENDING" && !fulfillmentStopped &&
     !caseUnresolved && !deauthorizedReviewHold ? order.processingDeadline : null;
   const overdue = due != null && due < now;
@@ -680,8 +686,7 @@ export default async function SellerOrderDetailPage({
           </div>
           {packages.length > 0 ? <PackageTracking packages={packages} summary={summary} items={order.items} orderId={order.id}
             showPending={status === "PENDING" && !fulfillmentStopped && !caseUnresolved && !deauthorizedReviewHold}
-            allowLabelDownload={canManageFulfillment && !caseUnresolved && !deauthorizedReviewHold
-              && !order.buyerDataPurgedAt && order.labelStatus === "PURCHASED"} /> : order.trackingNumber && (() => {
+            allowLabelDownload={allowLabelDownload} /> : order.trackingNumber && (() => {
             const url = carrierTrackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
               <div className="mt-2 text-neutral-700">
@@ -813,7 +818,7 @@ export default async function SellerOrderDetailPage({
                       </>
                     ) : (
                       <>
-                        <LabelSection orderId={order.id} packageId={nextBox.id} previousCostCents={previousCostCents}
+                        <LabelSection allowDownload={false} orderId={order.id} packageId={nextBox.id} previousCostCents={previousCostCents}
                           voidedCostCents={voidedCostCents} hasOutsidePostage={hasOutsidePostage}
                           labelStatus={null} labelCarrier={null} labelTrackingNumber={null} labelPurchasedAt={null}
                           fulfillmentStatus={status} shippingAmountCents={shipping} shippingTitle={order.shippingTitle} currency={currency} />
@@ -828,7 +833,7 @@ export default async function SellerOrderDetailPage({
                   labelHeld && order.labelStatus !== "PURCHASED" ? labelNotice : (
                     <div className="space-y-4">
                       <LabelSection
-                        allowDownload={!caseUnresolved}
+                        allowDownload={allowLabelDownload}
                         orderId={order.id}
                         labelStatus={order.labelStatus ?? null}
                         labelCarrier={order.labelCarrier ?? null}

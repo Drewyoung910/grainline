@@ -54,6 +54,9 @@ const imports = { "@prisma/client": { Prisma }, "@/lib/dbUserContextState": cont
 const labels = loadWithStubs("src/lib/orderLabelAuthority.ts", {
   ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: true },
 });
+const legacyLabels = loadWithStubs("src/lib/orderLabelAuthority.ts", {
+  ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: false },
+});
 const participant = loadWithStubs("src/lib/orderParticipantDetailAuthority.ts", {
   ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: true },
   "@/lib/orderLabelAuthority": labels,
@@ -1073,7 +1076,7 @@ try {
   assert.deepEqual(await auditGrants(predecessorInventory), []);
   await checkPrice(b, "price-current");
   // Start the provider request on the unmodified predecessor.
-  const legacy = { actorUserId: "maker", orderId: "pre-upgrade" };
+  const legacy = { actorUserId: "maker", orderId: "preupgrade" };
   await seedOrder(legacy.orderId);
   const rate = { objectId: "rate-original", amountCents: 725, currency: "usd", label: "UPS Ground" };
   assert.equal((await labels.replaceSellerLabelQuote({
@@ -1081,15 +1084,30 @@ try {
   }, a)).outcome, "changed");
   const previous = loadWithStubs("src/lib/orderParticipantDetailAuthority.ts", {
     ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: false },
-    "@/lib/orderLabelAuthority": loadWithStubs("src/lib/orderLabelAuthority.ts", {
-      ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: false },
-    }),
+    "@/lib/orderLabelAuthority": legacyLabels,
     "@/lib/orderParticipantDetailState": await import("../../src/lib/orderParticipantDetailState.ts"),
   });
   assert.deepEqual((await previous.readSellerOrderDetail("maker", legacy.orderId, a)).packages, []);
   assert.deepEqual((await previous.readBuyerOrderDetail("buyer", legacy.orderId, a)).packages, []);
   const pending = await labels.claimSellerLabelPurchase({ ...legacy, rateObjectId: rate.objectId }, a);
   assert.equal(pending.outcome, "claimed");
+
+  // Try a complete predecessor purchase inside a rollback. Leave the real
+  // fixture in flight across installation and repeat the read afterwards.
+  const receipt = {
+    ...legacy, claimId: pending.claimId, claimGeneration: pending.claimGeneration,
+    outcome: "SUCCESS", transactionId: "legacytx", labelUrl: "https://example.test/legacy",
+    rateObjectId: rate.objectId, amountCents: 725, currency: "usd", carrier: "UPS", trackingNumber: "PRIOR1",
+  };
+  await a.db.query("BEGIN");
+  try {
+    assert.equal((await legacyLabels.recordSellerLabelProviderResult(receipt, a)).outcome, "recorded");
+    assert.equal((await legacyLabels.sellerLabelDownload(legacy, a)).transactionId, receipt.transactionId);
+    assert.equal((await legacyLabels.sellerLabelDownload({ ...legacy, actorUserId: "buyer" }, a)).outcome, "unauthorized");
+    assert.equal((await legacyLabels.sellerLabelDownload({ ...legacy, packageId: randomUUID() }, a)).outcome, "conflict");
+  } finally {
+    await a.db.query("ROLLBACK");
+  }
 
   cpSync(staged, directory, { recursive: true });
   const artifacts = listMigrationArtifacts(lab);
@@ -1111,13 +1129,13 @@ try {
   };
   await ledger(false);
   const predecessors = async () => (await owner.query(`
-    SELECT oid, prosrc, proacl FROM pg_proc WHERE proname IN
+    SELECT oid, prosrc, proacl, proparallel FROM pg_proc WHERE proname IN
       ('grainline_order_seller_fulfillment_transition','grainline_order_seller_label_claim',
        'grainline_order_label_clawback_claim_batch','grainline_order_seller_label_provider_record',
-       'grainline_order_buyer_detail_v4','grainline_case_open','grainline_order_refund_blocks_fulfillment',
+       'grainline_order_buyer_detail_v4','grainline_case_open','grainline_order_refund_blocks_fulfillment','grainline_order_seller_label_download',
        'grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release','grainline_order_ops_health_summary','grainline_order_staff_page') ORDER BY oid`)).rows;
   const baseline = await predecessors();
-  assert.equal(baseline.length, 11);
+  assert.equal(baseline.length, 12);
   if (withRefunds) {
     // The guard is shared with receipt confirmation. A legacy direct grant
     // must fail the whole upgrade and leave the original predicate intact.
@@ -1176,6 +1194,13 @@ try {
       await owner.query("ROLLBACK");
     }
   };
+  await owner.query("BEGIN");
+  try {
+    await owner.query("GRANT EXECUTE ON FUNCTION public.grainline_order_seller_label_download(text,text) TO grainline_staff_read_runtime");
+    await assert.rejects(owner.query(sql), /Label download predecessor drift/);
+  } finally {
+    await owner.query("ROLLBACK");
+  }
   // A broad default grant must abort before COMMIT, even with a normal deploy.
   await owner.query("BEGIN");
   await owner.query("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO grainline_staff_read_runtime");
@@ -1267,6 +1292,7 @@ try {
   }
   const legacySale = await participant.readSellerOrderDetail("maker", legacy.orderId, a);
   assert.equal(legacySale.labelHeld, true);
+  assert.equal(legacySale.labelDownloadAllowed, false);
   assert.deepEqual(legacySale.packages, []);
   const buyerView = await participant.readBuyerOrderDetail("buyer", legacy.orderId, a);
   assert.deepEqual(buyerView.packages, []);
@@ -1275,11 +1301,8 @@ try {
     [legacy.orderId])).rows[0].state, { held: false, packages: [] });
   assert.equal(await participant.readSellerOrderDetail("buyer", legacy.orderId, a), null);
   // Settle the original provider reply after upgrading, without buying again.
-  const completed = await labels.recordSellerLabelProviderResult({
-    ...legacy, claimId: pending.claimId, claimGeneration: pending.claimGeneration,
-    outcome: "SUCCESS", transactionId: "legacytx", labelUrl: "https://example.test/legacy",
-    rateObjectId: rate.objectId, amountCents: 725, currency: "usd", carrier: "UPS", trackingNumber: "PRIOR1",
-  }, b);
+  const completed = await labels.recordSellerLabelProviderResult(receipt, b);
+  assert.equal((await legacyLabels.sellerLabelDownload(legacy, a)).transactionId, receipt.transactionId);
   assert.equal(completed.outcome, "recorded");
   assert.deepEqual(await orderPackages("maker", legacy.orderId, a), []);
   assert.equal((await labels.sellerLabelDownload(legacy, a)).transactionId, "legacytx");
@@ -1476,6 +1499,7 @@ try {
   });
   await mixedPackages(a, b);
   await interruptPackages(a, b, staffDb);
+  await verifyDownloadHolds(a, b, legacy);
   const page = (scope, n = 1, size = 50) => staff.readStaffOrderPage("agent", scope, n, size, staffClient);
   const queue = await page("LABEL_REVIEW");
   assert.equal(queue.totalCount, await labelReviewCount(a.db));
@@ -1518,10 +1542,13 @@ async function packages(a, b, afterPause, installRefunds) {
   await staffDb.connect();
   connections.push(staffDb);
   for (const client of [a.db, staffDb]) {
+    await assert.rejects(client.query("SELECT public.grainline_label_download_allowed($1)", [orderId]), { code: "42501" });
     await verifyPackageReadiness(client, "ci");
     await assert.rejects(buildGate(client), /Refund readiness gate stopped/);
   }
   for (const [damage, restore, client] of [
+    ["GRANT EXECUTE ON FUNCTION public.grainline_label_download_allowed(text) TO grainline_app_runtime",
+     "REVOKE EXECUTE ON FUNCTION public.grainline_label_download_allowed(text) FROM grainline_app_runtime", a.db],
     ["GRANT EXECUTE ON FUNCTION public.grainline_order_staff_page(text,text,integer,integer) TO grainline_staff_read_runtime",
      "REVOKE EXECUTE ON FUNCTION public.grainline_order_staff_page(text,text,integer,integer) FROM grainline_staff_read_runtime", staffDb],
     ["GRANT EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_claim_read(text,text,text,bigint) TO grainline_app_runtime",
@@ -1568,6 +1595,7 @@ async function packages(a, b, afterPause, installRefunds) {
   assert.deepEqual(await read("maker","price-draft"), []);
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: app.href }) });
   const receipts = new Map();
+  let beforeDownload;
   const keys = new Set();
   const charges = [];
   const reversalReceipts = [];
@@ -1609,7 +1637,10 @@ async function packages(a, b, afterPause, installRefunds) {
         ] };
       },
       shippoRequest: (path, options) => {
-        if (!options) return receipts.get(path.split("/").pop());
+        if (!options) {
+          const receipt = receipts.get(path.split("/").pop());
+          return beforeDownload ? beforeDownload().then(() => receipt) : receipt;
+        }
         const { rate, metadata } = JSON.parse(options.body);
         const n = receipts.size + 1;
         assert.equal(rate, "rate-" + n);
@@ -1657,17 +1688,45 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.equal((await download("")).status, 404);
       assert.equal((await download("?package=" + packageId + "&package=" + planned[0].id)).status, 404);
       assert.equal((await download("?package=" + planned[0].id)).headers.get("location"), "https://example.test/label-1");
+      if (!index) {
+        // A different session commits a hold during the carrier read.
+        // No redirect, and a retry must skip the carrier.
+        let lookups = 0;
+        beforeDownload = async () => {
+          lookups++;
+          await owner.query(`UPDATE public."Order" SET "sellerRefundId"='pending',"sellerRefundLockedAt"=now()
+            WHERE id=$1 AND "sellerRefundId" IS NULL`, [orderId]);
+        };
+        try {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const held = await download("?package=" + packageId);
+            assert.equal(held.status, 404);
+            assert.equal(held.headers.has("location"), false);
+            assert.equal(lookups, 1);
+          }
+        } finally {
+          beforeDownload = undefined;
+          await owner.query(`UPDATE public."Order" SET "sellerRefundId"=NULL,"sellerRefundLockedAt"=NULL
+            WHERE id=$1 AND "sellerRefundId"='pending'`, [orderId]);
+        }
+        assert.equal((await download("?package=" + packageId)).headers.get("location"), "https://example.test/label-1");
+        console.log("PG17 label redirect rechecked a hold committed during the carrier read and skipped retry lookup");
+      }
       assert.equal(receipts.size, index + 1);
       assert.equal(charges.length, index + 1);
       assert.equal(emails.length, index);
       const sale = await details.readSellerOrderDetail("maker", orderId);
       assert.equal(sale.labelStatus, "PURCHASED");
+      assert.equal(sale.labelDownloadAllowed, true);
       assert.equal(sale.items[0].id, parcel.itemId);
       assert.deepEqual(sale.packages, await read());
       const purchaseView = await details.readBuyerOrderDetail("buyer", orderId);
       assert.equal(purchaseView.fulfillmentStatus, index ? "SHIPPED" : "PENDING");
       assert.equal(purchaseView.caseOpenLabelBlocked, false);
       assert.equal("labelHeld" in purchaseView, false);
+      assert.equal("labelDownloadAllowed" in purchaseView, false);
+      const buyerShipping = await b.db.query("SELECT public.grainline_order_packages('buyer',$1) AS state", [orderId]);
+      assert.equal("downloadAllowed" in buyerShipping.rows[0].state, false);
       assert.deepEqual(purchaseView.packages, await read("buyer"));
       const staffView = await staffRead();
       assert.deepEqual(staffView.packages, await tracking("agent"));
@@ -1721,6 +1780,8 @@ async function packages(a, b, afterPause, installRefunds) {
             'buyer',$1,'NOT_RECEIVED','Only one of two boxes has arrived so far.')`, [orderId]);
           assert.equal(opened.rowCount, 1);
           assert.equal((await labels.sellerLabelPreflight(input,b)).reason, "active_case");
+          assert.deepEqual(await labels.sellerLabelDownload({ ...input, packageId }, b),
+            { outcome: "conflict", reason: "label_unavailable" });
         } finally {
           await b.db.query("ROLLBACK");
         }
@@ -1746,6 +1807,8 @@ async function packages(a, b, afterPause, installRefunds) {
     assert.ok(buyer.packages.every(p => !("postageCents" in p)));
     for (const exported of [buyer, seller]) {
       assert.equal("labelHeld" in exported, false);
+      assert.equal("labelDownloadAllowed" in exported, false);
+      assert.equal("downloadAllowed" in exported, false);
       assert.ok(exported.packages.every(p => !("held" in p) && !("id" in p) && !("transactionId" in p)));
     }
     assert.deepEqual(seller.packages.map(p => p.postageCents), [6100,6100]);
@@ -2127,13 +2190,7 @@ async function packages(a, b, afterPause, installRefunds) {
     }
     assert.equal((await pdf(second)).status, 403);
     assert.equal(await reconcile(second), "not_purchased");
-    await owner.query(`INSERT INTO public."OrderPaymentEvent" (id,"orderId","stripeEventId","stripeObjectId","stripeObjectType",
-      "eventType","amountCents",currency,status,metadata,"stripeEventCreatedSeconds")
-      SELECT 'pkg_dispute',id,'evt_pkgdispute','du_pkgdispute','dispute','DISPUTE',500,'usd','needs_response',
-        jsonb_build_object('chargeId',"stripeChargeId",'disputeId','du_pkgdispute',
-          'stripeEventType','charge.dispute.created','stripeEventCreated',extract(epoch FROM now())::bigint,
-          'orderingAction','applied'),extract(epoch FROM now())::bigint
-      FROM public."Order" WHERE id=$1`, [orderId]);
+    await openPaymentDispute(orderId, "pkg");
     assert.equal((await updateTracking(second, { trackingNumber: "UPDATED2" })).reason, "open_dispute");
     if (withRefunds) assert.equal((await a.db.query(
       "SELECT public.grainline_seller_refund_preflight('maker',$1) AS decision", [orderId])).rows[0].decision, "OPEN_DISPUTE");
@@ -2370,6 +2427,59 @@ async function interruptedWorker(a, b, staffDb, deps, emails, staff, staffClient
   console.log("PG17 recovered interrupted first and last labels with one rejection, two deductions and one shipment notice");
 }
 
+async function openPaymentDispute(orderId, prefix) {
+  await owner.query(`INSERT INTO public."OrderPaymentEvent" (id,"orderId","stripeEventId","stripeObjectId","stripeObjectType",
+      "eventType","amountCents",currency,status,metadata,"stripeEventCreatedSeconds")
+      SELECT $2||'_dispute',id,'evt_'||$2||'dispute','du_'||$2||'dispute','dispute','DISPUTE',500,'usd','needs_response',
+        jsonb_build_object('chargeId',"stripeChargeId",'disputeId','du_'||$2||'dispute',
+          'stripeEventType','charge.dispute.created','stripeEventCreated',extract(epoch FROM now())::bigint,
+          'orderingAction','applied'),extract(epoch FROM now())::bigint
+      FROM public."Order" WHERE id=$1`, [orderId, prefix]);
+}
+
+// An already-issued label can be bookmarked. Hiding the link in the sale
+// cannot enforce a hold that arrived while the provider was being consulted.
+async function verifyDownloadHolds(a, b, legacy) {
+  const outcomes = {};
+  for (const scenario of ["refund", ...(withRefunds ? ["inflight"] : [])]) {
+    const orderId = "interrupt-" + scenario;
+    const [box] = await orderPackages("maker", orderId, b);
+    assert.equal(box.tracking, "KNOWN1");
+    const input = { orderId, actorUserId: "maker", packageId: box.id };
+    outcomes[scenario] = (await labels.sellerLabelDownload(input, b)).outcome;
+    assert.equal((await participant.readSellerOrderDetail("maker", orderId, b)).labelDownloadAllowed, false);
+    assert.equal((await labels.sellerLabelDownload({ ...input, actorUserId: "buyer" }, b)).outcome, "unauthorized");
+  }
+  const readLegacy = () => labels.sellerLabelDownload(legacy, a);
+  assert.equal((await readLegacy()).transactionId, "legacytx");
+  for (const [reason, change] of [
+    ["pending", `"sellerRefundId"='pending',"sellerRefundLockedAt"=now()`],
+    ["full", `"sellerRefundId"='re_legfull',"sellerRefundAmountCents"=10900`],
+    ["partial", `"sellerRefundId"='re_legpart',"sellerRefundAmountCents"=500`],
+    ["purged", `"buyerDataPurgedAt"=now()`],
+    ["deauthorized", `"sellerDeauthorizedAt"=now(),"sellerDeauthorizationEventId"='evt_disconnect'`],
+  ]) {
+    await owner.query(`UPDATE public."Order" SET ${change} WHERE id=$1`, [legacy.orderId]);
+    try {
+      outcomes[reason] = (await readLegacy()).outcome;
+      assert.equal((await legacyLabels.sellerLabelDownload(legacy, b)).outcome, outcomes[reason], reason);
+      const shipping = await a.db.query("SELECT public.grainline_order_packages('maker',$1) AS state", [legacy.orderId]);
+      assert.equal(shipping.rows[0].state.downloadAllowed, reason === "partial", reason);
+    } finally {
+      await owner.query(`UPDATE public."Order" SET "sellerRefundId"=NULL,"sellerRefundLockedAt"=NULL,
+        "sellerRefundAmountCents"=NULL,"buyerDataPurgedAt"=NULL,"sellerDeauthorizedAt"=NULL,"sellerDeauthorizationEventId"=NULL WHERE id=$1`, [legacy.orderId]);
+    }
+  }
+  assert.equal((await readLegacy()).transactionId, "legacytx");
+  assert.equal((await participant.readSellerOrderDetail("maker", legacy.orderId, a)).labelDownloadAllowed, true);
+  await openPaymentDispute(legacy.orderId, "legacy");
+  assert.equal((await participant.readSellerOrderDetail("maker", legacy.orderId, a)).labelDownloadAllowed, false);
+  assert.deepEqual(await readLegacy(), { outcome: "conflict", reason: "label_unavailable" });
+  assert.deepEqual(outcomes, { refund: "conflict", ...(withRefunds ? { inflight: "conflict" } : {}),
+    pending: "conflict", full: "conflict", partial: "ready", purged: "conflict", deauthorized: "conflict" });
+  console.log("PG17 held package and legacy downloads refused, partial refund preserved");
+}
+
 async function interruptPackages(a,b,staffDb) {
   const scenarios = ["rejected", "ambiguous", "refund", "deduction", "void"];
   if (withRefunds) scenarios.push("beforeclaim", "inflight");
@@ -2483,6 +2593,44 @@ async function interruptPackages(a,b,staffDb) {
   console.log("PG17 rejection, ambiguous provider, refund and deduction retry boundaries passed");
 }
 
+async function verifyLabelRetention(client, b, input, boxes) {
+  const { purgeOldFulfilledOrderBuyerPii: prune } = loadWithStubs("src/lib/orderPiiRetention.ts", {
+    "@/lib/db": { prisma: client },
+    "@/lib/orderPiiRetentionState": await import("../../src/lib/orderPiiRetentionState.ts"),
+  });
+  // Age the same completed shipment across each retention boundary. Only
+  // the fixture clock uses the owner. The cleanup and reads use app logins.
+  const asOf = async days => {
+    await owner.query(`UPDATE public."Order" SET
+      "createdAt"=now()-($2::int+8)*interval '1 day',
+      "paidAt"=now()-($2::int+8)*interval '1 day',
+      "shippedAt"=now()-($2::int+5)*interval '1 day',
+      "estimatedDeliveryDate"=now()-($2::int+1)*interval '1 day',
+      "fulfillmentStatus"='DELIVERED',"deliveredAt"=now()-$2::int*interval '1 day'
+      WHERE id=$1`, [input.orderId, days]);
+    assert.equal((await prune()).complete, true);
+    return participant.readSellerOrderDetail("maker", input.orderId, b);
+  };
+  const read = () => labels.sellerLabelDownload(input, b);
+  const recent = await asOf(89);
+  assert.equal(recent.shipToLine1, "1 Example");
+  assert.equal(recent.labelDownloadAllowed, true);
+  assert.equal((await read()).outcome, "ready");
+  const purged = await asOf(91);
+  assert.ok(purged.buyerDataPurgedAt);
+  assert.equal(purged.shipToLine1, null);
+  assert.equal(purged.labelDownloadAllowed, false);
+  assert.deepEqual(purged.packages, boxes);
+  assert.deepEqual(await read(), { outcome: "conflict", reason: "label_unavailable" });
+  const expired = await asOf(181);
+  assert.deepEqual(expired.packages, []);
+  assert.deepEqual(await orderPackages("buyer", input.orderId, b), []);
+  assert.equal((await read()).outcome, "unauthorized");
+  assert.deepEqual(await labels.sellerLabelDownload({actorUserId:"maker", orderId:input.orderId}, b),
+    { outcome: "conflict", reason: "label_unavailable" });
+  console.log("PG17 mixed shipment survived day 89, denied reprint at day 91 and dropped retained evidence at day 181");
+}
+
 async function mixedPackages(a, b) {
   const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: app.href }) });
   connections.push({ end: () => client.$disconnect() });
@@ -2506,7 +2654,7 @@ async function mixedPackages(a, b) {
     "@/lib/emailOutbox": { enqueueEmailOutboxOnce: job => { emails.push(job); return {}; } },
   });
   for (const paidIndex of [0, 1]) {
-    const orderId = "mixed-" + paidIndex;
+    const orderId = "mixed" + paidIndex;
     const input = { orderId, actorUserId: "maker" };
     await seedOrder(orderId, true);
     const read = () => orderPackages("maker", orderId, b);
@@ -2545,7 +2693,9 @@ async function mixedPackages(a, b) {
     const message = (await owner.query(`SELECT body FROM public."Notification" WHERE link='/dashboard/orders/'||$1`, [orderId])).rows[0];
     assert.doesNotMatch(message.body, /UPS|USPS/);
     assert.equal(emails.length, 1);
-    assert.equal((await labels.sellerLabelDownload({ ...input, packageId: boxes[paidIndex].id }, b)).outcome, "ready");
+    const paid = { ...input, packageId: boxes[paidIndex].id };
+    assert.equal((await labels.sellerLabelDownload(paid, b)).outcome, "ready");
+    if (paidIndex === 0) await verifyLabelRetention(client, b, paid, await read());
   }
   console.log("PG17 mixed purchased and outside labels passed in both orders");
 }
@@ -2567,13 +2717,15 @@ async function provePackageGrants(inventory) {
       ALTER TABLE public."Order" DISABLE TRIGGER grainline_package_sync;
       GRANT SELECT ON public."OrderPackage" TO grainline_app_runtime;
       GRANT EXECUTE ON FUNCTION public.grainline_next_package(text) TO grainline_app_runtime;
+      GRANT EXECUTE ON FUNCTION public.grainline_label_download_allowed(text) TO grainline_app_runtime;
       GRANT EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) TO grainline_app_runtime;
       REVOKE EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) FROM grainline_staff_read_runtime;
       REVOKE EXECUTE ON FUNCTION public.grainline_order_package_ship(uuid,text,text,text,text,text) FROM grainline_app_runtime`);
     const drift = (await auditGrants(inventory)).join("\n");
     for (const expected of [/OrderPackage must have ENABLE and FORCE ROW LEVEL SECURITY/,
       /trigger drift: grainline_package_seed/, /trigger drift: grainline_package_sync/,
-      /OrderPackage.*SELECT/, /grainline_next_package.*ungranted/, /grainline_order_staff_packages.*ungranted/,
+      /OrderPackage.*SELECT/, /grainline_next_package.*ungranted/, /grainline_label_download_allowed.*ungranted/,
+      /grainline_order_staff_packages.*ungranted/,
       /grainline_order_package_ship.*lacks EXECUTE/, /grainline_staff_read_runtime effective function authority drifted/]) {
       assert.match(drift, expected);
     }
@@ -2583,6 +2735,7 @@ async function provePackageGrants(inventory) {
   // Force recovery of actual missing grants, not just a no-op replay.
   await owner.query(`GRANT SELECT ON public."OrderPackage" TO grainline_app_runtime;
     GRANT EXECUTE ON FUNCTION public.grainline_next_package(text) TO grainline_app_runtime;
+    GRANT EXECUTE ON FUNCTION public.grainline_label_download_allowed(text) TO grainline_app_runtime;
     REVOKE EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) FROM grainline_staff_read_runtime;
     REVOKE EXECUTE ON FUNCTION public.grainline_order_package_ship(uuid,text,text,text,text,text) FROM grainline_app_runtime`);
   await createCiRoleScriptCallbacks().convergeRoles(createPostgresAdapter(owner), findRepositoryRoot(), { migration: null });

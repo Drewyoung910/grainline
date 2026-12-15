@@ -63,9 +63,21 @@ Only an authorized operator with a clean reviewed checkout and protected owner c
 
 ### Seller and buyer views
 
-The participant shipping response contains a seller hold for the order even when it has no package rows. A pending purchase pauses new seller actions immediately, before the 30-minute alert threshold. Purchased labels remain downloadable subject to existing permissions. Buyer views omit the hold. Each detail or export page reads shipping and order state in one statement. Each subsequent export page has its own snapshot.
+The participant shipping response contains a seller hold for the order even when it has no package rows. A pending purchase pauses new seller actions immediately, before the 30-minute alert threshold. A separate check controls [label downloads](#label-download-holds). Buyer views omit the hold. Each detail or export page reads shipping and order state in one statement. Each subsequent export page has its own snapshot.
 
 For rollout, verify alert delivery and the protected lookup with the deployed staff login. Confirm carrier search and escalation on test-mode accounts for both older and newer orders. Measure the hourly aggregate and the filtered list against realistic order history.
+
+### Label download holds
+
+A printable label is an address disclosure even when the order page has stopped showing the address. A bookmarked Grainline link must enforce the same decision as the seller page. Tracking can outlive permission to print.
+
+- In the legacy app stage, require the purchased receipt, a paid and unpurged shipping order from the seller detail projection, and the exact expected repeat-purchase refusal in one database statement. This bridge depends on the prior preflight checking holds first. [Exercise both refusal paths](../tests/order-label-authority-postgres.test.mjs) before changing its order. No package IDs are accepted by the legacy app.
+- After preparation, the existing single-label function, package lookup and seller projection use the same internal predicate, `grainline_label_download_allowed`. The callers still prove ownership, purchase and package identity. Deny unpaid or purged orders, a disconnected seller, an unresolved Case, an open payment dispute or a refund that stops fulfillment. A completed partial refund without restored stock can still allow shipment. A separate failed attempt on another box does not revoke a valid label. An outside tracking entry has no PDF. A replacement never revives voided postage.
+- No new table privilege or RLS exception. The helper runs under the existing authorized readers. It cannot be executed directly by the public, app or staff roles. Only the seller projection reports print eligibility. The seller route checks again after carrier reads and refuses a changed receipt or new hold. A hidden button by itself is insufficient. Previously printed copies and URLs already issued by the carrier cannot be withdrawn by this check.
+
+The [PostgreSQL 17 proof](../tools/database-full-chain/prove-label-claims-draft.mjs) failed on the previous draft in six cases. Both refund races still returned a package receipt. The old order reader also returned a receipt during a pending refund, after a full refund, after address removal and after seller disconnection. The corrected readers refuse all six. The proof also runs the app before and after installation, rolls back a trial completion, then finishes the pending purchase once across the upgrade.
+
+The real cleanup job on a mixed two-box order left printing available at day 89, withheld it after the 90-day address purge at day 91 and removed the tracking rows after the 180-day evidence window at day 181. Recheck both login modes, the rate and carrier transaction, a delayed refund during lookup, the holding screen and retained history in staging. Confirm the carrier's own link expiry separately.
 
 ## Voided postage and review dismissal
 

@@ -47,6 +47,8 @@ export async function readSellerOrderDetail(
   `);
   const detail = sellerOrderDetailFromRows(rows);
   if (!detail) return null;
-  const shipping = PACKAGE_FULFILLMENT === true ? parseOrderShipping(rows[0].shipping) : { packages: [], labelHeld: false };
+  const shipping = PACKAGE_FULFILLMENT === true
+    ? parseOrderShipping(rows[0].shipping)
+    : { packages: [], labelHeld: false, labelDownloadAllowed: detail.labelStatus === "PURCHASED" };
   return { ...detail, ...shipping };
 }
