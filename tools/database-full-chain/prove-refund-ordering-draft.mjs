@@ -2932,6 +2932,39 @@ try {
   assert.match(pending, /Partially refunded/);
   assert.doesNotMatch(pending, /Fully refunded|orders\/individual|cents-38997|href="\/cart"/);
   console.log("PG17 buyer receipts kept two paid orders and their refund notices during a pending final payment");
+  // Provider redirect with only one ID. Exercise both projections
+  // through the restricted runtime login. Track only the rows we add.
+  const receiptHolds = await owner.query(`INSERT INTO public."CheckoutStockReservation"
+      (id,"checkoutLockKey","payloadHash","checkoutGroupId","buyerId","sellerId","stripeSessionId",
+       status,"reservedItems","expiresAt","createdAt","updatedAt")
+    SELECT 'hold_'||id,'checkout:'||id,repeat('7',32),grp,actor,'shop',id,state,
+      '[{"listingId":"piece","sellerId":"shop","quantity":1}]',now()+interval '30 minutes',stamp,now()
+    FROM (VALUES
+      ('cs_individual','group','buyer','COMPLETED',now()),
+      ('cs_normal','group','buyer','COMPLETED',now()),
+      ('cs_partial','group','buyer','COMPLETED',now()),
+      ('cs_foreign','group','maker','COMPLETED',now()),
+      ('cs_different','other','buyer','COMPLETED',now()),
+      ('cs_old','group','buyer','COMPLETED',now()-interval '3 hours'),
+      ('cs_open','group','buyer','SESSION_CREATED',now())
+    ) AS fixtures(id,grp,actor,state,stamp) RETURNING id`);
+  try {
+    for (const primaryPending of [false, true]) {
+      const retrieved = [];
+      const html = await receipts.render("buyer", ["cs_individual"], 12999,
+        { primaryPending, directShops: 3, retrieved });
+      assert.deepEqual(retrieved.sort(), ["cs_individual", "cs_normal", "cs_partial"]);
+      assert.match(html, primaryPending ? /cents-25998/ : /cents-38997/);
+      assert.equal(html.includes("Fully refunded"), !primaryPending);
+      assert.match(html, /Refund processing/);
+      assert.match(html, /Partially refunded/);
+      assert.doesNotMatch(html, /href="\/cart"|cs_normal|cs_partial/);
+    }
+  } finally {
+    await owner.query(`DELETE FROM public."CheckoutStockReservation" WHERE id = ANY($1::text[])`,
+      [receiptHolds.rows.map(row => row.id)]);
+  }
+  console.log("PG17 direct receipt recovered only current buyer and group completed sessions within two hours");
   const sessions = ["cs_partial", "cs_missing", "cs_normal", "cs_individual"];
   const sparse = await receipts.read("buyer", sessions);
   assert.equal(sparse.length, 3);

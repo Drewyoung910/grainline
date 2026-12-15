@@ -8,8 +8,12 @@ import LocalDate from "@/components/LocalDate";
 import CartCountRefresh from "./CartCountRefresh";
 import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
-import { matchesPaymentSession } from "@/lib/checkoutStockReservationRepairState";
-import { checkCheckoutSessionGroup, checkoutReceiptSessionGroups, resolveCheckoutReceipt } from "@/lib/checkoutSuccessState";
+import { resumeCheckoutStockReservations } from "@/lib/checkoutStockReservationAuthority";
+import { isCheckoutSessionId, matchesPaymentSession } from "@/lib/checkoutStockReservationRepairState";
+import {
+  CHECKOUT_SUCCESS_SESSION_LIMIT, checkCheckoutSessionGroup, checkoutReceiptSessionGroups,
+  cartReceiptSource, resolveCheckoutReceipt,
+} from "@/lib/checkoutSuccessState";
 import { extractRouteId, publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
@@ -202,13 +206,41 @@ export default async function CheckoutSuccessPage({
   const primaryGroupId = sessionMetadata.checkoutGroupId;
   const cartId = sessionMetadata.cartId;
   const hasCart = typeof cartId === "string" && cartId.trim().length > 0;
-  const groupCheckAllowed = others.length > 0 && sessionMetadata.listingId === undefined &&
+  // An embedded provider redirect can return only the current session.
+  // Use the same recent, buyer-scoped history as cart resume. Never fall
+  // back to the buyer's latest checkout, or expand an explicit partial link.
+  const originalShops = Number(sessionMetadata.cartSellerCount);
+  const cartSource = cartReceiptSource(s);
+  const now = Date.now();
+  const directCart = !others.length && !partial && cartSource &&
+    cartSource.created * 1000 >= now - 2 * 60 * 60 * 1000 && cartSource.created * 1000 <= now ? cartSource : null;
+  const groupCheckAllowed = (others.length > 0 || directCart) && sessionMetadata.listingId === undefined &&
     (hasCart || (!primaryPending && cartId === undefined)) &&
     typeof primaryGroupId === "string" && primaryGroupId.trim().length > 0 && primaryGroupId.length <= 100 &&
     (await safeRateLimitOpen(
       checkoutReceiptRatelimit,
       `checkout-success-group:${me.id}`,
     )).success;
+  let historyUnavailable = !!directCart && !groupCheckAllowed;
+  if (directCart && groupCheckAllowed) {
+    try {
+      const rows = await resumeCheckoutStockReservations({ buyerId: me.id, checkoutGroupId: primaryGroupId });
+      const candidates = new Set<string>();
+      for (const row of rows) {
+        if (row.checkoutGroupId !== primaryGroupId || !isCheckoutSessionId(row.stripeSessionId)) {
+          throw new Error("Invalid checkout history");
+        }
+        if (row.stripeSessionId !== sessionId) candidates.add(row.stripeSessionId);
+      }
+      if (rows.length >= CHECKOUT_SUCCESS_SESSION_LIMIT || candidates.size >= directCart.shops) {
+        throw new Error("Ambiguous checkout history");
+      }
+      others.push(...candidates);
+    } catch {
+      historyUnavailable = true;
+      logServerError(new Error("Checkout group history unavailable"), { source: "checkout_receipt_history" });
+    }
+  }
   const checked = groupCheckAllowed
     ? await checkCheckoutSessionGroup({
         sessionIds: others,
@@ -216,15 +248,14 @@ export default async function CheckoutSuccessPage({
         checkoutGroupId: primaryGroupId,
         cartId,
         livemode: s.livemode,
+        cartSource,
         retrieveSession,
       })
     : others.map((id) => ({ id, status: "unknown" as const }));
   const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(primaryPending ? null : sessionId, checked);
   if (!sessionIds.length) return <PaymentUnconfirmed notice={receiptNotice()} refresh={refresh} />;
 
-  // A provider return can carry just one session. The original cart size
-  // is a display hint only. It cannot establish another charge or authorize a read.
-  const originalShops = Number(sessionMetadata.cartSellerCount);
+  // A maker count can signal missing history, never a payment.
   const missingShops = Number.isSafeInteger(originalShops) && originalShops > sessionIds.length;
 
   // Even a single paid order may belong to an earlier maker. The
@@ -270,8 +301,10 @@ export default async function CheckoutSuccessPage({
 
   const pendingCount = sessionIds.length - orders.length;
   const hasNotice = orders.some(order => order.notice);
-  const waiting = primaryPending || pendingCount > 0 || unconfirmedCount > 0;
+  const needsRefresh = primaryPending || pendingCount > 0 || unconfirmedCount > 0;
+  const waiting = historyUnavailable || needsRefresh;
   const notice = receiptNotice(missingShops, !waiting);
+  const autoCheck = !readFailed && needsRefresh;
   const confirmation = (
     <p className="text-neutral-600 text-sm">
       {sessionIds.length} {sessionIds.length === 1 ? "payment" : "payments"} confirmed.
@@ -279,6 +312,7 @@ export default async function CheckoutSuccessPage({
   );
   const status = waiting ? (
     <div className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+      {historyUnavailable && <p>We couldn’t check the other shops. See your orders or refresh this page.</p>}
       {primaryPending && <p>One payment is unconfirmed. It’s excluded from this receipt.</p>}
       {chargeMismatch ? (
         <p>We couldn’t load a receipt that matches your payment.</p>
@@ -321,7 +355,7 @@ export default async function CheckoutSuccessPage({
           {confirmation}
         </header>
         {status}
-        {waiting && !readFailed && refresh}
+        {autoCheck && refresh}
         {notice}
         {actions}
       </main>
@@ -345,7 +379,7 @@ export default async function CheckoutSuccessPage({
           {confirmation}
         </header>
         {status}
-        {waiting && !readFailed && refresh}
+        {autoCheck && refresh}
         {notice}
 
         <section className="card-section">

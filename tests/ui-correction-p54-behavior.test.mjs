@@ -41,8 +41,8 @@ function text(tree) { return nodes(tree).filter((node) => typeof node !== "objec
 
 // Execute the actual page, not a duplicate receipt algorithm. All ports are
 // no-network fixtures: receipt authority deliberately knows buyer, not group.
-async function receiptFixture(status, { primary = "cs_primary", extras = "cs_other", partial, override, readOrders, now = Date.now } = {}) {
-  const reads = [], reports = [];
+async function receiptFixture(status, { primary = "cs_primary", extras = "cs_other", partial, override, readOrders, history, now = Date.now } = {}) {
+  const reads = [], reports = [], lookups = [];
   const retrieves = [];
   const options = [];
   let returnUrl;
@@ -81,6 +81,12 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
     "@/lib/publicPaths": load("src/lib/publicPaths.ts"),
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: (cents) => `CENTS:${cents}` },
     "@/lib/orderTotals": load("src/lib/orderTotals.ts"),
+    "@/lib/checkoutStockReservationAuthority": {
+      resumeCheckoutStockReservations: async input => {
+        lookups.push(input);
+        return history ? history() : [];
+      },
+    },
     "@/lib/orderCheckoutReceiptAuthority": { readBuyerCheckoutReceipts: async (buyer, ids) => {
       assert.equal(buyer, "buyer");
       reads.push([...ids]);
@@ -94,7 +100,7 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
   }, { Date: { now } }).default;
   const result = await Page({ searchParams: Promise.resolve({ session_id: primary, session_ids: extras, partial }) });
   const tree = typeof result.type === "function" ? result.type(result.props) : result;
-  return { reads, reports, retrieves, options, returnUrl, text: text(tree), tree };
+  return { reads, reports, retrieves, options, lookups, returnUrl, text: text(tree), tree };
 }
 for (const status of ["pending", "offline"]) {
   test(`receipt refresh keeps ${status} payment out of the cart without exposing order data`, async () => {
@@ -250,6 +256,185 @@ test("pending last maker keeps one verified receipt through a late read and an u
   assert.doesNotMatch(r.text, /CENTS:10000|cs_|2\s+payments|Thanks for buying/);
   assert.equal(nodes(r.tree).filter(n => n.type === "processing-refresh").length, 1);
   assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart"));
+});
+
+// Embedded redirect returns just the provider's current session. The cart
+// never supplies the earlier sessions, even to the sign-in redirect.
+const directRow = (stripeSessionId, checkoutGroupId = "current") => ({ stripeSessionId, checkoutGroupId, createdAt: new Date() });
+function directSession(id, pending = false) {
+  const session = cartPayment(id, pending);
+  return {
+    ...session, ui_mode: "embedded", created: Math.floor(Date.now() / 1000),
+    metadata: { ...session.metadata, multiSellerCheckout: "true", checkoutReservationId: "hold_" + id },
+  };
+}
+for (const pending of [false, true]) {
+  test("direct provider return recovers the earlier shop with final payment " + (pending ? "unconfirmed" : "paid"), async () => {
+    const r = await receiptFixture("same", {
+      extras: "", override: id => directSession(id, pending), readOrders: recorded,
+      history: () => pending ? [directRow("cs_other")] : [directRow("cs_other"), directRow("cs_primary")],
+    });
+    assert.deepEqual(r.retrieves, ["cs_primary", "cs_other"]);
+    assert.deepEqual(r.lookups, [{ buyerId: "buyer", checkoutGroupId: "current" }]);
+    assert.deepEqual(r.reads, [pending ? ["cs_other"] : ["cs_primary", "cs_other"]]);
+    assert.equal(r.returnUrl, "/checkout/success?session_id=cs_primary");
+    assert.match(r.text, pending ? /CENTS:50000/ : /CENTS:60000/);
+    assert.equal(/One payment is unconfirmed/.test(r.text), pending);
+    assert.equal(nodes(r.tree).some(n => n.type === "processing-refresh"), pending);
+    assert.ok(nodes(r.tree).some(n => n.props?.href === "/dashboard/orders/older"));
+    assert.doesNotMatch(r.text, /cs_other|cs_primary/);
+  });
+}
+
+test("direct provider return never treats reservation history as payment evidence", async () => {
+  const r = await receiptFixture("unknown", {
+    extras: "", override: id => directSession(id), history: () => [directRow("cs_other")],
+  });
+  assert.deepEqual(r.retrieves, ["cs_primary", "cs_other"]);
+  assert.deepEqual(r.reads, [["cs_primary"]]);
+  assert.match(r.text, /don’t pay again/);
+  assert.doesNotMatch(r.text, /CENTS:60000|CENTS:50000|cs_other/);
+  assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart"));
+});
+
+test("direct provider return preserves the first paid shop without guessing about missing makers", async () => {
+  const first = await receiptFixture("same", {
+    extras: "", override: id => directSession(id), history: () => [directRow("cs_primary")],
+  });
+  assert.deepEqual(first.retrieves, ["cs_primary"]);
+  assert.deepEqual(first.reads, [["cs_primary"]]);
+  assert.match(first.text, /partial receipt/);
+  assert.ok(nodes(first.tree).some(n => n.props?.href === "/cart"));
+  assert.ok(!nodes(first.tree).some(n => n.type === "processing-refresh"));
+});
+
+for (const reason of ["too old", "missing group", "single", "Buy Now", "partial", "explicit group", "no reservation"]) {
+  test("direct provider return skips discovery for " + reason, async () => {
+    const r = await receiptFixture("same", {
+      extras: reason === "explicit group" ? "cs_other" : "",
+      partial: reason === "partial" ? "1" : undefined,
+      override(id) {
+        const session = directSession(id);
+        if (reason === "too old") session.created -= 7201;
+        if (reason === "missing group") delete session.metadata.checkoutGroupId;
+        if (reason === "no reservation") delete session.metadata.checkoutReservationId;
+        if (reason === "Buy Now") session.metadata.listingId = "piece";
+        if (reason === "single") session.metadata.cartSellerCount = "1";
+        return session;
+      },
+    });
+    assert.deepEqual(r.lookups, []);
+    assert.deepEqual(r.retrieves, reason === "explicit group" ? ["cs_primary", "cs_other"] : ["cs_primary"]);
+  });
+}
+
+for (const reason of ["limited", "offline", "malformed", "foreign", "too many"]) {
+  test("direct provider return keeps the verified charge when history is " + reason, async () => {
+    const r = await receiptFixture(reason === "limited" ? "limited" : "same", {
+      extras: "", override: id => directSession(id),
+      history() {
+        if (reason === "offline") throw Error("private db error");
+        if (reason === "malformed") return [directRow("cs_other_secret_hidden")];
+        if (reason === "foreign") return [directRow("cs_other", "other")];
+        return [directRow("cs_other"), directRow("cs_unexpected")];
+      },
+    });
+    assert.equal(r.lookups.length, reason === "limited" ? 0 : 1);
+    assert.deepEqual(r.retrieves, ["cs_primary"]);
+    assert.deepEqual(r.reads, [["cs_primary"]]);
+    assert.match(r.text, /CENTS:10000/);
+    assert.match(r.text, /don’t pay again/);
+    assert.doesNotMatch(JSON.stringify([r.reports, r.text]), /private db error|cs_other|cs_primary/);
+    assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart" || n.type === "processing-refresh"));
+  });
+}
+
+test("direct provider return rejects conflicts between completed history and the verified payment", async () => {
+  for (const patch of [
+    { metadata: { sellerId: "primary" } }, { metadata: { cartId: "other" } },
+    { metadata: { buyerId: "foreign" } }, { metadata: { checkoutGroupId: "other" } },
+    { metadata: { listingId: "piece" } }, { metadata: { cartSellerCount: "3" } },
+    { ui_mode: "hosted" }, { created: Math.floor(Date.now() / 1000) - 2000 },
+    { payment_status: "unpaid" }, { livemode: true },
+  ]) {
+    const r = await receiptFixture("same", {
+      extras: "", history: () => [directRow("cs_other")],
+      override(id) {
+        const session = directSession(id);
+        if (id === "cs_primary") return session;
+        return { ...session, ...patch, metadata: { ...session.metadata, ...patch.metadata } };
+      },
+    });
+    assert.deepEqual(r.retrieves, ["cs_primary", "cs_other"]);
+    assert.deepEqual(r.reads, [["cs_primary"]]);
+    assert.match(r.text, /CENTS:10000/);
+    assert.doesNotMatch(r.text, /CENTS:60000|CENTS:50000/);
+    assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart"));
+  }
+});
+
+test("direct provider return cannot choose between two payments for the same earlier maker", async () => {
+  const r = await receiptFixture("same", {
+    extras: "", history: () => [directRow("cs_other"), directRow("cs_duplicate")],
+    override(id) {
+      const session = directSession(id);
+      session.metadata.cartSellerCount = "3";
+      if (id === "cs_duplicate") session.metadata.sellerId = "other";
+      return session;
+    },
+  });
+  assert.deepEqual(r.retrieves, ["cs_primary", "cs_other", "cs_duplicate"]);
+  assert.deepEqual(r.reads, [["cs_primary"]]);
+  assert.match(r.text, /don’t pay again/);
+  assert.doesNotMatch(r.text, /CENTS:60000|CENTS:50000/);
+});
+
+test("explicit links cannot bypass the same modern cart checks by listing the other session", async () => {
+  for (const patch of [{ sellerId: "primary" }, { cartSellerCount: "3" }, { checkoutReservationId: "hold_cs_primary" }]) {
+    const result = await receiptFixture("same", {
+      override(id) {
+        const session = directSession(id);
+        if (id !== "cs_primary") Object.assign(session.metadata, patch);
+        return session;
+      },
+    });
+    assert.deepEqual(result.lookups, []);
+    assert.deepEqual(result.reads, [["cs_primary"]]);
+    assert.doesNotMatch(result.text, /CENTS:60000|CENTS:50000/);
+    assert.match(result.text, /don’t pay again/);
+  }
+});
+
+test("explicit cart receipts still work after the two-hour history window closes", async () => {
+  const result = await receiptFixture("same", {
+    override(id) {
+      const session = directSession(id);
+      session.created -= 8000;
+      return session;
+    },
+  });
+  assert.deepEqual(result.lookups, []);
+  assert.deepEqual(result.reads, [["cs_primary", "cs_other"]]);
+  assert.match(result.text, /CENTS:60000/);
+});
+
+test("explicit cart receipts reject duplicate holds and excess makers regardless of ordering", async () => {
+  for (const duplicateHold of [true, false]) {
+    const result = await receiptFixture("same", {
+      extras: "cs_other,cs_third",
+      override(id) {
+        const session = directSession(id);
+        if (duplicateHold) {
+          session.metadata.cartSellerCount = "3";
+          if (id === "cs_other") session.metadata.checkoutReservationId = "hold_cs_third";
+        }
+        return session;
+      },
+    });
+    assert.deepEqual(result.retrieves, ["cs_primary", "cs_other", "cs_third"]);
+    assert.deepEqual(result.reads, [["cs_primary"]]);
+    assert.match(result.text, /don’t pay again/);
+  }
 });
 
 test("receipt refresh rejects another buyer or expired checkout before showing payment status", async () => {

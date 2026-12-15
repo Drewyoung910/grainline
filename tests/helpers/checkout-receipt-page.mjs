@@ -20,7 +20,8 @@ export function receiptPage(prisma) {
     ...db, "@/lib/dbUserContextState": dbContext, "@/lib/orderCheckoutReceiptState": receiptState,
     "@/lib/orderPaymentEventReadAuthority": outcomes,
   });
-  const render = async (buyerId, ids, amount, { primaryPending = false } = {}) => {
+  const reservations = loadWithStubs("src/lib/checkoutStockReservationAuthority.ts", db);
+  const render = async (buyerId, ids, amount, { primaryPending = false, directShops, retrieved } = {}) => {
     const page = loadWithStubs("src/app/checkout/success/page.tsx", {
       "next/link": { default: ({ href, children }) => createElement("a", { href }, children) },
       "next/navigation": { redirect() { throw new Error("Unexpected redirect"); } },
@@ -28,16 +29,25 @@ export function receiptPage(prisma) {
       "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: buyerId }) },
       "@/lib/checkoutStockReservationRepairState": repair,
       "@/lib/checkoutSuccessState": checkout,
+      "@/lib/checkoutStockReservationAuthority": reservations,
       "@/lib/orderTotals": totals,
       "@/lib/orderCheckoutReceiptAuthority": authority,
       "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: cents => "cents-" + cents },
       "@/lib/publicPaths": { publicListingPath: () => "/listing/example" },
       "@/lib/ratelimit": { safeRateLimitOpen: async () => ({ success: true }) },
-      "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async id => ({
-        id, currency: "usd", amount_total: amount, mode: "payment", livemode: false, status: "complete",
-        payment_status: primaryPending && id === ids[0] ? "unpaid" : "paid",
-        metadata: { buyerId, cartId: "cart", checkoutGroupId: "group", otherMakersInCart: "true" },
-      }) } } } },
+      "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async id => {
+        retrieved?.push(id);
+        return {
+          id, currency: "usd", amount_total: amount, mode: "payment", livemode: false, status: "complete",
+          payment_status: primaryPending && id === ids[0] ? "unpaid" : "paid",
+          ui_mode: "embedded", created: Math.floor(Date.now() / 1000),
+          metadata: {
+            buyerId, cartId: "cart", checkoutGroupId: "group", otherMakersInCart: "true",
+            sellerId: "seller_" + id, checkoutReservationId: "hold_" + id,
+            ...(directShops ? { multiSellerCheckout: "true", cartSellerCount: String(directShops) } : {}),
+          },
+        };
+      } } } } },
     }).default;
     return renderToStaticMarkup(await page({
       searchParams: Promise.resolve({ session_id: ids[0], session_ids: ids.slice(1).join(",") }),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as shippoHttp from "../src/lib/shippoHttp.ts";
 import { z } from "zod";
+import { checkCheckoutSessionGroup, cartReceiptSource } from "../src/lib/checkoutSuccessState.ts";
 import * as shippingToken from "../src/lib/shipping-token.ts";
 import { checkoutRouteFixture } from "./helpers/checkout-route-fixture.mjs";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -749,6 +750,43 @@ test("the paid group describes only the selected makers and rejects a changed se
     assert.equal(f.state.lines.length, 1);
     assert.equal(f.state.lines[0].quantity, 1);
   }
+});
+
+test("separate package checkout produces two sessions the direct receipt can verify", async () => {
+  const items = [line("oak", 2), line("maple", 1, { sellerId: "other" })];
+  const sessions = [];
+  const created = Math.floor(Date.now() / 1000);
+  for (const item of items) {
+    const sellerId = item.listing.sellerId;
+    // Quote reads filter to one seller. Checkout rechecks the full cart.
+    const quoteResult = await quote([item], { sellerId }, separatePlan);
+    assert.equal(quoteResult.rates.length, 1, quoteResult.error);
+    const rate = quoteResult.rates[0];
+    const fixture = checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", {
+      cartItems: items, shippingToken: separateToken, reservationId: "hold_" + sellerId,
+      createSession: async session => {
+        sessions.push(session);
+        return session;
+      },
+    });
+    const response = await fixture.post({
+      sellerId, checkoutSellerIds: ["seller", "other"], selectedRate: { ...rate, displayName: rate.label },
+    });
+    assert.equal(response.status, 200, JSON.stringify(await response.json()));
+    assert.equal(fixture.state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, sellerId === "seller" ? 12200 : 6100);
+  }
+  // Model only the provider's transition to paid and its distinct IDs.
+  const [earlier, last] = sessions.map((session, i) => ({
+    ...session, id: "cs_test_shop" + i, created, status: "complete", payment_status: "paid",
+  }));
+  const cartSource = cartReceiptSource(last);
+  assert.equal(cartSource?.shops, 2);
+  const checked = await checkCheckoutSessionGroup({
+    sessionIds: [earlier.id], buyerId: "buyer", cartId: last.metadata.cartId,
+    checkoutGroupId: last.metadata.checkoutGroupId, livemode: last.livemode, cartSource,
+    retrieveSession: async () => earlier,
+  });
+  assert.deepEqual(checked, [{ id: earlier.id, status: "same" }]);
 });
 
 test("a prepared maker session is reusable only for the same selected group regardless of order", async () => {

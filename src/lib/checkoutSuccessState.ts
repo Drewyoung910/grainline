@@ -35,8 +35,8 @@ export function checkoutSuccessSessionIds(input: {
   };
 }
 
-// Keep the primary even on very large carts. The partial flag is only a
-// display hint. It never changes which orders can be read or counted.
+// Keep the primary even on very large carts. A partial link limits discovery
+// to the supplied IDs. Every payment still needs independent verification.
 export function checkoutReceiptPath(sessionId: string, sessionIds: readonly string[], partial = false) {
   if (!isCheckoutSessionId(sessionId)) return "/account/orders";
   const handles = sessionIds.filter(isCheckoutSessionId);
@@ -84,20 +84,40 @@ export function resolveCheckoutReceipt(params: Parameters<typeof checkoutSuccess
 
 export type CheckoutSessionGroupCheck = { id: string; status: "same" | "foreign" | "unknown" };
 
+type ReceiptSession = {
+  id: string;
+  mode: string;
+  livemode: boolean;
+  status: string | null;
+  payment_status: string;
+  ui_mode?: string | null;
+  created?: number;
+  metadata: Record<string, string | undefined> | null;
+};
+
+// Use the same maker and reservation identities for links and redirects.
+// Only discovery needs a recent primary. Old receipt links remain usable.
+export function cartReceiptSource(session: ReceiptSession) {
+  const meta = session.metadata;
+  const shops = Number(meta?.cartSellerCount);
+  const created = session.created;
+  if (session.ui_mode !== "embedded" || meta?.multiSellerCheckout !== "true" ||
+      meta.listingId !== undefined || !meta.cartId?.trim() || !meta.checkoutReservationId?.trim() ||
+      !meta.checkoutGroupId?.trim() || meta.checkoutGroupId.length > 100 || !meta.sellerId?.trim() ||
+      !Number.isInteger(shops) || shops < 2 || shops > CHECKOUT_SUCCESS_SESSION_LIMIT ||
+      String(shops) !== meta.cartSellerCount || typeof created !== "number" || !Number.isSafeInteger(created) ||
+      created <= 0) return null;
+  return { sellerId: meta.sellerId, reservationId: meta.checkoutReservationId, shops, created };
+}
+
 export async function checkCheckoutSessionGroup(input: {
   sessionIds: readonly string[];
   buyerId: string;
   checkoutGroupId: string;
   cartId?: string;
   livemode: boolean;
-  retrieveSession: (sessionId: string) => Promise<{
-    id: string;
-    mode: string;
-    livemode: boolean;
-    status: string | null;
-    payment_status: string;
-    metadata: Record<string, string | undefined> | null;
-  }>;
+  cartSource?: ReturnType<typeof cartReceiptSource>;
+  retrieveSession: (sessionId: string) => Promise<ReceiptSession>;
 }): Promise<CheckoutSessionGroupCheck[]> {
   const results = await mapWithConcurrency(
     input.sessionIds,
@@ -119,13 +139,35 @@ export async function checkCheckoutSessionGroup(input: {
       if (!buyerId?.trim() || !checkoutGroupId?.trim() || cartId !== input.cartId) {
         return { id, status: "unknown" } as const;
       }
-      return { id, status: session.payment_status === "paid" ? "same" : "unknown" } as const;
+      if (session.payment_status !== "paid") return { id, status: "unknown" } as const;
+      const source = input.cartSource;
+      if (source) {
+        // One form per maker. All forms must be prepared within the
+        // first form’s 31-minute lifetime, even after a browser redirect.
+        const sibling = cartReceiptSource(session);
+        if (!sibling || sibling.sellerId === source.sellerId || sibling.shops !== source.shops ||
+            sibling.reservationId === source.reservationId || Math.abs(sibling.created - source.created) > 31 * 60) {
+          return { id, status: "unknown" } as const;
+        }
+        return { id, status: "same", shop: sibling } as const;
+      }
+      return { id, status: "same" } as const;
     },
   );
 
-  return results.map((result, index) => result.status === "fulfilled"
-    ? result.value
-    : { id: input.sessionIds[index]!, status: "unknown" });
+  // Never pick a winner by row order when two payments claim one shop or hold.
+  const shops = results.flatMap(r => r.status === "fulfilled" && r.value.shop ? [r.value.shop] : []);
+  const ambiguous = (input.cartSource && shops.length >= input.cartSource.shops) ||
+    new Set(shops.map(shop => shop.sellerId)).size !== shops.length ||
+    new Set(shops.map(shop => shop.reservationId)).size !== shops.length;
+  return results.map((result, index) => {
+    const id = input.sessionIds[index]!;
+    if (result.status === "rejected" || ambiguous) return { id, status: "unknown" };
+    const { status } = result.value;
+    // Preserve the legacy treatment of unrelated URL hints. Modern cart
+    // mismatches leave the group incomplete regardless of the ID source.
+    return { id, status: input.cartSource && status === "foreign" ? "unknown" : status };
+  });
 }
 
 // Splits the extra sessions from a success link. Only sessions Stripe
