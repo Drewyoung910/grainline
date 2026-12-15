@@ -581,7 +581,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
   const [resumeIssue, setResumeIssue] = React.useState<
-    "retry" | "delivery" | "interrupted" | "rate-limit" | "sign-in" | "separate-paid" | "changed-hold"
+    "retry" | "delivery" | "incomplete-paid" | "limited-paid" | "interrupted" | "rate-limit" | "sign-in" | "separate-paid" | "changed-hold"
     | { recentReceipt: string | null } | { receiptPath: string } | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
@@ -711,7 +711,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
   async function resumeOpenCartCheckout(
     signal: AbortSignal,
-    source: "check" | "handoff" = "check",
+    source: "check" | "handoff" | "paid-banner" = "check",
   ): Promise<ResumeCheckoutResult> {
     if (accountSignal.aborted || signal.aborted || !routeActiveRef.current || heldActionRef.current) return "aborted";
     heldActionRef.current = "lookup";
@@ -742,7 +742,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return "failed";
       }
       if (res.status === 429) {
-        setResumeIssue("rate-limit");
+        setResumeIssue(source === "paid-banner" ? "limited-paid" : "rate-limit");
         return "failed";
       }
       const data = await res.json();
@@ -775,7 +775,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         !heldCheckout || heldCheckout.sessionIds.some(id => ids.has(id));
       // Keep the orders reminder across refreshes. Only this group's
       // verified session IDs can affect progress, payment or receipts.
-      const paymentSeen = data.paymentSeen === true || heldCheckout?.paymentSeen ||
+      const paymentSeen = source === "paid-banner" || data.paymentSeen === true || heldCheckout?.paymentSeen ||
         (step === "payment" && clientSecrets[0]?.paymentSeen);
       // Keep session identity and the observed choice even if another tab
       // temporarily splits the lookup across independent checkout groups.
@@ -1031,7 +1031,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       return "resumed";
     } catch {
       if (generation !== resumeGenerationRef.current || signal.aborted || accountSignal.aborted) return "aborted";
-      setResumeIssue("retry");
+      setResumeIssue(source === "paid-banner" ? "incomplete-paid" : "retry");
       return "failed";
     } finally {
       if (generation === resumeGenerationRef.current && !signal.aborted && !accountSignal.aborted) {
@@ -1091,8 +1091,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         const empty = Array.isArray(data?.clientSecrets) && data.clientSecrets.length === 0 &&
           (data.processingSessions === undefined ||
             (Array.isArray(data.processingSessions) && data.processingSessions.length === 0));
-        if (empty && data?.paidCheckout === true && data.verificationRequired === true && data.separateCheckouts === undefined) {
-          setResumeIssue({ recentReceipt: null });
+        if (empty && data.verificationRequired === true && data.separateCheckouts === undefined) {
+          if (data.paymentSeen === true) setResumeIssue("incomplete-paid");
+          else if (data.paidCheckout === true) setResumeIssue({ recentReceipt: null });
+          else setResumeIssue("retry");
           return;
         }
         if (knownHold || !empty || data?.verificationRequired === true || data?.separateCheckouts !== undefined) setResumeIssue("retry");
@@ -1708,6 +1710,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     const signIn = resumeIssue === "sign-in";
     const changedHold = resumeIssue === "changed-hold";
     const interrupted = resumeIssue === "interrupted";
+    const paidBanner = resumeIssue === "incomplete-paid" || resumeIssue === "limited-paid";
     // The account lookup can lose a lock or find a newer checkout. Offer
     // a separate, read-only check of the original form or sole processing
     // payment. Never pick an unsubmitted sibling or join separate groups.
@@ -1721,13 +1724,17 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       : null;
     return (
       <CartEmptyState
-        title={interrupted ? "Checkout was interrupted"
+        title={paidBanner ? "A payment is confirmed"
+          : interrupted ? "Checkout was interrupted"
           : resumeIssue === "delivery" ? "We couldn’t confirm your delivery choice"
           : signIn ? "Sign in to check your payment"
           : changedHold ? "We couldn’t match this checkout"
           : "We couldn’t confirm your payment status"}
-        description={interrupted
-          ? "Some shops may still be in your cart. Check which payments are ready before continuing."
+        description={resumeIssue === "limited-paid"
+          ? "Wait a minute before checking the other shops. Check your orders before paying again."
+          : paidBanner
+          ? "We couldn’t verify every shop. Check payment status before paying again."
+          : interrupted ? "Some shops may still be in your cart. Check which payments are ready before continuing."
           : resumeIssue === "delivery"
             ? "Pickup or shipping no longer matches your selection. Check your orders before paying again. If this continues, contact support."
             : resumeIssue === "rate-limit"
@@ -1740,7 +1747,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           </Link>
         ) : (
           <button type="button" className="btn btn-primary" disabled={resumingCheckout}
-            onClick={() => void resumeOpenCartCheckout(routeSignal())}>
+            onClick={() => void resumeOpenCartCheckout(routeSignal(), paidBanner ? "paid-banner" : "check")}>
             Check payment status
           </button>
         )}

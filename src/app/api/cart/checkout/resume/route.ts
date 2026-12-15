@@ -162,6 +162,9 @@ export async function GET(req: Request) {
     // Fetch independently, then evaluate in cart order. Response timing must
     // never choose the payment group, address or first maker to display.
     const unheld = new Set<string>();
+    // Distinguish a missed optional lookup from a payment we know exists
+    // but cannot classify. The latter must never look like an empty cart.
+    let observedHold = false;
     const lookups = await mapWithConcurrency([...sellers], READ_CONCURRENCY, async ([sellerId, seller]) => {
       if (!cartId || !remaining() || failures >= liveFailureLimit) return "unknown";
       const checkoutLockKey = cartCheckoutLockKey(cartId, sellerId);
@@ -171,6 +174,7 @@ export async function GET(req: Request) {
           unheld.add(sellerId);
           return null;
         }
+        observedHold = true;
         const timeout = Math.min(LOOKUP_MS, remaining());
         if (!isReadyCheckoutLock(lock) || !timeout || failures >= liveFailureLimit) return "unknown";
         // Older locks without a reservation binding always go to Stripe.
@@ -286,10 +290,11 @@ export async function GET(req: Request) {
 
     // A partial list cannot authorize cleanup. A complete list spanning
     // different attempts cannot authorize a combined payment or receipt.
-    if (incomplete && (clientSecrets.length || processingSessions.length)) {
+    if (incomplete && observedHold) {
       return privateJson({
         verificationRequired: true, clientSecrets: [], completedSessionIds: [],
         processingSessions: [], shippingAddress: null,
+        ...(paid.size ? { paymentSeen: true } : {}),
       });
     }
     if (multipleCheckouts) {

@@ -2341,3 +2341,13 @@ Thirteen local Chrome scenarios passed with simulated services. At 393 and 1280 
 **Verification.** The 215-file selection passed 3,708 tests without skips. The installed Stripe SDK sent requests to a local fake transport. Tests cover empty optional fields, Unicode gift text, shipping tax and gift charges, ambiguous cancellation and Redis response loss. PostgreSQL 17 applied 471 migrations and passed the refund and participant checks. A second staged database passed cart and Buy Now submissions through signed webhook fixtures and the order writer, including variants, gift charges, two shops, four parcels, delayed completion and replay. TypeScript and scoped ESLint passed.
 
 **Remaining gates.** [Signed-in staging](deferred-launch-backlog.md#december-13-reservation-repair), actual provider behavior, mobile Safari, the full app build and CI remain open. These checks used synthetic users and payments.
+
+### December 15 incomplete cart payment checks
+
+**Local reproduction.** At baseline `545ce55c9`, the optional cart lookup skipped verification in six fixtures. The remaining shop had a provider timeout, a checkout still being prepared or a mismatched buyer. Each ran with and without a separate paid shop. The route returned no remaining form and sometimes a completed session. The preceding local candidate also lost the warning, although it had already removed completed IDs from discovery.
+
+**Change.** When any checkout hold was observed and the lookup is incomplete, return a check-required result with no session handles, credentials or address. A verified payment can add a reminder to check orders. This reminder alone cannot count as progress or identify a receipt. The cart keeps it through provider failures and rate limits. The existing full check decides which forms and completed sessions belong together. Ordinary initial loads without evidence of a hold remain optional. A failed full check still refuses to infer absence.
+
+**Verification.** The broader selection passed 3,712 tests without skips. TypeScript and scoped lint passed. The route and client handler tests cover all six fixtures, invalid payment status, elapsed form expiry, empty and expired holds, storage outage and recovery after timeout and throttling. In the recovered pair the only form was for the unpaid shop. The disposable PostgreSQL 17 rehearsal separately confirmed distinct charges, four parcels and both receipts through delayed and repeated events.
+
+**Remaining gates.** [Signed-in staging](deferred-launch-backlog.md#december-13-reservation-repair), real provider responses, browser acceptance, full build and CI remain open. No schema, permissions or payment provider configuration changed.

@@ -398,7 +398,7 @@ test("a failed lookup of the only recorded order cannot say checkout is absent",
   assert.doesNotMatch(await response.text(), /cs_prior|timed out/);
 });
 
-test("a slow or failing Stripe leaves the cart without the banner, not stuck", async () => {
+test("a provider timeout offers verification without an actionable payment handle", async () => {
   const subject = resumeRoute({ retrieveFails: true });
   const response = await subject.get("?open=1");
   assert.equal(response.status, 200);
@@ -2020,6 +2020,89 @@ test("bounded recovery treats a checkout still preparing as uncertain on the pay
   }
 });
 
+async function bannerActions(payload) {
+  const calls = [];
+  const scope = {
+    checkoutSignal, fetch: async () => Response.json(payload), heldCheckoutFromResume, checkoutAttemptRef: { current: 0 },
+    routeActiveRef: { current: true }, accountSignal: new AbortController().signal,
+    setResumeIssue: issue => calls.push(issue), setCheckingHeldCheckout: value => calls.push(value),
+    setHeldCheckout: () => calls.push("unexpected hold"),
+  };
+  const find = new Function(...Object.keys(scope),
+    `${compile(cartPageFunction("findHeldCheckout"))}; return findHeldCheckout;`)(...Object.values(scope));
+  await find(new AbortController().signal);
+  return calls;
+}
+
+for (const paid of [false, true]) {
+  test("an uncertain last shop needs a payment check, paid sibling=" + paid, async () => {
+    for (const failure of ["provider", "preparing", "identity", "invalid", "expired clock"]) {
+      const shops = checkoutSellers(2).slice(paid ? 0 : 1);
+      if (paid) Object.assign(shops[0], { status: "complete", paymentStatus: "paid" });
+      const last = shops.at(-1);
+      if (failure === "identity") last.metadata.buyerId = "another";
+      if (failure === "preparing") last.lockState = "preparing";
+      if (failure === "invalid") last.paymentStatus = "unknown";
+      const subject = resumeRoute({
+        sessionConfigs: shops,
+        sessionOverrides: failure === "expired clock" ? { expires_at: 1 } : {},
+        beforeRetrieve: id => {
+          if (failure === "provider" && id === last.sessionId) throw Error("Timeout");
+        },
+      });
+      const payload = await (await subject.get("?open=1")).json();
+      assert.deepEqual(await bannerActions(payload), [paid ? "incomplete-paid" : "retry", false], failure);
+      assert.deepEqual(payload, {
+        verificationRequired: true, ...(paid ? { paymentSeen: true } : {}),
+        clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+      });
+      assert.equal(subject.state.completedLookups, 0);
+      assert.equal((await subject.get()).status, 503);
+    }
+  });
+}
+
+test("a payment recheck retries the unknown shop and only offers its verified form", async () => {
+  const shops = checkoutSellers(2);
+  Object.assign(shops[0], { status: "complete", paymentStatus: "paid" });
+  let unavailable = true;
+  const subject = resumeRoute({ sessionConfigs: shops, beforeRetrieve: id => {
+    if (unavailable && id === shops[1].sessionId) throw Error("Timeout");
+  } });
+  assert.deepEqual(await bannerActions(await (await subject.get("?open=1")).json()), ["incomplete-paid", false]);
+  const issues = [], forms = [], payments = [];
+  const scope = withCheckoutRefs({
+    fetch: () => issues.length === 1 ? new Response(null, { status: 429 }) : subject.get(),
+    setError() {}, setResumingCheckout() {}, setHeldCheckout() {},
+    setShippingAddress() {}, setStep() {}, router: { replace() {} },
+    setResumeIssue: value => issues.push(value),
+    setClientSecrets: value => forms.push(...value.map(form => form.sessionId)),
+    setCompletedSessionIds: value => payments.push(...value),
+  });
+  const resume = new Function(...Object.keys(scope),
+    `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`)(...Object.values(scope));
+  const check = () => resume(new AbortController().signal, "paid-banner");
+  assert.equal(await check(), "failed");
+  assert.deepEqual(issues, ["incomplete-paid"]);
+  assert.equal(await check(), "failed");
+  assert.deepEqual(issues, ["incomplete-paid", "limited-paid"]);
+  assert.deepEqual(forms, []);
+  assert.deepEqual(payments, []);
+  unavailable = false;
+  assert.equal(await check(), "resumed");
+  assert.deepEqual(issues, ["incomplete-paid", "limited-paid", null]);
+  assert.deepEqual(forms, ["cs_1"]);
+  assert.deepEqual(payments, ["cs_0"]);
+});
+
+test("absent and expired holds still allow normal cart review", async () => {
+  for (const subject of [
+    resumeRoute({ sessionConfigs: [], unheldSellers: ["seller"] }),
+    resumeRoute({ beforeLock: () => { throw Error("Unavailable"); } }),
+    resumeRoute({ sessionOverrides: { status: "expired" } }),
+  ]) assert.deepEqual(await bannerActions(await (await subject.get("?open=1")).json()), [false]);
+});
+
 test("bounded recovery never offers cancellation of only the known part of a checkout", async () => {
   for (const failure of ["lock", "provider", "mismatch", "preparing"]) {
     const sessionConfigs = checkoutSellers(2);
@@ -2039,17 +2122,7 @@ test("bounded recovery never offers cancellation of only the known part of a che
     assert.equal(payload.verificationRequired, true, failure);
     assert.equal(heldCheckoutFromResume(payload), null);
     assert.doesNotMatch(JSON.stringify(payload), /cs_|Address 0|another|Lock read failed/);
-    const calls = [];
-    const scope = {
-      checkoutSignal, fetch: async () => Response.json(payload), heldCheckoutFromResume, checkoutAttemptRef: { current: 0 },
-      routeActiveRef: { current: true }, accountSignal: new AbortController().signal,
-      setResumeIssue: issue => calls.push(issue), setCheckingHeldCheckout: value => calls.push(value),
-      setHeldCheckout: () => calls.push("unexpected hold"),
-    };
-    const find = new Function(...Object.keys(scope),
-      `${compile(cartPageFunction("findHeldCheckout"))}; return findHeldCheckout;`)(...Object.values(scope));
-    await find(new AbortController().signal);
-    assert.deepEqual(calls, ["retry", false]);
+    assert.deepEqual(await bannerActions(payload), ["retry", false]);
     assert.equal((await subject.get()).status, 503);
   }
 });
