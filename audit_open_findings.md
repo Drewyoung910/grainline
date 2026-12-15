@@ -1,5 +1,11 @@
 # Grainline Open Audit Findings
 
+## 2026-12-15 — PR 845 integration checks
+
+- Run 49648909369 failed at the email service source check. Its ops-health assertion expected the obsolete one-argument call. Check the result, job name and legacy lengths together. Keep both approved analytics wrapper assertions intact.
+- Consolidating seller actions exposed an incompatible refund receipt. Preserve refundPending and return the authorized order and currency so the panel can verify them. Share the action lock across label, fulfillment and refund controls. Pause pickup and shipping while an unconfirmed seller claim has no receipt. Keep a matching partial refund distinct from a full refund hold.
+- Recheck label eligibility after the carrier lookup. Keep shipment history visible. Local integration passed 201 checks, type checking and scoped lint. Full-chain CI and the remaining package conversion are separate.
+
 ## 2026-12-15 — Follow-up candidate above PR 844
 
 - Messaging and form work at 27abdc5ee keeps drafts on uncertain sends, validates attachment paths and prevents pending actions from firing again. The first fixture lacked the Next navigation and React context ports. After correcting it, 1,321 selected checks passed.

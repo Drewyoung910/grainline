@@ -9,7 +9,7 @@ import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 const require = createRequire(import.meta.url);
 const path = "src/app/api/orders/[id]/label/route.ts";
 
-function fixture({ limited }) {
+function fixture({ limited, recheck }) {
   const state = { shippoCalls: 0, proofs: 0 };
   const downloadLimiter = { name: "download" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -32,10 +32,13 @@ function fixture({ limited }) {
       rateLimitResponse: (_reset, message) => Response.json({ error: message }, { status: 429 }),
     },
     "@/lib/orderLabelAuthority": {
-      sellerLabelDownload: async () => {
+      sellerLabelDownload: async input => {
+        assert.equal(input.actorUserId, 'maker');
+        assert.equal(input.orderId, 'order');
         state.proofs += 1;
+        if (state.proofs > 1 && recheck) return recheck;
         return {
-          outcome: "ready", transactionId: "tx", rateObjectId: "rate", amountCents: 500, currency: "usd",
+          outcome: "ready", orderId: "order", transactionId: "tx", rateObjectId: "rate", amountCents: 500, currency: "usd",
         };
       },
       isValidProviderLabelUrl: () => true,
@@ -81,6 +84,23 @@ test("an ordinary download still redirects to the label", async () => {
   const subject = fixture({ limited: false });
   const response = await subject.download();
   assert.equal(response.status, 302);
+  assert.equal(subject.state.proofs, 2);
   assert.equal(response.headers.get("location"), "https://labels.example/label.pdf");
   assert.equal(subject.state.shippoCalls, 1);
+});
+
+test("a hold or changed label during carrier retrieval prevents a stale redirect", async () => {
+  const issued = { outcome: "ready", orderId: "order", transactionId: "tx", rateObjectId: "rate", amountCents: 500, currency: "usd" };
+  for (const recheck of [
+    { outcome: "unauthorized" }, { outcome: "conflict", reason: "label_unavailable" },
+    { ...issued, transactionId: "replacement" }, { ...issued, rateObjectId: "other" },
+    { ...issued, amountCents: 501 }, { ...issued, currency: "cad" },
+  ]) {
+    const subject = fixture({ recheck });
+    const response = await subject.download();
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.has("location"), false);
+    assert.equal(subject.state.shippoCalls, 1);
+    assert.equal(subject.state.proofs, 2);
+  }
 });

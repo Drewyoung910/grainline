@@ -44,6 +44,7 @@ export function orderRefundPresentation(input: {
   paid: boolean;
   orderTotalCents: number;
   currency: string;
+  claimPending?: boolean;
   recordedCents: number | null | undefined;
   refundRecorded: boolean;
   outcome: Readonly<{ amountCents: number | null; status: string | null; currency: string }> | null | undefined;
@@ -58,7 +59,7 @@ export function orderRefundPresentation(input: {
     || outcome.amountCents > orderTotalCents
     || outcome.amountCents !== amount
   );
-  const paymentState = orderPaymentPresentationState({
+  const paymentState = input.paid && input.claimPending ? "REFUND_PROCESSING" : orderPaymentPresentationState({
     paid: input.paid,
     orderTotalCents,
     refundRecorded: input.refundRecorded,
@@ -72,7 +73,7 @@ export function orderRefundPresentation(input: {
     conflict,
     // Preserve tracking and delivery history once fulfillment has started.
     refundHold: paymentState === "REFUND_PROCESSING"
-      && (conflict || (orderTotalCents > 0 && (amount ?? 0) >= orderTotalCents))
+      && (input.claimPending || conflict || (orderTotalCents > 0 && (amount ?? 0) >= orderTotalCents))
       && ((input.fulfillmentStatus ?? "PENDING") === "PENDING" || input.fulfillmentStatus === "READY_FOR_PICKUP"),
   };
 }

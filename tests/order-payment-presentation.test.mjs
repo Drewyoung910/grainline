@@ -61,8 +61,8 @@ describe("order payment presentation", () => {
       2,
     );
     assert.ok(
-      refundPanel.includes("if (providerRefundPending || (result?.pending") &&
-      refundPanel.indexOf("if (providerRefundPending || (result?.pending")
+      refundPanel.includes("if (providerRefundPending)") &&
+      refundPanel.indexOf("if (providerRefundPending)")
         < refundPanel.indexOf('if (refundState === "RECORDED")'),
       "provider-pending copy must take precedence over locally recorded copy",
     );

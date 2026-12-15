@@ -155,7 +155,7 @@ describe("retention and ops-health follow-ups", () => {
     assert.match(source, /staleSvixWebhookBefore/);
     assert.match(source, /staleAccountDeletionSideEffectBefore/);
     assert.match(source, /RECENT_COMPLETED_CRON_RUN_SCAN_LIMIT = 50/);
-    assert.match(source, /cronRunPartialIssueSummary\(run\.result\)/);
+    assert.match(source, /cronRunPartialIssueSummary\(run\.result, run\.jobName, run\.legacyLengths\)/);
     assert.match(source, /partialFailureCronRunCount/);
     assert.match(source, /partialCronRunIssueCount/);
     assert.match(source, /partialFailureCronRuns/);

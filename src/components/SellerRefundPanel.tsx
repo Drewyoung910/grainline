@@ -1,6 +1,7 @@
 // src/components/SellerRefundPanel.tsx
 "use client";
 
+import { useSellerOrderActions } from "@/components/SellerOrderActions";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -28,15 +29,14 @@ export default function SellerRefundPanel({
   providerRefundPending,
 }: Props) {
   const router = useRouter();
-  const submitting = React.useRef(false);
   const [confirming, setConfirming] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const [result, setResult] = React.useState<{ refundAmountCents: number; pending: boolean } | null>(null);
+  const actions = useSellerOrderActions();
+  const [feedback, setFeedback] = React.useState<"recorded" | "pending" | "unknown" | { error: string } | null>(null);
   const refundProcessing = refundState === "PROCESSING" || refundState === "AMBIGUOUS";
   const refundAmbiguous = refundState === "AMBIGUOUS";
 
-  if (providerRefundPending || (result?.pending && refundState !== "RECORDED" && !refundAmbiguous)) {
+  if (providerRefundPending) {
     return (
       <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <div className="font-semibold">Refund processing</div>
@@ -47,29 +47,28 @@ export default function SellerRefundPanel({
     );
   }
 
-  if (refundAmbiguous || (refundProcessing && !result)) {
+  if (refundState === "PROCESSING" && feedback) return statusNotice();
+
+  if (refundProcessing) {
     return (
       <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <div className="font-semibold">{refundAmbiguous ? "Refund needs review" : "Refund processing"}</div>
         <div className="mt-1">
           {refundAmbiguous
             ? "Stripe refund status is unclear. Staff must reconcile this order before another refund is attempted."
-            : "This refund hasn’t finished. If it was interrupted, try again here so Grainline can check the existing request."}
+            : "The refund is awaiting confirmation. If the request was interrupted, you can retry the existing attempt."}
         </div>
-        {/* After a recoverable failure the server allows the same refund to
-            be retried, and refuses it while one is still in flight. */}
         {!refundAmbiguous && (
           <div className="mt-3 space-y-2">
             <button
               type="button"
               onClick={() => void submitFullRefund()}
-              disabled={loading}
+              disabled={actions.busy}
               aria-busy={loading || undefined}
               className="btn btn-secondary btn-sm"
             >
               {loading ? "Checking…" : "Try the refund again"}
             </button>
-            {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
           </div>
         )}
       </div>
@@ -87,53 +86,60 @@ export default function SellerRefundPanel({
     );
   }
 
-  if (result) {
+  // Only the refreshed order can display a completed refund. Local state
+  // survives router.refresh(), so never let a response override a staff hold.
+  if (feedback) return statusNotice();
+
+  function statusNotice() {
     return (
-      <div className="rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
-        <div className="font-semibold">Refund issued successfully</div>
-        <div>Amount refunded: {fmtMoney(result.refundAmountCents, currency)}</div>
+      <div role="status" className="card-section space-y-3 p-4 text-sm">
+        {feedback && typeof feedback === "object" ? (
+          <p role="alert">{feedback.error}</p>
+        ) : (
+          <p>{feedback === "unknown"
+            ? "We couldn’t confirm the result. Check the order before trying again."
+            : feedback === "pending"
+              ? "Refund submitted. We’re waiting for confirmation."
+              : "Refund recorded. Updating this order…"}</p>
+        )}
+        <p>Wait for confirmation before shipping or handing over the order.</p>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
+          Check refund status
+        </button>
       </div>
     );
   }
 
   async function submitFullRefund() {
-    if (submitting.current) return;
-    submitting.current = true;
+    // One submission per loaded order. A dropped response can still mean money moved.
+    if (!actions.begin()) return;
     setLoading(true);
-    setError(null);
     try {
       const res = await fetch(`/api/orders/${orderId}/refund`, {
         method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout?.(75_000),
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ type: "FULL" }),
       });
-      let data: Record<string, unknown> | null = null;
-      try {
-        data = await res.json();
-      } catch {
-        // Non-JSON response.
+      const data = await res.json();
+      if (res.status === 200 && data?.ok === true && data.orderId === orderId
+          && data.refundAmountCents === orderTotalCents && data.currency === currency.toLowerCase()
+          && typeof data.refundPending === "boolean") {
+        setFeedback(data.refundPending ? "pending" : "recorded");
+      } else if (!res.ok && res.status < 500 && typeof data?.error === "string" && data.error) {
+        // A conflict can mean staff now own the refund. A delayed or failed
+        // refresh must not leave a second submission beside that warning.
+        setFeedback({ error: data.error });
+      } else {
+        setFeedback("unknown");
       }
-      if (!res.ok && typeof data?.error === "string" && data.error) {
-        setError(data.error);
-        return;
-      }
-      if (!res.ok || data?.ok !== true || typeof data.refundAmountCents !== "number" ||
-          !Number.isSafeInteger(data.refundAmountCents) || data.refundAmountCents <= 0) {
-        throw new Error("Unconfirmed refund response");
-      }
-      setResult({
-        refundAmountCents: data.refundAmountCents,
-        pending: data.refundPending !== false,
-      });
     } catch {
-      setError("We couldn’t confirm the refund status. Check the order before trying again. Don’t issue a separate refund.");
+      setFeedback("unknown");
     } finally {
-      // A lost response can follow a committed refund. Recheck fulfillment
-      // controls and the claim before the next interaction.
       setConfirming(false);
-      submitting.current = false;
-      router.refresh();
       setLoading(false);
+      router.refresh();
     }
   }
 
@@ -152,18 +158,11 @@ export default function SellerRefundPanel({
         fulfillment, and inventory stay consistent.
       </p>
 
-      {error && (
-        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-          {error}
-        </div>
-      )}
-
       {!confirming ? (
         <button
-          onClick={() => {
-            setConfirming(true);
-            setError(null);
-          }}
+          type="button"
+          disabled={actions.busy}
+          onClick={() => setConfirming(true)}
           className="btn btn-secondary btn-sm justify-center"
         >
           Refund in full ({fmtMoney(orderTotalCents, currency)})
@@ -176,15 +175,17 @@ export default function SellerRefundPanel({
           </p>
           <div className="flex gap-2">
             <button
+              type="button"
               onClick={submitFullRefund}
-              disabled={loading}
+              disabled={actions.busy}
               className="btn btn-danger-solid btn-sm justify-center"
             >
               {loading ? "Processing…" : "Confirm full refund"}
             </button>
             <button
+              type="button"
               onClick={() => setConfirming(false)}
-              disabled={loading}
+              disabled={actions.busy}
               className="btn btn-secondary btn-sm justify-center"
             >
               Go back

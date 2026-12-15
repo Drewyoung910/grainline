@@ -283,6 +283,8 @@ export async function POST(
     }
     return privateJson({
       ok: true,
+      orderId,
+      currency: refundClaim.currency,
       refundAmountCents,
       refundPending: !isFinalRefundStatus(refundProviderEvidence?.refundStatus),
     });

@@ -15,12 +15,15 @@ function load(path, ports, fetch) {
   return exports;
 }
 
+import { sellerOrderActions } from "./helpers/seller-order-actions.mjs";
+
 function panelFixture(reply) {
   let cursor;
   const values = [];
   const calls = { posts: 0, refreshes: 0 };
   const jsx = (type, props) => ({ type, props });
   const Panel = load("src/components/SellerRefundPanel.tsx", {
+    "@/components/SellerOrderActions": sellerOrderActions(),
     react: {
       useRef: initial => values[cursor++] ??= { current: initial },
       useState(initial) {
@@ -55,10 +58,10 @@ function panelFixture(reply) {
 
 test("seller panel suppresses same-tick duplicates and only reports confirmed success", async () => {
   for (const refundPending of [true, false, undefined]) {
-    const p = panelFixture(() => Response.json({ ok: true, refundAmountCents: 5000, refundPending }));
+    const p = panelFixture(() => Response.json({ ok: true, orderId: "order", currency: "usd", refundAmountCents: 5000, refundPending }));
     await p.submit();
     assert.deepEqual(p.calls, { posts: 1, refreshes: 1 });
-    assert.match(p.text(), refundPending === false ? /issued successfully/ : /Refund processing/);
+    assert.match(p.text(), refundPending === false ? /Refund recorded/ : refundPending ? /waiting for confirmation/ : /Check the order/);
     assert.match(p.text({ refundState: "AMBIGUOUS" }), /needs review/);
     assert.match(p.text({ providerRefundPending: true }), /Refund processing/);
     assert.match(p.text({ refundState: "RECORDED" }), /Refund issued/);

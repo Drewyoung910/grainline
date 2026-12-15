@@ -47,7 +47,7 @@ function route() {
     "@/lib/orderFulfillmentFinalization": {
       finalizeSellerOrderFulfillment: async (input) => {
         state.finalized.push(input);
-        return { outcome: "ok" };
+        return { outcome: "changed", orderId: input.orderId, action: input.action };
       },
     },
   };
@@ -62,9 +62,9 @@ function route() {
   const params = { params: Promise.resolve({ id: "order" }) };
   return {
     state,
-    postJson: (body) => exports.POST(new Request("https://example.test/f", {
+    postJson: (body, headers = {}) => exports.POST(new Request("https://example.test/f", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
     }), params),
     postText: () => exports.POST(new Request("https://example.test/f", {
@@ -96,4 +96,17 @@ test("an ordinary pickup step still goes through", async () => {
   const response = await subject.postJson({ action: "ready_for_pickup" });
   assert.equal(response.status, 303);
   assert.equal(subject.state.finalized.length, 1);
+});
+
+test("interactive fulfillment gets the exact updated order and action, notes keep the redirect", async () => {
+  const subject = route();
+  const header = { "X-Grainline-Receipt": "1" };
+  for (const action of ["ready_for_pickup", "shipped"]) {
+    const response = await subject.postJson(action === "shipped"
+      ? { action, trackingCarrier: "UPS", trackingNumber: "1Z999AA10123456784" } : { action }, header);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, orderId: "order", action, packageId: null });
+  }
+  const notes = await subject.postJson({ action: "update_notes", sellerNotes: "packed" }, header);
+  assert.equal(notes.status, 303);
 });

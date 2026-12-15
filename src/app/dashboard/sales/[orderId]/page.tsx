@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
+import SellerOrderActions from "@/components/SellerOrderActions";
 import LabelSection from "@/components/LabelSection";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
@@ -178,7 +179,9 @@ export default async function SellerOrderDetailPage({
     activeCase?.resolution === "REFUND_FULL"
     || activeCase?.resolution === "REFUND_PARTIAL";
   const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
+  const claimPending = sellerRefundState === "PROCESSING" || sellerRefundState === "AMBIGUOUS";
   const { paymentState, refundCents, refundHold, conflict } = orderRefundPresentation({
+    claimPending,
     paid: order.paidAt != null,
     orderTotalCents: orderTotal,
     currency: order.currency,
@@ -193,9 +196,17 @@ export default async function SellerOrderDetailPage({
     paymentState,
     status,
   );
+  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
+  const allowLabelDownload = !!order.paidAt && !caseUnresolved && !order.buyerDataPurgedAt
+    && !claimPending && !conflict && !deauthorizedReviewHold && paymentState !== "FULLY_REFUNDED"
+    && !(refundProcessing && (refundCents ?? 0) >= orderTotal);
+  const actionKey = [
+    order.id, orderTotal, currency, sellerRefundState, paymentState, status,
+    order.labelStatus, caseUnresolved, deauthorizedReviewHold,
+  ].join(":");
   const buyerId = order.buyerId ?? "";
   const meId = me.id;
   const caseReplyUnavailableReason =
@@ -241,7 +252,7 @@ export default async function SellerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          "Refund confirmation is pending. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
+          claimPending ? "Fulfillment is on hold. Check the refund status before shipping or handing over this order." : "Refund confirmation is pending. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
@@ -260,6 +271,7 @@ export default async function SellerOrderDetailPage({
       </div>
 
       <OrderTimeline
+        fulfillmentStopped={fulfillmentStopped}
         placedAt={order.createdAt}
         shippedAt={order.shippedAt}
         deliveredAt={order.deliveredAt}
@@ -597,15 +609,17 @@ export default async function SellerOrderDetailPage({
 
       {/* Fulfillment context */}
       {isPickup ? (
-        <div className="card-section px-4 py-3 text-sm">
-          <div className="font-medium text-neutral-800">Local pickup selected</div>
-          <div className="text-neutral-700">Coordinate pickup with the buyer via Messages.</div>
-          {order.pickupReadyAt && (
-            <div className="mt-2 text-neutral-600">
-              Ready for pickup since <LocalDate date={order.pickupReadyAt} />
-            </div>
-          )}
-        </div>
+        !fulfillmentStopped && status !== "PICKED_UP" && (
+          <div className="card-section px-4 py-3 text-sm">
+            <div className="font-medium text-neutral-800">Local pickup selected</div>
+            <div className="text-neutral-700">Coordinate pickup with the buyer via Messages.</div>
+            {order.pickupReadyAt && (
+              <div className="mt-2 text-neutral-600">
+                Ready for pickup since <LocalDate date={order.pickupReadyAt} />
+              </div>
+            )}
+          </div>
+        )
       ) : shippingDetailsPurged && order.buyerDataPurgedAt ? (
         <div className="card-section px-4 py-3 text-sm">
           <div className="font-medium text-neutral-800">Shipping details purged</div>
@@ -660,7 +674,7 @@ export default async function SellerOrderDetailPage({
               </div>
             );
           })()}
-          {order.estimatedDeliveryDate && (
+          {order.estimatedDeliveryDate && !fulfillmentStopped && (
             <div className="mt-1 text-xs text-neutral-500">
               {estimateHasPassed || status === "DELIVERED" || order.deliveredAt
                 ? "Original estimate:"
@@ -671,6 +685,7 @@ export default async function SellerOrderDetailPage({
         </div>
       ) : null}
 
+      <SellerOrderActions key={actionKey}>
       {/* Refund panel — shown when order is paid and not already fully refunded (by seller or admin) */}
       {/* A purchased label always makes the seller refund refuse (LABEL_BLOCKED
           in grainline_seller_refund_preflight), so say so instead of a button. */}
@@ -742,6 +757,7 @@ export default async function SellerOrderDetailPage({
               {method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
                 <div className="space-y-4">
                   <LabelSection
+                    allowDownload={allowLabelDownload}
                     orderId={order.id}
                     labelStatus={order.labelStatus ?? null}
                     labelCarrier={order.labelCarrier ?? null}
@@ -770,6 +786,7 @@ export default async function SellerOrderDetailPage({
           )}
         </section>
       )}
+      </SellerOrderActions>
 
       {/* Seller notes */}
       <section className="card-section p-4 space-y-3">
