@@ -757,6 +757,11 @@ export default async function BuyerOrderDetailPage({
           A refund is awaiting confirmation. If you need help with this order,{" "}
           <Link href="/support" className="underline hover:text-neutral-900">contact support</Link>.
         </div>
+      ) : order.caseOpenLabelBlocked && order.paidAt && !hasRefund ? (
+        <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
+          You can’t open a case on this order right now. Need help with a late or missing package?{" "}
+          <Link href="/support" className="underline hover:text-neutral-900">Contact Grainline support</Link> with your order number.
+        </div>
       ) : !isTerminal || deliveryInFuture ? (
         deliveryInFuture && !hasRefund && order.paidAt != null && !order.caseOpenLabelBlocked ? (
           <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">

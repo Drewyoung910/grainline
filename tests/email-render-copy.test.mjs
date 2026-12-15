@@ -342,6 +342,80 @@ describe("refund notices follow the evidence at recording time", () => {
 });
 
 describe("buyer shipment tracking", () => {
+  for (const label of [false, true]) {
+    it((label ? "purchased" : "manual") + " postage sends only the final shipment email and keeps tracking on the order", async () => {
+      const events = [], jobs = [], notices = [];
+      const purchase = {
+        orderId: "order-1", claimId: "order-label-claim:311bdd68-3e39-4474-8d23-485d4387db6b",
+        claimGeneration: 1, transactionId: "transaction", rateObjectId: "rate", amountCents: 6100, currency: "usd",
+      };
+      const shipment = { ...purchase, carrier: "UPS", trackingNumber: "FINAL123", action: "shipped",
+        buyerUserId: "buyer", buyerEmail: "buyer@example.com", auditLogId: "audit",
+        trackingCarrier: "UPS", previousStatus: "PENDING", newStatus: "SHIPPED", labelPurchasedAt: "2026-12-12",
+        clawbackGeneration: 0, clawbackStatus: "NOT_REQUIRED" };
+      let result;
+      const tx = { $queryRaw: async () => [{ result }] };
+      const port = {
+        "@prisma/client": { Prisma: { sql: () => ({}) } },
+        "@/lib/dbUserContextState": { normalizeDbUserContextUserId: id => id },
+        "@/lib/money": await import("../src/lib/money.ts"),
+        "@/lib/textLength": await import("../src/lib/textLength.ts"),
+      };
+      const services = {
+        "@/lib/db": { prisma: { $transaction: async run => {
+          const value = await run(tx);
+          events.push("commit");
+          return value;
+        } } },
+        "@/lib/email": email,
+        "@/lib/shippoRateEvidence": await import("../src/lib/shippoRateEvidence.ts"),
+        "@/lib/orderLabelAuthority": loadWithStubs("src/lib/orderLabelAuthority.ts", port),
+        "@/lib/orderFulfillmentAuthority": loadWithStubs("src/lib/orderFulfillmentAuthority.ts", port),
+        "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { ORDER_FULFILLMENT: "ORDER_FULFILLMENT" } },
+        "@/lib/notifications": { createNotificationOrThrow: async (notice, client) => {
+          assert.equal(client, tx);
+          notices.push(notice);
+        } },
+        "@/lib/emailOutbox": {
+          enqueueEmailOutboxOnce: async (job, client) => {
+            assert.equal(client, tx);
+            jobs.push(job);
+            events.push("reserve");
+            return { job: { id: "mail" } };
+          },
+          processEmailOutboxJobById: async id => events.push(id),
+        },
+      };
+      const finalize = label
+        ? loadWithStubs("src/lib/orderLabelFinalization.ts", services).finalizeSellerLabelProviderResult
+        : loadWithStubs("src/lib/orderFulfillmentFinalization.ts", services).finalizeSellerOrderFulfillment;
+      const submit = packageId => finalize(label
+        ? { ...purchase, actorUserId: "seller", outcome: "SUCCESS" }
+        : { actorUserId: "seller", orderId: "order-1", packageId, action: "shipped", trackingCarrier: "UPS", trackingNumber: "FINAL123" });
+      result = label ? { ...shipment, outcome: "recorded", fulfillmentStatus: "PENDING", multiplePackages: true }
+        : { outcome: "package_recorded", packageId: "first", orderId: "order-1" };
+      await submit("first");
+      assert.deepEqual(events, ["commit"]);
+      assert.equal(notices.length, 0);
+      result = label ? { ...shipment, outcome: "recorded", fulfillmentStatus: "SHIPPED", multiplePackages: true }
+        : { ...shipment, outcome: "changed" };
+      await submit("last");
+      assert.deepEqual(events, ["commit", "reserve", "commit", "mail"]);
+      assert.equal(jobs.length, 1);
+      assert.equal(jobs[0].to, "buyer@example.com");
+      assert.equal(jobs[0].templateName, "order_shipped");
+      assert.match(jobs[0].html, /dashboard\/orders\/order-1/);
+      assert.match(jobs[0].html, /confirm delivery only after/);
+      assert.doesNotMatch(jobs[0].html, /FINAL123|Track your package/);
+      if (!label) assert.equal(notices[0].body, "Your order has been shipped");
+
+      // Legacy single-shipment receipts still include direct carrier tracking.
+      result = { ...result, auditLogId: "legacy-audit", multiplePackages: false };
+      await submit(undefined);
+      assert.match(jobs[1].html, /tracknum=FINAL123/);
+    });
+  }
+
   const base = { order: { id: "order-1" }, buyer: { email: "buyer@example.com" } };
   it("keeps unknown carrier tracking readable without sending it to a search engine", () => {
     for (const carrier of [null, "Other", "Local UPS partner"]) {

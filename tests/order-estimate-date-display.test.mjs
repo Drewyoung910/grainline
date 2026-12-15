@@ -600,6 +600,25 @@ test("package tracking survives a full refund hold without offering a label to s
   }
 });
 
+test("a postage hold gives the buyer a direct support path even when the maker is reachable", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-11T12:00:00Z") });
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, labelStatus: "PURCHASED", caseOpenLabelBlocked: true });
+  for (const sellerUserId of ["maker", null]) {
+    for (const estimatedDeliveryDate of [pending.estimatedDeliveryDate, null, new Date("2026-11-15T12:00:00Z")]) {
+      const { html } = await detail("buyer", { ...pending, sellerUserId, estimatedDeliveryDate });
+      assert.match(html, /can’t open a case on this order right now/i);
+      assert.match(html, /href="\/support"[^>]*>Contact Grainline support<\/a> with your order number/);
+      assert.equal(html.includes("/messages/new?to=maker"), !!sellerUserId);
+      assert.doesNotMatch(html, /You can open a case on eligible orders/);
+    }
+  }
+  for (const patch of [{ caseOpenLabelBlocked: false }, { sellerRefundState: "PROCESSING" },
+    { estimatedDeliveryDate: new Date("2026-09-01") }]) {
+    const { html } = await detail("buyer", { ...pending, ...patch });
+    assert.doesNotMatch(html, /can’t open a case on this order right now/i);
+  }
+});
+
 test("replacement tracking takes the original box position without reviving a voided label", async () => {
   const shipped = order({ labelStatus: "PURCHASED" });
   shipped.items[0].quantity = 2;
