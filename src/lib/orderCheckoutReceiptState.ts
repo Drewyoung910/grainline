@@ -1,4 +1,4 @@
-import { orderPaymentPresentationLabel, orderPaymentPresentationState, isFinalRefundStatus } from "./orderPaymentPresentation.ts";
+import { buyerPaymentPresentation } from "./orderPaymentPresentation.ts";
 import { orderTotalCents } from "./orderTotals.ts";
 import { participantPaymentFromRow, participantOrderItemsFromValue, type ParticipantOrderItem } from "./orderParticipantDetailState.ts";
 import { isTextWithinCodePointRange } from "./textLength.ts";
@@ -35,26 +35,12 @@ export function presentCheckoutReceipt(
 ): OrderCheckoutReceipt {
   const total = orderTotalCents(receipt);
   if (!Number.isSafeInteger(total)) throw new TypeError("Checkout receipt total is invalid");
-  const amount = refund?.amountCents;
-  const final = isFinalRefundStatus(refund?.status);
-  const needsReview = sellerRefundState === "AMBIGUOUS"
-    || (refund && refund.currency !== receipt.currency)
-    || (final && (!amount || amount > total || (sellerRefundAmountCents != null && sellerRefundAmountCents !== amount)));
-  if (needsReview) return { ...receipt, notice: "Refund needs review" };
-  if (!refund && sellerRefundState === "RECORDED") {
-    return { ...receipt, notice: "Refund recorded" };
-  }
-  const state = orderPaymentPresentationState({
-    paid: true,
-    claimPending: sellerRefundState === "PROCESSING",
-    orderTotalCents: total,
-    refundAmountCents: amount,
-    refundRecorded: sellerRefundState === "RECORDED",
-    providerRefundStatus: refund?.status,
-  });
-  const notice = state === "PAID"
-    ? (reviewNeeded ? "Order under review" : null)
-    : orderPaymentPresentationLabel(state, refund?.status);
+  const { paymentState, paymentLabel, providerStatus } = buyerPaymentPresentation(
+    { ...receipt, reviewNeeded, sellerRefundState, sellerRefundAmountCents }, total, refund,
+  );
+  const notice = !refund && sellerRefundState === "RECORDED" && providerStatus !== "needs_review"
+    ? "Refund recorded"
+    : paymentState === "PAID" && !reviewNeeded ? null : paymentLabel;
   return { ...receipt, notice };
 }
 

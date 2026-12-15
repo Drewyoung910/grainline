@@ -1,3 +1,5 @@
+import type { SellerRefundDisplayState } from "./refundLockState.ts";
+
 export type OrderPaymentPresentationState =
   | "UNPAID"
   | "PAID"
@@ -16,7 +18,7 @@ export function orderPaymentPresentationState(input: {
   orderTotalCents: number;
   refundAmountCents: number | null | undefined;
   refundRecorded: boolean;
-  // Detail pages and checkout receipts can see a claim before the first
+  // Participant screens can see a claim before the first
   // provider event. Its amount can be unknown even for a full refund.
   claimPending?: boolean;
   // Missing row (undefined) allows the legacy local record. A provider
@@ -75,4 +77,60 @@ export function refundPausesHandoff(
   return state === "REFUND_PROCESSING"
     && (claimPending || providerStatus === "needs_review" || (totalCents > 0 && (refundCents ?? 0) >= totalCents))
     && ((fulfillmentStatus ?? "PENDING") === "PENDING" || fulfillmentStatus === "READY_FOR_PICKUP");
+}
+
+type BuyerPayment = {
+  currency: string;
+  paidAt: Date | null;
+  sellerRefundState: SellerRefundDisplayState | null;
+  sellerRefundAmountCents: number | null;
+  reviewNeeded: boolean;
+  fulfillmentStatus?: string;
+};
+type RefundOutcome = { amountCents: number | null; currency: string; status: string | null };
+
+// Buyer-facing display only. Never infer a completed refund from a claim,
+// a contradictory amount, or a provider success with no usable amount.
+export function buyerPaymentPresentation(
+  order: BuyerPayment,
+  total: number | null,
+  refund?: RefundOutcome | null,
+) {
+  const active = order.fulfillmentStatus === "PENDING" || order.fulfillmentStatus === "READY_FOR_PICKUP";
+  const unavailable = active && order.sellerRefundState === null;
+  const local = unavailable ? null : order.sellerRefundAmountCents;
+  const amount = refund ? refund.amountCents : local;
+  const claimPending = order.sellerRefundState === "PROCESSING";
+  const recorded = order.sellerRefundState === "RECORDED" || local != null;
+  const mismatch = order.sellerRefundState === "AMBIGUOUS"
+    || (refund != null && refund.currency !== order.currency)
+    || (amount != null && (total == null || !Number.isSafeInteger(amount) || amount <= 0 || amount > total))
+    || (isFinalRefundStatus(refund?.status) && (amount == null || (local != null && local !== amount)))
+    || (!refund && recorded && amount == null);
+  const providerStatus = mismatch ? "needs_review" : refund?.status;
+  const paymentState = orderPaymentPresentationState({
+    paid: order.paidAt != null,
+    orderTotalCents: total ?? 0,
+    refundAmountCents: amount,
+    refundRecorded: recorded,
+    claimPending,
+    providerRefundStatus: providerStatus,
+  });
+  const settled = suppressActiveFulfillmentForPaymentState(paymentState, order.fulfillmentStatus);
+  const refundHold = refundPausesHandoff(
+    paymentState, amount, total ?? 0, order.fulfillmentStatus, providerStatus, claimPending || amount == null,
+  );
+  // A general review is a reason to avoid promising a handoff. It is
+  // not itself a refund or a prohibition on confirming actual receipt.
+  const onHold = active && !settled && (unavailable || order.reviewNeeded || refundHold);
+  let paymentLabel: string = orderPaymentPresentationLabel(paymentState, providerStatus);
+  if (unavailable) paymentLabel = "Check order details";
+  else if (order.reviewNeeded && (paymentState === "PAID" || (onHold && paymentState === "PARTIALLY_REFUNDED"))) {
+    paymentLabel = "Order under review";
+  }
+  return {
+    paymentState, paymentLabel, providerStatus, onHold, refundHold, settled,
+    // An earlier partial event does not price a new, unresolved claim.
+    refundAmountCents: mismatch || unavailable || claimPending ? null : amount,
+  };
 }

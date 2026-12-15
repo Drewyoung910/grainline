@@ -9,13 +9,8 @@ import type { Metadata } from "next";
 import ClickTracker from "@/components/ClickTracker";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
-import { orderTotalCents } from "@/lib/orderTotals";
-import {
-  refundPausesHandoff,
-  orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
-  suppressActiveFulfillmentForPaymentState,
-} from "@/lib/orderPaymentPresentation";
+import { orderTotalCentsForSummary } from "@/lib/orderTotals";
+import { buyerPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import { listOwnerSavedSearches } from "@/lib/savedSearchOwnerAccess";
 import { sellerOwnerSavedListingPage } from "@/lib/sellerSavedListingAccess";
 import { formatCurrencyCents } from "@/lib/money";
@@ -70,22 +65,7 @@ async function AccountPageContent() {
 
   const refunds = await buyerRefundOutcomes(me.id, lookbackOrders.map((order) => order.id));
   function paymentFor(order: (typeof lookbackOrders)[number]) {
-    const provider = refunds.get(order.id);
-    const amount = order.sellerRefundAmountCents ?? provider?.amountCents;
-    const total = orderTotalCents(order);
-    const paymentState = orderPaymentPresentationState({
-      paid: order.paidAt != null,
-      orderTotalCents: total,
-      refundAmountCents: amount,
-      refundRecorded: order.sellerRefundAmountCents != null,
-      providerRefundStatus: provider?.status,
-    });
-    return {
-      paymentState,
-      providerStatus: provider?.status,
-      onHold: refundPausesHandoff(paymentState, amount, total, order.fulfillmentStatus, provider?.status),
-      settled: suppressActiveFulfillmentForPaymentState(paymentState, order.fulfillmentStatus),
-    };
+    return buyerPaymentPresentation(order, orderTotalCentsForSummary(order), refunds.get(order.id));
   }
 
   const onItsWay = activeOrder(lookbackOrders, (order) => {
@@ -203,8 +183,8 @@ async function AccountPageContent() {
             {recentOrders.map((order) => {
               const firstItem = order.items[0];
               const thumb = firstItem?.imageUrl;
-              const total = orderTotalCents(order);
-              const { paymentState, providerStatus, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
+              const total = orderTotalCentsForSummary(order);
+              const { paymentLabel, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
               return (
                 <li key={order.id}>
                   <Link
@@ -223,7 +203,7 @@ async function AccountPageContent() {
                       </p>
                       <p className="mt-0.5 text-xs text-neutral-500">
                         <LocalDate date={order.createdAt} dateOnly /> ·{" "}
-                        {formatCurrencyCents(total, order.currency)}
+                        {total == null ? "Total unavailable" : formatCurrencyCents(total, order.currency)}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
@@ -233,7 +213,7 @@ async function AccountPageContent() {
                           : statusColor(order.fulfillmentStatus)
                       }`}>
                         {onHold || suppressActiveFulfillment
-                          ? orderPaymentPresentationLabel(paymentState, providerStatus)
+                          ? paymentLabel
                           : formatStatus(order.fulfillmentStatus)}
                       </span>
                     </div>

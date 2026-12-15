@@ -33,6 +33,23 @@ size for pathological carts. A list shows `+N more items` when an Order has
 more than five items; the full detail page remains the place to inspect every
 item.
 
+## Buyer handoff checks in the December 14 candidate
+
+The original summary amount cannot tell an open refund claim from a sale
+without a refund. The buyer list now selects three payment fields from the
+existing buyer detail function for pending orders and orders ready for
+pickup. The subquery uses the same actor and order ID, in the same SQL
+statement as the summary. The application still gets at most five items per
+order. A missing detail or an order above the detail limit of 100 lines
+cannot trigger a pickup invitation. Shipped and completed rows skip the
+detail call. No changes to the migration, roles or grants are required.
+
+There is still database work per eligible row. The [local timing
+comparison](analytics-review-20261212.md#december-14-buyer-order-history)
+and the staging checks cover the tradeoff. When the participant authority
+next changes, select the three scalars directly in both summary directions
+to avoid building detail data inside PostgreSQL.
+
 ## Release candidate
 
 Migration

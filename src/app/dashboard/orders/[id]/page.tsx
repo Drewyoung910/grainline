@@ -22,12 +22,7 @@ import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
-import {
-  refundPausesHandoff,
-  orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
-  suppressActiveFulfillmentForPaymentState,
-} from "@/lib/orderPaymentPresentation";
+import { buyerPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import {
   caseWindowClosedMessage,
   caseWindowClosesAt,
@@ -240,30 +235,19 @@ export default async function BuyerOrderDetailPage({
     !activeCase &&
     !hasRefund;
 
-  // Refund info — seller-initiated refund takes precedence; fall back to case staff refund
-  const refundCents =
-    (sellerRefundIssued ? order.sellerRefundAmountCents : null) ??
-    activeCase?.refundAmountCents ??
-    externalRefund?.amountCents ??
-    null;
+  // A proposed Case amount is not evidence of a completed refund.
   const claimPending = order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS";
-  const paymentState = orderPaymentPresentationState({
-    claimPending,
-    paid: order.paidAt != null,
-    orderTotalCents: total,
-    refundAmountCents: refundCents,
-    refundRecorded: sellerRefundIssued || hasCaseRefund,
-    providerRefundStatus: externalRefund?.status,
-  });
-  const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
-    paymentState,
-    status,
-  );
-  // A refund the provider has not confirmed yet is shown as pending and is not
-  // taken off the receipt total until it completes.
-  const refundHold = refundPausesHandoff(paymentState, refundCents, total, status, externalRefund?.status, claimPending);
-  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
-  const refundReview = externalRefund?.status === "needs_review";
+  const {
+    paymentState, paymentLabel, providerStatus, refundAmountCents: refundCents,
+    onHold, refundHold, settled: suppressActiveFulfillment,
+  } = buyerPaymentPresentation({
+    ...order,
+    sellerRefundState: hasCaseRefund && !claimPending ? "RECORDED" : order.sellerRefundState,
+    sellerRefundAmountCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null)
+      ?? (hasCaseRefund ? activeCase?.refundAmountCents : null) ?? null,
+  }, total, externalRefund);
+  const fulfillmentStopped = onHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  const refundReview = providerStatus === "needs_review";
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
     fulfillmentMethod: method,
@@ -316,12 +300,12 @@ export default async function BuyerOrderDetailPage({
         </h1>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, externalRefund?.status)}
+            Placed <LocalDate date={order.createdAt} /> · {paymentLabel}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {refundHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState, externalRefund?.status)
+            {refundHold ? "On hold" : onHold ? "Review in progress" : suppressActiveFulfillment
+              ? paymentLabel
               : fulfillmentStatusLabel(status, { audience: "buyer" })}
           </Badge>
         </div>
@@ -330,6 +314,8 @@ export default async function BuyerOrderDetailPage({
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
           "Fulfillment is on hold while a refund is awaiting confirmation."
+        ) : onHold ? (
+          "This order is under review. Contact support before arranging a handoff."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
@@ -391,7 +377,7 @@ export default async function BuyerOrderDetailPage({
         </div>
       )}
 
-      {order.reviewNeeded && (
+      {order.reviewNeeded && (!onHold || refundHold) && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           This order has been flagged for review.
         </div>

@@ -7,13 +7,8 @@ import { ensureUserForPage } from "@/lib/pageAuth";
 import LocalDate from "@/components/LocalDate";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
-import { orderTotalCents } from "@/lib/orderTotals";
-import {
-  refundPausesHandoff,
-  orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
-  suppressActiveFulfillmentForPaymentState,
-} from "@/lib/orderPaymentPresentation";
+import { orderTotalCentsForSummary } from "@/lib/orderTotals";
+import { buyerPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import { formatCurrencyCents } from "@/lib/money";
 import {
   countBuyerOrders,
@@ -124,24 +119,11 @@ export default async function AccountOrdersPage({
       ) : (
         <ul className="space-y-4">
           {orders.map((order) => {
-            const total = orderTotalCents(order);
-            const refundOutcome = refundOutcomes.get(order.id) ?? null;
-            const refundAmountCents =
-              order.sellerRefundAmountCents ?? refundOutcome?.amountCents ?? null;
-            const paymentState = orderPaymentPresentationState({
-              paid: order.paidAt != null,
-              orderTotalCents: total,
-              refundAmountCents,
-              // The bounded summary exposes an amount only after local record
-              // finalization; pending provider state comes from refundOutcome.
-              refundRecorded: order.sellerRefundAmountCents != null,
-              providerRefundStatus: refundOutcome?.status,
-            });
-            const refundHold = refundPausesHandoff(paymentState, refundAmountCents, total, order.fulfillmentStatus, refundOutcome?.status);
-            const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
-              paymentState,
-              order.fulfillmentStatus,
-            );
+            const total = orderTotalCentsForSummary(order);
+            const {
+              paymentState, paymentLabel, refundAmountCents, providerStatus,
+              onHold: refundHold, settled: suppressActiveFulfillment,
+            } = buyerPaymentPresentation(order, total, refundOutcomes.get(order.id));
 
             return (
               <li key={order.id} className="card-section overflow-hidden">
@@ -163,7 +145,7 @@ export default async function AccountOrdersPage({
                         : statusColor(order.fulfillmentStatus)
                     }`}>
                       {refundHold || suppressActiveFulfillment
-                        ? orderPaymentPresentationLabel(paymentState, refundOutcome?.status)
+                        ? paymentLabel
                         : formatStatus(order.fulfillmentStatus)}
                     </span>
                   </div>
@@ -206,13 +188,13 @@ export default async function AccountOrdersPage({
                 {/* Order footer */}
                 <div className="flex flex-col gap-3 border-t border-neutral-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="text-sm">
-                    <span className="text-neutral-500">Total: </span>
+                    {total != null && <span className="text-neutral-500">Total: </span>}
                     <span className="font-semibold">
-                      {formatCurrencyCents(total, order.currency)}
+                      {total == null ? "Total unavailable" : formatCurrencyCents(total, order.currency)}
                     </span>
                     {(refundAmountCents ?? 0) > 0 && (
                       <span className="text-sm text-red-600 ml-2">
-                        ({refundOutcome?.status === "needs_review" ? "Under review " : paymentState === "REFUND_PROCESSING" ? "Pending refund " : "Refund: -"}{formatCurrencyCents(refundAmountCents!, order.currency)})
+                        ({providerStatus === "needs_review" ? "Under review " : paymentState === "REFUND_PROCESSING" ? "Pending refund " : "Refund: -"}{formatCurrencyCents(refundAmountCents!, order.currency)})
                       </span>
                     )}
                   </div>

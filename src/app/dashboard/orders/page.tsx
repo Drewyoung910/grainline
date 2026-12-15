@@ -8,12 +8,8 @@ import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import LocalDate from "@/components/LocalDate";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
-import { orderTotalCents } from "@/lib/orderTotals";
-import {
-  orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
-  suppressActiveFulfillmentForPaymentState,
-} from "@/lib/orderPaymentPresentation";
+import { orderTotalCentsForSummary } from "@/lib/orderTotals";
+import { buyerPaymentPresentation } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { BuyerOrdersSkeleton } from "@/components/SellerRouteSkeletons";
 import { Suspense } from "react";
@@ -80,28 +76,11 @@ async function OrdersContent() {
           <ul className="space-y-4">
           {orders.map((o) => {
             const currency = o.currency ?? DEFAULT_CURRENCY;
-            const itemsSubtotal =
-              o.itemsSubtotalCents && o.itemsSubtotalCents > 0
-                ? o.itemsSubtotalCents
-                : o.items.reduce((s, it) => s + it.priceCents * it.quantity, 0);
-            const total = orderTotalCents(o, { itemsSubtotalCents: itemsSubtotal });
-            const refundOutcome = refundOutcomes.get(o.id) ?? null;
-            const refundAmountCents =
-              o.sellerRefundAmountCents ?? refundOutcome?.amountCents ?? null;
-            const paymentState = orderPaymentPresentationState({
-              paid: o.paidAt != null,
-              orderTotalCents: total,
-              refundAmountCents,
-              // The bounded summary exposes an amount only after local record
-              // finalization; pending provider state comes from refundOutcome.
-              refundRecorded: o.sellerRefundAmountCents != null,
-              providerRefundStatus: refundOutcome?.status,
-            });
-            const paymentLabel = orderPaymentPresentationLabel(paymentState, refundOutcome?.status);
-            const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
-              paymentState,
-              o.fulfillmentStatus,
-            );
+            const total = orderTotalCentsForSummary(o);
+            const {
+              paymentState, paymentLabel, refundAmountCents, providerStatus,
+              settled: suppressActiveFulfillment,
+            } = buyerPaymentPresentation(o, total, refundOutcomes.get(o.id));
 
             return (
               <li key={o.id} className="card-section">
@@ -122,7 +101,7 @@ async function OrdersContent() {
                     </div>
                   </div>
                   <div className="text-sm font-semibold">
-                    {fmtMoney(total, currency)}
+                    {total == null ? "Total unavailable" : fmtMoney(total, currency)}
                   </div>
                 </div>
 
@@ -170,7 +149,7 @@ async function OrdersContent() {
 
                 {(refundAmountCents ?? 0) > 0 && (
                   <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
-                    <span className="text-red-600">{refundOutcome?.status === "needs_review" ? "Under review" : paymentState === "REFUND_PROCESSING" ? "Pending refund" : "Refund"}</span>
+                    <span className="text-red-600">{providerStatus === "needs_review" ? "Under review" : paymentState === "REFUND_PROCESSING" ? "Pending refund" : "Refund"}</span>
                     <span className="text-red-600">
                       {paymentState === "REFUND_PROCESSING" ? "" : "-"}{fmtMoney(refundAmountCents!, currency)}
                     </span>

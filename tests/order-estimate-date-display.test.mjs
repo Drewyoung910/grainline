@@ -93,7 +93,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
       readSellerOrderDetail: async (...args) => { reads.push(args); return { ...fixtureOrder, packages: packages ?? [], labelHeld: fixtureOrder.labelHeld ?? false }; },
     },
     "@/lib/orderPaymentEventReadAuthority": {
-      buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
+      buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, { currency: fixtureOrder.currency, ...outcome }]]) : new Map(),
       sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
     },
     "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => activeCase },
@@ -773,3 +773,21 @@ for (const kind of ["buyer", "seller"]) {
     }
   });
 }
+
+test("buyer detail withholds pickup and net totals on invalid refund evidence", async () => {
+  const fixture = order({
+    fulfillmentMethod: "PICKUP", fulfillmentStatus: "READY_FOR_PICKUP",
+    trackingNumber: null, shippedAt: null,
+  });
+  for (const outcome of [{ amountCents: 5500, currency: "eur" }, { amountCents: 5501 },
+    { amountCents: null }, { amountCents: 0 }]) {
+    const { html, props } = await detail("buyer", fixture, null, { status: "succeeded", ...outcome });
+    assert.equal(props.fulfillmentStopped, true);
+    assert.match(html, /Refund needs review/);
+    assert.doesNotMatch(html, /Picked up your order|Net total|Refund issued|set a time|coordinate pickup|Fully refunded|Partially refunded/i);
+  }
+  const { html } = await detail("buyer", { ...fixture, reviewNeeded: true });
+  assert.match(html, /Order under review/);
+  assert.match(html, /Picked up your order/);
+  assert.doesNotMatch(html, /set a time|coordinate pickup|awaiting confirmation/i);
+});

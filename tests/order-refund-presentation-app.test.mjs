@@ -13,8 +13,15 @@ describe("order refund presentation integration", () => {
       "src/app/dashboard/sales/[orderId]/page.tsx",
     ]) {
       const page = source(path);
-      assert.match(page, /orderPaymentPresentationState/);
-      assert.match(page, /suppressActiveFulfillmentForPaymentState/);
+      if (path.includes("/orders/")) {
+        assert.match(page, /buyerPaymentPresentation/);
+        const helper = source("src/lib/orderPaymentPresentation.ts").split("function buyerPaymentPresentation")[1];
+        assert.match(helper, /orderPaymentPresentationState/);
+        assert.match(helper, /suppressActiveFulfillmentForPaymentState/);
+      } else {
+        assert.match(page, /orderPaymentPresentationState/);
+        assert.match(page, /suppressActiveFulfillmentForPaymentState/);
+      }
       assert.match(page, /Fully refunded\. No fulfillment is needed\./);
       assert.doesNotMatch(page, /fulfillmentStatus\s*[:=]\s*["']CANCELLED["']/);
     }
@@ -30,16 +37,16 @@ describe("order refund presentation integration", () => {
     assert.match(page, /const due = order\.paidAt && status === "PENDING" && !fulfillmentStopped/);
   });
 
-  it("uses the bounded summary's finalized amount without inventing a refund-state field", () => {
-    for (const path of [
-      "src/app/account/orders/page.tsx",
-      "src/app/dashboard/orders/page.tsx",
-      "src/app/dashboard/sales/page.tsx",
-    ]) {
-      const page = source(path);
-      assert.match(page, /refundRecorded:\s*(?:order|o)\.sellerRefundAmountCents != null/);
-      assert.doesNotMatch(page, /sellerRefundState/);
+  it("reads buyer claim state through the participant projection and keeps seller summaries bounded", () => {
+    const query = source("src/lib/orderParticipantReadAuthority.ts");
+    assert.match(query, /grainline_order_buyer_detail_v4\(\$\{actorUserId\}, page.order_id\)/);
+    assert.match(query, /page.item_count <= 100/);
+    for (const path of ["src/app/account/page.tsx", "src/app/account/orders/page.tsx", "src/app/dashboard/orders/page.tsx"]) {
+      assert.match(source(path), /buyerPaymentPresentation/);
     }
+    const seller = source("src/app/dashboard/sales/page.tsx");
+    assert.match(seller, /refundRecorded:\s*(?:order|o)\.sellerRefundAmountCents != null/);
+    assert.doesNotMatch(seller, /sellerRefundState/);
   });
 
   it("persists the exact paid Checkout total in both Order creation paths", () => {

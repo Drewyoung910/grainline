@@ -1,3 +1,4 @@
+import { participantPaymentFromRow } from "./orderParticipantDetailState.ts";
 import { isTextWithinCodePointRange } from "./textLength.ts";
 
 const ORDER_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
@@ -50,6 +51,8 @@ export type OrderSummaryItem = Readonly<{
 }>;
 
 export type BuyerOrderSummaryRow = BuyerOrderListRow & Readonly<{
+  sellerRefundState: ReturnType<typeof participantPaymentFromRow>["sellerRefundState"] | null;
+  reviewNeeded: boolean;
   labelCarrier: string | null;
   labelTrackingNumber: string | null;
   itemCount: number;
@@ -248,8 +251,15 @@ export function buyerOrderSummaryPageFromRows(
     rows: page.rows.map((row, index) => {
       const value = values[index];
       if (!isRecord(value)) throw new TypeError("Buyer Order summary row is invalid");
+      const payment = value.handoff_payment;
+      if (payment != null && !isRecord(payment)) throw new TypeError("Order handoff payment is invalid");
+      const handoff = payment == null ? null : participantPaymentFromRow(payment);
       return {
         ...row,
+        // Do not fall back to the raw summary amount during an open claim.
+        sellerRefundAmountCents: handoff ? handoff.sellerRefundAmountCents : row.sellerRefundAmountCents,
+        sellerRefundState: handoff?.sellerRefundState ?? null,
+        reviewNeeded: handoff?.reviewNeeded ?? false,
         labelCarrier: optionalText(value.label_carrier, "label carrier", 100),
         labelTrackingNumber: optionalText(
           value.label_tracking_number,

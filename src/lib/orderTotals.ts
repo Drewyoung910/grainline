@@ -40,6 +40,19 @@ export function orderTotalCents(
   );
 }
 
+// A buyer list includes at most five checkout snapshots. Reconstruct a
+// missing subtotal only if every line is present and the total is exact.
+export function orderTotalCentsForSummary(order: OrderTotalInput & {
+  itemCount: number;
+  items: readonly OrderTotalItem[];
+}): number | null {
+  if (!order.itemsSubtotalCents && (!order.itemCount || order.items.length !== order.itemCount)) {
+    return null;
+  }
+  const total = orderTotalCents(order);
+  return Number.isSafeInteger(total) ? total : null;
+}
+
 // Queue rows have only a sample of item titles. Never reconstruct the
 // subtotal from them or present a missing subtotal as a verified total.
 export function staffTotalWarning(order: Omit<OrderTotalInput, "items">) {

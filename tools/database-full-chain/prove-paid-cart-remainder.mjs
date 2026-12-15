@@ -6,6 +6,7 @@ import pg from "pg";
 import { quoteUnitShipping } from "../../src/lib/unitShipping.ts";
 import { normalizeShippoRateObjectId } from "../../src/lib/stripeWebhookState.ts";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { buyerPages } from "../../tests/helpers/buyer-order-page.mjs";
 import { receiptPage } from "../../tests/helpers/checkout-receipt-page.mjs";
 import { PrismaClient } from "@prisma/client";
 import { checkoutRouteFixture } from "../../tests/helpers/checkout-route-fixture.mjs";
@@ -299,6 +300,7 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
     const edit = await runtime();
     const seller = await seedSellerProfilePrivateFixture(owner, { suffix: "remainder" });
     const receipt = receiptPage(prisma);
+    const history = buyerPages(prisma);
     for (const blocked of [false, true]) {
       const line = "line_" + blocked;
       const quantity = blocked ? 1 : 2;
@@ -404,7 +406,14 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       const render = () => receipt.render(f.buyerId, [f.sessionId], f.provider.chargedTotalCents);
       assert.deepEqual(await receipt.read(seller.userId, [f.sessionId]), []);
       const page = await render();
-      if (!blocked) {
+      const historyPage = () => history.render(f.buyerId, "src/app/account/orders/page.tsx");
+      const initialHistory = await historyPage();
+      if (blocked) {
+        assert.doesNotMatch(initialHistory, new RegExp(created.order_id));
+      } else {
+        assert.ok(initialHistory.includes("/dashboard/orders/" + created.order_id));
+        assert.match(initialHistory, /Preparing/);
+        assert.match(initialHistory, /\$160\.75/);
         assert.match(page, /Thanks for buying handmade/);
         assert.match(page, new RegExp("cents-" + f.provider.chargedTotalCents));
         assert.match(page, /Return to remaining makers/);
@@ -471,6 +480,11 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
             "sellerRefundLockedAt"=CURRENT_TIMESTAMP WHERE id=$1`, [orderId]);
           const held = await render();
           assert.match(held, /Refund processing/);
+          // A post-shipment review cannot erase the three real handoffs.
+          const shippedHistory = await historyPage();
+          assert.match(shippedHistory, /Shipped/);
+          assert.match(shippedHistory, /View order and tracking/);
+          assert.doesNotMatch(shippedHistory, /Preparing|Ready for pickup/);
           for (const html of [review, held]) {
             assert.match(html, /Original charge/);
             assert.doesNotMatch(html, /Thanks for buying|has been paid|href="\/cart"/);

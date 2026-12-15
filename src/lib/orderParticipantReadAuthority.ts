@@ -123,26 +123,32 @@ export async function readBuyerOrderSummaryPage(
   if (direction === "newer" && cursor === null) {
     throw new TypeError("Newer Order summary page requires a cursor");
   }
-  if (direction === "newer") {
-    const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-      SELECT *
-        FROM public.grainline_order_buyer_summary_after_page(
-          ${actorUserId},
-          ${limit},
-          ${cursor?.createdAtEpochMillis ?? null},
-          ${cursor?.orderId ?? null}
-        )
-    `);
-    return buyerOrderSummaryPageFromRows(rows, limit);
-  }
+  const summary = direction === "newer"
+    ? Prisma.sql`public.grainline_order_buyer_summary_after_page`
+    : Prisma.sql`public.grainline_order_buyer_summary_page`;
+  // Before a provider event exists only the participant detail knows about
+  // an open claim. Read its payment fields in the same snapshot, only for
+  // possible handoffs. Never load addresses or full item lists into the app.
+  // Detail refuses >100 items. Keep those legacy summaries navigable.
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT *
-      FROM public.grainline_order_buyer_summary_page(
-        ${actorUserId},
-        ${limit},
-        ${cursor?.createdAtEpochMillis ?? null},
-        ${cursor?.orderId ?? null}
-      )
+    SELECT page.*,
+      CASE WHEN page.fulfillment_status IN ('PENDING', 'READY_FOR_PICKUP')
+             AND page.item_count <= 100 THEN (
+        SELECT pg_catalog.jsonb_build_object(
+          'seller_refund_state', detail.seller_refund_state,
+          'seller_refund_amount_cents', detail.seller_refund_amount_cents,
+          'review_needed', detail.review_needed
+        )
+        FROM public.grainline_order_buyer_detail_v4(${actorUserId}, page.order_id) AS detail
+        WHERE detail.order_id = page.order_id
+      ) END AS handoff_payment
+    FROM ${summary}(
+      ${actorUserId},
+      ${limit},
+      ${cursor?.createdAtEpochMillis ?? null},
+      ${cursor?.orderId ?? null}
+    ) AS page
+    ORDER BY page.created_at_epoch_millis DESC, page.order_id DESC
   `);
   return buyerOrderSummaryPageFromRows(rows, limit);
 }

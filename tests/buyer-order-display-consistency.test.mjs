@@ -5,13 +5,11 @@ import * as historyCursor from "../src/lib/orderHistoryCursor.ts";
 import ts from "typescript";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
-import * as progress from "../src/lib/orderProgress.ts";
+import { renderBuyerPage } from "./helpers/buyer-order-page.mjs";
 import * as tracking from "../src/lib/carrierTracking.ts";
 import * as money from "../src/lib/money.ts";
 import * as paymentPresentation from "../src/lib/orderPaymentPresentation.ts";
 import { canOfferBuyerReceiptConfirmation } from "../src/lib/orderReceiptOfferState.ts";
-import { orderTotalCents } from "../src/lib/orderTotals.ts";
 import { fulfillmentStatusLabel } from "../src/lib/fulfillmentLabels.ts";
 
 // Renders the real JSX/logic slices of the buyer order pages (#1256, #1257,
@@ -72,6 +70,8 @@ function summaryOrder(overrides = {}) {
     taxAmountCents: 0,
     giftWrappingPriceCents: null,
     sellerRefundAmountCents: null,
+    sellerRefundState: overrides.sellerRefundAmountCents == null ? "NONE" : "RECORDED",
+    reviewNeeded: false,
     fulfillmentStatus: "PENDING",
     labelCarrier: null,
     labelTrackingNumber: null,
@@ -92,10 +92,7 @@ function summaryOrder(overrides = {}) {
 // Exercise the page, including the progress banner and its bounded lookup.
 // Extracting only the row missed both provider evidence and the enclosing helper.
 async function buyerSummary(path, order, outcome, { cursor, total = order ? 1 : 0 } = {}) {
-  const Page = loadWithStubs(path, {
-    "next/link": { default: Link },
-    "@/components/LocalDate": { default: LocalDate },
-    "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "buyer", email: "test@example.invalid" }) },
+  return renderBuyerPage(path, "buyer", {
     "@/lib/orderParticipantReadAuthority": {
       readBuyerOrderSummaryPage: async ({ actorUserId, limit }) => {
         assert.equal(actorUserId, "buyer");
@@ -108,24 +105,10 @@ async function buyerSummary(path, order, outcome, { cursor, total = order ? 1 : 
       buyerRefundOutcomes: async (actor, ids) => {
         assert.equal(actor, "buyer");
         assert.deepEqual(ids, order ? [order.id] : []);
-        return outcome ? new Map([[order.id, outcome]]) : new Map();
+        return outcome ? new Map([[order.id, { currency: order.currency, ...outcome }]]) : new Map();
       },
     },
-    "@/lib/orderHistoryCursor": { ...historyCursor },
-    "@/lib/sellerSavedListingAccess": { sellerOwnerSavedListingPage: async () => [] },
-    "@/lib/savedSearchOwnerAccess": { listOwnerSavedSearches: async () => [] },
-    "@/lib/sellerFollowAccess": { ownerRawFollowCount: async () => 0 },
-    "@/lib/sellerProfileOwnerAccess": { sellerOwnerAccountSummary: async () => null },
-    "@/lib/orderPaymentPresentation": paymentPresentation,
-    "@/lib/orderProgress": progress,
-    "@/lib/money": money,
-    "@/lib/orderTotals": { orderTotalCents },
-    "@/lib/fulfillmentLabels": { fulfillmentStatusLabel },
-    "@/lib/publicPaths": { publicListingPath: id => "/listing/" + id },
-  }).default;
-  const page = await Page({ searchParams: Promise.resolve({ cursor }) });
-  const content = path === ACCOUNT_PAGE ? await page.props.children.type() : page;
-  return renderToStaticMarkup(content);
+  }, cursor);
 }
 
 function statusBadge(html) {
@@ -137,6 +120,48 @@ function statusBadge(html) {
 describe("My Account recent-order status (#1256)", () => {
   const myAccountRow = (order, outcome) => buyerSummary(ACCOUNT_PAGE, order, outcome);
   const accountOrdersRow = (order, outcome) => buyerSummary(ACCOUNT_ORDERS_PAGE, order, outcome);
+
+  for (const [reason, fields, outcome, label] of [
+    ["early claim", { sellerRefundState: "PROCESSING" }, null, "Refund processing"],
+    ["reconciliation", { sellerRefundState: "AMBIGUOUS" }, null, "Refund needs review"],
+    ["order review", { reviewNeeded: true }, null, "Order under review"],
+    ["missing confirmation amount", {}, { status: "succeeded", amountCents: null }, "Refund needs review"],
+    ["zero confirmation", {}, { status: "succeeded", amountCents: 0 }, "Refund needs review"],
+    ["amount over total", {}, { status: "succeeded", amountCents: 10001 }, "Refund needs review"],
+    ["different currency", {}, { status: "succeeded", currency: "eur", amountCents: 10000 }, "Refund needs review"],
+    ["conflicting amounts", { sellerRefundAmountCents: 500 }, { status: "succeeded", amountCents: 10000 }, "Refund needs review"],
+    ["pending without amount", {}, { status: "pending", amountCents: null }, "Refund processing"],
+    ["earlier partial and open claim", { sellerRefundState: "PROCESSING" }, { status: "succeeded", amountCents: 500 }, "Refund processing"],
+  ]) {
+    it(`keeps all buyer lists consistent during ${reason}`, async () => {
+      const order = summaryOrder({ ...fields, fulfillmentStatus: "READY_FOR_PICKUP" });
+      for (const path of [ACCOUNT_PAGE, ACCOUNT_ORDERS_PAGE, "src/app/dashboard/orders/page.tsx"]) {
+        const html = await buyerSummary(path, order, outcome);
+        assert.ok(html.includes(label), path);
+        assert.doesNotMatch(html, /In progress|Ready for pickup|Fully refunded|Partially refunded|Refund: -|−\$/);
+        if (label === "Refund needs review") assert.doesNotMatch(html, /\$5\.00|\$100\.01|€|Pending refund/);
+      }
+    });
+  }
+
+  it("never prices a six-line order from its five previews or calls that amount a full refund", async () => {
+    const item = summaryOrder().items[0];
+    const order = summaryOrder({
+      itemsSubtotalCents: 0, itemCount: 6,
+      items: Array.from({ length: 5 }, (_, i) => ({ ...item, id: "item_" + i })),
+    });
+    for (const path of [ACCOUNT_PAGE, ACCOUNT_ORDERS_PAGE, "src/app/dashboard/orders/page.tsx"]) {
+      const html = await buyerSummary(path, order, { status: "succeeded", amountCents: 46000 });
+      assert.match(html, /Total unavailable/);
+      assert.match(html, /Refund needs review/);
+      assert.doesNotMatch(html, /Fully refunded|Partially refunded|\$460\.00/);
+      const complete = await buyerSummary(path, { ...order, itemCount: 5 });
+      assert.match(complete, /\$460\.00/);
+      assert.doesNotMatch(complete, /Total unavailable/);
+      const stored = await buyerSummary(path, { ...order, itemsSubtotalCents: 54000 });
+      assert.match(stored, /\$550\.00/);
+    }
+  });
 
   it("labels a fully refunded, unfulfilled order as refunded instead of Preparing", async () => {
     const html = await myAccountRow(summaryOrder({ sellerRefundAmountCents: 10000 }));
@@ -461,14 +486,14 @@ describe("order timeline processing window wording (#1257)", () => {
       && node.tagName.getText(sf) === "OrderTimeline", "progress");
     const pickup = smallest(sf, node => ts.isConditionalExpression(node)
       && /coordinate pickup/i.test(node.getText(sf)), "pickup instructions");
-    const decisions = sf.text.slice(sf.text.indexOf("const refundCents ="),
+    const decisions = sf.text.slice(sf.text.indexOf(role === "buyer" ? "const claimPending =" : "const refundCents ="),
       sf.text.indexOf(role === "buyer" ? "const caseOpen =" : "const canManageFulfillment ="));
     const renderDetail = (sellerRefundState, status = "READY_FOR_PICKUP", externalRefund = null) => {
       const isPickup = status === "READY_FOR_PICKUP" || status === "PICKED_UP";
       const scope = {
         ...paymentPresentation, canOfferBuyerReceiptConfirmation, LocalDate, OrderTimeline,
-        order: { createdAt: new Date("2026-10-02"), paidAt: new Date("2026-10-02"), sellerRefundState },
-        total: 10000, orderTotal: 10000, activeCase: null, externalRefund,
+        order: { createdAt: new Date("2026-10-02"), paidAt: new Date("2026-10-02"), sellerRefundState, currency: "usd", fulfillmentStatus: status },
+        total: 10000, orderTotal: 10000, activeCase: null, externalRefund: externalRefund && { currency: "usd", ...externalRefund },
         sellerRefundState, sellerRefundIssued: false, ...(role === "buyer" ? { hasCaseRefund: false } : {}),
         status, isPickup, method: isPickup ? "PICKUP" : "SHIPPING",
         estimateHasPassed: false, processingMins: [3], processingMaxes: [5], currency: "usd",

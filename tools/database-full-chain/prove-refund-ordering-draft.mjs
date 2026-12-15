@@ -1,6 +1,7 @@
 // PostgreSQL 17 only, after applying the chain to a marked, empty test DB.
 // No network provider. The owner seeds and inspects. A separate runtime login
 // executes the unchanged application wrapper under the database permissions.
+import { buyerPages } from "../../tests/helpers/buyer-order-page.mjs";
 import { receiptPage } from "../../tests/helpers/checkout-receipt-page.mjs";
 import * as staffForm from "../../src/lib/staffFormText.ts";
 import assert from "node:assert/strict";
@@ -80,6 +81,46 @@ async function order(id) {
   await owner.query(`UPDATE public."Order" SET "shippoRateObjectId"='rate_'||id,
     "quotedShippingAmountCents"=999 WHERE id=$1`, [id]);
   await owner.query("COMMIT");
+}
+
+async function proveBuyerHistory() {
+  const history = buyerPages(app);
+  const id = "historyclaim";
+  await order(id);
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
+    "createdAt"=now()+interval '1 day' WHERE id=$1`, [id]);
+  const [{ claim }] = await app.$queryRaw`SELECT public.grainline_seller_refund_claim('maker',${id}) AS claim`;
+  assert.equal(claim.action, "claimed");
+  const buyer = { actorUserId: "buyer", limit: 1 };
+  const first = await history.read(buyer);
+  assert.equal(first.rows[0].id, id);
+  assert.equal(first.rows[0].sellerRefundState, "PROCESSING");
+  assert.equal(first.rows[0].sellerRefundAmountCents, null);
+  const second = await history.read({ ...buyer, cursor: first.cursor });
+  assert.notEqual(second.rows[0].id, id);
+  const back = await history.read({ ...buyer, cursor: second.cursor, direction: "newer" });
+  assert.deepEqual(back, first);
+  assert.equal((await history.read({ ...buyer, actorUserId: "maker" })).rows.length, 0);
+  for (const path of ["src/app/account/page.tsx", "src/app/account/orders/page.tsx", "src/app/dashboard/orders/page.tsx"]) {
+    const html = await history.render("buyer", path);
+    const row = html.split(/<li\b/).find(part => part.includes("/dashboard/orders/" + id));
+    assert.ok(row?.includes("Refund processing"), path);
+    assert.doesNotMatch(row, /Preparing|Ready for pickup/);
+    if (path === "src/app/account/page.tsx") {
+      assert.equal(html.split("Recent orders")[0].includes("/dashboard/orders/" + id), false);
+    }
+  }
+  // Detail deliberately refuses a legacy order above its 100-item ceiling.
+  // One such order must not take down a page of otherwise valid history.
+  await owner.query(`INSERT INTO public."OrderItem"
+    (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
+    SELECT 'olditem'||i,$1,'piece','shop',1,100,now() FROM generate_series(1,100) AS i`, [id]);
+  const legacy = await history.read(buyer);
+  assert.equal(legacy.rows[0].itemCount, 101);
+  assert.equal(legacy.rows[0].items.length, 5);
+  assert.equal(legacy.rows[0].sellerRefundState, null);
+  assert.match(await history.render("buyer", "src/app/account/orders/page.tsx"), /Check order details/);
+  console.log("Verified buyer history before a provider event, both cursors, isolation and oversized orders");
 }
 
 async function begin(eventId, chargeId) {
@@ -2851,6 +2892,7 @@ try {
   assert.ok(Number(end.missing_total) > 0 && Number(end.missing_subtotal) > 0);
   console.log("Inventory includes legacy payments and unfinished Case recordings.");
   await permissions();
+  await proveBuyerHistory();
   console.log("Matched audit and ledger, replay, timestamp ties, forward updates and separate runtime grants");
 } finally {
   await Promise.allSettled([app.$disconnect(), owner.end(), staff?.end(), staffClient?.$disconnect()]);
