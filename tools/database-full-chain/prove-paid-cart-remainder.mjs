@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { seedRepairOutcomeFixture, repairOutcomeState } from "../../scripts/checkout-repair-outcome-proof-scenarios.mjs";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
-import { completedShippoShipment } from "../../src/lib/shippingQuoteState.ts";
-import { quoteUnitShipping } from "../../src/lib/unitShipping.ts";
-import { normalizeShippoRateObjectId } from "../../src/lib/stripeWebhookState.ts";
+import * as shippingToken from "../../src/lib/shipping-token.ts";
+import { quote } from "../../tests/helpers/shipping-quote-route.mjs";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { buyerPages } from "../../tests/helpers/buyer-order-page.mjs";
 import { receiptPage } from "../../tests/helpers/checkout-receipt-page.mjs";
@@ -95,6 +94,18 @@ async function paidGiftInput(f, seller, cart, price) {
   }
   assert.equal(state.destination, seller.stripeAccountId);
   assert.equal(state.metadata.sellerStripeAccountId, state.destination);
+  const input = await paidWebhookInput(f, state);
+  assert.equal(input.provider.itemsSubtotalCents, itemsCents);
+  assert.equal(input.provider.giftWrappingPriceCents, price ?? 0);
+  assert.equal(input.provider.giftWrapping, true);
+  assert.equal(input.provider.paidItems.length, 1);
+  assert.equal(input.provider.paidItems[0].variantKey, "matte,oak");
+  return { input, selectedVariantOptionIds, variantGroups, retry };
+}
+
+// Expand only the outgoing checkout fields. Do not reconstruct a missing
+// shipping ID or line key from the expected database result.
+async function paidWebhookInput(f, state) {
   const lines = state.lines.map(({ price_data: data, quantity }, index) => ({
     id: "li_" + index, quantity, price: { unit_amount: data.unit_amount, product: data.product_data },
   }));
@@ -115,13 +126,62 @@ async function paidGiftInput(f, seller, cart, price) {
     livemode: false, created: Math.floor(f.paidAt.getTime() / 1000), data: { object: session } }, { lines, claimGeneration: 1n });
   assert.equal(result.status, 200);
   assert.deepEqual(result.calls.map(([step]) => step), ["reserve", "write", "release", "complete"]);
-  const input = result.calls[1][1];
-  assert.equal(input.provider.itemsSubtotalCents, itemsCents);
-  assert.equal(input.provider.giftWrappingPriceCents, price ?? 0);
-  assert.equal(input.provider.giftWrapping, true);
-  assert.equal(input.provider.paidItems.length, 1);
-  assert.equal(input.provider.paidItems[0].variantKey, "matte,oak");
-  return { input, selectedVariantOptionIds, variantGroups, retry };
+  return result.calls[1][1];
+}
+
+// Feed the actual signed quote into checkout, then use the webhook's
+// projection for the database writer. Two identical boxes share one rate.
+async function paidPackageInput(f, seller, group, snapshot) {
+  const items = snapshot.items.map(({ cartItemId, quantity, listing }) => ({
+    id: cartItemId, listingId: listing.id, quantity, selectedVariantOptionIds: [], variantKey: "",
+    priceCents: listing.priceCents, priceVersion: listing.priceVersion,
+    listing: { ...listing, stockQuantity: quantity, photos: [], seller: {
+      ...snapshot.seller, stripeAccountSupported: true, ownerAccountActive: true,
+    } },
+  }));
+  const token = { ...shippingToken, PER_UNIT_SHIPPING: true, PACKAGE_QUOTES_PAUSED: false };
+  const headers = { "X-Checkout-Viewer": "clerk" };
+  const sellerId = seller.sellerProfileId;
+  const response = await quote(items, { sellerId }, {
+    token, headers, buyerId: f.buyerId,
+    lookup: ({ width }) => ({ rates: [{
+      object_id: "ground_" + width, amount: width === 10 ? "61" : "23.25",
+      currency: "USD", provider: "UPS", servicelevel: { token: "ground", name: "Ground" },
+    }] }),
+  });
+  assert.equal(response.status, 200, response.error);
+  assert.equal(response.calls[0], "private");
+  assert.deepEqual(response.calls.slice(1).flat().map(p => p.weight).sort((a, b) => a - b), [900, 45360]);
+  const [rate] = response.rates;
+  assert.equal(rate.amountCents, 14525);
+  assert.match(rate.objectId, /^quote-only:unit-v1:[A-Za-z0-9_-]{32}$/);
+  const { state, post } = checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", {
+    cartItems: items, listingOverrides: items[0].listing, buyerId: f.buyerId, reservationId: f.reservationId,
+    sellerStripeAccountId: seller.stripeAccountId, shippingToken: token,
+  });
+  const checkout = await post({
+    sellerId, checkoutGroupId: group, selectedRate: { ...rate, displayName: rate.label },
+    reviewedAmounts: { itemsCents: 1500, wrapCents: 0 },
+    shippingAddress: { name: "Blocked Pair Buyer", line1: "1 Main St", city: "Austin", state: "TX", postalCode: "78701" },
+  }, headers);
+  assert.equal(checkout.status, 200, (await checkout.json()).error);
+  assert.equal(state.createCalls, 1);
+  assert.equal(state.shippingOptions.length, 1);
+  assert.equal(state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, 14525);
+  // Expanded provider pages need not follow reservation order.
+  state.lines.reverse();
+  const input = await paidWebhookInput(f, state);
+  assert.equal(input.reservationId, f.reservationId);
+  assert.equal(input.eventId, f.eventId);
+  assert.equal(input.sessionId, f.sessionId);
+  assert.equal(input.claimGeneration, 1n);
+  const { provider } = input;
+  assert.equal(provider.shippoRateObjectId, rate.objectId);
+  assert.equal(provider.shippingAmountCents, 14525);
+  assert.equal(provider.quotedShippingAmountCents, 14525);
+  assert.equal(provider.chargedTotalCents, 16075);
+  assert.deepEqual(provider.paidItems, f.provider.paidItems);
+  return provider;
 }
 
 // Build the frozen seller terms with the real reservation projection. Only the
@@ -616,28 +676,19 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
           SET "checkoutGroupId"=$2, "createdAt"=timezone('UTC',now()),
               "expiresAt"=timezone('UTC',now()) + interval '30 minutes'
           WHERE id IN ($1, $3)`, [f.reservationId, group, second.reservationId]);
-        const lookups = [];
-        const quote = await quoteUnitShipping([
-          { quantity, weightGrams, lengthCm: 20, widthCm: 10, heightCm: 5 },
-          { quantity: 1, weightGrams: extraLine.weightGrams, lengthCm: 20, widthCm: extraLine.widthCm, heightCm: 5 },
-        ],
-          async parcel => {
-            lookups.push(parcel.weightGrams);
-            const shipment = "cart_" + parcel.widthCm;
-            return completedShippoShipment({ object_id: shipment, status: "SUCCESS", test: true, rates: [
-              { shipment, object_id: "ground_" + parcel.widthCm, amount: parcel.widthCm === 10 ? "61" : "23.25",
-                currency: "USD", provider: "UPS", servicelevel: { token: "ground", name: "Ground" } },
-            ] }, true);
-          }, "usd", []);
-        assert.deepEqual(lookups, [45360, 900]);
-        const [service] = quote.rates;
-        assert.equal(service.amountCents, 14525);
-        Object.assign(f.provider, {
-          chargedTotalCents: f.provider.itemsSubtotalCents + service.amountCents + f.provider.taxAmountCents,
-          shippingAmountCents: service.amountCents, quotedShippingAmountCents: service.amountCents,
-          shippingCarrier: service.carrier, shippingTitle: service.label, shippingService: service.service,
-          shippoShipmentId: null, shippoRateObjectId: normalizeShippoRateObjectId(service.objectId),
-        });
+        const { sourceSnapshot } = (await owner.query(
+          'SELECT "sourceSnapshot" FROM public."CheckoutStockReservation" WHERE id=$1', [f.reservationId],
+        )).rows[0];
+        // CI must never need a live shipping secret for this local proof.
+        const previous = process.env.SHIPPING_RATE_SECRET;
+        process.env.SHIPPING_RATE_SECRET = randomUUID();
+        try {
+          f.provider = await paidPackageInput(f, seller, group, sourceSnapshot);
+        } finally {
+          if (previous === undefined) delete process.env.SHIPPING_RATE_SECRET;
+          else process.env.SHIPPING_RATE_SECRET = previous;
+        }
+        console.log("PG17 quote, checkout and signed webhook retained all three units and the package rate");
       }
       if (!blocked) await owner.query('DELETE FROM "Block" WHERE "blockerId"=$1 AND "blockedId"=$2', [seller.userId, f.buyerId]);
       await edit.query("SELECT set_config('app.user_id', $1, false)", [f.buyerId]);

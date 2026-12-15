@@ -2459,3 +2459,13 @@ Both checkout paths also send the reviewing account on cancellation. Reject a mi
 The original route fixtures accepted stale writes. The eight-line client fixture sent eight requests without the precondition. With the change, four initial workers dispatch and seven lines remain when only one succeeds. A 21-session cancellation stops after the first refused batch and retains all 21 unresolved handles. The Buy Now component now exercises the actual account comparison in its cancellation route fixture.
 
 **Verification.** The first broad run failed the assertion for the old late Buy Now cancellation signature. The updated assertion requires the viewer argument and still checks that reused sessions are left alone. The expanded selection passed 1,910 tests with no skips, including disposable PostgreSQL coverage. TypeScript and scoped lint passed. No live provider or browser session was used for this follow-up.
+
+## December 15 per-unit quote through paid order
+
+The mixed-cart PostgreSQL rehearsal previously assigned the expected shipping price and rate identifier directly to the simulated paid event. It could pass even if checkout dropped the rate identifier and the paid order never acquired package rows.
+
+The rehearsal now reuses the quote route fixture with the saved reservation items. Two identical 45,360 g pieces share one simulated $61 lookup. A 900 g item uses a second $23.25 quote. The cart checkout handler verifies the signed rate. The signed webhook receives expanded payment lines in reverse order. Its output supplies the paid writer with the rate identifier, three units, $145.25 shipping and a $160.75 total including items and tax. The runtime connection then checks fulfillment against the original box measurements after a listing edit. Replaying the order preserves all three package identities and tracking numbers. The other shop retains its own charge and receipt.
+
+Two disposable PostgreSQL 17 runs passed with unrelated migrations held. The second generated an ephemeral signing secret inside the proof, matching the CI invocation without an externally supplied shipping secret. The separate label tests still cover purchase contention, interrupted settlement, reprinting, manual tracking and pause behavior. All 300 selected tests and scoped lint passed.
+
+Limits include simulated provider responses, seeded reservations, substituted cart reads and a separate database writer invocation. This does not prove live carrier prices, deployment compatibility or provider billing. The release stage remains legacy.
