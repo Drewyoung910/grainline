@@ -35,7 +35,6 @@ export type BuyerOrderListRow = Readonly<{
 export type SellerOrderListRow = BuyerOrderListRow & Readonly<{
   sellerNotesPresent: boolean;
   buyerName: string | null;
-  buyerEmail: string | null;
   buyerDataPurgedAt: Date | null;
   buyerDeletedAt: Date | null;
 }>;
@@ -51,6 +50,8 @@ export type OrderSummaryItem = Readonly<{
 }>;
 
 type SummaryPayment = Readonly<{
+  sellerRefundAmountCents: number | null;
+  handoffHold: "DEAUTHORIZED" | "PURGED" | "CASE" | "UNKNOWN" | null;
   sellerRefundState: ReturnType<typeof participantPaymentFromRow>["sellerRefundState"] | null;
   reviewNeeded: boolean;
 }>;
@@ -225,7 +226,6 @@ export function sellerOrderListPageFromRows(
       ...baseBuyerRow(value),
       sellerNotesPresent: value.seller_notes_present,
       buyerName: optionalText(value.buyer_name, "buyer name", 200),
-      buyerEmail: optionalText(value.buyer_email, "buyer email", 254),
       buyerDataPurgedAt: optionalDateFromEpochMillis(
         value.buyer_data_purged_at_epoch_millis,
         "buyer purge time",
@@ -245,13 +245,21 @@ export function sellerOrderListPageFromRows(
   };
 }
 
-function summaryPayment(value: Record<string, unknown>, row: BuyerOrderListRow) {
+function summaryPayment(value: Record<string, unknown>, row: BuyerOrderListRow): SummaryPayment {
   const payment = value.handoff_payment;
-  if (payment != null && !isRecord(payment)) throw new TypeError("Order handoff payment is invalid");
+  if (payment == null) {
+    return {
+      handoffHold: row.fulfillmentStatus === "PENDING" || row.fulfillmentStatus === "READY_FOR_PICKUP" ? "UNKNOWN" : null,
+      sellerRefundState: null, sellerRefundAmountCents: row.sellerRefundAmountCents, reviewNeeded: false,
+    };
+  }
+  if (!isRecord(payment)) throw new TypeError("Order handoff is invalid");
+  const hold = payment.handoff_hold;
+  if (hold !== null && hold !== "DEAUTHORIZED" && hold !== "PURGED" && hold !== "CASE" && hold !== "UNKNOWN") {
+    throw new TypeError("Order handoff reason is invalid");
+  }
   // A claim may explicitly mask the summary amount. Never restore it with ??.
-  return payment == null
-    ? { sellerRefundState: null, sellerRefundAmountCents: row.sellerRefundAmountCents, reviewNeeded: false }
-    : participantPaymentFromRow(payment);
+  return { handoffHold: hold, ...participantPaymentFromRow(payment) };
 }
 
 export function buyerOrderSummaryPageFromRows(
@@ -288,7 +296,9 @@ export function sellerOrderSummaryPageFromRows(
     rows: page.rows.map((row, index) => {
       const value = values[index];
       if (!isRecord(value)) throw new TypeError("Seller Order summary row is invalid");
-      return { ...row, ...summaryPayment(value, row), ...summaryItems(value) };
+      return {
+        ...row, ...summaryPayment(value, row), ...summaryItems(value),
+      };
     }),
     cursor: page.cursor,
   };

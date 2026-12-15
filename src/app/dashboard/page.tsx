@@ -13,7 +13,6 @@ import { AlertTriangle, ChevronRight, MessageCircle, Tag, Truck } from "@/compon
 import { WorkshopSkeleton } from "@/components/RouteSkeletons";
 import { countActorUnreadMessages } from "@/lib/conversationMessageAuthority";
 import { ensureSeller } from "@/lib/ensureSeller";
-import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { publicSellerPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
@@ -276,9 +275,7 @@ async function DashboardPageContent({
           <ul className="divide-y divide-neutral-100">
             {orderQueue.recent.map((order) => {
               const refund = orderQueue.refundOutcomes.get(order.id) ?? null;
-              const { total, paymentLabel, onHold, settled } = workshopPayment(order, refund);
-              const statusLabel = onHold || settled || !order.paidAt ? paymentLabel
-                : fulfillmentStatusLabel(order.fulfillmentStatus, { audience: "seller" });
+              const { total, statusLabel } = workshopPayment(order, refund);
               const item = order.items[0];
               const extraItems = order.itemCount - 1;
               return (

@@ -56,3 +56,75 @@ test("both sidebar layouts give counts a meaning and preserve lower bounds", () 
   assert.equal(workshop.match(/class="sr-only"> at least 50 to fulfill</g)?.length, 2);
   assert.doesNotMatch(render("account", { ...maker, counts: { messages: 0 } }), /0 unread/);
 });
+
+// Simulate one server render. Each fixture has its own cache.
+function sidebarData({ seller = true, banned = false, failOrders = false } = {}) {
+  const calls = [];
+  const port = (name, value) => async () => {
+    calls.push(name);
+    if (failOrders && name === "orders") throw new Error("fixture");
+    return value;
+  };
+  const cache = fn => {
+    const results = new Map();
+    return (...args) => {
+      const key = JSON.stringify(args);
+      if (!results.has(key)) results.set(key, fn(...args));
+      return results.get(key);
+    };
+  };
+  const identity = loadWithStubs("src/lib/workspaceIdentity.ts", {
+    react: { ...React, cache },
+    "@clerk/nextjs/server": { auth: port("auth", { userId: "user_a" }) },
+    "@/lib/userIdentityAccess": {
+      userAccountByClerkId: port("user", { id: "a", name: "Person A", imageUrl: "/a.png", banned }),
+    },
+    "@/lib/sellerProfileOwnerAccess": {
+      sellerOwnerAccountSummary: port("summary", seller ? { sellerProfileId: "shop", avatarImageUrl: "/shop.png" } : null),
+      sellerOwnerCore: port("shop", { displayName: "Shop A" }),
+      sellerOwnerDashboardState: port("dashboard", { guildLevel: null }),
+    },
+    "@/lib/sellerOwnerPrivateAccess": { sellerOwnerGuildApplicationState: port("guild", null) },
+    "@/lib/workspaceNav": nav,
+    "@/lib/workshopData": { readWorkshopOrderQueue: port("orders", { awaiting: [{}], capped: true }) },
+    "@/lib/conversationMessageAuthority": { countActorUnreadMessages: port("messages", 7) },
+    "@/lib/notificationOwnerAccess": { countUnreadOwnerNotifications: port("notifications", 126) },
+  });
+  const Data = loadWithStubs("src/components/WorkspaceSidebarData.tsx", {
+    "@/lib/workspaceIdentity": identity,
+    "@/components/WorkspaceSidebar": { default: "aside" },
+  }).default;
+  return { calls, read: async kind => (await Data({ kind })).props.identity };
+}
+
+test("account navigation never loads the maker queue, shop controls or Guild", async () => {
+  const { calls, read } = sidebarData();
+  const profile = await read("account");
+  assert.deepEqual(calls.sort(), ["auth", "messages", "notifications", "summary", "user"]);
+  assert.equal(profile.hasSeller, true);
+  assert.equal(profile.avatarUrl, "/shop.png");
+  assert.equal(profile.counts.notifications, 126);
+  assert.equal(profile.counts.messages, 7);
+  assert.equal(profile.counts.ordersToShip, null);
+  assert.equal(profile.shopName, null);
+});
+
+test("mixed sidebars share identity and unread messages without sharing maker counts", async () => {
+  const { calls, read } = sidebarData();
+  const [shop, account] = await Promise.all([read("workshop"), read("account")]);
+  assert.equal(shop.counts.ordersToShip, 1);
+  assert.equal(shop.counts.ordersToShipCapped, true);
+  assert.equal(shop.shopName, "Shop A");
+  assert.equal(account.counts.ordersToShip, null);
+  assert.equal(account.counts.notifications, 126);
+  assert.deepEqual(calls.sort(), ["auth", "dashboard", "guild", "messages", "notifications", "orders", "shop", "summary", "user"]);
+  const failed = sidebarData({ failOrders: true });
+  assert.equal((await failed.read("workshop")).counts.ordersToShip, null);
+  assert.equal(failed.calls.includes("notifications"), false);
+  const buyer = sidebarData({ seller: false });
+  assert.equal((await buyer.read("account")).hasSeller, false);
+  assert.equal(buyer.calls.includes("orders"), false);
+  const blocked = sidebarData({ banned: true });
+  assert.equal(await blocked.read("workshop"), null);
+  assert.deepEqual(blocked.calls, ["auth", "user"]);
+});

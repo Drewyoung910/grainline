@@ -1,3 +1,4 @@
+import { fulfillmentStatusLabel } from "./fulfillmentLabels.ts";
 import { orderTotalCentsForSummary } from "./orderTotals.ts";
 import { participantPaymentPresentation, type RefundOutcome } from "./orderPaymentPresentation.ts";
 import type { SellerOrderSummaryRow } from "./orderParticipantReadState.ts";
@@ -14,9 +15,28 @@ export function ordersAwaitingFulfillment<T extends SellerOrderSummaryRow>(
   });
 }
 
+const holdLabels = {
+  CASE: "Open case",
+  DEAUTHORIZED: "Contact support",
+  PURGED: "Shipping details removed",
+  UNKNOWN: "Check order details",
+} as const;
+
+// Sales tabs describe stored order history. Only this row-level decision
+// should prompt a maker to prepare an order or show a deadline.
 export function workshopPayment(order: SellerOrderSummaryRow, refundOutcome?: RefundOutcome | null) {
   const total = orderTotalCentsForSummary(order);
-  return { total, ...participantPaymentPresentation(order, total, refundOutcome) };
+  const payment = participantPaymentPresentation(order, total, refundOutcome);
+  const hold = order.handoffHold && !payment.settled ? holdLabels[order.handoffHold] : null;
+  const onHold = payment.onHold || !!hold;
+  const awaitingPayment = !order.paidAt
+    && (order.fulfillmentStatus === "PENDING" || order.fulfillmentStatus === "READY_FOR_PICKUP");
+  const statusLabel = awaitingPayment || payment.settled || payment.refundHold
+    ? payment.paymentLabel
+    : hold ?? (payment.onHold ? payment.paymentLabel
+      : order.fulfillmentStatus === "PENDING" ? "To prepare"
+      : fulfillmentStatusLabel(order.fulfillmentStatus, { audience: "seller" }));
+  return { total, ...payment, onHold, statusLabel };
 }
 
 // The Workshop header pill. Null means that read failed, which must not change it.

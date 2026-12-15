@@ -81,6 +81,15 @@ export async function countSellerOrders(
   return orderCountFromRows(rows, "Seller");
 }
 
+// The historical seller functions also return buyer_email. Select only
+// the fields used for order history, including on the fallback path.
+const sellerListColumns = Prisma.sql`
+  page.order_id, page.created_at_epoch_millis, page.paid_at_epoch_millis,
+  page.currency, page.items_subtotal_cents, page.shipping_title,
+  page.shipping_amount_cents, page.tax_amount_cents, page.gift_wrapping_price_cents,
+  page.seller_refund_amount_cents, page.fulfillment_status, page.seller_notes_present,
+  page.buyer_name, page.buyer_data_purged_at_epoch_millis, page.buyer_deleted_at_epoch_millis`;
+
 export async function readSellerOrderPage(
   input: {
     actorUserId: string;
@@ -93,32 +102,56 @@ export async function readSellerOrderPage(
   const limit = boundedLimit(input.limit);
   const cursor = normalizedCursor(input.cursor ?? null);
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT *
+    SELECT ${sellerListColumns}
       FROM public.grainline_order_seller_page(
         ${actorUserId},
         ${limit},
         ${cursor?.createdAtEpochMillis ?? null},
         ${cursor?.orderId ?? null}
-      )
+      ) AS page
   `);
   return sellerOrderListPageFromRows(rows, limit);
 }
 
 // The summary amount alone cannot distinguish an ordinary sale from a
 // claim before its first provider event. Keep the actor and order checks
-// together and return only payment scalars. Detail rejects >100 lines.
-function summaryWithHandoff(actorUserId: string, role: "buyer" | "seller", source: Prisma.Sql) {
+// together and return only handoff scalars. Detail rejects >100 lines.
+function summaryWithHandoff(actorUserId: string, role: "buyer" | "seller" | "group", source: Prisma.Sql) {
   const detail = role === "buyer"
     ? Prisma.sql`public.grainline_order_buyer_detail_v4`
     : Prisma.sql`public.grainline_order_seller_detail_v5`;
+  const columns = role === "buyer" ? Prisma.sql`page.*` : Prisma.sql`
+    ${sellerListColumns}, page.item_count, page.items
+    ${role === "group" ? Prisma.sql`, page.processing_deadline_epoch_millis, page.list_group` : Prisma.empty}`;
+  // The Case predicate accepts shorter IDs than the legacy order list.
+  // Never treat an out-of-range ID or a refused lookup as permission to ship.
+  const activeCase = role === "buyer"
+    ? Prisma.sql`public.grainline_case_order_active_for_buyer`
+    : Prisma.sql`public.grainline_case_order_active_for_seller`;
+  const disconnected = role === "buyer"
+    ? Prisma.sql`detail.deauthorized_case_access`
+    : Prisma.sql`detail.deauthorized_review_hold`;
+  const handoffHold = Prisma.sql`
+    CASE
+      WHEN ${disconnected} THEN 'DEAUTHORIZED'
+      WHEN detail.buyer_data_purged_at_epoch_millis IS NOT NULL
+        AND detail.fulfillment_method IS DISTINCT FROM 'PICKUP' THEN 'PURGED'
+      WHEN page.order_id !~ '^[A-Za-z0-9._:-]{1,128}$' THEN 'UNKNOWN'
+      ELSE CASE ${activeCase}(${actorUserId}, page.order_id)
+        WHEN true THEN 'CASE'
+        WHEN false THEN NULL
+        ELSE 'UNKNOWN'
+      END
+    END`;
   return Prisma.sql`
-    SELECT page.*,
+    SELECT ${columns},
       CASE WHEN page.fulfillment_status IN ('PENDING', 'READY_FOR_PICKUP')
              AND page.item_count <= 100 THEN (
         SELECT pg_catalog.jsonb_build_object(
           'seller_refund_state', detail.seller_refund_state,
           'seller_refund_amount_cents', detail.seller_refund_amount_cents,
-          'review_needed', detail.review_needed
+          'review_needed', detail.review_needed,
+          'handoff_hold', ${handoffHold}
         )
         FROM ${detail}(${actorUserId}, page.order_id) AS detail
         WHERE detail.order_id = page.order_id
@@ -223,7 +256,7 @@ export async function readSellerOrderGroupPage(
     throw new TypeError("Newer Order summary page requires a cursor");
   }
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(
-    summaryWithHandoff(actorUserId, "seller", Prisma.sql`public.grainline_order_seller_group_page(
+    summaryWithHandoff(actorUserId, "group", Prisma.sql`public.grainline_order_seller_group_page(
       ${actorUserId}, ${input.group}, ${limit}, ${cursor?.createdAtEpochMillis ?? null},
       ${cursor?.orderId ?? null}, ${direction === "newer"}
     )`),

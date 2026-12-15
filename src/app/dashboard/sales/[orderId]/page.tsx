@@ -199,11 +199,15 @@ export default async function SellerOrderDetailPage({
     activeCase?.status, deauthorizedReviewHold, hasCaseRefund,
   ].join(":");
   const shippingPurged = method === "SHIPPING" && !!order.buyerDataPurgedAt;
-  const fulfillmentStopped = onHold || (suppressActiveFulfillment && status !== "SHIPPED")
-    || (shippingPurged && status === "PENDING");
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
+  // Preserve shipment history. While handoff is blocked, never pair a
+  // disabled action with a "To ship" badge or a promised arrival date.
+  const handoffPaused = onHold || (!suppressActiveFulfillment
+    && (status === "PENDING" || status === "READY_FOR_PICKUP")
+    && (!order.paidAt || caseUnresolved || deauthorizedReviewHold || shippingPurged));
+  const fulfillmentStopped = handoffPaused || (suppressActiveFulfillment && status !== "SHIPPED");
   const canManageFulfillment = !!order.paidAt && !shippingPurged && !onHold && !providerRefundReview
     && !suppressActiveFulfillment && !claimPending
     && !(refundProcessing && (refundCents == null || refundCents >= orderTotal));
@@ -218,8 +222,8 @@ export default async function SellerOrderDetailPage({
   const allowLabelDownload = order.labelDownloadAllowed && order.labelStatus === "PURCHASED"
     && canManageFulfillment && !caseUnresolved && !deauthorizedReviewHold && !order.buyerDataPurgedAt
     && paymentState !== "FULLY_REFUNDED";
-  const due = order.paidAt && status === "PENDING" && !fulfillmentStopped &&
-    !caseUnresolved && !deauthorizedReviewHold ? order.processingDeadline : null;
+  const due = order.paidAt && status === "PENDING" && !fulfillmentStopped
+    ? order.processingDeadline : null;
   const overdue = due != null && due < now;
   const buyerId = order.buyerId ?? "";
   const meId = me.id;
@@ -244,7 +248,7 @@ export default async function SellerOrderDetailPage({
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {onHold ? "On hold" : suppressActiveFulfillment
+            {handoffPaused ? "On hold" : suppressActiveFulfillment
               ? paymentLabel
               : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
@@ -260,14 +264,18 @@ export default async function SellerOrderDetailPage({
           "A refund is awaiting confirmation. Do not ship, hand over the order or start another refund until it is resolved."
         ) : canRecordReplacement ? (
           "If this box already shipped, add its replacement tracking below. Contact support before shipping anything else."
-        ) : onHold ? (
-          "Contact support before preparing or handing over this order."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
+        ) : !order.paidAt && handoffPaused ? (
+          "Payment has not been confirmed. Wait before preparing this order."
         ) : caseUnresolved ? (
-          `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}. This order has an open case.`
+          handoffPaused
+            ? "This order has an open case. Wait for resolution before shipping or handing it over."
+            : "This order has an open case."
         ) : shippingPurged && status === "PENDING" ? (
           "Shipping details were removed. Contact support before shipping this order."
+        ) : handoffPaused ? (
+          "Contact support before preparing or handing over this order."
         ) : providerRefundReview ? (
           "Check the refund status with support before taking further action."
         ) : canManageFulfillment && replacementBox && !labelHeld && !deauthorizedReviewHold && (status === "PENDING" || status === "SHIPPED") ? (
@@ -681,7 +689,7 @@ export default async function SellerOrderDetailPage({
             {order.shipToCountry}
           </div>
           {packages.length > 0 ? <PackageTracking packages={packages} summary={summary} items={order.items} orderId={order.id}
-            showPending={status === "PENDING" && !fulfillmentStopped && !caseUnresolved && !deauthorizedReviewHold}
+            showPending={status === "PENDING" && !fulfillmentStopped}
             allowLabelDownload={allowLabelDownload} /> : order.trackingNumber && (() => {
             const url = carrierTrackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
@@ -790,7 +798,7 @@ export default async function SellerOrderDetailPage({
                   <FulfillmentActionForm orderId={order.id} action="ready_for_pickup" />
                 )}
 
-                {method === "PICKUP" && status === "READY_FOR_PICKUP" && (
+                {method === "PICKUP" && status === "READY_FOR_PICKUP" && !caseUnresolved && (
                   <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
                     Waiting for the buyer to confirm pickup. This keeps the receipt date and case window buyer-controlled.
                   </div>

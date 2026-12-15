@@ -1,3 +1,4 @@
+import type { BuyerOrderSummaryRow } from "./orderParticipantReadState.ts";
 import type { SellerRefundDisplayState } from "./refundLockState.ts";
 
 export type OrderPaymentPresentationState =
@@ -137,4 +138,20 @@ export function participantPaymentPresentation(
     // An earlier partial event does not price a new, unresolved claim.
     refundAmountCents: mismatch || differingAmounts || unavailable || claimPending ? null : amount,
   };
+}
+
+// Only the buyer list badge and progress card use this label. The payment
+// record and the ability to confirm a real delivery stay independent.
+export function buyerSummaryPresentation(
+  order: BuyerOrderSummaryRow, total: number | null, refund?: RefundOutcome | null,
+) {
+  const payment = participantPaymentPresentation(order, total, refund);
+  const active = order.fulfillmentStatus === "PENDING" || order.fulfillmentStatus === "READY_FOR_PICKUP";
+  const hold = active && !payment.settled ? order.handoffHold : null;
+  const onHold = payment.onHold || !!hold || (active && !order.paidAt);
+  let badge = onHold || payment.settled ? payment.paymentLabel : null;
+  if (hold && !payment.refundHold && order.paidAt) {
+    badge = hold === "CASE" ? "Open case" : hold === "UNKNOWN" ? "Check order details" : "On hold";
+  }
+  return { ...payment, onHold, badge };
 }

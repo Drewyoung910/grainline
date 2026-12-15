@@ -28,7 +28,7 @@ describe("order refund presentation integration", () => {
     assert.match(page, /\(canManageFulfillment \|\| canRecordReplacement\) && status !== "DELIVERED" && status !== "PICKED_UP"/);
     // Both deadline displays are exercised with pending and final refunds
     // in order-estimate-date-display.test.mjs.
-    assert.match(page, /const fulfillmentStopped = onHold \|\| \(suppressActiveFulfillment/);
+    assert.match(page, /const fulfillmentStopped = handoffPaused \|\| \(suppressActiveFulfillment/);
     assert.match(page, /const due = order\.paidAt && status === "PENDING" && !fulfillmentStopped/);
   });
 
@@ -38,9 +38,13 @@ describe("order refund presentation integration", () => {
     assert.match(query, /grainline_order_seller_detail_v5/);
     assert.match(query, /\$\{detail\}\(\$\{actorUserId\}, page.order_id\)/);
     assert.match(query, /page.item_count <= 100/);
+    for (const page of ["src/app/dashboard/page.tsx", "src/app/dashboard/sales/page.tsx"]) {
+      assert.match(source(page), /workshopPayment\(/);
+    }
+    assert.match(source("src/lib/workshopQueue.ts"), /participantPaymentPresentation/);
     for (const path of ["src/app/account/page.tsx", "src/app/account/orders/page.tsx",
-      "src/app/dashboard/orders/page.tsx", "src/app/dashboard/sales/page.tsx", "src/lib/workshopQueue.ts"]) {
-      assert.match(source(path), /participantPaymentPresentation/);
+      "src/app/dashboard/orders/page.tsx"]) {
+      assert.match(source(path), /buyerSummaryPresentation/);
     }
   });
 

@@ -113,7 +113,7 @@ describe("verified audit follow-up guardrails", () => {
       "src/app/account/orders/page.tsx",
       "src/app/dashboard/orders/page.tsx",
       "src/app/dashboard/orders/[id]/page.tsx",
-      "src/app/dashboard/sales/page.tsx",
+      "src/lib/workshopQueue.ts",
       "src/app/dashboard/sales/[orderId]/page.tsx",
       "src/app/admin/orders/page.tsx",
       "src/app/admin/orders/[id]/page.tsx",
@@ -123,6 +123,9 @@ describe("verified audit follow-up guardrails", () => {
       "src/lib/email.ts",
     ];
 
+    for (const path of ["src/app/dashboard/page.tsx", "src/app/dashboard/sales/page.tsx"]) {
+      assert.match(source(path), /workshopPayment\(/, `${path} should use the shared seller total`);
+    }
     for (const path of paths) {
       assert.match(source(path), /orderTotalCents/, `${path} should use orderTotalCents()`);
     }

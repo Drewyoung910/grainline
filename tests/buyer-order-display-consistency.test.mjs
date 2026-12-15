@@ -122,6 +122,11 @@ describe("My Account recent-order status (#1256)", () => {
   const accountOrdersRow = (order, outcome) => buyerSummary(ACCOUNT_ORDERS_PAGE, order, outcome);
 
   for (const [reason, fields, outcome, label] of [
+    ["unpaid pickup", { paidAt: null }, null, "Unpaid"],
+    ["open case", { handoffHold: "CASE" }, null, "Open case"],
+    ["unconfirmed handoff", { handoffHold: "UNKNOWN" }, null, "Check order details"],
+    ["disconnected maker", { handoffHold: "DEAUTHORIZED" }, null, "On hold"],
+    ["pending refund during a case", { handoffHold: "CASE", sellerRefundState: "PROCESSING" }, null, "Refund processing"],
     ["early claim", { sellerRefundState: "PROCESSING" }, null, "Refund processing"],
     ["reconciliation", { sellerRefundState: "AMBIGUOUS" }, null, "Refund needs review"],
     ["order review", { reviewNeeded: true }, null, "Order under review"],

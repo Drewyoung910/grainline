@@ -11,7 +11,7 @@ import { sellerOwnerAccountSummary, sellerOwnerCore, sellerOwnerDashboardState }
 import { logServerError } from "@/lib/serverErrorLogger";
 import { userAccountByClerkId } from "@/lib/userIdentityAccess";
 import { readWorkshopOrderQueue } from "@/lib/workshopData";
-import { guildNavLabel, type WorkspaceCounts } from "@/lib/workspaceNav";
+import { guildNavLabel, type WorkspaceCounts, type WorkspaceKind } from "@/lib/workspaceNav";
 
 export type WorkspaceIdentity = Readonly<{
   personName: string;
@@ -31,28 +31,40 @@ async function soft<T>(source: string, read: () => Promise<T>): Promise<T | null
   }
 }
 
-export const readWorkspaceIdentity = cache(async (): Promise<WorkspaceIdentity | null> => {
+// Some layouts render both sidebars. Share only the common reads for
+// this request. Account-only pages never need a maker's order history.
+const readViewer = cache(async () => {
   const { userId } = await auth();
   if (!userId) return null;
   const me = await soft("user", () => userAccountByClerkId(prisma, userId));
   if (!me || me.banned || me.deletedAt) return null;
 
-  const [summary, core, messages, notifications] = await Promise.all([
+  const [summary, messages] = await Promise.all([
     soft("summary", () => sellerOwnerAccountSummary(me.id)),
-    soft("core", () => sellerOwnerCore(me.id)),
     soft("messages", () => countActorUnreadMessages(me.id)),
-    soft("notifications", () => countUnreadOwnerNotifications(me.id)),
   ]);
+  return { me, summary, messages };
+});
 
+export const readWorkspaceIdentity = cache(async (kind: WorkspaceKind): Promise<WorkspaceIdentity | null> => {
+  const viewer = await readViewer();
+  if (!viewer) return null;
+  const { me, summary, messages } = viewer;
+  const notifications = kind === "account"
+    ? await soft("notifications", () => countUnreadOwnerNotifications(me.id))
+    : null;
+  let shopName: string | null = null;
   let guildLabel: string | null = null;
   let ordersToShip: number | null = null;
   let ordersToShipCapped = false;
-  if (summary) {
-    const [dashboard, guild, queue] = await Promise.all([
+  if (kind === "workshop" && summary) {
+    const [core, dashboard, guild, queue] = await Promise.all([
+      soft("core", () => sellerOwnerCore(me.id)),
       soft("dashboard", () => sellerOwnerDashboardState(me.id)),
       soft("guild", () => sellerOwnerGuildApplicationState(summary.sellerProfileId, me.id)),
       soft("orders", () => readWorkshopOrderQueue(me.id)),
     ]);
+    shopName = core?.displayName ?? null;
     guildLabel = dashboard
       ? guildNavLabel({
           guildLevel: dashboard.guildLevel,
@@ -65,7 +77,7 @@ export const readWorkspaceIdentity = cache(async (): Promise<WorkspaceIdentity |
 
   return {
     personName: me.name ?? "Your account",
-    shopName: core?.displayName ?? null,
+    shopName,
     avatarUrl: summary?.avatarImageUrl ?? me.imageUrl ?? null,
     hasSeller: Boolean(summary),
     guildLabel,

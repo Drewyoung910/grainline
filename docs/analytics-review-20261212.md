@@ -1957,3 +1957,29 @@ Two maker display failures reproduced locally. The maker could see paid work and
 Verification passed locally with 1,966 selected tests, no skips, scoped lint, TypeScript and five historical release checks. Disposable PostgreSQL 17 covered the 470-migration buyer baseline, 471-migration refund rehearsal, and the staged package and refund combination. The refund rehearsal ran both seller summary variants in both cursor directions and denied the unrelated participant. The repeated buyer query measurement was 12.42 ms versus 1.01 ms for 50 active orders and 1.44 ms versus 0.83 ms with two active orders. These measurements exclude network time and do not predict seller timings.
 
 No new schema, RLS, grant or payment-write changes. The correction form was exercised in rendered components, and the underlying replacement transition in the separate package rehearsal. Signed-in browser, real provider, staging latency and full-build checks remain open. Local disk headroom was about 1.3 GiB.
+
+### December 15 maker preparation queue
+
+Local continuation of `31233ba24` on `codex/delivery-rehearsal-20261214`. The same three synthetic paid orders incorrectly appeared as actionable on the main snapshot `545ce55c9` and on the preceding candidate. One had an open Case, one a disconnected maker with a cleared review flag, and one had lost its shipping address to retention. A fourth normal sale was the control. The grouped and older seller summaries agreed on the wrong answer.
+
+- [Participant summaries](order-participant-summary-authority.md#buyer-handoff-checks-in-the-december-14-candidate) now use each participant's existing database functions in the list statement. The query omits buyer email in all three seller list paths, including the legacy reader. The earlier field reached the server. No evidence here established that the UI displayed it. The underlying functions and grants did not change.
+- Workshop excludes held work. Sales keeps the existing history groups and URL. “Awaiting fulfillment” includes paused rows, and “To prepare” and due dates apply only to eligible rows. The Workshop overview still covers the latest 50 orders. An explicit pickup needs no shipping address. Existing tracking and receipt rules remain available for completed work.
+- Buyer lists and detail suppress misleading progress, delivery estimates and pickup invitations while a Case is open before handoff. Unpaid orders get no preparation prompt. A pending refund takes priority over an open Case in the badge. The buyer disconnection signal is narrower than the maker signal for a pending purchased label. Preserve this distinction until reviewed with the Case and shipment rules.
+- Account-only sidebar reads skip the seller queue, shop core, Guild and dashboard. Mixed layouts share viewer information within a request. Sales uses the grouped total when available and retains the older count fallback.
+
+The [database rehearsal](../tools/database-full-chain/prove-refund-ordering-draft.mjs) checks the seller query results before decoding, a restricted application login, held sales, normal shipping and pickup, an oversized legacy ID and both Case participants. The buyer's resolution alone leaves the order held. The maker's confirmation restores it. Fixture mistakes included a missing event ID, a reused order ID and an invalid direct Case close. The proof now uses the real resolution operations. An early assertion missed the disputed order because six fixtures shared one timestamp and the overview renders five. Making the disputed order newest also proves it cannot take the progress slot.
+
+The first broad run found a test tied to the former Sales call site. Its replacement follows both pages to the shared helper. A rendered check with the real currency formatter verifies a $16.25 total including $3.50 wrap, $2 shipping and $0.75 tax. Refunding $12.75 leaves a balance. TypeScript also caught an overly broad handoff input after the buyer and seller decoders were combined. The common decoder now validates that object before reading it.
+
+Local PostgreSQL 17 timings in milliseconds, warmed synthetic queries under the runtime login, excluding network time. Each page has 50 orders with one line each.
+
+| Query | No active orders | Two active | All active |
+| --- | ---: | ---: | ---: |
+| Buyer summary before handoff checks | 0.95 | 0.99 | 1.10 |
+| Buyer candidate | 1.05 | 1.80 | 16.59 |
+| Seller candidate | 1.03 | 1.70 | 17.16 |
+| Seller grouped candidate | 1.58 | 2.31 | 17.57 |
+
+For 50 active orders, seller reads were 1.30 and 1.73 ms on the main snapshot and 15.09 and 15.68 ms on the prior candidate. Fifty active orders with 20 lines each took 49.07 ms for the seller summary. In a separate run, increasing history from 51 to 1,001 orders raised tab counts from 1.39 to 20.74 ms and a 25-row group page from 23.12 to 34.98 ms. The per-order detail work is material. Measure concurrency and high-volume shops before rollout. Prefer computing the required fields together in the next reviewed summary migration. No schema, policy, grant, payment or provider changes in this pass.
+
+Verification passed on the local candidate with 1,999 selected tests across 121 files and no skips, scoped lint, nonincremental TypeScript, five historical participant release checks on their 251-migration snapshot and five focused Notification checks. Disposable PostgreSQL 17 covered 470 migrations, the staged 471-migration refund proof and a separate combined package and refund rehearsal with interrupted purchases and deduction recovery. No production data or live provider requests. Signed-in browser verification, staging performance and a full build are outstanding. Free disk was about 1.3 GiB.

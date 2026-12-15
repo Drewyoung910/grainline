@@ -44,20 +44,35 @@ order. A missing detail or an order above the detail limit of 100 lines
 cannot trigger a pickup invitation. Shipped and completed rows skip the
 detail call. No changes to the migration, roles or grants are required.
 
-The same statement wrapper now applies to the seller's grouped Sales
-pages, older summary pages and Workshop queue. Each uses its own authorized
-list as the source. Only the buyer path calls `grainline_order_buyer_detail_v4`.
-The seller path calls `grainline_order_seller_detail_v5`. For both paths the
-subquery returns only the refund state, refund amount and review flag,
-matching the order ID and binding the same actor. A missing snapshot cannot
-put an active order on the maker's preparation queue. Seller group membership
-and counts still come from the existing group function.
+Grouped Sales pages, older seller summary pages and the Workshop queue
+use the same wrapper. Each starts with its own participant-bound list.
+Buyer summaries use `grainline_order_buyer_detail_v4`. Seller summaries
+use `grainline_order_seller_detail_v5`. Both select the refund state,
+refund amount and review flag for the same actor and order.
 
-There is still database work per eligible row. The [local timing
-comparison](analytics-review-20261212.md#december-14-buyer-order-history)
-and the staging checks cover the tradeoff. When the participant authority
-next changes, select the three scalars directly in both summary directions
-to avoid building detail data inside PostgreSQL.
+Both queries derive a hold reason using the disconnection signal available
+to that participant, purged delivery information and the corresponding
+`grainline_case_order_active_for_buyer` or `grainline_case_order_active_for_seller`.
+The buyer signal excludes a pending order with a purchased label. Those
+buyers keep the existing label and Case rules. The seller signal continues
+to reflect durable disconnection.
+An explicit pickup does not require a shipping address. Missing detail,
+an unknown Case result or an order ID outside the Case function's range
+keeps the order out of the preparation queue. All seller list queries
+omit buyer email from the result sent to the app. The underlying database
+functions and their permissions are unchanged.
+
+These checks inform the display. Both Case functions are volatile. A single
+statement does not guarantee that a concurrent Case change will agree
+with an earlier read, and no display state authorizes a write. Group
+membership and counts still describe recorded history. Workshop counts
+only eligible orders among the latest 50 and retains its limit indicator.
+
+There is database work per active order. See the [buyer timings](analytics-review-20261212.md#december-14-buyer-order-history)
+and [seller timings](analytics-review-20261212.md#december-15-maker-preparation-queue).
+The next change to participant summaries should return the needed scalars
+directly and compute seller holds for the page as a set. Verify identical
+visibility, Case handling and cursor ordering before replacing the calls.
 
 ## Release candidate
 

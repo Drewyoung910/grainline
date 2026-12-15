@@ -246,7 +246,12 @@ export default async function BuyerOrderDetailPage({
     sellerRefundAmountCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null)
       ?? (hasCaseRefund ? activeCase?.refundAmountCents : null) ?? null,
   }, total, externalRefund);
-  const fulfillmentStopped = onHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  const caseUnresolved = activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
+  const handoffPaused = !suppressActiveFulfillment
+    && (status === "PENDING" || status === "READY_FOR_PICKUP")
+    && (!order.paidAt || caseUnresolved || order.deauthorizedCaseAccess
+      || (!!order.buyerDataPurgedAt && order.fulfillmentMethod !== "PICKUP"));
+  const fulfillmentStopped = onHold || handoffPaused || (suppressActiveFulfillment && status !== "SHIPPED");
   const refundReview = providerStatus === "needs_review";
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
@@ -256,7 +261,6 @@ export default async function BuyerOrderDetailPage({
     paymentState,
   });
 
-  const caseUnresolved = activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
   const caseOpen =
     activeCase &&
     (activeCase.status === "OPEN" ||
@@ -304,7 +308,7 @@ export default async function BuyerOrderDetailPage({
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {refundHold ? "On hold" : onHold ? "Review in progress" : suppressActiveFulfillment
+            {refundHold || handoffPaused ? "On hold" : onHold ? "Review in progress" : suppressActiveFulfillment
               ? paymentLabel
               : fulfillmentStatusLabel(status, { audience: "buyer" })}
           </Badge>
@@ -318,6 +322,12 @@ export default async function BuyerOrderDetailPage({
           "This order is under review. Contact support before arranging a handoff."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
+        ) : handoffPaused && !order.paidAt ? (
+          "Payment has not been confirmed. Contact support before paying again."
+        ) : handoffPaused && !caseUnresolved ? (
+          "Fulfillment is on hold. Contact support before arranging a handoff."
+        ) : handoffPaused ? (
+          "This order has an open case. Fulfillment is on hold."
         ) : caseUnresolved ? (
           `${fulfillmentStatusLabel(status, { audience: "buyer" })}. This order has an open case.`
         ) : replacementBox && (status === "PENDING" || status === "SHIPPED") ? (

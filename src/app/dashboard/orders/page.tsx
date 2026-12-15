@@ -9,7 +9,7 @@ import LocalDate from "@/components/LocalDate";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCentsForSummary } from "@/lib/orderTotals";
-import { participantPaymentPresentation } from "@/lib/orderPaymentPresentation";
+import { buyerSummaryPresentation } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { BuyerOrdersSkeleton } from "@/components/SellerRouteSkeletons";
 import { Suspense } from "react";
@@ -78,9 +78,9 @@ async function OrdersContent() {
             const currency = o.currency ?? DEFAULT_CURRENCY;
             const total = orderTotalCentsForSummary(o);
             const {
-              paymentState, paymentLabel, refundAmountCents, providerStatus,
+              paymentState, paymentLabel, badge, refundAmountCents, providerStatus,
               settled: suppressActiveFulfillment,
-            } = participantPaymentPresentation(o, total, refundOutcomes.get(o.id));
+            } = buyerSummaryPresentation(o, total, refundOutcomes.get(o.id));
 
             return (
               <li key={o.id} className="card-section">
@@ -97,6 +97,7 @@ async function OrdersContent() {
                     <div className="text-neutral-500">
                       <LocalDate date={o.createdAt} />
                       {` · ${paymentLabel}`}
+                      {badge && badge !== paymentLabel && ` · ${badge}`}
                       {suppressActiveFulfillment ? " · Fulfillment closed" : ""}
                     </div>
                   </div>

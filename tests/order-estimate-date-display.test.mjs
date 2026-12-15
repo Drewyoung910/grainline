@@ -683,6 +683,8 @@ test("an open case on an unfinished order pauses label printing without losing t
   for (const kind of ["buyer", "seller"]) {
     const { html } = await detail(kind, pending, null, undefined, boxes, activeCase);
     assert.match(html, /This order has an open case/);
+    assert.match(html, /On hold/);
+    assert.doesNotMatch(html, /To ship|Preparing|Estimated delivery/);
     assert.match(html, /tracknum=GOOD123/);
     assert.doesNotMatch(html, /Download label|Get label rates|Awaiting shipment|Received your order/i);
   }
@@ -851,4 +853,35 @@ test("a pending order with one voided label allows only the replacement tracking
   }
   Object.assign(boxes[0], { replacement: true, tracking: "NEW123" });
   assert.doesNotMatch(await view({}), /Save replacement tracking|Get label rates|Download label|Already shipped this box/);
+});
+
+test("maker order detail agrees with paused Sales rows, including pickup", async () => {
+  const pending = { fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+    processingDeadline: new Date("2026-11-03T12:00:00Z") };
+  for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
+    const item = order({ ...pending, fulfillmentMethod });
+    for (const view of [
+      await detail("seller", { ...item, paidAt: null }),
+      await detail("seller", { ...item, deauthorizedReviewHold: true }),
+      await detail("seller", item, null, undefined, [], { id: "case", status: "PENDING_CLOSE", reason: "OTHER" }),
+    ]) {
+      assert.match(view.html, /On hold/);
+      assert.doesNotMatch(view.html, /To ship|To get ready|To prepare|Waiting for the buyer|Ship by|New order|Estimated delivery|Coordinate pickup|Get label rates|Overdue:/i);
+    }
+  }
+  const purged = await detail("seller", order({ ...pending, buyerDataPurgedAt: new Date(),
+    shipToLine1: null, shipToCity: null, shipToState: null, shipToCountry: null }));
+  assert.match(purged.html, /On hold/);
+  assert.doesNotMatch(purged.html, /To ship|To get ready|Estimated delivery to buyer/);
+});
+
+test("buyer detail pauses pickup and shipping advice without erasing history", async () => {
+  for (const [fulfillmentMethod, fulfillmentStatus] of [["PICKUP", "READY_FOR_PICKUP"], ["SHIPPING", "PENDING"]]) {
+    for (const extra of [{ paidAt: null }, { deauthorizedCaseAccess: true }]) {
+      const view = await detail("buyer", order({ fulfillmentMethod, fulfillmentStatus, shippedAt: null,
+        trackingNumber: null, ...extra }));
+      assert.match(view.html, /On hold/);
+      assert.doesNotMatch(view.html, /Coordinate pickup|>Ready for pickup|Preparing|Your maker is on it|Estimated delivery/i);
+    }
+  }
 });

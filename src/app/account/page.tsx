@@ -10,7 +10,7 @@ import ClickTracker from "@/components/ClickTracker";
 import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCentsForSummary } from "@/lib/orderTotals";
-import { participantPaymentPresentation } from "@/lib/orderPaymentPresentation";
+import { buyerSummaryPresentation } from "@/lib/orderPaymentPresentation";
 import { listOwnerSavedSearches } from "@/lib/savedSearchOwnerAccess";
 import { sellerOwnerSavedListingPage } from "@/lib/sellerSavedListingAccess";
 import { formatCurrencyCents } from "@/lib/money";
@@ -65,7 +65,7 @@ async function AccountPageContent() {
 
   const refunds = await buyerRefundOutcomes(me.id, lookbackOrders.map((order) => order.id));
   function paymentFor(order: (typeof lookbackOrders)[number]) {
-    return participantPaymentPresentation(order, orderTotalCentsForSummary(order), refunds.get(order.id));
+    return buyerSummaryPresentation(order, orderTotalCentsForSummary(order), refunds.get(order.id));
   }
 
   const onItsWay = activeOrder(lookbackOrders, (order) => {
@@ -184,7 +184,7 @@ async function AccountPageContent() {
               const firstItem = order.items[0];
               const thumb = firstItem?.imageUrl;
               const total = orderTotalCentsForSummary(order);
-              const { paymentLabel, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
+              const { badge, settled: suppressActiveFulfillment } = paymentFor(order);
               return (
                 <li key={order.id}>
                   <Link
@@ -212,9 +212,7 @@ async function AccountPageContent() {
                           ? "bg-green-100 text-green-800"
                           : statusColor(order.fulfillmentStatus)
                       }`}>
-                        {onHold || suppressActiveFulfillment
-                          ? paymentLabel
-                          : formatStatus(order.fulfillmentStatus)}
+                        {badge ?? formatStatus(order.fulfillmentStatus)}
                       </span>
                     </div>
                   </Link>

@@ -83,7 +83,7 @@ async function order(id) {
   await owner.query("COMMIT");
 }
 
-async function proveBuyerHistory() {
+async function proveParticipantHistory() {
   const history = buyerPages(app);
   const id = "historyclaim";
   await order(id);
@@ -138,6 +138,73 @@ async function proveBuyerHistory() {
   assert.equal(legacy.rows[0].items.length, 5);
   assert.equal(legacy.rows[0].sellerRefundState, null);
   assert.match(await history.render("buyer", "src/app/account/orders/page.tsx"), /Check order details/);
+  // Read through the real application client, checking the projection before
+  // the decoder can discard a field. Staff setup uses only synthetic rows.
+  const client = { async $queryRaw(query) {
+    const rows = await app.$queryRaw(query);
+    assert.ok(rows.length > 0);
+    for (const row of rows) assert.equal(Object.hasOwn(row, "buyer_email"), false);
+    return rows;
+  } };
+  const ids = ["pausedshop", "removedaddress", "disputed", "eligible", "queuepickup", "long" + "x".repeat(126)];
+  for (const key of ids) await order(key);
+  await owner.query("BEGIN");
+  await owner.query(`UPDATE public."Order"
+    SET "createdAt"=now()+CASE WHEN id='disputed' THEN interval '3 days' ELSE interval '2 days' END,
+        "buyerEmail"='fixture@example.invalid'
+    WHERE id=ANY($1::text[])`, [ids]);
+  await owner.query(`UPDATE public."Order" SET "sellerDeauthorizedAt"=now(),
+    "sellerDeauthorizationEventId"='evt_queue', "reviewNeeded"=false WHERE id='pausedshop'`);
+  await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now(), "buyerEmail"=NULL
+    WHERE id IN ('removedaddress','queuepickup')`);
+  await owner.query(`UPDATE public."Order" SET "fulfillmentMethod"='PICKUP',
+    "shippoRateObjectId"=NULL, "quotedShippingAmountCents"=NULL WHERE id='queuepickup'`);
+  await owner.query(`INSERT INTO public."Case" (id,"orderId","buyerId","sellerId",reason,description,status,"sellerRespondBy","updatedAt")
+    VALUES ('queueCase','disputed','buyer','maker','OTHER','An open case before fulfillment.','OPEN',now()+interval '1 day',now())`);
+  await owner.query(`INSERT INTO public."CaseMessage" (id,"caseId","authorId","authorKind",body)
+    VALUES ('queueMessage','queueCase','buyer','BUYER','An open case before fulfillment.')`);
+  await owner.query("COMMIT");
+  const buyerHolds = async () => new Map((await history.read({ ...buyer, limit: ids.length }))
+    .rows.map(row => [row.id, row.handoffHold]));
+  const initial = await buyerHolds();
+  assert.equal(initial.get("disputed"), "CASE");
+  assert.equal(initial.get("pausedshop"), "DEAUTHORIZED");
+  assert.equal(initial.get("removedaddress"), "PURGED");
+  assert.equal(initial.get("queuepickup"), null);
+  assert.equal(initial.get(ids.at(-1)), "UNKNOWN");
+  for (const path of ["src/app/account/page.tsx", "src/app/account/orders/page.tsx"]) {
+    const html = await history.render("buyer", path);
+    if (path === "src/app/account/page.tsx") {
+      assert.equal(html.split("Recent orders")[0].includes("/dashboard/orders/disputed"), false);
+    }
+    const row = html.split(/<li\b/).find(part => part.includes("/dashboard/orders/disputed"));
+    assert.ok(row?.includes("Open case"), path);
+    assert.doesNotMatch(row, /Preparing|Ready for pickup/);
+  }
+  const input = { ...seller, limit: ids.length, group: "TO_SHIP" };
+  await sales.readSellerOrderPage(input, client);
+  for (const read of [sales.readSellerOrderSummaryPage, sales.readSellerOrderGroupPage]) {
+    const { rows } = await read(input, client);
+    const holds = new Map(rows.map(row => [row.id, row.handoffHold]));
+    assert.equal(holds.get("pausedshop"), "DEAUTHORIZED");
+    assert.equal(holds.get("removedaddress"), "PURGED");
+    assert.equal(holds.get("disputed"), "CASE");
+    assert.equal(holds.get(ids.at(-1)), "UNKNOWN");
+    assert.deepEqual(ordersAwaitingFulfillment(rows, new Map()).map(row => row.id).sort(), ["eligible", "queuepickup"]);
+  }
+  const mark = async actor => (await app.$queryRaw`
+    SELECT public.grainline_case_mark_resolved(${actor}, 'queueCase') AS result
+  `)[0].result.status;
+  assert.equal(await mark("buyer"), "PENDING_CLOSE");
+  assert.equal((await buyerHolds()).get("disputed"), "CASE");
+  const waiting = await sales.readSellerOrderGroupPage(input, client);
+  assert.equal(waiting.rows.find(row => row.id === "disputed").handoffHold, "CASE");
+  assert.equal(await mark("maker"), "RESOLVED");
+  assert.equal((await buyerHolds()).get("disputed"), null);
+  const resumed = await sales.readSellerOrderGroupPage(input, client);
+  assert.deepEqual(ordersAwaitingFulfillment(resumed.rows, new Map()).map(row => row.id).sort(),
+    ["disputed", "eligible", "queuepickup"]);
+  console.log("Verified held sales, restored work after Case closure, pickup and seller list privacy");
   console.log("Verified participant history and Workshop before provider events, both cursors, isolation and oversized orders");
 }
 
@@ -2912,7 +2979,7 @@ try {
   assert.ok(Number(end.missing_total) > 0 && Number(end.missing_subtotal) > 0);
   console.log("Inventory includes legacy payments and unfinished Case recordings.");
   await permissions();
-  await proveBuyerHistory();
+  await proveParticipantHistory();
   console.log("Matched audit and ledger, replay, timestamp ties, forward updates and separate runtime grants");
 } finally {
   await Promise.allSettled([app.$disconnect(), owner.end(), staff?.end(), staffClient?.$disconnect()]);

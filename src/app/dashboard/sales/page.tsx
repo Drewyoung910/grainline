@@ -8,10 +8,8 @@ import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import type { FulfillmentStatus } from "@prisma/client";
 import LocalDate from "@/components/LocalDate";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
-import { orderTotalCentsForSummary } from "@/lib/orderTotals";
-import { participantPaymentPresentation } from "@/lib/orderPaymentPresentation";
+import { workshopPayment } from "@/lib/workshopQueue";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
-import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
 import type { Metadata } from "next";
 import { Suspense } from "react";
@@ -50,13 +48,13 @@ const TAB_PARAMS: Record<string, Exclude<SellerOrderListGroup, "ALL">> = {
 };
 const TAB_LABELS: Record<SellerOrderListGroup, string> = {
   ALL: "All",
-  TO_SHIP: "To prepare",
+  TO_SHIP: "Awaiting fulfillment",
   SENT: "Shipped or ready",
   DONE: "Done",
 };
 const TAB_EMPTY: Record<SellerOrderListGroup, string> = {
   ALL: "No orders yet. Every shop starts at zero.",
-  TO_SHIP: "Nothing to prepare right now.",
+  TO_SHIP: "No orders awaiting fulfillment.",
   SENT: "No orders in transit or ready for pickup.",
   DONE: "No finished orders yet.",
 };
@@ -78,7 +76,7 @@ function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
   return formatCurrencyCents(cents, currency);
 }
 
-function StatusBadge({ status }: { status: FulfillmentStatus }) {
+function StatusBadge({ status, label }: { status: FulfillmentStatus; label: string }) {
   const styles: Record<FulfillmentStatus, string> = {
     PENDING:          "bg-amber-100 text-amber-800",
     READY_FOR_PICKUP: "bg-blue-100 text-blue-800",
@@ -88,7 +86,7 @@ function StatusBadge({ status }: { status: FulfillmentStatus }) {
   };
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${styles[status]}`}>
-      {status === "PENDING" ? TAB_LABELS.TO_SHIP : fulfillmentStatusLabel(status, { audience: "seller" })}
+      {label}
     </span>
   );
 }
@@ -130,7 +128,15 @@ async function SalesContent({
   // A maker can have a real order before finishing setup, because publishing only
   // needs Stripe. Show the setup panel only when Stripe is off and there is
   // nothing to fulfil.
-  const total = await countSellerOrders(me.id);
+  // Tabs need the grouped database functions. Until that release is applied,
+  // show the single list exactly as before.
+  let groupCounts: SellerOrderGroupCounts | null = null;
+  try {
+    groupCounts = await readSellerOrderGroupCounts(me.id);
+  } catch (error) {
+    if (!isMissingDatabaseFunction(error)) throw error;
+  }
+  const total = groupCounts?.ALL ?? await countSellerOrders(me.id);
   if (!sellerPrivate.onboardingComplete && !seller.chargesEnabled && total === 0) {
     return (
       <main className="mx-auto max-w-4xl p-8 space-y-6">
@@ -169,14 +175,6 @@ async function SalesContent({
   const { cursor: rawCursor, tab: rawTab } = await searchParams;
   const historyCursor = parseOrderHistoryCursor(rawCursor);
   const page = historyCursor?.page ?? 1;
-  // Tabs need the grouped database functions. Until that release is applied,
-  // show the single list exactly as before.
-  let groupCounts: SellerOrderGroupCounts | null = null;
-  try {
-    groupCounts = await readSellerOrderGroupCounts(me.id);
-  } catch (error) {
-    if (!isMissingDatabaseFunction(error)) throw error;
-  }
   const requestedGroup: SellerOrderListGroup =
     typeof rawTab === "string" && Object.hasOwn(TAB_PARAMS, rawTab) ? TAB_PARAMS[rawTab] : "ALL";
   const group: SellerOrderListGroup = groupCounts ? requestedGroup : "ALL";
@@ -249,17 +247,16 @@ async function SalesContent({
             {orders.map((o) => {
               const myItems = o.items;
               const currency = o.currency ?? DEFAULT_CURRENCY;
-              const orderTotal = orderTotalCentsForSummary(o);
               const status = o.fulfillmentStatus ?? "PENDING";
               const {
                 paymentState, paymentLabel, refundAmountCents, providerStatus,
-                onHold: refundHold, settled: suppressActiveFulfillment,
-              } = participantPaymentPresentation(o, orderTotal, refundOutcomes.get(o.id));
+                total: orderTotal, onHold, statusLabel, settled: suppressActiveFulfillment,
+              } = workshopPayment(o, refundOutcomes.get(o.id));
               const refundProcessing = paymentState === "REFUND_PROCESSING";
               // The list has a processing deadline for both methods. Only
               // the detail read tells us whether this piece needs shipping.
               const due = "shipBy" in o && o.shipBy instanceof Date && status === "PENDING"
-                && o.paidAt && !suppressActiveFulfillment && !refundHold ? o.shipBy : null;
+                && o.paidAt && !suppressActiveFulfillment && !onHold ? o.shipBy : null;
               const late = due !== null && due.getTime() < nowMs;
 
               return (
@@ -273,10 +270,10 @@ async function SalesContent({
                         >
                           Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
                         </Link>
-                        {refundHold ? (
+                        {onHold ? (
                           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">On hold</span>
                         ) : suppressActiveFulfillment ? <RefundedBadge /> : (
-                          (o.paidAt || status !== "PENDING") && <StatusBadge status={status} />
+                          statusLabel !== paymentLabel && <StatusBadge status={status} label={statusLabel} />
                         )}
                         {o.sellerNotesPresent && (
                           <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
@@ -288,6 +285,7 @@ async function SalesContent({
                         <LocalDate date={o.createdAt} />
                         {/* The badge already says Fully refunded; don't repeat it. */}
                         {!suppressActiveFulfillment && ` · ${paymentLabel}`}
+                        {onHold && statusLabel !== paymentLabel && ` · ${statusLabel}`}
                       </div>
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}

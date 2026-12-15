@@ -13,6 +13,8 @@ const common = {
   },
   "next/link": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
   "@/lib/orderPaymentPresentation": await import("../src/lib/orderPaymentPresentation.ts"),
+  "@/lib/workshopQueue": await import("../src/lib/workshopQueue.ts"),
+  "@/lib/money": await import("../src/lib/money.ts"),
   "@/lib/orderTotals": await import("../src/lib/orderTotals.ts"),
   "@/components/LocalDate": { default: loadWithStubs("src/components/LocalDate.tsx").default },
   "@/lib/fulfillmentLabels": await import("../src/lib/fulfillmentLabels.ts"),
@@ -88,7 +90,7 @@ function orderRow(overrides = {}) {
     fulfillmentStatus: "PENDING",
     sellerNotesPresent: false,
     buyerName: "Bo",
-    buyerEmail: "bo@example.test",
+    handoffHold: null,
     buyerDataPurgedAt: null,
     buyerDeletedAt: null,
     itemCount: 1,
@@ -104,7 +106,7 @@ async function renderTabbedSales({ tab, rows, outcome, counts = { ALL: 3, TO_SHI
   const page = loadWithStubs("src/app/dashboard/sales/page.tsx", {
     ...common,
     "@/lib/orderParticipantReadAuthority": {
-      countSellerOrders: async () => counts.ALL,
+      countSellerOrders: async () => { throw new Error("group counts already include all orders"); },
       readSellerOrderGroupCounts: async () => counts,
       readSellerOrderGroupPage: async (input) => { calls.push(input); return { rows }; },
       readSellerOrderSummaryPage: async () => { throw new Error("predecessor list must not be used"); },
@@ -116,10 +118,23 @@ async function renderTabbedSales({ tab, rows, outcome, counts = { ALL: 3, TO_SHI
   return { html: renderToStaticMarkup(await content.type(content.props)), calls };
 }
 
+test("Sales and Workshop include gift wrap, shipping and tax when judging a refund", async () => {
+  const { workshopPayment } = await import("../src/lib/workshopQueue.ts");
+  const row = orderRow({ giftWrappingPriceCents: 350, taxAmountCents: 75,
+    sellerRefundState: "RECORDED", sellerRefundAmountCents: 1275 });
+  const { html } = await renderTabbedSales({ rows: [row] });
+  assert.ok(html.includes("$16.25"));
+  assert.doesNotMatch(html, /Fully refunded/);
+  const payment = workshopPayment(row);
+  assert.equal(payment.total, 1625);
+  assert.equal(payment.settled, false);
+  assert.equal(workshopPayment({ ...row, sellerRefundAmountCents: 1625 }).settled, true);
+});
+
 test("tabs show their counts and the requested tab is read from the database", async () => {
   const { html, calls } = await renderTabbedSales({ tab: "to-ship", rows: [orderRow()] });
   assert.equal(calls[0].group, "TO_SHIP");
-  assert.match(html, /To prepare \(1\)/);
+  assert.match(html, /Awaiting fulfillment \(1\)/);
   assert.match(html, /Shipped or ready \(1\)/);
   assert.match(html, /href="\/dashboard\/sales\?tab=done"/);
   assert.match(html, /Late: was due/);
@@ -142,6 +157,12 @@ test("a shared processing deadline never instructs a pickup seller to ship", asy
   assert.doesNotMatch(ready.html, />Sent |Due by|Late:/);
   const unpaid = await renderTabbedSales({ rows: [orderRow({ paidAt: null })] });
   assert.doesNotMatch(unpaid.html, /Due by|Late:|Ship by|>To prepare<\/span>/);
+  for (const fulfillmentStatus of ["READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "PICKED_UP"]) {
+    const { html } = await renderTabbedSales({ rows: [orderRow({ paidAt: null, fulfillmentStatus })] });
+    assert.equal(html.match(/Unpaid/g)?.length, 1);
+    assert.doesNotMatch(html, /Ready for pickup|Due by|Late:/);
+    if (fulfillmentStatus !== "READY_FOR_PICKUP") assert.match(html, />(Shipped|Delivered|Picked up)</);
+  }
 });
 
 test("an unknown tab falls back to all orders", async () => {
@@ -153,7 +174,7 @@ test("a shipped order shows no ship-by line, and an empty tab says so", async ()
   const shipped = await renderTabbedSales({ tab: "sent", rows: [orderRow({ fulfillmentStatus: "SHIPPED", listGroup: "SENT" })] });
   assert.doesNotMatch(shipped.html, /Ship by|Late:/);
   const empty = await renderTabbedSales({ tab: "to-ship", rows: [], counts: { ALL: 2, TO_SHIP: 0, SENT: 1, DONE: 1 } });
-  assert.match(empty.html, /Nothing to prepare/);
+  assert.match(empty.html, /No orders awaiting fulfillment/);
 });
 
 test("full pending refunds keep the order visible without prompting the maker to ship", async () => {
@@ -216,4 +237,24 @@ test("a non-final component cannot reopen work on a cumulative refund", async ()
   assert.match(html, /Refund processing/);
   assert.match(html, /On hold/);
   assert.doesNotMatch(html, /Due by|Late:|Refund issued|Fully refunded|\$2\.00/);
+});
+
+
+test("held orders stay visible without a deadline or preparation prompt in either maker view", async () => {
+  const { ordersAwaitingFulfillment, workshopPayment } = await import("../src/lib/workshopQueue.ts");
+  const normal = orderRow({ id: "regular" });
+  for (const [handoffHold, label] of [
+    ["CASE", "Open case"], ["DEAUTHORIZED", "Contact support"], ["PURGED", "Shipping details removed"],
+    ["UNKNOWN", "Check order details"],
+  ]) {
+    const held = orderRow({ handoffHold });
+    const { html } = await renderTabbedSales({ tab: "to-ship", rows: [held] });
+    assert.match(html, /On hold/);
+    assert.ok(html.includes(label), label);
+    assert.doesNotMatch(html, /To prepare|Due by|Late:|Refund processing/);
+    assert.deepEqual(ordersAwaitingFulfillment([held, normal], new Map()), [normal]);
+    assert.equal(workshopPayment(held).statusLabel, label);
+    const claim = { ...held, sellerRefundState: "PROCESSING" };
+    assert.equal(workshopPayment(claim).statusLabel, "Refund processing");
+  }
 });
