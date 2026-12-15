@@ -203,6 +203,26 @@ test("the four cheapest distinct label services are shown and stored, with faste
   assert.deepEqual(subject.state.stored, result.rates);
 });
 
+test("a checkout name can keep a fifth service in the four current choices without setting its price", async () => {
+  const rates = ["Ground", "Saver", "Two Day", "Air", "Express", "Express"].map((servicelevel_name, i) => ({
+    objectId: "rate" + i, provider: "UPS", servicelevel_name, currency: "USD", amount: 600 + i * 100,
+  }));
+  for (const [hint, expected] of [
+    ["UPS Express", "rate4"], ["UPS Ground", "rate3"], ["Express", "rate3"], ["UPS Ex", "rate3"],
+    ["USPS Express", "rate3"], ["UPS Next Day", "rate3"], [undefined, "rate3"],
+  ]) {
+    const subject = fixture({ rates, packageId: secondBox, fulfillment: true });
+    const reply = await subject.post({ packageId: secondBox, preferredService: hint, expectedAmountCents: 1 });
+    assert.equal(reply.status, 202);
+    const body = await reply.json();
+    assert.deepEqual(body.rates.map(rate => rate.objectId), ["rate0", "rate1", "rate2", expected]);
+    assert.equal(body.rates.at(-1).amountCents, expected === "rate4" ? 1000 : 900);
+    assert.deepEqual(subject.state.stored, body.rates.map(rate => ({ ...rate, packageId: secondBox })));
+    assert.equal(subject.state.claims, 0);
+    assert.deepEqual(subject.spent, ["request"]);
+  }
+});
+
 test("buying a chosen rate spends one purchase token", async () => {
   const subject = fixture();
   await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 });

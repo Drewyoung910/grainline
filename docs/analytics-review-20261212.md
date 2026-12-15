@@ -2503,3 +2503,11 @@ The receipt page accepted two equal-value maker orders with exchanged counts in 
 A cart count also identifies incomplete cart metadata so it cannot trigger legacy group matching. Unusable extra IDs or a declined group lookup alone previously started up to six automatic refreshes. The warning remains, but only an attempted group lookup or independent pending payment or order can trigger automatic checks.
 
 Six checks reproduced the gaps before their respective fixes. The first expanded run had 1,565 passes and one historical release failure because the working tree contained later migrations. A disposable staging directory with the migration prefix ending at 20260901110000_prepare_order_checkout_receipt_authority passed all three historical checks. No guard or migration changed. After adding delayed-order coverage, 1,564 current checks passed with no skips, plus TypeScript, scoped ESLint and whitespace checks. Local server rendering used simulated provider and database responses. Signed-in staging, live provider verification and full CI remain open.
+
+## December 15 seller label service comparison
+
+Checkout can show twelve carrier rates. The seller label quote stores only four, so the checkout service could disappear even when the carrier still offered it. Keep the three cheapest distinct current choices and reserve the fourth for an exact checkout name match if needed. Otherwise keep the four cheapest. Continue taking the cheapest rate per service and sorting price ties by estimated transit time.
+
+The client sends the order title only as a quote preference. It cannot supply a rate, establish a delivery promise, or authorize a purchase. The picker marks a matching name and leaves all options unselected. Older names with day suffixes get no fuzzy match. The maker must review the current price and select a rate for the relevant package. No schema, grant, RLS or activation change.
+
+The selected checkout, receipt, carrier, label and fulfillment tests passed (1,802 with no skips), including a duplicate fifth service, absent and partial matches, package attribution and explicit selection after retry. TypeScript, changed-file ESLint and diff checks passed. Carrier responses were fixtures. No provider call, deployment or production migration. Per-unit shipping remains gated.

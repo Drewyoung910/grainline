@@ -303,6 +303,19 @@ function labelPicker(t, overrides = {}) {
   return { sent, render };
 }
 
+test("the checkout service name guides the quote only and never selects a label", async t => {
+  const { render, sent } = labelPicker(t, { shippingTitle: "UPS Ground", packageId: "two" });
+  await render().button.props.onClick();
+  const { html, radio, button } = render();
+  assert.deepEqual(sent, [{ packageId: "two", preferredService: "UPS Ground" }]);
+  assert.match(html, /Same name as checkout/);
+  assert.equal(radio.props.checked, false);
+  assert.equal(button.props.disabled, true);
+  radio.props.onChange();
+  await render().button.props.onClick();
+  assert.deepEqual(sent[1], { packageId: "two", rateObjectId: "rate-1", expectedAmountCents: 725 });
+});
+
 test("a selected package rate compares gross purchases without assuming a carrier credit", async t => {
   const { render, sent } = labelPicker(t, {
     packageId: "four", shippingAmountCents: 12200, previousCostCents: 12300,
@@ -316,7 +329,7 @@ test("a selected package rate compares gross purchases without assuming a carrie
   assert.match(selected.html, /\$8\.25 more than the buyer paid for shipping, before any credits/);
   assert.match(selected.html, /Purchase label for \$7\.25/);
   await selected.button.props.onClick();
-  assert.deepEqual(sent, [{ packageId: "four" }, { packageId: "four", rateObjectId: "rate-1", expectedAmountCents: 725 }]);
+  assert.deepEqual(sent, [{ packageId: "four", preferredService: "USPS Priority" }, { packageId: "four", rateObjectId: "rate-1", expectedAmountCents: 725 }]);
 });
 
 test("rejected label purchase shows the error and requires a fresh selection before retry", async t => {
@@ -324,6 +337,7 @@ test("rejected label purchase shows the error and requires a fresh selection bef
   await render().button.props.onClick();
   const picker = render();
   assert.match(picker.html, /USPS Priority/);
+  assert.doesNotMatch(picker.html, /Same name as checkout/);
   assert.match(picker.html, /buyer paid \$9\.00/);
   assert.match(picker.html, /UPS Ground/);
   assert.match(picker.html, /\$7\.25/);
@@ -340,7 +354,7 @@ test("rejected label purchase shows the error and requires a fresh selection bef
   assert.match(retry.html, /Carrier declined/);
   assert.equal(retry.radio, undefined);
   await retry.button.props.onClick();
-  assert.deepEqual(sent, [{}, { rateObjectId: "rate-1", expectedAmountCents: 725 }, {}]);
+  assert.deepEqual(sent, [{ preferredService: "USPS Priority" }, { rateObjectId: "rate-1", expectedAmountCents: 725 }, { preferredService: "USPS Priority" }]);
   assert.equal(render().button.props.disabled, true);
   assert.equal(render().radio.props.checked, false);
   assert.match(render().html, /current package settings/);

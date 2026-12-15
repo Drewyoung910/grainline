@@ -55,6 +55,8 @@ import { stripe } from "@/lib/stripe";
 
 const LabelSchema = z.object({
   packageId: z.uuid().optional(),
+  // Display preference only. Never use this to authorize or price a purchase.
+  preferredService: z.string().max(400).optional(),
   rateObjectId: z.string().min(1).max(255).optional().nullable(),
   expectedAmountCents: z.number().int().min(0).max(MAX_PROVIDER_SHIPPING_CENTS).optional(),
 });
@@ -83,7 +85,8 @@ function isPurchasableRateObjectId(value: string | null | undefined): value is s
   );
 }
 
-function prioritizeAndTrim(rates: FixedLabelRate[], max = 4): FixedLabelRate[] {
+function prioritizeAndTrim(rates: FixedLabelRate[], preferredService?: string): FixedLabelRate[] {
+  const max = 4;
   const sorted = [...rates].sort((left, right) =>
     left.amountCents - right.amountCents
     || (left.estDays ?? 999) - (right.estDays ?? 999));
@@ -93,8 +96,14 @@ function prioritizeAndTrim(rates: FixedLabelRate[], max = 4): FixedLabelRate[] {
     const key = `${(rate.carrier || "").toLowerCase()}|${(rate.service || rate.label).toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    selected.push(rate);
-    if (selected.length >= max) break;
+    if (selected.length < max) {
+      selected.push(rate);
+      if (selected.length === max && (!preferredService || selected.some(choice => choice.label === preferredService))) break;
+    } else if (rate.label === preferredService) {
+      // Preserve the three cheapest services and the existing four-rate limit.
+      selected[max - 1] = rate;
+      break;
+    }
   }
   return selected;
 }
@@ -240,7 +249,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           service: rate.servicelevel_name ?? null,
           estDays: rate.est_days ?? null,
         } satisfies FixedLabelRate];
-      }));
+      }), payload.preferredService);
       if (!shipmentId || fixedRates.length === 0) {
         return privateJson({ error: "No current shipping label rates are available." }, { status: HTTP_STATUS.BAD_GATEWAY });
       }

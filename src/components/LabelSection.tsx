@@ -141,7 +141,9 @@ export default function LabelSection({
     setError(null);
     setLoading(true);
     try {
-      const body = rate ? { rateObjectId: rate.objectId, expectedAmountCents: rate.amountCents } : {};
+      const body = rate
+        ? { rateObjectId: rate.objectId, expectedAmountCents: rate.amountCents }
+        : { preferredService: shippingTitle || undefined };
       const res = await fetch(`/api/orders/${orderId}/label`, {
         method: "POST",
         signal: AbortSignal.timeout?.(75_000),
@@ -277,6 +279,9 @@ export default function LabelSection({
                   {r.estDays ? (
                     <span className="text-neutral-500"> · {r.estDays}d est.</span>
                   ) : null}
+                  {r.label === shippingTitle && (
+                    <span className="block text-xs text-neutral-600">Same name as checkout</span>
+                  )}
                 </div>
                 <div className="shrink-0 text-sm font-medium tabular-nums">
                   {fmtMoney(r.amountCents, currency)}
