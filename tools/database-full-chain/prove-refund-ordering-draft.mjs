@@ -29,6 +29,8 @@ import { staffPaymentView } from "../../tests/helpers/staff-payment-view.mjs";
 import * as paymentState from "../../src/lib/orderPaymentEventReadState.ts";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 import * as context from "../../src/lib/dbUserContextState.ts";
+import { inspectPaidCheckouts } from "../../scripts/paid-checkout-inventory.mjs";
+import { fixture as paidFixture, session as paidSession } from "../../tests/helpers/paid-checkout-inventory.mjs";
 import { executeOrderRefund648Inventory } from "../../scripts/order-refund-648-production-inventory.mjs";
 import * as checkoutReview from "../../src/lib/orderCheckoutRefundReviewState.ts";
 import * as participantState from "../../src/lib/orderParticipantDetailState.ts";
@@ -636,6 +638,75 @@ async function proveHistoricalInventory() {
   const next = await refundInventory();
   assert.equal(next.claimSummary[0].repair_class, "REVIEW_INDIVIDUAL_SUCCESS");
   assert.equal(Number(next.amountSummary[0].unmatched_success_orders), 1);
+}
+
+async function provePaidSessions() {
+  const inspect = (rows, database = owner, login = "ci") =>
+    inspectPaidCheckouts({ ...paidFixture(rows), database, login });
+  const matched = paidSession("cs_splitreceipt");
+  const missing = paidSession("cs_absent");
+  missing.payment_intent.latest_charge.amount_refunded = 400;
+  const restored = paidSession("cs_restored");
+  restored.payment_intent.latest_charge.disputed = true;
+  const before = await refundInventory();
+  await owner.query(`INSERT INTO public."CheckoutStockReservation" (id, "checkoutLockKey",
+      "payloadHash", "buyerId", "sellerId", "reservedItems", "stripeSessionId", status,
+      "expiresAt", "restoredAt", "restoreReason", "createdAt", "updatedAt")
+    VALUES ('gap', 'checkout:fixture', repeat('7',32), 'buyer', 'shop',
+      '[{"listingId":"piece","sellerId":"shop","quantity":1}]', 'cs_restored', 'RESTORED',
+      now()-interval '2 hours', now()-interval '1 hour', 'expired', now()-interval '3 hours', now())`);
+  try {
+    assert.deepEqual(await refundInventory(), before);
+    const report = await inspect([matched, missing, restored]);
+    const { from, until } = paidFixture([]);
+    assert.deepEqual(report, {
+      from, until, live: false, modeObserved: true, scope: "window",
+      paid: 3, matched: 1, noOrder: 2, unpaid: 0, noPaymentRequired: 0, otherModes: 0,
+      conflicting: 0, incomplete: 0, noReservation: 1, stockRestored: 1,
+      refundObserved: 1, disputeObserved: 1,
+    });
+    const focus = await inspectPaidCheckouts({ ...paidFixture([matched, missing, restored]),
+      database: owner, focusSession: restored.id });
+    assert.equal(focus.noOrder, 1);
+    assert.equal(focus.stockRestored, 1);
+    assert.equal(focus.disputeObserved, 1);
+    assert.equal(focus.refundObserved, 0);
+    const amount = paidSession(matched.id, { amount_total: 12998 });
+    const currency = paidSession(matched.id, { currency: "cad" });
+    for (const row of [
+      amount, currency,
+      { ...matched, id: "cs_different" },
+      { ...missing, id: matched.id },
+      { ...matched, payment_intent: { ...matched.payment_intent,
+        latest_charge: { ...matched.payment_intent.latest_charge, id: "ch_different" } } },
+    ]) {
+      const conflict = await inspect([row]);
+      assert.equal(conflict.conflicting, 1);
+      assert.equal(conflict.noOrder, 0);
+    }
+    await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=NULL WHERE id='splitreceipt'`);
+    try {
+      const legacy = await inspect([matched]);
+      assert.equal(legacy.incomplete, 1);
+      assert.equal(legacy.matched, 0);
+      assert.equal(legacy.noOrder, 0);
+    } finally {
+      await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999 WHERE id='splitreceipt'`);
+    }
+    await assert.rejects(inspect([matched], owner, "wrong"), /inventory incomplete/);
+    await assert.rejects(inspect([matched], staff, "grainline_staff_read_runtime"), /inventory incomplete/);
+    const runtimeClient = new pg.Client({ connectionString: runtime.href });
+    await runtimeClient.connect();
+    try {
+      await assert.rejects(inspect([matched], runtimeClient, runtime.username), /inventory incomplete/);
+    } finally {
+      await runtimeClient.end();
+    }
+    assert.deepEqual(await refundInventory(), before);
+  } finally {
+    await owner.query(`DELETE FROM public."CheckoutStockReservation" WHERE id='gap'`);
+  }
+  console.log("Session inventory found synthetic payments outside the refund report and refused filtered logins");
 }
 
 async function proveOrderAmounts(fixed) {
@@ -2534,6 +2605,7 @@ try {
   staffClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: staffUrl.href }) });
   await proveRefundWorkloadAccess();
   await proveHistoricalInventory();
+  await provePaidSessions();
   assert.equal((await workload()).orders, 1);
   await proveOrderAmounts(false);
   const [baseline] = (await refundInventory()).amountSummary;

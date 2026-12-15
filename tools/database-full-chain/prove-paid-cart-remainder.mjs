@@ -8,6 +8,8 @@ import { normalizeShippoRateObjectId } from "../../src/lib/stripeWebhookState.ts
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 import { checkoutRouteFixture } from "../../tests/helpers/checkout-route-fixture.mjs";
+import { inspectPaidCheckouts } from "../../scripts/paid-checkout-inventory.mjs";
+import { fixture as paidFixture, session as paidSession } from "../../tests/helpers/paid-checkout-inventory.mjs";
 import { deliver } from "../../tests/helpers/signed-webhook-fixture.mjs";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 
@@ -139,6 +141,81 @@ async function proveGiftWrapping(owner, pay, prisma) {
   console.log("PG17 Buy Now and cart POST to signed webhook and writer with variants, gift prices, mismatches and replay passed");
 }
 
+function comparePaid(owner, f) {
+  const payment = paidSession(f.sessionId, { amount_total: f.provider.chargedTotalCents });
+  payment.payment_intent.id = f.provider.stripePaymentIntentId;
+  Object.assign(payment.payment_intent.latest_charge, {
+    id: f.provider.stripeChargeId, payment_intent: payment.payment_intent.id,
+  });
+  return inspectPaidCheckouts({ ...paidFixture([payment]), database: owner });
+}
+
+// One payment across both writers. Only the webhook lease changes on retry.
+// Never reconstruct a payment from a cart or use the inspector to authorize it.
+async function failedLegacyGift(owner, pay, restored = false) {
+  const suffix = restored ? "releasedgift" : "pregift";
+  const seller = await seedSellerProfilePrivateFixture(owner, { suffix });
+  const f = await seedBlockedPair(owner, seller, "buyer_blocks_seller", { fixtureSuffix: suffix });
+  await owner.query('DELETE FROM "Block" WHERE "blockerId"=$1 AND "blockedId"=$2', [f.buyerId, seller.userId]);
+  await owner.query(`UPDATE "SellerProfile" SET "offersGiftWrapping"=true, "giftWrappingPriceCents"=NULL WHERE id=$1`,
+    [seller.sellerProfileId]);
+  await owner.query(`UPDATE "CheckoutStockReservation" SET "sourceSnapshot" =
+    jsonb_set("sourceSnapshot", '{seller}', public.grainline_checkout_reservation_seller_witness($1))
+    WHERE id=$2`, [seller.sellerProfileId, f.reservationId]);
+  const payment = JSON.stringify({ ...f.provider, giftWrapping: true, giftWrappingPriceCents: 0 });
+  const write = async generation => (await pay.query(
+    "SELECT * FROM public.grainline_stripe_checkout_order_create($1,$2,$3,$4,$5::timestamp,$6::jsonb)",
+    [f.eventId, generation, f.reservationId, f.sessionId, f.paidAt, payment])).rows[0];
+  await assert.rejects(write(1), { code: "23514", message: "Paid checkout gift-wrap source is invalid" });
+  assert.equal((await pay.query("SELECT public.grainline_stripe_webhook_fail($1,1,'fixture') AS result",
+    [f.eventId])).rows[0].result, "failed");
+  const stock = async () => (await owner.query('SELECT "stockQuantity" FROM "Listing" WHERE id=$1',
+    [f.listingId])).rows[0].stockQuantity;
+  // Simulate conflicting history, never a recommendation to release paid stock.
+  const restore = async () => (await pay.query(
+    "SELECT result FROM public.grainline_checkout_reservation_buyer_expired_restore($1,$2)",
+    [f.buyerId, f.sessionId])).rows[0].result;
+  assert.equal(await stock(), 0);
+  if (restored) assert.equal(await restore(), "restored");
+  const gap = await comparePaid(owner, f);
+  assert.equal(gap.stockRestored, Number(restored));
+  assert.equal(gap.noOrder, 1);
+  assert.equal(gap.noReservation, 0);
+  return async () => {
+    assert.deepEqual(await comparePaid(owner, f), gap);
+    const claim = async () => (await pay.query(
+      "SELECT * FROM public.grainline_stripe_webhook_begin($1,'checkout.session.completed',$2)",
+      [f.eventId, f.sessionId])).rows[0];
+    const lease = await claim();
+    assert.equal(lease.action, "process");
+    assert.equal(Number(lease.claim_generation), 2);
+    await assert.rejects(write(1), { code: "23514", message: "Paid checkout event authority is invalid" });
+    if (restored) {
+      await assert.rejects(write(lease.claim_generation),
+        { code: "23514", message: "Paid checkout reservation authority is invalid" });
+      assert.equal(await restore(), "terminal");
+      assert.equal(await stock(), 1);
+      assert.deepEqual(await comparePaid(owner, f), gap);
+      console.log("PG17 retained restored stock and refused automatic order creation");
+      return;
+    }
+    const first = await write(lease.claim_generation);
+    assert.equal(first.outcome, "created");
+    assert.equal(first.invalid_reason, null);
+    assert.equal((await comparePaid(owner, f)).matched, 1);
+    const retry = await write(lease.claim_generation);
+    assert.equal(retry.outcome, "replayed");
+    assert.equal(retry.order_id, first.order_id);
+    assert.equal(await restore(), "completed");
+    assert.equal(await stock(), 0);
+    assert.equal((await pay.query("SELECT public.grainline_stripe_webhook_complete($1,$2) AS result",
+      [f.eventId, lease.claim_generation])).rows[0].result, "completed");
+    assert.equal((await claim()).action, "processed");
+    assert.equal((await comparePaid(owner, f)).matched, 1);
+    console.log("PG17 recovered one legacy gift payment across the upgrade and refused the stale claim");
+  };
+}
+
 export async function provePaidCartRemainder({ owner, direct, target, root, lab, inspect }) {
   assertDisposablePostgresTarget(direct, undefined, { expectedMajor: "17" });
   assert.equal(direct.host, "127.0.0.1:55191");
@@ -169,6 +246,9 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
     const definition = async () => (await owner.query("SELECT pg_get_functiondef($1) AS sql", [grants[0].oid])).rows[0].sql;
     const predecessor = await definition();
     const prior = await body();
+    const pay = await runtime();
+    const retryGift = await failedLegacyGift(owner, pay);
+    const retryRestored = await failedLegacyGift(owner, pay, true);
     assert.match(patch, /COMMIT;\s*$/);
     await owner.query(patch.replace(/COMMIT;\s*$/, "ROLLBACK;"));
     assert.equal(await body(), prior);
@@ -212,7 +292,8 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
     const { ownerCartQuantity } = loadWithStubs("src/lib/cartOwnerAccess.ts", {
       "@/lib/dbUserContext": userContext,
     });
-    const pay = await runtime();
+    await retryGift();
+    await retryRestored();
     await proveGiftWrapping(owner, pay, prisma);
     const edit = await runtime();
     const seller = await seedSellerProfilePrivateFixture(owner, { suffix: "remainder" });
@@ -271,6 +352,11 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       assert.equal((await prisma.cartItem.aggregate({ _sum: { quantity: true } }))._sum.quantity, null);
       const create = () => pay.query("SELECT * FROM public.grainline_stripe_checkout_order_create($1,1,$2,$3,$4::timestamp,$5::jsonb)",
         [f.eventId, f.reservationId, f.sessionId, f.paidAt, JSON.stringify(f.provider)]);
+      const compare = () => comparePaid(owner, f);
+      const gap = await compare();
+      assert.equal(gap.noOrder, 1);
+      assert.equal(gap.noReservation, 0);
+      assert.equal(gap.stockRestored, 0);
       let created;
       const setBuyer = async tx => {
         await tx.$queryRaw`SELECT set_config('app.user_id', ${f.buyerId}, true)`;
@@ -308,6 +394,9 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       assert.equal(created.outcome, "created");
       assert.equal(Boolean(created.invalid_reason), blocked);
       assert.equal((await create()).rows[0].outcome, "replayed");
+      // A matched checkout can still require a refund. The order writer
+      // remains authoritative about the blocked buyer and pending work.
+      assert.equal((await compare()).matched, 1);
       const existing = async () => (await pay.query("SELECT outcome FROM public.grainline_stripe_checkout_order_existing($1,1,$2)", [f.eventId, f.sessionId])).rows[0].outcome;
       assert.equal(await existing(), blocked ? "retry" : "complete");
       if (blocked) {
