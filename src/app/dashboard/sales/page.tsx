@@ -10,9 +10,8 @@ import LocalDate from "@/components/LocalDate";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
   orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
+  orderRefundPresentation,
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -260,23 +259,20 @@ async function SalesContent({
               const orderTotal = orderTotalCents(o, { itemsSubtotalCents: mySubtotalCents });
               const status = o.fulfillmentStatus ?? "PENDING";
               const refundOutcome = refundOutcomes.get(o.id) ?? null;
-              const refundAmountCents =
-                o.sellerRefundAmountCents ?? refundOutcome?.amountCents ?? null;
-              const paymentState = orderPaymentPresentationState({
+              const { paymentState, refundCents: refundAmountCents, refundHold } = orderRefundPresentation({
                 paid: o.paidAt != null,
                 orderTotalCents: orderTotal,
-                refundAmountCents,
-                // The bounded summary exposes an amount only after local record
-                // finalization; pending provider state comes from refundOutcome.
+                currency: o.currency,
+                recordedCents: o.sellerRefundAmountCents,
                 refundRecorded: o.sellerRefundAmountCents != null,
-                providerRefundStatus: refundOutcome?.status,
+                outcome: refundOutcome,
+                fulfillmentStatus: o.fulfillmentStatus,
               });
               const refundProcessing = paymentState === "REFUND_PROCESSING";
               const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
                 paymentState,
                 status,
               );
-              const refundHold = isFullRefundOnHold(paymentState, refundAmountCents, orderTotal, status);
               // Only unshipped, still-payable orders carry a ship-by promise.
               const shipBy: Date | null =
                 "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !suppressActiveFulfillment && !refundHold

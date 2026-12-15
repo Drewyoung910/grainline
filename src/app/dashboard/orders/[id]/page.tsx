@@ -21,9 +21,8 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
   orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
+  orderRefundPresentation,
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import {
@@ -242,18 +241,14 @@ export default async function BuyerOrderDetailPage({
     !activeCase &&
     !hasRefund;
 
-  // Refund info — seller-initiated refund takes precedence; fall back to case staff refund
-  const refundCents =
-    (sellerRefundIssued ? order.sellerRefundAmountCents : null) ??
-    activeCase?.refundAmountCents ??
-    externalRefund?.amountCents ??
-    null;
-  const paymentState = orderPaymentPresentationState({
+  const { paymentState, refundCents, refundHold, conflict } = orderRefundPresentation({
     paid: order.paidAt != null,
     orderTotalCents: total,
-    refundAmountCents: refundCents,
+    currency: order.currency,
+    recordedCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null) ?? activeCase?.refundAmountCents,
     refundRecorded: sellerRefundIssued || hasCaseRefund,
-    providerRefundStatus: externalRefund?.status,
+    outcome: externalRefund,
+    fulfillmentStatus: order.fulfillmentStatus,
   });
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
@@ -261,7 +256,6 @@ export default async function BuyerOrderDetailPage({
   );
   // A refund the provider has not confirmed yet is shown as pending and is not
   // taken off the receipt total until it completes.
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status);
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
     fulfillmentMethod: method,
@@ -326,7 +320,7 @@ export default async function BuyerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          "Fulfillment is on hold while the full refund is processing."
+          "Fulfillment is on hold until the refund is confirmed."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
@@ -372,13 +366,18 @@ export default async function BuyerOrderDetailPage({
             ? "border-amber-300 bg-amber-50 text-amber-900"
             : "border-green-300 bg-green-50 text-green-900"
         }`}>
-          A refund of{" "}
-          <span className="font-semibold">
-            {refundCents != null ? fmtMoney(refundCents, currency) : "an amount"}
-          </span>{" "}
-          {paymentState === "REFUND_PROCESSING"
-            ? "is processing. This page will update when the provider confirms it."
-            : "has been issued to your original payment method. Please allow 5–10 business days."}
+          {conflict ? (
+            "We can’t confirm the refund amount yet. Contact support for help with this order."
+          ) : (
+            <>
+              {refundCents != null ? (
+                <>A refund of <span className="font-semibold">{fmtMoney(refundCents, currency)}</span></>
+              ) : "Your refund"}{" "}
+              {refundPending
+                ? "is awaiting confirmation."
+                : "has been issued to your original payment method. Please allow 5–10 business days."}
+            </>
+          )}
         </div>
       )}
 

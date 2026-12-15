@@ -11,9 +11,8 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
   orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
+  orderRefundPresentation,
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import { listOwnerSavedSearches } from "@/lib/savedSearchOwnerAccess";
@@ -71,18 +70,18 @@ async function AccountPageContent() {
   const refunds = await buyerRefundOutcomes(me.id, lookbackOrders.map((order) => order.id));
   function paymentFor(order: (typeof lookbackOrders)[number]) {
     const provider = refunds.get(order.id);
-    const amount = order.sellerRefundAmountCents ?? provider?.amountCents;
-    const total = orderTotalCents(order);
-    const paymentState = orderPaymentPresentationState({
+    const { paymentState, refundHold } = orderRefundPresentation({
       paid: order.paidAt != null,
-      orderTotalCents: total,
-      refundAmountCents: amount,
+      orderTotalCents: orderTotalCents(order),
+      currency: order.currency,
+      recordedCents: order.sellerRefundAmountCents,
       refundRecorded: order.sellerRefundAmountCents != null,
-      providerRefundStatus: provider?.status,
+      outcome: provider,
+      fulfillmentStatus: order.fulfillmentStatus,
     });
     return {
       paymentState,
-      onHold: isFullRefundOnHold(paymentState, amount, total, order.fulfillmentStatus),
+      onHold: refundHold,
       settled: suppressActiveFulfillmentForPaymentState(paymentState, order.fulfillmentStatus),
     };
   }

@@ -28,9 +28,8 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
   orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
+  orderRefundPresentation,
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -176,24 +175,20 @@ export default async function SellerOrderDetailPage({
     || deliveryEstimatePassed(order.estimatedDeliveryDate, order.shippedAt);
   const sellerRefundState = order.sellerRefundState;
   const sellerRefundIssued = sellerRefundState === "RECORDED";
-  const refundCents =
-    (sellerRefundIssued ? order.sellerRefundAmountCents : null) ??
-    activeCase?.refundAmountCents ??
-    externalRefund?.amountCents ??
-    null;
   const hasCaseRefund =
     activeCase?.resolution === "REFUND_FULL"
     || activeCase?.resolution === "REFUND_PARTIAL";
   const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
-  const paymentState = orderPaymentPresentationState({
+  const { paymentState, refundCents, refundHold, conflict } = orderRefundPresentation({
     paid: order.paidAt != null,
     orderTotalCents: orderTotal,
-    refundAmountCents: refundCents,
+    currency: order.currency,
+    recordedCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null) ?? activeCase?.refundAmountCents,
     refundRecorded: sellerRefundIssued || hasCaseRefund,
-    providerRefundStatus: externalRefund?.status,
+    outcome: externalRefund,
+    fulfillmentStatus: order.fulfillmentStatus,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status);
   const providerRefundPending = refundProcessing && externalRefund != null;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
@@ -238,7 +233,7 @@ export default async function SellerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          "A full refund is processing. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
+          "Refund confirmation is pending. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
@@ -583,14 +578,16 @@ export default async function SellerOrderDetailPage({
             <span className="text-neutral-800">Order total</span>
             <span className="text-base font-semibold">{fmtMoney(orderTotal, currency)}</span>
           </div>
-          {hasRefund && refundCents != null && (
+          {hasRefund && (refundCents != null || conflict) && (
             <>
               <div className="flex items-center justify-between text-amber-700">
                 <span>{refundProcessing ? "Refund processing" : "Refund issued"}</span>
-                <span className="font-medium">{fmtMoney(refundCents, currency)}</span>
+                {refundCents != null && <span className="font-medium">{fmtMoney(refundCents, currency)}</span>}
               </div>
               <p className="text-xs text-neutral-500">
-                {refundProcessing
+                {conflict
+                  ? "The refund details don’t match. Contact support before taking further action."
+                  : refundProcessing
                   ? "Stripe is still processing this refund. It is not final yet."
                   : sellerPrivate.manualStripeReconciliationNeeded
                   ? "This refund is recorded; staff may need to reconcile the connected-account transfer manually."
@@ -713,7 +710,7 @@ export default async function SellerOrderDetailPage({
           currency={currency}
           orderTotalCents={orderTotal}
           refundState={paymentState === "REFUND_PROCESSING" ? "PROCESSING" : "RECORDED"}
-          alreadyRefundedCents={externalRefund.amountCents ?? null}
+          alreadyRefundedCents={refundCents ?? null}
           providerRefundPending={providerRefundPending}
         />
       )}

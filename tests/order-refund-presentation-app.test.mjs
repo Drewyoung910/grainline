@@ -13,7 +13,7 @@ describe("order refund presentation integration", () => {
       "src/app/dashboard/sales/[orderId]/page.tsx",
     ]) {
       const page = source(path);
-      assert.match(page, /orderPaymentPresentationState/);
+      assert.match(page, /orderRefundPresentation/);
       assert.match(page, /suppressActiveFulfillmentForPaymentState/);
       assert.match(page, /Fully refunded\. No fulfillment is needed\./);
       assert.doesNotMatch(page, /fulfillmentStatus\s*[:=]\s*["']CANCELLED["']/);

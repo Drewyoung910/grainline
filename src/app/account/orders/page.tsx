@@ -10,7 +10,7 @@ import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
   orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
+  orderRefundPresentation,
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import { formatCurrencyCents } from "@/lib/money";
@@ -120,16 +120,14 @@ export default async function AccountOrdersPage({
           {orders.map((order) => {
             const total = orderTotalCents(order);
             const refundOutcome = refundOutcomes.get(order.id) ?? null;
-            const refundAmountCents =
-              order.sellerRefundAmountCents ?? refundOutcome?.amountCents ?? null;
-            const paymentState = orderPaymentPresentationState({
+            const { paymentState, refundCents: refundAmountCents } = orderRefundPresentation({
               paid: order.paidAt != null,
               orderTotalCents: total,
-              refundAmountCents,
-              // The bounded summary exposes an amount only after local record
-              // finalization; pending provider state comes from refundOutcome.
+              currency: order.currency,
+              recordedCents: order.sellerRefundAmountCents,
               refundRecorded: order.sellerRefundAmountCents != null,
-              providerRefundStatus: refundOutcome?.status,
+              outcome: refundOutcome,
+              fulfillmentStatus: order.fulfillmentStatus,
             });
             const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
               paymentState,

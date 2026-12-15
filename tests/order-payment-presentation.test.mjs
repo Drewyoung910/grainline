@@ -102,17 +102,43 @@ describe("order payment presentation", () => {
 it("the Workshop excludes a held order from shipping work without calling it fully refunded", async () => {
   const { ordersAwaitingFulfillment, orderRefundedAway, workshopPaymentState } = await import("../src/lib/workshopQueue.ts");
   const order = {
-    id: "fixture", paidAt: new Date(), fulfillmentStatus: "PENDING",
+    id: "fixture", currency: "usd", paidAt: new Date(), fulfillmentStatus: "PENDING",
     itemsSubtotalCents: 1000, taxAmountCents: 30, shippingAmountCents: 70,
     giftWrappingPriceCents: 100, sellerRefundAmountCents: 1200,
   };
   for (const status of [null, "pending", "requires_action"]) {
-    const outcome = { status, amountCents: 1200 };
+    const outcome = { status, amountCents: 1200, currency: "usd" };
     assert.equal(workshopPaymentState(order, outcome), "ON_HOLD");
     assert.equal(orderRefundedAway(order, outcome), false);
     assert.deepEqual(ordersAwaitingFulfillment([order], new Map([[order.id, outcome]])), []);
   }
   assert.equal(orderRefundedAway(order, null), true);
   assert.equal(workshopPaymentState({ ...order, fulfillmentStatus: "SHIPPED" },
-    { status: "pending", amountCents: 1200 }), "REFUND_PROCESSING");
+    { status: "pending", amountCents: 1200, currency: "usd" }), "REFUND_PROCESSING");
+});
+
+it("checks refund evidence against the order without closing partial refunds or hiding delivery history", async () => {
+  const { orderRefundPresentation } = await import("../src/lib/orderPaymentPresentation.ts");
+  const input = {
+    paid: true, orderTotalCents: 5000, recordedCents: 1000, currency: "USD",
+    fulfillmentStatus: "PENDING", refundRecorded: true,
+  };
+  const good = { status: "succeeded", amountCents: 1000, currency: "usd" };
+  const partial = orderRefundPresentation({ ...input, outcome: good });
+  assert.equal(partial.paymentState, "PARTIALLY_REFUNDED");
+  assert.equal(partial.refundHold, false);
+  for (const change of [{ currency: "cad" }, { amountCents: 5000 }, { amountCents: null }, { amountCents: 0 }]) {
+    const outcome = { ...good, ...change };
+    for (const fulfillmentStatus of ["PENDING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "PICKED_UP"]) {
+      const result = orderRefundPresentation({ ...input, outcome, fulfillmentStatus });
+      assert.equal(result.paymentState, "REFUND_PROCESSING");
+      assert.equal(result.refundHold, ["PENDING", "READY_FOR_PICKUP"].includes(fulfillmentStatus));
+      assert.equal(result.conflict, true);
+    }
+  }
+  const foreign = orderRefundPresentation({
+    ...input, recordedCents: null, refundRecorded: false, outcome: { ...good, currency: "cad" },
+  });
+  assert.equal(foreign.refundCents, null);
+  assert.equal(foreign.refundHold, true);
 });

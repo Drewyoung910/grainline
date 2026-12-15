@@ -140,7 +140,7 @@ test("full pending refunds keep the order visible without prompting the maker to
     for (const sellerRefundAmountCents of [null, 1200]) {
       const { html } = await renderTabbedSales({
         tab: "to-ship", rows: [orderRow({ sellerRefundAmountCents })],
-        outcome: { amountCents: 1200, status },
+        outcome: { currency: "usd", amountCents: 1200, status },
       });
       assert.match(html, /Refund processing/);
       assert.match(html, /On hold/);
@@ -148,9 +148,18 @@ test("full pending refunds keep the order visible without prompting the maker to
     }
   }
   const partial = await renderTabbedSales({
-    tab: "to-ship", rows: [orderRow()], outcome: { amountCents: 200, status: "succeeded" },
+    tab: "to-ship", rows: [orderRow()], outcome: { currency: "usd", amountCents: 200, status: "succeeded" },
   });
   assert.match(partial.html, /Late: was due/);
   const invalid = await renderTabbedSales({ tab: "constructor", rows: [] });
   assert.equal(invalid.calls[0].group, "ALL");
+});
+
+test("a partial success cannot close a larger refund or restore the shipping prompt", async () => {
+  const { html } = await renderTabbedSales({
+    tab: "to-ship", rows: [orderRow({ sellerRefundAmountCents: 1200 })],
+    outcome: { currency: "usd", amountCents: 200, status: "succeeded" },
+  });
+  assert.match(html, /On hold/);
+  assert.doesNotMatch(html, /Late:|Ship by|Fully refunded|Refund issued/);
 });

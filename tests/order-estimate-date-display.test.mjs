@@ -236,12 +236,28 @@ test("both participants see the pending full refund without premature fulfillmen
       sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500,
       processingDeadline: new Date("2026-11-02T12:00:00Z"),
     });
-    const pending = await detail(kind, fixture, undefined, { amountCents: 5500, status: "pending" });
+    const pending = await detail(kind, fixture, undefined, { amountCents: 5500, currency: "usd", status: "pending" });
     assert.match(pending.html, /On hold/);
     assert.match(pending.html, /Refund processing/);
     assert.doesNotMatch(pending.html, /Fully refunded|Overdue:|Fulfillment actions|Your maker is on it/);
-    const done = await detail(kind, fixture, undefined, { amountCents: 5500, status: "succeeded" });
+    const done = await detail(kind, fixture, undefined, { amountCents: 5500, currency: "usd", status: "succeeded" });
     assert.match(done.html, /Fully refunded/);
     assert.doesNotMatch(done.html, /On hold|Fulfillment actions/);
+  }
+});
+
+test("one successful refund cannot settle a different order amount", async () => {
+  for (const kind of ["buyer", "seller"]) {
+    for (const [local, provider] of [[5500, 1000], [1000, 5500]]) {
+      const fixture = order({
+        fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+        sellerRefundState: "RECORDED", sellerRefundAmountCents: local,
+      });
+      const { html } = await detail(kind, fixture, undefined, {
+        amountCents: provider, currency: "usd", status: "succeeded",
+      });
+      assert.match(html, /On hold/);
+      assert.doesNotMatch(html, /Fully refunded|Partially refunded|Refund issued|Net total|Fulfillment actions|deducted from your Stripe balance/);
+    }
   }
 });
