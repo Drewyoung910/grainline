@@ -337,6 +337,9 @@ test("closing a mounted Buy Now dialog before a reused reply leaves the original
   f.scope.createSessionRequestRef.current += 1;
   pending.resolve(Response.json({ ...await readySession().json(), reused: true }));
   await first;
+  assert.deepEqual(f.scope.historySessionRef.current, {
+    sessionId: "cs_fixture", pickup: false, origin: "resumed",
+  });
   assert.deepEqual(f.calls.filter(([action]) => ["secret", "rollback"].includes(action)), []);
   assert.equal(f.scope.creatingSessionRef.current, false);
 });
@@ -672,7 +675,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
     paymentForm: null,
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
     mountedRef: { current: true }, isOpenRef: { current: true }, activeFormRef: { current: null },
-    historySessionRef: { current: null }, recheckContextRef: { current: null },
+    historySessionRef: { current: null },
     rollbackSessionPromiseRef: { current: null }, resumeOnlyRef: { current: false },
     setError: (error) => errors.push(error), setPaymentForm() {},
     setRollbackNotice() {}, setResumeFailed() {}, setStep() {}, setResumingSession() {},

@@ -823,6 +823,221 @@ test("Buy Now stops payment until a replacement shipping rate is chosen", async 
   assert.equal(f.get("rates").selectedRate.amountCents, 1750);
 });
 
+async function startBuyNowCreation(f, rate = "ground") {
+  f.view();
+  await flush();
+  f.get("address-form").onConfirm({ name: "Test" });
+  f.get("rates").onSelect({ objectId: rate, amountCents: rate === "pickup" ? 0 : 500 });
+  return f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+}
+
+for (const [when, result] of [
+  ["before return", "paid"], ["after return", "processing"], ["batched", "open"],
+  ["before return", "replaced"], ["after return", "missing"], ["before return", "changed delivery"],
+]) {
+  test("Buy Now interrupted creation verifies a delayed reply " + when + " when " + result, async t => {
+    let reads = 0;
+    const status = deferred();
+    const f = buyNowDialog(t, () => ++reads === 1 ? response(emptyLookup) : status.promise, {
+      closeDuringCreation: true,
+      createReply: () => response({ ...resumedForm, reused: when === "after return" }),
+    });
+    const creating = startBuyNowCreation(f, result === "open" ? "pickup" : "ground");
+    await flush();
+    assert.equal(f.requests.filter(r => r.url.endsWith("/single")).length, 1);
+    cartHistoryEvent("pagehide");
+    if (when !== "before return") {
+      cartHistoryEvent("pageshow");
+      if (when !== "batched") f.view();
+    }
+    f.creation.resolve();
+    await creating;
+    assert.equal(f.get("payment-panel"), undefined);
+    if (when === "before return") {
+      assert.equal(reads, 1);
+      cartHistoryEvent("pageshow");
+    }
+    f.view();
+    await flush();
+    assert.equal(reads, 2);
+    assert.equal(f.get("rates"), undefined);
+    assert.equal(f.get("payment-panel"), undefined);
+    status.resolve(response({
+      open: { ...resumedForm, pickup: true },
+      paid: { ...emptyLookup, completedSessionId: f.id },
+      processing: { ...emptyLookup, processingSessionId: f.id },
+      replaced: { ...emptyLookup, sessionId: "cs_other", clientSecret: "cs_other_secret_x" },
+      missing: emptyLookup,
+      "changed delivery": { ...resumedForm, pickup: true },
+    }[result]));
+    await flush();
+    const view = f.view();
+    assert.equal(!!f.get("payment-panel"), result === "open");
+    assert.equal(!!f.get("pickup-summary"), result === "open");
+    assert.deepEqual(f.navigations, result === "paid" ? ["/checkout/success?session_id=" + f.id] : []);
+    if (result === "processing") assert.ok(view.some(n => n.props.children === "Check payment status"));
+    if (["missing", "replaced", "changed delivery"].includes(result)) {
+      assert.ok(view.some(n => n.props.children === "Check again"));
+      assert.ok(view.some(n => n.props.href === "/checkout/success?session_id=" + f.id));
+    }
+    assert.equal(f.requests.filter(r => r.url.endsWith("/single")).length, 1);
+    assert.ok(!f.requests.some(r => r.url.endsWith("/rollback")));
+  });
+}
+
+for (const result of ["open", "paid", "expired"]) {
+  test("Buy Now cached local form verifies the same payment on return: " + result, async t => {
+    let reads = 0;
+    const f = buyNowDialog(t, () => response(++reads === 1 || result === "expired" ? emptyLookup :
+      result === "open" ? resumedForm : { ...emptyLookup, completedSessionId: f.id }));
+    await startBuyNowCreation(f);
+    const old = f.get("payment-panel");
+    const back = f.view().find(n => n.props.children === "← Back to shipping").props.onClick;
+    cartHistoryEvent("pagehide");
+    old.onComplete();
+    back();
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.equal(reads, 1);
+    assert.ok(!f.requests.some(r => r.url.endsWith("/rollback")));
+    cartHistoryEvent("pageshow");
+    f.view();
+    await flush();
+    const panel = f.get("payment-panel");
+    assert.equal(reads, 2);
+    assert.equal(!!panel, result === "open");
+    old.onComplete();
+    back();
+    assert.deepEqual(f.navigations, result === "paid" ? ["/checkout/success?session_id=" + f.id] : []);
+    assert.ok(!f.requests.some(r => r.url.endsWith("/rollback")));
+    if (result === "open") {
+      assert.ok(f.get("address-summary"));
+      assert.equal(panel.clientSecret, old.clientSecret);
+      f.view().find(n => n.props.children === "← Back to shipping").props.onClick();
+      assert.equal(f.requests.filter(r => r.url.endsWith("/rollback")).length, 1);
+    }
+    if (result === "expired") assert.ok(f.view().some(n => n.props.children === "Check original payment"));
+  });
+}
+
+for (const path of ["manual", "history", "reopen", "late reuse"]) {
+  test("Buy Now retains the original delivery method across " + path, async t => {
+    let reads = 0;
+    const late = path === "late reuse";
+    const f = buyNowDialog(t, () => {
+      reads++;
+      if (late && reads === 1) return response(emptyLookup);
+      return response(reads === 2 ? resumedForm : { ...resumedForm, pickup: true });
+    }, { closeDuringCreation: late, createReply: () => response({ ...resumedForm, reused: true }) });
+    if (late) {
+      const request = startBuyNowCreation(f, "pickup");
+      await flush();
+      f.props.onClose();
+      f.view();
+      f.creation.resolve();
+      await request;
+      f.props.isOpen = true;
+    } else {
+      f.view();
+      await flush();
+      assert.ok(f.get("pickup-summary"));
+      if (path === "history") {
+        cartHistoryEvent("pagehide");
+        cartHistoryEvent("pageshow");
+      } else {
+        f.view().find(n => n.props.children === "Check payment status").props.onClick();
+        if (path === "reopen") {
+          f.props.onClose();
+          f.view();
+          f.props.isOpen = true;
+        }
+      }
+    }
+    f.view();
+    await flush();
+    assert.equal(reads, 2);
+    assert.equal(f.get("payment-panel"), undefined);
+    f.view().find(n => n.props.children === "Check again").props.onClick();
+    f.view();
+    await flush();
+    assert.ok(f.get("payment-panel"));
+    assert.ok(f.get("pickup-summary"));
+    assert.ok(!f.view().some(n => n.props.children === "← Back to shipping"));
+    f.unmount();
+    assert.equal(reads, 3);
+    assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
+  });
+}
+
+for (const phase of ["creating", "payable", "checking"]) {
+  test("Buy Now verifies a persisted pageshow even without observing pagehide while " + phase, async t => {
+    const delayed = deferred();
+    let reads = 0;
+    const f = buyNowDialog(t, () => {
+      if (++reads === 1) return phase === "checking" ? delayed.promise : response(emptyLookup);
+      return response({ ...emptyLookup, completedSessionId: f.id });
+    }, { closeDuringCreation: phase === "creating" });
+    let creating;
+    if (phase === "checking") f.view();
+    else creating = startBuyNowCreation(f);
+    await flush();
+    const old = f.get("payment-panel");
+    assert.equal(!!old, phase === "payable");
+    window.dispatchEvent(new Event("pageshow"));
+    assert.equal(reads, 1);
+    assert.equal(!!f.get("payment-panel"), phase === "payable");
+    cartHistoryEvent("pageshow");
+    old?.onComplete();
+    f.view();
+    if (phase === "creating") assert.equal(reads, 1);
+    delayed.resolve(response(resumedForm));
+    f.creation.resolve();
+    await creating;
+    f.view();
+    await flush();
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.equal(reads, 2);
+    assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+    assert.equal(f.requests.filter(r => r.url.endsWith("/single")).length, Number(phase !== "checking"));
+    assert.ok(!f.requests.some(r => r.url.endsWith("/rollback")));
+  });
+}
+
+for (const result of ["confirmed", "signed out", "closed"]) {
+  test("Buy Now interrupted creation respects the buyer's return when " + result, async t => {
+    const f = buyNowDialog(t, undefined, {
+      closeDuringCreation: true,
+      createReply: () => result === "confirmed"
+        ? response({ code: "CHECKOUT_PAID", sessionId: f.id }, 409)
+        : response(resumedForm),
+    });
+    const request = startBuyNowCreation(f);
+    await flush();
+    cartHistoryEvent("pagehide");
+    f.view();
+    if (result === "signed out") accountState.clearSignedOutLocalAccountState();
+    if (result === "closed") {
+      f.props.onClose();
+      f.view();
+    }
+    f.creation.resolve();
+    await flush();
+    const cancellations = () => f.requests.filter(r => r.url.endsWith("/rollback")).length;
+    assert.equal(cancellations(), Number(result === "closed"));
+    if (result === "closed") f.answerRollback({ ok: true, results: [{ sessionId: f.id, status: "restored" }] });
+    await request;
+    f.view();
+    await flush();
+    assert.deepEqual(f.navigations, []);
+    cartHistoryEvent("pageshow");
+    f.view();
+    await flush();
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.deepEqual(f.navigations, result === "confirmed" ? ["/checkout/success?session_id=" + f.id] : []);
+    assert.equal(f.requests.filter(r => r.url.includes("/resume?")).length, 1);
+    assert.equal(cancellations(), Number(result === "closed"));
+  });
+}
+
 test("Buy Now browser history restore cannot replay a form after pagehide cancellation", async (t) => {
   const f = buyNowDialog(t);
   f.view();

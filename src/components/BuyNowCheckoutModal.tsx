@@ -28,13 +28,17 @@ const EmbeddedCheckoutPanel = dynamic(() => import("./EmbeddedCheckoutPanel"), {
   ),
 });
 
+type PaymentContext = Readonly<{
+  sessionId: string;
+  pickup: boolean;
+  origin: "created" | "reused" | "resumed";
+}>;
+
 // Installing a form creates a new identity even when Stripe returns the
 // same session after browser history restoration.
 type PaymentForm = Readonly<{
-  sessionId: string;
   clientSecret: string;
-  shared: boolean;
-  resumed?: "pickup" | "checkout";
+  context: PaymentContext;
 }>;
 
 type ModalStep = "address" | "shipping" | "payment";
@@ -120,7 +124,7 @@ export default function BuyNowCheckoutModal({
   const [reviewListing, setReviewListing] = useState(false);
   const [previousChoice, setPreviousChoice] = useState<ShippingChoiceSummary | undefined>(undefined);
   const [paymentForm, setPaymentForm] = useState<PaymentForm | null>(null);
-  const resumedEarlierSession = paymentForm?.resumed;
+  const resumedEarlierSession = paymentForm?.context.origin === "resumed";
   const [giftNote, setGiftNote] = useState("");
   const [giftWrapping, setGiftWrapping] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
@@ -157,7 +161,7 @@ export default function BuyNowCheckoutModal({
     errorRef.current?.focus({ preventScroll: true });
     errorRef.current?.scrollIntoView({ block: "center", behavior: "instant" });
   }, [isOpen, error]);
-  const creatingSessionRef = useRef(false);
+  const creatingSessionRef = useRef<boolean | "interrupted">(false);
   const createSessionRequestRef = useRef(0);
   const resumeSessionRequestRef = useRef(0);
   const completedRef = useRef(false);
@@ -167,10 +171,8 @@ export default function BuyNowCheckoutModal({
   const mountedRef = useRef(true);
   // Retire a panel synchronously before another effect or callback can act.
   const activeFormRef = useRef<PaymentForm | null>(null);
-  const historySessionRef = useRef<string | null>(null);
-  // Only this open dialog has the address and choices behind a local form.
-  // Keep the context across a status read, never the retired client secret.
-  const recheckContextRef = useRef<{ shared: boolean; pickup: boolean } | null>(null);
+  // A retry keeps the payment and delivery method together, without a secret.
+  const historySessionRef = useRef<PaymentContext | null>(null);
   const rollbackSessionPromiseRef = useRef<Promise<RollbackOutcome> | null>(null);
 
   // The parent passes an inline state setter. Keep the latest callback without
@@ -229,13 +231,13 @@ export default function BuyNowCheckoutModal({
       const current = activeFormRef.current;
       activeFormRef.current = null;
       if (rollback && !completedRef.current && current) {
-        void rollbackEstablishedSession(current.sessionId);
+        void rollbackEstablishedSession(current.context.sessionId);
       }
       setPaymentForm(null);
       setSelectedRate(null);
       // Closing may invalidate a request, but it can still create a Session.
       // Do not allow another creation until that request has settled/rolled back.
-      setCreatingSession(creatingSessionRef.current);
+      setCreatingSession(!!creatingSessionRef.current);
       setResumingSession(false);
       if (!keepError) setError(null);
       setStep((currentStep) =>
@@ -291,8 +293,11 @@ export default function BuyNowCheckoutModal({
   // failures even when the address did not change.
   useEffect(() => {
     if (!isOpen) {
-      // Closing during a read must not forget which payment is unresolved.
-      recheckContextRef.current = null;
+      // Reopening may bring different options. Keep the payment identity,
+      // but never show this dialog's new choices beside the earlier payment.
+      if (historySessionRef.current) {
+        historySessionRef.current = { ...historySessionRef.current, origin: "resumed" };
+      }
       lookupInterruptedRef.current = false;
       setWaitingForReturn(false);
       // Recheck a cancellation-only hold on reopen. Keep submitted and
@@ -309,12 +314,14 @@ export default function BuyNowCheckoutModal({
   }, [isOpen, resetCheckoutState]);
 
   useEffect(() => {
-    if (!visible || accountSignal.aborted || !receiptPath || completedRef.current) return;
+    // A late paid reply can arrive between pagehide and pageshow. Keep
+    // the receipt until the browser can actually perform the navigation.
+    if (!visible || accountSignal.aborted || waitingForReturn || !receiptPath || completedRef.current) return;
     // Back can interrupt replace after the webhook has removed the hold.
     // Reopening must offer the same status link without redirecting again.
     completedRef.current = true;
     router.replace(receiptPath);
-  }, [accountSignal, visible, receiptPath, router]);
+  }, [accountSignal, visible, receiptPath, router, waitingForReturn]);
 
   // A response can be lost after the server has already reserved the last
   // unit. Recover that buyer/listing-scoped Stripe Session before asking for a
@@ -361,14 +368,14 @@ export default function BuyNowCheckoutModal({
 
         // Only the explicit empty response means there is no held checkout.
         // Missing, mixed or partial state must not offer a new payment.
-        const restoredId = historySessionRef.current;
+        const context = historySessionRef.current;
+        const restoredId = context?.sessionId;
         if (response.status === 409 && data?.code === "CANCEL_ONLY" &&
             isCheckoutSessionId(data.cancellationSessionId) && (!restoredId || restoredId === data.cancellationSessionId) &&
             data.sessionId === undefined && data.clientSecret === undefined &&
             data.completedSessionId === undefined && data.processingSessionId === undefined) {
           setError(null);
           historySessionRef.current = null;
-          recheckContextRef.current = null;
           setRollbackNotice({ id: data.cancellationSessionId, outcome: "cancel_only" });
           return;
         }
@@ -401,17 +408,13 @@ export default function BuyNowCheckoutModal({
           if ((data.pickup !== undefined && data.pickup !== true) ||
               !isCheckoutSessionId(data.sessionId) || !clientSecretMatchesSession(data.sessionId, data.clientSecret))
             throw new Error("We couldn’t verify your previous checkout.");
-          const local = recheckContextRef.current;
-          if (local && local.pickup !== (data.pickup === true))
+          if (context && context.pickup !== (data.pickup === true))
             throw new Error("We couldn’t verify the delivery method for your payment.");
           setError(null);
           historySessionRef.current = null;
-          recheckContextRef.current = null;
-          const form: PaymentForm = local ? {
-            sessionId: data.sessionId, clientSecret: data.clientSecret, shared: local.shared,
-          } : {
-            sessionId: data.sessionId, clientSecret: data.clientSecret, shared: true,
-            resumed: data.pickup === true ? "pickup" : "checkout",
+          const form: PaymentForm = {
+            clientSecret: data.clientSecret,
+            context: context ?? { sessionId: data.sessionId, origin: "resumed", pickup: data.pickup === true },
           };
           activeFormRef.current = form;
           setPaymentForm(form);
@@ -435,7 +438,7 @@ export default function BuyNowCheckoutModal({
           requestId !== resumeSessionRequestRef.current
         )
           return;
-        setResumeFailed({ sessionId: historySessionRef.current });
+        setResumeFailed({ sessionId: historySessionRef.current?.sessionId ?? null });
         setError(
           resumeError instanceof Error && !(resumeError instanceof DOMException)
             ? resumeError.message
@@ -477,22 +480,38 @@ export default function BuyNowCheckoutModal({
       createSessionRequestRef.current += 1;
       const current = activeFormRef.current;
       activeFormRef.current = null;
-      if (!accountSignal.aborted && !completedRef.current && current && !current.shared) {
-        void rollbackCheckoutSessions([current.sessionId]);
+      if (!accountSignal.aborted && !completedRef.current && current && current.context.origin === "created") {
+        void rollbackCheckoutSessions([current.context.sessionId]);
       }
     };
   }, [accountSignal]);
 
+  const recheckPayment = useCallback((form: PaymentForm) => {
+    if (accountSignal.aborted || !mountedRef.current || !isOpenRef.current ||
+        activeFormRef.current !== form || rollbackSessionPromiseRef.current) return;
+    // Retire the old callbacks synchronously. Only keep the payment ID and
+    // its delivery/ownership context while waiting for fresh credentials.
+    activeFormRef.current = null;
+    historySessionRef.current = form.context;
+    setError(null);
+    setResumingSession(true);
+    setPaymentForm(null);
+  }, [accountSignal]);
+
   useEffect(() => {
-    function rollbackOpenCheckoutSession() {
+    function suspendPayment(event: PageTransitionEvent) {
+      if (accountSignal.aborted || !isOpenRef.current || rollbackNotice) return;
       const current = activeFormRef.current;
       if (!completedRef.current && current) {
-        // History can revive this page after another tab pays. Retire
-        // the old form immediately and recheck shared payments on return.
-        historySessionRef.current = current.shared ? current.sessionId : null;
-        resetCheckoutState({ rollback: !current.shared });
-        if (!current.shared) return;
-      } else if (!isOpenRef.current || rollbackNotice || (!historySessionRef.current && !resumingSession)) {
+        if (current.context.origin === "created" && !event.persisted) {
+          resetCheckoutState({ rollback: true });
+          return;
+        }
+        recheckPayment(current);
+      } else if (creatingSessionRef.current) {
+        if (!event.persisted) return;
+        creatingSessionRef.current = "interrupted";
+      } else if (!historySessionRef.current && !resumingSession) {
         return;
       }
 
@@ -504,7 +523,10 @@ export default function BuyNowCheckoutModal({
       setResumingSession(true);
     }
 
-    function recheckOnReturn() {
+    function recheckOnReturn(event: PageTransitionEvent) {
+      // The browser can restore an entry before this listener observed its
+      // departure. Treat the persisted return itself as evidence of a break.
+      if (event.persisted && !lookupInterruptedRef.current) suspendPayment(event);
       if (lookupInterruptedRef.current && isOpenRef.current) {
         lookupInterruptedRef.current = false;
         // pagehide and pageshow state updates can arrive in one batch.
@@ -512,13 +534,13 @@ export default function BuyNowCheckoutModal({
         setResumeAttempt((previous) => previous + 1);
       }
     }
-    window.addEventListener("pagehide", rollbackOpenCheckoutSession);
+    window.addEventListener("pagehide", suspendPayment);
     window.addEventListener("pageshow", recheckOnReturn);
     return () => {
-      window.removeEventListener("pagehide", rollbackOpenCheckoutSession);
+      window.removeEventListener("pagehide", suspendPayment);
       window.removeEventListener("pageshow", recheckOnReturn);
     };
-  }, [resetCheckoutState, resumingSession, rollbackNotice]);
+  }, [accountSignal, recheckPayment, resetCheckoutState, resumingSession, rollbackNotice]);
 
   async function handleProceedToPayment() {
     if (
@@ -587,6 +609,11 @@ export default function BuyNowCheckoutModal({
       }
       if (!isCheckoutFormReply(data)) throw new Error("Failed to create payment session");
       const { sessionId: nextSessionId, clientSecret: nextClientSecret } = data;
+      const context: PaymentContext = {
+        sessionId: nextSessionId,
+        origin: data.reused ? "reused" : "created",
+        pickup: isPickupRateObjectId(selectedRate.objectId),
+      };
       if (
         !mountedRef.current ||
         !isOpenRef.current ||
@@ -595,12 +622,20 @@ export default function BuyNowCheckoutModal({
         // Closing before the reply is not consent to cancel another tab's
         // payment. Recheck that exact session if the dialog opens again.
         if (data.reused) {
-          if (mountedRef.current) historySessionRef.current = nextSessionId;
+          if (mountedRef.current) historySessionRef.current = { ...context, origin: "resumed" };
         } else if (mountedRef.current) await rollbackEstablishedSession(nextSessionId);
         else await rollbackCheckoutSessions([nextSessionId]);
         return;
       }
-      const form = { sessionId: nextSessionId, clientSecret: nextClientSecret, shared: !!data.reused };
+      if (creatingSessionRef.current !== true) {
+        // This reply can arrive on either side of pageshow. The buyer may
+        // already have paid elsewhere while this page was cached.
+        historySessionRef.current = context;
+        setResumingSession(true);
+        setResumeAttempt(previous => previous + 1);
+        return;
+      }
+      const form = { clientSecret: nextClientSecret, context };
       activeFormRef.current = form;
       setPaymentForm(form);
       setStep("payment");
@@ -634,9 +669,7 @@ export default function BuyNowCheckoutModal({
   const checking = resumingSession && !rollingBackSession && !rollbackNotice;
   const needsReview = reviewListing && step !== "payment" && !rollbackNotice;
   // A recovered session may have different choices from this dialog.
-  const pickup = resumedEarlierSession
-    ? resumedEarlierSession === "pickup"
-    : isPickupRateObjectId(selectedRate?.objectId);
+  const pickup = paymentForm?.context.pickup ?? isPickupRateObjectId(selectedRate?.objectId);
   const showSteps = !needsReview && !checking && !resumeFailed && !rollingBackSession && !rollbackNotice &&
     (!resumeOnly || step === "payment");
 
@@ -962,24 +995,13 @@ export default function BuyNowCheckoutModal({
                   if (accountSignal.aborted || !mountedRef.current || !isOpenRef.current || activeFormRef.current !== paymentForm) return;
                   activeFormRef.current = null;
                   setPaymentForm(null);
-                  setRollbackNotice({ id: paymentForm.sessionId, outcome: "submitted" });
+                  setRollbackNotice({ id: paymentForm.context.sessionId, outcome: "submitted" });
                 }}
               />
               <button
                 type="button"
                 className="btn btn-secondary btn-sm mt-2"
-                onClick={() => {
-                  if (accountSignal.aborted || !mountedRef.current || !isOpenRef.current ||
-                      activeFormRef.current !== paymentForm || rollbackSessionPromiseRef.current) return;
-                  // Retire callbacks synchronously. Reuse the same lookup as a
-                  // browser return so we never create or cancel on a retry.
-                  activeFormRef.current = null;
-                  historySessionRef.current = paymentForm.sessionId;
-                  recheckContextRef.current = resumedEarlierSession ? null : { shared: paymentForm.shared, pickup };
-                  setError(null);
-                  setResumingSession(true);
-                  setPaymentForm(null);
-                }}
+                onClick={() => recheckPayment(paymentForm)}
               >
                 Check payment status
               </button>

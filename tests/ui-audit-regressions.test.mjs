@@ -236,7 +236,7 @@ describe("guards behind the browser checks", () => {
 
   it("retires the Buy Now form before navigating and keeps an unprefetched receipt fallback", () => {
     const checkout = source("src/components/BuyNowCheckoutModal.tsx");
-    assert.match(checkout, /activeFormRef\.current = null;\s*setPaymentForm\(null\);\s*setRollbackNotice\(\{ id: paymentForm\.sessionId/);
+    assert.match(checkout, /activeFormRef\.current = null;\s*setPaymentForm\(null\);\s*setRollbackNotice\(\{ id: paymentForm\.context\.sessionId, outcome: "submitted"/);
     assert.match(checkout, /completedRef\.current = true;\s*router\.replace\(receiptPath\)/);
     assert.match(checkout, /href=\{receiptPath\} replace prefetch=\{false\}/);
   });
