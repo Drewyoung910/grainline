@@ -283,6 +283,8 @@ for (const mode of ["cart", "single"]) {
       if (scenario === "oversize" || scenario === "oversize edge") {
         assert.deepEqual(data.rates, []);
         assert.match(data.error, /single shipping label/i);
+        assert.equal(data.code, "EDIT_ORDER");
+        assert.equal(/reduce|fewer/i.test(data.error), scenario === "oversize");
         assert.equal(signed.length, 0);
       }
       if (scenario === "oversize flat") assert.deepEqual(data.rates.map(rate => rate.amountCents), [750]);

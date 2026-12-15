@@ -392,7 +392,7 @@ describe("shipping quote state helpers", () => {
     assert.doesNotMatch(selector, /address\.line1|address\.line2|address\.name/);
     assert.doesNotMatch(selector, /`\$\{r\.carrier\}-\$\{r\.service\}-\$\{index\}`/);
     assert.match(selector, /preferredAutomaticShippingRate\(mapped\)/);
-    assert.match(selector, /"Review updated cart" : "Retry"/);
+    // checkout-client-races exercises the error actions and request counts.
   });
 
   it("forces seller label purchase to re-quote quote-only rates with full order recipient data", () => {

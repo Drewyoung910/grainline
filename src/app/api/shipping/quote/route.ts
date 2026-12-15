@@ -597,7 +597,8 @@ export async function POST(req: Request) {
       return privateJson({ error: "Bad mode" }, { status: HTTP_STATUS.BAD_REQUEST });
     }
 
-    const separate = PER_UNIT_SHIPPING === true && parcelLines.reduce((n, line) => n + line.quantity, 0) > 1;
+    const multipleItems = parcelLines.reduce((n, line) => n + line.quantity, 0) > 1;
+    const separate = PER_UNIT_SHIPPING === true && multipleItems;
 
     // contextId ties the HMAC signature to either the seller (cart)
     // or the specific listing (buy-now). This prevents a cheap rate
@@ -609,13 +610,13 @@ export async function POST(req: Request) {
     // One observation per eligible delivery request. All account, ownership,
     // listing and destination checks above stay outside this denominator.
     outcome = "error";
-    if (PACKAGE_QUOTES_PAUSED === true && parcelLines.reduce((n, line) => n + line.quantity, 0) > 1) {
+    if (PACKAGE_QUOTES_PAUSED === true && multipleItems) {
       if (sellerAllowsPickup) {
         outcome = "pickup";
         return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
       outcome = "paused";
-      return privateJson({ rates: [], error: "Shipping multiple items is temporarily unavailable. Try again later or check out one item at a time." });
+      return privateJson({ rates: [], code: "EDIT_ORDER", error: "Shipping multiple items is temporarily unavailable. Try again later or check out one item at a time." });
     }
     const sellerShippingPolicy = resolveSellerCheckoutShippingPolicy({
       useCalculatedShipping: sellerUseCalculatedShipping,
@@ -657,10 +658,11 @@ export async function POST(req: Request) {
 
     // The label preflight applies the snapshot limits to the combined
     // parcel. Several valid individual items can exceed them together.
-    const fitsLabel = separate ? parcelLines.every(line => checkoutShippingPackageSnapshot({
+    const eachFitsLabel = () => parcelLines.every(line => checkoutShippingPackageSnapshot({
       shippingWeightGrams: line.weightGrams, shippingLengthCm: line.lengthCm,
       shippingWidthCm: line.widthCm, shippingHeightCm: line.heightCm,
-    }).shippingPackageComplete) : checkoutShippingPackageSnapshot({
+    }).shippingPackageComplete);
+    const fitsLabel = separate ? eachFitsLabel() : checkoutShippingPackageSnapshot({
       shippingWeightGrams: totalWeightGrams,
       shippingLengthCm: lengthCm,
       shippingWidthCm: widthCm,
@@ -674,12 +676,17 @@ export async function POST(req: Request) {
       if (sellerAllowsPickup) {
         return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
-      if (packagesComplete && !fitsLabel) outcome = "packageLimit";
-      return privateJson({
-        rates: [],
-        error: !separate && packagesComplete && !fitsLabel
-          ? "This order is too large for a single shipping label. Reduce the quantity or contact the maker about delivery."
-          : "Shipping isn't set up for this order yet. Contact the maker about delivery options.",
+      if (packagesComplete && !fitsLabel) {
+        outcome = "packageLimit";
+        if (separate || !multipleItems || !eachFitsLabel()) {
+          return privateJson({ rates: [], code: "EDIT_ORDER",
+            error: "An item is too large for a single shipping label. Contact the maker about delivery options." });
+        }
+        if (from) return privateJson({ rates: [], code: "EDIT_ORDER",
+          error: "This order is too large for a single shipping label. Try fewer items from this shop or contact the maker." });
+      }
+      return privateJson({ rates: [],
+        error: "Shipping isn't set up for this order yet. Contact the maker about delivery options.",
       });
     }
 
@@ -762,15 +769,19 @@ export async function POST(req: Request) {
       }
       // Count only the final response, after maker pricing and pickup.
       switch (result.error) {
-        case "limit": outcome = "packageLimit"; break;
-        case "no-common-rate": outcome = "noCommonRate"; break;
+        case "limit":
+          outcome = "packageLimit";
+          return privateJson({ rates: [], code: "EDIT_ORDER",
+            error: "This order has too many different package sizes to quote together. Try fewer items from this shop or contact the maker." });
+        case "no-common-rate":
+          outcome = "noCommonRate";
+          return privateJson({ rates: [], code: "EDIT_ORDER",
+            error: "We couldn’t find one shipping option for all these packages. Try fewer items from this shop or contact the maker." });
         case "empty": outcome = "empty"; break;
         case "unavailable": outcome = "error"; break;
         default: outcome = result.error;
       }
-      return privateJson({ rates: [], error: result.error === "limit"
-        ? "This order has too many different package sizes to quote together. Split it into smaller orders or contact the maker."
-        : "We couldn’t get a shipping price for every package. Try again or contact the maker." });
+      return privateJson({ rates: [], error: "We couldn’t get a shipping price for every package. Try again or contact the maker." });
     }
 
     // Only the single-parcel path can use the site fallback. Keep the

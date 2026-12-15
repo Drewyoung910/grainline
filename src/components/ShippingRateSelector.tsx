@@ -49,6 +49,7 @@ type Props = {
   sellerId: string;
   sellerDisplayName: string;
   onReviewCart?: () => void;
+  onReturnToListing?: () => void;
   previousChoice?: ShippingChoiceSummary;
   unitCount?: number;
   viewerId: string | null;
@@ -82,6 +83,7 @@ export default function ShippingRateSelector({
   sellerDisplayName,
   previousChoice,
   onReviewCart,
+  onReturnToListing,
   unitCount = 1,
   viewerId,
   address,
@@ -92,7 +94,7 @@ export default function ShippingRateSelector({
 }: Props) {
   const [rates, setRates] = useState<SelectedShippingRate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<"review" | "retry" | "reload" | null>(null);
+  const [error, setError] = useState<"review" | "edit" | "retry" | "reload" | null>(null);
   const [errorMessage, setErrorMessage] = useState("Unable to get shipping rates. Check the address or try again before continuing.");
   const [warningMessage, setWarningMessage] = useState("");
   const [requestRevision, setRequestRevision] = useState(0);
@@ -188,7 +190,8 @@ export default function ShippingRateSelector({
         if (!Array.isArray(quoteRates) || quoteRates.length === 0 || !consistentQuote(quoteRates)) {
           if (typeof data.error === "string") setErrorMessage(data.error);
           onSelect(null);
-          setError("retry");
+          setError(Array.isArray(quoteRates) && quoteRates.length === 0 && data.code === "EDIT_ORDER"
+            && (onReviewCart || onReturnToListing) ? "edit" : "retry");
           return;
         }
         if (typeof data.warning === "string") setWarningMessage(data.warning);
@@ -259,6 +262,16 @@ export default function ShippingRateSelector({
   }
 
   if (error) {
+    const action = {
+      reload: { label: "Reload page", run: () => window.location.reload() },
+      review: { label: "Review updated cart", run: onReviewCart },
+      edit: { label: onReviewCart ? "Edit cart" : "Back to listing", run: onReviewCart ?? onReturnToListing },
+      retry: { label: "Retry", run: () => {
+        retryRequested.current = true;
+        setLoading(true);
+        setRequestRevision((revision) => revision + 1);
+      } },
+    }[error];
     return (
       <div className="space-y-2">
         <p className="text-sm font-medium text-neutral-500 [overflow-wrap:anywhere]">Shipping from {sellerDisplayName}</p>
@@ -268,14 +281,10 @@ export default function ShippingRateSelector({
             type="button"
             ref={retryButton}
             disabled={disabled}
-            onClick={error === "reload" ? () => window.location.reload() : error === "review" ? onReviewCart : () => {
-              retryRequested.current = true;
-              setLoading(true);
-              setRequestRevision((revision) => revision + 1);
-            }}
+            onClick={action.run}
             className="btn btn-secondary btn-sm shrink-0"
           >
-            {error === "reload" ? "Reload page" : error === "review" ? "Review updated cart" : "Retry"}
+            {action.label}
           </button>
         </div>
       </div>

@@ -765,7 +765,7 @@ test("a confirmed resumed payment clears the earlier failure, while an absent se
   }
 });
 
-function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoice, unitCount, onReviewCart } = {}) {
+function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoice, unitCount, onReviewCart, onReturnToListing } = {}) {
   const original = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
   t.after(() => Object.assign(globalThis, original));
   let timerId = 0;
@@ -813,7 +813,7 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
   const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
     effects = [];
-    const tree = Selector({ viewerId: "clerk", disabled, onReviewCart, previousChoice, unitCount, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
+    const tree = Selector({ viewerId: "clerk", disabled, onReviewCart, onReturnToListing, previousChoice, unitCount, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
       quoteBodyExtra: mode === "single"
         ? { mode, listingId: "fixture", quantity: unitCount ?? 1, selectedVariantOptionIds: ["oak"] }
         : { reviewedCart: [{ id: "line", quantity: unitCount ?? 1, priceVersion: 9 }] } });
@@ -900,6 +900,35 @@ for (const mode of ["cart", "single"]) {
       assert.match(JSON.stringify(tree), /Retry/);
     });
   }
+
+  test(`${mode} package limit clears a prior rate and returns to the purchase without another quote`, async t => {
+    let edits = 0;
+    const edit = () => edits++;
+    const f = shippingFixture(t, offer(original), {
+      mode, unitCount: 2,
+      onReviewCart: mode === "cart" ? edit : undefined,
+      onReturnToListing: mode === "single" ? edit : undefined,
+      refresh: Response.json({ rates: [], code: "EDIT_ORDER", error: "Try fewer items." }),
+    });
+    f.render("78701");
+    await flush();
+    const chosen = f.selections.at(-1);
+    assert.equal(chosen.token, "first");
+    f.render("78701", chosen);
+    f.timers.values().next().value();
+    f.render("78701", chosen);
+    await flush();
+    assert.equal(f.selections.at(-1), null);
+    const action = disabled => f.render("78701", null, disabled).props.children[1].props.children[1].props;
+    assert.equal(action(true).disabled, true);
+    const button = action(false);
+    assert.equal(button.children, mode === "cart" ? "Edit cart" : "Back to listing");
+    button.onClick();
+    f.render("78701");
+    await flush();
+    assert.equal(edits, 1);
+    assert.equal(f.requests.length, 2);
+  });
 
   test(`${mode} retry restores focus only if the buyer hasn't moved elsewhere`, async t => {
     const previous = globalThis.document;

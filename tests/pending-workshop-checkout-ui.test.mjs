@@ -640,6 +640,28 @@ test("Buy Now explicit close still requests cancellation of a resumed payment", 
   assert.equal(f.requests.filter((r) => r.url.endsWith("/rollback")).length, 1);
 });
 
+test("Buy Now returns to the listing to adjust quantity without reserving stock or retaining a quote", async t => {
+  const f = buyNowDialog(t);
+  f.props.quantity = 3;
+  f.view();
+  await flush();
+  f.get("address-form").onConfirm({ name: "Test" });
+  assert.equal(f.get("rates").unitCount, 3);
+  f.get("rates").onSelect(null);
+  f.get("rates").onReturnToListing();
+  assert.equal(f.props.isOpen, false);
+  f.view();
+  await flush();
+  f.props.quantity = 1;
+  f.props.isOpen = true;
+  f.view();
+  await flush();
+  assert.equal(f.get("rates").unitCount, 1);
+  assert.equal(f.get("rates").quoteBodyExtra.quantity, 1);
+  assert.equal(f.get("rates").selectedRate, null);
+  assert.ok(f.requests.every(r => r.url.startsWith("/api/cart/checkout/single/resume?")));
+});
+
 test("Buy Now retains only the previous shipping description and cost across an address edit", async t => {
   const f = buyNowDialog(t);
   f.view();

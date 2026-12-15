@@ -885,6 +885,7 @@ export default function BuyNowCheckoutModal({
                 previousChoice={previousChoice}
                 unitCount={quantity}
                 onSelect={handleRateSelected}
+                onReturnToListing={onClose}
                 disabled={creatingSession}
                 quoteBodyExtra={{
                   mode: "single",

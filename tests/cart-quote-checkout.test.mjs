@@ -558,6 +558,7 @@ for (const mode of ["cart", "single"]) {
     const blocked = await quote([item], request, { token, seller: { shippingFlatRateCents: 795 } });
     assert.deepEqual(blocked.calls, ["private"]);
     assert.deepEqual(blocked.outcomes, [["paused"]]);
+    assert.equal(blocked.code, "EDIT_ORDER");
     assert.deepEqual(blocked.rates, []);
     const pickup = await quote([item], request, { token, seller: { allowLocalPickup: true } });
     assert.deepEqual(pickup.rates.map(r => r.objectId), ["pickup"]);
@@ -665,6 +666,7 @@ test("package reporting counts only the final quote choice, once across all carr
       const result = await quote(items, {}, { token: separateToken, lookup, seller: { allowLocalPickup } });
       assert.equal(result.calls.length, 3);
       assert.deepEqual(result.outcomes, [[allowLocalPickup ? "pickup" : reason]]);
+      assert.equal(result.code, !allowLocalPickup && reason === "noCommonRate" ? "EDIT_ORDER" : undefined);
       assert.equal(result.rates.length, Number(allowLocalPickup));
     }
   }
@@ -678,6 +680,8 @@ test("package reporting counts only the final quote choice, once across all carr
   const limited = await quote(distinct, {}, separatePlan);
   assert.deepEqual(limited.calls, ["private"]);
   assert.deepEqual(limited.outcomes, [["packageLimit"]]);
+  assert.equal(limited.code, "EDIT_ORDER");
+  assert.deepEqual(limited.rates, []);
 });
 
 test("a malformed box takes precedence over an excluded carrier regardless of cart order", async () => {
