@@ -83,7 +83,9 @@ test("Stripe Connect creation uses authenticated owner email without a nested Us
     "@/lib/sellerStripePrivateAccess": {
       sellerStripeOwnerState: async (userId) => {
         assert.equal(userId, "local_owner");
-        return { id: "seller", stripeAccountId: null, stripeAccountVersion: null, chargesEnabled: false, shipFromCountry: "CA" };
+        const bound = operations.some(([step]) => step === "persist");
+        return { id: "seller", stripeAccountId: bound ? "acct_test" : null, stripeAccountVersion: bound ? "v2" : null,
+          chargesEnabled: false, shipFromCountry: "CA" };
       },
       bindSellerStripeAccount: async (client, input) => {
         assert.equal(client, db);
@@ -94,6 +96,7 @@ test("Stripe Connect creation uses authenticated owner email without a nested Us
     "@/lib/requestBody": { readOptionalBoundedJson: async () => ({}) },
     "@/lib/internalReturnUrl": { safeInternalReturnUrl: () => null },
     "@/lib/stripeConnectV2": {
+      isSupportedStripeConnectAccountVersion: (version) => version === "v2",
       STRIPE_CONNECT_ACCOUNT_VERSION: "v2",
       STRIPE_CONNECT_COUNTRY: "US",
       STRIPE_CONNECT_CONTROLLER_SUMMARY: "controller",
@@ -126,4 +129,51 @@ test("converted owner and cart surfaces have no remaining statically visible Use
   assert.deepEqual(report.relations.filter(({ query }) => files.has(query.file)), []);
   const ownerFiles = new Set([...files].filter((file) => !file.includes("/cart/") && !file.includes("/shipping/") && file !== "src/lib/cartOwnerAccess.ts"));
   assert.deepEqual(report.opaqueShapes.filter(({ query }) => ownerFiles.has(query.file)), []);
+});
+
+test("Connect rechecks the owner binding before issuing an onboarding link", async () => {
+  for (const scenario of ["unchanged", "different shop", "unlinked", "changed during outage", "replaced", "version changed", "owner changed"]) {
+    let reads = 0;
+    let links = 0;
+    const loaded = load("src/app/api/stripe/connect/create/route.ts", {
+      "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk_owner" }) },
+      "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "owner" }) },
+      "@/lib/sellerStripePrivateAccess": {
+        sellerStripeOwnerState: async () => {
+          reads += 1;
+          if (reads > 1 && scenario === "unlinked") return null;
+          return { id: reads > 1 && scenario === "owner changed" ? "other" : "seller",
+            stripeAccountId: reads > 1 && scenario === "replaced" ? "acct_2" : "acct_1",
+            stripeAccountVersion: reads > 1 && scenario === "version changed" ? "unknown" : "v2",
+            chargesEnabled: false };
+        },
+      },
+      "@/lib/stripeWebhookMirror": {
+        mirrorStripeChargesEnabled: async ({ expectedSellerId }) => {
+          assert.equal(expectedSellerId, "seller");
+          return scenario === "different shop" ? { matched: false } : { matched: true, sellerId: "seller", localAccountActive: true };
+        },
+      },
+      "@/lib/serverErrorLogger": { logServerError() {} },
+      "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+      "@/lib/requestBody": { readOptionalBoundedJson: async () => ({}) },
+      "@/lib/internalReturnUrl": { safeInternalReturnUrl: () => null },
+      "@/lib/stripeConnectV2": { isSupportedStripeConnectAccountVersion: version => version === "v2" },
+      "@/lib/stripe": { stripe: {
+        accounts: { retrieve: async () => {
+          if (scenario === "changed during outage") throw new Error("offline");
+          return { id: "acct_1", charges_enabled: true };
+        } },
+        accountLinks: { create: async () => { links += 1; return { url: "https://test.example/onboarding" }; } },
+      } },
+      "@/lib/appBaseUrl": { APP_BASE_URL: "https://app.example" },
+      "@/lib/privateResponse": { privateJson: (body, init) => ({ ...body, status: init?.status ?? 200 }) },
+      "@/lib/httpStatus": { HTTP_STATUS: { CONFLICT: 409, SERVICE_UNAVAILABLE: 503 } },
+    });
+    const result = await loaded.POST({});
+    const failedVerification = scenario === "different shop" || scenario === "changed during outage";
+    assert.equal(result.status, failedVerification ? 503 : scenario === "unchanged" ? 200 : 409, scenario);
+    assert.equal(reads, failedVerification ? 1 : 2, scenario);
+    assert.equal(links, scenario === "unchanged" ? 1 : 0);
+  }
 });
