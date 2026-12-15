@@ -56,6 +56,8 @@ function refund(overrides = {}) {
   return {
     id: "re_claim",
     object: "refund",
+    balance_transaction: null,
+    source_transfer_reversal: null,
     amount: 1325,
     currency: "usd",
     payment_intent: "pi_claim",

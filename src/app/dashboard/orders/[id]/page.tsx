@@ -248,7 +248,9 @@ export default async function BuyerOrderDetailPage({
     activeCase?.refundAmountCents ??
     externalRefund?.amountCents ??
     null;
+  const claimPending = order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS";
   const paymentState = orderPaymentPresentationState({
+    claimPending,
     paid: order.paidAt != null,
     orderTotalCents: total,
     refundAmountCents: refundCents,
@@ -261,7 +263,7 @@ export default async function BuyerOrderDetailPage({
   );
   // A refund the provider has not confirmed yet is shown as pending and is not
   // taken off the receipt total until it completes.
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status);
+  const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status, claimPending);
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
     fulfillmentMethod: method,
@@ -270,6 +272,7 @@ export default async function BuyerOrderDetailPage({
     paymentState,
   });
 
+  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
   const caseOpen =
     activeCase &&
     (activeCase.status === "OPEN" ||
@@ -326,7 +329,9 @@ export default async function BuyerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          "Fulfillment is on hold while the full refund is processing."
+          claimPending
+            ? "Fulfillment is on hold while we confirm the refund status."
+            : "Fulfillment is on hold while the full refund is processing."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
@@ -343,6 +348,7 @@ export default async function BuyerOrderDetailPage({
       </div>
 
       <OrderTimeline
+        fulfillmentStopped={fulfillmentStopped}
         placedAt={order.createdAt}
         shippedAt={order.shippedAt}
         deliveredAt={order.deliveredAt}
@@ -505,17 +511,19 @@ export default async function BuyerOrderDetailPage({
       </section>
 
       {method === "PICKUP" ? (
-        <section className="card-section px-4 py-3 text-sm">
-          <div className="font-medium text-neutral-800">Local pickup</div>
-          <div className="text-neutral-700">
-            Your maker will coordinate pickup with you via Messages.
-          </div>
-          {order.pickupReadyAt && (
-            <div className="mt-2 text-neutral-600">
-              Ready for pickup since <LocalDate date={order.pickupReadyAt} />
+        !fulfillmentStopped && status !== "PICKED_UP" && (
+          <section className="card-section px-4 py-3 text-sm">
+            <div className="font-medium text-neutral-800">Local pickup</div>
+            <div className="text-neutral-700">
+              Your maker will coordinate pickup with you via Messages.
             </div>
-          )}
-        </section>
+            {order.pickupReadyAt && (
+              <div className="mt-2 text-neutral-600">
+                Ready for pickup since <LocalDate date={order.pickupReadyAt} />
+              </div>
+            )}
+          </section>
+        )
       ) : shippingDetailsPurged && order.buyerDataPurgedAt ? (
         <section className="card-section px-4 py-3 text-sm">
           <div className="font-medium text-neutral-800">Shipping details purged</div>
@@ -568,7 +576,7 @@ export default async function BuyerOrderDetailPage({
           )}
           {status === "DELIVERED" ? (
             <div className="mt-2 font-medium text-green-700">Delivered</div>
-          ) : order.estimatedDeliveryDate ? (
+          ) : order.estimatedDeliveryDate && !fulfillmentStopped ? (
             status === "SHIPPED" ? (
               estimateHasPassed ? (
                 <div className="mt-2 text-blue-700">
@@ -769,7 +777,7 @@ export default async function BuyerOrderDetailPage({
         <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
           {caseWindowClosedMessage(caseWindowClosedAt)}
         </div>
-      ) : order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS" ? (
+      ) : claimPending ? (
         <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
           A refund is awaiting confirmation. If you need help with this order,{" "}
           <Link href="/support" className="underline hover:text-neutral-900">contact support</Link>.

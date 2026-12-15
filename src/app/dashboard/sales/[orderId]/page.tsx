@@ -186,7 +186,9 @@ export default async function SellerOrderDetailPage({
     activeCase?.resolution === "REFUND_FULL"
     || activeCase?.resolution === "REFUND_PARTIAL";
   const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
+  const claimPending = sellerRefundState === "PROCESSING" || sellerRefundState === "AMBIGUOUS";
   const paymentState = orderPaymentPresentationState({
+    claimPending,
     paid: order.paidAt != null,
     orderTotalCents: orderTotal,
     refundAmountCents: refundCents,
@@ -194,15 +196,13 @@ export default async function SellerOrderDetailPage({
     providerRefundStatus: externalRefund?.status,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
-  // A seller refund can be in flight before the first payment event exists.
-  const unresolvedSellerRefund = sellerRefundState === "PROCESSING" || sellerRefundState === "AMBIGUOUS";
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status)
-    || (unresolvedSellerRefund && (status === "PENDING" || status === "READY_FOR_PICKUP"));
+  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status, claimPending);
   const providerRefundPending = refundProcessing && externalRefund != null;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
     status,
   );
+  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
@@ -246,7 +246,7 @@ export default async function SellerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          unresolvedSellerRefund
+          claimPending
             ? "Fulfillment is on hold. Check the refund status before shipping or handing over this order."
             : "A full refund is processing. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
         ) : suppressActiveFulfillment ? (
@@ -267,6 +267,7 @@ export default async function SellerOrderDetailPage({
       </div>
 
       <OrderTimeline
+        fulfillmentStopped={fulfillmentStopped}
         placedAt={order.createdAt}
         shippedAt={order.shippedAt}
         deliveredAt={order.deliveredAt}
@@ -613,15 +614,17 @@ export default async function SellerOrderDetailPage({
 
       {/* Fulfillment context */}
       {isPickup ? (
-        <div className="card-section px-4 py-3 text-sm">
-          <div className="font-medium text-neutral-800">Local pickup selected</div>
-          <div className="text-neutral-700">Coordinate pickup with the buyer via Messages.</div>
-          {order.pickupReadyAt && (
-            <div className="mt-2 text-neutral-600">
-              Ready for pickup since <LocalDate date={order.pickupReadyAt} />
-            </div>
-          )}
-        </div>
+        !fulfillmentStopped && status !== "PICKED_UP" && (
+          <div className="card-section px-4 py-3 text-sm">
+            <div className="font-medium text-neutral-800">Local pickup selected</div>
+            <div className="text-neutral-700">Coordinate pickup with the buyer via Messages.</div>
+            {order.pickupReadyAt && (
+              <div className="mt-2 text-neutral-600">
+                Ready for pickup since <LocalDate date={order.pickupReadyAt} />
+              </div>
+            )}
+          </div>
+        )
       ) : shippingDetailsPurged && order.buyerDataPurgedAt ? (
         <div className="card-section px-4 py-3 text-sm">
           <div className="font-medium text-neutral-800">Shipping details purged</div>
@@ -676,7 +679,7 @@ export default async function SellerOrderDetailPage({
               </div>
             );
           })()}
-          {order.estimatedDeliveryDate && (
+          {order.estimatedDeliveryDate && !fulfillmentStopped && (
             <div className="mt-1 text-xs text-neutral-500">
               {estimateHasPassed || status === "DELIVERED" || order.deliveredAt
                 ? "Original estimate:"

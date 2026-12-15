@@ -16,11 +16,15 @@ export function orderPaymentPresentationState(input: {
   orderTotalCents: number;
   refundAmountCents: number | null | undefined;
   refundRecorded: boolean;
+  // Only order detail can distinguish an unconfirmed claim before a
+  // provider event exists. Its amount can be unknown even for a full refund.
+  claimPending?: boolean;
   // Missing row (undefined) allows the legacy local record. A provider
   // row with no status (null) is still unconfirmed.
   providerRefundStatus?: string | null;
 }): OrderPaymentPresentationState {
   if (!input.paid) return "UNPAID";
+  if (input.claimPending) return "REFUND_PROCESSING";
 
   const refundAmountCents = input.refundAmountCents ?? 0;
   const refundFinal = input.providerRefundStatus === undefined
@@ -64,8 +68,9 @@ export function isFullRefundOnHold(
   refundCents: number | null | undefined,
   totalCents: number,
   fulfillmentStatus: string | null | undefined,
+  claimPending = false,
 ) {
-  return state === "REFUND_PROCESSING" && totalCents > 0
-    && (refundCents ?? 0) >= totalCents
+  return state === "REFUND_PROCESSING"
+    && (claimPending || (totalCents > 0 && (refundCents ?? 0) >= totalCents))
     && ((fulfillmentStatus ?? "PENDING") === "PENDING" || fulfillmentStatus === "READY_FOR_PICKUP");
 }

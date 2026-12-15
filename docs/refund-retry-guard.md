@@ -34,6 +34,16 @@ Label preflight and manual shipping refused all six seller claims and all four r
 
 859 selected tests and 13 historical release checks passed without skips, along with scoped lint, project TypeScript and whitespace checks. Historical checks used the prefix described above. The first local notification fixture used a non-UUID ID and was rejected. The repeat used generated UUIDs. No production calls or actual money movement were involved.
 
+## Failed refunds and handoff before a receipt
+
+In the [Stripe refund fields](https://docs.stripe.com/api/refunds/object), the original balance transaction and the credit for a failed refund carry different evidence. A failed or canceled adjustment with an original transaction still requires review. Treat a missing balance or reversal field as incomplete. Only explicit nulls for the three required nullable fields, with no failure credit or reason, pass this part of the check. The existing amount, time, identity and matching checks still apply. This rule applies both to the page and to the retrieved claim. The stored digest format is unchanged.
+
+On disposable PostgreSQL 17 with 470 migrations, interrupt the first provider reply and restart the worker with an unrelated smaller adjustment on the payment. Repeat for seller, blocked checkout and Case. Return a failed refund with a balance ID, a canceled refund with an expanded balance entry and a failed refund with the balance field omitted. Both `545ce55c9` and `9c2d02a64` attempted another create in all nine cases. This revision attempted none. All three controls with a clean unrelated failure still reached the intended retry. Provider responses and create calls were simulated. The [scan tests](../tests/refund-other-effects.test.mjs) also exercise the exact claim, disagreement between reads and missing reversal fields.
+
+Six [order detail checks](../tests/buyer-order-display-consistency.test.mjs) failed before the change. The pages could show Paid and pickup instructions while the maker claim was processing or ambiguous. They also invited pickup after collection. Both detail pages now use the outstanding claim before a receipt exists. They pause preparation and pickup guidance, keep past milestones and tracking, and withhold buyer confirmation. A finalized partial refund alone still allows eligible handoff. Only detail pages receive this claim state. The tests render real JSX slices and the timeline with synthetic inputs. They do not exercise a signed-in browser or change database permissions.
+
+The final local pass ran 972 selected tests and the same 13 historical release checks without failures or skips. Project TypeScript, scoped lint and whitespace checks passed. The separate delivery rehearsal suite overlaps this selection.
+
 ## Remaining limits
 
 This patch cannot persist a conflict across worker crashes or a later empty provider response. It cannot fence old workers, prevent a concurrent external refund or establish settlement. Before release verify the exact app build, provider test-mode receipts, eligible prior sessions, drain and rollback compatibility. Keep ambiguous payments under manual review. Do not deploy the experimental schema or assume a database hold alone protects older apps.

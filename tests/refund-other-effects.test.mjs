@@ -14,7 +14,7 @@ const clock = 1_777_046_000;
 const other = {
   object: "refund", id: "re_external", created: clock + 1,
   payment_intent: "pi_piece", charge: "ch_piece", currency: "usd", amount: 200,
-  status: "succeeded", metadata: {}, transfer_reversal: null, source_transfer_reversal: null,
+  status: "succeeded", metadata: {}, balance_transaction: null, transfer_reversal: null, source_transfer_reversal: null,
 };
 
 for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
@@ -132,6 +132,35 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
       }
     }
     for (const status of ["failed", "canceled"]) {
+      for (const [name, patch] of [
+        ["balance entry", { balance_transaction: "txn_original" }],
+        ["expanded balance entry", { balance_transaction: { id: "txn_original", object: "balance_transaction" } }],
+        ["no balance field", { balance_transaction: undefined }],
+        ["missing reversal field", { transfer_reversal: undefined }],
+        ["missing destination reversal field", { source_transfer_reversal: undefined }],
+      ]) {
+        it("does not infer absence or release from a " + status + " refund with " + name, async () => {
+          const prior = { ...other, status, ...patch };
+          const matched = { ...exact, status, ...patch };
+          await assert.rejects(scan([prior], 60), required);
+          await assert.rejects(scan([matched], 26 * 3600), required);
+        });
+      }
+
+      it("checks both reads of a " + status + " claim for balance changes", async () => {
+        const clean = { ...exact, status };
+        const debit = { ...clean, balance_transaction: "txn_debit" };
+        for (const [listed, retrieved] of [[clean, debit], [debit, clean]]) {
+          await assert.rejects(inspect(claim, {
+            providerAuthorizedAtSeconds: clock,
+            client: { list: async () => ({ data: [listed], has_more: false }), retrieve: async () => retrieved },
+          }), required);
+        }
+        assert.equal((await scan([clean], 26 * 3600)).disposition, "TERMINAL_NO_EFFECT");
+        const posted = { ...exact, balance_transaction: "txn_posted" };
+        assert.equal((await scan([posted], 60)).disposition, "USABLE_REFUND");
+      });
+
       it("keeps a clean " + status + " attempt separate from a later exact refund", async () => {
         const prior = { ...other, created: clock - 3600, status };
         assert.equal((await scan([prior], 60)).disposition, "ABSENT");

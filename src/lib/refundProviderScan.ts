@@ -82,9 +82,16 @@ function consistentReversal(
   return typeof before === "string" || (typeof after === "object" && before.amount === after.amount);
 }
 
+// Only a complete terminal row can be ignored. The original balance
+// transaction and the failure credit are different pieces of evidence.
+// A missing required field is not an explicit null from the provider.
+function terminal(refund: Stripe.Refund) {
+  return refund?.status === "failed" || refund?.status === "canceled";
+}
+
 function possibleEffect(refund: Stripe.Refund) {
-  return (refund?.status !== "failed" && refund?.status !== "canceled")
-    || refund.transfer_reversal != null || refund.source_transfer_reversal != null
+  return !terminal(refund) || refund.balance_transaction !== null
+    || refund.transfer_reversal !== null || refund.source_transfer_reversal !== null
     || refund.failure_balance_transaction != null || refund.failure_reason != null;
 }
 
@@ -119,10 +126,11 @@ export async function scanRefundProvider(
   function validateMatch(refund: Stripe.Refund) {
     // A returned balance or a refund on another account needs a separate
     // accounting check. Neither is proof that no provider action occurred.
-    if ((refund.status === "failed" || refund.status === "canceled") && refund.transfer_reversal) {
+    if (terminal(refund) && refund.transfer_reversal) {
       throw new Required("Stripe terminal refund retains transfer-reversal evidence");
     }
-    if (refund.failure_balance_transaction != null || refund.failure_reason != null
+    if ((terminal(refund) && possibleEffect(refund))
+      || refund.failure_balance_transaction != null || refund.failure_reason != null
       || refund.source_transfer_reversal != null) {
       throw new Required("Stripe refund requires balance or account reconciliation");
     }
