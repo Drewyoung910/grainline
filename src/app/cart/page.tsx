@@ -475,9 +475,14 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const [heldCheckout, setHeldCheckout] = React.useState<HeldCheckout | null>(
     null,
   );
+  // A serial checkout can lose at most one reply. Remember the group
+  // even if we never received a single session handle.
+  const missingReplyRef = React.useRef<{ groupId: string; sellerId: string } | null>(null);
   const [enteredAtPayment] = React.useState(() => !afterClear && searchParams.get("step") === "payment");
   const [checkingHeldCheckout, setCheckingHeldCheckout] = React.useState(!enteredAtPayment);
-  const heldActionRef = React.useRef(false);
+  // One owner for the checkout hold. A suspended read still blocks
+  // cancellation and edits until a fresh status check takes over.
+  const heldActionRef = React.useRef<"lookup" | "suspended" | "release" | null>(null);
   const [cancellingHeldCheckout, setCancellingHeldCheckout] =
     React.useState(false);
 
@@ -543,7 +548,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     Set<string>
   >(() => new Set());
   const [creatingSession, setCreatingSession] = React.useState(false);
-  const creatingSessionRef = React.useRef(false);
+  const creatingSessionRef = React.useRef<boolean | "interrupted">(false);
   // Bumped when checkout starts and whenever the buyer goes back to change
   // the address or rates, so a checkout still being prepared for the old
   // details is cancelled instead of opening payment.
@@ -561,6 +566,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return () => {
       routeActiveRef.current = false;
       controller.abort();
+      if (heldActionRef.current !== "release") heldActionRef.current = null;
       loadRequestRef.current += 1;
       checkoutAttemptRef.current += 1;
       resumeGenerationRef.current += 1;
@@ -575,7 +581,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
   const [resumeIssue, setResumeIssue] = React.useState<
-    "retry" | "rate-limit" | "sign-in" | "separate-paid" | "changed-hold"
+    "retry" | "interrupted" | "rate-limit" | "sign-in" | "separate-paid" | "changed-hold"
     | { recentReceipt: string | null } | { receiptPath: string } | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
@@ -636,6 +642,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const clearCompletedCheckoutSessions = React.useCallback(() => {
     submittedPaymentRef.current = null;
     receiptMayBePartialRef.current = false;
+    missingReplyRef.current = null;
     setCompletedSessionIds(new Set());
   }, []);
 
@@ -706,7 +713,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     signal: AbortSignal,
     source: "check" | "handoff" = "check",
   ): Promise<ResumeCheckoutResult> {
-    if (accountSignal.aborted || signal.aborted || !routeActiveRef.current) return "aborted";
+    if (accountSignal.aborted || signal.aborted || !routeActiveRef.current || heldActionRef.current) return "aborted";
+    heldActionRef.current = "lookup";
     // A manual check, history restore or maker handoff retires the panel.
     // A delayed completion must not attach to a new copy of the same session.
     if (step === "payment") {
@@ -714,13 +722,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       setPaymentView(++paymentViewRef.current);
     }
     const submitted = step === "payment" ? submittedPaymentRef.current : null;
+    const missingReply = missingReplyRef.current;
     const generation = ++resumeGenerationRef.current;
     setResumingCheckout(true);
     setError(null);
     try {
       const res = await fetch("/api/cart/checkout/resume", {
         // A hint only. Never send the browser's list of paid sessions.
-        headers: source === "handoff" && submitted ? { "X-Checkout-Handoff": "1" } : undefined,
+        headers: missingReply ? { "X-Checkout-Group": missingReply.groupId }
+          : source === "handoff" && submitted ? { "X-Checkout-Handoff": "1" } : undefined,
         cache: "no-store",
         redirect: "error",
         signal: checkoutSignal("standard", signal),
@@ -838,7 +848,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return reconcilePending(heldCheckout, [...resumedSecrets, ...resumedProcessingSessions],
           resumedProcessingSessions.map(entry => entry.sessionId), resumedCompletedIds);
       }
-      if (ids.size > 0 && !matchesBanner(ids)) return "failed";
+      if (ids.size > 0 && missingReply && data.checkoutGroupMatches !== true) {
+        setResumeIssue(heldCheckout || completedSessionIds.size ? "retry" : "changed-hold");
+        return "failed";
+      }
+      if (ids.size > 0 && !missingReply && !matchesBanner(ids)) return "failed";
       // Stale reads can still show a submitted form as open. Preserve
       // that submission across retries until the same payment is settled
       // or explicitly processing, even if a webhook removed its lock.
@@ -857,11 +871,14 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       const previous = new Map<string, Pick<ClientSecretEntry, "sellerId"> & Partial<ClientSecretEntry>>();
       if (expectedId) {
         for (const form of clientSecrets) previous.set(form.sessionId, form);
-      } else if (heldCheckout?.processingSessionIds && !heldCheckout.multipleCheckouts) {
+      } else if (heldCheckout?.cleanupOnly && !heldCheckout.multipleCheckouts) {
         heldCheckout.sessionIds.forEach((id, i) => previous.set(id, { sellerId: heldCheckout.sellerIds[i] }));
       }
-      const changedShop = previous.size > 0 &&
-        pendingShops.some(entry => previous.get(entry.sessionId)?.sellerId !== entry.sellerId);
+      const changedShop = (previous.size > 0 || !!missingReply) && pendingShops.some(entry => {
+        const known = previous.get(entry.sessionId);
+        if (known) return known.sellerId !== entry.sellerId;
+        return entry.sellerId !== missingReply?.sellerId;
+      });
       const changedForm = expectedId && !holdOnly && resumedSecrets.some(entry => {
         const prior = previous.get(entry.sessionId);
         return !prior || prior.secret !== entry.secret || prior.pickup !== entry.pickup;
@@ -873,6 +890,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       const missingShop = [...previous.keys()].some(id => !ids.has(id));
       receiptMayBePartialRef.current ||= missingShop || data.receiptMayBePartial === true;
       if (submitted) submittedPaymentRef.current = null;
+      missingReplyRef.current = null;
       setResumeIssue(null);
       // Older servers may omit seller hints. Ignore any that conflict
       // with a shop that is still open or processing.
@@ -927,7 +945,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (resumedSecrets.length === 0 && resumedCompletedIds.length > 0) {
         // A fresh URL has no checkout identity. The account lookup can fall
         // back to a previous purchase after an unrelated hold expires.
-        if (!expectedId && !heldCheckout && !completedSessionIds.size) {
+        if (!expectedId && !heldCheckout && !completedSessionIds.size && !missingReply) {
           setResumeIssue({
             recentReceipt: checkoutReceiptPath(
               resumedCompletedIds[resumedCompletedIds.length - 1], resumedCompletedIds, receiptMayBePartialRef.current,
@@ -959,8 +977,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         setError(
           "That checkout is no longer available. If you submitted payment, check your orders before paying again.",
         );
+        // The lookup says nothing about current stock. Refresh only
+        // the review, without replaying any guest-cart writes.
+        refreshCartReview(true);
         return "absent";
       }
+      setHeldCheckout(null);
       setShippingAddress({ ...address, line2: address.line2 ?? "", phone: address.phone ?? "" });
       setClientSecrets(resumedSecrets.map(entry => ({
         ...entry,
@@ -978,21 +1000,40 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       setResumeIssue("retry");
       return "failed";
     } finally {
-      if (!signal.aborted && !accountSignal.aborted) setResumingCheckout(false);
+      if (generation === resumeGenerationRef.current && !signal.aborted && !accountSignal.aborted) {
+        heldActionRef.current = null;
+        setResumingCheckout(false);
+      }
     }
   }
 
-  // The browser can revive a mounted payment form without running the initial
-  // status lookup. Invalidate its callbacks even if the same session returns.
+  // A cached page may contain a form OR an outstanding read. Retire
+  // both before the page freezes. Never cancel a session on navigation.
   React.useEffect(() => {
-    if (!activePaymentId) return;
+    function suspendPayment() {
+      if (accountSignal.aborted || !routeActiveRef.current || paymentRollbackRef.current) return;
+      // A POST may already have reserved stock. Keep its result for
+      // verification, but don't start another shop while we're away.
+      if (creatingSessionRef.current) creatingSessionRef.current = "interrupted";
+      if (!activePaymentIdRef.current && heldActionRef.current !== "lookup") return;
+      resumeGenerationRef.current += 1;
+      heldActionRef.current = "suspended";
+      activePaymentIdRef.current = null;
+      setResumingCheckout(true);
+    }
     function recheckPayment(event: PageTransitionEvent) {
-      if (!event.persisted || !activePaymentIdRef.current || paymentRollbackRef.current ||
-          accountSignal.aborted || !routeActiveRef.current) return;
+      if (accountSignal.aborted || !routeActiveRef.current || paymentRollbackRef.current) return;
+      if (heldActionRef.current === "suspended") heldActionRef.current = null;
+      else if (!event.persisted || !activePaymentIdRef.current) return;
+      // Always fetch current status, even after a maker handoff.
       void resumeOpenCartCheckout(routeSignal());
     }
+    window.addEventListener("pagehide", suspendPayment);
     window.addEventListener("pageshow", recheckPayment);
-    return () => window.removeEventListener("pageshow", recheckPayment);
+    return () => {
+      window.removeEventListener("pagehide", suspendPayment);
+      window.removeEventListener("pageshow", recheckPayment);
+    };
   });
 
   async function findHeldCheckout(signal: AbortSignal, knownHold = false) {
@@ -1032,30 +1073,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
   }
 
-  async function continueHeldCheckout() {
-    // Both actions can fire before React disables the banner controls.
-    if (!routeActiveRef.current || heldActionRef.current) return;
-    heldActionRef.current = true;
-    try {
-      const outcome = await resumeOpenCartCheckout(routeSignal());
-      if (outcome === "resumed" || outcome === "absent") {
-        setHeldCheckout(null);
-      }
-      // Status establishes whether payment can resume, not current stock.
-      // Keep the restart explanation while the cart is re-read.
-      if (outcome === "absent" && routeActiveRef.current && !accountSignal.aborted) {
-        refreshCartReview(true);
-      }
-    } finally {
-      heldActionRef.current = false;
-    }
-  }
-
   // Cancel, quantity changes and price acceptance all release the same
   // stock. Only a fully released, unpaid checkout may proceed to a cart edit.
   async function releaseCartHold(held: HeldCheckout): Promise<boolean> {
     if (heldActionRef.current || held.processingSessionIds || !routeActiveRef.current) return false;
-    heldActionRef.current = true;
+    heldActionRef.current = "release";
     try {
       const rollback = await rollbackCheckoutSessions([...held.sessionIds], accountSignal);
       if (!routeActiveRef.current || accountSignal.aborted) return false;
@@ -1089,7 +1111,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       setHeldCheckout(null);
       return true;
     } finally {
-      heldActionRef.current = false;
+      heldActionRef.current = null;
     }
   }
 
@@ -1648,12 +1670,18 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   if (resumeIssue) {
     const signIn = resumeIssue === "sign-in";
     const changedHold = resumeIssue === "changed-hold";
+    const interrupted = resumeIssue === "interrupted";
     return (
       <CartEmptyState
-        title={signIn ? "Sign in to check your payment" : changedHold ? "We couldn’t match this checkout" : "We couldn’t confirm your payment status"}
-        description={resumeIssue === "rate-limit"
-          ? "Wait a minute before checking payment status again. You can view your orders now. If you see a charge but no order, contact support."
-          : "Check your orders before paying again. If you see a charge but no order, contact support."}
+        title={interrupted ? "Checkout was interrupted"
+          : signIn ? "Sign in to check your payment"
+          : changedHold ? "We couldn’t match this checkout"
+          : "We couldn’t confirm your payment status"}
+        description={interrupted
+          ? "Some shops may still be in your cart. Check which payments are ready before continuing."
+          : resumeIssue === "rate-limit"
+            ? "Wait a minute before checking payment status again. You can view your orders now. If you see a charge but no order, contact support."
+            : "Check your orders before paying again. If you see a charge but no order, contact support."}
       >
         {signIn ? (
           <Link href={signInPathForRedirect("/cart?step=payment")} className="btn btn-primary">
@@ -1661,7 +1689,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           </Link>
         ) : (
           <button type="button" className="btn btn-primary" disabled={resumingCheckout}
-            onClick={() => void continueHeldCheckout()}>
+            onClick={() => void resumeOpenCartCheckout(routeSignal())}>
             Check payment status
           </button>
         )}
@@ -2205,7 +2233,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     let missedHeldCheckout = false;
     // Until a shop returns a definite refusal or a verified session, it may
     // have reserved stock even if the connection drops.
-    let needsStatusCheck = false;
+    let awaitingSellerId: string | undefined;
     let cleanup: CheckoutRollbackResult | undefined;
     let finishedRetry: { sellerId: string; sessionId: string; paid: boolean } | undefined;
     let reviewCart = false;
@@ -2224,22 +2252,31 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
       const processing = [...(cleanup?.processingSessionIds ?? [])];
       if (finishedRetry && !finishedRetry.paid) processing.push(finishedRetry.sessionId);
-      if (processing.length) {
+      // Keep only handles for unresolved holds. Reused sessions never
+      // enter rollback, but still identify the checkout we must verify.
+      const retrySessionIds = cleanup
+        ? [...(cleanup.retrySessionIds ?? []), ...secrets.filter(entry => entry.resumed).map(entry => entry.sessionId)]
+        : secrets.map(entry => entry.sessionId);
+      if (processing.length || retrySessionIds.length) {
         const pending = finishedRetry ? [...secrets, finishedRetry] : secrets;
-        setHeldCheckout(remainingCheckoutHold({
+        const held = remainingCheckoutHold({
           sellerIds: pending.map(entry => entry.sellerId),
           sessionIds: pending.map(entry => entry.sessionId),
-        }, { processingSessionIds: processing, retrySessionIds: cleanup?.retrySessionIds ?? [],
-          restoredSessionIds: cleanup?.restoredSessionIds }));
+        }, { processingSessionIds: processing, retrySessionIds,
+          restoredSessionIds: cleanup?.restoredSessionIds });
+        setHeldCheckout(held);
       }
-      setResumeIssue("retry");
+      if (awaitingSellerId && !finishedRetry) {
+        missingReplyRef.current = { groupId: checkoutGroupId, sellerId: awaitingSellerId };
+      }
+      setResumeIssue(creatingSessionRef.current === "interrupted" && !awaitingSellerId ? "interrupted" : "retry");
     }
 
     try {
       for (const g of groups) {
-        // Left the cart or went back: stop opening sessions; the check below
-        // rolls back the ones already opened.
-        if (attempt !== checkoutAttemptRef.current) break;
+        // An explicit Back rolls back new holds in finally. A cached
+        // page keeps them for the buyer's status check instead.
+        if (attempt !== checkoutAttemptRef.current || creatingSessionRef.current !== true) break;
         const rate = selectedRates[g.sellerId];
         if (!rate)
           throw new Error(`No shipping rate selected for ${g.sellerName}`);
@@ -2249,7 +2286,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           !!g.items[0]?.listing.offersGiftWrapping,
         );
 
-        needsStatusCheck = true;
+        awaitingSellerId = g.sellerId;
         const res = await fetch("/api/cart/checkout-seller", {
           redirect: "error",
           signal: checkoutSignal("payment", accountSignal),
@@ -2277,7 +2314,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
               data.clientSecret === undefined && !secrets.some(entry => entry.sessionId === data.sessionId)) {
             finishedRetry = { sellerId: g.sellerId, sessionId: data.sessionId, paid: data.code === "CHECKOUT_PAID" };
           }
-          needsStatusCheck = terminal || res.status === 408 || res.status >= 500;
+          awaitingSellerId = terminal || res.status === 408 || res.status >= 500 ? g.sellerId : undefined;
           reviewCart = data?.code === "PRICE_CHANGED" || data?.code === "CART_CHANGED";
           if (data?.code === "SHIPPING_CHANGED") refreshSeller = g.sellerId;
           if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
@@ -2287,7 +2324,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           throw new Error(`Checkout failed for ${g.sellerName}`);
         }
         const { sessionId, clientSecret } = data;
-        needsStatusCheck = false;
+        awaitingSellerId = undefined;
         // A reused payment may still be open in a different tab. Automatic
         // cleanup owns only new sessions, even when navigation interrupts us.
         if (!data.reused) openedSessionIds.push(sessionId);
@@ -2302,6 +2339,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
 
       if (attempt !== checkoutAttemptRef.current) return;
+      if (creatingSessionRef.current !== true) {
+        receiptMayBePartialRef.current = secrets.length < groups.length;
+        requirePaymentCheck();
+        return;
+      }
       if (choosingMakers && chosenMakers !== null && secrets.every(entry => !entry.resumed && selectedMakers.has(entry.sellerId))) {
         const skipped = cartGroups.map(shop => shop.sellerId).filter(id => !selectedMakers.has(id));
         for (const entry of secrets) entry.skippedGiftSellerIds = skipped;
@@ -2315,7 +2357,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         cleanup = await rollbackCheckoutSessions(openedSessionIds, accountSignal);
       }
       if (attempt !== checkoutAttemptRef.current) return;
-      if (needsStatusCheck || secrets.length !== openedSessionIds.length ||
+      if (awaitingSellerId || secrets.length !== openedSessionIds.length ||
           (missedHeldCheckout && cleanup && !cleanup.ok)) {
         requirePaymentCheck();
         return;
@@ -2376,7 +2418,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         if (interruptedStep.current && routeActiveRef.current && !accountSignal.aborted) {
           const target = interruptedStep.current;
           interruptedStep.current = null;
-          if (needsStatusCheck || missedHeldCheckout || secrets.length !== openedSessionIds.length ||
+          if (awaitingSellerId || missedHeldCheckout || secrets.length !== openedSessionIds.length ||
               (cleanup && !cleanup.ok)) {
             requirePaymentCheck();
           } else if (target === "review") {
@@ -2390,7 +2432,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   }
 
   async function handleReturnToShippingFromPayment() {
-    if (!routeActiveRef.current || rollingBackCheckout) return;
+    if (!routeActiveRef.current || rollingBackCheckout || paymentView !== paymentViewRef.current) return;
     if (completedSessionIds.size > 0) {
       setError(
         "One payment is already complete. Finish the remaining payments or contact support for help.",
@@ -2574,7 +2616,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                 {heldCheckout.processingSessionIds || heldCheckout.multipleCheckouts ? (
                   <button
                     type="button"
-                    onClick={() => void continueHeldCheckout()}
+                    onClick={() => void resumeOpenCartCheckout(routeSignal())}
                     disabled={holdActionBusy}
                     className="btn btn-secondary btn-sm"
                   >
@@ -2583,7 +2625,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                 ) : !heldCheckout.cleanupOnly ? (
                   <button
                     type="button"
-                    onClick={() => void continueHeldCheckout()}
+                    onClick={() => void resumeOpenCartCheckout(routeSignal())}
                     disabled={holdActionBusy}
                     className="btn btn-primary btn-sm"
                   >
@@ -2944,7 +2986,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           )}
           {(partialHistory || currentPayment.paymentSeen) && (
             <p role="status" className="text-sm text-neutral-700">
-              {partialHistory ? "We couldn’t verify every earlier payment." : "We found a recent payment."} Check{" "}
+              {partialHistory ? "Some shops may be missing from this checkout." : "We found a recent payment."} Check{" "}
               <Link href="/account/orders" prefetch={false} className="underline underline-offset-4">your orders</Link>{" "}
               before paying again.
             </p>

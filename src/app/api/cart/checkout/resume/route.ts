@@ -470,7 +470,12 @@ export async function GET(req: Request) {
     // reads. Do not publish an answer superseded on this worker.
     const finished = Date.now();
     if (paymentChecks.some(current => !current(finished))) return unverifiedCheckout();
+    // Compare only after selecting and verifying the buyer's group.
+    // A lost create reply has no session ID. The hint cannot select
+    // another attempt or change which sessions we read.
+    const expectedGroup = req.headers.get("X-Checkout-Group");
     return privateJson({
+      ...(expectedGroup ? { checkoutGroupMatches: expectedGroup === completedCheckoutGroupId } : {}),
       ...(holdOnly ? { holdOnly: true } : {}),
       clientSecrets: holdOnly ? clientSecrets.map(({ sellerId, sessionId }) => ({ sellerId, sessionId })) : clientSecrets,
       completedSessionIds,

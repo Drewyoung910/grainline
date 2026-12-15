@@ -24,7 +24,8 @@ function withCheckoutRefs(scope) {
   scope.isCheckoutSessionId ??= repairPolicy.isCheckoutSessionId;
   scope.checkoutRollbackOutcomes ??= repairPolicy.checkoutRollbackOutcomes;
   scope.remainingCheckoutHold ??= remainingCheckoutHold;
-  scope.heldActionRef ??= { current: false };
+  scope.heldActionRef ??= { current: null };
+  scope.missingReplyRef ??= { current: null };
   scope.step ??= "review";
   scope.enteredAtPayment ??= false;
   scope.heldCheckout ??= null;
@@ -259,6 +260,21 @@ test("the cart's question on load spends no checkout attempts and looks up no fi
     sellerIds: ["seller"],
     sessionIds: ["cs_1"],
   });
+});
+
+test("the lost-reply hint compares the verified group without choosing a payment or changing banner reads", async () => {
+  const f = resumeRoute({ metadataOverrides: delivery });
+  const normal = await (await f.get()).json();
+  assert.equal(normal.checkoutGroupMatches, undefined);
+  for (const [hint, matches] of [[f.group, true], ["another-group", false]]) {
+    const headers = { "X-Checkout-Group": hint };
+    const { checkoutGroupMatches, ...rest } = await (await f.get("", headers)).json();
+    assert.equal(checkoutGroupMatches, matches);
+    assert.deepEqual(rest, normal);
+    assert.doesNotMatch(JSON.stringify(rest), /checkoutGroupId|another-group/);
+    const banner = await (await f.get("?open=1", headers)).json();
+    assert.equal(banner.checkoutGroupMatches, undefined);
+  }
 });
 
 test("cart hold discovery returns only handles, never a payment secret or delivery details", async () => {
@@ -551,6 +567,7 @@ function cartPageFunction(name) {
 test("a stale checkout resume clears its held controls and explains how to restart", async () => {
   const calls = [];
   const scope = {
+    refreshCartReview: keep => calls.push(["refresh", keep]),
     setResumingCheckout() {},
     setError: (value) => calls.push(["error", value]),
     setNeedsSignIn() {},
@@ -581,6 +598,7 @@ test("a stale checkout resume clears its held controls and explains how to resta
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
   )(...names.map((name) => scope[name]));
   assert.equal(await resume(new AbortController().signal), "absent");
+  assert.deepEqual(calls.at(-1), ["refresh", true]);
   assert.deepEqual(
     calls.filter(([kind]) =>
       [
@@ -1191,6 +1209,7 @@ test("Back from payment removes released sessions and keeps failed cancellation 
   const scope = {
     rollingBackCheckout: false,
     completedSessionIds: new Set(),
+    paymentView: 1, paymentViewRef: { current: 1 },
     activePaymentId: "cs_expired", activePaymentIdRef: { current: "cs_expired" }, paymentRollbackRef: { current: null },
     clientSecrets: originalSecrets,
     setError: (value) => calls.push(["error", value]),

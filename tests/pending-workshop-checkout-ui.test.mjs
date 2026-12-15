@@ -2732,6 +2732,114 @@ test("an empty lookup after restoring an active payment cannot invite a second c
   assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_open");
 });
 
+function cartHistoryEvent(name) {
+  window.dispatchEvent(Object.assign(new Event(name), { persisted: true }));
+}
+
+for (const action of ["initial", "manual", "handoff", "banner"]) {
+  test("cart history return discards the interrupted " + action + " read before showing a payment", async t => {
+    const old = deferred(), fresh = deferred();
+    const headers = [];
+    const loaded = action === "manual" || action === "handoff";
+    const lookup = init => {
+      headers.push(init.headers);
+      if (loaded && headers.length === 1) return response(action === "manual" ? { ...openCart, completedSessionIds: ["cs_first"] } : twoShopCart);
+      return headers.length === (loaded ? 2 : 1) ? old.promise : fresh.promise;
+    };
+    const f = action === "banner" ? heldCartScreen(t, lookup) : cartScreen(t, [line], lookup);
+    const panel = () => f.view().find(n => n.type === "panel")?.props;
+    const button = text => f.view().find(n => n.props.children === text);
+    f.view();
+    await flush();
+    const prior = panel();
+    if (action === "manual") button("Check payment status").props.onClick();
+    if (action === "banner") button("Continue to payment").props.onClick();
+    if (action === "handoff") prior.onComplete();
+    f.view();
+    const before = [...f.navigation];
+    const reads = headers.length;
+    cartHistoryEvent("pagehide");
+    old.resolve(response(action === "handoff" ? verifiedNext : action === "manual" ? { ...openCart, completedSessionIds: ["cs_first"] } : openCart));
+    await flush();
+    assert.equal(panel(), undefined);
+    assert.deepEqual(f.navigation, before);
+    assert.equal(headers.length, reads);
+    cartHistoryEvent("pageshow");
+    assert.equal(headers.length, reads + 1);
+    assert.equal(headers.at(-1)?.["X-Checkout-Handoff"], undefined);
+    if (action === "handoff") assert.equal(headers.at(-2)?.["X-Checkout-Handoff"], "1");
+    assert.equal(panel(), undefined);
+    const ids = action === "handoff" ? ["cs_open", "cs_next"] : action === "manual" ? ["cs_first", "cs_open"] : ["cs_open"];
+    fresh.resolve(response({ ...paidCart, completedSessionIds: ids }));
+    await flush();
+    prior?.onComplete();
+    if (action === "initial") {
+      assert.ok(f.view().some(n => n.props.href === "/checkout/success?session_id=cs_open"));
+      assert.deepEqual(f.navigation, before);
+    } else {
+      const receipt = action === "handoff" ? "cs_next&session_ids=cs_open" : action === "manual" ? "cs_open&session_ids=cs_first" : "cs_open";
+      assert.deepEqual(f.navigation, [...before, "/checkout/success?session_id=" + receipt]);
+    }
+    assert.ok(!f.requests.some(url => url.endsWith("/rollback") || url.endsWith("/checkout-seller")));
+  });
+}
+
+test("cart history return ignores stale payment callbacks before pageshow and verifies a fresh view", async t => {
+  const fresh = deferred();
+  let reads = 0;
+  const f = cartScreen(t, [line], () => ++reads === 1 ? response(openCart) : fresh.promise);
+  f.view();
+  await flush();
+  const panel = () => f.view().find(n => n.type === "panel")?.props;
+  const cached = panel();
+  const back = f.view().find(n => n.props.children === "← Back to shipping");
+  const check = f.view().find(n => n.props.children === "Check payment status");
+  cartHistoryEvent("pagehide");
+  cached.onComplete();
+  check?.props.onClick();
+  assert.deepEqual(f.navigation, ["/cart?step=payment"]);
+  assert.equal(panel(), undefined);
+  assert.equal(reads, 1);
+  cartHistoryEvent("pageshow");
+  assert.equal(reads, 2);
+  fresh.resolve(response(openCart));
+  await flush();
+  cached.onComplete();
+  assert.equal(panel()?.clientSecret, cached.clientSecret);
+  await back.props.onClick();
+  assert.ok(!f.requests.some(url => url.endsWith("/rollback")));
+  assert.ok(!f.navigation.some(url => url.includes("checkout/success")));
+});
+
+test("cart history return keeps fresh status pending when an older error arrives last", async t => {
+  const old = deferred(), fresh = deferred();
+  let reads = 0;
+  const f = heldCartScreen(t, () => [old.promise, fresh.promise, response(openCart)][reads++]);
+  f.view();
+  await flush();
+  const button = text => f.view().find(n => n.props.children === text);
+  const resume = button("Continue to payment").props.onClick;
+  const cancel = button("Cancel checkout").props.onClick;
+  resume();
+  // Simulate a restore before React commits the busy render.
+  cartHistoryEvent("pagehide");
+  cartHistoryEvent("pageshow");
+  old.resolve(response({}, 503));
+  await flush();
+  assert.equal(reads, 2);
+  assert.equal(button("Continue to payment"), undefined);
+  resume();
+  cancel();
+  assert.equal(reads, 2);
+  assert.ok(!f.requests.some(url => url.endsWith("/rollback")));
+  fresh.resolve(response({}, 503));
+  await flush();
+  button("Check payment status").props.onClick();
+  await flush();
+  assert.equal(reads, 3);
+  assert.ok(f.view().some(n => n.type === "panel"));
+});
+
 test("the first shop can recheck payment without cancelling or trusting an old callback", async t => {
   let lookup = openCart;
   const f = cartScreen(t, [line], () => response(lookup));
@@ -2984,6 +3092,136 @@ test("ordinary checkout keeps the reviewed makers when another tab adds a shop b
   assert.deepEqual(f.opened.map(body => body.checkoutSellerIds), [["m0", "m1"], ["m0", "m1"]]);
 });
 
+async function startCartPayments(f) {
+  f.view();
+  await flush();
+  f.view().find(continueButton).props.onClick();
+  f.edits.query = "step=address";
+  f.view().find(n => n.type === "cart-address").props.onConfirm(openCart.shippingAddress);
+  f.edits.query = "step=shipping";
+  for (const picker of f.view().filter(n => n.type === "cart-rates")) {
+    picker.props.onSelect({ objectId: "rate", amountCents: 50, currency: "usd" });
+  }
+  const pay = f.view().find(n => n.type === "button" && JSON.stringify(n.props.children)?.includes("Continue to payment"));
+  return pay.props.onClick();
+}
+
+for (const timing of ["before next maker", "last maker", "reused before refusal"]) {
+  test("cart history return checks the original sessions after interruption: " + timing, async t => {
+    const refused = timing === "reused before refusal";
+    const first = deferred();
+    let status = openCart; // another checkout on the same account
+    const f = largeCart(t, timing === "last maker" ? 1 : 2, "", () => response(status));
+    const attempts = [];
+    f.edits.create = body => {
+      attempts.push(body.sellerId);
+      return attempts.length === 1 ? first.promise : response({ error: "Unavailable" }, 409);
+    };
+    const paying = startCartPayments(f);
+    await flush();
+    assert.deepEqual(attempts, ["m0"]);
+    if (!refused) cartHistoryEvent("pagehide");
+    const secret = "cs_m0_secret_fixture";
+    first.resolve(response({ sessionId: "cs_m0", clientSecret: secret, reused: refused }));
+    await paying;
+    if (!refused) cartHistoryEvent("pageshow");
+    await flush();
+    assert.deepEqual(attempts, refused ? ["m0", "m1"] : ["m0"]);
+    const panel = () => f.view().find(n => n.type === "panel")?.props;
+    const check = () => f.view().find(n => n.props.children === "Check payment status").props.onClick();
+    assert.equal(panel(), undefined);
+    assert.ok(!f.navigation.includes("/cart?step=payment"));
+    await check();
+    await flush();
+    assert.equal(panel(), undefined);
+    const original = { sellerId: "m0", sellerName: "Maker 0", sessionId: "cs_m0", secret };
+    status = { ...openCart, clientSecrets: [{ ...original, sellerId: "different" }] };
+    await check();
+    await flush();
+    assert.equal(panel(), undefined);
+    status = { ...openCart, clientSecrets: [original] };
+    await check();
+    await flush();
+    assert.equal(panel()?.clientSecret, secret);
+    const interruptedGroup = timing === "before next maker";
+    if (interruptedGroup) {
+      assert.equal(panel().totalCount, null);
+      assert.ok(f.view().some(n => n.props.href === "/account/orders"));
+    }
+    panel().onComplete();
+    assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_m0" + (interruptedGroup ? "&partial=1" : ""));
+    assert.ok(!f.requests.some(url => url.endsWith("/rollback")));
+  });
+}
+
+for (const paid of [false, true]) {
+  test("a lost first reply cannot adopt an older " + (paid ? "receipt" : "form") + " for the same maker", async t => {
+    const shop = checkoutSellers(1)[0];
+    shop.sellerId = "m0";
+    if (paid) Object.assign(shop, { status: "complete", paymentStatus: "paid" });
+    let group;
+    const f = largeCart(t, 1, "", init => resumeRoute({ sessionConfigs: [shop] }).get("", init.headers));
+    f.edits.create = body => {
+      group = body.checkoutGroupId;
+      return response({}, 503);
+    };
+    await startCartPayments(f);
+    const check = async () => {
+      f.view().find(n => n.props.children === "Check payment status").props.onClick();
+      await flush();
+      return f.view();
+    };
+    const stale = await check();
+    assert.ok(!stale.some(n => n.type === "panel" || n.props.href?.startsWith("/checkout/success")));
+    assert.ok(stale.some(n => n.props.href === "/account/orders"));
+    shop.metadata.checkoutGroupId = group;
+    const verified = await check();
+    if (paid) assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_0");
+    else assert.equal(verified.find(n => n.type === "panel")?.props.clientSecret, shop.clientSecret);
+  });
+}
+
+test("a missing checkout reply stays unresolved on legacy, unrelated and wrong-shop results", async t => {
+  const f = largeCart(t, 1, "", () => response(status));
+  f.edits.create = () => response({}, 503);
+  const original = { ...openCart.clientSecrets[0], sellerId: "m0" };
+  let status;
+  await startCartPayments(f);
+  for (status of [
+    { ...openCart, clientSecrets: [original] },
+    { ...openCart, clientSecrets: [original], checkoutGroupMatches: "true" },
+    { ...openCart, checkoutGroupMatches: true },
+    { ...paidCart, checkoutGroupMatches: false },
+  ]) {
+    f.view().find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+    assert.ok(!f.view().some(n => n.type === "panel" || n.props.href?.startsWith("/checkout/success")));
+    assert.ok(!f.navigation.some(path => path.includes("session_id")));
+  }
+});
+
+test("a lost second reply can still return alongside the original maker after uncertain cleanup", async t => {
+  let group;
+  const f = largeCart(t, 2, "", init => response({
+    ...openCart, checkoutGroupMatches: init.headers?.["X-Checkout-Group"] === group,
+    clientSecrets: ["m0", "m1"].map(id => ({
+      sellerId: id, sellerName: id, sessionId: "cs_" + id, secret: "cs_" + id + "_secret_fixture",
+    })),
+  }));
+  f.edits.create = body => {
+    group = body.checkoutGroupId;
+    return body.sellerId === "m0"
+      ? response({ sessionId: "cs_m0", clientSecret: "cs_m0_secret_fixture" }) : response({}, 503);
+  };
+  f.edits.rollback = () => response({}, 503);
+  await startCartPayments(f);
+  f.view().find(n => n.props.children === "Check payment status").props.onClick();
+  await flush();
+  const payment = f.view().find(n => n.type === "panel")?.props;
+  assert.equal(payment?.clientSecret, "cs_m0_secret_fixture");
+  assert.equal(payment.totalCount, 2);
+});
+
 for (const outcome of ["restored", "unknown", "processing", "paid", "reused", "lost", "refused", "second refused", "second lost"]) {
   test(`browser Back during checkout creation waits for stock release or status: ${outcome}`, async t => {
     const second = outcome.startsWith("second");
@@ -3008,17 +3246,8 @@ for (const outcome of ["restored", "unknown", "processing", "paid", "reused", "l
       events.push("read");
       return response({ items: f.items, checkoutAvailability: { newCheckoutEnabled: true } });
     };
-    f.view();
+    const paying = startCartPayments(f);
     await flush();
-    f.view().find(continueButton).props.onClick();
-    f.edits.query = "step=address";
-    f.view().find(n => n.type === "cart-address").props.onConfirm(openCart.shippingAddress);
-    f.edits.query = "step=shipping";
-    for (const picker of f.view().filter(n => n.type === "cart-rates")) {
-      picker.props.onSelect({ objectId: "rate", amountCents: 50, currency: "usd" });
-    }
-    const pay = f.view().find(n => n.type === "button" && JSON.stringify(n.props.children)?.includes("Continue to payment"));
-    const paying = pay.props.onClick();
     const session = response({ sessionId: "cs_m0", clientSecret: "cs_m0_secret_fixture", reused: outcome === "reused" });
     if (second) {
       creation.resolve(session);

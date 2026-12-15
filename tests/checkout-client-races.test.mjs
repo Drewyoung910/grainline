@@ -84,7 +84,7 @@ function creationFixture(kind, response, ports = {}) {
     rollbackSessionPromiseRef: { current: null }, rollbackNotice: null,
     reviewListing: false, resumingSession: false, resumeFailed: false, resumeOnlyRef: { current: false },
     mountedRef: { current: true }, isOpenRef: { current: true }, activeFormRef: { current: null },
-    historySessionRef: { current: null },
+    historySessionRef: { current: null }, missingReplyRef: { current: null },
     setCreatingSession: record("creating"), setError: next => {
       const previous = calls.findLast(([name]) => name === "error")?.[1];
       calls.push(["error", typeof next === "function" ? next(previous) : next]);
@@ -100,7 +100,7 @@ function creationFixture(kind, response, ports = {}) {
     interruptedStep: { current: null }, checkoutAttemptRef: { current: 0 }, newCheckoutGroupId: () => "fixture-group",
     effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
     clearCompletedCheckoutSessions: record("clearCompleted"), router: { replace: record("navigate") },
-    setClientSecrets: record("secrets"),
+    setClientSecrets: record("secrets"), setHeldCheckout: record("hold"),
     load: async () => { calls.push(["load"]); }, clearCartSessionStorage: record("clearStorage"), setSelectedRates: record("rates"),
     applyFailedRollbackRecovery: () => { throw new Error("Unexpected rollback recovery"); },
     remainingCheckoutHold, isCheckoutFormReply, setResumeIssue: record("resumeIssue"),
@@ -240,7 +240,7 @@ test("cart lifetime cleanup invalidates an old load even if effects immediately 
   const scope = {
     routeAbortRef: { current: null }, routeActiveRef: f.scope.routeActiveRef,
     loadRequestRef: f.scope.loadRequestRef,
-    checkoutAttemptRef: { current: 0 }, resumeGenerationRef: { current: 0 },
+    checkoutAttemptRef: { current: 0 }, resumeGenerationRef: { current: 0 }, heldActionRef: { current: null },
   };
   const compiled = ts.transpileModule(`const effect = ${effect};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const setup = new Function(...Object.keys(scope), `${compiled}; return effect;`)(...Object.values(scope));
@@ -1159,7 +1159,7 @@ const cartFile = "src/app/cart/page.tsx";
 function accountCart(response) {
   const account = new AbortController();
   const f = creationFixture("cart", response, {
-    heldCheckout: null, accountSignal: account.signal, resumeGenerationRef: { current: 0 },
+    heldCheckout: null, accountSignal: account.signal, resumeGenerationRef: { current: 0 }, heldActionRef: { current: null },
     routeAbortRef: { current: new AbortController() }, loadRequestRef: { current: 0 },
     activePaymentIdRef: { current: null },
     resetCart: () => f.calls.push(["reset"]), dismiss() {},
@@ -1201,6 +1201,7 @@ test("account clear prevents late return to shipping and delayed removal or Undo
   const f = accountCart(readySession);
   const ports = {
     ...f.scope, rollingBackCheckout: false, completedSessionIds: new Set(),
+    paymentView: 1, paymentViewRef: { current: 1 },
     activePaymentId: "cs_old", activePaymentIdRef: { current: "cs_old" }, paymentRollbackRef: { current: null },
     clientSecrets: [{ sessionId: "cs_old" }], setRollingBackCheckout() {},
     rollbackCheckoutSessions: () => reply.promise, needsSignIn: false,
