@@ -71,12 +71,14 @@ export default function ShippingRateSelector({
   const [errorMessage, setErrorMessage] = useState("Unable to get shipping rates. Check the address or try again before continuing.");
   const [warningMessage, setWarningMessage] = useState("");
   const [requestRevision, setRequestRevision] = useState(0);
+  const [hadSelection, setHadSelection] = useState(!!selectedRate);
   const selectedRateRef = useRef<SelectedShippingRate | null>(selectedRate);
 
   const quoteBodyStr = JSON.stringify(quoteBodyExtra ?? null);
 
   useEffect(() => {
     selectedRateRef.current = selectedRate;
+    if (selectedRate) setHadSelection(true);
   }, [selectedRate]);
 
   const disabledRef = useRef(disabled);
@@ -91,6 +93,7 @@ export default function ShippingRateSelector({
 
   useEffect(() => {
     const ac = new AbortController();
+    let requestTimer: ReturnType<typeof setTimeout> | undefined;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     // While checkout is being prepared with the chosen rate, a quote that
     // arrives late must not swap that choice; look again once unlocked.
@@ -100,14 +103,30 @@ export default function ShippingRateSelector({
         refreshDueRef.current = true;
         return;
       }
+      if (rate) setHadSelection(true);
       onSelect(rate);
     };
     async function fetchRates() {
+      if (disabledRef.current) {
+        refreshDueRef.current = true;
+        return;
+      }
+      // The previous token is not payable while we check the new quote.
+      const previousSelection = selectedRateRef.current;
+      if (previousSelection) selectFromQuote(null);
       setLoading(true);
       setError(false);
       setErrorMessage("Unable to get shipping rates. Check the address or try again before continuing.");
       setWarningMessage("");
       setRates([]);
+      // The route has a 30 second budget. Bound slow connections and body reads too.
+      requestTimer = setTimeout(() => {
+        selectFromQuote(null);
+        ac.abort();
+        setErrorMessage("Shipping options took too long to load. Please try again.");
+        setError(true);
+        setLoading(false);
+      }, 35_000);
       try {
         const res = await fetch("/api/shipping/quote", {
           method: "POST",
@@ -125,13 +144,22 @@ export default function ShippingRateSelector({
         });
         if (ac.signal.aborted) return;
         if (!res.ok) {
-          throw new Error(await readApiErrorMessage(
+          const message = await readApiErrorMessage(
             res,
             "Unable to get shipping rates. Check the address or try again before continuing.",
-          ));
+          );
+          if (ac.signal.aborted) return;
+          setErrorMessage(message);
+          selectFromQuote(null);
+          setError(true);
+          return;
         }
         const data = await res.json();
         if (ac.signal.aborted) return;
+        if (disabledRef.current) {
+          refreshDueRef.current = true;
+          return;
+        }
         const quoteRates: QuoteRate[] = data.rates ?? [];
         if (quoteRates.length === 0) {
           if (typeof data.error === "string") setErrorMessage(data.error);
@@ -140,24 +168,32 @@ export default function ShippingRateSelector({
           return;
         }
         if (typeof data.warning === "string") setWarningMessage(data.warning);
-        const mapped = quoteRates.map(toSelectedRate).filter((rate) => rate.objectId && rate.token);
-        if (mapped.length === 0) {
+        const mapped = quoteRates.map(toSelectedRate).filter(rate =>
+          typeof rate.objectId === "string" && rate.objectId.trim() &&
+          typeof rate.token === "string" && rate.token.trim() &&
+          typeof rate.displayName === "string" && rate.displayName.trim());
+        if (mapped.length !== quoteRates.length ||
+          new Set(mapped.map(rate => rate.objectId)).size !== mapped.length ||
+          mapped.some(rate => !Number.isSafeInteger(rate.amountCents) || rate.amountCents < 0 ||
+            !Number.isSafeInteger(rate.expiresAt) || rate.expiresAt <= 0 ||
+            !/^[a-z]{3}$/.test(rate.currency) || rate.currency !== mapped[0].currency ||
+            (rate.objectId === "pickup" && rate.amountCents !== 0))) {
           selectFromQuote(null);
           setError(true);
           return;
         }
         setRates(mapped);
-        const previousSelection = selectedRateRef.current;
-        // A refreshed quote gives every rate a new id, so also match the
-        // same carrier and service; otherwise an Express choice would quietly
-        // turn back into the cheapest option.
-        const matchingFreshRate = previousSelection
-          ? mapped.find((rate) => rate.objectId === previousSelection.objectId)
-            ?? mapped.find((rate) =>
-              rate.carrier === previousSelection.carrier
-              && rate.displayName === previousSelection.displayName)
-          : null;
-        selectFromQuote(matchingFreshRate ?? preferredAutomaticShippingRate(mapped));
+        // Provider IDs can rotate or be reused. Renew a choice only on identical terms.
+        const matching = previousSelection && mapped.find(rate =>
+          (rate.objectId === "pickup") === (previousSelection.objectId === "pickup") &&
+          rate.amountCents === previousSelection.amountCents &&
+          rate.currency === previousSelection.currency &&
+          rate.carrier === previousSelection.carrier &&
+          rate.displayName === previousSelection.displayName &&
+          rate.estDays === previousSelection.estDays &&
+          rate.subjectHash === previousSelection.subjectHash);
+        const next = matching ?? (hadSelection ? null : preferredAutomaticShippingRate(mapped));
+        selectFromQuote(next);
 
         // Refresh one minute before the first signed rate expires. A buyer can
         // legitimately spend longer than 30 minutes reviewing a cart; do not
@@ -165,25 +201,28 @@ export default function ShippingRateSelector({
         // checkout route to reject it.
         const earliestExpiry = Math.min(...mapped.map((rate) => rate.expiresAt));
         const refreshDelayMs = Math.max(
-          1_000,
+          // A fast client clock must not produce a one-request-per-second loop.
+          60_000,
           (earliestExpiry - Math.floor(Date.now() / 1000) - 60) * 1_000,
         );
         refreshTimer = setTimeout(() => {
           if (disabledRef.current) refreshDueRef.current = true;
           else setRequestRevision((revision) => revision + 1);
         }, refreshDelayMs);
-      } catch (e) {
-        if (ac.signal.aborted || (e as Error).name === "AbortError") return;
-        if ((e as Error).message) setErrorMessage((e as Error).message);
+      } catch {
+        if (ac.signal.aborted) return;
+        setErrorMessage("We couldn’t refresh shipping options. Please try again.");
         selectFromQuote(null);
         setError(true);
       } finally {
+        clearTimeout(requestTimer);
         if (!ac.signal.aborted) setLoading(false);
       }
     }
     fetchRates();
     return () => {
       ac.abort();
+      clearTimeout(requestTimer);
       if (refreshTimer) clearTimeout(refreshTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -231,6 +270,11 @@ export default function ShippingRateSelector({
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           {warningMessage}
         </div>
+      )}
+      {hadSelection && !selectedRate && (
+        <p role="status" className="text-sm text-amber-900">
+          Please review the updated options and choose again before paying.
+        </p>
       )}
       {rates.map((rate) => {
         const isSelected = selectedRate?.objectId === rate.objectId;

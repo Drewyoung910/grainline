@@ -1,3 +1,5 @@
+import { requireUnpaidExpiry } from "./checkoutStockReservationRepairState.ts";
+
 export type BlockedPairCheckoutSession = {
   id: string;
   metadata: Record<string, string> | null;
@@ -15,7 +17,7 @@ type BlockedPairSessionDependencies<T extends BlockedPairCheckoutSession> = {
     status: "open";
     starting_after?: string;
   }) => Promise<{ data: T[]; has_more: boolean }>;
-  expire: (id: string) => Promise<unknown>;
+  expire: (id: string) => Promise<{ id: string; status: string | null; payment_status: string }>;
   restore: (session: T, sellerId: string) => Promise<void>;
   report: (error: unknown, context: {
     stage: "expire" | "restore";
@@ -81,7 +83,7 @@ export async function expireBlockedPairCheckoutSessions<
 
       result.checked += 1;
       try {
-        await deps.expire(session.id);
+        requireUnpaidExpiry(session.id, await deps.expire(session.id));
       } catch (error) {
         result.failed += 1;
         deps.report(error, { stage: "expire", sessionId: session.id, buyerId, sellerId });

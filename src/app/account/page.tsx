@@ -11,9 +11,8 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
   orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
+  orderRefundPresentation,
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import { listOwnerSavedSearches } from "@/lib/savedSearchOwnerAccess";
@@ -71,18 +70,19 @@ async function AccountPageContent() {
   const refunds = await buyerRefundOutcomes(me.id, lookbackOrders.map((order) => order.id));
   function paymentFor(order: (typeof lookbackOrders)[number]) {
     const provider = refunds.get(order.id);
-    const amount = order.sellerRefundAmountCents ?? provider?.amountCents;
-    const total = orderTotalCents(order);
-    const paymentState = orderPaymentPresentationState({
+    const { paymentState, refundHold, conflict } = orderRefundPresentation({
       paid: order.paidAt != null,
-      orderTotalCents: total,
-      refundAmountCents: amount,
+      orderTotalCents: orderTotalCents(order),
+      currency: order.currency,
+      recordedCents: order.sellerRefundAmountCents,
       refundRecorded: order.sellerRefundAmountCents != null,
-      providerRefundStatus: provider?.status,
+      outcome: provider,
+      fulfillmentStatus: order.fulfillmentStatus,
     });
     return {
       paymentState,
-      onHold: isFullRefundOnHold(paymentState, amount, total, order.fulfillmentStatus),
+      conflict,
+      onHold: refundHold,
       settled: suppressActiveFulfillmentForPaymentState(paymentState, order.fulfillmentStatus),
     };
   }
@@ -206,7 +206,7 @@ async function AccountPageContent() {
               const firstItem = order.items[0];
               const thumb = firstItem?.imageUrl;
               const total = orderTotalCents(order);
-              const { paymentState, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
+              const { paymentState, conflict, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
               return (
                 <li key={order.id}>
                   <Link
@@ -235,7 +235,7 @@ async function AccountPageContent() {
                           : statusColor(order.fulfillmentStatus)
                       }`}>
                         {onHold || suppressActiveFulfillment
-                          ? orderPaymentPresentationLabel(paymentState)
+                          ? orderPaymentPresentationLabel(paymentState, conflict)
                           : formatStatus(order.fulfillmentStatus)}
                       </span>
                     </div>

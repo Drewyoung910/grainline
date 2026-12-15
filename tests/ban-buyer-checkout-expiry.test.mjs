@@ -1,3 +1,4 @@
+import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -23,10 +24,11 @@ function load(path, dependencies, extraGlobals = {}) {
   return exports;
 }
 
-function sessionSweep(pages, { expireFails = [], restoreFails = false } = {}) {
+function sessionSweep(pages, { expireFails = [], restoreFails = false, reply = {} } = {}) {
   const calls = { expired: [], restored: [], reported: [] };
   const remaining = [...pages];
   const exports = load("src/lib/checkoutSessionExpiry.ts", {
+    "@/lib/checkoutStockReservationRepairState": repair,
     "@sentry/nextjs": { captureException: (error, context) => calls.reported.push(context.tags.source) },
     "@/lib/stripe": {
       stripe: {
@@ -36,6 +38,7 @@ function sessionSweep(pages, { expireFails = [], restoreFails = false } = {}) {
             expire: async (id) => {
               if (expireFails.includes(id)) throw new Error("stripe down");
               calls.expired.push(id);
+              return { id, status: "expired", payment_status: "unpaid", ...reply };
             },
           },
         },
@@ -145,4 +148,15 @@ test("hiding a listing finds its checkout even past the first page of line items
   });
   assert.equal(result.expired, 1);
   assert.deepEqual(expired, ["cs_cart"]);
+});
+
+test("buyer sweep treats conflicting expiry replies as unresolved", async () => {
+  for (const reply of [{ id: "cs_other" }, { payment_status: "paid" }, { payment_status: null }]) {
+    const { calls, sweep } = sessionSweep([
+      { data: [session("cs_mine", "banned")], has_more: false },
+    ], { reply });
+    const result = await sweep({ buyerId: "banned", source: "ban_user" });
+    assert.equal(result.failed, 1);
+    assert.deepEqual(calls.restored, []);
+  }
 });

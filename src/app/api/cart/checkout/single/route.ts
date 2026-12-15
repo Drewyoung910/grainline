@@ -1,4 +1,6 @@
+import { canOfferGiftWrapping } from "@/lib/cartGiftSelection";
 import { auth } from "@clerk/nextjs/server";
+import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
@@ -6,7 +8,7 @@ import { isFallbackRate } from "@/types/checkout";
 import { shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
-import { calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
+import { type CheckoutLineItem, calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
 import { stripeStatementDescriptorSuffix } from "@/lib/stripeStatementDescriptor";
 import {
   acquireCheckoutLock,
@@ -241,9 +243,9 @@ export async function POST(req: Request) {
     }
 
     // Gift wrapping: reject if buyer requested it but seller does not offer it.
-    if (body.giftWrapping && !listing.seller.offersGiftWrapping) {
+    if (body.giftWrapping && !canOfferGiftWrapping(listing.seller)) {
       return privateJson(
-        { error: "This seller does not offer gift wrapping." },
+        { error: "Gift wrapping is unavailable. Turn it off to continue. You can still include a gift note." },
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
@@ -370,6 +372,7 @@ export async function POST(req: Request) {
         estDays: body.selectedRate.estDays,
       },
       giftWrapping: body.giftWrapping === true,
+      ...(body.giftWrapping ? { giftWrapCents } : {}),
       giftNote: body.giftNote ? truncateText(sanitizeText(body.giftNote), 200) : "",
     });
 
@@ -519,18 +522,12 @@ export async function POST(req: Request) {
       : "";
 
     // Line items
-    const line_items: {
-      quantity: number;
-      price_data: {
-        currency: string;
-        unit_amount: number;
-        product_data: { name: string; images?: string[]; metadata?: Record<string, string>; tax_code?: string };
-      };
-    }[] = [
+    const line_items: CheckoutLineItem[] = [
       {
         quantity: body.quantity,
         price_data: {
           currency,
+          tax_behavior: "exclusive",
           unit_amount: unitPriceCents,
           product_data: {
             name: `${listing.title}${variantDesc}`,
@@ -558,6 +555,7 @@ export async function POST(req: Request) {
         quantity: 1,
         price_data: {
           currency,
+          tax_behavior: "exclusive",
           unit_amount: giftWrapCents,
           product_data: { name: "Gift Wrapping", tax_code: "txcd_99999999" },
         },
@@ -694,7 +692,8 @@ export async function POST(req: Request) {
           extra: { checkoutReservationId, stripeSessionId: session.id },
         });
         let staleSessionExpired = false;
-        await stripe.checkout.sessions.expire(session.id).then(() => {
+        await stripe.checkout.sessions.expire(session.id).then((expired) => {
+          requireUnpaidExpiry(session.id, expired);
           staleSessionExpired = true;
           createdCheckoutSessionExpired = true;
         }).catch((error) => {
@@ -739,7 +738,8 @@ export async function POST(req: Request) {
           },
         });
         let staleSessionExpired = false;
-        await stripe.checkout.sessions.expire(session.id).then(() => {
+        await stripe.checkout.sessions.expire(session.id).then((expired) => {
+          requireUnpaidExpiry(session.id, expired);
           staleSessionExpired = true;
           createdCheckoutSessionExpired = true;
         }).catch((error) => {
@@ -770,7 +770,8 @@ export async function POST(req: Request) {
         },
       });
       let staleSessionExpired = false;
-      await stripe.checkout.sessions.expire(session.id).then(() => {
+      await stripe.checkout.sessions.expire(session.id).then((expired) => {
+        requireUnpaidExpiry(session.id, expired);
         staleSessionExpired = true;
         createdCheckoutSessionExpired = true;
       }).catch((error) => {
@@ -810,7 +811,9 @@ export async function POST(req: Request) {
     });
 
     if (createdCheckoutSessionId && !createdCheckoutSessionExpired) {
-      await stripe.checkout.sessions.expire(createdCheckoutSessionId).then(() => {
+      const expectedId = createdCheckoutSessionId;
+      await stripe.checkout.sessions.expire(createdCheckoutSessionId).then((expired) => {
+        requireUnpaidExpiry(expectedId, expired);
         createdCheckoutSessionExpired = true;
       }).catch((expireError) => {
         Sentry.captureException(expireError, {

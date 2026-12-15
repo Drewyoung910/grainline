@@ -39,6 +39,16 @@ function stripeObjectId(value: unknown): string | null {
   return typeof record?.id === "string" ? record.id : null;
 }
 
+// A missing expansion may become available later. A conflicting ID must
+// never replace an identity already supplied by the signed event or session.
+export function assertCheckoutPaymentReference(expected: unknown, actual: unknown) {
+  if (expected == null) return;
+  const id = stripeObjectId(expected);
+  if (!id || id !== stripeObjectId(actual)) {
+    throw new Error("Checkout payment reference mismatch");
+  }
+}
+
 async function refsFromPaymentIntent(
   paymentIntent: unknown,
   retrieveCharge: CheckoutPaymentIntentRefDependencies["retrieveCharge"],
@@ -49,6 +59,10 @@ async function refsFromPaymentIntent(
   const charge = typeof latestCharge === "string"
     ? objectRecord(await retrieveCharge(latestCharge, { expand: ["transfer"] }))
     : objectRecord(latestCharge);
+
+  assertCheckoutPaymentReference(latestCharge, charge);
+  assertCheckoutPaymentReference(charge?.payment_intent, paymentIntentId);
+  assertCheckoutPaymentReference(objectRecord(charge?.transfer)?.source_transaction, charge);
 
   return Object.freeze({
     paymentIntentId,
@@ -105,16 +119,21 @@ export async function resolveCheckoutPaymentIntentRefs(
   );
   if (refs.stripeTransferId) return refs;
 
+  let observedCharge = refs.stripeChargeId;
   for (const delay of delays) {
     if (delay > 0) await wait(delay);
     const paymentIntent = await dependencies.retrievePaymentIntent(
       paymentIntentId,
       { expand: ["latest_charge.transfer"] },
     );
+    assertCheckoutPaymentReference(paymentIntentId, paymentIntent);
+    const latest = objectRecord(paymentIntent)?.latest_charge;
+    if (latest != null) assertCheckoutPaymentReference(observedCharge, latest);
     refs = await refsFromPaymentIntent(
       paymentIntent,
       dependencies.retrieveCharge,
     );
+    observedCharge ??= refs.stripeChargeId;
     if (refs.stripeTransferId) return refs;
   }
 

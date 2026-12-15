@@ -73,6 +73,7 @@ describe("checkout success session parsing", () => {
     });
 
     assert.equal(result.sessionIds.length, CHECKOUT_SUCCESS_SESSION_LIMIT);
+    assert.deepEqual(result.sessionIds, [...ids.slice(0, CHECKOUT_SUCCESS_SESSION_LIMIT - 1), ids.at(-1)]);
     assert.equal(result.truncatedCount, 2);
   });
 
@@ -126,4 +127,12 @@ describe("checkout success session parsing", () => {
     assert.match(checkoutSuccessSource, /readBuyerCheckoutReceipts\(me\.id, \[sessionId\]\)/);
     assert.doesNotMatch(checkoutSuccessSource, /\b(?:prisma|tx|client)\.order\b/);
   });
+});
+
+it("keeps secrets and invalid primary handles out of receipt lookups", () => {
+  for (const id of ["cs_bad id", "cs_test_secret_private", "cs_" + "x".repeat(253)]) {
+    const parsed = checkoutSuccessParams({ session_id: [id, "cs_other"], session_ids: [id, "cs_good"] });
+    assert.equal(parsed.sessionId, undefined);
+    assert.deepEqual(checkoutSuccessSessionIds(parsed).sessionIds, ["cs_good"]);
+  }
 });

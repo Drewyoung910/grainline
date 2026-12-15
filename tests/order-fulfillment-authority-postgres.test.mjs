@@ -497,3 +497,112 @@ describe("Order fulfillment fixed authority in PostgreSQL", () => {
     }
   });
 });
+
+it("draft reconciles participant reads, queue and fulfillment against the same refund evidence", async () => {
+  const db = await createDatabase();
+  try {
+    // Historical CI stages move these migrations aside. Test the same SQL there.
+    function migrationText(directory, heldOut) {
+      const path = `prisma/migrations/${directory}/migration.sql`;
+      return readFileSync(existsSync(path) || !process.env.RUNNER_TEMP
+        ? path : `${process.env.RUNNER_TEMP}/${heldOut}/migration.sql`, "utf8");
+    }
+    const reads = migrationText("20260829020000_prepare_order_payment_event_read_authority", "order-payment-event-read-authority-release");
+    const queue = migrationText("20261212020000_correct_seller_refund_queue", "seller-refund-queue");
+    await db.exec(`
+      ALTER TABLE public."Order" ADD COLUMN currency text NOT NULL DEFAULT 'usd';
+      CREATE TABLE public."OrderPaymentEvent" (
+        id text PRIMARY KEY, "orderId" text, "stripeObjectId" text,
+        "eventType" text DEFAULT 'REFUND', status text, "amountCents" integer,
+        currency varchar(3) DEFAULT 'usd', "createdAt" timestamp NOT NULL DEFAULT now()
+      );
+      REVOKE ALL ON public."OrderPaymentEvent" FROM PUBLIC, grainline_app_runtime;
+      ${functionSql(queue, "grainline_order_seller_list_group")}
+      REVOKE EXECUTE ON FUNCTION public.grainline_order_seller_list_group(text) FROM PUBLIC;
+      UPDATE public."Order" SET "sellerRefundId"='re_first', "sellerRefundAmountCents"=250,
+        "paymentRefundBlocked"=true, "chargedTotalCents"=1000, "itemsSubtotalCents"=1000
+        WHERE id='shipping-order';
+    `);
+    for (const side of ["buyer", "seller"]) {
+      const name = "grainline_order_payment_" + side + "_refund_outcomes";
+      await db.exec(`${functionSql(reads, name)}
+        REVOKE EXECUTE ON FUNCTION public.${name}(text,text[]) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION public.${name}(text,text[]) TO grainline_app_runtime;`);
+    }
+    const event = (id, refund, status, amount = 250, currency = "usd") => db.query(`
+      INSERT INTO public."OrderPaymentEvent" (id,"orderId","stripeObjectId",status,"amountCents",currency)
+      VALUES ($1,'shipping-order',$2,$3,$4,$5)`, [id, refund, status, amount, currency]);
+    const outcome = async (side, actor) => (await asRuntime(db, `
+      SELECT status FROM public.grainline_order_payment_${side}_refund_outcomes(
+        '${actor}', ARRAY['shipping-order'])`)).rows;
+    const ship = async () => (await asRuntime(db, `
+      SELECT public.grainline_order_seller_fulfillment_transition(
+        'seller-user-1', 'shipping-order', 'shipped', 'UPS', '1Z999AA10123456784'
+      ) AS result`)).rows[0].result;
+    const group = async () => (await db.query(`
+      SELECT public.grainline_order_seller_list_group('shipping-order') AS value`)).rows[0].value;
+    await event("1", "re_first", "succeeded");
+    await event("2", "re_first", "failed");
+    assert.deepEqual(await outcome("buyer", "buyer-1"), [{ status: "succeeded" }]);
+    await db.exec("BEGIN");
+    assert.equal((await ship()).outcome, "changed");
+    await db.exec("ROLLBACK");
+    await db.exec(readFileSync("docs/rls-drafts/order-refund-evidence.sql", "utf8"));
+    await assert.rejects(asRuntime(db, "SELECT * FROM public.grainline_order_refund_evidence('shipping-order')"), /permission denied/i);
+    await assert.rejects(asRuntime(db, 'SELECT * FROM public."OrderPaymentEvent"'), /permission denied/i);
+    assert.deepEqual(await outcome("buyer", "buyer-2"), []);
+    assert.deepEqual(await outcome("seller", "seller-user-2"), []);
+    const held = async () => {
+      assert.deepEqual(await outcome("buyer", "buyer-1"), [{ status: "needs_review" }]);
+      assert.deepEqual(await outcome("seller", "seller-user-1"), [{ status: "needs_review" }]);
+      assert.deepEqual(await ship(), { outcome: "conflict", reason: "refunded" });
+      assert.equal(await group(), "TO_SHIP");
+    };
+    await held();
+    await event("3", "re_first", "succeeded");
+    await held();
+    // Rebuild the synthetic history for each independent case.
+    for (const status of ["failed", "canceled", "cancelled"]) {
+      await db.exec('TRUNCATE public."OrderPaymentEvent"');
+      await event("1", "re_first", status);
+      await held();
+    }
+    for (const [id, amount, currency] of [["re_other", 250, "usd"], ["re_first", 1000, "usd"], ["re_first", 250, "cad"]]) {
+      await db.exec('TRUNCATE public."OrderPaymentEvent"');
+      await event("1", id, "succeeded", amount, currency);
+      await held();
+    }
+    await db.exec('TRUNCATE public."OrderPaymentEvent"');
+    await event("1", "re_first", "succeeded");
+    await db.exec('UPDATE public."Order" SET "sellerRefundAmountCents"=1000');
+    await held();
+    await db.exec('UPDATE public."Order" SET "sellerRefundAmountCents"=250');
+    await db.exec("BEGIN");
+    await event("2", "re_other", "succeeded");
+    await held();
+    await db.exec("ROLLBACK");
+    await db.exec("BEGIN");
+    await db.exec(`UPDATE public."Order" SET "sellerRefundAmountCents"=1000,
+      "itemsSubtotalCents"=900 WHERE id='shipping-order'`);
+    await db.exec('TRUNCATE public."OrderPaymentEvent"');
+    await event("1", "re_first", "succeeded", 1000);
+    assert.equal(await group(), "DONE");
+    assert.deepEqual(await ship(), { outcome: "conflict", reason: "refunded" });
+    await db.exec("ROLLBACK");
+    await db.exec("BEGIN");
+    await db.exec('TRUNCATE public."OrderPaymentEvent"');
+    await event("1", "re_first", "pending");
+    assert.deepEqual(await outcome("buyer", "buyer-1"), [{ status: "pending" }]);
+    assert.equal((await ship()).outcome, "changed");
+    await db.exec("ROLLBACK");
+    await event("2", "re_other", "failed");
+    assert.deepEqual(await outcome("seller", "seller-user-1"), [{ status: "succeeded" }]);
+    assert.equal((await ship()).outcome, "changed");
+    await event("3", "re_first", "failed");
+    const receipt = await asRuntime(db, `
+      SELECT public.grainline_order_buyer_receipt_confirm('buyer-1','shipping-order') AS result`);
+    assert.deepEqual(receipt.rows[0].result, { outcome: "conflict", reason: "refunded" });
+  } finally {
+    await db.close();
+  }
+});

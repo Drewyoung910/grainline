@@ -23,3 +23,20 @@ test("formatted amounts are handled as a whole and partial numbers never become 
     assert.equal(presentNotificationText(text), text);
   }
 });
+
+test("refund notifications describe the recorded event even on a delayed read", () => {
+  const samples = [
+    ["Payment refunded", "Refund started"],
+    ["This payment was refunded because the checkout was no longer eligible to complete.", "We started a refund because checkout could not be completed."],
+    ["Your maker issued a refund of 69.28 USD for your order.", "Your maker started a refund of $69.28 for your order."],
+    ["Full refund issued", "Full refund approved"],
+    ["Partial refund issued", "Partial refund approved"],
+    ["A full refund has been issued to your original payment method.", "A full refund was approved for your case."],
+    ["A partial refund of $12.25 has been issued to your original payment method.", "A partial refund of $12.25 was approved for your case."],
+    ["A partial refund has been issued to your original payment method.", "A partial refund was approved for your case."],
+  ];
+  for (const [stored, display] of samples) {
+    assert.equal(presentNotificationText(stored, "REFUND_ISSUED"), display);
+    assert.equal(presentNotificationText(stored, "CASE_MESSAGE"), presentNotificationText(stored));
+  }
+});

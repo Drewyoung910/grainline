@@ -151,6 +151,33 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
   };
 }
 
+test("an early resize or failed replacement cannot strand the list in an empty viewport", t => {
+  const reports = [];
+  const props = { ...cases[0][1], embedded: false, onVisiblePointsChange: ids => reports.push(ids) };
+  const f = fixture(t, "AllSellersMap", props);
+  let visible = false;
+  const map = f.maps[0];
+  map.getBounds = () => ({ contains: () => visible });
+  map.getCenter = () => ({ lat: 31, lng: -98 });
+  map.emit("moveend");
+  assert.equal(reports.at(-1) ?? null, null, "ignore moves before the style loads");
+  map.emit("load");
+  assert.deepEqual(reports.at(-1), [], "an empty viewport is real after load");
+  visible = true;
+  map.emit("moveend");
+  assert.deepEqual(reports.at(-1), ["oak"]);
+  visible = false;
+  map.emit("moveend");
+  assert.deepEqual(reports.at(-1), []);
+  f.change({ ...props, initialCenter: { lat: 32, lng: -98 } });
+  f.maps[1].emit("error", {});
+  f.render();
+  assert.ok(f.fallback());
+  assert.equal(reports.at(-1), null, "use the full list if the new map cannot open");
+  map.emit("moveend");
+  assert.equal(reports.at(-1), null);
+});
+
 for (const [name, props, move] of cases) {
   test(`${name}: fatal initial style error immediately disposes owned resources exactly once`, t => {
     const f = fixture(t, name, props), map = f.maps[0];

@@ -109,15 +109,15 @@ function orderRowRenderer(path) {
         "paymentFor",
       )
     : "";
-  return (order) => renderToStaticMarkup(run(
+  return (order, outcomes = new Map()) => renderToStaticMarkup(run(
     `${formatStatus}\n${statusColor}\n${paymentFor}\nconst __result = (${row})(__order);`,
     {
       __order: order,
       Link,
       LocalDate,
       publicListingPath: (id) => `/listing/${id}`,
-      refundOutcomes: new Map(),
-      refunds: new Map(),
+      refundOutcomes: outcomes,
+      refunds: outcomes,
       orderTotalCents,
       fulfillmentStatusLabel,
       formatCurrencyCents: money.formatCurrencyCents,
@@ -135,6 +135,14 @@ function statusBadge(html) {
 describe("My Account recent-order status (#1256)", () => {
   const myAccountRow = orderRowRenderer(ACCOUNT_PAGE);
   const accountOrdersRow = orderRowRenderer(ACCOUNT_ORDERS_PAGE);
+
+  it("keeps cumulative refunds unconfirmed in both account lists", () => {
+    const order = summaryOrder({ sellerRefundAmountCents: 10000 });
+    const outcomes = new Map([[order.id, { amountCents: 3000, status: "succeeded", currency: "usd" }]]);
+    for (const render of [myAccountRow, accountOrdersRow]) {
+      assert.equal(statusBadge(render(order, outcomes)), "Refund needs review");
+    }
+  });
 
   it("labels a fully refunded, unfulfilled order as refunded instead of Preparing", () => {
     const html = myAccountRow(summaryOrder({ sellerRefundAmountCents: 10000 }));
@@ -304,6 +312,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
       giftWrapping: 0,
       hasRefund: true,
       refundCents: 4000,
+      conflict: false,
       currency: "usd",
       total: 10000,
       refundPending,

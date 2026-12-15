@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
+import { refundPaymentIntentId, scanRefundProvider, type RefundProviderClient } from "./refundProviderScan.ts";
 import type Stripe from "stripe";
 import type {
   PreparedCaseStaffResolution,
 } from "./caseStaffResolutionAuthority.ts";
-import { createMarketplaceRefund } from "./marketplaceRefunds.ts";
+import { createMarketplaceRefund, marketplaceRefundPlan } from "./marketplaceRefunds.ts";
 import { isDefinitiveStripeRefundRejection } from "./stripeRefundProviderErrors.ts";
 
 const SAFE_IDEMPOTENCY_RETRY_MS = 23 * 60 * 60 * 1000;
-const MAX_REFUND_SCAN_PAGES = 20;
 
 export class CaseRefundProviderReconciliationRequiredError extends Error {
   constructor(message: string) {
@@ -21,19 +21,6 @@ export function isCaseRefundProviderReconciliationRequiredError(
 ): error is CaseRefundProviderReconciliationRequiredError {
   return error instanceof CaseRefundProviderReconciliationRequiredError;
 }
-
-type RefundListPage = {
-  data: Stripe.Refund[];
-  has_more: boolean;
-};
-
-type RefundProviderClient = {
-  list(params: Stripe.RefundListParams): Promise<RefundListPage>;
-  retrieve(
-    id: string,
-    params: Stripe.RefundRetrieveParams,
-  ): Promise<Stripe.Refund>;
-};
 
 export type CaseRefundProviderDisposition =
   | "ABSENT"
@@ -92,11 +79,6 @@ function metadataMatchesClaim(
   );
 }
 
-function refundPaymentIntentId(refund: Stripe.Refund) {
-  return typeof refund.payment_intent === "string"
-    ? refund.payment_intent
-    : refund.payment_intent?.id ?? null;
-}
 
 function canonicalRefund(refund: Stripe.Refund) {
   return {
@@ -160,6 +142,7 @@ function providerEvidenceSha256(input: {
 function validateMatchedRefund(
   refund: Stripe.Refund,
   prepared: PreparedCaseStaffResolution & {
+    resolution: "REFUND_FULL" | "REFUND_PARTIAL";
     refundAmountCents: number;
     paymentIntentId: string;
   },
@@ -170,9 +153,7 @@ function validateMatchedRefund(
     || refund.amount !== prepared.refundAmountCents
     || refund.currency.toLowerCase() !== prepared.currency
     || !metadataMatchesClaim(refund.metadata, prepared)
-    || !["full", "platform", "tax-only", "seller"].includes(
-      refund.metadata?.grainline_refund_component ?? "",
-    )
+    || refund.metadata?.grainline_refund_component !== marketplaceRefundPlan(prepared, prepared.resolution).component
     || refund.created < providerAuthorizedAtSeconds - 5 * 60
   ) {
     throw new CaseRefundProviderReconciliationRequiredError(
@@ -221,87 +202,29 @@ export async function inspectCaseRefundProviderEffect(
   const inspectedAtSeconds = Math.floor(
     (options.now ?? new Date()).getTime() / 1000,
   );
-  const matches: Stripe.Refund[] = [];
-  const plausibleUntagged: Stripe.Refund[] = [];
-  const scannedRefunds: Stripe.Refund[] = [];
-  let startingAfter: string | undefined;
-  let scannedPageCount = 0;
-  let scannedObjectCount = 0;
-
-  for (let pageNumber = 0; pageNumber < MAX_REFUND_SCAN_PAGES; pageNumber += 1) {
-    const page = await client.list({
-      payment_intent: prepared.paymentIntentId,
-      limit: 100,
-      ...(startingAfter ? { starting_after: startingAfter } : {}),
-    });
-    scannedPageCount += 1;
-    scannedObjectCount += page.data.length;
-    scannedRefunds.push(...page.data);
-    for (const refund of page.data) {
-      if (metadataMatchesClaim(refund.metadata, prepared)) {
-        matches.push(refund);
-      } else if (
-        refundPaymentIntentId(refund) === prepared.paymentIntentId
-        && refund.amount === prepared.refundAmountCents
-        && refund.currency.toLowerCase() === prepared.currency
-        && refund.created >= options.providerAuthorizedAtSeconds - 5 * 60
-      ) {
-        plausibleUntagged.push(refund);
-      }
-    }
-    if (!page.has_more) break;
-    const last = page.data.at(-1);
-    if (!last || pageNumber === MAX_REFUND_SCAN_PAGES - 1) {
-      throw new CaseRefundProviderReconciliationRequiredError(
-        "Stripe Case-refund inspection exceeded its bounded scan",
-      );
-    }
-    startingAfter = last.id;
-  }
-
-  if (matches.length > 1) {
-    throw new CaseRefundProviderReconciliationRequiredError(
-      "Stripe returned multiple refunds for one Case claim",
-    );
-  }
-  if (plausibleUntagged.length > 0) {
-    throw new CaseRefundProviderReconciliationRequiredError(
-      "Stripe returned a plausible untagged Case refund; manual reconciliation is required",
-    );
-  }
-
-  if (matches.length === 0) {
+  const scan = await scanRefundProvider({
+    client,
+    claimId: prepared.claimId,
+    idempotencyScope: prepared.idempotencyScope,
+    paymentIntentId: prepared.paymentIntentId,
+    currency: prepared.currency,
+    refundAmountCents: prepared.refundAmountCents,
+    providerAuthorizedAtSeconds: options.providerAuthorizedAtSeconds,
+    matchesClaim: metadata => metadataMatchesClaim(metadata, prepared),
+    validateMatch: refund => validateMatchedRefund(refund, prepared, options.providerAuthorizedAtSeconds),
+    reconciliationError: CaseRefundProviderReconciliationRequiredError,
+    label: "Case refund",
+  });
+  const digest = providerEvidenceSha256({ prepared, inspectedAtSeconds, ...scan });
+  const retrieved = scan.retrievedMatch;
+  if (!retrieved) {
     return {
       disposition: "ABSENT",
       inspectedAtSeconds,
-      providerEvidenceSha256: providerEvidenceSha256({
-        prepared,
-        inspectedAtSeconds,
-        scannedPageCount,
-        scannedObjectCount,
-        scannedRefunds,
-        retrievedMatch: null,
-      }),
+      providerEvidenceSha256: digest,
       providerResult: null,
     };
   }
-
-  const retrieved = await client.retrieve(matches[0]!.id, {
-    expand: ["transfer_reversal"],
-  });
-  validateMatchedRefund(
-    retrieved,
-    prepared,
-    options.providerAuthorizedAtSeconds,
-  );
-  const digest = providerEvidenceSha256({
-    prepared,
-    inspectedAtSeconds,
-    scannedPageCount,
-    scannedObjectCount,
-    scannedRefunds,
-    retrievedMatch: retrieved,
-  });
   if (retrieved.status === "failed" || retrieved.status === "canceled") {
     if (retrieved.transfer_reversal || retrieved.source_transfer_reversal) {
       throw new CaseRefundProviderReconciliationRequiredError(

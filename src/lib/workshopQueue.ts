@@ -1,9 +1,10 @@
 // What a seller still has to do, worked out from data the page already read.
 import { orderTotalCents } from "./orderTotals.ts";
-import { isFullRefundOnHold, orderPaymentPresentationState, suppressActiveFulfillmentForPaymentState } from "./orderPaymentPresentation.ts";
+import { orderRefundPresentation, suppressActiveFulfillmentForPaymentState } from "./orderPaymentPresentation.ts";
 
 type QueueOrder = Readonly<{
   id: string;
+  currency: string;
   paidAt: Date | null;
   itemsSubtotalCents: number;
   shippingAmountCents: number;
@@ -13,7 +14,7 @@ type QueueOrder = Readonly<{
   fulfillmentStatus: string | null;
 }>;
 
-type RefundOutcome = Readonly<{ amountCents?: number | null; status?: string | null }>;
+type RefundOutcome = Readonly<{ amountCents: number | null; status: string | null; currency: string }>;
 
 // Paid, not started, and not refunded away. Matches what the sales list shows
 // as active work.
@@ -32,15 +33,16 @@ export function ordersAwaitingFulfillment<T extends QueueOrder>(
 
 export function workshopPaymentState(order: QueueOrder, refundOutcome: RefundOutcome | null) {
   const total = orderTotalCents(order);
-  const refundCents = order.sellerRefundAmountCents ?? refundOutcome?.amountCents ?? null;
-  const state = orderPaymentPresentationState({
+  const { paymentState, refundHold } = orderRefundPresentation({
     paid: order.paidAt != null,
     orderTotalCents: total,
-    refundAmountCents: refundCents,
+    currency: order.currency,
+    recordedCents: order.sellerRefundAmountCents,
     refundRecorded: order.sellerRefundAmountCents != null,
-    providerRefundStatus: refundOutcome?.status,
+    outcome: refundOutcome,
+    fulfillmentStatus: order.fulfillmentStatus,
   });
-  return isFullRefundOnHold(state, refundCents, total, order.fulfillmentStatus) ? "ON_HOLD" : state;
+  return refundHold ? "ON_HOLD" : paymentState;
 }
 
 export function orderRefundedAway(order: QueueOrder, refundOutcome: RefundOutcome | null): boolean {

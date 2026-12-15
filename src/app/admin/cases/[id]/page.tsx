@@ -313,6 +313,8 @@ export default async function AdminCaseDetailPage({
               Reply as Grainline Staff
             </p>
             <CaseReplyBox
+              key={caseRecord.id}
+              threadHref={`/admin/cases/${caseRecord.id}`}
               caseId={caseRecord.id}
               attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
             />
@@ -347,8 +349,8 @@ export default async function AdminCaseDetailPage({
                 caseRecord.resolution === "DISMISSED"
                   ? "Dismissed — no refund"
                   : caseRecord.resolution === "REFUND_FULL"
-                  ? "Full refund issued"
-                  : "Partial refund issued"
+                  ? "Full refund approved"
+                  : "Partial refund approved"
               }
             />
             {caseRecord.refundAmountCents != null && (

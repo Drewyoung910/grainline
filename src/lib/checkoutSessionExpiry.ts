@@ -1,3 +1,4 @@
+import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import * as Sentry from "@sentry/nextjs";
 import type Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
@@ -145,7 +146,7 @@ export async function expireOpenCheckoutSessionsForSeller({
       if (session.metadata?.sellerId !== sellerId) continue;
       result.checked += 1;
       try {
-        await stripe.checkout.sessions.expire(session.id);
+        requireUnpaidExpiry(session.id, await stripe.checkout.sessions.expire(session.id));
         await restoreExpiredCheckoutSessionStock(session, sellerId, source, { sellerId, stripeAccountId });
         result.expired += 1;
       } catch (error) {
@@ -201,7 +202,7 @@ export async function expireOpenCheckoutSessionsForBuyer({
       if (session.metadata?.buyerId !== buyerId) continue;
       result.checked += 1;
       try {
-        await stripe.checkout.sessions.expire(session.id);
+        requireUnpaidExpiry(session.id, await stripe.checkout.sessions.expire(session.id));
         await restoreBuyerExpiredCheckoutStockOnce({
           buyerId,
           sessionId: session.id,
@@ -267,7 +268,7 @@ export async function expireOpenCheckoutSessionsForListing({
       if (!(await checkoutSessionBelongsToListing(session, listingId))) continue;
       result.checked += 1;
       try {
-        await stripe.checkout.sessions.expire(session.id);
+        requireUnpaidExpiry(session.id, await stripe.checkout.sessions.expire(session.id));
         await restoreExpiredCheckoutSessionStock(session, sellerId, source, { listingId, sellerId });
         result.expired += 1;
       } catch (error) {

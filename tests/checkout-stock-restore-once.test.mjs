@@ -1,3 +1,4 @@
+import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -7,6 +8,8 @@ import ts from "typescript";
 function subject({
   restoreResult = { result: "restored", checkoutLockKey: "lock", stockVisibilityChanged: 0 },
   restoreError = null,
+  sessions,
+  finalizations,
 } = {}) {
   const path = "src/lib/checkoutStockRestore.ts";
   const calls = { restores: [], messages: [], lockReleases: 0 };
@@ -24,9 +27,16 @@ function subject({
       },
     },
     "@/lib/searchCache": { revalidateFeaturedMakerCaches() {}, revalidateListingSearchCaches() {} },
-    "@/lib/stripe": { stripe: {} },
-    "@/lib/checkoutStockReservationRepairState": { checkoutStockReservationRepairAction() {} },
+    "@/lib/stripe": { stripe: { checkout: { sessions } } },
+    "@/lib/checkoutStockReservationRepairState": repair,
     "@/lib/checkoutStockReservationAuthority": {
+      claimStaleCheckoutStockReservations: async () => [
+        { reservationId: "held", stripeSessionId: "cs_target", repairGeneration: 4n },
+      ],
+      finalizeCheckoutStockReservationRepair: async (input) => {
+        finalizations.push(input);
+        return { result: input.outcome === "SESSION_EXPIRED_RESTORE" ? "restored" : "deferred" };
+      },
       restoreBuyerExpiredCheckoutStockReservation: absent,
       restoreSellerExpiredCheckoutStockReservation: absent,
       restoreCheckoutStockReservationFromWebhook: async (input) => {
@@ -110,4 +120,36 @@ test("a durable reservation authority failure remains retryable", async () => {
   );
   assert.equal(calls.messages.length, 0);
   assert.equal(calls.lockReleases, 0);
+});
+
+test("stale repair requires the exact unpaid session before releasing inventory", async () => {
+  const open = { id: "cs_target", status: "open", payment_status: "unpaid" };
+  const expired = { ...open, status: "expired" };
+  for (const [read, reply, outcome] of [
+    [expired, null, "SESSION_EXPIRED_RESTORE"],
+    [open, expired, "SESSION_EXPIRED_RESTORE"],
+    [{ ...expired, id: "cs_another" }, null, "UNRECOGNIZED"],
+    [{ ...open, id: "cs_another" }, null, "UNRECOGNIZED"],
+    [{ ...expired, payment_status: undefined }, null, "UNRECOGNIZED"],
+    [{ ...open, payment_status: "no_payment_required" }, null, "UNRECOGNIZED"],
+    [{ ...open, payment_status: "paid" }, null, "PAID_OR_COMPLETE"],
+    [{ ...open, status: "complete" }, null, "PAID_OR_COMPLETE"],
+    [open, { ...expired, id: "cs_other" }, "EXPIRE_FAILED"],
+    [open, { ...expired, payment_status: "paid" }, "EXPIRE_FAILED"],
+    [open, open, "EXPIRE_FAILED"],
+  ]) {
+    const finalizations = [];
+    const attempts = [];
+    const { exports, calls } = subject({ finalizations, sessions: {
+      retrieve: async id => { assert.equal(id, "cs_target"); return read; },
+      expire: async id => { attempts.push(id); return reply; },
+    } });
+    const result = await exports.restoreStaleCheckoutStockReservations();
+    assert.deepEqual(attempts, reply ? ["cs_target"] : []);
+    assert.equal(finalizations.length, 1);
+    assert.equal(finalizations[0].repairGeneration, 4n);
+    assert.equal(finalizations[0].outcome, outcome);
+    assert.equal(result.restored, Number(outcome === "SESSION_EXPIRED_RESTORE"));
+    assert.equal(calls.lockReleases, 0);
+  }
 });

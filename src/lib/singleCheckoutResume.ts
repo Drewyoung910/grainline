@@ -1,3 +1,4 @@
+import { clientSecretMatchesSession } from "./checkoutSessionHandle.ts";
 import {
   sellerOrderBlockReason,
   type SellerOrderState,
@@ -86,20 +87,6 @@ export function singleCheckoutResumeSourceIsAvailable(
     seller.acceptingNewOrders === true &&
     localAccountActive &&
     !sellerOrderBlockReason(seller),
-  );
-}
-
-function clientSecretMatchesSession(
-  sessionId: string,
-  clientSecret: unknown,
-): clientSecret is string {
-  if (typeof clientSecret !== "string" || clientSecret.length > 1024)
-    return false;
-  const prefix = `${sessionId}_secret_`;
-  if (!clientSecret.startsWith(prefix)) return false;
-  const suffix = clientSecret.slice(prefix.length);
-  return (
-    suffix.length > 0 && /^(?:[A-Za-z0-9_]|%[0-9A-Fa-f]{2})+$/.test(suffix)
   );
 }
 

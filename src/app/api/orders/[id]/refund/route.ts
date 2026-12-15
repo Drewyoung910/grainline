@@ -10,7 +10,6 @@ import {
   refundRatelimit,
   safeRateLimit,
 } from "@/lib/ratelimit";
-import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import {
   sellerRefundPreflightConflictResponse,
 } from "@/lib/refundRouteState";
@@ -22,6 +21,7 @@ import {
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
+import { isFinalRefundStatus } from "@/lib/orderPaymentPresentation";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
@@ -56,6 +56,15 @@ const RefundSchema = z.object({
 });
 const REFUND_BODY_MAX_BYTES = 16 * 1024;
 const REFUND_PROVIDER_RETRY_AFTER_SECONDS = 30;
+
+function refundStatusUnavailable() {
+  return privateJson({
+    error: "We couldn’t confirm the refund status. Check the order before trying again. Don’t issue a separate refund.",
+  }, {
+    status: HTTP_STATUS.SERVICE_UNAVAILABLE,
+    headers: { "Retry-After": String(REFUND_PROVIDER_RETRY_AFTER_SECONDS) },
+  });
+}
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -208,10 +217,6 @@ export async function POST(
         claim: refundClaim,
         evidence: providerEvidence,
       });
-      if (refundRecordResult.restoredActiveListingCount > 0) {
-        revalidateListingSearchCaches();
-        revalidateFeaturedMakerCaches();
-      }
     } catch (err) {
       if (refundId) {
         Sentry.captureException(err, {
@@ -219,7 +224,7 @@ export async function POST(
           extra: { orderId, refundId, refundIds, refundAmountCents },
         });
         if (!refundProviderEvidence) {
-          throw err;
+          return refundStatusUnavailable();
         }
         try {
           refundRecordResult = await finalizeSellerOrderRefund({
@@ -228,16 +233,12 @@ export async function POST(
             claim: refundClaim,
             evidence: refundProviderEvidence,
           });
-          if (refundRecordResult.restoredActiveListingCount > 0) {
-            revalidateListingSearchCaches();
-            revalidateFeaturedMakerCaches();
-          }
         } catch (dbError) {
           Sentry.captureException(dbError, {
             tags: { source: "seller_refund_finalize_retry_failed" },
             extra: { orderId, refundId, refundIds, refundAmountCents },
           });
-          throw dbError;
+          return refundStatusUnavailable();
         }
       } else {
         if (
@@ -259,7 +260,7 @@ export async function POST(
           return privateJson(
             {
               error:
-                "Stripe rejected the refund. Administrator reconciliation is required before retrying.",
+                "This refund needs staff review. Please don’t issue another refund.",
             },
             { status: HTTP_STATUS.CONFLICT },
           );
@@ -273,18 +274,7 @@ export async function POST(
           tags: { source: "seller_refund_provider_retryable" },
           extra: { orderId, refundAmountCents },
         });
-        return privateJson(
-          {
-            error:
-              "The refund provider did not confirm the result. Retry shortly; the same refund will not be duplicated.",
-          },
-          {
-            status: HTTP_STATUS.SERVICE_UNAVAILABLE,
-            headers: {
-              "Retry-After": String(REFUND_PROVIDER_RETRY_AFTER_SECONDS),
-            },
-          },
-        );
+        return refundStatusUnavailable();
       }
     }
 
@@ -294,6 +284,7 @@ export async function POST(
     return privateJson({
       ok: true,
       refundAmountCents,
+      refundPending: !isFinalRefundStatus(refundProviderEvidence?.refundStatus),
     });
   } catch (err) {
     const accountResponse = accountAccessErrorResponse(err);

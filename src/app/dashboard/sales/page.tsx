@@ -10,9 +10,8 @@ import LocalDate from "@/components/LocalDate";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
   orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
+  orderRefundPresentation,
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -260,23 +259,20 @@ async function SalesContent({
               const orderTotal = orderTotalCents(o, { itemsSubtotalCents: mySubtotalCents });
               const status = o.fulfillmentStatus ?? "PENDING";
               const refundOutcome = refundOutcomes.get(o.id) ?? null;
-              const refundAmountCents =
-                o.sellerRefundAmountCents ?? refundOutcome?.amountCents ?? null;
-              const paymentState = orderPaymentPresentationState({
+              const { paymentState, refundCents: refundAmountCents, refundHold, conflict } = orderRefundPresentation({
                 paid: o.paidAt != null,
                 orderTotalCents: orderTotal,
-                refundAmountCents,
-                // The bounded summary exposes an amount only after local record
-                // finalization; pending provider state comes from refundOutcome.
+                currency: o.currency,
+                recordedCents: o.sellerRefundAmountCents,
                 refundRecorded: o.sellerRefundAmountCents != null,
-                providerRefundStatus: refundOutcome?.status,
+                outcome: refundOutcome,
+                fulfillmentStatus: o.fulfillmentStatus,
               });
               const refundProcessing = paymentState === "REFUND_PROCESSING";
               const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
                 paymentState,
                 status,
               );
-              const refundHold = isFullRefundOnHold(paymentState, refundAmountCents, orderTotal, status);
               // Only unshipped, still-payable orders carry a ship-by promise.
               const shipBy: Date | null =
                 "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !suppressActiveFulfillment && !refundHold
@@ -307,7 +303,7 @@ async function SalesContent({
                       <div className="text-neutral-500">
                         <LocalDate date={o.createdAt} />
                         {/* The badge already says Fully refunded; don't repeat it. */}
-                        {!suppressActiveFulfillment && ` · ${orderPaymentPresentationLabel(paymentState)}`}
+                        {!suppressActiveFulfillment && ` · ${orderPaymentPresentationLabel(paymentState, conflict)}`}
                       </div>
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}
@@ -359,7 +355,7 @@ async function SalesContent({
                     )}
                   </ul>
 
-                  {(refundAmountCents ?? 0) > 0 && (
+                  {!conflict && (refundAmountCents ?? 0) > 0 && (
                     <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
                       <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
                         {refundProcessing ? "Refund processing" : "Refund issued"}

@@ -300,7 +300,7 @@ async function DashboardPageContent({
                       </span>
                     </span>
                     <span className="hidden shrink-0 rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[12.5px] font-medium text-neutral-700 sm:inline">
-                      {refundHold ? "Refund processing" : orderRefundedAway(order, refund)
+                      {refundHold ? "On hold" : orderRefundedAway(order, refund)
                         ? "Fully refunded"
                         : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
                     </span>
@@ -313,7 +313,7 @@ async function DashboardPageContent({
                       </span>
                       {/* Below sm the pill is hidden, so keep the status readable. */}
                       <span className="text-xs text-neutral-500 sm:hidden">
-                        {refundHold ? "Refund processing" : orderRefundedAway(order, refund)
+                        {refundHold ? "On hold" : orderRefundedAway(order, refund)
                           ? "Fully refunded"
                           : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
                       </span>

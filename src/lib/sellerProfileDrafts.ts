@@ -22,9 +22,6 @@ export type SellerProfileDrafts = Readonly<{
   faqIdsToRemove: string[];
   listingsToFeature: string[];
   listingsToUnfeature: string[];
-  // Every listing the picker had chosen before or after the edit. A featured
-  // piece outside this list is one the maker couldn't see.
-  listingsSeen: string[];
 }>;
 
 /** A draft the database refused. Nothing from that save is kept. */
@@ -60,8 +57,11 @@ export function readSellerProfileDrafts(
     }
     faqIdsToRemove = remove;
     for (const entry of changes.add as Array<Partial<Faq> | null>) {
-      const question = sanitizeText(String(entry?.question ?? ""));
-      const answer = sanitizeRichText(String(entry?.answer ?? ""));
+      if (typeof entry?.question !== "string" || typeof entry.answer !== "string") {
+        return { ok: false, error: STALE_FORM };
+      }
+      const question = sanitizeText(entry.question);
+      const answer = sanitizeRichText(entry.answer);
       if (!question || !answer) return { ok: false, error: "Add both a question and an answer to each FAQ." };
       if (Array.from(question).length > FAQ_QUESTION_MAX_CHARS) {
         return { ok: false, error: `Keep each FAQ question to ${FAQ_QUESTION_MAX_CHARS} characters or fewer.` };
@@ -69,13 +69,14 @@ export function readSellerProfileDrafts(
       if (Array.from(answer).length > FAQ_ANSWER_MAX_CHARS) {
         return { ok: false, error: `Keep each FAQ answer to ${FAQ_ANSWER_MAX_CHARS.toLocaleString("en-US")} characters or fewer.` };
       }
-      faqsToAdd.push({ question, answer });
+      if (!faqsToAdd.some((faq) => faq.question === question && faq.answer === answer)) {
+        faqsToAdd.push({ question, answer });
+      }
     }
   }
 
   let listingsToFeature: string[] = [];
   let listingsToUnfeature: string[] = [];
-  let listingsSeen: string[] = [];
   const shownBefore = formData.get("featuredListingIdsBefore");
   if (shownBefore !== null) {
     const before = idList(parsed(shownBefore), 100);
@@ -86,9 +87,8 @@ export function readSellerProfileDrafts(
     }
     listingsToFeature = chosen.filter((id) => !before.includes(id));
     listingsToUnfeature = before.filter((id) => !chosen.includes(id));
-    listingsSeen = [...new Set([...before, ...chosen])];
   }
-  return { ok: true, drafts: { faqsToAdd, faqIdsToRemove, listingsToFeature, listingsToUnfeature, listingsSeen } };
+  return { ok: true, drafts: { faqsToAdd, faqIdsToRemove, listingsToFeature, listingsToUnfeature } };
 }
 
 export function hasSellerProfileDrafts(drafts: SellerProfileDrafts) {
@@ -125,7 +125,7 @@ export async function saveSellerProfileDrafts(
   const toggle = async (listingId: string, wanted: boolean) => {
     const result = await toggleSellerOwnerFeaturedListing(tx, { sellerProfileId, listingId });
     if (!result.applied) {
-      throw new SellerProfileDraftRefusal("One of the listings you chose can't be featured right now. Reload the page and try again.");
+      throw new SellerProfileDraftRefusal("The shop may already have six featured listings, or a listing is unavailable. Reload the page to check your choices.");
     }
     if (result.featured !== wanted) {
       throw new SellerProfileDraftRefusal("Your featured listings changed in another window. Reload the page and try again.");
@@ -134,15 +134,7 @@ export async function saveSellerProfileDrafts(
     else featured.delete(listingId);
   };
   for (const id of drafts.listingsToUnfeature) if (featured.has(id)) await toggle(id, false);
-  // Hidden or sold pieces keep their place but aren't shown in the picker, so
-  // they make way when the shop would otherwise be told it has no room.
-  for (const id of drafts.listingsToFeature) {
-    if (featured.has(id)) continue;
-    if (featured.size >= SELLER_FEATURED_LISTING_LIMIT) {
-      const unseen = [...featured].find((other) => !drafts.listingsSeen.includes(other));
-      if (!unseen) throw new SellerProfileDraftRefusal(`You can feature up to ${SELLER_FEATURED_LISTING_LIMIT} listings.`);
-      await toggle(unseen, false);
-    }
-    await toggle(id, true);
-  }
+  // The owner function prunes ineligible pieces under the shop lock before
+  // enforcing the limit. A missing checkbox may just mean another tab won.
+  for (const id of drafts.listingsToFeature) if (!featured.has(id)) await toggle(id, true);
 }

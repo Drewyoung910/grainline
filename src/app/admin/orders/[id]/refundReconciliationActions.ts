@@ -30,10 +30,7 @@ import {
   finalizeBlockedCheckoutOrderRefund,
   finalizeSellerOrderRefund,
 } from "@/lib/orderRefundFinalization";
-import {
-  revalidateFeaturedMakerCaches,
-  revalidateListingSearchCaches,
-} from "@/lib/searchCache";
+
 
 export type RefundReconciliationActionState = {
   ok: boolean;
@@ -68,12 +65,23 @@ async function requirePinnedAdmin() {
   return admin;
 }
 
+function refreshAdminOrders(orderId: string) {
+  try {
+    revalidatePath(`/admin/orders/${orderId}`);
+    revalidatePath("/admin/flagged");
+    revalidatePath("/admin/orders");
+  } catch (error) {
+    logServerError(error, { source: "admin_refund_cache_refresh" });
+  }
+}
+
 async function finalizePreparedRefund(
   orderId: string,
   claim: NonNullable<Awaited<ReturnType<typeof prepareOrderRefundReconciliation>>>,
   reconciliationId: string,
+  expectedRefundId: string | undefined,
 ) {
-  const providerResult = await resolveOrderRefundProviderOutcome(claim);
+  const providerResult = await resolveOrderRefundProviderOutcome(claim, { expectedRefundId });
   const evidence = orderRefundProviderEvidence(providerResult);
   const finalize = () => claim.source === "SELLER"
     ? finalizeSellerOrderRefund({
@@ -160,6 +168,11 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
+    const expectedRefundId = decision.action === "CONFIRMED_PROVIDER_EFFECT"
+      ? inspection.providerResult?.primaryRefundId : undefined;
+    if (decision.action === "CONFIRMED_PROVIDER_EFFECT" && !expectedRefundId) {
+      throw new Error("The verified refund has no provider identifier");
+    }
     const reconciled = await reconcileOrderRefundClaim({
       actorUserId: admin.id,
       claim: preparedClaim,
@@ -168,10 +181,9 @@ export async function reconcileAmbiguousOrderRefund(
       inspection,
     });
 
+    if (reconciled.orderId !== orderId) throw new Error("Refund order changed during reconciliation");
     if (decision.action === "CONFIRMED_NO_PROVIDER_EFFECT") {
-      revalidatePath(`/admin/orders/${orderId}`);
-      revalidatePath("/admin/flagged");
-      revalidatePath("/admin/orders");
+      refreshAdminOrders(orderId);
       return {
         ok: true,
         message:
@@ -179,18 +191,13 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
-    const finalized = await finalizePreparedRefund(
+    await finalizePreparedRefund(
       orderId,
       preparedClaim,
       reconciled.reconciliationId,
+      expectedRefundId,
     );
-    if (finalized.restoredActiveListingCount > 0) {
-      revalidateListingSearchCaches();
-      revalidateFeaturedMakerCaches();
-    }
-    revalidatePath(`/admin/orders/${orderId}`);
-    revalidatePath("/admin/flagged");
-    revalidatePath("/admin/orders");
+    refreshAdminOrders(orderId);
     return {
       ok: true,
       message: decision.action === "CONFIRMED_PROVIDER_EFFECT"
@@ -228,7 +235,7 @@ export async function reconcileAmbiguousOrderRefund(
           claimGeneration: preparedClaim.claimGeneration,
         });
         if (completed) {
-          revalidatePath(`/admin/orders/${orderId}`);
+          refreshAdminOrders(orderId);
           return {
             ok: true,
             message:

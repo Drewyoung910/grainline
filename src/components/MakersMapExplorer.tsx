@@ -53,19 +53,30 @@ export default function MakersMapExplorer({
 }) {
   // Null until the map has opened: every shop is listed, and stays listed if
   // the map cannot load at all.
-  const [visibleIds, setVisibleIds] = React.useState<string[] | null>(null);
-  const [limit, setLimit] = React.useState(LIST_STEP);
-  const [highlightedId, setHighlightedId] = React.useState<string | null>(null);
+  const [{ visibleIds, limit, highlightedId }, setList] = React.useState<{
+    visibleIds: string[] | null;
+    limit: number;
+    highlightedId: string | null;
+  }>({ visibleIds: null, limit: LIST_STEP, highlightedId: null });
   const [showAllRequest, setShowAllRequest] = React.useState(0);
   const [loads] = React.useState<CardLoads>(() => new Map());
   const listRef = React.useRef<HTMLUListElement>(null);
 
-  const onVisiblePointsChange = React.useCallback((ids: string[]) => {
-    setVisibleIds((current) =>
-      current && current.length === ids.length && current.every((id, index) => id === ids[index]) ? current : ids,
-    );
-    setLimit(LIST_STEP);
-    setHighlightedId(null);
+  const onVisiblePointsChange = React.useCallback((ids: string[] | null) => {
+    // Resize and moveend can report the same ordered shops again. In that
+    // case a visitor may still be reading or focusing a card on a later page.
+    setList(current => {
+      const previous = current.visibleIds;
+      if (previous === ids ||
+          (previous && ids && previous.length === ids.length && previous.every((id, i) => id === ids[i]))) {
+        return current;
+      }
+      return { visibleIds: ids, limit: LIST_STEP, highlightedId: null };
+    });
+  }, []);
+
+  const setHighlightedId = React.useCallback((id: string | null) => {
+    setList(current => current.highlightedId === id ? current : { ...current, highlightedId: id });
   }, []);
 
   // Fade whichever ends still have more shops past them.
@@ -88,7 +99,7 @@ export default function MakersMapExplorer({
     observer.observe(list);
     for (const card of list.children) observer.observe(card);
     return () => observer.disconnect();
-  });
+  }, [points, visibleIds, limit, updateFade]);
 
   // A new area starts at its first shop. This waits for the new order to be on
   // the page: a snapping row holds on to the card it was resting on, so moving
@@ -124,9 +135,11 @@ export default function MakersMapExplorer({
         <section aria-label="Shops on the map" className="flex min-h-0 min-w-0 flex-col">
           <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
             <h2 aria-live="polite" className="text-sm font-semibold text-neutral-900">
-              {inView.length === 0
-                ? "No shops in this area"
-                : `${inView.length} ${inView.length === 1 ? "shop" : "shops"} in this area`}
+              {visibleIds === null
+                ? "Shops on this map"
+                : inView.length === 0
+                  ? "No shops in view"
+                  : `${inView.length} ${inView.length === 1 ? "shop" : "shops"} in view`}
             </h2>
             {!everyShop && (
               <button
@@ -147,9 +160,7 @@ export default function MakersMapExplorer({
             <ul
               ref={listRef}
               onScroll={updateFade}
-              // `relative` keeps the cards' hidden screen-reader text inside
-              // this row. Without it that text counts toward the page's width
-              // and a phone zooms the whole page out to fit it.
+              // Keep absolutely positioned screen reader text inside the scroll area.
               className="maker-list-fade scrollbar-hidden relative -mx-4 flex min-h-0 snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scroll-padding-inline:1rem] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:1.5rem] lg:mx-0 lg:flex-1 lg:snap-none lg:flex-col lg:gap-4 lg:overflow-y-auto lg:overflow-x-hidden lg:overscroll-contain lg:px-0 lg:pb-2"
             >
               {shown.map((point) => (
@@ -162,7 +173,11 @@ export default function MakersMapExplorer({
               ))}
               {inView.length > shown.length && (
                 <li className="flex shrink-0 items-center lg:justify-center lg:py-1">
-                  <button type="button" onClick={() => setLimit((count) => count + LIST_STEP)} className="btn btn-secondary btn-sm">
+                  <button
+                    type="button"
+                    onClick={() => setList(current => ({ ...current, limit: current.limit + LIST_STEP }))}
+                    className="btn btn-secondary btn-sm"
+                  >
                     Show more
                   </button>
                 </li>

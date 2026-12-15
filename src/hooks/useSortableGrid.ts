@@ -16,6 +16,7 @@ const NOT_A_HANDLE = "button, a, input, textarea, select, label, [data-no-drag]"
 
 type Session = {
   pointerId: number;
+  held: HTMLElement;
   touch: boolean;
   from: number;
   over: number;
@@ -27,7 +28,6 @@ type Session = {
   grabX: number;
   grabY: number;
   active: boolean;
-  settling: boolean;
   holdTimer: number | null;
   frame: number | null;
   items: HTMLElement[];
@@ -85,7 +85,7 @@ export function useSortableGrid(onMove: (from: number, to: number) => void, noun
     let session: Session | null = null;
 
     const place = () => {
-      if (!session?.active || session.settling) return;
+      if (!session?.active) return;
       const { from, slots } = session;
       const bounds = list.getBoundingClientRect();
       const home = slots[from];
@@ -112,7 +112,7 @@ export function useSortableGrid(onMove: (from: number, to: number) => void, noun
 
     // Holding a photo near the top or bottom of the screen scrolls the page.
     const autoScroll = () => {
-      if (!session?.active || session.settling) return;
+      if (!session?.active) return;
       const up = SCROLL_EDGE_PX - session.y;
       const down = session.y - (window.innerHeight - SCROLL_EDGE_PX);
       const speed = up > 0 ? -up : down > 0 ? down : 0;
@@ -127,6 +127,7 @@ export function useSortableGrid(onMove: (from: number, to: number) => void, noun
       if (!session || session.active) return;
       const elements = items();
       const held = elements[session.from];
+      if (held !== session.held) return finish();
       if (!held || elements.length < 2) return finish();
       session.active = true;
       session.items = elements;
@@ -174,27 +175,25 @@ export function useSortableGrid(onMove: (from: number, to: number) => void, noun
 
     const putDown = (keep: boolean) => {
       if (!session) return;
-      if (!session.active) return finish();
-      if (session.settling) return;
-      if (!keep) {
-        session.over = session.from;
-        for (const element of session.items) element.style.translate = "";
-        showGhost();
-      }
-      const { from, over, slots, items: elements } = session;
-      const settled = session;
-      session.settling = true;
-      const held = elements[from];
-      held.dataset.held = "settling";
-      held.style.translate = `${slots[over].left - slots[from].left}px ${slots[over].top - slots[from].top}px`;
-      window.setTimeout(() => {
-        if (session !== settled) return;
-        if (from !== over) {
-          flushSync(() => onMoveRef.current(from, over));
-          setAnnouncement(`${noun} moved to position ${over + 1} of ${elements.length}`);
-        }
-        finish();
-      }, reducedMotion() ? 0 : GLIDE_MS);
+      const { from, over, items: elements } = session;
+      const current = items();
+      if (!keep || !session.active || from === over || elements.length !== current.length
+        || elements.some((element, index) => element !== current[index])) return finish();
+
+      // Save must see the new order on pointerup. Only the visual glide can
+      // wait, otherwise a quick Save or Remove can target the previous order.
+      const positions = reducedMotion() ? [] : elements.map((element) => element.getBoundingClientRect());
+      finish();
+      flushSync(() => onMoveRef.current(from, over));
+      setAnnouncement(`${noun} moved to position ${over + 1} of ${elements.length}`);
+      positions.forEach((before, index) => {
+        const element = elements[index];
+        if (!element.isConnected) return;
+        const after = element.getBoundingClientRect();
+        const dx = before.left - after.left;
+        const dy = before.top - after.top;
+        if (dx || dy) element.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], { duration: GLIDE_MS, easing: EASE });
+      });
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -229,12 +228,12 @@ export function useSortableGrid(onMove: (from: number, to: number) => void, noun
       if (target.closest(NOT_A_HANDLE)) return;
       const held = target.closest<HTMLElement>("[data-sortable-item]");
       const from = held && held.parentElement === list ? items().indexOf(held) : -1;
-      if (from < 0) return;
+      if (!held || from < 0) return;
       const touch = event.pointerType === "touch";
       session = {
-        pointerId: event.pointerId, touch, from, over: from,
+        pointerId: event.pointerId, held, touch, from, over: from,
         startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY,
-        grabX: 0, grabY: 0, active: false, settling: false, holdTimer: null, frame: null,
+        grabX: 0, grabY: 0, active: false, holdTimer: null, frame: null,
         items: [], slots: [], ghost: null,
       };
       if (touch) session.holdTimer = window.setTimeout(pickUp, TOUCH_HOLD_MS);

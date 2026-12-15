@@ -38,7 +38,47 @@ export function orderPaymentPresentationState(input: {
   return "PARTIALLY_REFUNDED";
 }
 
-export function orderPaymentPresentationLabel(state: OrderPaymentPresentationState) {
+// The order can contain a cumulative total but the participant RPC returns
+// just one event. Its status cannot confirm an unrelated amount or currency.
+export function orderRefundPresentation(input: {
+  paid: boolean;
+  orderTotalCents: number;
+  currency: string;
+  recordedCents: number | null | undefined;
+  refundRecorded: boolean;
+  outcome: Readonly<{ amountCents: number | null; status: string | null; currency: string }> | null | undefined;
+  fulfillmentStatus: string | null | undefined;
+}) {
+  const { outcome, recordedCents, orderTotalCents } = input;
+  const amount = recordedCents ?? outcome?.amountCents ?? null;
+  const conflict = outcome != null && (
+    ["needs_review", "failed", "canceled", "cancelled"].includes(outcome.status?.toLowerCase() ?? "")
+    || outcome.currency !== input.currency.toLowerCase()
+    || outcome.amountCents == null || outcome.amountCents <= 0
+    || outcome.amountCents > orderTotalCents
+    || outcome.amountCents !== amount
+  );
+  const paymentState = orderPaymentPresentationState({
+    paid: input.paid,
+    orderTotalCents,
+    refundRecorded: input.refundRecorded,
+    refundAmountCents: amount,
+    providerRefundStatus: outcome == null ? undefined : conflict ? null : outcome.status ?? null,
+  });
+  return {
+    paymentState,
+    // A mismatched event cannot supply a display amount in the order currency.
+    refundCents: conflict ? recordedCents ?? null : amount,
+    conflict,
+    // Preserve tracking and delivery history once fulfillment has started.
+    refundHold: paymentState === "REFUND_PROCESSING"
+      && (conflict || (orderTotalCents > 0 && (amount ?? 0) >= orderTotalCents))
+      && ((input.fulfillmentStatus ?? "PENDING") === "PENDING" || input.fulfillmentStatus === "READY_FOR_PICKUP"),
+  };
+}
+
+export function orderPaymentPresentationLabel(state: OrderPaymentPresentationState, conflict = false) {
+  if (conflict && state === "REFUND_PROCESSING") return "Refund needs review";
   switch (state) {
     case "UNPAID": return "Unpaid";
     case "PAID": return "Paid";
@@ -55,17 +95,4 @@ export function suppressActiveFulfillmentForPaymentState(
   return state === "FULLY_REFUNDED"
     && fulfillmentStatus !== "DELIVERED"
     && fulfillmentStatus !== "PICKED_UP";
-}
-
-// A pending full refund needs attention, but is neither a completed refund
-// nor permission to ship. Preserve tracking for items already in transit.
-export function isFullRefundOnHold(
-  state: OrderPaymentPresentationState,
-  refundCents: number | null | undefined,
-  totalCents: number,
-  fulfillmentStatus: string | null | undefined,
-) {
-  return state === "REFUND_PROCESSING" && totalCents > 0
-    && (refundCents ?? 0) >= totalCents
-    && ((fulfillmentStatus ?? "PENDING") === "PENDING" || fulfillmentStatus === "READY_FOR_PICKUP");
 }

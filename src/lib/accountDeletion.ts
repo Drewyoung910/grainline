@@ -38,7 +38,7 @@ import {
   finalizeCheckoutStockReservationRepair,
   scrubCheckoutStockReservationsForAccount,
 } from "@/lib/checkoutStockReservationAuthority";
-import { checkoutStockReservationRepairAction } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutStockReservationRepairAction, requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import { releaseCheckoutLock } from "@/lib/checkoutSessionLock";
 import { stripe } from "@/lib/stripe";
 import {
@@ -598,7 +598,7 @@ async function cleanupAccountCheckoutStockReservationsForDeletion(input: {
         continue;
       }
 
-      let session: { status?: string | null; payment_status?: string | null };
+      let session: { id: string; status?: string | null; payment_status?: string | null };
       try {
         session = await stripe.checkout.sessions.retrieve(sessionId);
       } catch (error) {
@@ -621,7 +621,7 @@ async function cleanupAccountCheckoutStockReservationsForDeletion(input: {
         continue;
       }
 
-      const action = checkoutStockReservationRepairAction(session);
+      const action = session.id === sessionId ? checkoutStockReservationRepairAction(session) : "skip_unrecognized";
       if (action === "skip_paid_or_complete") {
         outcome = "PAID_OR_COMPLETE";
       } else if (action === "skip_unrecognized") {
@@ -641,7 +641,7 @@ async function cleanupAccountCheckoutStockReservationsForDeletion(input: {
         });
       } else if (action === "expire_and_restore") {
         try {
-          await stripe.checkout.sessions.expire(sessionId);
+          requireUnpaidExpiry(sessionId, await stripe.checkout.sessions.expire(sessionId));
           expired += 1;
           outcome = "SESSION_EXPIRED_RESTORE";
         } catch (error) {

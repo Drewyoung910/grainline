@@ -1,8 +1,11 @@
+import { requireUnpaidExpiry } from "./checkoutStockReservationRepairState.ts";
+
 // Provider orchestration only. Account identity is written by our checkout
 // routes from the same destination used for payment_intent_data, never a
 // buyer-supplied field. Existing database operations still own stock changes.
 export type ClosureCheckoutSession = {
   id: string;
+  payment_status: string;
   status: "open" | "complete" | "expired" | null;
   metadata: Record<string, string> | null;
 };
@@ -79,6 +82,7 @@ export async function expireClosedSellerAccountSessions<T extends ClosureCheckou
       if (current.status !== "expired") {
         throw new Error("Seller closure session state is unresolved");
       }
+      requireUnpaidExpiry(listed.id, current);
       await deps.restore(current);
       result.restored += 1;
     }

@@ -326,8 +326,8 @@ describe("client async guardrails", () => {
     const reviews = source("src/components/ReviewItemClient.tsx");
 
     assert.match(openCase, /try \{[\s\S]*?await fetch\("\/api\/cases"/);
-    assert.match(openCase, /catch \{[\s\S]*?setError\("Failed to open case"\)/);
-    assert.match(openCase, /finally \{[\s\S]*?setLoading\(false\)/);
+    assert.match(openCase, /catch \{[\s\S]*?setPhase\("check"\)/);
+    assert.match(openCase, /Return to draft/);
     assert.match(reviews, /catch \{[\s\S]*?toast\("Failed", "error"\)/);
     assert.match(reviews, /catch \{[\s\S]*?toast\("Failed to reply", "error"\)/);
   });

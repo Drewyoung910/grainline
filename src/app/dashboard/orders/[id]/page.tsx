@@ -9,8 +9,7 @@ import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav from "@/components/CaseMessageHistoryNav";
-import CaseEscalateButton from "@/components/CaseEscalateButton";
-import CaseMarkResolvedButton from "@/components/CaseMarkResolvedButton";
+import CaseParticipantActions from "@/components/CaseParticipantActions";
 import LocalDate from "@/components/LocalDate";
 import { ArrowLeft, Truck, Gift } from "@/components/icons";
 import OrderTimeline from "@/components/OrderTimeline";
@@ -21,9 +20,8 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
   orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
+  orderRefundPresentation,
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import {
@@ -242,18 +240,14 @@ export default async function BuyerOrderDetailPage({
     !activeCase &&
     !hasRefund;
 
-  // Refund info — seller-initiated refund takes precedence; fall back to case staff refund
-  const refundCents =
-    (sellerRefundIssued ? order.sellerRefundAmountCents : null) ??
-    activeCase?.refundAmountCents ??
-    externalRefund?.amountCents ??
-    null;
-  const paymentState = orderPaymentPresentationState({
+  const { paymentState, refundCents, refundHold, conflict } = orderRefundPresentation({
     paid: order.paidAt != null,
     orderTotalCents: total,
-    refundAmountCents: refundCents,
+    currency: order.currency,
+    recordedCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null) ?? activeCase?.refundAmountCents,
     refundRecorded: sellerRefundIssued || hasCaseRefund,
-    providerRefundStatus: externalRefund?.status,
+    outcome: externalRefund,
+    fulfillmentStatus: order.fulfillmentStatus,
   });
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
@@ -261,7 +255,6 @@ export default async function BuyerOrderDetailPage({
   );
   // A refund the provider has not confirmed yet is shown as pending and is not
   // taken off the receipt total until it completes.
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status);
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
     fulfillmentMethod: method,
@@ -313,12 +306,12 @@ export default async function BuyerOrderDetailPage({
         </h1>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState)}
+            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, conflict)}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {refundHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState)
+              ? orderPaymentPresentationLabel(paymentState, conflict)
               : fulfillmentStatusLabel(status, { audience: "buyer" })}
           </Badge>
         </div>
@@ -326,7 +319,7 @@ export default async function BuyerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          "Fulfillment is on hold while the full refund is processing."
+          "Fulfillment is on hold until the refund is confirmed."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
@@ -372,13 +365,18 @@ export default async function BuyerOrderDetailPage({
             ? "border-amber-300 bg-amber-50 text-amber-900"
             : "border-green-300 bg-green-50 text-green-900"
         }`}>
-          A refund of{" "}
-          <span className="font-semibold">
-            {refundCents != null ? fmtMoney(refundCents, currency) : "an amount"}
-          </span>{" "}
-          {paymentState === "REFUND_PROCESSING"
-            ? "is processing. This page will update when the provider confirms it."
-            : "has been issued to your original payment method. Please allow 5–10 business days."}
+          {conflict ? (
+            "We can’t confirm this refund yet. Contact support for help with this order."
+          ) : (
+            <>
+              {refundCents != null ? (
+                <>A refund of <span className="font-semibold">{fmtMoney(refundCents, currency)}</span></>
+              ) : "Your refund"}{" "}
+              {refundPending
+                ? "is awaiting confirmation."
+                : "has been issued to your original payment method. Please allow 5–10 business days."}
+            </>
+          )}
         </div>
       )}
 
@@ -477,7 +475,7 @@ export default async function BuyerOrderDetailPage({
             </div>
           )}
           <hr className="my-1 border-neutral-100" />
-          {hasRefund && refundCents != null && (
+          {hasRefund && !conflict && refundCents != null && (
             refundPending ? (
               <div className="flex items-center justify-between text-neutral-600">
                 <div>Refund pending</div>
@@ -705,23 +703,14 @@ export default async function BuyerOrderDetailPage({
             isHistoricalPage={caseMessageHistory.isHistoricalPage}
           />
 
-          {/* Same warning the maker's page shows: the buyer has to act, or the
-              case closes on its own. */}
-          {activeCase.status === "PENDING_CLOSE" && !activeCase.buyerMarkedResolved && !caseMessageHistory.isHistoricalPage && (
-            <div className="border-t border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
-              <div className="font-semibold">The maker marked this case resolved</div>
-              <div>
-                If it&apos;s settled, confirm below. If not, reply. With no reply for 7 days, the case closes with no refund.
-              </div>
-            </div>
-          )}
-
           {caseOpen && !caseMessageHistory.isHistoricalPage && (
             <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-4">
               {caseReplyUnavailableMessage ? (
                 <p className="text-sm text-neutral-600">{caseReplyUnavailableMessage}</p>
               ) : (
                 <CaseReplyBox
+                  key={activeCase.id}
+                  threadHref={`/dashboard/orders/${order.id}`}
                   caseId={activeCase.id}
                   attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
                 />
@@ -733,20 +722,16 @@ export default async function BuyerOrderDetailPage({
             activeCase.status === "PENDING_CLOSE" ||
             (activeCase.status === "OPEN" && escalateAvailable)) &&
             !caseMessageHistory.isHistoricalPage && (
-            <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-3 space-y-2">
-              {activeCase.buyerMarkedResolved && !activeCase.sellerMarkedResolved ? (
-                <p className="text-sm text-neutral-500">
-                  Waiting for maker to confirm resolution.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {activeCase.status !== "OPEN" && <CaseMarkResolvedButton caseId={activeCase.id} />}
-                </div>
-              )}
-              {escalateAvailable && (
-                <CaseEscalateButton caseId={activeCase.id} />
-              )}
-            </div>
+            <CaseParticipantActions
+              key={`${activeCase.id}:${activeCase.status}:${activeCase.buyerMarkedResolved}:${escalateAvailable}`}
+              caseId={activeCase.id}
+              threadHref={`/dashboard/orders/${order.id}`}
+              actor="buyer"
+              marked={activeCase.buyerMarkedResolved}
+              pendingClose={activeCase.status === "PENDING_CLOSE"}
+              canMark={activeCase.status !== "OPEN"}
+              canEscalate={escalateAvailable}
+            />
           )}
 
           {activeCase.status === "UNDER_REVIEW" && (
@@ -763,7 +748,7 @@ export default async function BuyerOrderDetailPage({
         </section>
       ) : canOpenCase ? (
         <section>
-          <OpenCaseForm orderId={order.id} allowNotReceived={!isTerminal} />
+          <OpenCaseForm key={order.id} orderId={order.id} allowNotReceived={!isTerminal} />
         </section>
       ) : caseWindowClosed ? (
         <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">

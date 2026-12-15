@@ -1,3 +1,4 @@
+import { isCheckoutSessionId } from "./checkoutSessionHandle.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 
 // The reservation resume authority and rollback endpoint both cap a checkout
@@ -18,10 +19,16 @@ export function checkoutSuccessSessionIds(input: {
     .map((id) => id.trim())
     // Stripe session ids are cs_ plus letters, digits and underscores. Anything
     // else (a NUL, for one) would reach the receipt query and fail as a 500.
-    .filter((id) => /^cs_[A-Za-z0-9_]{1,252}$/.test(id));
+    .filter(isCheckoutSessionId);
   const uniqueIds = [...new Set(orderedIds)];
+  // The page always retrieves the primary. Count it within the provider budget.
+  const sessionIds = uniqueIds.slice(0, limit);
+  const primary = input.sessionId?.trim();
+  if (limit > 0 && isCheckoutSessionId(primary) && !sessionIds.includes(primary)) {
+    sessionIds[sessionIds.length - 1] = primary;
+  }
   return {
-    sessionIds: uniqueIds.slice(0, limit),
+    sessionIds,
     truncatedCount: Math.max(0, uniqueIds.length - limit),
   };
 }
@@ -33,8 +40,9 @@ export function checkoutSuccessParams(params: {
 } | null | undefined) {
   const rawSessionId = params?.session_id;
   const rawSessionIds = params?.session_ids;
+  const primary = Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId;
   return {
-    sessionId: Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId,
+    sessionId: isCheckoutSessionId(primary) ? primary : undefined,
     sessionIds: Array.isArray(rawSessionIds) ? rawSessionIds.join(",") : rawSessionIds,
   };
 }

@@ -1,14 +1,21 @@
+import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
+import { z } from "zod";
+import * as handles from "../src/lib/checkoutSessionHandle.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
-import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
+import { cartResumeGroup, heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 // The cart page's checkout functions also read the route-lifetime and
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
+  scope.cartResumeGroup ??= cartResumeGroup;
+  scope.heldCheckout ??= null;
+  scope.completedSessionIds ??= new Set();
+  scope.heldCheckoutFromResume ??= heldCheckoutFromResume;
   scope.resumeGenerationRef ??= { current: 0 };
   scope.routeActiveRef ??= { current: true };
   scope.acceptingPricesRef ??= { current: false };
@@ -29,6 +36,7 @@ test("an open session is a hold; a finished one is not", () => {
     heldCheckoutFromResume({
       clientSecrets: [openEntry],
       completedSessionIds: [],
+      processingSessions: [],
     }),
     {
       sellerIds: ["seller"],
@@ -39,6 +47,7 @@ test("an open session is a hold; a finished one is not", () => {
     heldCheckoutFromResume({
       clientSecrets: [],
       completedSessionIds: ["cs_old"],
+      processingSessions: [],
     }),
     null,
   );
@@ -52,7 +61,7 @@ test("an open session is a hold; a finished one is not", () => {
       sellerIds: ["seller"],
       sessionIds: ["cs_processing"],
       cleanupOnly: true,
-      processing: true,
+      processing: ["cs_processing"],
     },
   );
   assert.equal(heldCheckoutFromResume({ error: "nope" }), null);
@@ -87,6 +96,8 @@ function resumeRoute({
   retrieveFails = false,
   sessionOverrides = {},
   sessionConfigs,
+  reservations = [],
+  blocked = [],
 } = {}) {
   const path = "src/app/api/cart/checkout/resume/route.ts";
   const configs = sessionConfigs ?? [
@@ -117,6 +128,7 @@ function resumeRoute({
       ensureUserByClerkId: async () => ({ id: "buyer" }),
       isAccountAccessError: () => false,
     },
+    "@/lib/checkoutSessionHandle": handles,
     "@/lib/checkoutSessionLock": {
       cartCheckoutLockKey: (_cartId, sellerId) => `lock:${sellerId}`,
       getCheckoutLock: async (checkoutLockKey) => {
@@ -125,7 +137,8 @@ function resumeRoute({
         );
         return config
           ? {
-              state: "ready",
+              state: config.lockState ?? "ready",
+              payloadHash: "a".repeat(32),
               sessionId: config.sessionId,
               clientSecret: config.clientSecret,
             }
@@ -143,9 +156,10 @@ function resumeRoute({
               const config = configs.find(
                 (candidate) => candidate.sessionId === id,
               );
-              if (!config) throw new Error("Unknown Session");
+              if (!config || config.unavailable) throw new Error("Unknown Session");
               return {
                 id,
+                mode: "payment", ui_mode: "embedded",
                 status: config.status,
                 payment_status: config.paymentStatus,
                 client_secret: config.clientSecret,
@@ -154,6 +168,9 @@ function resumeRoute({
                   cartId: "cart",
                   sellerId: config.sellerId,
                   checkoutLockKey: `lock:${config.sellerId}`,
+                  checkoutGroupId: config.group ?? "group",
+                  checkoutPayloadHash: "a".repeat(32),
+                  ...config.metadata,
                 },
                 ...sessionOverrides,
               };
@@ -179,7 +196,7 @@ function resumeRoute({
     "@/lib/cartOwnerAccess": {
       ownerCartForCheckoutResume: async () => ({
         id: "cart",
-        items: configs.map((config) => ({
+        items: configs.filter(config => !config.removed).map((config) => ({
           listing: {
             sellerId: config.sellerId,
             seller: {
@@ -193,10 +210,10 @@ function resumeRoute({
     "@/lib/checkoutStockReservationAuthority": {
       resumeCheckoutStockReservations: async () => {
         state.completedLookups += 1;
-        return [];
+        return reservations;
       },
     },
-    "@/lib/blocks": { getBlockedUserIdsFor: async () => new Set() },
+    "@/lib/blocks": { getBlockedUserIdsFor: async () => new Set(blocked) },
     "@/lib/serverErrorLogger": {
       logServerError: () => {
         state.logged += 1;
@@ -227,35 +244,17 @@ function resumeRoute({
   };
 }
 
-function rollbackRoute(sessions) {
+function rollbackRoute(sessions, expiry = {}) {
   const path = "src/app/api/cart/checkout/rollback/route.ts";
   const state = { expired: [], restored: [] };
-  class ZodError extends Error {}
-  const stringSchema = {
-    min() {
-      return this;
-    },
-  };
-  const arraySchema = {
-    min() {
-      return this;
-    },
-    max() {
-      return this;
-    },
-  };
-  const z = {
-    ZodError,
-    string: () => stringSchema,
-    array: () => arraySchema,
-    object: () => ({ parse: (value) => value }),
-  };
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@/lib/checkoutStockReservationRepairState": repair,
     "@sentry/nextjs": { captureException() {} },
     zod: { z },
+    "@/lib/checkoutSessionHandle": handles,
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
     "@/lib/ratelimit": {
       cartMutationRatelimit: {},
@@ -266,8 +265,11 @@ function rollbackRoute(sessions) {
       stripe: {
         checkout: {
           sessions: {
-            retrieve: async (id) => sessions[id],
-            expire: async (id) => state.expired.push(id),
+            retrieve: async (id) => ({ id, mode: "payment", ui_mode: "embedded", ...sessions[id] }),
+            expire: async (id) => {
+              state.expired.push(id);
+              return { id, status: "expired", payment_status: "unpaid", ...expiry };
+            },
           },
         },
       },
@@ -327,10 +329,10 @@ test("the cart's question on load spends no checkout attempts and looks up no fi
   });
 });
 
-test("a slow or failing Stripe leaves the cart without the banner, not stuck", async () => {
+test("a failed open lookup reports unavailability without offering a partial group", async () => {
   const subject = resumeRoute({ retrieveFails: true });
   const response = await subject.get("?open=1");
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 503);
   assert.equal(heldCheckoutFromResume(await response.json()), null);
   assert.equal(subject.state.logged, 1);
   assert.ok(subject.state.retrieveOptions.timeout <= 5_000);
@@ -444,7 +446,7 @@ test("mixed cart resume preserves open, processing, and paid sessions without ex
         sellerIds: ["seller-open", "seller-processing"],
         sessionIds: ["cs_open", "cs_processing"],
         cleanupOnly: true,
-        processing: true,
+        processing: ["cs_processing"],
       },
     ],
   );
@@ -543,6 +545,7 @@ test("a stale checkout resume clears its held controls and explains how to resta
         shippingAddress: null,
         clientSecrets: [],
         completedSessionIds: [],
+        processingSessions: [],
       }),
     }),
   };
@@ -602,11 +605,12 @@ test("an open checkout without delivery details becomes cleanup-only", async () 
           {
             sellerId: "seller",
             sessionId: "cs_open",
-            secret: "secret",
+            secret: "cs_open_secret_x",
             sellerName: "Maker",
           },
         ],
         completedSessionIds: [],
+        processingSessions: [],
       }),
     }),
   };
@@ -683,7 +687,7 @@ test("a complete-but-unpaid checkout becomes a non-cancellable processing hold",
         sellerIds: ["seller"],
         sessionIds: ["cs_processing"],
         cleanupOnly: true,
-        processing: true,
+        processing: ["cs_processing"],
       },
     ],
   );
@@ -727,19 +731,29 @@ test("malformed resume entries never reach the payment panel", async () => {
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
   )(...names.map((name) => scope[name]));
-  assert.equal(await resume(new AbortController().signal), "absent");
-  assert.deepEqual(
-    calls.find(([kind]) => kind === "secrets"),
-    ["secrets", []],
-  );
-  assert.deepEqual(
-    calls.find(([kind]) => kind === "step"),
-    ["step", "review"],
-  );
-  assert.equal(
-    calls.some(([kind, value]) => kind === "step" && value === "payment"),
-    false,
-  );
+  assert.equal(await resume(new AbortController().signal), "failed");
+  assert.deepEqual(calls.map(([kind]) => kind), ["error", "secrets", "index", "held", "step", "replace", "error"]);
+  assert.deepEqual(calls[1][1], []);
+  assert.deepEqual(calls[3][1], { sellerIds: [], sessionIds: [], unverified: true });
+  assert.match(calls.at(-1)[1], /verify every payment/);
+});
+
+test("cart recovery refuses partial groups before presenting payment or cancellation", () => {
+  const group = { clientSecrets: [openEntry], processingSessions: [], completedSessionIds: ["cs_old"] };
+  assert.deepEqual(cartResumeGroup(group), group);
+  for (const invalid of [
+    { clientSecrets: [openEntry, null] },
+    { clientSecrets: [{ ...openEntry, secret: "cs_wrong_secret_x" }] },
+    { completedSessionIds: ["cs_1"] },
+    { completedSessionIds: [openEntry.secret] },
+    { processingSessions: undefined },
+    { processingSessions: [{ sellerId: "seller", sessionId: "cs_other" }] },
+    { processingSessions: [{ sellerId: "another", sessionId: "cs_old" }] },
+    { processingSessions: [{ sellerId: "another", sessionId: "" }] },
+  ]) {
+    assert.equal(cartResumeGroup({ ...group, ...invalid }), null);
+    assert.equal(heldCheckoutFromResume({ ...group, ...invalid }), null);
+  }
 });
 
 test("rollback result parsing separates payable, retryable, completed, and terminal sessions", async () => {
@@ -997,7 +1011,7 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
         sellerIds: ["open-seller", "retry-seller", "processing-seller"],
         sessionIds: ["cs_open", "cs_retry", "cs_processing"],
         cleanupOnly: true,
-        processing: true,
+        processing: ["cs_processing"],
       },
     ],
   );
@@ -1124,7 +1138,7 @@ test("a mixed rollback after partial checkout creation preserves only live payme
     newCheckoutGroupId: () => "group",
     effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
     fetch: async () => responses.shift(),
-    sessionIdFromClientSecret: () => null,
+    isCheckoutFormReply: handles.isCheckoutFormReply,
     load: async () => {},
     clearCartSessionStorage: () => calls.push(["clearStorage"]),
     setSelectedRates() {},
@@ -1325,7 +1339,7 @@ test("a Cancel race keeps complete-but-unpaid checkout processing and non-cancel
   await cancel();
   assert.deepEqual(
     calls.find(([kind]) => kind === "held"),
-    ["held", { ...heldCheckout, cleanupOnly: true, processing: true }],
+    ["held", { ...heldCheckout, cleanupOnly: true, processing: ["cs_processing"] }],
   );
   assert.match(
     calls.filter(([kind]) => kind === "error").at(-1)[1],
@@ -1421,7 +1435,7 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
   assert.equal(await setQuantity("line", 2), false);
   assert.deepEqual(
     calls.find(([kind]) => kind === "held"),
-    ["held", { ...heldCheckout, cleanupOnly: true, processing: true }],
+    ["held", { ...heldCheckout, cleanupOnly: true, processing: ["cs_processing"] }],
   );
   assert.equal(
     calls.some(([kind]) => kind === "update"),
@@ -1460,6 +1474,7 @@ test("a finished checkout replaces the payment step, so Back can leave the recei
         shippingAddress: null,
         clientSecrets: [],
         completedSessionIds: ["cs_done"],
+        processingSessions: [],
       }),
     }),
   };
@@ -1567,7 +1582,7 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
   await refresh();
   assert.deepEqual(
     calls.find(([kind]) => kind === "held"),
-    ["held", { ...heldCheckout, cleanupOnly: true, processing: true }],
+    ["held", { ...heldCheckout, cleanupOnly: true, processing: ["cs_processing"] }],
   );
   assert.equal(
     calls.some(([kind]) => kind === "update"),
@@ -1717,4 +1732,142 @@ test("accepting updated prices runs once at a time and reloads after a partial f
   const errors = calls.filter(([kind]) => kind === "error").map(([, value]) => value);
   assert.equal(errors.at(-1), "That item's price changed again.", "the refusal survives the reload");
   assert.equal(scope.acceptingPricesRef.current, false);
+});
+
+const active = {
+  sellerId: "seller", sellerName: "Shop", sellerUserId: "maker",
+  sessionId: "cs_open", clientSecret: "cs_open_secret_x", status: "open", paymentStatus: "unpaid",
+};
+const sibling = {
+  ...active, sellerId: "second", sellerUserId: "other", sessionId: "cs_paid",
+  clientSecret: "cs_paid_secret_x", status: "complete", paymentStatus: "paid",
+};
+const reservation = { stripeSessionId: "cs_paid", checkoutGroupId: "group" };
+
+test("a completed seller removed from the cart stays on the same checkout", async () => {
+  const subject = resumeRoute({ sessionConfigs: [active, { ...sibling, removed: true }], reservations: [reservation] });
+  const result = await (await subject.get()).json();
+  assert.deepEqual(result.completedSessionIds, ["cs_paid"]);
+  assert.equal(result.clientSecrets[0].sessionId, "cs_open");
+  assert.ok(subject.state.retrieveOptions?.timeout <= 5000);
+});
+
+test("a missing or inconsistent completed payment cannot silently drop out of a payable group", async () => {
+  for (const change of [{ unavailable: true }, { group: "another" }, { metadata: { buyerId: "another" } },
+    { metadata: { cartId: "another" } }, { status: "open", paymentStatus: "unpaid" }]) {
+    const subject = resumeRoute({ sessionConfigs: [active, { ...sibling, removed: true, ...change }], reservations: [reservation] });
+    const response = await subject.get();
+    assert.equal(response.status, 503);
+    assert.doesNotMatch(await response.text(), /cs_open|cs_paid|secret/);
+  }
+});
+
+test("a ready lock must match its Stripe form and purchase before checkout resumes", async () => {
+  for (const sessionOverrides of [{ id: "cs_wrong" }, { client_secret: null }, { client_secret: "cs_1_secret_changed" },
+    { ui_mode: "hosted" }, { mode: "subscription" }]) {
+    const response = await resumeRoute({ sessionOverrides }).get();
+    assert.equal(response.status, 503);
+    assert.doesNotMatch(await response.text(), /cs_1|secret/);
+  }
+  for (const change of [{ group: "different" }, { metadata: { checkoutPayloadHash: "b".repeat(32) } },
+    { metadata: { sellerId: "wrong" } }, { lockState: "preparing" }]) {
+    const response = await resumeRoute({ sessionConfigs: [active, { ...sibling, ...change }] }).get();
+    assert.equal(response.status, 503);
+  }
+});
+
+test("a block hides a payable form without hiding a finished purchase", async () => {
+  const subject = resumeRoute({ sessionConfigs: [active, sibling], blocked: ["maker", "other"] });
+  const result = await (await subject.get()).json();
+  assert.deepEqual(result.completedSessionIds, ["cs_paid"]);
+  assert.deepEqual(result.clientSecrets, []);
+});
+
+test("a processing cart cannot cancel even indirectly through quantity or price changes", async () => {
+  for (const name of ["setQuantity", "refreshChangedPrices", "cancelHeldCheckout"]) {
+    const scope = withCheckoutRefs({
+      heldCheckout: { sessionIds: ["cs_open", "cs_wait"], processing: ["cs_wait"] },
+      items: [{ priceChanged: true }], needsSignIn: false, cancellingHeldCheckout: false,
+      setPendingQuantities() {}, setCancellingHeldCheckout() {}, setError() {},
+    });
+    let calls = 0;
+    scope.rollbackCheckoutSessions = async () => { calls++; throw new Error("unexpected rollback"); };
+    const run = new Function(...Object.keys(scope), compile(cartPageFunction(name)) + "; return " + name)(...Object.values(scope));
+    await run("line", 2);
+    assert.equal(calls, 0, name);
+  }
+});
+
+test("status checks keep the original processing hold across missing or unrelated replies", async () => {
+  for (const change of [{}, { completedSessionIds: ["cs_other"] },
+    { processingSessions: [{ sellerId: "seller", sessionId: "cs_other" }] },
+    { clientSecrets: [openEntry] }, { completedSessionIds: ["cs_wait"] }]) {
+    const calls = [];
+    const scope = withCheckoutRefs({
+      heldCheckout: { sessionIds: ["cs_wait"], processing: ["cs_wait"] },
+      setResumingCheckout() {}, setError: value => { if (value) calls.push(value); },
+      replaceWithCompletedCheckout: ids => calls.push(ids),
+      fetch: async () => ({ status: 200, ok: true, json: async () => ({
+        clientSecrets: [], processingSessions: [], completedSessionIds: [], ...change,
+      }) }),
+    });
+    const resume = new Function(...Object.keys(scope),
+      compile(cartPageFunction("resumeOpenCartCheckout")) + "; return resumeOpenCartCheckout")(...Object.values(scope));
+    const result = await resume(new AbortController().signal);
+    if (change.completedSessionIds?.includes("cs_wait")) {
+      assert.equal(result, "resumed");
+      assert.deepEqual(calls, [["cs_wait"]]);
+    } else {
+      assert.equal(result, "failed");
+      assert.match(calls[0], /earlier payment/);
+    }
+  }
+});
+
+test("rollback requires the buyer's exact unpaid session and confirmed expiry before restoring stock", async () => {
+  const open = { status: "open", payment_status: "unpaid", metadata: { buyerId: "buyer" } };
+  for (const change of [{ id: "cs_other" }, { mode: "setup" }, { ui_mode: "hosted" },
+    { payment_status: null }, { metadata: { buyerId: "other" } }]) {
+    const subject = rollbackRoute({ cs_one: { ...open, ...change } });
+    assert.equal((await (await subject.post()).json()).ok, false);
+    assert.deepEqual(subject.state, { expired: [], restored: [] });
+  }
+  for (const expiry of [{ id: "cs_other" }, { status: "open" }, { payment_status: "paid" }]) {
+    const subject = rollbackRoute({ cs_one: open }, expiry);
+    const reply = await (await subject.post()).json();
+    assert.equal(reply.results[0].reason, "expire_failed");
+    assert.deepEqual(subject.state, { expired: ["cs_one"], restored: [] });
+  }
+  const subject = rollbackRoute({ cs_one: open, cs_two: { ...open, status: "expired" } });
+  assert.equal((await (await subject.post()).json()).ok, true);
+  assert.deepEqual(subject.state, { expired: ["cs_one"], restored: ["cs_one", "cs_two"] });
+});
+
+test("rollback rejects secret-shaped handles before touching the provider", async () => {
+  const subject = rollbackRoute({ cs_1_secret_private: {} });
+  const response = await subject.post();
+  assert.equal(response.status, 400);
+  assert.doesNotMatch(await response.text(), /cs_1_secret_private/);
+  assert.deepEqual(subject.state, { expired: [], restored: [] });
+});
+
+test("a failed status check retires an old form and keeps earlier payments for retry", async () => {
+  for (const missing of [true, false]) {
+    const held = [];
+    const secrets = [];
+    const scope = withCheckoutRefs({
+      completedSessionIds: new Set(["cs_paid"]), setResumingCheckout() {}, setError() {},
+      setClientSecrets: entries => secrets.push(entries), setCurrentPaymentIndex() {},
+      setHeldCheckout: entry => held.push(entry), setStep() {}, router: { replace() {} },
+      fetch: async () => ({ ok: missing, status: missing ? 200 : 503, json: async () => ({
+        completedSessionIds: [], processingSessions: [], clientSecrets: [openEntry],
+      }) }),
+    });
+    const resume = new Function(...Object.keys(scope),
+      compile(cartPageFunction("resumeOpenCartCheckout")) + "; return resumeOpenCartCheckout")(...Object.values(scope));
+    assert.equal(await resume(new AbortController().signal), "failed");
+    assert.deepEqual(secrets, [[]]);
+    assert.deepEqual(held, [{ sellerIds: [], sessionIds: [], unverified: true }]);
+    assert.deepEqual([...scope.completedSessionIds], ["cs_paid"]);
+  }
 });

@@ -9,8 +9,7 @@ import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav from "@/components/CaseMessageHistoryNav";
-import CaseEscalateButton from "@/components/CaseEscalateButton";
-import CaseMarkResolvedButton from "@/components/CaseMarkResolvedButton";
+import CaseParticipantActions from "@/components/CaseParticipantActions";
 import SellerRefundPanel from "@/components/SellerRefundPanel";
 import SellerNotesForm from "@/components/SellerNotesForm";
 import FulfillmentActionForm from "@/components/FulfillmentActionForm";
@@ -28,9 +27,8 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
-  isFullRefundOnHold,
   orderPaymentPresentationLabel,
-  orderPaymentPresentationState,
+  orderRefundPresentation,
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -176,24 +174,20 @@ export default async function SellerOrderDetailPage({
     || deliveryEstimatePassed(order.estimatedDeliveryDate, order.shippedAt);
   const sellerRefundState = order.sellerRefundState;
   const sellerRefundIssued = sellerRefundState === "RECORDED";
-  const refundCents =
-    (sellerRefundIssued ? order.sellerRefundAmountCents : null) ??
-    activeCase?.refundAmountCents ??
-    externalRefund?.amountCents ??
-    null;
   const hasCaseRefund =
     activeCase?.resolution === "REFUND_FULL"
     || activeCase?.resolution === "REFUND_PARTIAL";
   const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
-  const paymentState = orderPaymentPresentationState({
+  const { paymentState, refundCents, refundHold, conflict } = orderRefundPresentation({
     paid: order.paidAt != null,
     orderTotalCents: orderTotal,
-    refundAmountCents: refundCents,
+    currency: order.currency,
+    recordedCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null) ?? activeCase?.refundAmountCents,
     refundRecorded: sellerRefundIssued || hasCaseRefund,
-    providerRefundStatus: externalRefund?.status,
+    outcome: externalRefund,
+    fulfillmentStatus: order.fulfillmentStatus,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status);
   const providerRefundPending = refundProcessing && externalRefund != null;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
@@ -210,6 +204,15 @@ export default async function SellerOrderDetailPage({
     ? unavailableCaseRecipientMessage(caseReplyUnavailableReason)
     : null;
 
+  const escalateAvailable = activeCase
+    ? caseEscalationAvailable(
+        activeCase.status,
+        activeCase.escalateUnlocksAt,
+        now,
+        caseReplyUnavailableReason != null,
+      )
+    : false;
+
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
       <ListBackLink href="/dashboard/sales" className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
@@ -221,12 +224,12 @@ export default async function SellerOrderDetailPage({
         </h1>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState)}
+            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, conflict)}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {refundHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState)
+              ? orderPaymentPresentationLabel(paymentState, conflict)
               : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
           {order.reviewNeeded && <Badge>Review needed</Badge>}
@@ -238,7 +241,7 @@ export default async function SellerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          "A full refund is processing. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
+          "Refund confirmation is pending. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
@@ -310,14 +313,16 @@ export default async function SellerOrderDetailPage({
               {REASON_LABELS[activeCase.reason] ?? activeCase.reason}
             </span>
           </div>
-          <div>
-            Respond by:{" "}
-            <span className="font-medium">
-              {activeCase.sellerRespondBy
-                ? `${fmtTimeRemaining(activeCase.sellerRespondBy, now)} remaining`
-                : "—"}
-            </span>
-          </div>
+          {!caseReplyUnavailableMessage && (
+            <div>
+              Respond by:{" "}
+              <span className="font-medium">
+                {activeCase.sellerRespondBy
+                  ? `${fmtTimeRemaining(activeCase.sellerRespondBy, now)} remaining`
+                  : "—"}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -330,7 +335,7 @@ export default async function SellerOrderDetailPage({
               {REASON_LABELS[activeCase.reason] ?? activeCase.reason}
             </span>
           </div>
-          {activeCase.escalateUnlocksAt && activeCase.escalateUnlocksAt > now && (
+          {!escalateAvailable && activeCase.escalateUnlocksAt && activeCase.escalateUnlocksAt > now && (
             <div className="text-xs">
               Escalation available in{" "}
               {fmtTimeRemaining(activeCase.escalateUnlocksAt, now)}
@@ -342,7 +347,7 @@ export default async function SellerOrderDetailPage({
       {activeCase?.status === "PENDING_CLOSE" && (
         <div className="rounded-md border border-teal-300 bg-teal-50 px-4 py-3 text-sm text-teal-900">
           <div className="font-semibold">Resolution pending confirmation</div>
-          <div>Reply if this isn&apos;t settled. With no reply for 7 days, the case closes with no refund.</div>
+          <div>Check the latest case messages below. After 7 days of inactivity the case can close without a refund.</div>
         </div>
       )}
 
@@ -369,7 +374,7 @@ export default async function SellerOrderDetailPage({
           <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <div className="font-semibold">
               Case resolved:{" "}
-              {activeCase.resolution === "REFUND_FULL" ? "full refund issued" : "partial refund issued"}
+              {activeCase.resolution === "REFUND_FULL" ? "full refund approved" : "partial refund approved"}
             </div>
             {activeCase.refundAmountCents != null && (
               <div>
@@ -448,6 +453,8 @@ export default async function SellerOrderDetailPage({
                 <p className="text-sm text-neutral-600">{caseReplyUnavailableMessage}</p>
               ) : (
                 <CaseReplyBox
+                  key={activeCase.id}
+                  threadHref={`/dashboard/sales/${order.id}`}
                   caseId={activeCase.id}
                   attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
                 />
@@ -457,34 +464,19 @@ export default async function SellerOrderDetailPage({
 
           {(activeCase.status === "IN_DISCUSSION" ||
             activeCase.status === "PENDING_CLOSE" ||
-            (activeCase.status === "OPEN" &&
-              caseEscalationAvailable(activeCase.status, activeCase.escalateUnlocksAt, now, caseReplyUnavailableReason != null))) &&
-            !caseMessageHistory.isHistoricalPage && (() => {
-            const escalateAvailable = caseEscalationAvailable(
-              activeCase.status,
-              activeCase.escalateUnlocksAt,
-              now,
-              caseReplyUnavailableReason != null,
-            );
-            const waitingForBuyer =
-              activeCase.sellerMarkedResolved && !activeCase.buyerMarkedResolved;
-            return (
-              <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-3 space-y-2">
-                {waitingForBuyer ? (
-                  <p className="text-sm text-neutral-500">
-                    Waiting for buyer to confirm resolution.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {activeCase.status !== "OPEN" && <CaseMarkResolvedButton caseId={activeCase.id} />}
-                  </div>
-                )}
-                {escalateAvailable && (
-                  <CaseEscalateButton caseId={activeCase.id} />
-                )}
-              </div>
-            );
-          })()}
+            (activeCase.status === "OPEN" && escalateAvailable)) &&
+            !caseMessageHistory.isHistoricalPage && (
+            <CaseParticipantActions
+              key={`${activeCase.id}:${activeCase.status}:${activeCase.sellerMarkedResolved}:${escalateAvailable}`}
+              caseId={activeCase.id}
+              threadHref={`/dashboard/sales/${order.id}`}
+              actor="seller"
+              marked={activeCase.sellerMarkedResolved}
+              pendingClose={activeCase.status === "PENDING_CLOSE"}
+              canMark={activeCase.status !== "OPEN"}
+              canEscalate={escalateAvailable}
+            />
+          )}
 
           {activeCase.status === "UNDER_REVIEW" && (
             <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-3 text-sm text-neutral-500">
@@ -583,14 +575,16 @@ export default async function SellerOrderDetailPage({
             <span className="text-neutral-800">Order total</span>
             <span className="text-base font-semibold">{fmtMoney(orderTotal, currency)}</span>
           </div>
-          {hasRefund && refundCents != null && (
+          {hasRefund && (refundCents != null || conflict) && (
             <>
               <div className="flex items-center justify-between text-amber-700">
-                <span>{refundProcessing ? "Refund processing" : "Refund issued"}</span>
-                <span className="font-medium">{fmtMoney(refundCents, currency)}</span>
+                <span>{conflict ? "Refund needs review" : refundProcessing ? "Refund processing" : "Refund issued"}</span>
+                {!conflict && refundCents != null && <span className="font-medium">{fmtMoney(refundCents, currency)}</span>}
               </div>
               <p className="text-xs text-neutral-500">
-                {refundProcessing
+                {conflict
+                  ? "We can’t confirm this refund. Contact support before shipping or trying another refund."
+                  : refundProcessing
                   ? "Stripe is still processing this refund. It is not final yet."
                   : sellerPrivate.manualStripeReconciliationNeeded
                   ? "This refund is recorded; staff may need to reconcile the connected-account transfer manually."
@@ -697,7 +691,7 @@ export default async function SellerOrderDetailPage({
           providerRefundPending={false}
         />
       )}
-      {sellerRefundState !== "NONE" && (
+      {!conflict && sellerRefundState !== "NONE" && (
         <SellerRefundPanel
           orderId={order.id}
           currency={currency}
@@ -707,13 +701,13 @@ export default async function SellerOrderDetailPage({
           providerRefundPending={providerRefundPending}
         />
       )}
-      {sellerRefundState === "NONE" && externalRefund && (
+      {!conflict && sellerRefundState === "NONE" && externalRefund && (
         <SellerRefundPanel
           orderId={order.id}
           currency={currency}
           orderTotalCents={orderTotal}
           refundState={paymentState === "REFUND_PROCESSING" ? "PROCESSING" : "RECORDED"}
-          alreadyRefundedCents={externalRefund.amountCents ?? null}
+          alreadyRefundedCents={refundCents ?? null}
           providerRefundPending={providerRefundPending}
         />
       )}

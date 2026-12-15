@@ -28,7 +28,7 @@ test("blocked-pair expiry touches both pair directions and no unrelated checkout
       calls.list.push(params);
       return { data: sessions, has_more: false };
     },
-    expire: async (id) => { calls.expire.push(id); },
+    expire: async (id) => { calls.expire.push(id); return { id, status: "expired", payment_status: "unpaid" }; },
     restore: async (row, sellerId) => { calls.restore.push([row.id, sellerId]); },
     report: (error, context) => { calls.report.push([error, context]); },
   });
@@ -66,6 +66,7 @@ test("blocked-pair expiry reports one provider failure and continues the other t
     }),
     expire: async (id) => {
       if (id === "cs_first") throw new Error("provider offline");
+      return { id, status: "expired", payment_status: "unpaid" };
     },
     restore: async (row) => { restored.push(row.id); },
     report: (error, context) => { reported.push([error.message, context]); },
@@ -81,4 +82,20 @@ test("blocked-pair expiry reports one provider failure and continues the other t
     buyerId: "user-a",
     sellerId: "seller-b",
   });
+});
+
+test("blocked pair cannot release stock on a conflicting expiry reply", async () => {
+  for (const reply of [{ id: "cs_other" }, { payment_status: "paid" }, { payment_status: null }]) {
+    const restores = [];
+    const result = await expireBlockedPairCheckoutSessions({
+      targets: [{ buyerId: "user-a", sellerId: "seller-b" }], nowSeconds,
+    }, {
+      list: async () => ({ data: [session("cs_first", "user-a", "seller-b")], has_more: false }),
+      expire: async id => ({ id, status: "expired", payment_status: "unpaid", ...reply }),
+      restore: async row => restores.push(row),
+      report: () => {},
+    });
+    assert.equal(result.failed, 1);
+    assert.deepEqual(restores, []);
+  }
 });

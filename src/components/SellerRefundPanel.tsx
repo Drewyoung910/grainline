@@ -28,14 +28,15 @@ export default function SellerRefundPanel({
   providerRefundPending,
 }: Props) {
   const router = useRouter();
+  const submitting = React.useRef(false);
   const [confirming, setConfirming] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [result, setResult] = React.useState<{ refundAmountCents: number } | null>(null);
+  const [result, setResult] = React.useState<{ refundAmountCents: number; pending: boolean } | null>(null);
   const refundProcessing = refundState === "PROCESSING" || refundState === "AMBIGUOUS";
   const refundAmbiguous = refundState === "AMBIGUOUS";
 
-  if (providerRefundPending && !result) {
+  if (providerRefundPending || (result?.pending && refundState !== "RECORDED" && !refundAmbiguous)) {
     return (
       <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <div className="font-semibold">Refund processing</div>
@@ -46,14 +47,14 @@ export default function SellerRefundPanel({
     );
   }
 
-  if (refundProcessing && !result) {
+  if (refundAmbiguous || (refundProcessing && !result)) {
     return (
       <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <div className="font-semibold">{refundAmbiguous ? "Refund needs review" : "Refund processing"}</div>
         <div className="mt-1">
           {refundAmbiguous
             ? "Stripe refund status is unclear. Staff must reconcile this order before another refund is attempted."
-            : "Stripe is processing this refund. If it stopped partway, you can try it again; Grainline only sends it once."}
+            : "This refund hasn’t finished. If it was interrupted, try again here so Grainline can check the existing request."}
         </div>
         {/* After a recoverable failure the server allows the same refund to
             be retried, and refuses it while one is still in flight. */}
@@ -75,7 +76,7 @@ export default function SellerRefundPanel({
     );
   }
 
-  if (refundState === "RECORDED" && !result) {
+  if (refundState === "RECORDED") {
     return (
       <div className="rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
         <div className="font-semibold">Refund issued</div>
@@ -96,6 +97,8 @@ export default function SellerRefundPanel({
   }
 
   async function submitFullRefund() {
+    if (submitting.current) return;
+    submitting.current = true;
     setLoading(true);
     setError(null);
     try {
@@ -110,24 +113,26 @@ export default function SellerRefundPanel({
       } catch {
         // Non-JSON response.
       }
-      if (!res.ok) {
-        const message =
-          (typeof data?.error === "string" && data.error) ||
-          (typeof data?.message === "string" && data.message) ||
-          `Refund failed (${res.status})`;
-        // A refusal can leave the order on a staff hold; reload the page so
-        // it stops offering labels and shipping that would now be refused.
-        router.refresh();
-        throw new Error(message);
+      if (!res.ok && typeof data?.error === "string" && data.error) {
+        setError(data.error);
+        return;
       }
-      setResult({ refundAmountCents: (data as Record<string, number>).refundAmountCents });
-      setConfirming(false);
-      // The rest of the order page (payment badge, receipt, label and shipping
-      // controls) still shows the unrefunded order until it reloads.
-      router.refresh();
-    } catch (caught) {
-      setError((caught as Error).message || "Something went wrong. Please try again.");
+      if (!res.ok || data?.ok !== true || typeof data.refundAmountCents !== "number" ||
+          !Number.isSafeInteger(data.refundAmountCents) || data.refundAmountCents <= 0) {
+        throw new Error("Unconfirmed refund response");
+      }
+      setResult({
+        refundAmountCents: data.refundAmountCents,
+        pending: data.refundPending !== false,
+      });
+    } catch {
+      setError("We couldn’t confirm the refund status. Check the order before trying again. Don’t issue a separate refund.");
     } finally {
+      // A lost response can follow a committed refund. Recheck fulfillment
+      // controls and the claim before the next interaction.
+      setConfirming(false);
+      submitting.current = false;
+      router.refresh();
       setLoading(false);
     }
   }
@@ -148,7 +153,7 @@ export default function SellerRefundPanel({
       </p>
 
       {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           {error}
         </div>
       )}

@@ -350,7 +350,7 @@ describe("motion stability guardrails", () => {
     const panel = source("src/components/ListingPurchasePanel.tsx");
     assert.match(
       button,
-      /const signedInNow = signedIn \|\| isSignedIn === true/,
+      /const signedInNow = isSignedIn \?\? props\.signedIn/,
     );
     assert.doesNotMatch(button, /disabled=\{!isLoaded\}/);
     assert.match(panel, /<BuyNowButton\s+signedIn/);

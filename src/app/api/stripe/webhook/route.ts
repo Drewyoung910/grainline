@@ -39,7 +39,8 @@ import {
   restoreUnorderedCheckoutStockOnce,
   type CheckoutStockRestoreLineItem,
 } from "@/lib/checkoutStockRestore";
-import { isStripeSessionUniqueConstraintError } from "@/lib/stripeWebhookEventState";
+import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
+import { isCheckoutSessionId } from "@/lib/checkoutSessionHandle";
 import { releaseBlockedCheckoutLegacyRefundLock } from "@/lib/orderLegacyRefundLockAuthority";
 import { stripeWebhookCreatedSeconds } from "@/lib/stripeConnectV2";
 import { processStripePayoutFailedEvent } from "@/lib/stripePayoutWebhook";
@@ -76,7 +77,7 @@ import {
 } from "@/lib/orderRefundProviderReconciliation";
 import { markOrderRefundClaimAmbiguous } from "@/lib/orderRefundReconciliationAuthority";
 import { bindBlockedCheckoutTransfer } from "@/lib/blockedCheckoutTransferAuthority";
-import { resolveCheckoutPaymentIntentRefs } from "@/lib/checkoutPaymentIntentRefs";
+import { assertCheckoutPaymentReference, resolveCheckoutPaymentIntentRefs } from "@/lib/checkoutPaymentIntentRefs";
 import {
   applySignedDisputeWebhook,
   applySignedRefundWebhook,
@@ -198,8 +199,8 @@ export async function POST(req: Request) {
   const signedPaymentTime = new Date(eventCreatedSeconds * 1000);
 
   let reservation: Awaited<ReturnType<typeof beginStripeWebhookEvent>>;
+  const sourceObjectId = (event.data?.object as { id?: unknown } | undefined)?.id;
   try {
-    const sourceObjectId = (event.data.object as { id?: unknown }).id;
     if (typeof sourceObjectId !== "string" || sourceObjectId.length === 0) {
       throw new Error("Stripe webhook event object is missing its source id");
     }
@@ -313,12 +314,9 @@ export async function POST(req: Request) {
       await markStripeWebhookEventProcessed(event.id, claimGeneration);
       return response;
     } catch (handlerErr) {
-      // A concurrent delivery may have committed the Order first. Preserve
-      // this lease so the outer duplicate-session branch can complete this
-      // distinct Stripe event instead of trying to complete a failed lease.
-      if (!isStripeSessionUniqueConstraintError(handlerErr)) {
-        await markCurrentStripeWebhookEventFailed(handlerErr);
-      }
+      // A unique conflict cannot prove order creation or completion of the
+      // refund and notification work. Retry through the existing-order lookup.
+      await markCurrentStripeWebhookEventFailed(handlerErr);
       throw handlerErr;
     } finally {
       if (cleanup) {
@@ -543,18 +541,23 @@ export async function POST(req: Request) {
       const session = event.data.object as StripeSession;
       const sessionId: string = session.id;
       let checkoutLockKey = session.metadata?.checkoutLockKey;
+      let lockReleased = false;
+      async function unlockCheckout() {
+        if (!lockReleased) lockReleased = await releaseCheckoutLock(checkoutLockKey, sessionId);
+      }
       const initialSessionMeta = (session.metadata ?? {}) as Record<string, string | undefined>;
       const initialCartSellerCount = parseOptionalNonNegativeInt(initialSessionMeta.cartSellerCount) ?? 0;
       const initialMultiSellerCheckout =
         initialSessionMeta.multiSellerCheckout === "true" || initialCartSellerCount > 1;
 
-      return processIdempotentEvent(async () => {
+      return await processIdempotentEvent(async () => {
       let existingBlockedCheckoutRetry: {
         id: string;
         retryReason: string;
         sellerUserIds: string[];
       } | null = null;
 
+      if (sessionId !== sourceObjectId || !isCheckoutSessionId(sessionId)) throw new Error("Invalid checkout session identity");
       // Idempotency
       const existingOrder = await readExistingCheckoutOrder({
         eventId: event.id,
@@ -571,7 +574,7 @@ export async function POST(req: Request) {
         } else if (existingOrder.outcome === "processing") {
           throw new Error("Blocked checkout automatic refund is still in progress.");
         } else {
-          await releaseCheckoutLock(checkoutLockKey, sessionId);
+          await unlockCheckout();
           await enqueueOrderPostPaymentSideEffects(sessionId, {
             multiSellerCheckout: initialMultiSellerCheckout,
             sessionMetadata: initialSessionMeta,
@@ -584,6 +587,7 @@ export async function POST(req: Request) {
       const s = await stripe.checkout.sessions.retrieve(sessionId, {
         expand: ["payment_intent.latest_charge.transfer", "shipping_cost.shipping_rate", "line_items.data.price.product"],
       });
+      if (s.id !== sessionId) throw new Error("Checkout session identity changed");
       const sessionMeta = (s.metadata ?? {}) as Record<string, string | undefined>;
       checkoutLockKey = sessionMeta.checkoutLockKey ?? checkoutLockKey;
       const checkoutLineItems: CheckoutLineItem[] = await listAllCheckoutSessionLineItems(sessionId);
@@ -628,6 +632,7 @@ export async function POST(req: Request) {
       const shipToCountry = sessionMeta.quotedToCountry ?? shipAddress?.country ?? "US";
 
       // Payment refs
+      assertCheckoutPaymentReference(session.payment_intent, s.payment_intent);
       const {
         paymentIntentId,
         stripeChargeId,
@@ -785,10 +790,6 @@ export async function POST(req: Request) {
               claim: refundClaim,
               evidence: refundProviderEvidence,
             });
-            if (refundRecordResult.restoredActiveListingCount > 0) {
-              revalidateListingSearchCaches();
-              revalidateFeaturedMakerCaches();
-            }
 
           } catch (refundError) {
             if (refundId) {
@@ -812,10 +813,6 @@ export async function POST(req: Request) {
                   claim: refundClaim,
                   evidence: refundProviderEvidence,
                 });
-                if (refundRecordResult.restoredActiveListingCount > 0) {
-                  revalidateListingSearchCaches();
-                  revalidateFeaturedMakerCaches();
-                }
               } catch (dbError) {
                 Sentry.captureException(dbError, {
                   tags: { source: "stripe_webhook_blocked_checkout_finalize_retry_failed" },
@@ -877,7 +874,7 @@ export async function POST(req: Request) {
       }
 
       if (existingBlockedCheckoutRetry) {
-        await releaseCheckoutLock(checkoutLockKey, sessionId);
+        await unlockCheckout();
         await refundBlockedCheckout({
           orderId: existingBlockedCheckoutRetry.id,
           reason: existingBlockedCheckoutRetry.retryReason,
@@ -995,7 +992,7 @@ export async function POST(req: Request) {
         },
       });
 
-      await releaseCheckoutLock(checkoutLockKey, sessionId);
+      await unlockCheckout();
       if (createdOrder.outcome === "replayed") {
         return NextResponse.json({ ok: true });
       }
@@ -1014,13 +1011,11 @@ export async function POST(req: Request) {
 
       await enqueueOrderPostPaymentSideEffects(sessionId, { multiSellerCheckout, sessionMetadata: sessionMeta });
       return NextResponse.json({ ok: true });
-      }, async () => {
-        await releaseCheckoutLock(checkoutLockKey, sessionId);
-      });
+      }, unlockCheckout);
     }
 
     if (event.type === "account.updated") {
-      return processIdempotentEvent(async () => {
+      return await processIdempotentEvent(async () => {
         const account = event.data.object as {
           id: string;
           charges_enabled?: boolean;
@@ -1046,7 +1041,7 @@ export async function POST(req: Request) {
     }
 
     if (event.type === "charge.refunded") {
-      return processIdempotentEvent(async () => {
+      return await processIdempotentEvent(async () => {
         const charge = event.data.object as {
           id?: string;
           amount_refunded?: number;
@@ -1087,7 +1082,7 @@ export async function POST(req: Request) {
     }
 
     if (STRIPE_DISPUTE_EVENT_TYPES.has(event.type)) {
-      return processIdempotentEvent(async () => {
+      return await processIdempotentEvent(async () => {
         const dispute = event.data.object as {
           id?: string;
           charge?: string | { id?: string } | null;
@@ -1185,7 +1180,7 @@ export async function POST(req: Request) {
     }
 
     if (event.type === "payout.failed") {
-      return processIdempotentEvent(async () => {
+      return await processIdempotentEvent(async () => {
         await processStripePayoutFailedEvent(event, claimGeneration);
         return NextResponse.json({ received: true });
       });
@@ -1193,30 +1188,28 @@ export async function POST(req: Request) {
 
     // CHECKOUT SESSION EXPIRED / ASYNC PAYMENT FAILED — restore reserved stock
     if (event.type === "checkout.session.expired" || event.type === "checkout.session.async_payment_failed") {
-      return processIdempotentEvent(async () => {
-      const expiredSession = event.data.object as { id: string; metadata?: Record<string, string> };
-      const expiredMeta = expiredSession.metadata ?? {};
-      await restoreUnorderedCheckoutStockOnce({
-        eventId: event.id,
-        claimGeneration,
-        sessionId: expiredSession.id,
-        metadata: expiredMeta,
-      });
-
-      return NextResponse.json({ ok: true });
+      return await processIdempotentEvent(async () => {
+        const session = event.data.object as Stripe.Checkout.Session;
+        if (event.type === "checkout.session.expired") {
+          requireUnpaidExpiry(sourceObjectId, session);
+        } else if (!isCheckoutSessionId(sourceObjectId) || session.id !== sourceObjectId ||
+                   session.status !== "complete" || session.payment_status !== "unpaid") {
+          // A delayed payment can fail after Checkout itself has completed.
+          throw new Error("Unconfirmed asynchronous checkout failure");
+        }
+        await restoreUnorderedCheckoutStockOnce({
+          eventId: event.id,
+          claimGeneration,
+          sessionId: session.id,
+          metadata: session.metadata ?? {},
+        });
+        return NextResponse.json({ ok: true });
       });
     }
 
     await markStripeWebhookEventProcessed(event.id, claimGeneration);
     return NextResponse.json({ received: true });
   } catch (err) {
-    // Only stripeSessionId P2002s are duplicate webhook deliveries. Other unique
-    // constraint failures are real bugs and must surface.
-    const duplicateSession = isStripeSessionUniqueConstraintError(err);
-    if (duplicateSession) {
-      await markStripeWebhookEventProcessed(event.id, claimGeneration);
-      return NextResponse.json({ ok: true });
-    }
     console.error("Stripe webhook handler error:", sanitizeEmailOutboxError(err));
     Sentry.captureException(err, { tags: { source: "stripe_webhook" } });
     await recordWebhookFailureSpike({

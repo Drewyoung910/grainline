@@ -26,12 +26,34 @@ type Props = {
   autoOpen?: boolean;
   // Opened to finish a checkout the page saw. If it has ended, refresh instead.
   resumeOnly?: boolean;
+  viewerId: string;
   signedIn: boolean;
   className?: string;
   children?: React.ReactNode;
 };
 
-export default function BuyNowButton({
+export default function BuyNowButton(props: Props) {
+  const { user, isSignedIn } = useUser();
+  // Use the server identity during hydration only. A different account needs
+  // its own listing permissions and reservation before it can start checkout.
+  const signedInNow = isSignedIn ?? props.signedIn;
+  if (user && user.id !== props.viewerId) {
+    return (
+      <button type="button" className={props.className} onClick={() => window.location.reload()}>
+        Reload to buy with this account
+      </button>
+    );
+  }
+  return (
+    <BuyNowForViewer
+      key={JSON.stringify([props.viewerId, props.listingId, signedInNow])}
+      {...props}
+      signedIn={signedInNow}
+    />
+  );
+}
+
+function BuyNowForViewer({
   listingId,
   listingTitle,
   listingImageUrl,
@@ -46,18 +68,13 @@ export default function BuyNowButton({
   variantSelectionComplete = true,
   autoOpen = false,
   resumeOnly = false,
-  signedIn,
+  signedIn: signedInNow,
   className = "",
   children,
 }: Props) {
   const [isOpen, setIsOpen] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
   const openedFromRedirect = useRef(false);
-  const { isSignedIn } = useUser();
-  // The server renders this control only for an authenticated account. Clerk
-  // may still be hydrating, but that should not turn the first tap into a no-op.
-  const signedInNow = signedIn || isSignedIn === true;
-
   useEffect(() => {
     if (!autoOpen || openedFromRedirect.current || !signedInNow) return;
     if (!variantSelectionComplete) return;

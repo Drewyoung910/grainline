@@ -4,6 +4,7 @@ import {
   cartCheckoutLockKey,
   getCheckoutLock,
 } from "@/lib/checkoutSessionLock";
+import { clientSecretMatchesSession, isCheckoutSessionId } from "@/lib/checkoutSessionHandle";
 import { stripe } from "@/lib/stripe";
 import {
   cartReadRatelimit,
@@ -48,6 +49,15 @@ function shippingAddressFromMetadata(
     postalCode,
     phone: metadata.quotedToPhone || null,
   };
+}
+
+// An incomplete result is neither an empty cart nor a smaller checkout.
+// Never send a partial list of payable sessions on a verification failure.
+function unavailable() {
+  return privateJson(
+    { error: "We couldn’t verify every payment. Check your orders and try again." },
+    { status: HTTP_STATUS.SERVICE_UNAVAILABLE },
+  );
 }
 
 export async function GET(req: Request) {
@@ -103,8 +113,10 @@ export async function GET(req: Request) {
       if (!cartId) continue;
       const checkoutLockKey = cartCheckoutLockKey(cartId, sellerId);
       const lock = await getCheckoutLock(checkoutLockKey);
-      if (lock?.state !== "ready" || !lock.sessionId || !lock.clientSecret)
-        continue;
+      if (!lock) continue;
+      if (lock.state !== "ready" || !isCheckoutSessionId(lock.sessionId) ||
+          typeof lock.payloadHash !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(lock.payloadHash))
+        return unavailable();
 
       let session: Awaited<
         ReturnType<typeof stripe.checkout.sessions.retrieve>
@@ -120,32 +132,32 @@ export async function GET(req: Request) {
           },
         );
       } catch (error) {
-        if (!openOnly) throw error;
         logServerError(error, {
-          source: "cart_checkout_resume_open_retrieve",
+          source: "cart_checkout_resume_lock_retrieve",
           level: "warning",
           extra: { stripeSessionId: lock.sessionId },
         });
-        continue;
+        return unavailable();
       }
       const metadata = session.metadata ?? {};
       if (
+        session.id !== lock.sessionId ||
+        session.mode !== "payment" || session.ui_mode !== "embedded" ||
+        metadata.checkoutPayloadHash !== lock.payloadHash ||
         metadata.buyerId !== me.id ||
         metadata.cartId !== cartId ||
         metadata.sellerId !== sellerId ||
         metadata.checkoutLockKey !== checkoutLockKey
       ) {
-        continue;
+        return unavailable();
       }
-      if (metadata.checkoutGroupId) {
-        if (
-          activeCheckoutGroupId &&
-          activeCheckoutGroupId !== metadata.checkoutGroupId
-        ) {
-          continue;
-        }
-        activeCheckoutGroupId = metadata.checkoutGroupId;
-      }
+      // An expired lock can linger until its cleanup webhook runs. It must
+      // not choose the group for a later checkout.
+      if (session.status === "expired" && session.payment_status === "unpaid") continue;
+      if (!metadata.checkoutGroupId || metadata.checkoutGroupId.length > 100 ||
+          (activeCheckoutGroupId && activeCheckoutGroupId !== metadata.checkoutGroupId))
+        return unavailable();
+      activeCheckoutGroupId = metadata.checkoutGroupId;
       if (session.payment_status === "paid") {
         completedSessionIds.push(session.id);
         completedSessionIdSet.add(session.id);
@@ -160,13 +172,11 @@ export async function GET(req: Request) {
       }
       if (blockedUserIds.has(seller.userId)) continue;
       if (session.status !== "open" || session.payment_status !== "unpaid")
-        continue;
+        return unavailable();
 
-      const sessionClientSecret =
-        typeof session.client_secret === "string"
-          ? session.client_secret
-          : lock.clientSecret;
-      if (!sessionClientSecret) continue;
+      const sessionClientSecret = session.client_secret;
+      if (!clientSecretMatchesSession(session.id, sessionClientSecret) ||
+          sessionClientSecret !== lock.clientSecret) return unavailable();
 
       shippingAddress ??= shippingAddressFromMetadata(metadata);
       clientSecrets.push({
@@ -200,8 +210,9 @@ export async function GET(req: Request) {
       : [];
 
     for (const reservation of recentCompletedReservations) {
+      if (!isCheckoutSessionId(reservation.stripeSessionId) ||
+          reservation.checkoutGroupId !== completedCheckoutGroupId) return unavailable();
       if (
-        !reservation.stripeSessionId ||
         completedSessionIdSet.has(reservation.stripeSessionId) ||
         processingSessionIdSet.has(reservation.stripeSessionId)
       )
@@ -211,7 +222,7 @@ export async function GET(req: Request) {
       >;
       try {
         session = await stripe.checkout.sessions.retrieve(
-          reservation.stripeSessionId,
+          reservation.stripeSessionId, {}, { timeout: 5_000, maxNetworkRetries: 0 },
         );
       } catch (error) {
         logServerError(error, {
@@ -219,17 +230,16 @@ export async function GET(req: Request) {
           level: "warning",
           extra: { stripeSessionId: reservation.stripeSessionId },
         });
-        continue;
+        return unavailable();
       }
       const metadata = session.metadata ?? {};
-      if (metadata.buyerId !== me.id) continue;
-      if (!metadata.cartId) continue;
-      if (cartId && metadata.cartId !== cartId) continue;
       if (
-        completedCheckoutGroupId &&
+        session.id !== reservation.stripeSessionId ||
+        session.mode !== "payment" || session.ui_mode !== "embedded" ||
+        metadata.buyerId !== me.id ||
+        !metadata.cartId || (cartId && metadata.cartId !== cartId) ||
         metadata.checkoutGroupId !== completedCheckoutGroupId
-      )
-        continue;
+      ) return unavailable();
       if (session.payment_status === "paid") {
         completedSessionIds.push(session.id);
         completedSessionIdSet.add(session.id);
@@ -244,7 +254,7 @@ export async function GET(req: Request) {
         });
         processingSessionIdSet.add(session.id);
       } else {
-        continue;
+        return unavailable();
       }
       shippingAddress ??= shippingAddressFromMetadata(metadata);
     }

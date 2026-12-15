@@ -19,7 +19,7 @@ import CharCounter from "@/components/CharCounter";
 import FeaturedListingEditor from "@/components/FeaturedListingEditor";
 import ShopFaqEditor from "@/components/ShopFaqEditor";
 import RemoveAvatarButton from "./RemoveAvatarButton";
-import { normalizeDisplayNameForLookup, sanitizeText, sanitizeRichText, sanitizeUserName, truncateText } from "@/lib/sanitize";
+import { normalizeDisplayNameForLookup, sanitizeText, sanitizeUserName, truncateText } from "@/lib/sanitize";
 import { containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import {
   filterVerifiedFirstPartyMediaUrlsForUser,
@@ -228,7 +228,7 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
     MAX_GIFT_WRAPPING_PRICE_CENTS,
   );
   if (!giftWrappingPriceResult.ok) return giftWrappingPriceResult;
-  const giftWrappingPriceCents = giftWrappingPriceResult.value;
+  const giftWrappingPriceCents = offersGiftWrapping ? (giftWrappingPriceResult.value ?? 0) : null;
 
   const draftResult = readSellerProfileDrafts(formData);
   if (!draftResult.ok) return draftResult;
@@ -713,6 +713,7 @@ export default async function ProfilePage({
             </label>
             <input
               id="profile-gift-wrapping-price"
+              aria-describedby="gift-wrap-price-hint"
               type="text"
               inputMode="decimal"
               pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
@@ -726,6 +727,9 @@ export default async function ProfilePage({
               placeholder="e.g. 5.00"
               className={`${inputClass} w-40`}
             />
+            <p id="gift-wrap-price-hint" className="mt-1 text-sm text-muted-foreground">
+              When enabled, a blank price means free gift wrapping.
+            </p>
           </div>
         </section>
 

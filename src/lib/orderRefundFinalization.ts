@@ -1,3 +1,5 @@
+import * as Sentry from "@sentry/nextjs";
+import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import { prisma } from "@/lib/db";
 import { renderRefundIssuedEmail } from "@/lib/email";
 import {
@@ -13,8 +15,22 @@ import {
   recordReconciledBlockedCheckoutOrderRefund,
   recordSellerOrderRefund,
   type OrderRefundProviderEvidence,
+  type OrderRefundRecordResult,
 } from "@/lib/orderRefundRecordAuthority";
 import { userEmailDeliveryRecipient } from "@/lib/userEmailDeliveryAccess";
+
+// Every refund entry point uses the same post-commit invalidation. A stale
+// storefront cache must never trigger another financial operation.
+function refreshRefundListings(result: OrderRefundRecordResult) {
+  if (result.restoredActiveListingCount > 0) {
+    try {
+      revalidateListingSearchCaches();
+      revalidateFeaturedMakerCaches();
+    } catch (error) {
+      Sentry.captureException(error, { tags: { source: "refund_cache_refresh" } });
+    }
+  }
+}
 
 const SELLER_REFUND_ACTION = "SELLER_REFUND_RECORDED";
 const BLOCKED_CHECKOUT_REFUND_ACTION = "BLOCKED_CHECKOUT_REFUND_RECORDED";
@@ -44,8 +60,8 @@ export async function finalizeSellerOrderRefund(input: {
     await createNotificationOrThrow({
       userId: result.buyerUserId,
       type: "REFUND_ISSUED",
-      title: "Refund issued",
-      body: "Your refund has been issued.",
+      title: "Refund started",
+      body: "Your maker started a refund for your order.",
       sourceType: NOTIFICATION_SOURCE_TYPES.ORDER_PAYMENT,
       sourceId: sourceId,
       relatedUserId: input.actorUserId,
@@ -74,12 +90,13 @@ export async function finalizeSellerOrderRefund(input: {
         },
         tx,
       );
-      emailOutboxId = enqueued.job?.id ?? null;
+      emailOutboxId = enqueued.created ? enqueued.job?.id ?? null : null;
     }
 
     return { result, emailOutboxId };
   });
 
+  refreshRefundListings(committed.result);
   if (committed.emailOutboxId) {
     await processEmailOutboxJobById(committed.emailOutboxId);
   }
@@ -122,8 +139,8 @@ export async function finalizeBlockedCheckoutOrderRefund(input: {
     await createNotificationOrThrow({
       userId: result.buyerUserId,
       type: "REFUND_ISSUED",
-      title: "Payment refunded",
-      body: "Your payment was refunded because this order could not be completed.",
+      title: "Refund started",
+      body: "We started a refund because checkout could not be completed.",
       sourceType: NOTIFICATION_SOURCE_TYPES.ORDER_PAYMENT,
       sourceId,
     }, tx);
@@ -152,12 +169,13 @@ export async function finalizeBlockedCheckoutOrderRefund(input: {
         },
         tx,
       );
-      emailOutboxId = enqueued.job?.id ?? null;
+      emailOutboxId = enqueued.created ? enqueued.job?.id ?? null : null;
     }
 
     return { result, emailOutboxId };
   });
 
+  refreshRefundListings(committed.result);
   if (committed.emailOutboxId) {
     await processEmailOutboxJobById(committed.emailOutboxId);
   }
