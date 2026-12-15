@@ -190,19 +190,7 @@ export function participantOrderItemsFromValue(value: unknown): ParticipantOrder
   });
 }
 
-function baseDetail(value: Record<string, unknown>): ParticipantOrderDetailBase {
-  const id = requiredText(value.order_id, "order id", 191);
-  if (!ID_PATTERN.test(id)) throw new TypeError("Order detail order id is invalid");
-  const currency = requiredText(value.currency, "currency", 3).toLowerCase();
-  if (!CURRENCY_PATTERN.test(currency)) throw new TypeError("Order detail currency is invalid");
-  const fulfillmentMethod = optionalText(value.fulfillment_method, "fulfillment method", 32);
-  if (fulfillmentMethod != null && !FULFILLMENT_METHODS.has(fulfillmentMethod)) {
-    throw new TypeError("Order detail fulfillment method is invalid");
-  }
-  const fulfillmentStatus = requiredText(value.fulfillment_status, "fulfillment status", 32);
-  if (!FULFILLMENT_STATUSES.has(fulfillmentStatus)) {
-    throw new TypeError("Order detail fulfillment status is invalid");
-  }
+export function participantPaymentFromRow(value: Record<string, unknown>) {
   const sellerRefundState = requiredText(value.seller_refund_state, "refund state", 32);
   if (!REFUND_STATES.has(sellerRefundState as SellerRefundDisplayState)) {
     throw new TypeError("Order detail refund state is invalid");
@@ -217,6 +205,26 @@ function baseDetail(value: Record<string, unknown>): ParticipantOrderDetailBase 
     throw new TypeError("Order detail refund amount is inconsistent");
   }
 
+  return {
+    reviewNeeded: requiredBoolean(value.review_needed, "review flag"),
+    sellerRefundState: sellerRefundState as SellerRefundDisplayState,
+    sellerRefundAmountCents,
+  };
+}
+
+function baseDetail(value: Record<string, unknown>): ParticipantOrderDetailBase {
+  const id = requiredText(value.order_id, "order id", 191);
+  if (!ID_PATTERN.test(id)) throw new TypeError("Order detail order id is invalid");
+  const currency = requiredText(value.currency, "currency", 3).toLowerCase();
+  if (!CURRENCY_PATTERN.test(currency)) throw new TypeError("Order detail currency is invalid");
+  const fulfillmentMethod = optionalText(value.fulfillment_method, "fulfillment method", 32);
+  if (fulfillmentMethod != null && !FULFILLMENT_METHODS.has(fulfillmentMethod)) {
+    throw new TypeError("Order detail fulfillment method is invalid");
+  }
+  const fulfillmentStatus = requiredText(value.fulfillment_status, "fulfillment status", 32);
+  if (!FULFILLMENT_STATUSES.has(fulfillmentStatus)) {
+    throw new TypeError("Order detail fulfillment status is invalid");
+  }
   const detail = {
     id,
     createdAt: dateFromEpochMillis(value.created_at_epoch_millis, "created time"),
@@ -240,7 +248,6 @@ function baseDetail(value: Record<string, unknown>): ParticipantOrderDetailBase 
     ),
     shippingCarrier: optionalText(value.shipping_carrier, "shipping carrier", 100),
     shippingService: optionalText(value.shipping_service, "shipping service", 100),
-    reviewNeeded: requiredBoolean(value.review_needed, "review flag"),
     giftNote: optionalText(value.gift_note, "gift note", 500),
     giftWrapping: requiredBoolean(value.gift_wrapping, "gift wrapping flag"),
     giftWrappingPriceCents: optionalSafeInteger(
@@ -259,8 +266,7 @@ function baseDetail(value: Record<string, unknown>): ParticipantOrderDetailBase 
     shipToState: optionalText(value.ship_to_state, "ship-to state", 50),
     shipToPostalCode: optionalText(value.ship_to_postal_code, "ship-to postal code", 20),
     shipToCountry: optionalText(value.ship_to_country, "ship-to country", 2),
-    sellerRefundState: sellerRefundState as SellerRefundDisplayState,
-    sellerRefundAmountCents,
+    ...participantPaymentFromRow(value),
     items: participantOrderItemsFromValue(value.items),
   };
   if (

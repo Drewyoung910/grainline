@@ -5,9 +5,9 @@ Status: accepted in production as an application-authority proof. Exact main
 separate read-only production proof passed. No database or provider state
 changed.
 
-## Purpose
+## Historical purpose
 
-`OrderPaymentEvent` still has RLS disabled and the pooled runtime still retains
+At the time of this proof, `OrderPaymentEvent` had RLS disabled and the pooled runtime retained
 predecessor table CRUD. Before those grants can be revoked, the application
 must prove that neither the currently deployed source nor the activation-source
 tree reaches the base table directly. This is an application-authority claim,
@@ -21,32 +21,33 @@ deployment `dpl_Coyjd6rTXteBV9e4QZtZGFDaiEYc`, all four canonical aliases and
 canonical health remain accepted. That drain deliberately made no
 zero-direct-access claim.
 
-## Closed application inventory
+## Closed application inventory for the December 14 candidate
 
 `scripts/verify-order-payment-event-zero-direct-access.mjs` scans every tracked
-JavaScript and TypeScript source file, not a hand-selected directory. The local
-proof currently scans 738 files. It pins exactly 12 files that mention
+JavaScript and TypeScript source file, not a hand-selected directory. It pins exactly 15 files that mention
 `OrderPaymentEvent`, `orderPaymentEvent` or `paymentEvents`; any additional or
 missing reference fails closed.
 
-Exactly seven application consumers import the fixed read-authority module:
+Exactly ten application consumers import the fixed read-authority module.
 
-- `src/app/account/orders/page.tsx`;
-- `src/app/account/page.tsx`;
-- `src/app/admin/orders/[id]/page.tsx`;
-- `src/app/api/account/export/route.ts`;
-- `src/app/dashboard/orders/[id]/page.tsx`;
-- `src/app/dashboard/orders/page.tsx`;
-- `src/app/dashboard/sales/[orderId]/page.tsx`; and
-- `src/app/dashboard/sales/page.tsx`.
+- `src/app/account/orders/page.tsx`
+- `src/app/account/page.tsx`
+- `src/app/admin/orders/[id]/page.tsx`
+- `src/app/api/account/export/route.ts`
+- `src/app/dashboard/orders/[id]/page.tsx`
+- `src/app/dashboard/orders/page.tsx`
+- `src/app/dashboard/sales/[orderId]/page.tsx`
+- `src/app/dashboard/sales/page.tsx`
+- `src/lib/orderCheckoutReceiptAuthority.ts`
+- `src/lib/workshopData.ts`
 
-Those consumers use only five pinned database operations:
+Those consumers use five pinned database operations.
 
-- `grainline_order_payment_buyer_refund_outcomes`;
-- `grainline_order_payment_seller_refund_outcomes`;
-- `grainline_order_payment_buyer_export_page`;
-- `grainline_order_payment_seller_export_page`; and
-- `grainline_order_payment_staff_timeline`.
+- `grainline_order_payment_buyer_refund_outcomes`
+- `grainline_order_payment_seller_refund_outcomes`
+- `grainline_order_payment_buyer_export_page`
+- `grainline_order_payment_seller_export_page`
+- `grainline_order_payment_staff_timeline`
 
 The remaining five reference files contain only the fixed authority module,
 display/state helpers, one Prisma input type and an invariant comment. They do
@@ -55,12 +56,12 @@ not query the base table.
 The verifier rejects direct Prisma delegate properties, computed delegate
 properties, destructured delegates, quoted or unquoted raw-table SQL, and
 Prisma `Order.paymentEvents` relation selections. It also proves the exact
-authority consumer set, reference-file set and five operation names. Both
-currently deployed source `ce7550dae6c417440230f4d596f2239393075f31`
-and the local operator tree return zero direct-access matches with the same
-closed inventory.
+authority consumer set, reference-file set and five operation names. In the historical proof, both
+then-deployed source `ce7550dae6c417440230f4d596f2239393075f31`
+and the operator tree returned zero direct-access matches with the same
+closed inventory. The earlier result does not cover this candidate. Repeat the check against matching deployments before relying on it.
 
-## Exact production proof contract
+## Historical production proof contract
 
 `scripts/order-payment-event-zero-direct-access-production-proof.mjs` is
 read-only with respect to GitHub, Vercel and production. It may write only one

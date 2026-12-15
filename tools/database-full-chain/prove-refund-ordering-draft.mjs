@@ -1,6 +1,7 @@
 // PostgreSQL 17 only, after applying the chain to a marked, empty test DB.
 // No network provider. The owner seeds and inspects. A separate runtime login
 // executes the unchanged application wrapper under the database permissions.
+import { receiptPage } from "../../tests/helpers/checkout-receipt-page.mjs";
 import * as staffForm from "../../src/lib/staffFormText.ts";
 import assert from "node:assert/strict";
 import * as pin from "../../src/lib/adminPin.ts";
@@ -57,6 +58,14 @@ runtime.username = "grainline_app_runtime";
 runtime.password = randomUUID();
 const app = new PrismaClient({ adapter: new PrismaPg({ connectionString: runtime.href }) });
 const draft = readFileSync("docs/rls-drafts/refund-observation-order.sql", "utf8");
+
+const receipts = receiptPage(app);
+async function assertBuyerReceipt(id, expected) {
+  const html = await receipts.render("buyer", ["cs_" + id], 12999);
+  assert.match(html, expected);
+  assert.match(html, /Original charge/);
+  assert.doesNotMatch(html, /href="\/cart"|Thanks for buying handmade|has been paid/);
+}
 
 async function order(id) {
   await owner.query("BEGIN");
@@ -1349,6 +1358,7 @@ async function provePendingUpdate(id, refund, staffClient) {
   const seller = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_seller_refund_outcomes('maker',ARRAY[${id}])`;
   assert.deepEqual(buyer, seller);
   assert.equal(orderPaymentRefundOutcomesFromRows(buyer).get(id).status, "needs_review");
+  await assertBuyerReceipt(id, /Refund needs review/);
   assert.equal((await readStaffOrderDetail("admin", id, staffClient)).reviewVersion, null);
   assert.equal(await ship(id), "refunded");
   assert.deepEqual((await owner.query(`SELECT status FROM public."OrderPaymentEvent"
@@ -2755,6 +2765,30 @@ try {
   assert.equal(await ship("individual"), "refunded");
   const [final] = await app.$queryRaw`SELECT status FROM public.grainline_order_payment_buyer_refund_outcomes('buyer', ARRAY['individual'])`;
   assert.equal(final.status, "succeeded");
+  await assertBuyerReceipt("individual", /Fully refunded/);
+  await assertBuyerReceipt("normal", /Refund processing/);
+  await assertBuyerReceipt("partial", /Partially refunded/);
+  const group = await receipts.render("buyer", ["cs_individual", "cs_normal", "cs_partial"], 12999);
+  assert.match(group, /Original charges[\s\S]*cents-38997/);
+  for (const label of ["Partially refunded", "Fully refunded", "Refund processing"]) {
+    assert.equal(group.split(label).length, 2);
+  }
+  assert.deepEqual(await receipts.read("maker", ["cs_individual", "cs_normal", "cs_partial"]), []);
+  const sessions = ["cs_partial", "cs_missing", "cs_normal", "cs_individual"];
+  const sparse = await receipts.read("buyer", sessions);
+  assert.equal(sparse.length, 3);
+  assert.deepEqual(sparse.map(row => sessions[row.paymentIndex]), sparse.map(row => "cs_" + row.id));
+  const incomplete = await receipts.render("buyer", sessions, 12999);
+  assert.match(incomplete, /1 receipt is unavailable right now/);
+  assert.match(incomplete, /cents-38997/);
+  assert.doesNotMatch(incomplete, /href="\/cart"|cs_missing/);
+  const fullGroup = Array.from({ length: 20 }, (_, i) => "cs_receipt" + i);
+  for (const session of fullGroup) await order(session.slice(3));
+  const twenty = await receipts.render("buyer", fullGroup, 12999);
+  assert.match(twenty, /20 payments confirmed/);
+  assert.match(twenty, /cents-259980/);
+  assert.equal(twenty.match(/href="\/dashboard\/orders\/receipt[0-9]+"/g)?.length, 20);
+  console.log("PG17 buyer receipts distinguished full, partial and unconfirmed refunds after late events and rendered 20 orders");
   await order("unchanged");
   await observe("unchanged", "a", now, 500, 500);
   const equal = await prepare("unchanged", "b", now + 1, 500, 500);

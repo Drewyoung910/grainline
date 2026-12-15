@@ -1,4 +1,6 @@
-import { participantOrderItemsFromValue, type ParticipantOrderItem } from "./orderParticipantDetailState.ts";
+import { orderPaymentPresentationLabel, orderPaymentPresentationState, isFinalRefundStatus } from "./orderPaymentPresentation.ts";
+import { orderTotalCents } from "./orderTotals.ts";
+import { participantPaymentFromRow, participantOrderItemsFromValue, type ParticipantOrderItem } from "./orderParticipantDetailState.ts";
 import { isTextWithinCodePointRange } from "./textLength.ts";
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
@@ -6,8 +8,9 @@ const CURRENCY_PATTERN = /^[A-Za-z]{3}$/;
 const MAX_EPOCH_MILLIS = 253402300799999;
 const MAX_CENTS = Number.MAX_SAFE_INTEGER;
 
-export type OrderCheckoutReceipt = Readonly<{
+type ReceiptLines = Readonly<{
   id: string;
+  paymentIndex: number;
   createdAt: Date;
   paidAt: Date;
   currency: string;
@@ -19,6 +22,41 @@ export type OrderCheckoutReceipt = Readonly<{
   buyerLabel: string | null;
   items: ParticipantOrderItem[];
 }>;
+
+type Payment = ReturnType<typeof participantPaymentFromRow>;
+type Refund = { amountCents: number | null; status: string | null; currency: string };
+export type OrderCheckoutReceipt = ReceiptLines & { notice: string | null };
+
+// A receipt shows the original charge. Only confirmed, consistent evidence
+// can describe how much was returned. Never expose private review reasons.
+export function presentCheckoutReceipt(
+  { reviewNeeded, sellerRefundState, sellerRefundAmountCents, ...receipt }: ReceiptLines & Payment,
+  refund?: Refund,
+): OrderCheckoutReceipt {
+  const total = orderTotalCents(receipt);
+  if (!Number.isSafeInteger(total)) throw new TypeError("Checkout receipt total is invalid");
+  const amount = refund?.amountCents;
+  const final = isFinalRefundStatus(refund?.status);
+  const needsReview = sellerRefundState === "AMBIGUOUS"
+    || (refund && refund.currency !== receipt.currency)
+    || (final && (!amount || amount > total || (sellerRefundAmountCents != null && sellerRefundAmountCents !== amount)));
+  if (needsReview) return { ...receipt, notice: "Refund needs review" };
+  if (!refund && sellerRefundState === "RECORDED") {
+    return { ...receipt, notice: "Refund recorded" };
+  }
+  const state = orderPaymentPresentationState({
+    paid: true,
+    claimPending: sellerRefundState === "PROCESSING",
+    orderTotalCents: total,
+    refundAmountCents: amount,
+    refundRecorded: sellerRefundState === "RECORDED",
+    providerRefundStatus: refund?.status,
+  });
+  const notice = state === "PAID"
+    ? (reviewNeeded ? "Order under review" : null)
+    : orderPaymentPresentationLabel(state, refund?.status);
+  return { ...receipt, notice };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -56,7 +94,7 @@ function dateFromEpochMillis(value: unknown, label: string) {
   return new Date(safeInteger(value, label, 0, MAX_EPOCH_MILLIS));
 }
 
-function receiptFromRow(value: unknown): OrderCheckoutReceipt {
+function receiptFromRow(value: unknown): ReceiptLines & Payment {
   if (!isRecord(value)) throw new TypeError("Checkout receipt row is invalid");
   const id = requiredText(value.order_id, "order id", 191);
   if (!ID_PATTERN.test(id)) throw new TypeError("Checkout receipt order id is invalid");
@@ -80,7 +118,9 @@ function receiptFromRow(value: unknown): OrderCheckoutReceipt {
     throw new TypeError("Checkout receipt item subtotal is inconsistent");
   }
   return {
+    ...participantPaymentFromRow(value),
     id,
+    paymentIndex: safeInteger(value.payment_index, "payment index", 0, 49),
     createdAt: dateFromEpochMillis(value.created_at_epoch_millis, "created time"),
     paidAt: dateFromEpochMillis(value.paid_at_epoch_millis, "paid time"),
     currency,
@@ -101,7 +141,7 @@ function receiptFromRow(value: unknown): OrderCheckoutReceipt {
   };
 }
 
-export function orderCheckoutReceiptsFromRows(values: unknown[]): OrderCheckoutReceipt[] {
+export function orderCheckoutReceiptsFromRows(values: unknown[]) {
   if (!Array.isArray(values) || values.length > 50) {
     throw new TypeError("Checkout receipt result is invalid");
   }

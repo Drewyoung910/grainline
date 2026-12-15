@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
-import { orderCheckoutReceiptsFromRows } from "@/lib/orderCheckoutReceiptState";
+import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
+import { orderCheckoutReceiptsFromRows, presentCheckoutReceipt } from "@/lib/orderCheckoutReceiptState";
 
 type OrderCheckoutReceiptClient = Pick<Prisma.TransactionClient, "$queryRaw">;
 const CHECKOUT_SESSION_ID_PATTERN = /^cs_.{1,252}$/;
@@ -30,15 +31,29 @@ export async function readBuyerCheckoutReceipts(
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
   const sessionIds = normalizedSessionIds(sessionIdInputs);
   const sessionIdsSql = Prisma.sql`ARRAY[${Prisma.join(sessionIds)}]::text[]`;
+  // The receipt projection intentionally omits Stripe IDs. Keep the position
+  // of each verified input even if a sibling is absent or rows sort differently.
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT order_id, created_at_epoch_millis, paid_at_epoch_millis,
-           currency, items_subtotal_cents, shipping_title,
-           shipping_amount_cents, tax_amount_cents,
-           gift_wrapping_price_cents, buyer_label, items
-      FROM public.grainline_order_buyer_receipts_by_sessions(
-        ${actorUserId},
-        ${sessionIdsSql}
-      )
+    SELECT session.position - 1 AS payment_index,
+           r.order_id, r.created_at_epoch_millis, r.paid_at_epoch_millis,
+           r.currency, r.items_subtotal_cents, r.shipping_title,
+           r.shipping_amount_cents, r.tax_amount_cents,
+           r.gift_wrapping_price_cents, r.buyer_label, r.items,
+           d.review_needed, d.seller_refund_state, d.seller_refund_amount_cents
+      FROM pg_catalog.unnest(${sessionIdsSql}) WITH ORDINALITY AS session(id, position)
+      CROSS JOIN LATERAL public.grainline_order_buyer_receipts_by_sessions(
+        ${actorUserId}, ARRAY[session.id]::text[]
+      ) AS r
+      LEFT JOIN LATERAL public.grainline_order_buyer_detail_v4(
+        ${actorUserId}, r.order_id
+      ) AS d ON d.order_id = r.order_id
+     ORDER BY r.created_at_epoch_millis DESC, r.order_id DESC
   `);
-  return orderCheckoutReceiptsFromRows(rows);
+  const receipts = orderCheckoutReceiptsFromRows(rows);
+  const positions = new Set(receipts.map(r => r.paymentIndex));
+  if (positions.size !== receipts.length || receipts.some(r => r.paymentIndex >= sessionIds.length)) {
+    throw new Error("Unexpected receipt position");
+  }
+  const refunds = await buyerRefundOutcomes(actorUserId, receipts.map(r => r.id), client);
+  return receipts.map(receipt => presentCheckoutReceipt(receipt, refunds.get(receipt.id)));
 }

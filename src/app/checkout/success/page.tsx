@@ -40,6 +40,12 @@ function ReceiptLines({
   });
   return (
     <>
+      {order.notice && (
+        <div className="space-y-1 bg-stone-100 px-4 py-3 text-sm">
+          <p className="font-medium">{order.notice}</p>
+          <p>Open the order for updates. Please don’t pay again.</p>
+        </div>
+      )}
       <ul className="divide-y divide-neutral-100">
         {order.items.map((item) => {
           const image = item.snapshot.imageUrls[0];
@@ -109,7 +115,7 @@ function ReceiptLines({
           <>
             <hr className="my-1" />
             <div className="flex items-center justify-between text-base">
-              <div className="text-neutral-800">Total charged</div>
+              <div className="text-neutral-800">{order.notice ? "Original charge" : "Total charged"}</div>
               <div className="font-semibold">{fmtMoney(orderTotalCents, orderCurrency)}</div>
             </div>
           </>
@@ -154,10 +160,13 @@ export default async function CheckoutSuccessPage({
 
   // Share a deadline across the primary read and the bounded extra reads.
   const deadline = Date.now() + 10_000;
-  function retrieveSession(id: string) {
+  const charges = new Map<string, { amount: number | null; currency: string | null }>();
+  async function retrieveSession(id: string) {
     const timeout = Math.min(5_000, deadline - Date.now());
     if (timeout <= 0) throw new Error("Receipt verification timed out");
-    return stripe.checkout.sessions.retrieve(id, {}, { timeout, maxNetworkRetries: 0 });
+    const session = await stripe.checkout.sessions.retrieve(id, {}, { timeout, maxNetworkRetries: 0 });
+    charges.set(id, { amount: session.amount_total, currency: session.currency });
+    return session;
   }
 
   let s: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
@@ -219,6 +228,7 @@ export default async function CheckoutSuccessPage({
       : readBuyerCheckoutReceipts(me.id, [sessionId]);
   let orders: OrderCheckoutReceipt[];
   let readFailed = false;
+  let chargeMismatch = false;
   try {
     orders = await readRequestedReceipts();
     if (!orders.length) {
@@ -229,15 +239,30 @@ export default async function CheckoutSuccessPage({
     }
     // Each order has a unique checkout session. Never total an inconsistent result.
     if (orders.length > sessionIds.length) throw new Error("Unexpected receipt count");
+    // Only IDs accepted by the group check can contribute. The combined sum
+    // alone could conceal offsetting discrepancies between two makers.
+    let combined = 0;
+    for (const order of orders) {
+      const charge = charges.get(sessionIds[order.paymentIndex]);
+      const total = calculateOrderTotalCents(order);
+      combined += total;
+      if (!charge || !Number.isSafeInteger(charge.amount) || !Number.isSafeInteger(combined)
+        || charge.amount !== total || charge.currency !== order.currency) {
+        chargeMismatch = true;
+        throw new Error("Receipt does not match payment");
+      }
+    }
   } catch {
     // Receipt validation and database failures are not proof of an empty
     // order list. Keep the verified payment count but never infer a total.
-    logServerError(new Error("Buyer receipt lookup failed"), { source: "checkout_receipt_read" });
+    logServerError(new Error(chargeMismatch ? "Buyer receipt amount or currency mismatch" : "Buyer receipt lookup failed"),
+      { source: "checkout_receipt_read" });
     orders = [];
     readFailed = true;
   }
 
   const pendingCount = sessionIds.length - orders.length;
+  const hasNotice = orders.some(order => order.notice);
   const waiting = pendingCount > 0 || unconfirmedCount > 0;
   const notice = receiptNotice(missingShops, !waiting);
   const confirmation = (
@@ -247,21 +272,25 @@ export default async function CheckoutSuccessPage({
   );
   const status = waiting ? (
     <div className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-      {readFailed ? (
+      {chargeMismatch ? (
+        <p>We couldn’t load a receipt that matches your payment.</p>
+      ) : readFailed ? (
         <p>We couldn’t load your receipts. Refresh this page to try again.</p>
       ) : (
-        pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being recorded.</p>
+        pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "receipt is" : "receipts are"} unavailable right now.</p>
       )}
       {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet.</p>}
-      <p>Please don’t pay again. If an order is missing,{" "}
-        <Link href="/support" className="underline underline-offset-4">contact support</Link>.
-      </p>
+      <p>Please don’t pay again. {chargeMismatch ? (
+        <Link href="/support" className="underline underline-offset-4">Contact support</Link>
+      ) : (
+        <>If an order is missing, <Link href="/support" className="underline underline-offset-4">contact support</Link>.</>
+      )}</p>
     </div>
   ) : null;
 
   // A missing maker can mean a separate unpaid shop, a delayed order or
   // incomplete history. Offer cart review only after all known orders arrive.
-  const canReviewCart = !waiting && !partial &&
+  const canReviewCart = !waiting && !partial && !hasNotice &&
     (missingShops || sessionMetadata.otherMakersInCart === "true");
   const actions = (
     <div className="flex flex-wrap gap-3">
@@ -280,7 +309,7 @@ export default async function CheckoutSuccessPage({
     return (
       <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
         <header className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold">Payment successful!</h1>
+          <h1 className="font-display text-2xl font-semibold">Payment received</h1>
           {confirmation}
         </header>
         {status}
@@ -304,7 +333,7 @@ export default async function CheckoutSuccessPage({
       <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
         <CartCountRefresh recordedOrders={orders.length} />
         <header className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
+          <h1 className="font-display text-2xl font-semibold">{hasNotice || waiting ? "Payment receipts" : "Thanks for buying handmade."}</h1>
           {confirmation}
         </header>
         {status}
@@ -323,6 +352,7 @@ export default async function CheckoutSuccessPage({
               {!hasMixedCurrencies && (waiting || partial || missingShops) && (
                 <div className="text-xs font-normal text-neutral-600">Recorded orders only</div>
               )}
+              {hasNotice && !hasMixedCurrencies && <div className="text-xs font-normal">Original charges</div>}
               {hasMixedCurrencies ? `${orders.length} receipts` : fmtMoney(totalChargedCents, currency)}
             </div>
           </div>
@@ -341,7 +371,10 @@ export default async function CheckoutSuccessPage({
                       </Link>
                       <div className="text-neutral-500"><LocalDate date={order.createdAt} /></div>
                     </div>
-                    <div className="font-semibold">{fmtMoney(orderTotalCents, orderCurrency)}</div>
+                    <div className="text-right font-semibold">
+                      {order.notice && <div className="text-xs font-normal">Original charge</div>}
+                      {fmtMoney(orderTotalCents, orderCurrency)}
+                    </div>
                   </div>
                   <ReceiptLines order={order} includeTotal={false} />
                 </div>
@@ -363,12 +396,12 @@ export default async function CheckoutSuccessPage({
     <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
       <CartCountRefresh recordedOrders={orders.length} />
       <header className="space-y-1">
-        <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
+        <h1 className="font-display text-2xl font-semibold">{hasNotice ? "Payment receipt" : "Thanks for buying handmade."}</h1>
         <p className="text-neutral-600 text-sm">
           <Link href={`/dashboard/orders/${order.id}`} prefetch={false} className="underline underline-offset-4">
             Order <span className="font-mono">#{order.id.slice(-8)}</span>
           </Link>{" "}
-          has been paid.
+          {!hasNotice && "has been paid."}
         </p>
       </header>
 
@@ -380,7 +413,10 @@ export default async function CheckoutSuccessPage({
             <div className="text-neutral-500"><LocalDate date={order.createdAt} /></div>
             <div className="text-xs text-neutral-500">Buyer: {order.buyerLabel ?? "Guest"}</div>
           </div>
-          <div className="text-sm font-semibold">{fmtMoney(totalChargedCents, currency)}</div>
+          <div className="text-right text-sm font-semibold">
+            {order.notice && <div className="text-xs font-normal">Original charge</div>}
+            {fmtMoney(totalChargedCents, currency)}
+          </div>
         </div>
         <ReceiptLines order={order} includeTotal />
       </section>

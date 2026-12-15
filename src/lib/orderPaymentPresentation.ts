@@ -16,8 +16,8 @@ export function orderPaymentPresentationState(input: {
   orderTotalCents: number;
   refundAmountCents: number | null | undefined;
   refundRecorded: boolean;
-  // Only order detail can distinguish an unconfirmed claim before a
-  // provider event exists. Its amount can be unknown even for a full refund.
+  // Detail pages and checkout receipts can see a claim before the first
+  // provider event. Its amount can be unknown even for a full refund.
   claimPending?: boolean;
   // Missing row (undefined) allows the legacy local record. A provider
   // row with no status (null) is still unconfirmed.

@@ -6,6 +6,7 @@ import pg from "pg";
 import { quoteUnitShipping } from "../../src/lib/unitShipping.ts";
 import { normalizeShippoRateObjectId } from "../../src/lib/stripeWebhookState.ts";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { receiptPage } from "../../tests/helpers/checkout-receipt-page.mjs";
 import { PrismaClient } from "@prisma/client";
 import { checkoutRouteFixture } from "../../tests/helpers/checkout-route-fixture.mjs";
 import { inspectPaidCheckouts } from "../../scripts/paid-checkout-inventory.mjs";
@@ -297,6 +298,7 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
     await proveGiftWrapping(owner, pay, prisma);
     const edit = await runtime();
     const seller = await seedSellerProfilePrivateFixture(owner, { suffix: "remainder" });
+    const receipt = receiptPage(prisma);
     for (const blocked of [false, true]) {
       const line = "line_" + blocked;
       const quantity = blocked ? 1 : 2;
@@ -399,10 +401,26 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       assert.equal((await compare()).matched, 1);
       const existing = async () => (await pay.query("SELECT outcome FROM public.grainline_stripe_checkout_order_existing($1,1,$2)", [f.eventId, f.sessionId])).rows[0].outcome;
       assert.equal(await existing(), blocked ? "retry" : "complete");
+      const render = () => receipt.render(f.buyerId, [f.sessionId], f.provider.chargedTotalCents);
+      assert.deepEqual(await receipt.read(seller.userId, [f.sessionId]), []);
+      const page = await render();
+      if (!blocked) {
+        assert.match(page, /Thanks for buying handmade/);
+        assert.match(page, new RegExp("cents-" + f.provider.chargedTotalCents));
+        assert.match(page, /Return to remaining makers/);
+      }
+
       if (blocked) {
         const claim = async () => (await pay.query("SELECT public.grainline_blocked_checkout_refund_claim_resume($1,1,$2,$3,650) AS claim", [f.eventId, f.sessionId, created.order_id])).rows[0].claim;
         const first = await claim();
         assert.equal(first.action, "claimed");
+        // The writer deliberately detaches blocked orders. Even a verified
+        // paid session cannot recover private details or the reason.
+        for (const hidden of [page, await render()]) {
+          assert.match(hidden, /receipt is unavailable right now/);
+          assert.match(hidden, /Please don’t pay again/);
+          assert.doesNotMatch(hidden, /Thanks for buying|cents-|href="\/cart"|Blocked Pair|Refund processing/);
+        }
         assert.equal(await existing(), "retry");
         const second = await claim();
         assert.equal(second.action, "replay");
@@ -444,6 +462,23 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
         const retained = await owner.query(`SELECT id, tracking FROM public."OrderPackage"
           WHERE "orderId"=$1 ORDER BY "itemId",unit`, [orderId]);
         assert.deepEqual(retained.rows, parcels.rows.map(({ id }, i) => ({ id, tracking: "PARCEL" + i })));
+        // Only the disposable fixture mutates state. Every render uses the app connection.
+        try {
+          await owner.query('UPDATE "Order" SET "reviewNeeded"=true WHERE id=$1', [orderId]);
+          const review = await render();
+          assert.match(review, /Order under review/);
+          await owner.query(`UPDATE "Order" SET "sellerRefundId"='pending',
+            "sellerRefundLockedAt"=CURRENT_TIMESTAMP WHERE id=$1`, [orderId]);
+          const held = await render();
+          assert.match(held, /Refund processing/);
+          for (const html of [review, held]) {
+            assert.match(html, /Original charge/);
+            assert.doesNotMatch(html, /Thanks for buying|has been paid|href="\/cart"/);
+          }
+        } finally {
+          await owner.query(`UPDATE "Order" SET "reviewNeeded"=false, "sellerRefundId"=NULL,
+            "sellerRefundLockedAt"=NULL WHERE id=$1`, [orderId]);
+        }
         console.log("PG17 mixed cart replay, retained per-unit dimensions and three shipment steps passed");
       }
       assert.deepEqual((await edit.query('SELECT quantity FROM "CartItem" WHERE id=$1', [line])).rows, [{ quantity: 3 - quantity }]);
