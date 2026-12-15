@@ -1956,6 +1956,8 @@ for (const [scenario, payload] of Object.entries({
   "unverified address state": { ...openCart, shippingAddress: { ...openCart.shippingAddress, state: "ZZ" } },
   "hold with delivery details": { ...openCart, holdOnly: true },
   "hold with a payment secret": { ...openCart, holdOnly: true, shippingAddress: null },
+  "fractional quantity": { ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], unitCount: 1.5 }] },
+  "zero quantity": { ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], unitCount: 0 }] },
   "invalid pickup marker": { ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], pickup: "false" }] },
   "partial lookup": { ...openCart, verificationRequired: true },
   "unrelated credential": { ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], secret: "cs_wrong_secret_example" }] },
@@ -5069,6 +5071,24 @@ test("a stalled address save leaves the buyer a way forward with no second save"
   await f.submit();
   assert.deepEqual(f.confirmations, [address]);
   assert.equal(f.requests.length, 1);
+});
+
+test("resumed cart shows the original units per maker and rejects a changed count on handoff", async t => {
+  const other = { ...nextShop, unitCount: 1 };
+  let lookup = { ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], unitCount: 3 }, other] };
+  const f = cartScreen(t, [line], () => response(lookup));
+  f.view();
+  await flush();
+  assert.ok(f.view().some(n => n.props.children === "3 items in this payment"));
+  lookup = { ...verifiedNext, clientSecrets: [{ ...other, unitCount: 2 }] };
+  f.view().find(n => n.type === "panel").props.onComplete();
+  await flush();
+  assert.equal(f.view().some(n => n.type === "panel"), false);
+  lookup = { ...verifiedNext, clientSecrets: [other] };
+  f.view().find(n => n.props.children === "Check payment status").props.onClick();
+  await flush();
+  assert.ok(f.view().some(n => n.props.children === "1 item in this payment"));
+  assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, nextShop.secret);
 });
 
 test("resumed cart switches the pickup notice to the actual delivery address for the next shop", async t => {

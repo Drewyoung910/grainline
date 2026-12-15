@@ -336,13 +336,29 @@ test("cart reload keeps the cancellation handle but withholds changed order term
   const metadata = {
     ...delivery, buyerId: "buyer", cartId: "cart", sellerId: "seller", sellerStripeAccountId: "acct_active",
     checkoutLockKey: "lock:seller", checkoutPayloadHash: "A".repeat(32), checkoutReservationId: "reservation",
-    checkoutGroupId: resumeRoute().group, selectedRateObjectId: "ground",
+    checkoutGroupId: resumeRoute().group, selectedRateObjectId: "ground", cartUnitCount: "3",
   };
   const formHash = checkoutFormHash(metadata, expires_at, "usd");
   const config = { sellerId: "seller", sellerName: "Maker", sellerUserId: "maker", sessionId: "cs_1",
     clientSecret: "cs_1_secret_x", status: "open", paymentStatus: "unpaid", reservationId: "reservation", formHash };
+  for (const raw of ["0", "03", "1.5", "9007199254740992", ""]) {
+    const fields = { ...metadata, cartUnitCount: raw };
+    const f = resumeRoute({
+      sessionConfigs: [{ ...config, formHash: checkoutFormHash(fields, expires_at, "usd") }],
+      sessionOverrides: { metadata: fields, currency: "usd", expires_at },
+    });
+    const body = await (await f.get()).json();
+    assert.equal(body.holdOnly, true);
+    assert.deepEqual(body.clientSecrets, [{ sellerId: "seller", sessionId: config.sessionId }]);
+  }
+  const legacy = resumeRoute({ sessionConfigs: [{ ...config, formHash: undefined }],
+    sessionOverrides: { metadata, currency: "usd", expires_at } });
+  const original = (await (await legacy.get()).json()).clientSecrets[0];
+  assert.equal(original.secret, config.clientSecret);
+  assert.equal(original.unitCount, undefined);
   for (const [changed, valid] of [
     [{}, true], [{ expires_at: expires_at + 1 }, false],
+    [{ metadata: { ...metadata, cartUnitCount: "2" } }, false],
     [{ metadata: { ...metadata, quotedToLine1: "Other" } }, false],
     [{ metadata: { ...metadata, selectedRateObjectId: "pickup" } }, false],
   ]) {
@@ -352,6 +368,8 @@ test("cart reload keeps the cancellation handle but withholds changed order term
     const body = await response.json();
     assert.equal(body.clientSecrets[0].sessionId, config.sessionId);
     assert.equal(body.clientSecrets[0].secret, valid ? config.clientSecret : undefined);
+    assert.equal(body.clientSecrets[0].unitCount, valid ? 3 : undefined);
+    assert.doesNotMatch(await (await f.get("?open=1")).text(), /unitCount/);
     if (!valid) {
       assert.equal(body.holdOnly, true);
       assert.equal(body.shippingAddress, null);

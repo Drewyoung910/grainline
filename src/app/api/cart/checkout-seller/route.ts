@@ -377,7 +377,8 @@ export async function POST(req: Request) {
     // signed by /api/shipping/quote; clients cannot force the fallback objectId.
     const contextId = body.sellerId;
     const sellerDefaults = checkoutPrivateState;
-    const multipleUnits = resolvedSellerItems.reduce((n, item) => n + item.quantity, 0) > 1;
+    const cartUnitCount = resolvedSellerItems.reduce((n, item) => n + item.quantity, 0);
+    const multipleUnits = cartUnitCount > 1;
     const expectUnitPackages = PER_UNIT_SHIPPING === true && multipleUnits;
     const subjectHash = shippingRateSubjectHash({
       ...(expectUnitPackages ? { packagePlan: "unit-v1" } : {}),
@@ -699,6 +700,8 @@ export async function POST(req: Request) {
       giftNote: giftNote ?? "",
       giftWrapping: giftWrapping ? "true" : "false",
       giftWrappingPriceCents: giftWrapping ? String(giftWrappingPriceCents) : "",
+      // Stock reservations omit made-to-order pieces. Payment lines also include gift wrap.
+      cartUnitCount: String(cartUnitCount),
       cartSellerCount: String(cartSellerCount),
       ...(cartSellers.size > cartSellerCount ? { otherMakersInCart: "true" } : {}),
       multiSellerCheckout: cartSellerCount > 1 ? "true" : "false",

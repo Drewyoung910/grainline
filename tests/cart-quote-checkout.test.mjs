@@ -270,7 +270,21 @@ test("reordering cart lines, independent stock and one made-to-order piece per o
     const response = await f.post({ selectedRate: { ...rate, displayName: rate.label } });
     assert.equal(response.status, 200, JSON.stringify(await response.json()));
     assert.equal(f.state.createCalls, 1);
+    assert.equal(f.state.metadata.cartUnitCount, String(items.reduce((sum, item) => sum + item.quantity, 0)));
   }
+});
+
+test("cart payment counts made-to-order and stocked units without adding the gift wrap line", async () => {
+  const items = [line("oak", 2), line("maple", 1, { id: "table", listingType: "MADE_TO_ORDER", stockQuantity: 0 })];
+  for (const item of items) Object.assign(item.listing.seller, { offersGiftWrapping: true, giftWrappingPriceCents: 450 });
+  const { rates: [rate] } = await quote(items);
+  const f = checkout(items);
+  const reply = await f.post({ selectedRate: { ...rate, displayName: rate.label }, giftWrapping: true,
+    reviewedAmounts: { itemsCents: 15000, wrapCents: 450 } });
+  assert.equal(reply.status, 200, JSON.stringify(await reply.json()));
+  assert.equal(f.state.metadata.reservedStock, "chair:2");
+  assert.deepEqual(Array.from(f.state.lines, entry => entry.quantity), [2, 1, 1]);
+  assert.equal(f.state.metadata.cartUnitCount, "3");
 });
 
 const separateToken = { ...shippingToken, PER_UNIT_SHIPPING: true };
@@ -549,6 +563,7 @@ test("separate boxes share a service, use the slowest estimate and price all qua
   assert.equal(res.status, 200, JSON.stringify(await res.json()));
   assert.equal(f.state.shippingOptions.length, 1);
   const charge = f.state.shippingOptions[0].shipping_rate_data;
+  assert.equal(f.state.metadata.cartUnitCount, "3");
   assert.equal(charge.fixed_amount.amount, 14525);
   assert.equal(charge.display_name, "UPS Ground");
   assert.equal(charge.metadata.estDays, "6");
@@ -811,6 +826,7 @@ test("separate package checkout produces two sessions the direct receipt can ver
     });
     assert.equal(response.status, 200, JSON.stringify(await response.json()));
     assert.equal(fixture.state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, sellerId === "seller" ? 12200 : 6100);
+    assert.equal(fixture.state.metadata.cartUnitCount, sellerId === "seller" ? "2" : "1");
     assert.match(fixture.state.formHash, /^[A-Za-z0-9_-]{43}$/);
     formHashes.push(fixture.state.formHash);
   }
@@ -839,6 +855,7 @@ test("separate package checkout produces two sessions the direct receipt can ver
     assert.deepEqual(result.completedSellerIds, ["seller"]);
     assert.equal(result.clientSecrets.length, 1);
     assert.equal(result.clientSecrets[0].sellerId, "other");
+    assert.equal(result.clientSecrets[0].unitCount, 1);
     assert.equal(result.clientSecrets[0].secret, last.id + "_secret_fixture");
     assert.equal(result.receiptMayBePartial, undefined);
   }

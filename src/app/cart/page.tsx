@@ -236,6 +236,7 @@ type Group = {
   sellerName: string;
   currency: string;
   items: CartItem[];
+  unitCount: number;
   subtotalCents: number;
 };
 
@@ -252,6 +253,7 @@ type ClientSecretEntry = {
   secret: string;
   sessionId: string;
   pickup?: true;
+  unitCount?: number;
   resumed?: boolean;
   paymentSeen?: boolean;
   partialHistory?: boolean;
@@ -852,7 +854,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
         (step === "payment" && clientSecrets[0]?.paymentSeen);
       // Keep session identity and the observed choice even if another tab
       // temporarily splits the lookup across independent checkout groups.
-      const previous = new Map<string, { sellerId: string; pickup?: boolean; secret?: string; resumed?: boolean }>();
+      const previous = new Map<string, { sellerId: string; pickup?: boolean; unitCount?: number; secret?: string; resumed?: boolean }>();
       if (expectedId) {
         for (const form of clientSecrets) previous.set(form.sessionId, { ...form, pickup: form.pickup === true });
       } else if (heldCheckout) {
@@ -949,8 +951,9 @@ function CartPage({ resetCart, afterClear, viewerId }: {
         !Array.isArray(resumedSecrets) ||
         (holdOnly && (address !== null || !resumedSecrets.length)) ||
         !resumedSecrets.every(entry => acceptSeller(entry) && (holdOnly
-          ? entry.secret === undefined && entry.sellerName === undefined && entry.pickup === undefined
+          ? entry.secret === undefined && entry.sellerName === undefined && entry.pickup === undefined && entry.unitCount === undefined
           : (entry.pickup === undefined || entry.pickup === true) &&
+            (entry.unitCount === undefined || (Number.isSafeInteger(entry.unitCount) && entry.unitCount > 0)) &&
             typeof entry.sellerName === "string" && entry.sellerName.length > 0 &&
             clientSecretMatchesSession(entry.sessionId, entry.secret))) ||
         !Array.isArray(resumedCompletedIds) || !resumedCompletedIds.every(acceptId) ||
@@ -993,6 +996,8 @@ function CartPage({ resetCart, afterClear, viewerId }: {
         let pickup = prior ? prior.pickup : missingReply?.pickup;
         if (!holdOnly) {
           if (expectedId && prior?.secret !== entry.secret) throw new Error("Could not verify checkout form.");
+          if (prior?.unitCount !== undefined && entry.unitCount !== undefined && prior.unitCount !== entry.unitCount)
+            throw new Error("Could not verify checkout quantity.");
           if (pickup !== undefined && pickup !== (entry.pickup === true)) {
             setResumeIssue("delivery");
             return "failed";
@@ -1112,6 +1117,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
       setClientSecrets(resumedSecrets.map(entry => ({
         ...entry,
         ...(paymentSeen ? { paymentSeen: true } : {}),
+        unitCount: entry.unitCount ?? previous.get(entry.sessionId)?.unitCount,
         resumed: !submitted || previous.get(entry.sessionId)?.resumed === true,
         partialHistory: receiptMayBePartialRef.current,
         skippedGiftSellerIds,
@@ -2017,10 +2023,12 @@ function CartPage({ resetCart, afterClear, viewerId }: {
             sellerName: it.listing.sellerName || "Maker",
             currency: it.listing.currency || DEFAULT_CURRENCY,
             items: [],
+            unitCount: 0,
             subtotalCents: 0,
           };
         }
         acc[key].items.push(it);
+        acc[key].unitCount += it.quantity;
         acc[key].subtotalCents +=
           (it.livePriceCents ?? it.priceCents) * it.quantity;
         return acc;
@@ -2545,6 +2553,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
           sellerName: g.sellerName,
           secret: clientSecret,
           sessionId,
+          unitCount: g.unitCount,
           resumed: data.reused === true,
           ...(isPickupRateObjectId(rate.objectId) ? { pickup: true as const } : {}),
         });
@@ -3068,7 +3077,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
                   quoteBodyExtra={{
                     reviewedCart: g.items.map(({ id, quantity, priceVersion }) => ({ id, quantity, priceVersion })),
                   }}
-                  unitCount={g.items.reduce((total, item) => total + item.quantity, 0)}
+                  unitCount={g.unitCount}
                   disabled={creatingSession}
                   onSelect={(rate) => {
                     if (rate) {
@@ -3202,6 +3211,11 @@ function CartPage({ resetCart, afterClear, viewerId }: {
             </div>
           )}
 
+          {currentPayment.unitCount !== undefined && (
+            <p className="text-sm font-medium">
+              {currentPayment.unitCount === 1 ? "1 item in this payment" : `${currentPayment.unitCount} items in this payment`}
+            </p>
+          )}
           {currentPayment.resumed && (
             <p role="status" className="mb-3 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-sm text-neutral-700">
               You’re continuing an earlier checkout. Check the items, delivery details and total before paying.

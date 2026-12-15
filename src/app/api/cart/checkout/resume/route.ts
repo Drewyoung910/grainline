@@ -133,6 +133,7 @@ export async function GET(req: Request) {
       sellerName: string;
       secret: string;
       pickup?: true;
+      unitCount?: number;
       sessionId: string;
     }[] = [];
     // A finished payment can outlive its cart line. Use its group only
@@ -269,10 +270,16 @@ export async function GET(req: Request) {
         processingSessions.push({ sellerId, sessionId: session.id });
         continue;
       }
+      let unitCount: number | undefined;
       if (!openOnly) {
         // One summary covers every open payment. Once any shop disagrees
         // or lacks an address, keep this group cancellation-only.
         if (!matchesCheckoutForm(lock, session)) termsChanged = true;
+        else if (lock.formHash !== undefined && metadata.cartUnitCount !== undefined) {
+          const count = Number(metadata.cartUnitCount);
+          if (Number.isSafeInteger(count) && count > 0 && String(count) === metadata.cartUnitCount) unitCount = count;
+          else termsChanged = true;
+        }
         earliestExpiry = Math.min(earliestExpiry, session.expires_at);
         destinations.push({ sellerId, sellerStripeAccountId: metadata.sellerStripeAccountId, listingIds: seller.listingIds });
         const address = shippingAddressFromMetadata(metadata);
@@ -286,6 +293,7 @@ export async function GET(req: Request) {
         sellerId,
         sellerName: seller.name,
         secret: lock.clientSecret,
+        ...(unitCount !== undefined ? { unitCount } : {}),
         ...(isPickupRateObjectId(metadata.selectedRateObjectId) ? { pickup: true as const } : {}),
         sessionId: session.id,
       });
