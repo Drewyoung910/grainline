@@ -176,7 +176,7 @@ describe("client async guardrails", () => {
     assert.match(cartPage, /fetch\("\/api\/cart\/checkout\/resume",[\s\S]*?signal: checkoutSignal\("standard", signal\)/);
     assert.match(cartPage, /urlStep === "payment"[\s\S]*?resumeOpenCartCheckout\(controller\.signal\)/);
     assert.match(cartPage, /setShippingAddress\(\{ \.\.\.address, line2: address\.line2 \?\? "", phone: address\.phone \?\? "" \}\)/);
-    assert.match(cartPage, /setClientSecrets\(resumedSecrets\.map\(entry => \(\{\s*\.\.\.entry,\s*\.\.\.\(paymentSeen \? \{ paymentSeen: true \} : \{\}\),\s*resumed: !submitted \|\| previous\.get\(entry\.sessionId\)\?\.resumed === true,\s*partialHistory: receiptMayBePartialRef\.current,\s*skippedGiftSellerIds,\s*\}\)\)\)/);
+    assert.match(cartPage, /setClientSecrets\(resumedSecrets\.map\(entry => \(\{\s*\.\.\.entry,\s*\.\.\.\(paymentSeen \? \{ paymentSeen: true \} : \{\}\),\s*unitCount: entry\.unitCount \?\? previous\.get\(entry\.sessionId\)\?\.unitCount,\s*resumed: !submitted \|\| previous\.get\(entry\.sessionId\)\?\.resumed === true,\s*partialHistory: receiptMayBePartialRef\.current,\s*skippedGiftSellerIds,\s*\}\)\)\)/);
     assert.match(cartPage, /continuing an earlier checkout/);
     assert.match(cartPage, /setCompletedSessionIds\(new Set\(resumedCompletedIds\)\)/);
     assert.match(cartPage, /setStep\("payment"\)/);
@@ -328,8 +328,8 @@ describe("client async guardrails", () => {
     const reviews = source("src/components/ReviewItemClient.tsx");
 
     assert.match(openCase, /try \{[\s\S]*?await fetch\("\/api\/cases"/);
-    assert.match(openCase, /catch \{[\s\S]*?setError\("Failed to open case"\)/);
-    assert.match(openCase, /finally \{[\s\S]*?setLoading\(false\)/);
+    assert.match(openCase, /catch \{[\s\S]*?setPhase\("check"\)/);
+    assert.match(openCase, /Return to draft/);
     assert.match(reviews, /catch \{[\s\S]*?toast\("Failed", "error"\)/);
     assert.match(reviews, /catch \{[\s\S]*?toast\("Failed to reply", "error"\)/);
   });

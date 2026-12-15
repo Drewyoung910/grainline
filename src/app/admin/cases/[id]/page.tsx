@@ -333,6 +333,8 @@ export default async function AdminCaseDetailPage({
               Reply as Grainline Staff
             </p>
             <CaseReplyBox
+              key={caseRecord.id}
+              threadHref={`/admin/cases/${caseRecord.id}`}
               caseId={caseRecord.id}
               attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
             />

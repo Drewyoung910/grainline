@@ -493,6 +493,8 @@ export default async function SellerOrderDetailPage({
                 <p className="text-sm text-neutral-600">{caseReplyUnavailableMessage}</p>
               ) : (
                 <CaseReplyBox
+                  key={activeCase.id}
+                  threadHref={`/dashboard/sales/${order.id}`}
                   caseId={activeCase.id}
                   attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
                 />

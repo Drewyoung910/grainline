@@ -705,6 +705,8 @@ export default async function BuyerOrderDetailPage({
                 <p className="text-sm text-neutral-600">{caseReplyUnavailableMessage}</p>
               ) : (
                 <CaseReplyBox
+                  key={activeCase.id}
+                  threadHref={`/dashboard/orders/${order.id}`}
                   caseId={activeCase.id}
                   attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
                 />
@@ -746,7 +748,7 @@ export default async function BuyerOrderDetailPage({
         </section>
       ) : canOpenCase ? (
         <section>
-          <OpenCaseForm orderId={order.id} allowNotReceived={!isTerminal} />
+          <OpenCaseForm key={order.id} orderId={order.id} allowNotReceived={!isTerminal} />
         </section>
       ) : caseWindowClosed ? (
         <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
