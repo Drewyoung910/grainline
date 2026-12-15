@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
+import { checkoutRecoveryOptions } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { recordWebhookFailureSpike } from "@/lib/webhookFailureSpike";
 import { HTTP_STATUS } from "@/lib/httpStatus";
@@ -36,6 +37,7 @@ type StripeConnectV2NotificationEnvelope = StripeConnectV2AccountNotification & 
 };
 
 export async function POST(req: Request) {
+  const deadline = Date.now() + 20_000;
   const signature = (await headers()).get("stripe-signature");
   const secret = process.env.STRIPE_V2_WEBHOOK_SECRET;
 
@@ -203,18 +205,22 @@ export async function POST(req: Request) {
           await expireCheckoutSessionsForClosedAccount({
             sellerId: deauthorization.sellerProfileId,
             stripeAccountId: sourceObjectId,
+            deadline,
           });
         }
         return NextResponse.json({ received: true });
       }
 
-      const account = await stripe.accounts.retrieve(sourceObjectId);
+      const options = checkoutRecoveryOptions(deadline);
+      if (!options) throw new Error("Account refresh time limit reached");
+      const account = await stripe.accounts.retrieve(sourceObjectId, {}, options);
       await mirrorStripeChargesEnabled({
         accountId: sourceObjectId,
         account,
         route: "/api/stripe/webhook/v2",
         actorType: "webhook",
         actorId: stripeEventId,
+        deadline,
       });
 
       return NextResponse.json({ received: true });

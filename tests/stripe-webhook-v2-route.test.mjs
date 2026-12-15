@@ -64,7 +64,7 @@ describe("Stripe Connect v2 thin webhook route guardrails", () => {
       route.indexOf("if (!sourceObjectId)") < route.indexOf("beginStripeWebhookEvent("),
       "v2 account notifications without an account id should fail before lease acquisition",
     );
-    assert.match(route, /stripe\.accounts\.retrieve\(sourceObjectId\)/);
+    assert.match(route, /stripe\.accounts\.retrieve\(sourceObjectId, \{\}, options\)/);
     assert.match(route, /if \(stripeEventType === "v2\.core\.account\.closed"\)/);
     assert.match(
       route,
@@ -72,13 +72,13 @@ describe("Stripe Connect v2 thin webhook route guardrails", () => {
     );
     assert.ok(
       route.indexOf('if (stripeEventType === "v2.core.account.closed")') <
-        route.indexOf("const account = await stripe.accounts.retrieve(sourceObjectId)"),
+        route.indexOf("const account = await stripe.accounts.retrieve(sourceObjectId, {}, options)"),
       "terminal v2 account closure must not depend on retrieving an already-closed provider account",
     );
     assert.match(route, /expireCheckoutSessionsForClosedAccount\(\{[\s\S]*stripeAccountId: sourceObjectId/);
     assert.match(
       route,
-      /mirrorStripeChargesEnabled\(\{\s*accountId: sourceObjectId,\s*account,\s*route: "\/api\/stripe\/webhook\/v2",\s*actorType: "webhook",\s*actorId: stripeEventId,\s*\}\)/s,
+      /mirrorStripeChargesEnabled\(\{\s*accountId: sourceObjectId,\s*account,\s*route: "\/api\/stripe\/webhook\/v2",\s*actorType: "webhook",\s*actorId: stripeEventId,\s*deadline,\s*\}\)/s,
     );
 
     assert.match(mirror, /export async function mirrorStripeChargesEnabled/);

@@ -9,6 +9,7 @@ type BlockedPairTarget = {
 };
 
 type BlockedPairSessionDependencies<T extends BlockedPairCheckoutSession> = {
+  beforeSession?: () => void;
   list: (params: {
     created: { gte: number };
     limit: 100;
@@ -79,6 +80,8 @@ export async function expireBlockedPairCheckoutSessions<
       const sellerId = session.metadata?.sellerId;
       if (!buyerId || !sellerId || !targets.has(`${buyerId}\u0000${sellerId}`)) continue;
 
+      // Stop before the next session, never between expiry and restoration.
+      deps.beforeSession?.();
       result.checked += 1;
       let expired: T;
       try {

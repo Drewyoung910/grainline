@@ -1,3 +1,4 @@
+import * as concurrency from "../src/lib/concurrency.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as policy from "../src/lib/checkoutStockReservationRepairState.ts";
 import * as expiryState from "../src/lib/checkoutSessionExpiryState.ts";
@@ -96,12 +97,13 @@ function sweeps({ list = async () => ({ data: [example], has_more: false }), rep
     return transition;
   };
   const api = loadWithStubs("src/lib/checkoutSessionExpiry.ts", {
-    "@sentry/nextjs": { captureException: (_, ctx) => calls.reports.push(ctx.tags.source) },
+    "@sentry/nextjs": { captureMessage: (_, ctx) => calls.reports.push(ctx.tags.source) },
     "@/lib/stripe": { stripe: { checkout: { sessions: {
       list, expire: async id => { calls.expired.push(id); return reply; },
     } } } },
     "@/lib/checkoutSessionExpiryState": expiryState,
     "@/lib/checkoutStockReservationRepairState": policy,
+    "@/lib/concurrency": concurrency,
     "@/lib/checkoutStockRestore": {
       restoreBuyerExpiredCheckoutStockOnce: restore,
       restoreSellerExpiredCheckoutStockOnce: restore,

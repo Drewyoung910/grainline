@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import type Stripe from "stripe";
-import { matchesPaymentSession } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutRecoveryOptions, matchesPaymentSession } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { constructPrimaryStripeWebhookEvent } from "@/lib/stripeWebhookSignatureRotation.mjs";
 import { prisma } from "@/lib/db";
@@ -146,6 +146,7 @@ const STRIPE_DISPUTE_EVENT_TYPES = new Set([
   "charge.dispute.funds_reinstated",
 ]);
 export async function POST(req: Request) {
+  const accountDeadline = Date.now() + 40_000;
   const signature = (await headers()).get("stripe-signature");
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   const nextSecret = process.env.STRIPE_WEBHOOK_SECRET_NEXT;
@@ -1053,10 +1054,13 @@ export async function POST(req: Request) {
           // verification state. Only mirror charges_enabled into Grainline's
           // buyer-facing purchase gate. Retrieve the live account first so
           // delayed snapshot events cannot restore stale checkout availability.
-          const currentAccount = await stripe.accounts.retrieve(account.id);
+          const options = checkoutRecoveryOptions(accountDeadline);
+          if (!options) throw new Error("Account refresh time limit reached");
+          const currentAccount = await stripe.accounts.retrieve(account.id, {}, options);
           await mirrorStripeChargesEnabled({
             accountId: account.id,
             account: currentAccount,
+            deadline: accountDeadline,
             actorType: "webhook",
             actorId: event.id,
           });

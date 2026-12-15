@@ -15,6 +15,7 @@ function halfHourBucket(date = new Date()) {
 }
 
 export async function GET(request: NextRequest) {
+  const deadline = Date.now() + 45_000;
   if (!verifyCronRequest(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
   }
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
     if (!cronRun.acquired) return NextResponse.json(skippedCronRunResponse(cronRun));
 
     try {
-      const result = await processBanUserExternalSideEffectRepairBatch({ take: 20 });
+      const result = await processBanUserExternalSideEffectRepairBatch({ take: 20, deadline });
       await completeCronRun(cronRun, result);
       return NextResponse.json(result);
     } catch (error) {

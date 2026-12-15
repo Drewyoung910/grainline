@@ -394,7 +394,7 @@ export async function banUser({ userId, adminId, reason }: {
     return {
       clerkId: target.clerkId,
       banAuditLogId: banAuditLog.id,
-      sellerCheckoutExpiry: sellerProfile?.stripeAccountId
+      sellerCheckoutExpiry: sellerProfile
         ? { sellerId: sellerProfile.id, stripeAccountId: sellerProfile.stripeAccountId }
         : null,
       flaggedOpenOrders: flaggedOpenOrders.map((order) => ({
@@ -407,72 +407,85 @@ export async function banUser({ userId, adminId, reason }: {
   await invalidateAccountStateCache(clerkSync.clerkId, 'ban_user_account_state_cache_invalidate')
   revalidateAccountStateSearchCaches('ban_user_search_cache_revalidate', userId)
 
-  if (clerkSync.sellerCheckoutExpiry) {
+  // Begin sign-out independently of Stripe or buyer notifications. Still
+  // finish cleanup if Clerk fails, then tell the caller that sync failed.
+  async function syncClerk() {
     try {
-      const expiryResult = await expireOpenCheckoutSessionsForSeller({
-        ...clerkSync.sellerCheckoutExpiry,
-        source: 'ban_user',
-      })
-      // A completion record suppresses subsequent retries for this ban.
-      if (expiryResult.failed > 0) throw new Error("Seller checkout cleanup incomplete")
+      const result = await banClerkUserAndRevokeSessions(clerkSync.clerkId)
       await logClerkSyncResult({
         adminId,
-        action: 'BAN_USER_CHECKOUT_SESSIONS_EXPIRED',
+        action: 'BAN_USER_CLERK_SYNC',
         targetId: userId,
         originalActionId: clerkSync.banAuditLogId,
         metadata: {
-          ...clerkSync.sellerCheckoutExpiry,
-          ...expiryResult,
+          clerkUserId: clerkSync.clerkId,
+          revokedSessionCount: result.revokedSessionCount,
         },
       })
     } catch (error) {
       Sentry.captureException(error, {
-        tags: { source: 'ban_user_checkout_session_expiry' },
-        extra: { userId, adminId, ...clerkSync.sellerCheckoutExpiry },
+        tags: { source: 'ban_user_clerk_sync' },
+        extra: { userId, adminId, clerkUserId: clerkSync.clerkId },
       })
+      await logClerkSyncResult({
+        adminId,
+        action: 'BAN_USER_CLERK_SYNC_FAILED',
+        targetId: userId,
+        originalActionId: clerkSync.banAuditLogId,
+        metadata: {
+          clerkUserId: clerkSync.clerkId,
+          error: sanitizeEmailOutboxError(error),
+        },
+      })
+      throw error
     }
   }
 
-  // Best effort, and it reports its own failures. A session it misses expires
-  // within 31 minutes, and a payment on one is refunded automatically.
-  await expireOpenCheckoutSessionsForBuyer({ buyerId: userId, source: 'ban_user' })
-
-  await notifyBuyersOfBannedSellerOrders(
-    clerkSync.flaggedOpenOrders,
-    clerkSync.banAuditLogId,
-    userId,
-  )
-
-  try {
-    const result = await banClerkUserAndRevokeSessions(clerkSync.clerkId)
-    await logClerkSyncResult({
-      adminId,
-      action: 'BAN_USER_CLERK_SYNC',
-      targetId: userId,
-      originalActionId: clerkSync.banAuditLogId,
-      metadata: {
-        clerkUserId: clerkSync.clerkId,
-        revokedSessionCount: result.revokedSessionCount,
-      },
-    })
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: 'ban_user_clerk_sync' },
-      extra: { userId, adminId, clerkUserId: clerkSync.clerkId },
-    })
-    await logClerkSyncResult({
-      adminId,
-      action: 'BAN_USER_CLERK_SYNC_FAILED',
-      targetId: userId,
-      originalActionId: clerkSync.banAuditLogId,
-      metadata: {
-        clerkUserId: clerkSync.clerkId,
-        error: sanitizeEmailOutboxError(error),
-      },
-    })
-    throw new BanUserExternalSyncError("User was banned locally, but active Clerk sessions could not be revoked. Try the ban action again or contact support.")
+  async function expireSellerCheckouts() {
+    if (clerkSync.sellerCheckoutExpiry) {
+      try {
+        const expiryResult = await expireOpenCheckoutSessionsForSeller({
+          sellerId: clerkSync.sellerCheckoutExpiry.sellerId,
+          source: 'ban_user',
+        })
+        // A completion record suppresses subsequent retries for this ban.
+        if (expiryResult.failed > 0) throw new Error("Seller checkout cleanup incomplete")
+        await logClerkSyncResult({
+          adminId,
+          action: 'BAN_USER_CHECKOUT_SESSIONS_EXPIRED',
+          targetId: userId,
+          originalActionId: clerkSync.banAuditLogId,
+          metadata: {
+            ...clerkSync.sellerCheckoutExpiry,
+            ...expiryResult,
+          },
+        })
+      } catch (error) {
+        Sentry.captureException(error, {
+          tags: { source: 'ban_user_checkout_session_expiry' },
+          extra: { userId, adminId, ...clerkSync.sellerCheckoutExpiry },
+        })
+      }
+    }
   }
 
+  // A ban applies to the entire shop, including earlier account links.
+  const [clerk, ...cleanup] = await Promise.allSettled([
+    syncClerk(),
+    expireSellerCheckouts(),
+    expireOpenCheckoutSessionsForBuyer({ buyerId: userId, source: 'ban_user' }),
+    notifyBuyersOfBannedSellerOrders(clerkSync.flaggedOpenOrders, clerkSync.banAuditLogId, userId),
+  ])
+  if (cleanup.some(result => result.status === 'rejected')) {
+    try {
+      Sentry.captureMessage('Ban follow-up incomplete', { level: 'warning', tags: { source: 'ban_user_follow_up' } })
+    } catch {
+      // Reporting cannot change the outcome of a committed ban or its sign-out.
+    }
+  }
+  if (clerk.status === 'rejected') {
+    throw new BanUserExternalSyncError("User was banned locally, but active Clerk sessions could not be revoked. Try the ban action again or contact support.")
+  }
   await refreshRatingSummariesForReviewer(userId)
 }
 

@@ -1,3 +1,4 @@
+import * as concurrency from "../src/lib/concurrency.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -27,9 +28,11 @@ function load(path, dependencies, extraGlobals = {}) {
 function sessionSweep(pages, { expireFails = [], restoreFails = false } = {}) {
   const calls = { expired: [], restored: [], reported: [] };
   const remaining = [...pages];
+  const report = (_error, context) => calls.reported.push(context.tags.source);
   const exports = load("src/lib/checkoutSessionExpiry.ts", {
     "@/lib/checkoutStockReservationRepairState": policy,
-    "@sentry/nextjs": { captureException: (error, context) => calls.reported.push(context.tags.source) },
+    "@/lib/concurrency": concurrency,
+    "@sentry/nextjs": { captureMessage: report, captureException: report },
     "@/lib/stripe": {
       stripe: {
         checkout: {
@@ -82,15 +85,17 @@ test("one failure is reported and does not stop the rest of the sweep", async ()
   assert.deepEqual(calls.reported, ["ban_user_buyer_checkout_session_expire"]);
 });
 
-async function runBan({ shop = null, failed = 0 } = {}) {
+async function runBan({ shop = null, failed = 0, revokeFails = false } = {}) {
+  const order = [];
   const swept = [];
   const actions = [];
   let revoked = 0;
   let sellerSweeps = 0;
   const exports = load("src/lib/ban.ts", {
     "./checkoutSessionExpiry": {
-      expireOpenCheckoutSessionsForBuyer: async (input) => swept.push(input),
+      expireOpenCheckoutSessionsForBuyer: async (input) => { order.push("buyer"); swept.push(input); },
       expireOpenCheckoutSessionsForSeller: async () => {
+        order.push("seller");
         sellerSweeps++;
         return { checked: 1, expired: 1 - failed, failed };
       },
@@ -119,11 +124,17 @@ async function runBan({ shop = null, failed = 0 } = {}) {
       }),
     },
     "./banAuditMetadata": { buildBanAuditMetadata: () => ({}) },
-    "./clerkUserLifecycle": { banClerkUserAndRevokeSessions: async () => ({ revokedSessionCount: ++revoked }) },
+    "./clerkUserLifecycle": { banClerkUserAndRevokeSessions: async () => {
+      order.push("sign-out");
+      if (revokeFails) throw Error("unavailable");
+      return { revokedSessionCount: ++revoked };
+    } },
     "./db": { prisma: { adminAuditLog: { create: async () => ({ id: "log" }) } } },
   });
-  await exports.banUser({ userId: "buyer", adminId: "admin", reason: "reason" });
-  return { swept, actions, revoked, sellerSweeps };
+  const ban = exports.banUser({ userId: "buyer", adminId: "admin", reason: "reason" });
+  if (revokeFails) await assert.rejects(ban, /active Clerk sessions could not be revoked/);
+  else await ban;
+  return { swept, actions, revoked, sellerSweeps, order };
 }
 
 test("banning an account sweeps its checkouts as a buyer, even with no shop", async () => {
@@ -153,6 +164,7 @@ test("hiding a listing finds its checkout even past the first page of line items
   }));
   const exports = load("src/lib/checkoutSessionExpiry.ts", {
     "@/lib/checkoutStockReservationRepairState": policy,
+    "@/lib/concurrency": concurrency,
     "@/lib/stripe": {
       stripe: {
         checkout: {
@@ -160,7 +172,7 @@ test("hiding a listing finds its checkout even past the first page of line items
             list: async () => ({ data: [cart], has_more: false }),
             // What Stripe does: a retrieve expands only the first 10 lines.
             retrieve: async () => ({ line_items: { data: lines.slice(0, 10) } }),
-            listLineItems: async () => ({ data: lines }),
+            listLineItems: async () => ({ data: lines, has_more: false }),
             expire: async (id) => { expired.push(id); return { ...cart, status: "expired" }; },
           },
         },
@@ -178,4 +190,19 @@ test("hiding a listing finds its checkout even past the first page of line items
   });
   assert.equal(result.expired, 1);
   assert.deepEqual(expired, ["cs_cart"]);
+});
+
+test("a ban starts revocation before either sweep and still attempts both if sign-out fails", async () => {
+  for (const revokeFails of [false, true]) {
+    const { actions, order } = await runBan({ shop: { id: "seller", stripeAccountId: "acct" }, revokeFails });
+    assert.equal(order[0], "sign-out");
+    assert.deepEqual(order.slice(1).sort(), ["buyer", "seller"]);
+    assert.ok(actions.includes(revokeFails ? "BAN_USER_CLERK_SYNC_FAILED" : "BAN_USER_CLERK_SYNC"));
+  }
+});
+
+test("a ban also sweeps a disconnected shop with potentially payable older sessions", async () => {
+  const result = await runBan({ shop: { id: "shop", stripeAccountId: null } });
+  assert.equal(result.sellerSweeps, 1);
+  assert.ok(result.actions.includes("BAN_USER_CHECKOUT_SESSIONS_EXPIRED"));
 });

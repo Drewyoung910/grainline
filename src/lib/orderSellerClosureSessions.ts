@@ -1,5 +1,5 @@
 import type { CheckoutReservationTransition } from "./checkoutStockReservationAuthority.ts";
-import { assertSweepResolution, assertSweepSession, type SweepSession } from "./checkoutStockReservationRepairState.ts";
+import { assertSweepResolution, assertSweepSession, sameCheckoutIdentity, type SweepSession } from "./checkoutStockReservationRepairState.ts";
 
 // Provider orchestration only. Account identity is written by our checkout
 // routes from the same destination used for payment_intent_data, never a
@@ -7,6 +7,7 @@ import { assertSweepResolution, assertSweepSession, type SweepSession } from "./
 export type ClosureCheckoutSession = SweepSession;
 
 type ClosureSessionDependencies<T extends ClosureCheckoutSession> = {
+  beforeSession?: () => void;
   list: (params: {
     created: { gte: number };
     limit: 100;
@@ -57,6 +58,8 @@ export async function expireClosedSellerAccountSessions<T extends ClosureCheckou
         throw new Error("Seller closure found a payable session without account binding");
       }
       if (destination !== input.accountId) continue;
+      // Stop before the next session, never between expiry and restoration.
+      deps.beforeSession?.();
       result.checked += 1;
       let current = listed;
       if (current.status === "open") {
@@ -69,8 +72,7 @@ export async function expireClosedSellerAccountSessions<T extends ClosureCheckou
           current = await deps.retrieve(listed.id);
           if (current.status === "open") throw error;
         }
-        if (current.id !== listed.id || current.metadata?.sellerId !== input.sellerId ||
-            current.metadata.sellerStripeAccountId !== input.accountId) {
+        if (!sameCheckoutIdentity(listed, current)) {
           throw new Error("Seller closure session identity changed");
         }
         if (current.status === "complete") continue;

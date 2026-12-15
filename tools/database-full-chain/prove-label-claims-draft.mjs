@@ -1700,6 +1700,7 @@ async function packages(a, b, afterPause, installRefunds) {
   });
   const staffClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: staffUrl.href }) });
   connections.push({ end: () => staffClient.$disconnect() });
+  await proveBanCheckoutRepair(a.db, staffClient);
   const staffRead = () => staff.readStaffOrderDetail("agent", orderId, staffClient);
   const planned = await read();
   const voidQuery = "SELECT public.grainline_order_staff_package_void($1,$2,$3,$4) AS status";
@@ -2426,6 +2427,52 @@ async function labelReviewCount(db) {
 
 // Stop immediately after the durable claim. No catch or timeout handler ran.
 // Exercise the same owner lookup, provider scan and runtime writes as the CLI.
+// Only the disposable lab owner seeds fixtures. Run the actual repair job
+// through the staff connection, including its audit-based retry decision.
+async function proveBanCheckoutRepair(runtime, staffClient) {
+  await owner.query(`
+    INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"bannedAt","createdAt","updatedAt")
+      VALUES ('repairmaker','repairmaker','repair@example.test','Repair','USER',true,'2026-12-01 10:00:00',now(),now()),
+             ('repairadmin','repairadmin','repairadmin@example.test','Admin','ADMIN',false,null,now(),now());
+    INSERT INTO public."SellerProfile" (id,"userId","displayName","displayNameNormalized","createdAt","updatedAt")
+      VALUES ('repairshop','repairmaker','Repair Shop','repair shop',now(),now());
+    INSERT INTO public."SellerProfilePrivate" ("sellerProfileId","updatedAt")
+      VALUES ('repairshop',now()) ON CONFLICT DO NOTHING;
+    INSERT INTO public."AdminAuditLog" (id,"adminId",action,"targetType","targetId",metadata)
+      VALUES ('currentban','repairadmin','BAN_USER','USER','repairmaker',
+              '{"externalSyncVersion":1,"appliedBannedAt":"2026-12-01T10:00:00.000Z"}'),
+             ('previousban','repairadmin','BAN_USER','USER','repairmaker',
+              '{"externalSyncVersion":1,"appliedBannedAt":"2026-11-01T10:00:00.000Z"}')`);
+  await assert.rejects(runtime.query("SELECT * FROM public.grainline_admin_audit_ban_repair_candidates(100)"),
+    { code: "42501" });
+  const audit = loadWithStubs("src/lib/adminAuditLogAccess.ts", imports);
+  const attempt = { originalActionId: "currentban", targetId: "repairmaker" };
+  const revoked = [], shops = [];
+  const { processBanUserExternalSideEffectRepairBatch: run } = loadWithStubs("src/lib/banSideEffectRepair.ts", {
+    "@/lib/adminAuditLogAccess": audit,
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => staffClient },
+    "@/lib/userStaffAccess": loadWithStubs("src/lib/userStaffAccess.ts"),
+    "@/lib/banAuditMetadata": await import("../../src/lib/banAuditMetadata.ts"),
+    "@/lib/clerkUserLifecycle": { banClerkUserAndRevokeSessions: async id => {
+      revoked.push(id);
+      return { revokedSessionCount: 1 };
+    } },
+    "@/lib/checkoutSessionExpiry": { expireOpenCheckoutSessionsForSeller: async ({ sellerId }) => {
+      shops.push(sellerId);
+      return { checked: 1, expired: Number(shops.length > 1), failed: Number(shops.length === 1) };
+    } },
+  });
+  const state = () => audit.adminAuditLogBanRepairState(staffClient, attempt);
+  assert.equal((await run()).failed, 1);
+  assert.deepEqual(await state(), { latestSyncAction: "BAN_USER_CLERK_SYNC", checkoutExpired: false });
+  assert.equal((await run()).repaired, 1);
+  assert.deepEqual(await state(), { latestSyncAction: "BAN_USER_CLERK_SYNC", checkoutExpired: true });
+  assert.equal((await run()).skipped, 2);
+  assert.deepEqual(revoked, ["repairmaker"]);
+  assert.deepEqual(shops, ["repairshop", "repairshop"]);
+  console.log("PG17 staff ban repair skipped stale authority, retried disconnected shop and preserved sign-out");
+}
+
 async function interruptedWorker(a, b, staffDb, deps, emails, staff, staffClient) {
   const initialReviewCount = await labelReviewCount(a.db);
   await assert.rejects(labelReviewCount(staffDb), { code: "42501" });

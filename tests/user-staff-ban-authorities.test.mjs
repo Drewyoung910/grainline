@@ -36,7 +36,7 @@ async function asSession(database, role, callback) {
   }
 }
 
-async function createDatabase() {
+async function createDatabase({ disconnected = false } = {}) {
   const database = new PGlite();
   await database.exec(`
     CREATE ROLE grainline_app_runtime LOGIN NOINHERIT;
@@ -141,6 +141,10 @@ async function createDatabase() {
       ('seller_active', 'acct_private_test'),
       ('seller_banned_profile', 'acct_private_banned');
   `);
+  if (disconnected) {
+    await database.exec(`UPDATE public."SellerProfilePrivate" SET "stripeAccountId" = NULL
+      WHERE "sellerProfileId" = 'seller_banned_profile'`);
+  }
   return database;
 }
 
@@ -291,6 +295,22 @@ test("repair projection is bound to the exact active ban audit record", async ()
         'audit_banned_one', 'banned_one'
       )`)).rows;
       assert.equal(sellerRepair[0].stripeAccountId, "acct_private_banned");
+    });
+  } finally {
+    await database.close();
+  }
+});
+
+test("staff repair retains a disconnected shop without falling back to the obsolete public account", async () => {
+  const database = await createDatabase({ disconnected: true });
+  try {
+    await asSession(database, "grainline_staff_read_runtime", async () => {
+      const disconnected = (await database.query(`SELECT * FROM public.grainline_user_ban_repair_target(
+        'audit_banned_one', 'banned_one'
+      )`)).rows;
+      assert.equal(disconnected.length, 1);
+      assert.equal(disconnected[0].sellerProfileId, "seller_banned_profile");
+      assert.equal(disconnected[0].stripeAccountId, null);
     });
   } finally {
     await database.close();

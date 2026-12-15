@@ -20,6 +20,7 @@ export async function mirrorStripeChargesEnabled({
   route = "/api/stripe/webhook",
   actorType,
   actorId,
+  deadline,
 }: {
   accountId: string;
   account: { id: string; charges_enabled?: boolean | null; deleted?: unknown };
@@ -27,6 +28,7 @@ export async function mirrorStripeChargesEnabled({
   route?: string;
   actorType?: StripeAccountMirrorActorType;
   actorId?: string | null;
+  deadline?: number;
 }) {
   // An incomplete read must not disable checkout, expire sessions or notify
   // the maker. Terminal account closures have their own webhook handler.
@@ -99,7 +101,8 @@ export async function mirrorStripeChargesEnabled({
     }
     await expireOpenCheckoutSessionsForSeller({
       sellerId: seller.id,
-      stripeAccountId: seller.stripeAccountId,
+      stripeAccountId: accountId,
+      deadline,
       source: route === "/api/stripe/webhook/v2" ? "stripe_v2_charges_disabled" : "stripe_charges_disabled",
     });
     // Their shop just disappeared. A banned account is told through the ban instead.

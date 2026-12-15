@@ -196,11 +196,11 @@ describe("Stripe Connect v2 migration guardrails", () => {
     const webhook = source("src/app/api/stripe/webhook/route.ts");
     assert.match(webhook, /event\.type === "account\.updated"/);
     assert.match(webhook, /charges_enabled\?: boolean/);
-    assert.match(webhook, /const currentAccount = await stripe\.accounts\.retrieve\(account\.id\)/);
+    assert.match(webhook, /const currentAccount = await stripe\.accounts\.retrieve\(account\.id, \{\}, options\)/);
     assert.match(webhook, /accountId: account\.id,\s*account: currentAccount,/);
     assert.match(webhook, /mirrorStripeChargesEnabled/);
     assert.ok(
-      webhook.indexOf("const currentAccount = await stripe.accounts.retrieve(account.id)") <
+      webhook.indexOf("const currentAccount = await stripe.accounts.retrieve(account.id, {}, options)") <
         webhook.indexOf("await mirrorStripeChargesEnabled({", webhook.indexOf('event.type === "account.updated"')),
       "legacy account.updated snapshots should retrieve live account state before mirroring charges_enabled",
     );
@@ -212,7 +212,7 @@ describe("Stripe Connect v2 migration guardrails", () => {
     assert.match(v2Webhook, /stripe\.parseEventNotification\(body, signature, secret\)/);
     assert.match(v2Webhook, /isStripeConnectV2AccountEvent\(stripeEventType\)/);
     assert.match(v2Webhook, /stripeConnectV2AccountIdFromNotification\(notification\)/);
-    assert.match(v2Webhook, /stripe\.accounts\.retrieve\(sourceObjectId\)/);
+    assert.match(v2Webhook, /stripe\.accounts\.retrieve\(sourceObjectId, \{\}, options\)/);
     assert.match(v2Webhook, /mirrorStripeChargesEnabled/);
     assert.match(v2Webhook, /accountId: sourceObjectId,\s*account,/);
     assert.match(v2Webhook, /route: "\/api\/stripe\/webhook\/v2"/);

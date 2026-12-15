@@ -35,6 +35,7 @@ export async function deliver(payload, options = {}) {
     "next/server": { NextResponse: Response },
     "@/lib/db": { prisma: { ...db, $transaction: (run) => run(db) } },
     "@/lib/stripe": { stripe: {
+      accounts: { retrieve: options.accountLookup },
       webhooks: stripe.webhooks, events: { retrieve: async () => options.full },
       checkout: { sessions: {
         retrieve: async () => options.session ?? payload.data.object,
@@ -42,6 +43,7 @@ export async function deliver(payload, options = {}) {
           ? options.page(id, params) : { data: options.lines ?? [], has_more: false },
       } },
     } },
+    "@/lib/stripeWebhookMirror": { mirrorStripeChargesEnabled: options.mirror },
     "@/lib/stripeWebhookState": webhook,
     "@/lib/stripeWebhookEventState": lease,
     "@/lib/checkoutStockReservationRepairState": repair,

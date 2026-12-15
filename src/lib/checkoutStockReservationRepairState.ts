@@ -93,7 +93,7 @@ export function sameCheckoutIdentity(listed: SweepSession, current: SweepSession
   return matchesPaymentSession(current, listed.id) && current.livemode === listed.livemode &&
     !!listed.metadata && !!current.metadata &&
     ["sellerId", "buyerId", "sellerStripeAccountId", "checkoutReservationId", "checkoutPayloadHash",
-      "checkoutLockKey", "listingId", "cartId", "checkoutGroupId"].every(key => listed.metadata?.[key] === current.metadata?.[key]);
+      "checkoutLockKey", "listingId", "reservedStock", "cartId", "checkoutGroupId"].every(key => listed.metadata?.[key] === current.metadata?.[key]);
 }
 
 export function assertSweepSession(

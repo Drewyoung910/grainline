@@ -13,6 +13,14 @@ import {
 
 const BAN_SYNC_REPAIR_SCAN_LIMIT = 100;
 
+function warn(source: string) {
+  try {
+    Sentry.captureMessage("Ban follow-up incomplete", { level: "warning", tags: { source } });
+  } catch {
+    // Keep the job result and the remaining candidates independent of logging.
+  }
+}
+
 async function createBanSideEffectAuditLog(input: {
   action:
     | "BAN_USER_CLERK_SYNC"
@@ -29,24 +37,25 @@ async function createBanSideEffectAuditLog(input: {
       targetId: input.targetId,
       metadata: input.metadata,
     });
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: "ban_side_effect_repair_audit" },
-      extra: { action: input.action, targetId: input.targetId, originalActionId: input.originalActionId },
-    });
+    return true;
+  } catch {
+    warn("ban_side_effect_repair_audit");
+    return false;
   }
 }
 
 export async function repairBanUserExternalSideEffects(input: {
   originalActionId: string;
   targetId: string;
+  deadline?: number;
 }) {
   const staffClient = getOrderStaffReadClient();
   const repairState = await adminAuditLogBanRepairState(staffClient, {
     originalActionId: input.originalActionId,
     targetId: input.targetId,
   });
-  const latestSyncAction = repairState.latestSyncAction;
+  const synced = repairState.latestSyncAction === "BAN_USER_CLERK_SYNC";
+  if (synced && repairState.checkoutExpired) return { status: "skipped_synced" as const };
 
   const target = await userBanRepairTarget(staffClient, {
     originalActionId: input.originalActionId,
@@ -54,85 +63,78 @@ export async function repairBanUserExternalSideEffects(input: {
   });
   if (!target || target.deletedAt || !target.banned) return { status: "skipped_target_state" as const };
 
-  let checkoutRepaired = false;
-  let checkoutFailed = false;
-  if (target.sellerProfileId && target.stripeAccountId) {
-    const checkoutAlreadyExpired = repairState.checkoutExpired;
-    if (!checkoutAlreadyExpired) {
-      try {
-        const expiryResult = await expireOpenCheckoutSessionsForSeller({
-          sellerId: target.sellerProfileId,
-          stripeAccountId: target.stripeAccountId,
-          source: "ban_user_repair",
-        });
-        // A completion record suppresses subsequent retries for this ban.
-        if (expiryResult.failed > 0) throw new Error("Seller checkout cleanup incomplete");
-        await createBanSideEffectAuditLog({
-          action: "BAN_USER_CHECKOUT_SESSIONS_EXPIRED",
-          targetId: input.targetId,
-          originalActionId: input.originalActionId,
-          metadata: {
-            retry: true,
-            sellerId: target.sellerProfileId,
-            stripeAccountId: target.stripeAccountId,
-            ...expiryResult,
-          },
-        });
-        checkoutRepaired = true;
-      } catch (error) {
-        checkoutFailed = true;
-        Sentry.captureException(error, {
-          tags: { source: "ban_user_repair_checkout_session_expiry" },
-          extra: {
-            targetId: input.targetId,
-            originalActionId: input.originalActionId,
-            sellerId: target.sellerProfileId,
-          },
-        });
-      }
+  const sellerId = repairState.checkoutExpired ? null : target.sellerProfileId;
+  if (synced && !sellerId) return { status: "skipped_synced" as const };
+  // Staff reads also consume time. Do not initiate a provider action if the
+  // job has already exhausted its budget while checking authority.
+  if (input.deadline !== undefined && Date.now() >= input.deadline) return { status: "failed" as const };
+
+  async function syncClerk(clerkId: string) {
+    if (synced) return true;
+    try {
+      const result = await banClerkUserAndRevokeSessions(clerkId);
+      return createBanSideEffectAuditLog({
+        action: "BAN_USER_CLERK_SYNC",
+        targetId: input.targetId,
+        originalActionId: input.originalActionId,
+        metadata: {
+          retry: true,
+          clerkUserId: clerkId,
+          revokedSessionCount: result.revokedSessionCount,
+        },
+      });
+    } catch (error) {
+      warn("ban_user_repair_clerk_sync");
+      await createBanSideEffectAuditLog({
+        action: "BAN_USER_CLERK_SYNC_FAILED",
+        targetId: input.targetId,
+        originalActionId: input.originalActionId,
+        metadata: {
+          retry: true,
+          clerkUserId: clerkId,
+          error: sanitizeEmailOutboxError(error),
+        },
+      });
+      return false;
     }
   }
 
-  if (latestSyncAction === "BAN_USER_CLERK_SYNC") {
-    if (checkoutFailed) return { status: "failed" as const };
-    if (checkoutRepaired) return { status: "repaired" as const };
-    return { status: "skipped_synced" as const };
-  }
-
-  try {
-    const result = await banClerkUserAndRevokeSessions(target.clerkId);
-    await createBanSideEffectAuditLog({
-      action: "BAN_USER_CLERK_SYNC",
-      targetId: input.targetId,
-      originalActionId: input.originalActionId,
-      metadata: {
-        retry: true,
-        clerkUserId: target.clerkId,
-        revokedSessionCount: result.revokedSessionCount,
-      },
-    });
-    if (checkoutFailed) return { status: "failed" as const };
-    return { status: "repaired" as const };
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: "ban_user_repair_clerk_sync" },
-      extra: { targetId: input.targetId, originalActionId: input.originalActionId, clerkUserId: target.clerkId },
-    });
-    await createBanSideEffectAuditLog({
-      action: "BAN_USER_CLERK_SYNC_FAILED",
-      targetId: input.targetId,
-      originalActionId: input.originalActionId,
-      metadata: {
-        retry: true,
-        clerkUserId: target.clerkId,
-        error: sanitizeEmailOutboxError(error),
-      },
-    });
+  // Start both after the same staff-authorized state check. A slow Clerk
+  // call must not defer the Stripe scan until after a possible unban.
+  const repairCheckout = async () => {
+    if (!sellerId) return true;
+    try {
+      const expiryResult = await expireOpenCheckoutSessionsForSeller({
+        sellerId,
+        deadline: input.deadline,
+        source: "ban_user_repair",
+      });
+      // A completion record suppresses subsequent retries for this ban.
+      if (expiryResult.failed > 0) throw new Error("Seller checkout cleanup incomplete");
+      return createBanSideEffectAuditLog({
+        action: "BAN_USER_CHECKOUT_SESSIONS_EXPIRED",
+        targetId: input.targetId,
+        originalActionId: input.originalActionId,
+        metadata: {
+          retry: true,
+          sellerId,
+          stripeAccountId: target.stripeAccountId,
+          ...expiryResult,
+        },
+      });
+    } catch {
+      warn("ban_user_repair_checkout_session_expiry");
+      return false;
+    }
+  };
+  const [clerk, checkout] = await Promise.allSettled([syncClerk(target.clerkId), repairCheckout()]);
+  if (clerk.status === "rejected" || !clerk.value || checkout.status === "rejected" || !checkout.value) {
     return { status: "failed" as const };
   }
+  return { status: "repaired" as const };
 }
 
-export async function processBanUserExternalSideEffectRepairBatch({ take = 20 } = {}) {
+export async function processBanUserExternalSideEffectRepairBatch({ take = 20, deadline = Date.now() + 45_000 } = {}) {
   const candidates = await adminAuditLogBanRepairCandidates(
     getOrderStaffReadClient(),
     { limit: BAN_SYNC_REPAIR_SCAN_LIMIT },
@@ -144,21 +146,33 @@ export async function processBanUserExternalSideEffectRepairBatch({ take = 20 } 
   let skipped = 0;
 
   for (const candidate of candidates) {
+    // The staff function returns recent bans, including already settled ones.
+    // Limit side effects separately from the bounded scan of 100 audit rows.
+    if (repaired + failed >= take || Date.now() >= deadline) {
+      return { checked, repaired, failed, skipped, partialIssueCount: 1 };
+    }
     const metadata = readBanAuditMetadata(candidate.metadata);
     if (metadata.externalSyncVersion !== 1) continue;
-    if (checked >= take) break;
     checked += 1;
-
-    const result = await repairBanUserExternalSideEffects({
-      originalActionId: candidate.id,
-      targetId: candidate.targetId,
-    });
-    if (result.status === "repaired") repaired += 1;
-    else if (result.status === "failed") failed += 1;
-    else {
-      skipped += 1;
+    try {
+      const result = await repairBanUserExternalSideEffects({
+        deadline,
+        originalActionId: candidate.id,
+        targetId: candidate.targetId,
+      });
+      if (result.status === "repaired") repaired += 1;
+      else if (result.status === "failed") failed += 1;
+      else skipped += 1;
+    } catch {
+      // The ban may have been undone since the candidate scan. Never act
+      // without fresh authority or skip unrelated bans on a read failure.
+      failed += 1;
+      warn("ban_side_effect_repair_candidate");
     }
   }
 
-  return { checked, repaired, failed, skipped };
+  return {
+    checked, repaired, failed, skipped,
+    ...(candidates.length === BAN_SYNC_REPAIR_SCAN_LIMIT ? { partialIssueCount: 1 } : {}),
+  };
 }

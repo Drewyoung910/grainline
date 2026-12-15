@@ -16,7 +16,6 @@ import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { logServerError } from "@/lib/serverErrorLogger";
-import { sellerStripeOwnerState } from "@/lib/sellerStripePrivateAccess";
 import { sellerOwnerVacationUpdate } from "@/lib/sellerProfileOwnerAccess";
 
 const VacationSchema = z.object({
@@ -109,11 +108,9 @@ export async function POST(req: Request) {
     revalidatePublicSellerVisibilityCaches();
 
     if (vacationMode) {
-      const stripeState = await sellerStripeOwnerState(seller.userId);
       after(() =>
         expireOpenCheckoutSessionsForSeller({
           sellerId: seller.id,
-          stripeAccountId: stripeState?.stripeAccountId ?? null,
           source: "seller_vacation",
         }),
       );
