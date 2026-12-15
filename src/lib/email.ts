@@ -815,7 +815,7 @@ export function renderRefundIssuedEmail(opts: {
   const orderUrl = `${APP_URL}/dashboard/orders/${orderId}`;
 
   // A queued payload without explicit confirmation cannot promise settlement.
-  if (!refundConfirmed) {
+  if (refundConfirmed !== true) {
     const message = checkoutNotCompleted
       ? "we couldn’t complete your order. Your full refund is awaiting confirmation."
       : "your refund is awaiting confirmation.";
@@ -833,7 +833,7 @@ export function renderRefundIssuedEmail(opts: {
 
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, ${checkoutNotCompleted
-      ? "we couldn't complete your order and have refunded you in full. You weren't charged for anything else."
+      ? "we couldn't complete your order and have refunded you in full."
       : "a refund has been issued for your order."}</p>
     <p style="font-size:28px;font-weight:700;color:#2C1F1A;margin:0 0 8px;">${fmtCents(refundAmountCents, currency)}</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 20px;">Refunds typically appear within 5–10 business days depending on your bank.</p>

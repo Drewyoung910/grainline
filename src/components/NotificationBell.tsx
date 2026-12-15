@@ -22,7 +22,7 @@ import {
 import { safeNotificationPath } from "@/lib/notificationLinks";
 import IconHoverTip from "@/components/IconHoverTip";
 import { truncateText } from "@/lib/sanitize";
-import { presentNotificationText } from "@/lib/notificationText";
+import { presentNotification } from "@/lib/notificationText";
 import { useOutsidePress } from "@/hooks/useOutsidePress";
 
 type NotificationItem = {
@@ -613,6 +613,7 @@ export default function NotificationBell({
               </li>
             ) : (
               notifications.map((n) => {
+                const copy = presentNotification(n);
                 const { Icon, color } = typeIcon(n.type);
                 return (
                   <li key={n.id}>
@@ -626,10 +627,10 @@ export default function NotificationBell({
                           {!n.read && <span aria-hidden="true" className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#2C1F1A]" />}
                           {/* The dot is visual only, so name the state for screen readers. */}
                           {!n.read && <span className="sr-only">Unread: </span>}
-                          <span className="min-w-0">{presentNotificationText(n.title)}</span>
+                          <span className="min-w-0">{copy.title}</span>
                         </p>
                         <p className={`mt-0.5 truncate text-xs ${notificationMutedTextClass}`}>
-                          {truncateText(presentNotificationText(n.body), 60)}
+                          {truncateText(copy.body, 60)}
                         </p>
                         <p className={`mt-0.5 text-[11px] ${notificationMutedTextClass}`}>
                           {timeAgo(n.createdAt)}

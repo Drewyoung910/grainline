@@ -248,6 +248,7 @@ describe("refund after a checkout we could not complete", () => {
     });
     assert.match(subject, /could not be completed/);
     assert.match(html, /refunded you in full/);
+    assert.doesNotMatch(html, /charged for anything else/);
   });
 
   it("leaves an ordinary refund alone", () => {

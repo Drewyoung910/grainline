@@ -3,8 +3,8 @@ import { calculateCheckoutAmounts } from "./checkoutAmounts.ts";
 
 type RefundResolution = "FULL" | "PARTIAL" | "REFUND_FULL" | "REFUND_PARTIAL";
 type CreatedRefund = Pick<Stripe.Refund,
-  "id" | "status" | "payment_intent" | "currency" | "amount" | "transfer_reversal"
-> & Partial<Pick<Stripe.Refund, "failure_balance_transaction" | "failure_reason" | "source_transfer_reversal">>;
+  "id" | "object" | "created" | "status" | "payment_intent" | "currency" | "amount" | "transfer_reversal"
+> & Partial<Pick<Stripe.Refund, "charge" | "metadata" | "failure_balance_transaction" | "failure_reason" | "source_transfer_reversal">>;
 type RefundCreator = (
   params: Stripe.RefundCreateParams,
   requestOptions: { idempotencyKey: string },
@@ -123,33 +123,42 @@ function refundClaimMetadata(
 export class StripeRefundEvidenceError extends Error {}
 export class StripeRefundTerminalStatusError extends StripeRefundEvidenceError {}
 
-// Mirror the identifiers and minor-unit bounds the record functions accept.
-// A transfer can be returned as an ID or expanded. Never infer its amount.
-export function refundMatchesPayment(
+// Every listed refund must belong to the payment, even rows that are
+// unrelated to the current claim. Only an exact match can be recorded.
+export function refundBelongsToPayment(
   refund: CreatedRefund,
-  expected: { paymentIntentId: string; currency?: string; amountCents: number },
+  expected: { paymentIntentId: string; currency?: string },
 ) {
   const intent = refund?.payment_intent;
-  const reversal = refund?.transfer_reversal;
+  const charge = refund?.charge;
+  const chargeId = typeof charge === "string" ? charge : charge?.id;
+  return refund?.object === "refund"
+    && typeof refund.id === "string" && /^re_[a-zA-Z0-9]{1,217}$/.test(refund.id)
+    && (typeof intent === "string" ? intent : intent?.id) === expected.paymentIntentId
+    && (charge == null || (typeof chargeId === "string" && /^ch_[A-Za-z0-9]{1,252}$/.test(chargeId)))
+    && Number.isSafeInteger(refund.created) && refund.created > 0
+    && Number.isSafeInteger(refund.amount) && refund.amount > 0
+    && typeof refund.currency === "string" && /^[a-zA-Z]{3}$/.test(refund.currency)
+    && (expected.currency === undefined || refund.currency.toLowerCase() === expected.currency);
+}
+
+// A transfer can be returned as an ID or expanded. Never infer its amount.
+export function refundMatchesAmountAndReversal(refund: CreatedRefund, amountCents: number) {
+  const reversal = refund.transfer_reversal;
   const reversalId = typeof reversal === "string" ? reversal : reversal?.id;
-  if (
-    typeof refund?.id !== "string" || !/^re_[a-zA-Z0-9]{1,217}$/.test(refund.id)
-    || (typeof intent === "string" ? intent : intent?.id) !== expected.paymentIntentId
-    || refund.amount !== expected.amountCents
-    || typeof refund.currency !== "string" || !/^[a-zA-Z]{3}$/.test(refund.currency)
-    || (expected.currency !== undefined && refund.currency.toLowerCase() !== expected.currency)
+  if (refund.amount !== amountCents
     || (reversal != null && (typeof reversalId !== "string" || !/^trr_[a-zA-Z0-9]{1,216}$/.test(reversalId)))
   ) return false;
   if (reversal == null || typeof reversal === "string") return true;
   const source = reversal.source_refund;
   return Number.isSafeInteger(reversal.amount)
-    && reversal.amount >= 0 && reversal.amount <= expected.amountCents
+    && reversal.amount >= 0 && reversal.amount <= amountCents
     && reversal.currency === refund.currency
     && (source == null || (typeof source === "string" ? source : source.id) === refund.id);
 }
 
 function assertCreatedRefundUsable(refund: CreatedRefund, opts: MarketplaceRefundOptions) {
-  if (!refundMatchesPayment(refund, opts)) {
+  if (!refundBelongsToPayment(refund, opts) || !refundMatchesAmountAndReversal(refund, opts.amountCents)) {
     throw new StripeRefundEvidenceError("Stripe returned inconsistent refund evidence.");
   }
   if (refund.status === "failed" || refund.status === "canceled") {
@@ -161,7 +170,7 @@ function assertCreatedRefundUsable(refund: CreatedRefund, opts: MarketplaceRefun
     || refund.source_transfer_reversal != null) {
     throw new StripeRefundEvidenceError("Stripe refund requires balance or account reconciliation.");
   }
-  if (refund.status != null && !["pending", "requires_action", "succeeded"].includes(refund.status)) {
+  if (refund.status !== null && !["pending", "requires_action", "succeeded"].includes(refund.status)) {
     throw new StripeRefundEvidenceError("Stripe returned an unsupported refund status.");
   }
 }
@@ -245,6 +254,9 @@ export async function createMarketplaceRefundWithCreator(
       },
     );
     assertCreatedRefundUsable(refund, opts);
+    if (metadata && Object.entries(metadata).some(([key, value]) => refund.metadata?.[key] !== value)) {
+      throw new StripeRefundEvidenceError("Refund response does not match the authorized claim.");
+    }
     return refund;
   };
 

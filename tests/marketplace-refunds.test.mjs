@@ -28,7 +28,7 @@ function baseOpts(overrides = {}) {
 }
 
 function response(params, id, status = null) {
-  return { id, status, payment_intent: params.payment_intent, amount: params.amount, currency: "usd" };
+  return { id, object: "refund", created: 1_777_046_400, status, metadata: params.metadata, payment_intent: params.payment_intent, amount: params.amount, currency: "usd" };
 }
 
 function accountingEvidence(overrides = {}) {

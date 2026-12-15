@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type Stripe from "stripe";
-import { refundMatchesPayment } from "./marketplaceRefunds.ts";
+import { refundBelongsToPayment, refundMatchesAmountAndReversal } from "./marketplaceRefunds.ts";
 
 const MAX_REFUND_SCAN_PAGES = 20;
 const PAGE_SIZE = 100;
@@ -197,15 +197,9 @@ async function readRefunds(
     : partialCase ? "seller" : sellerAmount === 0 ? "tax-only" : "full";
 
   function validateRow(refund: Stripe.Refund) {
-    if (
-      !refund || refund.object !== "refund"
-      || typeof refund.id !== "string" || !/^re_[a-zA-Z0-9]{1,217}$/.test(refund.id)
-      || refundPaymentIntentId(refund) !== claim.paymentIntentId
-      || (refund.charge != null && !/^ch_[A-Za-z0-9]{1,252}$/.test(chargeId(refund) ?? ""))
-      || !Number.isSafeInteger(refund.amount) || refund.amount < 1
-      || typeof refund.currency !== "string" || refund.currency.toLowerCase() !== claim.currency
-      || !Number.isSafeInteger(refund.created) || refund.created < 1
-    ) throw new Required("Stripe refund evidence drifted from the payment");
+    if (!refundBelongsToPayment(refund, claim)) {
+      throw new Required("Stripe refund evidence drifted from the payment");
+    }
   }
 
   function validateMatch(refund: Stripe.Refund) {
@@ -224,11 +218,7 @@ async function readRefunds(
     }
     if (
       !matchesMetadata(refund.metadata)
-      || !refundMatchesPayment(refund, {
-        paymentIntentId: claim.paymentIntentId,
-        amountCents: claim.refundAmountCents,
-        currency: claim.currency,
-      })
+      || !refundMatchesAmountAndReversal(refund, claim.refundAmountCents)
       || refund.created < earliest
       || refund.metadata?.grainline_refund_component !== component
     ) throw new Required("Stripe refund evidence drifted from PostgreSQL authority");
