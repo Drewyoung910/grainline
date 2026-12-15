@@ -1762,11 +1762,14 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     // payment. Never pick an unsubmitted sibling or join separate groups.
     const processing = heldCheckout?.processingSessionIds;
     const original = step === "payment" ? clientSecrets[0]?.sessionId
-      : !heldCheckout?.multipleCheckouts && processing?.length === 1 ? processing[0] : null;
+      : processing?.length === 1 ? processing[0] : null;
     // A processing hold can come from an open-only lookup with no history.
-    // Limit its link to the known IDs, even if the hold later settles.
+    // A separate cancellation may have recorded payments from other
+    // attempts. Check only the pending session and suppress group discovery.
+    const separate = heldCheckout?.multipleCheckouts === true;
     const statusPath = (resumeIssue === "retry" || resumeIssue === "delivery") && isCheckoutSessionId(original)
-      ? checkoutReceiptPath(original, [...completedSessionIds], step !== "payment" || clientSecrets[0]?.partialHistory)
+      ? checkoutReceiptPath(original, separate ? [] : [...completedSessionIds],
+        separate || step !== "payment" || clientSecrets[0]?.partialHistory)
       : null;
     return (
       <CartEmptyState

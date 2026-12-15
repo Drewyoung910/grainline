@@ -133,6 +133,37 @@ describe("Buyer checkout payment messages", () => {
     }
   });
 
+  it("a partial payment link checks only its original shop even after its cart lock is gone", async () => {
+    const queries = [];
+    const retrieved = [];
+    const reader = receiptPage({ $queryRaw: async sql => {
+      queries.push(sql.values);
+      return sql.text.includes("grainline_order_buyer_receipts_by_sessions") ? [row()] : [];
+    } });
+    const options = { directShops: 2, partial: true, retrieved };
+    const pending = await reader.render("buyer-a", ["cs_first"], 675, { ...options, primaryPending: true });
+    assert.deepEqual(queries, []);
+    assert.match(pending, /Waiting for payment confirmation/);
+    assert.doesNotMatch(pending, /Total charged|has been paid/);
+    const paid = await reader.render("buyer-a", ["cs_first"], 675, options);
+    assert.deepEqual(retrieved, ["cs_first", "cs_first"]);
+    assert.deepEqual(queries, [["cs_first", "buyer-a", "buyer-a"], ["buyer-a", "order-2"]]);
+    assert.match(paid, /partial receipt/);
+    assert.match(paid, /cents-675/);
+    assert.match(paid, /href="\/account\/orders"/);
+    assert.doesNotMatch(paid, /href="\/cart"/);
+  });
+
+  it("checks buyer ownership before reading an order from a partial payment link", async () => {
+    let reads = 0;
+    const reader = receiptPage({ $queryRaw: async () => { reads++; return []; } }, async id => ({
+      id, mode: "payment", livemode: false, status: "complete", payment_status: "paid",
+      metadata: { buyerId: "buyer-a" },
+    }));
+    await assert.rejects(reader.render("buyer-b", ["cs_first"], 675, { partial: true }), /Unexpected redirect/);
+    assert.equal(reads, 0);
+  });
+
   it("renders separate maker receipts and matches refunds by order ID in a single batch", async () => {
     const queries = [];
     const reader = receiptPage({ $queryRaw: async sql => {

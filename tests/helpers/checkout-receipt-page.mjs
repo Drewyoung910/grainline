@@ -21,7 +21,7 @@ export function receiptPage(prisma, retrieveSession) {
     "@/lib/orderPaymentEventReadAuthority": outcomes,
   });
   const reservations = loadWithStubs("src/lib/checkoutStockReservationAuthority.ts", db);
-  const render = async (buyerId, ids, amount, { primaryPending = false, primaryStatus = "complete", directShops, retrieved } = {}) => {
+  const render = async (buyerId, ids, amount, { primaryPending = false, primaryStatus = "complete", directShops, retrieved, partial = false } = {}) => {
     const page = loadWithStubs("src/app/checkout/success/page.tsx", {
       "next/link": { default: ({ href, children }) => createElement("a", { href }, children) },
       "next/navigation": { redirect() { throw new Error("Unexpected redirect"); } },
@@ -52,7 +52,7 @@ export function receiptPage(prisma, retrieveSession) {
       }) } } } },
     }).default;
     return renderToStaticMarkup(await page({
-      searchParams: Promise.resolve({ session_id: ids[0], session_ids: ids.slice(1).join(",") }),
+      searchParams: Promise.resolve({ session_id: ids[0], session_ids: ids.slice(1).join(","), ...(partial ? { partial: "1" } : {}) }),
     }));
   };
   return { render, read: authority.readBuyerCheckoutReceipts };

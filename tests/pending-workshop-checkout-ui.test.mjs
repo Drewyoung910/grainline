@@ -2807,6 +2807,31 @@ test("original cart payment uses only a single known processing session on looku
   assert.deepEqual(originalStatus(f.view()).map(n => n.props.href), ["/checkout/success?session_id=cs_open&partial=1"]);
 });
 
+for (const state of ["removed", "other paid", "two processing", "rate limited"]) {
+  test("separate checkout after the original lock disappears, " + state, async t => {
+    const shops = checkoutSellers(2);
+    shops[1].metadata.checkoutGroupId = "other";
+    shops[0].status = "complete";
+    if (state === "two processing") shops[1].status = "complete";
+    const banner = await (await resumeRoute({ sessionConfigs: shops }).get("?open=1")).json();
+    shops.shift();
+    if (state === "other paid") Object.assign(shops[0], { status: "complete", paymentStatus: "paid" });
+    const f = heldCartScreen(t, init => state === "rate limited" ? response({}, 429)
+      : resumeRoute({ sessionConfigs: shops }).get("", init.headers), null, banner);
+    f.view();
+    await flush();
+    f.view().find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+    const retry = f.view();
+    assert.deepEqual(originalStatus(retry).map(n => [n.props.href, n.props.prefetch]),
+      state === "two processing" || state === "rate limited" ? [] :
+        [["/checkout/success?session_id=cs_0&partial=1", false]]);
+    assert.ok(retry.some(n => n.props.href === "/account/orders"));
+    assert.ok(!retry.some(n => n.type === "panel" || /^(Cancel|Continue)/.test(String(n.props.children))));
+    assert.deepEqual(f.navigation, ["/cart"]);
+  });
+}
+
 test("original cart payment retains incomplete history when a form becomes a processing hold", async t => {
   let lookup = response({ ...openCart, completedSessionIds: ["cs_first"], receiptMayBePartial: true });
   const f = cartScreen(t, [line], () => lookup);
@@ -4379,6 +4404,8 @@ for (const initial of ["already_completed", "expire_failed"]) {
     }
     await check(paidCart);
     assert.ok(f.view().some(n => n.props.children === "View orders"));
+    assert.deepEqual(originalStatus(f.view()).map(n => n.props.href), initial === "already_completed"
+      ? ["/checkout/success?session_id=cs_two&partial=1"] : []);
     const remaining = { sellerId: "second", sessionId: "cs_two" };
     await check({ ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], ...remaining, secret: "cs_two_secret_x" }] });
     assert.equal(f.view().some(n => n.props.children === "Cancel open checkouts"), initial === "expire_failed");

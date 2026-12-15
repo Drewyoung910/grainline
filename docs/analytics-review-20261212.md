@@ -2395,3 +2395,13 @@ Local Chrome ran the cart and resume handler with a fixture buyer, simulated pro
 The first implementation triggered two extra focus moves in cancellation tests. Tracking the displayed screen instead of each new hold object preserves focus across unchanged waits. Real Clerk, Stripe test mode, mobile Safari and two-tab staging remain [separate acceptance checks](deferred-launch-backlog.md#december-13-reservation-repair).
 
 TypeScript, scoped lint and all 3,731 selected tests passed without skips. The focused checkout run passed 495 tests.
+
+### December 15 original payment after lock removal
+
+**Reproduced at 60ef76715.** After a separate checkout lost its processing lock, the cart could identify a single pending session but offered only a generic retry and Orders. Three checks failed before the change, with another shop open, another shop paid, and a cancellation that had already recorded a different payment.
+
+**Recovery.** Offer the existing View original payment link only on an eligible recovery error. When checkouts are independent, send just the one processing session with the partial flag. Never include completed IDs from other attempts, prefetch the link, or infer a charge. Multiple pending sessions still lead to Orders and retry. This is a read-only path. It does not restore stock, authorize payment, or resolve an unverifiable cancellation.
+
+**Evidence.** At 393 and 1280 pixels, local Chrome reloaded the cart, saw the first lock disappear, followed the link, and displayed waiting for confirmation or payment received with the order still absent. The local server initially omitted its charset. All four scenarios passed again with UTF-8, without overflow. Render tests checked the resulting order, absence of sibling discovery, and redirection before order reads for a different buyer. The tests use a simulated identity, provider and database. Actual webhook timing and signed-in testing remain [staging gates](deferred-launch-backlog.md#december-13-reservation-repair).
+
+TypeScript, scoped lint and all 3,737 selected tests passed without skips.
