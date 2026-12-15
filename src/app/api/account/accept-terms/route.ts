@@ -13,11 +13,20 @@ import { acceptUserOwnerLegalTerms } from "@/lib/userOwnerPrivateAccess";
 import { withDbUserContext } from "@/lib/dbUserContext";
 
 const AcceptTermsSchema = z.object({
+  // Parse older tabs too so they receive an actionable refresh message.
+  expectedUserId: z.string().min(1).optional(),
   termsAccepted: z.literal(true),
   ageAttested: z.literal(true),
   termsVersion: z.literal(CURRENT_TERMS_VERSION),
 });
 const ACCEPT_TERMS_BODY_MAX_BYTES = 8 * 1024;
+
+function staleForm() {
+  return privateJson(
+    { error: "Reload the page to review the terms for your current account." },
+    { status: HTTP_STATUS.CONFLICT },
+  );
+}
 
 export async function POST(req: Request) {
   const { userId } = await auth();
@@ -43,6 +52,9 @@ export async function POST(req: Request) {
     );
   }
 
+  // The page identity is only a precondition. Never use it to select the account.
+  if (parsed.data.expectedUserId !== userId) return staleForm();
+
   let me: Awaited<ReturnType<typeof ensureUser>>;
   try {
     me = await ensureUser();
@@ -53,6 +65,8 @@ export async function POST(req: Request) {
   }
 
   if (!me) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+
+  if (me.clerkId !== userId) return staleForm();
 
   const user = await withDbUserContext(me.id, async (tx) => {
     const updated = await acceptUserOwnerLegalTerms(tx, {

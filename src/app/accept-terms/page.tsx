@@ -53,7 +53,7 @@ export default async function AcceptTermsPage({
             , and that you are at least 18 years old.
           </p>
         </div>
-        <AcceptTermsForm redirectUrl={redirectUrl} />
+        <AcceptTermsForm key={userId} expectedUserId={userId} redirectUrl={redirectUrl} />
       </section>
     </main>
   );

@@ -197,11 +197,142 @@ describe("payment returns through the account gates", () => {
     const tree = await open();
     const form = tree.props.children.props.children.find(child => child.type === "terms-form");
     assert.equal(form.props.redirectUrl, receipt);
+    assert.equal(form.props.expectedUserId, userId);
+    assert.equal(form.key, userId);
     account = { termsAcceptedAt: new Date(), ageAttestedAt: new Date(), termsVersion: terms.CURRENT_TERMS_VERSION };
     await assert.rejects(open(), { message: receipt });
     userId = null;
     await assert.rejects(open(), error => target(target(error.message)) === receipt);
   });
+
+  function acceptanceRoute(actor, events, resolved = actor) {
+    const tx = {};
+    return loadWithStubs("src/app/api/account/accept-terms/route.ts", {
+      ...modules,
+      zod: require("zod"),
+      "@clerk/nextjs/server": { auth: async () => ({ userId: actor }) },
+      "@/lib/httpStatus": require("../src/lib/httpStatus.ts"),
+      "@/lib/privateResponse": { privateJson: Response.json.bind(Response) },
+      "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+      "@/lib/requestBody": { readOptionalBoundedJson: req => req.json() },
+      "@/lib/ensureUser": { ensureUser: async () => {
+        events.push("resolve");
+        return { id: "internal", clerkId: resolved };
+      } },
+      "@/lib/dbUserContext": { withDbUserContext: (id, run) => {
+        events.push(["context", id]);
+        return run(tx);
+      } },
+      "@/lib/userOwnerPrivateAccess": { acceptUserOwnerLegalTerms: async (client, input) => {
+        assert.equal(client, tx);
+        events.push(["accept", input.userId, input.termsVersion]);
+        return { ...input, termsAcceptedAt: new Date(), ageAttestedAt: new Date() };
+      } },
+      "@/lib/audit": { logUserAuditActionOrThrow: async audit => {
+        assert.equal(audit.client, tx);
+        events.push([audit.action, audit.actorId, audit.targetId]);
+      } },
+      "@/lib/accountStateCache": { invalidateAccountStateCache: async id => events.push(["invalidate", id]) },
+    }).POST;
+  }
+
+  it("rejects stale forms before writing acceptance for another account", async () => {
+    const events = [];
+    const submit = (expectedUserId, resolved) => acceptanceRoute("buyer", events, resolved)(new Request(origin, {
+      method: "POST",
+      body: JSON.stringify({ termsAccepted: true, ageAttested: true, termsVersion: terms.CURRENT_TERMS_VERSION, expectedUserId }),
+    }));
+    assert.equal((await submit("other")).status, 409);
+    assert.equal((await submit(undefined)).status, 409);
+    assert.deepEqual(events, []);
+    assert.equal((await submit("buyer", "other")).status, 409);
+    assert.deepEqual(events, ["resolve"]);
+  });
+
+  function checkedForm(t, respond) {
+    const assigned = [], slots = [], calls = [];
+    const previous = globalThis.window;
+    globalThis.window = { location: { assign: url => assigned.push(url) } };
+    t.after(() => {
+      if (previous === undefined) delete globalThis.window;
+      else globalThis.window = previous;
+    });
+    t.mock.method(globalThis, "fetch", async (path, options) => {
+      calls.push(path);
+      return respond(new Request(new URL(path, origin), options));
+    });
+    let cursor;
+    const Form = loadWithStubs("src/app/accept-terms/AcceptTermsForm.tsx", {
+      ...modules, "next/link": { default: "a" },
+      "@/lib/httpStatus": require("../src/lib/httpStatus.ts"),
+      react: {
+        useState(initial) {
+          const i = cursor++;
+          if (!(i in slots)) slots[i] = initial;
+          return [slots[i], value => { slots[i] = value; }];
+        },
+        useRef(initial) { return slots[cursor++] ??= { current: initial }; },
+      },
+    }).default;
+    function flatten(node) {
+      if (Array.isArray(node)) return node.flatMap(flatten);
+      return node?.props ? [node, ...flatten(node.props.children)] : [];
+    }
+    const render = () => {
+      cursor = 0;
+      return flatten(Form({ redirectUrl: receipt, expectedUserId: "buyer" }));
+    };
+    for (const field of render().filter(n => n.type === "input")) field.props.onChange({ target: { checked: true } });
+    const form = render()[0];
+    return { submit: () => form.props.onSubmit({ preventDefault() {} }), render, assigned, calls };
+  }
+
+  it("runs one real form POST and returns to the partial receipt only after confirmation", async t => {
+    const events = [];
+    const { submit, assigned, calls } = checkedForm(t, acceptanceRoute("buyer", events));
+    await Promise.all([submit(), submit()]);
+    await submit();
+    assert.deepEqual(calls, ["/api/account/accept-terms"]);
+    assert.deepEqual(events, ["resolve", ["context", "internal"], ["accept", "internal", terms.CURRENT_TERMS_VERSION],
+      ["TERMS_ACCEPTED", "internal", "internal"], ["invalidate", "buyer"]]);
+    assert.deepEqual(assigned, [receipt]);
+  });
+
+  it("allows a deliberate retry after a refused request", async t => {
+    let attempts = 0;
+    const post = acceptanceRoute("buyer", []);
+    const { submit, assigned, render } = checkedForm(t, request => ++attempts === 1
+      ? Response.json({ error: "Try later" }, { status: 429 }) : post(request));
+    await submit();
+    assert.deepEqual(assigned, []);
+    assert.equal(render().find(n => n.props.role === "alert").props.children, "Try later");
+    await submit();
+    assert.deepEqual(assigned, [receipt]);
+  });
+
+  for (const [name, respond] of [
+    ["expired", acceptanceRoute(null, [])],
+    ["changed", acceptanceRoute("other", [])],
+    ["outdated tab", () => Response.json({ code: "TERMS_ACCEPTANCE_REQUIRED" }, { status: 400 })],
+    ["server failure", () => Response.json({}, { status: 503 })],
+    ["invalid dates", () => Response.json({ ok: true, termsVersion: terms.CURRENT_TERMS_VERSION, termsAcceptedAt: "wrong", ageAttestedAt: "wrong" })],
+    ["HTML", () => new Response("<html>Sign in</html>")],
+    ["missing dates", () => Response.json({ ok: true, termsVersion: terms.CURRENT_TERMS_VERSION })],
+    ["old version", () => Response.json({ ok: true, termsVersion: "old", termsAcceptedAt: new Date(), ageAttestedAt: new Date() })],
+    ["lost response", () => { throw new TypeError("network"); }],
+  ]) {
+    it("offers a fresh review without resubmission for " + name, async t => {
+      const { submit, assigned, render, calls } = checkedForm(t, respond);
+      await submit();
+      const nodes = render();
+      assert.deepEqual(assigned, []);
+      assert.equal(nodes.some(n => n.type === "input"), false);
+      const href = nodes.find(n => n.props.href).props.href;
+      const review = returns.acceptTermsPathForRedirect(receipt);
+      assert.equal(href, name === "expired" ? returns.signInPathForRedirect(review) : review);
+      assert.equal(calls.length, 1);
+    });
+  }
 
   it("uses the same return if the session expires between middleware and a server page", async () => {
     const { ensureUserForPage } = loadWithStubs("src/lib/pageAuth.ts", {

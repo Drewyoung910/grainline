@@ -3112,6 +3112,9 @@ future agents must preserve:
   [Receipt retry behavior](docs/analytics-review-20261212.md#december-15-receipt-retry-after-a-lookup-error)
   keeps failed primary and order reads manual. A charge mismatch goes to
   support without a retry. Never start another automatic cycle on Check again.
+  [Terms recovery](docs/analytics-review-20261212.md#december-15-terms-and-receipt-recovery)
+  checks the reviewing account before writing. After an uncertain response,
+  reload the gate to check saved state before offering another submission.
 - **Server actions report outcomes**: Mark all read, featured listings, FAQ
   delete, avatar removal and Feature Maker return `{ ok | applied }`; never
   broadcast or toast success on a refused, write-free path. Set featured
