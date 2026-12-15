@@ -554,6 +554,7 @@ export default function ThreadMessages({
           setStreamError(null);
         };
         es.onmessage = (ev) => {
+          if (closed || eventSource !== es) return;
           const messages = parseThreadMessagesEvent(ev.data);
           if (messages) apply(messages);
         };
@@ -636,9 +637,10 @@ export default function ThreadMessages({
     return result;
   }, [msgs]);
 
-  // Your newest message says "Sent". Nothing is drawn in the thread before the
-  // server has saved it, so the word is always true.
-  const lastOwnMessageId = msgs.findLast((message) => message.senderId === meId && !message.isSystemMessage)?.id ?? null;
+  // Only server rows count. Do not imply delivery, a read receipt or staff authorship.
+  const lastOwnMessageId = reviewParticipants ? null : msgs.findLast(
+    (message) => message.senderId === meId && !message.isSystemMessage,
+  )?.id;
 
   const otherAvatar = otherUser?.avatarImageUrl ?? otherUser?.imageUrl ?? null;
   const hydrated = useMessageDay() !== "";

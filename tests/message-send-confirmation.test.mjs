@@ -1,5 +1,7 @@
-import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+const navigation = createRequire(import.meta.url)("next/navigation");
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
@@ -12,7 +14,9 @@ function submit(t, action, { onLine = true, connectionErrorMessage = copy } = {}
   t.after(() => original ? Object.defineProperty(globalThis, "navigator", original) : delete globalThis.navigator);
   let wrapped;
   const ActionForm = loadWithStubs("src/components/ActionForm.tsx", {
+    "next/navigation": navigation,
     react: {
+      createContext: () => ({ Provider: "provider" }),
       useActionState: (run, state) => { wrapped = run; return [state, () => {}]; },
       useEffect() {}, useRef: (current) => ({ current }), useState: (value) => [value, () => {}],
     },
@@ -39,6 +43,20 @@ test("redirects from a server action still reach the router", async (t) => {
 
 test("forms that did not opt in behave as before", async (t) => {
   await assert.rejects(submit(t, dropped, { connectionErrorMessage: null }), /Failed to fetch/);
+});
+
+test("a nested routing error reaches Next even when messages opt in", async t => {
+  const signal = Object.assign(new Error("Not found"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+  await assert.rejects(submit(t, async () => { throw new Error("wrapped", { cause: signal }); }), signal);
+});
+
+test("ordinary server refusals and successful results pass through once", async t => {
+  for (const result of [{ ok: false, error: "Please shorten your message." }, { ok: true }]) {
+    let calls = 0;
+    const answer = await submit(t, async () => { calls++; return result; });
+    assert.equal(answer, result);
+    assert.equal(calls, 1);
+  }
 });
 
 test("the thread marks only a saved message as sent, and every refusal has words", () => {

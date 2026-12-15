@@ -21,11 +21,6 @@ const COMMISSION_EXPIRE_BATCH_SIZE = 200;
 const COMMISSION_EXPIRE_MAX_BATCHES = 5;
 const COMMISSION_EXPIRE_REQUEST_CONCURRENCY = 5;
 
-function cronErrorCode(error: unknown) {
-  const err = error as { code?: string; name?: string };
-  return err.code ?? err.name ?? "UNKNOWN";
-}
-
 export async function GET(req: Request) {
   if (!verifyCronRequest(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
@@ -40,7 +35,7 @@ export async function GET(req: Request) {
       let checked = 0;
       let batches = 0;
       let lastBatchFull = false;
-      const failures: Array<{ requestId: string; code: string }> = [];
+      let failed = 0;
 
       for (let batch = 0; batch < COMMISSION_EXPIRE_MAX_BATCHES; batch += 1) {
         const expiring = await expireCommissionRequestBatch(COMMISSION_EXPIRE_BATCH_SIZE);
@@ -54,41 +49,43 @@ export async function GET(req: Request) {
         expired += expiring.length;
         lastBatchFull = expiring.length === COMMISSION_EXPIRE_BATCH_SIZE;
 
-        await mapWithConcurrency(expiring, COMMISSION_EXPIRE_REQUEST_CONCURRENCY, async (request) => {
-          try {
-            const title = truncateText(request.title, 80);
-            await createNotification({
-              userId: request.buyerUserId,
+        const outcomes = await mapWithConcurrency(expiring, COMMISSION_EXPIRE_REQUEST_CONCURRENCY, async (request) => {
+          const title = truncateText(request.title, 80);
+          const buyer = await createNotification({
+            userId: request.buyerUserId,
+            type: "COMMISSION_INTEREST",
+            title: "Commission request expired",
+            body: `"${title}" is now closed to new maker interest.`,
+            link: `/commission/${request.requestId}`,
+            dedupScope: request.requestId,
+            sourceType: NOTIFICATION_SOURCE_TYPES.COMMISSION_REQUEST,
+            sourceId: request.requestId,
+          });
+          const sellers = await mapWithConcurrency(request.sellerUserIds, 10, (userId) =>
+            createNotification({
+              userId,
               type: "COMMISSION_INTEREST",
               title: "Commission request expired",
-              body: `"${title}" is now closed to new maker interest.`,
+              body: `"${title}" is no longer accepting interest.`,
               link: `/commission/${request.requestId}`,
               dedupScope: request.requestId,
+              relatedUserId: request.buyerUserId,
               sourceType: NOTIFICATION_SOURCE_TYPES.COMMISSION_REQUEST,
               sourceId: request.requestId,
-            });
-            await mapWithConcurrency(request.sellerUserIds, 10, (userId) =>
-              createNotification({
-                userId,
-                type: "COMMISSION_INTEREST",
-                title: "Commission request expired",
-                body: `"${title}" is no longer accepting interest.`,
-                link: `/commission/${request.requestId}`,
-                dedupScope: request.requestId,
-                relatedUserId: request.buyerUserId,
-                sourceType: NOTIFICATION_SOURCE_TYPES.COMMISSION_REQUEST,
-                sourceId: request.requestId,
-              }),
-            );
-          } catch (error) {
-            const code = cronErrorCode(error);
-            failures.push({ requestId: request.requestId, code });
-            Sentry.captureException(error, {
-              tags: { source: "cron_commission_expire_record", code },
-              extra: { requestId: request.requestId },
-            });
-          }
+            }),
+          );
+          // null is a deliberate no-op. The best-effort helper logs exceptions
+          // and returns undefined. Count affected requests once, not recipients.
+          return buyer === undefined || sellers.some(r => r.status === "rejected" || r.value === undefined);
         });
+        for (const outcome of outcomes) {
+          if (outcome.status === "rejected") {
+            failed++;
+            Sentry.captureException(outcome.reason, { tags: { source: "cron_commission_expire_record" } });
+          } else if (outcome.value) {
+            failed++;
+          }
+        }
 
         if (!lastBatchFull) {
           break;
@@ -100,7 +97,7 @@ export async function GET(req: Request) {
         : 0;
       const hasMore = remainingOpenExpired > 0;
 
-      const response = { ok: true, expired, checked, batches, hasMore, failures };
+      const response = { ok: true, expired, checked, batches, hasMore, failed };
       await completeCronRun(cronRun, response);
       return NextResponse.json(response);
     } catch (error) {

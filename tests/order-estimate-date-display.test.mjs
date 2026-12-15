@@ -44,7 +44,7 @@ function order(overrides = {}) {
 }
 
 // Execute both actual participant pages and their actual timeline with explicit
-// identity/read/no-case ports. This proves display composition, not database
+// identity, read and Case ports. This proves display composition, not database
 // authority, a real shipment, Next hydration or a live label operation.
 async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase = null, unavailable = false, historical = false) {
   const checks = [], reads = [];
@@ -100,6 +100,11 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
     "@/components/LocalDate": { default: LocalDate },
     "@/components/OrderTimeline": { default: Timeline },
+    "@/components/LabelSection": loadWithStubs(source("src/components/LabelSection.tsx"), {
+      "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
+      "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
+    }),
+    "@/components/SellerOrderActions": { default: React.Fragment },
   }).default;
   const tree = await Page({
     params: Promise.resolve(kind === "buyer" ? { id: fixtureOrder.id } : { orderId: fixtureOrder.id }),
@@ -194,9 +199,10 @@ function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentS
   }).default;
   const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
     "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
+    "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
   }).default;
   return renderToStaticMarkup(React.createElement(Label, {
-    orderId: "order-fixture", labelStatus, labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture",
+    allowDownload: true, orderId: "order-fixture", labelStatus, labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture",
     labelPurchasedAt: date, fulfillmentStatus, shippingAmountCents: 500, currency: "usd",
   }));
 }
@@ -272,6 +278,24 @@ test("one successful refund cannot settle a different order amount", async () =>
   }
 });
 
+test("a seller refund awaiting recovery pauses shipping and pickup before a receipt exists", async () => {
+  for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
+    const fixture = { fulfillmentStatus: "PENDING", shippedAt: null, fulfillmentMethod };
+    const eligible = await detail("seller", order(fixture));
+    assert.match(eligible.html, /Fulfillment actions/);
+    for (const sellerRefundState of ["PROCESSING", "AMBIGUOUS"]) {
+      const held = await detail("seller", order({ ...fixture, sellerRefundState }));
+      for (const role of ["buyer", "seller"]) {
+        const pickup = await detail(role, order({ ...fixture, sellerRefundState, fulfillmentMethod: "PICKUP", fulfillmentStatus: "READY_FOR_PICKUP", pickupReadyAt: new Date() }));
+        assert.match(pickup.html, /On hold/);
+        assert.doesNotMatch(pickup.html, /coordinate pickup|Confirm receipt|Fulfillment actions/i);
+      }
+      assert.doesNotMatch(held.html, /Fulfillment actions/);
+      assert.match(held.html, /Fulfillment is on hold/);
+    }
+  }
+});
+
 test("review evidence holds partial refunds without claiming payment or prompting a retry", async () => {
   for (const kind of ["buyer", "seller"]) {
     const fixture = order({
@@ -341,5 +365,22 @@ test("a refund review pauses fulfillment without hiding an existing case or its 
     assert.match(html, /Refund needs review/);
     assert.match(html, /Escalate to Staff/);
     assert.doesNotMatch(html, /Fulfillment actions|Mark Resolved|Write a reply|Net total/);
+  }
+});
+
+test("held sales keep tracking without inviting the maker to print the original label", async () => {
+  const render = async (changes = {}, outcome, activeCase) => (await detail("seller",
+    order({ labelStatus: "PURCHASED", labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture", ...changes }),
+    null, outcome, activeCase)).html;
+  assert.match(await render(), /Download Label/);
+  assert.match(await render({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 500 }), /Download Label/);
+  for (const html of [
+    await render({ sellerRefundState: "PROCESSING" }),
+    await render({ sellerRefundState: "AMBIGUOUS" }),
+    await render({}, { status: "pending", amountCents: 5500, currency: "usd" }),
+    await render({}, undefined, { id: "case", status: "OPEN", reason: "OTHER" }),
+  ]) {
+    assert.doesNotMatch(html, /Download Label|api\/orders\/order-fixture\/label/);
+    assert.match(html, /tracking-fixture/);
   }
 });

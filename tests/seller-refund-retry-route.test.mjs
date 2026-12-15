@@ -21,7 +21,7 @@ function compile(source) {
 class ReconciliationRequired extends Error {}
 class TerminalStatus extends Error {}
 
-const claim = { claimId: "order_refund_claim_1", claimGeneration: 1n, refundAmountCents: 5000, action: "replay" };
+const claim = { currency: "usd", claimId: "order_refund_claim_1", claimGeneration: 1n, refundAmountCents: 5000, action: "replay" };
 const refund = { primaryRefundId: "re_1", refundIds: ["re_1"] };
 
 // The real route, with the database and Stripe replaced. Which state the order
@@ -155,7 +155,7 @@ test("only a succeeded provider refund can produce final seller confirmation", a
     const reply = await subject.post();
     assert.equal(reply.status, 200);
     assert.deepEqual(await reply.json(), {
-      ok: true, refundAmountCents: 5000, refundPending: status !== "succeeded",
+      ok: true, orderId: "order", currency: "usd", refundAmountCents: 5000, refundPending: status !== "succeeded",
     });
   }
 });

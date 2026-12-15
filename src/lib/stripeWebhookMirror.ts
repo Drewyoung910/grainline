@@ -15,19 +15,31 @@ type StripeAccountMirrorActorType = "cron" | "webhook" | "system";
 
 export async function mirrorStripeChargesEnabled({
   accountId,
-  chargesEnabled,
+  account,
+  expectedSellerId,
   route = "/api/stripe/webhook",
   actorType,
   actorId,
 }: {
   accountId: string;
-  chargesEnabled: boolean;
+  account: { id: string; charges_enabled?: boolean | null; deleted?: unknown };
+  expectedSellerId?: string;
   route?: string;
   actorType?: StripeAccountMirrorActorType;
   actorId?: string | null;
 }) {
+  // An incomplete read must not disable checkout, expire sessions or notify
+  // the maker. Terminal account closures have their own webhook handler.
+  if (!accountId || account?.id !== accountId || (account.deleted !== undefined && account.deleted !== false) ||
+      typeof account.charges_enabled !== "boolean") {
+    throw new Error("Stripe account status could not be verified");
+  }
+  const chargesEnabled = account.charges_enabled;
   const seller = await sellerStripeMirrorState(accountId);
 
+  if (expectedSellerId !== undefined && seller?.id !== expectedSellerId) {
+    throw new Error("Stripe account link changed");
+  }
   if (!seller) return { matched: false as const };
 
   const localAccountActive = seller.ownerAccountActive === true;
@@ -87,7 +99,7 @@ export async function mirrorStripeChargesEnabled({
     }
     await expireOpenCheckoutSessionsForSeller({
       sellerId: seller.id,
-      stripeAccountId: seller.stripeAccountId,
+      stripeAccountId: accountId,
       source: route === "/api/stripe/webhook/v2" ? "stripe_v2_charges_disabled" : "stripe_charges_disabled",
     });
     // Their shop just disappeared. A banned account is told through the ban instead.

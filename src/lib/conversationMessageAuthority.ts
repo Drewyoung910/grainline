@@ -204,7 +204,7 @@ function isNullableDate(value: unknown): value is Date | null {
 }
 
 function isBoundedAuthorityId(value: string): boolean {
-  return value.length > 0 && value.length <= 191;
+  return value.length > 0 && value.length <= 191 && !value.includes("\u0000");
 }
 
 function requireSafeCount(value: CountValue, label: string): number {

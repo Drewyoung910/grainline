@@ -45,12 +45,12 @@ export default async function OnboardingPage({
       const account = await stripe.accounts.retrieve(sp.stripeAccountId);
       const mirrorResult = await mirrorStripeChargesEnabled({
         accountId: sp.stripeAccountId,
-        chargesEnabled: account.charges_enabled ?? false,
+        account,
+        expectedSellerId: seller.id,
         route: "/dashboard/onboarding",
       });
-      chargesEnabled = mirrorResult.matched
-        ? mirrorResult.chargesEnabled
-        : (account.charges_enabled ?? false);
+      if (!mirrorResult.matched || mirrorResult.sellerId !== seller.id) throw new Error("Stripe account link changed");
+      chargesEnabled = mirrorResult.chargesEnabled;
     } catch (error) {
       logServerError(error, {
         source: "onboarding_stripe_connect_status_refresh",

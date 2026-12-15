@@ -78,7 +78,7 @@ describe("Stripe Connect v2 thin webhook route guardrails", () => {
     assert.match(route, /expireCheckoutSessionsForClosedAccount\(\{[\s\S]*stripeAccountId: sourceObjectId/);
     assert.match(
       route,
-      /mirrorStripeChargesEnabled\(\{\s*accountId: sourceObjectId,\s*chargesEnabled: Boolean\(account\.charges_enabled\),\s*route: "\/api\/stripe\/webhook\/v2",\s*actorType: "webhook",\s*actorId: stripeEventId,\s*\}\)/s,
+      /mirrorStripeChargesEnabled\(\{\s*accountId: sourceObjectId,\s*account,\s*route: "\/api\/stripe\/webhook\/v2",\s*actorType: "webhook",\s*actorId: stripeEventId,\s*\}\)/s,
     );
 
     assert.match(mirror, /export async function mirrorStripeChargesEnabled/);

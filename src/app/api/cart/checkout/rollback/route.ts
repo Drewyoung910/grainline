@@ -1,3 +1,4 @@
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { auth } from "@clerk/nextjs/server";
 import * as Sentry from "@sentry/nextjs";
 import type Stripe from "stripe";
@@ -8,9 +9,12 @@ import {
   rateLimitResponse,
   safeRateLimit,
 } from "@/lib/ratelimit";
-import { isCheckoutSessionId } from "@/lib/checkoutSessionHandle";
-import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import {
+  checkoutRecoveryOptions, checkoutStockReservationRepairAction,
+  isCheckoutSessionId, matchesPaymentSession, matchesReservedSession, sameCheckoutIdentity,
+} from "@/lib/checkoutStockReservationRepairState";
 import {
   restoreBuyerExpiredCheckoutStockOnce,
 } from "@/lib/checkoutStockRestore";
@@ -31,7 +35,18 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 const CHECKOUT_ROLLBACK_BODY_MAX_BYTES = 16 * 1024;
 
+// Do not let a transport failure change a buyer's cancellation result.
+function warn(tags: { source: string }) {
+  try {
+    Sentry.captureMessage("Checkout cancellation could not be confirmed", { level: "warning", tags });
+  } catch {
+    // The caller still needs the per-session outcome.
+  }
+}
+
 export async function POST(req: Request) {
+  // Leave time for the local transaction and for returning partial results.
+  const deadline = Date.now() + 45_000;
   try {
     const crossOriginRejection = getExplicitCrossOriginPostRejection(req);
     if (crossOriginRejection) {
@@ -41,6 +56,9 @@ export async function POST(req: Request) {
     const { userId } = await auth();
     if (!userId)
       return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+
+    const accountConflict = checkoutAccountConflict(req, userId);
+    if (accountConflict) return accountConflict;
 
     const me = await ensureUserByClerkId(userId);
     const rl = await safeRateLimit(cartMutationRatelimit, me.id);
@@ -77,116 +95,73 @@ export async function POST(req: Request) {
       throw error;
     }
 
-    const results: Array<{
-      sessionId: string;
-      status: "restored" | "failed";
-      reason?: string;
-    }> = [];
-
     const sessionIds = [...new Set(parsed.sessionIds)];
-    for (const sessionId of sessionIds) {
+    const options = () => req.signal.aborted ? null : checkoutRecoveryOptions(deadline);
+    const attempts = await mapWithConcurrency(sessionIds, 4, async sessionId => {
+      const failed = (reason: string) => ({ sessionId, status: "failed", reason });
+      const read = options();
+      if (!read) return failed("retrieve_failed");
       let session: Stripe.Checkout.Session;
       try {
-        session = await stripe.checkout.sessions.retrieve(sessionId, {
-          expand: ["line_items.data.price.product"],
-        });
-      } catch (error) {
-        Sentry.captureException(error, {
-          tags: { source: "cart_checkout_rollback_retrieve" },
-          extra: { stripeSessionId: sessionId },
-        });
-        results.push({ sessionId, status: "failed", reason: "retrieve_failed" });
-        continue;
+        session = await stripe.checkout.sessions.retrieve(sessionId, {}, read);
+      } catch {
+        warn({ source: "cart_checkout_rollback_retrieve" });
+        return failed("retrieve_failed");
       }
+      if (!matchesPaymentSession(session, sessionId) || session.ui_mode !== "embedded") return failed("retrieve_failed");
+      const metadata = session.metadata ?? {};
+      if (metadata.buyerId !== me.id) return failed("not_found");
 
-      const metadata = (session.metadata ?? {}) as Record<
-        string,
-        string | undefined
-      >;
-      if (session.id !== sessionId || session.mode !== "payment" || session.ui_mode !== "embedded") {
-        results.push({ sessionId, status: "failed", reason: "retrieve_failed" });
-        continue;
-      }
-      if (metadata.buyerId !== me.id) {
-        results.push({ sessionId, status: "failed", reason: "not_found" });
-        continue;
-      }
-
-      if (session.payment_status === "paid") {
-        results.push({
-          sessionId,
-          status: "failed",
-          reason: "already_paid",
-        });
-        continue;
-      }
-
-      if (session.status === "complete") {
-        results.push({
-          sessionId,
-          status: "failed",
-          reason: "already_completed",
-        });
-        continue;
-      }
-
-      if (session.payment_status !== "unpaid") {
-        results.push({ sessionId, status: "failed", reason: "retrieve_failed" });
-        continue;
-      }
-      let shouldRestore = session.status === "expired";
-      if (session.status === "open") {
+      let action = checkoutStockReservationRepairAction(session);
+      // Older paid and processing sessions may have no reservation.
+      const reservationId = metadata.checkoutReservationId;
+      if (action !== "paid" && action !== "completed_unpaid" &&
+          !matchesReservedSession(session, sessionId, reservationId)) return failed("retrieve_failed");
+      const attemptedExpiry = action === "expire_and_restore";
+      if (attemptedExpiry) {
+        const expiry = options();
+        if (!expiry) return failed("expire_failed");
         try {
-          const expired = await stripe.checkout.sessions.expire(sessionId);
-          requireUnpaidExpiry(sessionId, expired);
-          shouldRestore = true;
-        } catch (error) {
-          Sentry.captureException(error, {
-            tags: { source: "cart_checkout_rollback_expire" },
-            extra: { stripeSessionId: sessionId },
-          });
-          results.push({
-            sessionId,
-            status: "failed",
-            reason: "expire_failed",
-          });
-          continue;
+          const reply = await stripe.checkout.sessions.expire(sessionId, {}, expiry);
+          if (!sameCheckoutIdentity(session, reply) || reply.ui_mode !== "embedded") return failed("expire_failed");
+          action = checkoutStockReservationRepairAction(reply);
+        } catch {
+          warn({ source: "cart_checkout_rollback_expire" });
+          return failed("expire_failed");
         }
       }
 
-      if (!shouldRestore) {
-        results.push({
-          sessionId,
-          status: "failed",
-          reason: "not_restorable",
-        });
-        continue;
-      }
+      if (action === "paid") return failed("already_paid");
+      if (action === "completed_unpaid") return failed("already_completed");
+      if (action !== "restore") return failed(attemptedExpiry ? "expire_failed" : "retrieve_failed");
 
+      // Even if the browser disconnected, settle a confirmed expiry. The
+      // database checks for a concurrent order under the webhook's lock.
       try {
-        await restoreBuyerExpiredCheckoutStockOnce({
+        const result = await restoreBuyerExpiredCheckoutStockOnce({
           buyerId: me.id,
           sessionId,
           metadata,
         });
-        results.push({ sessionId, status: "restored" });
-      } catch (error) {
-        Sentry.captureException(error, {
-          tags: { source: "cart_checkout_rollback_restore" },
-          extra: { stripeSessionId: sessionId },
-        });
-        results.push({ sessionId, status: "failed", reason: "restore_failed" });
+        if (result === "restored" || result === "terminal") return { sessionId, status: "restored" };
+        return failed(result === "completed" ? "already_completed" : "restore_failed");
+      } catch {
+        warn({ source: "cart_checkout_rollback_restore" });
+        return failed("restore_failed");
       }
-    }
+    });
+    const results = attempts.map((attempt, i) => {
+      if (attempt.status === "fulfilled") return attempt.value;
+      warn({ source: "cart_checkout_rollback" });
+      return { sessionId: sessionIds[i], status: "failed", reason: "unknown" };
+    });
 
     return privateJson({
       ok: results.every((result) => result.status !== "failed"),
       results,
     });
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: "cart_checkout_rollback" },
-    });
+  } catch {
+    warn({ source: "cart_checkout_rollback" });
     return privateJson(
       { error: "Server error rolling back checkout" },
       { status: HTTP_STATUS.INTERNAL_SERVER_ERROR },

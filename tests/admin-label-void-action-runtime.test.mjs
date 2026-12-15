@@ -1,3 +1,5 @@
+import * as staffForm from "../src/lib/staffFormText.ts";
+import * as length from "../src/lib/textLength.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -36,6 +38,8 @@ function fixture({ noteStatus = "updated", labelStatus = "updated" } = {}) {
     throw new Error("Unexpected dependency call");
   };
   const dependencies = {
+    "@/lib/staffFormText": staffForm,
+    "@/lib/textLength": length,
     "@clerk/nextjs/server": {
       auth: async () => ({ userId: "clerk-admin", sessionId: "session" }),
     },
@@ -123,6 +127,11 @@ test("label void refuses invalid evidence before opening a transaction", async (
 
   assert.equal(result.ok, false);
   assert.match(result.error, /at least 10 characters/);
+  const duplicate = evidenceForm("A carrier confirmation");
+  duplicate.append("evidence", "A different confirmation");
+  for (const form of [duplicate, evidenceForm("📦".repeat(6)), evidenceForm("carrier\0confirmation")]) {
+    assert.equal((await action("order-1", undefined, form)).ok, false);
+  }
   assert.equal(state.clientRequests, 0);
   assert.deepEqual(state.events, []);
   assert.deepEqual(state.committed, []);

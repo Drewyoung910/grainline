@@ -48,6 +48,21 @@ function queueCaseCronEmails(
   }));
 }
 
+// Count affected transitions once across both channels and both participants.
+// The transition is already committed. Never repeat it to retry a notice.
+async function noticesFailed(notices: Array<() => Promise<unknown>>) {
+  const outcomes = await mapWithConcurrency(notices, 4, send => send());
+  return outcomes.some(result => result.status === "rejected" || result.value === undefined);
+}
+
+async function countNoticeFailures(
+  rows: CaseCronTransitionResult[],
+  replay: (row: CaseCronTransitionResult) => Promise<boolean>,
+) {
+  const outcomes = await mapWithConcurrency(rows, CASE_AUTO_CLOSE_REPLAY_CONCURRENCY, replay);
+  return outcomes.filter(result => result.status === "rejected" || result.value).length;
+}
+
 async function replayPendingCloseNotifications(
   row: CaseCronTransitionResult,
 ) {
@@ -82,7 +97,7 @@ async function replayPendingCloseNotifications(
     sourceType: NOTIFICATION_SOURCE_TYPES.CASE_SYSTEM_ACTION,
     sourceId: row.auditLogId,
   }));
-  await mapWithConcurrency(notifications, 4, (send) => send());
+  return noticesFailed(notifications);
 }
 
 async function replayOpenEscalationNotifications(
@@ -121,7 +136,7 @@ async function replayOpenEscalationNotifications(
     sourceType: NOTIFICATION_SOURCE_TYPES.CASE_SYSTEM_ACTION,
     sourceId: row.auditLogId,
   }));
-  await mapWithConcurrency(notifications, 4, (send) => send());
+  return noticesFailed(notifications);
 }
 
 async function replayStaleDiscussionNotifications(
@@ -157,7 +172,7 @@ async function replayStaleDiscussionNotifications(
     sourceType: NOTIFICATION_SOURCE_TYPES.CASE_SYSTEM_ACTION,
     sourceId: row.auditLogId,
   }));
-  await mapWithConcurrency(notifications, 4, (send) => send());
+  return noticesFailed(notifications);
 }
 
 export async function GET(req: Request) {
@@ -178,7 +193,7 @@ export async function GET(req: Request) {
       }
 
       try {
-        let closed = 0;
+        let partialIssueCount = 0;
         let stalePendingClose = 0;
         let stalePendingClosed = 0;
         let abandonedOpen = 0;
@@ -205,12 +220,7 @@ export async function GET(req: Request) {
           stalePendingCloseBatches++;
           stalePendingClose += rows.length;
           stalePendingClosed += rows.length;
-          closed += rows.length;
-          await mapWithConcurrency(
-            rows,
-            CASE_AUTO_CLOSE_REPLAY_CONCURRENCY,
-            replayPendingCloseNotifications,
-          );
+          partialIssueCount += await countNoticeFailures(rows, replayPendingCloseNotifications);
           if (rows.length < CASE_AUTO_CLOSE_BATCH_SIZE) break;
           if (batch === CASE_AUTO_CLOSE_MAX_BATCHES - 1) {
             stalePendingCloseHasMore = true;
@@ -230,12 +240,7 @@ export async function GET(req: Request) {
           abandonedOpenBatches++;
           abandonedOpen += rows.length;
           abandonedEscalated += rows.length;
-          closed += rows.length;
-          await mapWithConcurrency(
-            rows,
-            CASE_AUTO_CLOSE_REPLAY_CONCURRENCY,
-            replayOpenEscalationNotifications,
-          );
+          partialIssueCount += await countNoticeFailures(rows, replayOpenEscalationNotifications);
           if (rows.length < CASE_AUTO_CLOSE_BATCH_SIZE) break;
           if (batch === CASE_AUTO_CLOSE_MAX_BATCHES - 1) {
             abandonedOpenHasMore = true;
@@ -255,12 +260,7 @@ export async function GET(req: Request) {
           staleDiscussionBatches++;
           staleDiscussion += rows.length;
           staleDiscussionEscalated += rows.length;
-          closed += rows.length;
-          await mapWithConcurrency(
-            rows,
-            CASE_AUTO_CLOSE_REPLAY_CONCURRENCY,
-            replayStaleDiscussionNotifications,
-          );
+          partialIssueCount += await countNoticeFailures(rows, replayStaleDiscussionNotifications);
           if (rows.length < CASE_AUTO_CLOSE_BATCH_SIZE) break;
           if (batch === CASE_AUTO_CLOSE_MAX_BATCHES - 1) {
             staleDiscussionHasMore = true;
@@ -268,7 +268,8 @@ export async function GET(req: Request) {
         }
 
         const response = {
-          closed,
+          // Both escalation paths move to UNDER_REVIEW and remain active.
+          closed: stalePendingClosed,
           stalePendingClose,
           stalePendingClosed,
           abandonedOpen,
@@ -281,7 +282,7 @@ export async function GET(req: Request) {
           stalePendingCloseHasMore,
           abandonedOpenHasMore,
           staleDiscussionHasMore,
-          failures: [],
+          partialIssueCount,
         };
         await completeCronRun(cronRun, response);
         return NextResponse.json(response);

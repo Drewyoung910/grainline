@@ -28,9 +28,10 @@ const ACTIVE_PAGE_SIZE = 50;
 
 type SupportRequestRow = SupportRequestStaffRow & { closureEvidenceBy: { email: string } | null };
 
-function formatDate(value: Date) {
-  return value.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
+const timestamp = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+  timeZone: "UTC", timeZoneName: "short",
+});
 
 function statusClass(status: string) {
   if (status === "CLOSED") return "border-green-200 bg-green-50 text-green-700";
@@ -40,6 +41,10 @@ function statusClass(status: string) {
 
 function kindLabel(kind: string) {
   return kind === "DATA_REQUEST" ? "Data request" : "Support";
+}
+
+function isProviderDeletion(request: SupportRequestStaffRow) {
+  return request.kind === "DATA_REQUEST" && request.topic === "provider-deletion";
 }
 
 function replySubject(request: SupportRequestStaffRow) {
@@ -58,7 +63,10 @@ function RequestCard({
   canSendThroughGrainline: boolean;
 }) {
   const overdue = request.status !== "CLOSED" && request.slaDueAt.getTime() < Date.now();
-  const emailState = supportRequestEmailNotificationState(request);
+  const providerDeletion = isProviderDeletion(request);
+  const emailState = providerDeletion
+    ? { label: "Internal follow-up", tone: "neutral", message: null }
+    : supportRequestEmailNotificationState(request);
   const emailMessageClass =
     emailState.tone === "error"
       ? "border-red-200 bg-red-50 text-red-800"
@@ -84,7 +92,7 @@ function RequestCard({
 
           <dl className="grid gap-2 text-sm text-neutral-700 sm:grid-cols-2">
             <div>
-              <dt className="text-xs font-medium uppercase text-neutral-500">From</dt>
+              <dt className="text-xs font-medium uppercase text-neutral-500">{providerDeletion ? "Affected account" : "From"}</dt>
               <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span>{request.name ? `${request.name} <${request.email}>` : request.email}</span>
                 {canViewUsers && (
@@ -99,7 +107,7 @@ function RequestCard({
             </div>
             <div>
               <dt className="text-xs font-medium uppercase text-neutral-500">Topic</dt>
-              <dd>{request.topic}</dd>
+              <dd>{providerDeletion ? "Provider account deletion" : request.topic}</dd>
             </div>
             {request.orderId && (
               <div>
@@ -129,11 +137,11 @@ function RequestCard({
             )}
             <div>
               <dt className="text-xs font-medium uppercase text-neutral-500">SLA due</dt>
-              <dd>{formatDate(request.slaDueAt)}</dd>
+              <dd><time dateTime={request.slaDueAt.toISOString()}>{timestamp.format(request.slaDueAt)}</time></dd>
             </div>
             <div>
               <dt className="text-xs font-medium uppercase text-neutral-500">Submitted</dt>
-              <dd>{formatDate(request.createdAt)}</dd>
+              <dd>{timestamp.format(request.createdAt)}</dd>
             </div>
             <div>
               <dt className="text-xs font-medium uppercase text-neutral-500">Email notification</dt>
@@ -151,36 +159,42 @@ function RequestCard({
             {request.message}
           </p>
 
-          <div className="border-t border-neutral-100 pt-3">
-            <AdminEmailForm
-              key={request.id}
-              userName={request.name ?? request.email}
-              defaultTo={request.email}
-              defaultSubject={replySubject(request)}
-              lockRecipient
-              triggerLabel="Reply"
-              contextLabel={`Support request #${request.id}`}
-              formTitle={`Reply to ${request.name ?? request.email}`}
-              triggerClassName="btn btn-primary btn-sm"
-              allowServerSend={canSendThroughGrainline}
-              note={
-                // Replies aren't stored on the request: say so, and why the
-                // Grainline send is missing for someone without an account.
-                canSendThroughGrainline
-                  ? "Replies aren't saved to this request. Note what you sent before closing it."
-                  : canViewUsers
-                    ? "This requester has no active Grainline account, so reply from your email app. Replies aren't saved to this request."
-                    : "Reply from your email app. Replies aren't saved to this request."
-              }
-            />
-          </div>
+          {providerDeletion ? (
+            <p className="text-sm text-neutral-600">
+              This is an internal task. Check for a separate customer request and follow its original deadline.
+            </p>
+          ) : (
+            <div className="border-t border-neutral-100 pt-3">
+              <AdminEmailForm
+                key={request.id}
+                userName={request.name ?? request.email}
+                defaultTo={request.email}
+                defaultSubject={replySubject(request)}
+                lockRecipient
+                triggerLabel="Reply"
+                contextLabel={`Support request #${request.id}`}
+                formTitle={`Reply to ${request.name ?? request.email}`}
+                triggerClassName="btn btn-primary btn-sm"
+                allowServerSend={canSendThroughGrainline}
+                note={
+                  // Replies aren't stored on the request: say so, and why the
+                  // Grainline send is missing for someone without an account.
+                  canSendThroughGrainline
+                    ? "Replies aren't saved to this request. Note what you sent before closing it."
+                    : canViewUsers
+                      ? "This requester has no active Grainline account, so reply from your email app. Replies aren't saved to this request."
+                      : "Reply from your email app. Replies aren't saved to this request."
+                }
+              />
+            </div>
+          )}
 
           {request.kind === "DATA_REQUEST" && request.closureEvidence && (
             <div className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-800">
               <div className="mb-1 text-xs font-medium uppercase text-neutral-500">Closure evidence</div>
               <p className="whitespace-pre-wrap leading-6">{request.closureEvidence}</p>
               <p className="mt-2 text-xs text-neutral-500">
-                Recorded {request.closureEvidenceAt ? formatDate(request.closureEvidenceAt) : "date unavailable"}
+                Recorded {request.closureEvidenceAt ? timestamp.format(request.closureEvidenceAt) : "date unavailable"}
                 {request.closureEvidenceBy?.email ? ` by ${request.closureEvidenceBy.email}` : ""}
               </p>
             </div>
@@ -290,6 +304,7 @@ export default async function AdminSupportPage({
   if (staff.role === "ADMIN") {
     const emails = [...new Set(
       [...activeRequestRows, ...recentlyClosedRows]
+        .filter((request) => !isProviderDeletion(request))
         .map((request) => normalizeEmailAddress(request.email))
         .filter((email): email is string => Boolean(email)),
     )];
@@ -311,7 +326,7 @@ export default async function AdminSupportPage({
         <div>
           <h1 className="font-display text-2xl font-semibold">Support Requests ({activeCount} open)</h1>
           <p className="mt-1 text-sm text-neutral-500">
-            Public support and legal data requests with 45-day SLA tracking.
+            Open support and data requests are sorted by their 45-day deadlines. Times are in UTC.
           </p>
         </div>
       </div>

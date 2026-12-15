@@ -1,5 +1,6 @@
 "use client";
 
+import { useSellerOrderActions } from "@/components/SellerOrderActions";
 import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { readApiErrorMessage } from "@/lib/apiError";
@@ -14,6 +15,8 @@ export default function FulfillmentActionForm({
   action: "shipped" | "ready_for_pickup";
 }) {
   const router = useRouter();
+  const actions = useSellerOrderActions();
+  const [result, setResult] = useState<"saved" | "unknown" | "conflict" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // What the seller left out. Shown beside the fields rather than in the
   // browser's own "select an item in the list" bubble, which flickers over
@@ -26,6 +29,7 @@ export default function FulfillmentActionForm({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (actions.busy) return;
     const form = new FormData(event.currentTarget);
     setError(null);
     if (action === "shipped") {
@@ -36,12 +40,13 @@ export default function FulfillmentActionForm({
         return;
       }
     }
+    if (!actions.begin()) return;
     setPending(true);
     try {
       const res = await fetch(`/api/orders/${orderId}/fulfillment`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // Success answers 303 back to this page; don't follow it.
+        signal: AbortSignal.timeout?.(45_000),
+        headers: { "Content-Type": "application/json", "X-Grainline-Receipt": "1" },
         redirect: "manual",
         body: JSON.stringify({
           action,
@@ -49,16 +54,41 @@ export default function FulfillmentActionForm({
           trackingNumber: form.get("trackingNumber") ?? undefined,
         }),
       });
-      if (res.type !== "opaqueredirect" && !res.ok) {
+      if (res.status >= 400 && res.status < 500 && res.status !== 408) {
         setError(await readApiErrorMessage(res, "This order could not be updated."));
+        if (res.status === 409) {
+          setResult("conflict");
+          return;
+        }
+        actions.release();
+        setPending(false);
         return;
       }
-      router.refresh();
+      const receipt = res.status === 200 ? await res.json() : null;
+      if (receipt?.ok !== true || receipt.orderId !== orderId ||
+          receipt.action !== action || receipt.packageId !== null) {
+        setResult("unknown");
+        return;
+      }
+      setResult("saved");
     } catch {
-      setError("Network error. Please try again.");
-    } finally {
-      setPending(false);
+      setResult("unknown");
+      return;
     }
+    router.refresh();
+  }
+
+  if (result) {
+    return (
+      <div className="space-y-2 text-sm" role="status">
+        <p>{result === "saved" ? "Update saved. Refreshing the order…"
+          : result === "conflict" ? error
+          : "We couldn’t confirm the update. Check the order before trying again."}</p>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
+          Check order status
+        </button>
+      </div>
+    );
   }
 
   return (
@@ -67,6 +97,7 @@ export default function FulfillmentActionForm({
         <div className="flex flex-wrap gap-2">
           <select
             ref={carrierRef}
+            disabled={actions.busy}
             name="trackingCarrier"
             aria-label="Carrier"
             aria-required="true"
@@ -85,6 +116,7 @@ export default function FulfillmentActionForm({
           </select>
           <input
             ref={numberRef}
+            disabled={actions.busy}
             name="trackingNumber"
             placeholder="Tracking number"
             aria-label="Tracking number"
@@ -94,12 +126,12 @@ export default function FulfillmentActionForm({
             onChange={() => setMissing((current) => (current === "number" ? null : current))}
             className={`rounded-md border bg-white px-3 py-2 text-sm ${missing === "number" ? "border-red-600!" : "border-neutral-200"}`}
           />
-          <button type="submit" className="btn btn-secondary btn-sm" disabled={pending}>
+          <button type="submit" className="btn btn-secondary btn-sm" disabled={actions.busy}>
             {pending ? "Saving…" : "Mark shipped"}
           </button>
         </div>
       ) : (
-        <button type="submit" className="btn btn-secondary btn-sm" disabled={pending}>
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={actions.busy}>
           {pending ? "Saving…" : "Mark ready for pickup"}
         </button>
       )}

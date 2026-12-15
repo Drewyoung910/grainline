@@ -20,6 +20,7 @@ function quarterHourBucket(date = new Date()) {
 }
 
 export async function GET(request: Request) {
+  const deadline = Date.now() + 40_000;
   if (!verifyCronRequest(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
   }
@@ -30,6 +31,7 @@ export async function GET(request: Request) {
 
     try {
       const repair = await restoreStaleCheckoutStockReservations({
+        deadline,
         take: CHECKOUT_STOCK_RESERVATION_STALE_BATCH_SIZE,
       });
       const terminalPrune = await pruneTerminalCheckoutStockReservations({

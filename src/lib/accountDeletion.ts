@@ -35,12 +35,9 @@ import {
 import { invalidateAccountStateCache } from "@/lib/accountStateCache";
 import {
   claimAccountCheckoutStockReservations,
-  finalizeCheckoutStockReservationRepair,
   scrubCheckoutStockReservationsForAccount,
 } from "@/lib/checkoutStockReservationAuthority";
-import { checkoutStockReservationRepairAction, requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
-import { releaseCheckoutLock } from "@/lib/checkoutSessionLock";
-import { stripe } from "@/lib/stripe";
+import { repairClaimedCheckoutStockReservations } from "@/lib/checkoutStockRestore";
 import {
   Prisma,
 } from "@prisma/client";
@@ -561,7 +558,6 @@ async function disableSellerOrderabilityAfterStripeReject(input: {
 
 async function cleanupAccountCheckoutStockReservationsForDeletion(input: {
   userId: string;
-  sellerProfileId?: string | null;
 }) {
   const reservations = await claimAccountCheckoutStockReservations(
     prisma,
@@ -569,142 +565,12 @@ async function cleanupAccountCheckoutStockReservationsForDeletion(input: {
     ACCOUNT_DELETION_CHECKOUT_RESERVATION_CLEANUP_BATCH_SIZE,
   );
 
-  let restored = 0;
-  let expired = 0;
-  let skipped = 0;
-  let failed = 0;
-
-  for (const reservation of reservations) {
-    try {
-      const sessionId = reservation.stripeSessionId;
-      let outcome: Parameters<typeof finalizeCheckoutStockReservationRepair>[0]["outcome"] =
-        "NO_SESSION_RESTORE";
-      if (!sessionId) {
-        const result = await finalizeCheckoutStockReservationRepair({
-          reservationId: reservation.reservationId,
-          repairGeneration: reservation.repairGeneration,
-          outcome,
-        });
-        if (result.result === "restored") restored += 1;
-        else skipped += 1;
-        if (
-          result.checkoutLockKey &&
-          result.stripeSessionId &&
-          result.result !== "deferred" &&
-          result.result !== "superseded"
-        ) {
-          await releaseCheckoutLock(result.checkoutLockKey, result.stripeSessionId);
-        }
-        continue;
-      }
-
-      let session: { id: string; status?: string | null; payment_status?: string | null };
-      try {
-        session = await stripe.checkout.sessions.retrieve(sessionId);
-      } catch (error) {
-        failed += 1;
-        Sentry.captureException(error, {
-          level: "warning",
-          tags: { source: "account_delete_checkout_reservation_session_retrieve" },
-          extra: {
-            userId: input.userId,
-            sellerProfileId: input.sellerProfileId,
-            reservationId: reservation.reservationId,
-            stripeSessionId: sessionId,
-          },
-        });
-        await finalizeCheckoutStockReservationRepair({
-          reservationId: reservation.reservationId,
-          repairGeneration: reservation.repairGeneration,
-          outcome: "RETRIEVE_FAILED",
-        });
-        continue;
-      }
-
-      const action = session.id === sessionId ? checkoutStockReservationRepairAction(session) : "skip_unrecognized";
-      if (action === "skip_paid_or_complete") {
-        outcome = "PAID_OR_COMPLETE";
-      } else if (action === "skip_unrecognized") {
-        outcome = "UNRECOGNIZED";
-        Sentry.captureMessage("Account deletion skipped checkout reservation restore for Stripe session state", {
-          level: "warning",
-          tags: { source: "account_delete_checkout_reservation_skip" },
-          extra: {
-            userId: input.userId,
-            sellerProfileId: input.sellerProfileId,
-            reservationId: reservation.reservationId,
-            stripeSessionId: sessionId,
-            sessionStatus: session.status,
-            paymentStatus: session.payment_status,
-            action,
-          },
-        });
-      } else if (action === "expire_and_restore") {
-        try {
-          requireUnpaidExpiry(sessionId, await stripe.checkout.sessions.expire(sessionId));
-          expired += 1;
-          outcome = "SESSION_EXPIRED_RESTORE";
-        } catch (error) {
-          failed += 1;
-          Sentry.captureException(error, {
-            level: "warning",
-            tags: { source: "account_delete_checkout_reservation_session_expire" },
-            extra: {
-              userId: input.userId,
-              sellerProfileId: input.sellerProfileId,
-              reservationId: reservation.reservationId,
-              stripeSessionId: sessionId,
-            },
-          });
-          outcome = "EXPIRE_FAILED";
-        }
-      } else {
-        outcome = "SESSION_EXPIRED_RESTORE";
-      }
-
-      const result = await finalizeCheckoutStockReservationRepair({
-        reservationId: reservation.reservationId,
-        repairGeneration: reservation.repairGeneration,
-        outcome,
-      });
-      if (result.result === "restored") restored += 1;
-      else skipped += 1;
-      if (
-        result.checkoutLockKey &&
-        result.stripeSessionId &&
-        result.result !== "deferred" &&
-        result.result !== "superseded"
-      ) {
-        await releaseCheckoutLock(result.checkoutLockKey, result.stripeSessionId);
-      }
-    } catch (error) {
-      failed += 1;
-      Sentry.captureException(error, {
-        level: "warning",
-        tags: { source: "account_delete_checkout_reservation_cleanup" },
-        extra: {
-          userId: input.userId,
-          sellerProfileId: input.sellerProfileId,
-          reservationId: reservation.reservationId,
-          repairGeneration: reservation.repairGeneration.toString(),
-        },
-      });
-    }
-  }
-
   if (reservations.length > 0) {
+    const summary = await repairClaimedCheckoutStockReservations(reservations, "account");
     Sentry.captureMessage("Account deletion checkout reservation cleanup completed", {
-      level: failed > 0 ? "warning" : "info",
+      level: summary.failed || summary.manualReview ? "warning" : "info",
       tags: { source: "account_delete_checkout_reservation_cleanup" },
-      extra: {
-        userId: input.userId,
-        sellerProfileId: input.sellerProfileId,
-        scanned: reservations.length,
-        restored,
-        expired,
-        skipped,
-        failed,
-      },
+      extra: { ...summary },
     });
   }
 }
@@ -857,14 +723,10 @@ export async function anonymizeUserAccount(
     userId,
     clerkId: account.clerkId,
   });
-  await cleanupAccountCheckoutStockReservationsForDeletion({
-    userId,
-    sellerProfileId: account.sellerProfileId,
-  }).catch((error) => {
-    Sentry.captureException(error, {
+  await cleanupAccountCheckoutStockReservationsForDeletion({ userId }).catch(() => {
+    Sentry.captureMessage("Could not finish account checkout reservation cleanup", {
       level: "warning",
       tags: { source: "account_delete_checkout_reservation_cleanup" },
-      extra: { userId, sellerProfileId: account.sellerProfileId },
     });
   });
 

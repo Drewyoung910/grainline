@@ -3,15 +3,13 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
-import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, User, Star, MessageCircle } from "@/components/icons";
+import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, BarChart, User, Star, MessageCircle } from "@/components/icons";
 import AdminMobileNav from "@/components/AdminMobileNav";
 import AdminSidebarLink from "@/components/AdminSidebarLink";
 import AdminPinGate from "@/components/AdminPinGate";
 import { ADMIN_PIN_COOKIE_NAME, verifyAdminPinCookieValue } from "@/lib/adminPin";
-import { getStaffActiveCaseCount } from "@/lib/caseReadAuthority";
-import { readStaffOrderPage } from "@/lib/orderStaffReadAuthority";
+import { getStaffActiveCaseCountForRequest, openSupportForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
-import { readSupportRequestStaffState } from "@/lib/supportRequestAccess";
 import { makerVerificationStaffPendingCount } from "@/lib/makerVerificationAccess";
 import { userReportStaffOpenCount } from "@/lib/userReportAccess";
 import { sellerProfileStaffListingReviewQueue } from "@/lib/sellerProfileStaffAccess";
@@ -52,10 +50,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const staffClient = getOrderStaffReadClient();
   const [openCaseCountResult, reviewNeededOrders, pendingVerificationCount, pendingCommentCount, pendingReviewCount, openSupportRequestCount, openReportCount] = await Promise.all([
     // These two also come back null for a worker who is no longer staff.
-    badgeCount("cases", getStaffActiveCaseCount(user.id), 0 as number | null),
+    badgeCount("cases", getStaffActiveCaseCountForRequest(user.id), 0 as number | null),
     badgeCount(
       "orders",
-      readStaffOrderPage(user.id, "REVIEW_NEEDED", 1, 1, staffClient).then((page) => (page === null ? null : { totalCount: page.totalCount })),
+      reviewNeededForRequest(user.id),
       { totalCount: 0 } as { totalCount: number } | null,
     ),
     // The Verification badge counts both queues: Guild Member and Guild
@@ -77,7 +75,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       }).then((queue) => queue.totalPending),
       0,
     ),
-    badgeCount("support", readSupportRequestStaffState(user.id, 1, 0, 0).then((state) => state.activeCount), 0),
+    badgeCount("support", openSupportForRequest(user.id), 0),
     badgeCount("reports", userReportStaffOpenCount(staffClient, user.id), 0),
   ]);
   if (openCaseCountResult === null || reviewNeededOrders === null) redirect("/");
@@ -227,6 +225,13 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           </AdminSidebarLink>
           {user.role === "ADMIN" && (
             <>
+              <AdminSidebarLink
+                href="/admin/metrics"
+                className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
+              >
+                <BarChart size={16} className="shrink-0" />
+                Metrics
+              </AdminSidebarLink>
               <AdminSidebarLink
                 href="/admin/users"
                 className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"

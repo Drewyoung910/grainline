@@ -3,6 +3,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
+import { staffText } from "@/lib/staffFormText";
 import { normalizeSupportRequestClosureEvidence } from "@/lib/supportRequest";
 import { adminActionRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { isSupportRequestStatus } from "@/lib/supportRequestState";
@@ -35,10 +36,8 @@ export async function setSupportRequestStatus(
     }
 
     const admin = await requireAdmin();
-    const rawEvidence = formData?.get("closureEvidence");
-    const closureEvidence = typeof rawEvidence === "string" && rawEvidence.length > 0
-      ? normalizeSupportRequestClosureEvidence(rawEvidence)
-      : null;
+    const rawEvidence = formData?.has("closureEvidence") ? staffText(formData, "closureEvidence") : undefined;
+    const closureEvidence = rawEvidence === undefined ? null : normalizeSupportRequestClosureEvidence(rawEvidence);
     if (closureEvidence && !closureEvidence.ok) {
       return { ok: false, error: closureEvidence.error };
     }

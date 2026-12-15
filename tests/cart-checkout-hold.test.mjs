@@ -1,3 +1,5 @@
+import * as rollbackConcurrency from "../src/lib/concurrency.ts";
+import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
 import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
 import { z } from "zod";
 import * as handles from "../src/lib/checkoutSessionHandle.ts";
@@ -251,6 +253,8 @@ function rollbackRoute(sessions, expiry = {}) {
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@/lib/concurrency": rollbackConcurrency,
+    "@/lib/checkoutRequest": checkoutRequest,
     "@/lib/checkoutStockReservationRepairState": repair,
     "@sentry/nextjs": { captureException() {} },
     zod: { z },
@@ -265,18 +269,17 @@ function rollbackRoute(sessions, expiry = {}) {
       stripe: {
         checkout: {
           sessions: {
-            retrieve: async (id) => ({ id, mode: "payment", ui_mode: "embedded", ...sessions[id] }),
+            retrieve: async (id) => ({ id, mode: "payment", ui_mode: "embedded", livemode: false, ...sessions[id] }),
             expire: async (id) => {
               state.expired.push(id);
-              return { id, status: "expired", payment_status: "unpaid", ...expiry };
+              return { id, mode: "payment", ui_mode: "embedded", livemode: false, metadata: sessions[id].metadata, status: "expired", payment_status: "unpaid", ...expiry };
             },
           },
         },
       },
     },
     "@/lib/checkoutStockRestore": {
-      restoreBuyerExpiredCheckoutStockOnce: async ({ sessionId }) =>
-        state.restored.push(sessionId),
+      restoreBuyerExpiredCheckoutStockOnce: async ({ sessionId }) => { state.restored.push(sessionId); return "restored"; },
     },
     "@/lib/requestBody": {
       readBoundedJson: async () => ({ sessionIds: Object.keys(sessions) }),
@@ -493,7 +496,7 @@ test("rollback refuses paid, completed, and otherwise non-restorable sessions wi
         status: "failed",
         reason: "already_completed",
       },
-      { sessionId: "cs_unknown", status: "failed", reason: "not_restorable" },
+      { sessionId: "cs_unknown", status: "failed", reason: "retrieve_failed" },
     ],
   });
   assert.deepEqual(subject.state.expired, []);
@@ -1825,7 +1828,7 @@ test("status checks keep the original processing hold across missing or unrelate
 });
 
 test("rollback requires the buyer's exact unpaid session and confirmed expiry before restoring stock", async () => {
-  const open = { status: "open", payment_status: "unpaid", metadata: { buyerId: "buyer" } };
+  const open = { status: "open", payment_status: "unpaid", metadata: { buyerId: "buyer", checkoutReservationId: "reservation" } };
   for (const change of [{ id: "cs_other" }, { mode: "setup" }, { ui_mode: "hosted" },
     { payment_status: null }, { metadata: { buyerId: "other" } }]) {
     const subject = rollbackRoute({ cs_one: { ...open, ...change } });
@@ -1835,12 +1838,15 @@ test("rollback requires the buyer's exact unpaid session and confirmed expiry be
   for (const expiry of [{ id: "cs_other" }, { status: "open" }, { payment_status: "paid" }]) {
     const subject = rollbackRoute({ cs_one: open }, expiry);
     const reply = await (await subject.post()).json();
-    assert.equal(reply.results[0].reason, "expire_failed");
+    assert.equal(reply.results[0].reason, expiry.payment_status === "paid" ? "already_paid" : "expire_failed");
     assert.deepEqual(subject.state, { expired: ["cs_one"], restored: [] });
   }
   const subject = rollbackRoute({ cs_one: open, cs_two: { ...open, status: "expired" } });
-  assert.equal((await (await subject.post()).json()).ok, true);
-  assert.deepEqual(subject.state, { expired: ["cs_one"], restored: ["cs_one", "cs_two"] });
+  const restored = await (await subject.post()).json();
+  assert.equal(restored.ok, true);
+  assert.deepEqual(restored.results.map(row => row.sessionId), ["cs_one", "cs_two"]);
+  assert.deepEqual(subject.state.expired, ["cs_one"]);
+  assert.deepEqual([...subject.state.restored].sort(), ["cs_one", "cs_two"]);
 });
 
 test("rollback rejects secret-shaped handles before touching the provider", async () => {

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { messageRouteId } from "../src/lib/messageInputState.ts";
 import * as rules from "../src/lib/privateMessageAttachmentInput.ts";
 import * as bodyLimits from "../src/lib/requestBody.ts";
 
@@ -35,6 +36,7 @@ function load({ read = false, ...overrides } = {}) {
       readPrivateMessageAttachment: async (...args) => { state.calls.push(["read", ...args]); return state.source; },
     },
     "@/lib/privateMessageAttachmentInput": rules,
+    "@/lib/messageInputState": { messageRouteId },
     "@/lib/requestOriginGuard": { getExplicitCrossOriginPostRejection: req => req.headers.get("sec-fetch-site") === "cross-site" },
     "@/lib/requestBody": bodyLimits,
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: state.rate, reset: 1 }), rateLimitResponse: () => new Response(null, { status: 429 }) },
@@ -110,4 +112,34 @@ test("authorized read pins a 60-second private image redirect and object-respons
   assert.equal(command.Bucket,"private-bucket"); assert.equal(command.ResponseContentType,"image/jpeg");
   assert.equal(command.ResponseContentDisposition,"inline"); assert.equal(command.ResponseCacheControl,"private, no-store");
   assert.equal(options.expiresIn,60);
+});
+
+test("staff signing rechecks the exact attachment after PIN and respects lost access", async () => {
+  for (const source of [null, { key: "messagePrivateImage/clerk/thread/photo.jpg", contentType: "image/jpeg" }]) {
+    const { state, handler } = load({ read: true, participant: false, source });
+    const request = new Request("https://grainline.test/attachment");
+    const response = await handler(request, context);
+    assert.equal(response.status, source ? 307 : 404);
+    assert.deepEqual(state.calls.map(([action]) => action), source ? ["auth", "pin", "read", "sign"] : ["auth", "pin", "read"]);
+    assert.deepEqual(state.calls[1], ["pin", request, "clerk", "session"]);
+    assert.deepEqual(state.calls[2], ["read", "me", "thread", "attachment"]);
+    if (!source) assert.equal(response.headers.get("location"), null);
+  }
+});
+
+test("bad attachment and conversation ids never reach object lookup or upload", async () => {
+  for (const read of [true, false]) {
+    for (const id of ["bad\u0000id", "..", "x".repeat(192)]) {
+      const { handler, state } = load({ read });
+      const response = await handler(read ? new Request("https://grainline.test/attachment") : uploadRequest(),
+        { params: Promise.resolve({ id, attachmentId: "attachment" }) });
+      assert.equal(response.status, 404);
+      assert.equal(state.calls.some(([action]) => ["sign", "read", "record", "put"].includes(action)), false);
+    }
+  }
+  const { handler, state } = load({ read: true });
+  const response = await handler(new Request("https://grainline.test/attachment"),
+    { params: Promise.resolve({ id: "thread", attachmentId: "bad\u0000id" }) });
+  assert.equal(response.status, 404);
+  assert.equal(state.calls.some(([action]) => ["read", "sign"].includes(action)), false);
 });

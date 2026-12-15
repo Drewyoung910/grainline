@@ -205,6 +205,11 @@ export async function POST(
         return privateJson({ error: "Forbidden" }, { status: 403 });
       }
       if (result.outcome === "conflict") return conflictResponse(result.reason);
+      // Existing forms still use the redirect. A manual redirect in fetch
+      // cannot distinguish an updated order from a sign-in redirect.
+      if (req.headers.get("X-Grainline-Receipt") === "1") {
+        return privateJson({ ok: true, orderId: result.orderId, action: result.action, packageId: null });
+      }
     }
 
     return NextResponse.redirect(

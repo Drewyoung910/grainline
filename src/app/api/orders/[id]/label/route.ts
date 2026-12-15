@@ -409,7 +409,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if (!success) return privateResponse(rateLimitResponse(reset, "Too many label downloads."));
 
     const { id: orderId } = await params;
-    const proof = await sellerLabelDownload({ actorUserId: actor.id, orderId });
+    const selection = { actorUserId: actor.id, orderId };
+    const proof = await sellerLabelDownload(selection);
     if (proof.outcome === "unauthorized") return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
     if (proof.outcome === "conflict") return conflictResponse(proof.reason);
 
@@ -427,6 +428,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       || safeProviderShippingCents(rate.amount) !== proof.amountCents
       || normalizedCurrency !== proof.currency) {
       return privateJson({ error: "The label could not be verified with Shippo." }, { status: HTTP_STATUS.BAD_GATEWAY });
+    }
+    // A refund, void or privacy purge may commit during either carrier read.
+    const current = await sellerLabelDownload(selection);
+    if (current.outcome !== "ready" || current.orderId !== proof.orderId
+      || current.transactionId !== proof.transactionId || current.rateObjectId !== proof.rateObjectId
+      || current.amountCents !== proof.amountCents || current.currency !== proof.currency) {
+      return conflictResponse("label_unavailable");
     }
     return new Response(null, {
       status: 302,

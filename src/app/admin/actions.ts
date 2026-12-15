@@ -1,5 +1,7 @@
 "use server";
 
+import { staffText } from "@/lib/staffFormText";
+import { codePointLength } from "@/lib/textLength";
 import { auth } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
@@ -91,8 +93,8 @@ export async function recordLabelVoided(
 ): Promise<AdminOrderActionState> {
   try {
     const admin = await requireAdmin();
-    const evidence = String(formData.get("evidence") ?? "").trim();
-    if (evidence.length < 10) {
+    const evidence = staffText(formData, "evidence");
+    if (!evidence || codePointLength(evidence) < 10) {
       return { ok: false, error: "Add at least 10 characters of carrier void or reconciliation evidence." };
     }
     if (evidence.length > LABEL_VOID_EVIDENCE_MAX_CHARS) {
@@ -163,7 +165,7 @@ export async function recordLabelVoided(
 export async function appendNote(orderId: string, _prevState: unknown, formData: FormData): Promise<AdminOrderActionState> {
   try {
     const admin = await requireAdmin();
-    const note = String(formData.get("note") ?? "").trim();
+    const note = staffText(formData, "note");
     if (!note) return { ok: false, error: "Enter a note before appending." };
     if (note.length > ORDER_NOTE_MAX_CHARS) {
       return { ok: false, error: `Notes are limited to ${ORDER_NOTE_MAX_CHARS.toLocaleString("en-US")} characters per append.` };
