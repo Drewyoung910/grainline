@@ -111,7 +111,8 @@ for (const status of ["pending", "offline"]) {
     assert.doesNotMatch(result.text, /CENTS|successful|has been paid|private lookup|cs_primary/);
     assert.ok(nodes(result.tree).some((n) => n.props?.href === "/account/orders"));
     assert.ok(nodes(result.tree).some((n) => n.props?.href === "/support"));
-    assert.equal(nodes(result.tree).some((n) => n.type === "processing-refresh"), status === "pending");
+    assert.deepEqual(nodes(result.tree).filter(n => n.type === "processing-refresh").map(n => !!n.props.manualOnly),
+      [status === "offline"]);
   });
 }
 
@@ -157,8 +158,8 @@ for (const outcome of ["recorded", "delayed", "read failure", "mismatch", "refun
     const shown = outcome === "recorded" || outcome === "refund";
     assert.equal(links.includes("/dashboard/orders/older"), shown);
     assert.deepEqual(view.filter(n => n.type === "cart-refresh").map(n => n.props.recordedOrders), shown ? [1] : []);
-    assert.equal(view.some(n => n.type === "processing-refresh" && n.key === "cs_primary"),
-      !["read failure", "mismatch"].includes(outcome));
+    assert.deepEqual(view.filter(n => n.type === "processing-refresh" && n.key === "cs_primary")
+      .map(n => !!n.props.manualOnly), outcome === "mismatch" ? [] : [outcome === "read failure"]);
     if (shown) {
       assert.match(r.text, /recorded orders only/i);
       assert.match(r.text, /CENTS:50000/);
@@ -344,7 +345,9 @@ for (const reason of ["limited", "offline", "malformed", "foreign", "too many"])
     assert.match(r.text, /CENTS:10000/);
     assert.match(r.text, /don’t pay again/);
     assert.doesNotMatch(JSON.stringify([r.reports, r.text]), /private db error|cs_other|cs_primary/);
-    assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart" || n.type === "processing-refresh"));
+    assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart"));
+    assert.deepEqual(nodes(r.tree).filter(n => n.type === "processing-refresh").map(n => n.props.manualOnly),
+      reason === "limited" ? [] : [true]);
   });
 }
 
@@ -700,7 +703,21 @@ test("a paid session awaiting its order never describes unconfirmed links as pai
   assert.ok(nodes(result.tree).some((n) => n.props?.href === "/support"));
 });
 
-function receiptClock() {
+test("receipt outages offer a manual retry without polling or asking for another payment", async () => {
+  const failure = () => { throw Error("private failure"); };
+  for (const result of [
+    await receiptFixture("offline"),
+    await receiptFixture("same", { readOrders: failure }),
+    await receiptFixture("same", { extras: "", override: id => directSession(id), history: failure }),
+  ]) {
+    const controls = nodes(result.tree).filter(n => n.type === "processing-refresh");
+    assert.deepEqual(controls.map(n => [n.key, n.props.manualOnly]), [["cs_primary", true]]);
+    assert.doesNotMatch(result.text, /refresh this page|private failure/i);
+    assert.ok(!nodes(result.tree).some(n => n.props?.href === "/cart"));
+  }
+});
+
+function receiptClock(manualOnly = false) {
   const runtime = hooks();
   const timers = new Map();
   const document = new EventTarget();
@@ -717,13 +734,14 @@ function receiptClock() {
   } }).default;
   function render() {
     runtime.begin();
-    const tree = Refresh();
+    const tree = Refresh({ manualOnly });
     runtime.commit();
     return tree;
   }
   render();
   return {
     timers, calls, unmount: runtime.unmount,
+    mode(manual) { manualOnly = manual; return render(); },
     settle() { pending = false; return render(); },
     visible(value) {
       document.hidden = !value;
@@ -738,6 +756,30 @@ function receiptClock() {
       return render();
     },
   };
+}
+
+for (const initialFailure of [true, false]) {
+  test("manual receipt recovery stays manual through a pending reply, initial failure=" + initialFailure, () => {
+    const clock = receiptClock(initialFailure);
+    const button = tree => nodes(tree).find(n => n.type === "button");
+    if (!initialFailure) {
+      clock.advance(2000);
+      clock.settle();
+    }
+    const failed = clock.mode(true);
+    assert.equal(clock.timers.size, 0);
+    assert.match(text(failed), /Check again/);
+    button(failed).props.onClick();
+    assert.equal(button(clock.advance(4000)).props.disabled, true);
+    clock.settle();
+    clock.mode(false);
+    clock.visible(false);
+    clock.visible(true);
+    assert.match(text(clock.advance(120000)), /Check again/);
+    assert.deepEqual(clock.calls, initialFailure ? [0] : [2000, 2000]);
+    assert.equal(clock.timers.size, 0);
+    clock.unmount();
+  });
 }
 
 test("receipt checks end after one minute and manual retry never restarts the clock", () => {
@@ -1375,7 +1417,8 @@ for (const scenario of ["missing", "delayed sibling", "read error", "unknown", "
       assert.ok(links.includes("/dashboard/orders/primary"));
     }
     assert.doesNotMatch(result.text, /check your cart|return to remaining makers/i);
-    assert.equal(nodes(result.tree).some(n => n.type === "processing-refresh"), scenario !== "read error");
+    assert.deepEqual(nodes(result.tree).filter(n => n.type === "processing-refresh").map(n => !!n.props.manualOnly),
+      [scenario === "read error"]);
   });
 }
 

@@ -2405,3 +2405,13 @@ TypeScript, scoped lint and all 3,731 selected tests passed without skips. The f
 **Evidence.** At 393 and 1280 pixels, local Chrome reloaded the cart, saw the first lock disappear, followed the link, and displayed waiting for confirmation or payment received with the order still absent. The local server initially omitted its charset. All four scenarios passed again with UTF-8, without overflow. Render tests checked the resulting order, absence of sibling discovery, and redirection before order reads for a different buyer. The tests use a simulated identity, provider and database. Actual webhook timing and signed-in testing remain [staging gates](deferred-launch-backlog.md#december-13-reservation-repair).
 
 TypeScript, scoped lint and all 3,737 selected tests passed without skips.
+
+### December 15 receipt retry after a lookup error
+
+**Problem.** The ordinary pending receipt offered Check again after one minute. A provider timeout or failed order read removed the control and instructed the buyer to reload. Reloading also discards the elapsed timer. The regression tests first failed on the missing action and on transitions into manual mode.
+
+**Decision.** Keep the existing receipt refresh component keyed to the primary session. Use its manual mode when the primary lookup times out, receipt reads fail, or unavailable history is the only reason to check again after an attempted history read. An independent pending payment can still use its existing bounded checks. Do not retry a mismatched charge or add a retry solely because the history limiter declined a lookup. Manual refresh uses the current route, with no new endpoint, write, session list, or storage.
+
+**Local evidence.** The first isolated build included an unrelated fixture route that lacked the public app URL. The reduced Next.js build used a loopback URL and only the receipt and test report routes. At 393 and 1280 pixels, Chrome exercised provider outage and receipt read failure through manual retry, waiting, and recorded order, plus a charge mismatch at each width. The browser kept the exact partial link, displayed the original shop, and did not repeat a provider read on its own after manual retry. All six runs passed without horizontal overflow. Provider, sign-in, and database behavior were simulated. The full app build, Safari and [signed-in staging](deferred-launch-backlog.md#december-13-reservation-repair) remain open.
+
+A seventh Chrome run at phone width waited a full minute. The server saw one initial read, six automatic checks and one explicit retry that displayed the order. TypeScript, scoped lint and all 3,740 selected tests passed without skips.

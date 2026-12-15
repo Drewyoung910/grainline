@@ -139,6 +139,7 @@ export default async function CheckoutSuccessPage({
   const { sessionId, sessionIds: requestedSessionIds, truncatedCount, partial } = receipt;
   // A single clock survives payment confirmation and the first recorded order.
   const refresh = <ProcessingRefresh key={sessionId} />;
+  const retry = <ProcessingRefresh key={sessionId} manualOnly />;
 
   // Signing in comes back to the whole group, not just the primary session.
   const others = requestedSessionIds.filter((id) => id !== sessionId);
@@ -174,7 +175,7 @@ export default async function CheckoutSuccessPage({
   } catch {
     // A provider timeout is not evidence that the buyer should pay again.
     // Don't expose a receipt or poll unverified session IDs.
-    return <PaymentUnconfirmed notice={receiptNotice()} />;
+    return <PaymentUnconfirmed notice={receiptNotice()} retry={retry} />;
   }
 
   const sessionMetadata = (s.metadata ?? {}) as Record<string, string | undefined>;
@@ -312,7 +313,12 @@ export default async function CheckoutSuccessPage({
   const needsRefresh = pendingCount > 0 || primaryPending || (!unfinishedCart && unconfirmedCount > 0);
   const showStatus = groupConflict || historyUnavailable || needsRefresh || !!unfinishedCart;
   const notice = receiptNotice(missingShops, !showStatus);
-  const autoCheck = !readFailed && needsRefresh;
+  // Keep checking a known pending payment even if optional history failed.
+  // Never poll a failed receipt read or encourage a retry on a mismatch.
+  const checks = chargeMismatch ? null
+    : readFailed ? retry
+    : needsRefresh ? refresh
+    : historyUnavailable && groupCheckAllowed ? retry : null;
   const confirmation = (
     <p className="text-neutral-600 text-sm">
       {sessionIds.length} {sessionIds.length === 1 ? "payment" : "payments"} confirmed.
@@ -322,12 +328,12 @@ export default async function CheckoutSuccessPage({
     <div className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
       {unfinishedCart && <p>{unpaidTitle(unfinishedCart)}. No completed payment was found for this attempt.</p>}
       {groupConflict && <p>We couldn’t match all the checkout details. Check your orders for other payments.</p>}
-      {historyUnavailable && <p>We couldn’t check the other shops. See your orders or refresh this page.</p>}
+      {historyUnavailable && <p>We couldn’t check the other shops. Check your orders before paying again.</p>}
       {primaryPending && <p>One payment is unconfirmed. It’s excluded from this receipt.</p>}
       {chargeMismatch ? (
         <p>We couldn’t load a receipt that matches your payment.</p>
       ) : readFailed ? (
-        <p>We couldn’t load your receipts. Refresh this page to try again.</p>
+        <p>We couldn’t load your receipts.</p>
       ) : (
         pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "receipt is" : "receipts are"} unavailable right now.</p>
       )}
@@ -365,7 +371,7 @@ export default async function CheckoutSuccessPage({
           {confirmation}
         </header>
         {status}
-        {autoCheck && refresh}
+        {checks}
         {notice}
         {actions}
       </main>
@@ -389,7 +395,7 @@ export default async function CheckoutSuccessPage({
           {confirmation}
         </header>
         {status}
-        {autoCheck && refresh}
+        {checks}
         {notice}
 
         <section className="card-section">
@@ -482,8 +488,9 @@ function unpaidTitle(status: "open" | "expired") {
   return status === "open" ? "This checkout is still open" : "This checkout has expired";
 }
 
-function PaymentUnconfirmed({ refresh, notice, unpaid, listingId }: {
+function PaymentUnconfirmed({ refresh, retry, notice, unpaid, listingId }: {
   refresh?: React.ReactElement;
+  retry?: React.ReactElement;
   notice: React.ReactNode;
   unpaid?: "open" | "expired";
   listingId?: string;
@@ -495,10 +502,10 @@ function PaymentUnconfirmed({ refresh, notice, unpaid, listingId }: {
           : refresh ? "Waiting for payment confirmation" : "We couldn’t check your payment"}
       </h1>
       <p className="text-neutral-700">
-        {unpaid ? "No completed payment was found for this attempt. " : !refresh && "Refresh this page to check again. "}
+        {unpaid ? "No completed payment was found for this attempt. " : !refresh && !retry && "Refresh this page to check again. "}
         Check your orders before paying again. If you see a charge but no order, contact support.
       </p>
-      {refresh}
+      {refresh ?? retry}
       {notice}
       <div className="flex flex-wrap gap-3">
         <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>

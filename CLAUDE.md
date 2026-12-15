@@ -3109,6 +3109,9 @@ future agents must preserve:
   asked about stays in retry state, never in paid counts or totals. Confirmed
   foreign sessions are excluded. Partial/unconfirmed receipts keep the bounded
   `ProcessingRefresh` mounted and preserve the group through sign-in.
+  [Receipt retry behavior](docs/analytics-review-20261212.md#december-15-receipt-retry-after-a-lookup-error)
+  keeps failed primary and order reads manual. A charge mismatch goes to
+  support without a retry. Never start another automatic cycle on Check again.
 - **Server actions report outcomes**: Mark all read, featured listings, FAQ
   delete, avatar removal and Feature Maker return `{ ok | applied }`; never
   broadcast or toast success on a refused, write-free path. Set featured
