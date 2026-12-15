@@ -1,5 +1,20 @@
 # Grainline Open Audit Findings
 
+## 2026-12-15 — Checkout and cases awaiting integration
+
+Local review snapshot against GitHub main `545ce55c9`. These are candidate commits. Verify availability with `git show <commit>` in the originating repository. Replace local references with the reviewed PR and release evidence as each change ships. No Production verification recorded here.
+
+| Finding | Impact and evidence | Local fix | Remaining check |
+| --- | --- | --- | --- |
+| CASE-DRAFT-20261215 | Interrupted case submissions could clear evidence or submit twice. Delivery changes could silently change the selected reason. See `tests/open-case-form.test.mjs` on the candidate. | `4577620ea` | Simulate a lost reply with attachments in buyer, maker and staff browsers. Check persisted messages before retrying. |
+| CASE-ACTIONS-20261215 | Independent actions could race. A historical reply with a single mark claimed mutual resolution. A pending case could direct someone to reply when replies were unavailable. | `4577620ea` | Confirm the resulting case, available controls and delivery of notices. See `docs/case-participant-recovery-20261215.md` on that branch. |
+| QUOTE-REVIEW-20261215 | A refresh could silently accept changed terms. The previous selection remained usable during the request. Reproduced with controlled quote replies. | `f41572c06` | Exercise a delayed refresh, a changed amount and an unchanged reissued service in cart and Buy Now. Check the selected amount at payment. |
+| ADDRESS-REVIEW-20261215 | Previews omitted the unit and could describe pickup as shipping. The candidate distinguishes pickup for new payments and uses neutral wording where a resumed cart lacks the method. | `f41572c06` | Check phone layout, apartment text, mixed pickup and shipping, and resumed payments. |
+
+The case candidate passed 145 selected tests. The checkout candidate passed 157, including `tests/checkout-client-races.test.mjs` and `tests/checkout-address-summary.test.mjs`. Both passed local type checks. Checkout lint retained the existing cart load-effect warning. The suites overlap. Neither proves provider behavior or release readiness.
+
+The broader delivery rehearsal at `5f33446c0` overlaps both candidates. Its `docs/analytics-review-20261212.md` includes shipping, payment and refund experiments. Reconcile by behavior before integration. Do not count a second implementation as a second closure. The checkout candidate does not activate per-item shipping or resolve the separate paid-session recovery work.
+
 ## 2026-11-01 — Favorite failure feedback
 
 - **[CLAUDE B-01/B-05 VERIFIED; FIX PREPARED IN PR #715; NOT YET MERGED OR DEPLOYED]**
