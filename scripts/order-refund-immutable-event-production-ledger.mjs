@@ -9,6 +9,13 @@ export const SCHEMA_NUMERIC_GUARDS_HISTORICAL_LEDGER_SHA256 =
 export const SCHEMA_NUMERIC_GUARDS_CURRENT_SHA256 =
   "0ae1197e6d8fd936e201ac793f810a42c1358bbea70f66cabffb7415f960aad6";
 
+// The two original eight-digit directories predate timestamped migrations.
+// Accept only those exact sources and still require matching ledger bytes.
+const legacySources = new Map([
+  ["20260423_add_listing_variants", "a54d0d3371a6149a683719963466305b449a6206ef8ddb4d5dc7eb0db1bb5d5e"],
+  ["20260424_add_performance_indexes_v2", "c603053c23da7c4c12b83e6f24c54c3d1af820cd9a8679c587a229a290915cd5"],
+]);
+
 function isTerminalZeroStepRollback(row) {
   return row?.finished_at === null
     && row?.rolled_back_at !== null
@@ -23,7 +30,8 @@ export function assertReviewedPeerMigrationLedger({
 }) {
   if (
     typeof migrationName !== "string"
-    || !/^[0-9]{14}_[a-z0-9_]+$/u.test(migrationName)
+    || (!/^[0-9]{14}_[a-z0-9_]+$/u.test(migrationName)
+      && legacySources.get(migrationName) !== repositoryChecksum)
     || typeof repositoryChecksum !== "string"
     || !/^[0-9a-f]{64}$/u.test(repositoryChecksum)
     || !Array.isArray(rows)
