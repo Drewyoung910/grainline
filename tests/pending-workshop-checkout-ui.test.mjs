@@ -2911,6 +2911,85 @@ for (const [scenario, reply] of Object.entries({
   });
 }
 
+for (const action of ["Cancel checkout", "← Back to shipping"]) {
+  for (const wait of [false, true]) {
+    test(action + " cannot reopen a shop after mixed cancellation, intermediate wait=" + wait, async t => {
+      const sent = [];
+      let lookup = twoShopCart;
+      const f = cartScreen(t, [line], () => response(lookup), {
+        query: action === "Cancel checkout" ? "" : "step=payment",
+        banner: twoShopCart,
+        read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+        rollback: ({ sessionIds }) => {
+          sent.push(sessionIds);
+          return sent.length === 1 ? response({ ok: false, results: [
+            { sessionId: "cs_next", status: "failed", reason: "expire_failed" },
+            { sessionId: "cs_open", status: "failed", reason: "already_completed" },
+          ] }) : response({ ok: true, results: [{ sessionId: "cs_next", status: "restored" }] });
+        },
+      });
+      const click = async label => {
+        await f.view().find(n => n.props.children === label).props.onClick();
+        await flush();
+      };
+      f.view();
+      await flush();
+      const focus = captureCheckoutFocus();
+      await click(action);
+      f.view();
+      assert.deepEqual(focus, ["[data-cart-hold]", "auto"]);
+      if (wait) {
+        lookup = { ...paidCart, completedSessionIds: [], holdOnly: true,
+          clientSecrets: [{ sellerId: "other", sessionId: "cs_next" }],
+          processingSessions: [{ sellerId: "shop", sessionId: "cs_open" }] };
+        await click("Check payment status");
+        assert.ok(!f.view().some(n => n.type === "panel" || n.props.children === "Cancel checkout"));
+      }
+      lookup = verifiedNext;
+      await click("Check payment status");
+      const settled = f.view();
+      assert.deepEqual(focus, ["[data-cart-hold]", "auto", "[data-cart-hold]", "auto"]);
+      assert.ok(settled.some(n => n.props["data-cart-hold"] && n.props.tabIndex === -1));
+      assert.ok(!settled.some(n => n.type === "panel" || continueButton(n)));
+      assert.ok(settled.some(n => n.props.href === "/account/orders"));
+      assert.deepEqual(sent, [["cs_open", "cs_next"]]);
+      await click("Cancel checkout");
+      assert.deepEqual(sent, [["cs_open", "cs_next"], ["cs_next"]]);
+      assert.match(f.navigation.at(-1), /^\/checkout\/success\?session_id=cs_open(&partial=1)?$/);
+    });
+  }
+}
+
+test("a failed cancellation cannot expand to another tab or turn into a payment when one hold expires", async t => {
+  const sent = [];
+  const [first, second] = separateHolds.separateCheckouts;
+  let lookup = { ...separateHolds, separateCheckouts: [second, first,
+    { sellerId: "new", sessionId: "cs_new", processing: false }] };
+  const f = heldCartScreen(t, () => response(lookup), ({ sessionIds }) => {
+    sent.push(sessionIds);
+    return response({ ok: sent.length > 1, results: sessionIds.map(sessionId => sent.length === 1
+      ? { sessionId, status: "failed", reason: "expire_failed" }
+      : { sessionId, status: "restored" }) });
+  }, separateHolds);
+  const click = async label => {
+    await f.view().find(n => n.props.children === label).props.onClick();
+    await flush();
+  };
+  f.view();
+  await flush();
+  await click("Cancel open checkouts");
+  await click("Check payment status");
+  assert.ok(!f.view().some(n => n.props.children === "Cancel open checkouts" || n.type === "panel"));
+  lookup = separateHolds;
+  await click("Check payment status");
+  lookup = { ...openCart, clientSecrets: [{ ...first, sellerName: "Maker", secret: "cs_one_secret_fixture" }] };
+  await click("Check payment status");
+  assert.ok(!f.view().some(n => n.type === "panel" || n.props.children === "Continue to payment"));
+  await click("Cancel checkout");
+  assert.deepEqual(sent, [["cs_one", "cs_two"], ["cs_one"]]);
+  assert.ok(f.view().some(continueButton));
+});
+
 test("a repeated cancel sends only unresolved shops and preserves a paid shop", async t => {
   const sent = [];
   const edits = {

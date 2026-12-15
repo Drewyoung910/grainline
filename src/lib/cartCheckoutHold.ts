@@ -12,6 +12,9 @@ export type HeldCheckout = Readonly<{
   // A rollback can know that server-side cleanup must be retried without
   // knowing that its Checkout Session is still payable.
   cleanupOnly?: boolean;
+  // A status check may resume a normal processing handoff. After a failed
+  // cancellation it can only narrow the list of sessions left to cancel.
+  cancellationPending?: boolean;
   // A local consistency check only. Fresh banners have no observed choice.
   pickupBySession?: ReadonlyMap<string, boolean>;
   // Stripe has completed the Session but has not confirmed payment. The hold
@@ -85,6 +88,8 @@ export function remainingCheckoutHold(
     processingSessionIds: readonly string[];
     retrySessionIds: readonly string[];
     restoredSessionIds?: readonly string[];
+    // A lost creation reply may include reused forms that were never cancelled.
+    recoveringCreation?: boolean;
   },
   forms: readonly { sessionId: string; pickup?: true }[] = [],
 ): HeldCheckout {
@@ -114,6 +119,8 @@ export function remainingCheckoutHold(
     ...(pickupBySession.size ? { pickupBySession } : {}),
     ...(held.paymentSeen ? { paymentSeen: true } : {}),
     ...(held.multipleCheckouts ? { multipleCheckouts: true } : {}),
+    ...(held.cancellationPending || (!rollback.recoveringCreation && retrySessionIds.length)
+      ? { cancellationPending: true } : {}),
     ...(processingSessionIds.length ? { processingSessionIds } : {}),
   };
 }

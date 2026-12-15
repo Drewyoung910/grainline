@@ -615,13 +615,18 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const showingStatus = !openingReceipt && resumingCheckout && (!clientSecrets.length || step === "payment");
   const focusTarget = showingStatus ? null
     : resumeIssue ? "notice"
-    : showingSkeleton || !stepChanged ? null
-    : step;
+    : showingSkeleton ? null
+    : step === "review" && heldCheckout?.cancellationPending
+      ? heldCheckout.processingSessionIds ? "waiting" : "cancel"
+      : stepChanged ? step : null;
   React.useEffect(() => {
     if (!focusTarget) return;
     const notice = focusTarget === "notice";
-    const cart = document.querySelector(notice ? "main[data-cart-recovery]" : "main[data-cart-steps]");
-    const target = cart?.querySelector<HTMLElement>(notice ? "[data-cart-notice]" : '[aria-current="step"]');
+    const cancellation = focusTarget === "waiting" || focusTarget === "cancel";
+    const cart = document.querySelector(notice ? "main[data-cart-recovery]"
+      : cancellation ? "main[data-cart-cancellation]" : "main[data-cart-steps]");
+    const target = cart?.querySelector<HTMLElement>(notice ? "[data-cart-notice]"
+      : cancellation ? "[data-cart-hold]" : '[aria-current="step"]');
     if (!cart || !target) return;
     // A slow reload can finish while the buyer is using the site header.
     if (document.activeElement && document.activeElement !== document.body && !cart.contains(document.activeElement)) return;
@@ -821,6 +826,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             (expectedId && !held.sessionIds.includes(expectedId)) ||
             heldCheckout?.processingSessionIds?.some(id => !held.processingSessionIds?.includes(id))) throw new Error("Could not verify separate checkouts.");
         if (!matchesBanner(new Set(held.sessionIds))) return changedCheckout();
+        // Do not expand a cancellation to a checkout started in another tab.
+        if (heldCheckout?.cancellationPending && held.sessionIds.some(id => !previous.has(id))) {
+          return changedCheckout();
+        }
         for (const [i, id] of held.sessionIds.entries()) {
           const known = previous.get(id);
           if (known && known.sellerId !== held.sellerIds[i]) return changedCheckout();
@@ -831,6 +840,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         clearCompletedCheckoutSessions();
         setHeldCheckout({
           ...held,
+          ...(heldCheckout?.cancellationPending ? { cancellationPending: true } : {}),
           ...(paymentSeen ? { paymentSeen: true } : {}),
           ...(pickupBySession.size ? { pickupBySession } : {}),
         });
@@ -956,7 +966,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           skippedGiftSellerIds = clientSecrets[0].skippedGiftSellerIds?.filter(id => !participants.has(id));
         }
       }
-      if (processing.length || (resumedSecrets.length && (!address || paidShopPending))) {
+      const cancellationPending = heldCheckout?.cancellationPending;
+      if (processing.length || (resumedSecrets.length && (cancellationPending || !address || paidShopPending))) {
         // Only retain handles and known delivery modes, never credentials.
         setClientSecrets([]);
         setCompletedSessionIds(new Set(resumedCompletedIds));
@@ -964,6 +975,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           sellerIds: pendingShops.map(entry => entry.sellerId),
           sessionIds: pendingShops.map(entry => entry.sessionId),
           cleanupOnly: true,
+          ...(cancellationPending ? { cancellationPending: true } : {}),
           ...(pickupBySession.size ? { pickupBySession } : {}),
           ...(processing.length ? { processingSessionIds: processing } : {}),
           ...(paymentSeen ? { paymentSeen: true } : {}),
@@ -972,6 +984,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         setStep("review");
         router.replace("/cart", { scroll: false });
         if (processing.length) return "processing";
+        if (cancellationPending) return "cleanup";
         setError(
           paidShopPending
             ? "A shop you’ve already paid still has an open checkout. Check your orders before cancelling."
@@ -2336,7 +2349,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         const held = remainingCheckoutHold({
           sellerIds: pending.map(entry => entry.sellerId),
           sessionIds: pending.map(entry => entry.sessionId),
-        }, { processingSessionIds: processing, retrySessionIds,
+        }, { processingSessionIds: processing, retrySessionIds, recoveringCreation: true,
           restoredSessionIds: cleanup?.restoredSessionIds }, secrets);
         setHeldCheckout(held);
       }
@@ -2629,6 +2642,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     <main
       data-scroll-anchor
       data-cart-steps={stepChanged ? "" : undefined}
+      data-cart-cancellation={heldCheckout?.cancellationPending ? "" : undefined}
       className="mx-auto max-w-4xl space-y-6 p-4 pb-10 sm:p-8 sm:pb-12"
     >
       <h1 className="font-display text-2xl font-semibold">
@@ -2671,11 +2685,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         <>
           {heldCheckout && (
             <div className="flex flex-col gap-3 rounded-md bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:items-center sm:justify-between">
-              <span>
+              <span data-cart-hold tabIndex={-1}>
                 {paidAlongsideHold
                   ? heldCheckout.processingSessionIds
                     ? "An order was paid and a payment is processing. Check its status before changing your cart."
-                    : "A payment was confirmed. Cancelling open checkouts won’t cancel paid orders."
+                    : heldCheckout.cancellationPending
+                      ? "A payment was confirmed. Try cancelling the remaining checkout again. Paid orders won’t be affected."
+                      : "A payment was confirmed. Cancelling open checkouts won’t cancel paid orders."
                   : heldCheckout.multipleCheckouts
                     ? heldCheckout.processingSessionIds
                       ? "You have separate checkouts and a payment is processing. Check its status before changing your cart."

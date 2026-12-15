@@ -2361,3 +2361,15 @@ Thirteen local Chrome scenarios passed with simulated services. At 393 and 1280 
 **Local acceptance.** In headless Chrome the cart rendered a payment notice, a rate limit, a suspended request, an empty refresh and a late payable reply. At both tested widths the notice kept keyboard focus, the orders link remained available, no payment form reappeared and there was no horizontal overflow. The harness used mock navigation, synthetic page transitions and simulated network and payment responses. Actual browser cache restoration, Safari, signed-in staging and provider verification remain in the [launch checklist](deferred-launch-backlog.md#december-13-reservation-repair).
 
 TypeScript, scoped lint and all 3,717 selected regression tests passed without skips. This pass changed no database or provider behavior.
+
+### December 15 mixed cart cancellations
+
+**Reproduced at ec3c93a07.** When one payment was processing and another shop failed to cancel, checking status after the first payment settled could present the other shop’s payment form. Four screen cases failed, covering both Cancel checkout and Back to shipping with and without another processing response. No automatic charge was observed.
+
+**Change.** The remaining hold tracks a pending cancellation within the mounted cart. Status checks can narrow that set and record verified payments. They cannot expand it to a new session or reopen a payment form. Retry requires a buyer action. Normal handoff and recovery of a missing creation reply still allow verified forms. A fresh page load rediscovers provider state without persisting cancellation intent.
+
+**Verification.** A separate screen case tried to add a third session from another tab, then expired one original hold. Only the remaining original session reached the second cancellation request. Local headless Chrome at two viewport widths showed the correct receipt but initially lost focus when the button disappeared. After the correction, the status text received focus on both updates and the heading received focus at receipt navigation. In both runs the retry sent only the second ID, the receipt link carried only the first and there was no horizontal overflow. Network, navigation and provider responses were simulated.
+
+**Remaining gates.** Follow the [signed-in staging checklist](deferred-launch-backlog.md#december-13-reservation-repair) for provider and stock behavior, Safari and two real tabs. No schema, grants, provider settings or production state changed.
+
+TypeScript and scoped lint passed. The first broad run included four premature focus assertions. After rendering the updated screen before the assertion, all 3,722 selected tests passed without skips.
