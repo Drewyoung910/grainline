@@ -893,8 +893,9 @@ CREATE FUNCTION public.grainline_refund_interrupted_match(p_actor text,p_order t
 RETURNS jsonb LANGUAGE sql STABLE SET search_path = pg_catalog AS $interrupted$
   SELECT jsonb_build_object(
     'version',encode(sha256(convert_to(jsonb_build_array(
-      'interrupted-v1',p_actor,o.id,o.xmin::text,o."stripeChargeId",o."stripePaymentIntentId",
-      o."sellerRefundId",o."chargedTotalCents",e.id,r.id,i.token,i."claimId"
+      'interrupted-v2',p_actor,o.id,o.xmin::text,o."stripeChargeId",o."stripePaymentIntentId",
+      o."sellerRefundId",o."chargedTotalCents",e.id,r.id,i.token,i."claimId",
+      i."holdKey",i."refundDigest",extract(epoch FROM coalesce(i."recheckStartedAt",i."recordedAt"))
     )::text,'UTF8')),'hex'),
     'claim',i."claimId",'generation',r."claimGeneration"::text,
     'source',r."claimSource",'scope',r."idempotencyScope"
@@ -907,9 +908,17 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = pg_catalog AS $interrupted$
   WHERE current_database()='grainline_ci'
     AND current_setting('grainline.disposable_lab',true)='refund_ordering'
     AND o.id=p_order AND o."reviewNeeded" AND o."paidAt" IS NOT NULL
-    AND i.token IS NOT NULL AND i."recordedAt" <= statement_timestamp() - interval '10 minutes'
-    AND i."refundDigest" IS NULL AND r."providerDisposition"='USABLE_REFUND'
-    AND r."providerInspectedAt" >= date_trunc('second',i."recordedAt" AT TIME ZONE 'UTC') + interval '10 minutes'
+    AND i."scopeDigest"=sha256(convert_to(r."idempotencyScope",'UTF8'))
+    AND NOT i.conflicted AND i."retiredToken" IS NULL
+    AND ((i.token IS NOT NULL AND i."refundDigest" IS NULL AND i."recheckStartedAt" IS NULL)
+      OR (i.token IS NULL AND i."recheckStartedAt" >= i."recordedAt"
+        AND i."refundDigest"=encode(sha256(convert_to(i."claimId" || ':' || e."stripeObjectId",'UTF8')),'hex')))
+    -- Only a discovery made after the interrupted read expired qualifies.
+    -- Verify both the provider inspection time and the database decision time.
+    AND coalesce(i."recheckStartedAt",i."recordedAt") <= statement_timestamp() - interval '10 minutes'
+    AND r."providerDisposition"='USABLE_REFUND'
+    AND least(r."providerInspectedAt", r."createdAt") >=
+      (coalesce(i."recheckStartedAt",i."recordedAt") AT TIME ZONE 'UTC') + interval '10 minutes'
     AND o."refundClaimId" IS NULL AND o."caseResolutionClaimId" IS NULL AND o."sellerRefundLockedAt" IS NULL
     AND o."stripeChargeId" ~ '^ch_[A-Za-z0-9]+$' AND o."stripePaymentIntentId" ~ '^pi_[A-Za-z0-9]+$'
     AND o."stripeTransferId" IS NULL AND o."taxReversalId" IS NULL AND coalesce(o."taxReversalAmountCents",0)=0
@@ -1065,9 +1074,10 @@ BEGIN
   -- same admin's separate versioned acknowledgment can bind the expired
   -- inspection to the already recorded effect. Preserve the original row.
   IF public.grainline_refund_needs_review(p_order) THEN
-    UPDATE public."RefundInspection" i SET "retiredToken"=i.token, token=NULL,
-      "refundDigest"=encode(sha256(convert_to(i."claimId" || ':' || o."sellerRefundId",'UTF8')),'hex')
-    FROM public."Order" o WHERE o.id=p_order AND i."orderId"=o.id AND i.token IS NOT NULL
+    UPDATE public."RefundInspection" i SET "retiredToken"=i.token, token=NULL, "recheckStartedAt"=NULL,
+      "refundDigest"=coalesce(i."refundDigest",
+        encode(sha256(convert_to(i."claimId" || ':' || o."sellerRefundId",'UTF8')),'hex'))
+    FROM public."Order" o WHERE o.id=p_order AND i."orderId"=o.id
       AND i."claimId"=public.grainline_refund_interrupted_match(p_actor,p_order)->>'claim';
     IF NOT FOUND OR public.grainline_refund_needs_review(p_order) THEN
       RAISE EXCEPTION 'Refund review changed' USING ERRCODE='40001';

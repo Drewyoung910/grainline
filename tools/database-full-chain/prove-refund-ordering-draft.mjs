@@ -1114,7 +1114,9 @@ async function proveConcurrentReconciliation(fixed) {
           client: { list: async () => ({ data: [refund], has_more: false }), retrieve: async () => refund },
         });
         await assert.rejects(restart(), /already in progress/);
-        await owner.query(`UPDATE public."RefundInspection" SET "recheckStartedAt"=now()-interval '11 minutes'
+        await owner.query(`UPDATE public."RefundInspection" SET "recordedAt"=now()-interval '12 minutes',
+          "recheckStartedAt"=(SELECT ("createdAt" AT TIME ZONE 'UTC') - interval '10 minutes' + interval '1 millisecond'
+            FROM public."OrderRefundReconciliation" WHERE "orderId"=$1 AND action='CONFIRMED_PROVIDER_EFFECT')
           WHERE "orderId"=$1`, [id]);
         assert.equal((await restart()).providerResult.primaryRefundId, refund.id);
         assert.equal((await record()).action, "recorded");
@@ -1142,7 +1144,9 @@ async function proveConcurrentReconciliation(fixed) {
           },
         }), /Unable to confirm/);
         assert.equal(attempts, 2);
-        await owner.query(`UPDATE public."RefundInspection" SET "recheckStartedAt"=now()-interval '11 minutes'
+        await owner.query(`UPDATE public."RefundInspection" SET "recordedAt"=now()-interval '12 minutes',
+          "recheckStartedAt"=(SELECT ("createdAt" AT TIME ZONE 'UTC') - interval '10 minutes' + interval '1 millisecond'
+            FROM public."OrderRefundReconciliation" WHERE "orderId"=$1 AND action='CONFIRMED_PROVIDER_EFFECT')
           WHERE "orderId"=$1`, [id]);
       } else if (mode === "lateconflict") {
         const secondId = { ...refund, id: "re_different" };
@@ -1174,6 +1178,8 @@ async function proveConcurrentReconciliation(fixed) {
           assert.match(detail.reviewReason, /has not finished/);
         }
         assert.match(detail.reviewReason, /Do not retry or release/);
+        const [inspectionSnapshot] = await staffClient.$queryRaw`SELECT public.grainline_order_staff_refund_snapshot('admin',${id}) AS evidence`;
+        assert.equal(inspectionSnapshot.evidence.inspection, null, "A prior discovery must not resolve a later interrupted check");
         const outcomes = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes(
           'buyer', ARRAY[${id}])`;
         assert.equal(orderPaymentRefundOutcomesFromRows(outcomes).get(id)?.status, "needs_review");
@@ -1283,6 +1289,52 @@ async function provePendingUpdate(id, refund, staffClient) {
 
 // An empty scan was prepared by another admin before the worker started.
 // Stop the worker inside the provider read, after the DB is reachable again.
+// Exercise the real two-step staff action with a test-only provider.
+// No credential is read from disk and the provider cannot create a refund.
+async function verifyInterruptedMatchAction(staffClient, id, provider, refund, version, status, before) {
+  const { inspectClosedRefund } = loadWithStubs("src/app/admin/orders/[id]/refundReconciliationActions.ts", {
+    "@/lib/db": { prisma: app },
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => staffClient },
+    "@/lib/refundChargeComparison": { compareRefundCharge },
+    "@/lib/stripe": { stripe: provider },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "staff", sessionId: "inspection" }) },
+    "next/headers": { cookies: async () => {
+      const value = await pin.createAdminPinSessionCookieValue("staff", "inspection");
+      return { get: () => ({ value }) };
+    } },
+    "@/lib/adminPin": pin,
+    "@/lib/adminPinApi": { adminPinExpiredActionState: error => { throw error; } },
+    "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+    "@/lib/userIdentityAccess": { userClerkGate: () => ({ role: "ADMIN", id: "admin" }) },
+    "next/cache": { revalidatePath: () => {} },
+  });
+  const settings = { ADMIN_REFUND_COMPARISON: "test", STRIPE_SECRET_KEY: "sk_test_fixture" };
+  const saved = Object.keys(settings).map(key => [key, process.env[key]]);
+  const form = new FormData();
+  const check = () => inspectClosedRefund(id, {}, form);
+  try {
+    Object.assign(process.env, settings);
+    const shown = await check();
+    assert.equal(shown.interrupted, true);
+    assert.equal(shown.matchVersion, version);
+    form.set("matchVersion", shown.matchVersion);
+    form.set("confirmed", "yes");
+    assert.match((await check()).error, /transfer history/);
+    form.set("transfers", "checked");
+    refund.status = "pending";
+    assert.equal((await check()).ok, false);
+    refund.status = "succeeded";
+    assert.deepEqual(await status(), { ...before, matches: 0 });
+    assert.match((await check()).message, /stays on hold/);
+    assert.deepEqual(await status(), before);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 async function proveInterruptedInspection(staff, staffClient) {
   const modules = {
     "@/lib/db": { prisma: app }, "@/lib/orderRefundReconciliationState": decisions,
@@ -1291,9 +1343,10 @@ async function proveInterruptedInspection(staff, staffClient) {
   const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", modules);
   const recovery = loadWithStubs("src/lib/orderRefundReconciliationAuthority.ts", modules);
   await assert.rejects(staff.query("SELECT public.grainline_refund_interrupted_match('admin','missing')"), /permission denied/);
-  for (const id of ["interruptedretry", "interruptedrelease", "interruptedcheckout"]) {
+  for (const id of ["interruptedretry", "interruptedrelease", "interruptedcheckout", "recheckseller", "recheckcheckout"]) {
     const action = id === "interruptedrelease" ? "CONFIRMED_NO_PROVIDER_EFFECT" : "RETRY_EXISTING_SCOPE";
-    const checkout = id === "interruptedcheckout";
+    const checkout = id.endsWith("checkout");
+    const repeat = id.startsWith("recheck");
     await order(id);
     await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id WHERE id=$1`, [id]);
     let claim;
@@ -1310,7 +1363,12 @@ async function proveInterruptedInspection(staff, staffClient) {
         currency: "usd", amountCents: 12999, intent: "START" });
     }
     await recovery.markOrderRefundClaimAmbiguous({ claim, reason: claim.source + "_PROVIDER_AMBIGUOUS" });
-    if (action === "CONFIRMED_NO_PROVIDER_EFFECT") {
+    if (repeat) {
+      // Leave room to test an already expired recheck whose deadline was
+      // after the provider observation but before the staff decision.
+      await owner.query(`UPDATE public."Order" SET "refundClaimProviderAuthorizedAt"=now()-interval '3 minutes'
+        WHERE id=$1`, [id]);
+    } else if (action === "CONFIRMED_NO_PROVIDER_EFFECT") {
       await owner.query(`UPDATE public."Order" SET "refundClaimProviderAuthorizedAt"=now()-interval '26 hours'
         WHERE id=$1`, [id]);
     }
@@ -1335,20 +1393,38 @@ async function proveInterruptedInspection(staff, staffClient) {
           throw new Error("database unavailable after inspection");
         }
         const rows = await worker.$queryRaw(sql, ...args);
-        ticket = rows[0].ticket;
+        const key = rows[0].ticket;
+        if (repeat) assert.match(key, /^recheck:/);
+        ticket = key.split(":").at(-1);
         return rows;
       },
     };
     const finish = async key => (await app.$queryRaw`SELECT public.grainline_refund_inspection_finish(
       ${claim.claimId}, ${claim.idempotencyScope}, ${key}::uuid, false, NULL) AS ok`)[0].ok;
     try {
+      const refund = { object: "refund", id: "re_" + id, created: Math.floor((await inspectionTime()).getTime()/1000) - (repeat ? 120 : 0),
+        amount: 12999, currency: "usd", payment_intent: prepared.paymentIntentId, charge: "ch_" + id,
+        status: "succeeded", transfer_reversal: null, source_transfer_reversal: null,
+        metadata: { grainline_refund_claim_id: claim.claimId,
+          grainline_refund_claim_generation: String(claim.claimGeneration),
+          grainline_refund_claim_source: claim.source, grainline_refund_idempotency_scope: claim.idempotencyScope,
+          grainline_refund_component: "platform" } };
+      const discover = async (time) => inspectOrderRefundProviderEffect(prepared, {
+        ...options, now: time ?? await inspectionTime(), conflictClient: app, client: {
+          list: async () => ({ data: [refund], has_more: false }), retrieve: async () => refund,
+        },
+      });
+      if (repeat) {
+        assert.equal((await discover()).providerResult.primaryRefundId, refund.id);
+      }
       const interrupted = inspectOrderRefundProviderEffect(prepared, {
-        ...options, conflictClient: unavailable, client: { list: async () => {
+        ...options, conflictClient: unavailable, client: { retrieve: async () => refund, list: async () => {
           attempted = true;
           assert.equal(await finish(randomUUID()), false);
           await assert.rejects(decide(), held);
           await worker.$disconnect();
           returnedHistory = true;
+          if (repeat) return { data: [refund], has_more: false };
           return { data: [{ object: "refund", id: "re_other", amount: 200, created: Math.floor(Date.now()/1000),
             payment_intent: prepared.paymentIntentId, status: "succeeded", currency: "usd", metadata: {} }], has_more: false };
         } },
@@ -1356,20 +1432,21 @@ async function proveInterruptedInspection(staff, staffClient) {
       await assert.rejects(interrupted, /Unable to confirm/);
       assert.equal(attempted, true);
       assert.equal(returnedHistory, true);
-      assert.equal(failures, 2);
+      assert.equal(failures, repeat ? 1 : 2);
       await assert.rejects(decide(), held);
       const retry = () => inspectOrderRefundProviderEffect(prepared, {
         ...options, conflictClient: app, client: { list: async () => ({ data: [], has_more: false }) },
       });
       await assert.rejects(retry(), /already in progress/);
-      await owner.query(`UPDATE public."RefundInspection" SET "recordedAt"=now()-interval '11 minutes'
+      await owner.query(`UPDATE public."RefundInspection" SET "recordedAt"=now()-interval '13 minutes',
+          "recheckStartedAt"=CASE WHEN "recheckStartedAt" IS NOT NULL THEN now()-interval '12 minutes' END
         WHERE "orderId"=$1`, [id]);
       await assert.rejects(retry(), /earlier inspection/);
       const [expired] = await app.$queryRaw`SELECT public.grainline_refund_inspection_begin(
         ${claim.claimId}, ${claim.idempotencyScope}) AS ticket`;
-      assert.match(expired.ticket, /^held:/);
+      assert.match(expired.ticket, repeat ? /^locked:/ : /^held:/);
       const observer = expired.ticket.split(":").at(-1);
-      assert.notEqual(observer, ticket);
+      assert.equal(observer === ticket, repeat);
       assert.equal(await finish(ticket), false);
       await assert.rejects(decide(), held);
       assert.equal((await owner.query(`SELECT FROM public."OrderRefundReconciliation" WHERE "orderId"=$1`, [id])).rowCount, 0);
@@ -1379,18 +1456,8 @@ async function proveInterruptedInspection(staff, staffClient) {
       const snapshot = async () => (await staff.query(
         "SELECT public.grainline_order_staff_refund_snapshot('admin',$1) AS s", [id])).rows[0].s;
       assert.equal(await snapshot(), null);
-      const refund = { object: "refund", id: "re_" + id, created: Math.floor(Date.now()/1000),
-        amount: 12999, currency: "usd", payment_intent: prepared.paymentIntentId, charge: "ch_" + id,
-        status: "succeeded", transfer_reversal: null, source_transfer_reversal: null,
-        metadata: { grainline_refund_claim_id: claim.claimId,
-          grainline_refund_claim_generation: String(claim.claimGeneration),
-          grainline_refund_claim_source: claim.source, grainline_refund_idempotency_scope: claim.idempotencyScope,
-          grainline_refund_component: "platform" } };
-      const discovery = await inspectOrderRefundProviderEffect(prepared, {
-        ...options, now: await inspectionTime(), conflictClient: app, client: {
-          list: async () => ({ data: [refund], has_more: false }), retrieve: async () => refund,
-        },
-      });
+      const discovery = await discover(repeat
+        ? new Date((await inspectionTime()).getTime() - 90_000) : undefined);
       const decision = await recovery.reconcileOrderRefundClaim({ actorUserId: "second", claim: prepared,
         action: "CONFIRMED_PROVIDER_EFFECT", inspection: discovery, reason: "Located the complete refund." });
       const recording = loadWithStubs("src/lib/orderRefundRecordAuthority.ts", modules);
@@ -1414,7 +1481,7 @@ async function proveInterruptedInspection(staff, staffClient) {
         "SELECT public.grainline_order_staff_match_test_refunds($1,$2,$3) AS result",
         [actor, id, match.version])).rows[0].result;
       const status = async () => (await owner.query(`SELECT public.grainline_refund_needs_review(o.id) AS held,
-          i.token IS NOT NULL AS unfinished, o."reviewNeeded" AS flagged,
+          (i.token IS NOT NULL OR i."recheckStartedAt" IS NOT NULL) AS unfinished, o."reviewNeeded" AS flagged,
           (SELECT count(*)::int FROM public."AdminAuditLog" WHERE "targetId"=o.id
            AND action='MATCH_TEST_INSPECTION') AS matches
         FROM public."Order" o JOIN public."RefundInspection" i ON i."orderId"=o.id WHERE o.id=$1`, [id])).rows[0];
@@ -1423,11 +1490,19 @@ async function proveInterruptedInspection(staff, staffClient) {
       // inspection must never qualify for this workflow.
       await owner.query("BEGIN");
       try {
-        for (const patch of ['token=NULL', '"recordedAt"=now()']) {
+        const deny = repeat ? [
+          // The provider observation predates recheck expiry by one second.
+          `"recheckStartedAt"=(SELECT ("providerInspectedAt" AT TIME ZONE 'UTC') - interval '599 seconds'
+            FROM public."OrderRefundReconciliation" WHERE "orderId"=$1 AND action='CONFIRMED_PROVIDER_EFFECT')`,
+          '"recheckStartedAt"=NULL', '"recheckStartedAt"=now()',
+          `"refundDigest"=repeat('0',64)`, 'conflicted=true']
+          : ['token=NULL', '"recordedAt"=now()'];
+        for (const patch of [...deny, `"scopeDigest"=sha256('wrong'::bytea)`]) {
+          await owner.query("SAVEPOINT mutation");
           await owner.query(`UPDATE public."RefundInspection" SET ${patch} WHERE "orderId"=$1`, [id]);
           assert.equal((await owner.query(
             "SELECT public.grainline_refund_interrupted_match('admin',$1) AS eligible", [id])).rows[0].eligible, null);
-          await owner.query('UPDATE public."RefundInspection" SET token=$1 WHERE "orderId"=$2', [ticket, id]);
+          await owner.query("ROLLBACK TO mutation");
         }
       } finally {
         await owner.query("ROLLBACK");
@@ -1435,9 +1510,10 @@ async function proveInterruptedInspection(staff, staffClient) {
       await assert.rejects(submit("reviewer"), err => err.code === "42501");
       assert.equal(await submit("second"), "stale");
       assert.deepEqual(await status(), { ...before, matches: 0 });
+      if (repeat) await verifyInterruptedMatchAction(staffClient, id, provider, refund, match.version, status, before);
       assert.deepEqual((await Promise.all([submit(), staffClient.$queryRaw`
         SELECT public.grainline_order_staff_match_test_refunds('admin',${id},${match.version}) AS result`
-        .then(rows => rows[0].result)])).sort(), ["already_recorded", "recorded"]);
+        .then(rows => rows[0].result)])).sort(), ["already_recorded", repeat ? "already_recorded" : "recorded"]);
       const verified = await read();
       assert.equal(typeof verified.reviewVersion, "string");
       assert.deepEqual(await status(), before);

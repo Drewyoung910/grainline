@@ -374,6 +374,8 @@ the original PR #804 implementation inventory as closure of those reports.
 
 ## December 13 late refund release hold
 
+The [interrupted review experiment](analytics-review-20261212.md#december-14-interrupted-refund-review-and-mixed-deployments) now covers the same-ID repeat case in a disposable lab. Production recovery and mixed-worker safety remain release blockers. The old app attempted a create despite the database hold. Require an app correction and verified drain before relying on the hold.
+
 The [repeat lookup rehearsal](analytics-review-20261212.md#december-14-interrupted-repeat-refund-checks) supersedes the earlier repeat ticket. A predecessor worker can leave an unresolved hold even when it refuses the new response. Before activation, drain older workers and rollback targets, test both actual app versions against the intended migration and verify a controlled escalation path for an expired recheck. Never clear it solely because a receipt exists. The late-report test for manual acknowledgment uses a separate lab-only column.
 
 The [December 14 inspection changes](analytics-review-20261212.md#december-14-refund-inspection-and-receipt-ordering) change the private table and the repeat inspection reply. Verify the new database and both login checks before deploying consumers. Drain incompatible workers. Test delayed evidence against the staging predecessor, including receipt-first, two failed writes, interrupted lookups and an already acknowledged review. Reconcile conflicting IDs independently. Keep manual matching unavailable outside the disposable lab.
