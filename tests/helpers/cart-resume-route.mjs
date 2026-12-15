@@ -5,6 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { mapWithConcurrency } from "../../src/lib/concurrency.ts";
 import * as repairPolicy from "../../src/lib/checkoutStockReservationRepairState.ts";
+import * as cartHandoff from "../../src/lib/cartHandoff.ts";
 import { HTTP_STATUS } from "../../src/lib/httpStatus.ts";
 
 export function compile(source) {
@@ -36,11 +37,13 @@ export function resumeRoute({
   sessionOverrides = {},
   metadataOverrides = {},
   completedRows = [],
+  readCompleted,
   pastSession,
   blocked = false,
   sessionConfigs,
   unheldSellers = [],
   now = Date.now,
+  actor = { buyerId: "buyer", cartId: "cart" },
   beforeLock,
   beforeRetrieve,
 } = {}) {
@@ -72,11 +75,12 @@ export function resumeRoute({
   const dependencies = {
     "@/lib/checkoutAddress": { validCheckoutDestination },
     "@/lib/shippingQuoteState": { isPickupRateObjectId },
+    "@/lib/cartHandoff": cartHandoff,
     "@/lib/concurrency": { mapWithConcurrency },
     "@/lib/checkoutStockReservationRepairState": repairPolicy,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": {
-      ensureUserByClerkId: async () => ({ id: "buyer" }),
+      ensureUserByClerkId: async () => ({ id: actor.buyerId }),
       isAccountAccessError: () => false,
     },
     "@/lib/checkoutSessionLock": {
@@ -90,7 +94,7 @@ export function resumeRoute({
           ? {
               state: config.lockState ?? "ready",
               reservationId: config.reservationId,
-              payloadHash: hash,
+              payloadHash: config.payloadHash ?? hash,
               sessionId: config.sessionId,
               clientSecret: config.clientSecret,
             }
@@ -154,7 +158,7 @@ export function resumeRoute({
     "@/lib/sellerCheckoutPrivateAccess": { checkoutDestinationsMatch: destinationCheck },
     "@/lib/cartOwnerAccess": {
       ownerCartForCheckoutResume: async () => ({
-        id: "cart",
+        id: actor.cartId,
         items: [...configs, ...unheldSellers.map(sellerId => ({ sellerId }))].map((config) => ({
           listing: {
             id: "piece_" + config.sellerId,
@@ -168,9 +172,9 @@ export function resumeRoute({
       }),
     },
     "@/lib/checkoutStockReservationAuthority": {
-      resumeCheckoutStockReservations: async () => {
+      resumeCheckoutStockReservations: async input => {
         state.completedLookups += 1;
-        return completedRows;
+        return readCompleted ? readCompleted(input) : completedRows;
       },
     },
     "@/lib/blocks": { getBlockedUserIdsFor: async () => new Set(blocked ? ["maker"] : []) },
@@ -198,9 +202,9 @@ export function resumeRoute({
   );
   return {
     group, state,
-    get: (query = "") =>
+    get: (query = "", headers) =>
       exports.GET(
-        new Request(`https://example.test/api/cart/checkout/resume${query}`),
+        new Request(`https://example.test/api/cart/checkout/resume${query}`, { headers }),
       ),
   };
 }

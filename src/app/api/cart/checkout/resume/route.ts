@@ -12,6 +12,7 @@ import {
   matchesLockedReservation,
   matchesPaymentSession,
 } from "@/lib/checkoutStockReservationRepairState";
+import { createCartHandoffIndex } from "@/lib/cartHandoff";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { stripe } from "@/lib/stripe";
 import {
@@ -39,6 +40,8 @@ const READ_CONCURRENCY = 4;
 const RESUME_HISTORY_LIMIT = 20;
 const LOOKUP_MS = 5_000;
 const RECOVERY_MS = 24_000;
+
+const observePayment = createCartHandoffIndex();
 
 type ResumedShippingAddress = {
   name: string;
@@ -100,6 +103,10 @@ export async function GET(req: Request) {
     const cart = await ownerCartForCheckoutResume(me.id);
 
     const cartId = cart?.id ?? null;
+    // Both sources of session IDs are server-owned. The client cannot
+    // select an ID, mark anything paid or skip lock and database reads.
+    const handoff = !!cartId && !openOnly && req.headers.get("X-Checkout-Handoff") === "1";
+    const paymentChecks: ((time: number) => boolean)[] = [];
     const sellers = new Map<string, { name: string; userId: string; listingIds: string[] }>();
     for (const item of cart?.items ?? []) {
       const shop = sellers.get(item.listing.sellerId);
@@ -136,7 +143,7 @@ export async function GET(req: Request) {
     // of the group's size. Keep unrelated paid attempts out of that count.
     const groupSizes = new Map<string, number>();
     const uncertainGroups = new Set<string>();
-    function rememberSize(groupId: string, metadata: Record<string, string>) {
+    function rememberSize(groupId: string, metadata: { cartSellerCount?: string; otherMakersInCart?: string }) {
       const count = Number(metadata.cartSellerCount);
       if (metadata.otherMakersInCart !== "true" || !Number.isSafeInteger(count) || count < 1 ||
           (groupSizes.has(groupId) && groupSizes.get(groupId) !== count)) uncertainGroups.add(groupId);
@@ -172,12 +179,19 @@ export async function GET(req: Request) {
         }
         const timeout = Math.min(LOOKUP_MS, remaining());
         if (!isReadyCheckoutLock(lock) || !timeout || failures >= liveFailureLimit) return "unknown";
+        // Older locks without a reservation binding always go to Stripe.
+        const observed = observePayment(me.id, cartId, lock.sessionId, Date.now(),
+          handoff && lock.reservationId ? {
+            lock: [sellerId, checkoutLockKey, lock.payloadHash, lock.reservationId, lock.clientSecret],
+          } : undefined);
+        if (observed) paymentChecks.push(observed.current);
+        if (observed?.prior) return { prior: observed.prior, sessionId: lock.sessionId };
         const session = await stripe.checkout.sessions.retrieve(
           lock.sessionId,
           {},
           { timeout, maxNetworkRetries: 0 },
         );
-        return { sellerId, seller, lock, checkoutLockKey, session };
+        return { sellerId, seller, lock, checkoutLockKey, session, observed };
       } catch (error) {
         failedRead(error, openOnly ? "cart_checkout_resume_open_retrieve" : "cart_checkout_resume");
         return "unknown";
@@ -192,7 +206,13 @@ export async function GET(req: Request) {
         continue;
       }
       if (!lookup.value) continue;
-      const { sellerId, seller, lock, checkoutLockKey, session } = lookup.value;
+      if (lookup.value.prior) {
+        const { prior, sessionId } = lookup.value;
+        paid.set(sessionId, { groupId: prior.groupId, sellerId: prior.sellerId });
+        rememberSize(prior.groupId, prior);
+        continue;
+      }
+      const { sellerId, seller, lock, checkoutLockKey, session, observed } = lookup.value;
       const metadata = session?.metadata ?? {};
       if (
         !matchesPaymentSession(session, lock.sessionId) ||
@@ -232,6 +252,7 @@ export async function GET(req: Request) {
         continue;
       }
       if (session.payment_status === "paid") {
+        observed?.paid(metadata);
         paid.set(session.id, { groupId: metadata.checkoutGroupId, sellerId });
         if (!openOnly) rememberSize(metadata.checkoutGroupId, metadata);
         continue;
@@ -347,12 +368,18 @@ export async function GET(req: Request) {
       const timeout = Math.min(LOOKUP_MS, remaining());
       if (!timeout || failures >= READ_CONCURRENCY) return null;
       try {
+        // A webhook may have retired the lock. Require the buyer's
+        // completed row in the same active group, never a fallback receipt.
+        const observed = observePayment(me.id, cartId, reservation.stripeSessionId, Date.now(),
+          handoff && activeCheckoutGroupId ? { groupId: activeCheckoutGroupId } : undefined);
+        if (observed) paymentChecks.push(observed.current);
+        if (observed?.prior) return { reservation, prior: observed.prior };
         const session = await stripe.checkout.sessions.retrieve(
           reservation.stripeSessionId,
           {},
           { timeout, maxNetworkRetries: 0 },
         );
-        return { reservation, session };
+        return { reservation, session, observed };
       } catch (error) {
         failedRead(error, "cart_checkout_resume_completed_session_retrieve");
         return null;
@@ -362,6 +389,13 @@ export async function GET(req: Request) {
       if (order.status === "rejected") throw order.reason;
       if (!order.value) {
         unresolvedOrder = true;
+        continue;
+      }
+      if (order.value.prior) {
+        const { prior, reservation } = order.value;
+        rememberSize(prior.groupId, prior);
+        completedSessionIds.push(reservation.stripeSessionId);
+        completedSellerIds.push(prior.sellerId);
         continue;
       }
       const { reservation, session } = order.value;
@@ -376,7 +410,7 @@ export async function GET(req: Request) {
       const metadata = session.metadata ?? {};
       if (
         metadata.buyerId !== me.id ||
-        !metadata.cartId ||
+        !metadata.cartId || metadata.listingId !== undefined ||
         metadata.checkoutGroupId !== completedCheckoutGroupId
       ) {
         unresolvedOrder = true;
@@ -385,6 +419,7 @@ export async function GET(req: Request) {
       if (cartId && metadata.cartId !== cartId) continue;
       if (completedCheckoutGroupId) rememberSize(completedCheckoutGroupId, metadata);
       if (session.payment_status === "paid") {
+        order.value.observed?.paid(metadata);
         completedSessionIds.push(session.id);
         if (typeof metadata.sellerId === "string" && metadata.sellerId.trim()) completedSellerIds.push(metadata.sellerId);
       } else if (
@@ -431,6 +466,10 @@ export async function GET(req: Request) {
       holdOnly = !(await checkoutDestinationsMatch(me.id, destinations));
       if (tooLate()) return unverifiedCheckout();
     }
+    // A second tab can recheck a shop during the history or payout
+    // reads. Do not publish an answer superseded on this worker.
+    const finished = Date.now();
+    if (paymentChecks.some(current => !current(finished))) return unverifiedCheckout();
     return privateJson({
       ...(holdOnly ? { holdOnly: true } : {}),
       clientSecrets: holdOnly ? clientSecrets.map(({ sellerId, sessionId }) => ({ sellerId, sessionId })) : clientSecrets,

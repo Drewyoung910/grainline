@@ -157,7 +157,7 @@ describe("client async guardrails", () => {
     assert.doesNotMatch(cartPage, /window\.addEventListener\("pagehide", rollbackOpenCheckoutSessions\)/);
     assert.doesNotMatch(cartPage, /const pendingCheckoutSessionIds = React\.useCallback/);
     assert.doesNotMatch(cartPage, /const checkoutCompletedRef = React\.useRef\(false\)/);
-    assert.match(cartPage, /submittedPaymentRef\.current = activePaymentId;\s*void resumeOpenCartCheckout\(routeSignal\(\)\)/);
+    assert.match(cartPage, /submittedPaymentRef\.current = activePaymentId;\s*void resumeOpenCartCheckout\(routeSignal\(\), "handoff"\)/);
     assert.match(cartPage, /const checkoutGroupId = newCheckoutGroupId\(\)/);
     assert.match(cartPage, /checkoutGroupId,/);
     assert.match(cartPage, /async function handleReturnToShippingFromPayment\(\)/);
@@ -172,7 +172,8 @@ describe("client async guardrails", () => {
     const authority = source("docs/rls-drafts/checkout-stock-reservation-authority.sql")
       .replace(/\s+/g, " ");
 
-    assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*cache: "no-store",\s*redirect: "error",\s*signal: checkoutSignal\("standard", signal\),?\s*\},?\s*\)/);
+    // The cart + route exercise checks the actual request options at every handoff.
+    assert.match(cartPage, /fetch\("\/api\/cart\/checkout\/resume",[\s\S]*?signal: checkoutSignal\("standard", signal\)/);
     assert.match(cartPage, /urlStep === "payment"[\s\S]*?resumeOpenCartCheckout\(controller\.signal\)/);
     assert.match(cartPage, /setShippingAddress\(\{ \.\.\.address, line2: address\.line2 \?\? "", phone: address\.phone \?\? "" \}\)/);
     assert.match(cartPage, /setClientSecrets\(resumedSecrets\.map\(entry => \(\{\s*\.\.\.entry,\s*\.\.\.\(paymentSeen \? \{ paymentSeen: true \} : \{\}\),\s*resumed: !submitted \|\| previous\.get\(entry\.sessionId\)\?\.resumed === true,\s*partialHistory: receiptMayBePartialRef\.current,\s*skippedGiftSellerIds,\s*\}\)\)\)/);

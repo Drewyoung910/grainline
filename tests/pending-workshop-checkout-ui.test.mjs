@@ -1067,7 +1067,7 @@ function cartScreen(t, items, lookup, edits) {
     if (url === "/api/cart") return response({ items, checkoutAvailability: { newCheckoutEnabled: true } });
     if (url.endsWith("?open=1")) return response(edits?.banner ?? { clientSecrets: [] });
     assert.equal(url, "/api/cart/checkout/resume");
-    return lookup();
+    return lookup(init);
   };
   const page = hooks();
   const wrapper = hooks();
@@ -1526,7 +1526,10 @@ const verifiedNext = { ...openCart, completedSessionIds: ["cs_open"], clientSecr
 // the edges (account, storage, provider, rate limiter, React) are simulated.
 test("maker handoff through the resume route checks each shop through the ten-maker limit", async t => {
   const sessionConfigs = checkoutSellers(cartHold.MAX_CHECKOUT_MAKERS);
-  for (const entry of sessionConfigs) entry.metadata = { ...delivery, cartSellerCount: String(sessionConfigs.length) };
+  for (const entry of sessionConfigs) {
+    entry.reservationId = "reservation_" + entry.sellerId;
+    entry.metadata = { ...delivery, cartSellerCount: String(sessionConfigs.length), checkoutReservationId: entry.reservationId };
+  }
   const checked = [];
   const route = resumeRoute({
     sessionConfigs,
@@ -1536,7 +1539,14 @@ test("maker handoff through the resume route checks each shop through the ten-ma
       return true;
     },
   });
-  const f = cartScreen(t, [line], () => route.get());
+  const requests = [];
+  const f = cartScreen(t, [line], init => {
+    requests.push({
+      cache: init.cache, redirect: init.redirect,
+      headers: Object.fromEntries(new Headers(init.headers)), cancellable: !!init.signal,
+    });
+    return route.get("", init.headers);
+  });
   f.view();
   for (const [i, session] of sessionConfigs.entries()) {
     await flush();
@@ -1554,8 +1564,14 @@ test("maker handoff through the resume route checks each shop through the ten-ma
   assert.deepEqual(params.get("session_ids").split(","), sessionConfigs.slice(0, -1).map(shop => shop.sessionId));
   assert.equal(params.has("partial"), false);
   assert.equal(route.state.limiters.length, sessionConfigs.length);
-  // At most one read per session per status request, even on a duplicate callback.
-  assert.ok(route.state.retrieved.length <= sessionConfigs.length ** 2);
+  // Restore all, then verify the submitted shop and every remaining shop.
+  // No last-form request and no duplicate work on a repeated callback.
+  const reads = sessionConfigs.map(s => route.state.retrieved.filter(id => id === s.sessionId).length);
+  assert.deepEqual(reads, sessionConfigs.map((_, i) => Math.min(i + 2, sessionConfigs.length)));
+  assert.deepEqual(requests, sessionConfigs.map((_, i) => ({
+    cache: "no-store", redirect: "error", cancellable: true,
+    headers: i ? { "x-checkout-handoff": "1" } : {},
+  })));
   assert.equal(route.state.logged, 0);
 });
 
@@ -1616,7 +1632,9 @@ for (const change of ["reconnected", "processing", "paid with lock removed", "ex
 
 test("a throttled payment check explains the wait and keeps a retry without exposing the next shop", async t => {
   let reads = 0;
-  const f = cartScreen(t, [line], () => {
+  const hints = [];
+  const f = cartScreen(t, [line], init => {
+    hints.push(new Headers(init.headers).get("X-Checkout-Handoff"));
     reads++;
     if (reads === 1) return response(twoShopCart);
     if (reads === 2) return response({ code: "RATE_LIMITED", retryAfterSeconds: 40 }, 429);
@@ -1635,6 +1653,7 @@ test("a throttled payment check explains the wait and keeps a retry without expo
   await flush();
   assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, nextShop.secret);
   assert.equal(reads, 3);
+  assert.deepEqual(hints, [null, "1", null]);
 });
 
 test("maker handoff waits for a fresh check before exposing another shop", async t => {

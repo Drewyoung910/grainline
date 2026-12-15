@@ -2110,7 +2110,7 @@ The broader run passed 3,076 checks across 187 selected files without skips. Non
 
 **Continuity.** Allow the server to reorder the remaining shops and skip an expired sibling with an incomplete receipt warning. Bind every remaining form to its shop and session, checking the secret and pickup choice while the original credentials are available. Keep the payment URL on Back while verification runs. Retire confirmed shops’ gift notes and preserve verified skipped-shop drafts. In Buy Now each form has its own lifetime, even when the same session reopens. A stale callback cannot close the new panel. No credentials are persisted.
 
-**Cost.** Each transition adds one status request. There is no automatic polling. The route may reread all ten sessions on each request. A separate local exercise through the same route kept all locks present. The results below exclude initial restoration, creating payments and opening the receipt. Counts are simulated calls, not elapsed times or billing estimates.
+**Cost before [repeat payment reuse](#december-15-repeat-payment-lookups).** Each transition adds one status request. There is no automatic polling. The route may reread all ten sessions on each request. A separate local exercise through the same route kept all locks present. The results below exclude initial restoration, creating payments and opening the receipt. Counts are simulated calls, not elapsed times or billing estimates.
 
 | Makers | Intermediate checks | Session reads | Shop destinations checked |
 | ---: | ---: | ---: | ---: |
@@ -2125,3 +2125,29 @@ An initial restore adds one more status request. The existing recovery limit is 
 **Evidence.** A separate rate-limit test also failed against main and the initial handoff implementation. The first rerun exposed five fixtures that assumed instant advancement and a stale source check. Additional cases found a mismatched URL on Back, an incorrect earlier-checkout notice and a lost shop binding after processing. A shared route fixture now exercises the real cart with the real recovery handler across ten shops, processing, expiry, reconnect and webhook lock removal. Its first array comparison needed normalization across the test VM boundary. The disposable PostgreSQL 17 rehearsal separately exercised distinct database logins, access drift checks, checkout writes through signed webhook replay, variants, per-unit shipping, seller reconnects, refund claims and interrupted labels. Provider and account responses were simulated. These runs do not cover a real payment iframe or production data.
 
 **Final checks.** The 24 targeted cases used the same harness and candidate recovery route throughout, changing only the cart and Buy Now components. Their source bytes matched each named commit. Of these cases, 23 failed with main’s components and 22 with the previous candidate’s. All 24 passed after the change. Several cases exercise the same defect. The final 192-file selection passed 3,208 tests without skips, including the 554 focused tests. TypeScript, scoped ESLint and four launch backlog checks passed. The real browser and provider exercise, full release build and CI remain outstanding.
+
+### December 15 repeat payment lookups
+
+**Scope.** One reproduced cart-history validation gap fixed and one local performance improvement. No stale or unvetted findings closed. No change to payments per maker, labels per unit, provider settings, data collection, database schema, permissions or RLS. The [staging check](deferred-launch-backlog.md#december-13-reservation-repair) remains open.
+
+**Evidence.** The same test of a simulated historical payment carrying both a listing ID and a cart ID returned 200 on the recovery handlers from main at `545ce55c9b8765155efe29bfd6c448ba5264324a` and the previous candidate at `8fedc637b`. With no other verified payment this now returns 503 and no receipt ID. No live instance of such mixed metadata was established. The performance baseline is the previous candidate, where the actual cart and recovery handler made ten reads per shop over a restore and nine transitions. Main lacks that handoff behavior.
+
+**Decision.** Reuse only the result of a server-verified complete, paid, multi-shop cart session. The automatic callback sends a constant hint. The server still discovers sessions from authenticated cart locks and the buyer's completed reservations. Each ready lock must match the original shop, lock key, payload, reservation and secret. History requires a current completed row for this buyer in the same active group. History alone cannot validate a lock. Keep all open and processing reads, current delivery and payout checks, receipt verification, cancellation and order writes independent of the saved payment result.
+
+**Limits.** A worker holds at most 256 entries, indexed by a digest of buyer, cart and session. A verified entry contains shop and group IDs, size, skipped-shop flag and optionally a lock digest. A hit does not extend the two-minute window. Expiry prevents reuse, with lazy removal or eviction. There is no shared cache or cross-worker invalidation. No additional browser storage, new endpoint, Redis writes or signing key. A new worker starts empty. A fresh lookup on the same worker retires a previous observation and late replies cannot repopulate it. A handoff superseded during a lookup asks for a retry. Explicit checks, banners and history restores always request fresh status. Separate workers and already delivered forms remain subject to existing concurrency limits.
+
+**Simulated provider reads between forms.** Each row retains all locks, advances a fake clock between submissions and checks every completed and remaining session. Excludes initial restore, payment creation and final receipt. These counts do not predict latency or charges.
+
+| Makers | 5 seconds apart | 30 seconds apart | 60 seconds apart | 120 seconds apart |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 0 | 0 | 0 |
+| 2 | 2 | 2 | 2 | 2 |
+| 3 | 5 | 5 | 5 | 6 |
+| 5 | 14 | 14 | 16 | 20 |
+| 10 | 54 | 60 | 70 | 90 |
+
+With ten shops and prompt webhook cleanup, the same nine checks needed 54 reads on a warm worker and 90 on fresh workers. The retained-lock UI test also counted 64 including the ten-read restore, down from 100. All 45 remaining shop destinations are still checked. Keep the ten-request recovery budget and size for cold workers.
+
+**Corrections during testing.** The initial optimization retained a superseded answer on manual recheck, an overlapping reply could restore it, and a newer check during payout verification could leave the old response usable. Tests now cover all three. The throttled-retry test also caught the manual button sending the handoff hint. Replaced a brittle fetch expression check with assertions on actual headers, cancellation, no-store and redirect behavior. The first PostgreSQL run missed a completed row because the seed used a local timestamp outside the two-hour UTC window. Using database UTC for the fixture passed with the actual runtime reservation lookup, other buyer and other group exclusions. The other shop and provider responses were simulated. The disposable PostgreSQL 17 upgrade also passed checkout replay, payout reconnect, RLS and grant drift, refunds, per-unit shipping and interrupted label checks.
+
+**Checks.** All 3,221 tests across 192 files passed with no skips, including the 567 focused tests. TypeScript and scoped ESLint passed. Browser and provider staging, the release build and CI remain outstanding.

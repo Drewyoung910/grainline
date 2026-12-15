@@ -2283,3 +2283,315 @@ test("a slow or failed payout lookup cannot publish a form or imply the hold end
     assert.doesNotMatch(await response.text(), /secret_|acct_|piece_|private lookup|clientSecrets/);
   }
 });
+
+const handoffHeaders = { "X-Checkout-Handoff": "1" };
+function handoffShops() {
+  const shops = checkoutSellers(3);
+  for (const shop of shops) {
+    shop.reservationId = "reserved-" + shop.sellerId;
+    shop.metadata = { ...delivery, checkoutReservationId: shop.reservationId, cartSellerCount: "3", otherMakersInCart: "true" };
+  }
+  Object.assign(shops[0], { status: "complete", paymentStatus: "paid" });
+  return shops;
+}
+
+test("warm handoff verifies every unresolved shop and expires earlier payments without sliding", async () => {
+  let clock = 1000;
+  const sessionConfigs = handoffShops();
+  const subject = resumeRoute({ sessionConfigs, now: () => clock, unheldSellers: ["extra"] });
+  const check = async () => {
+    subject.state.retrieved.length = 0;
+    return (await subject.get("", handoffHeaders)).json();
+  };
+  const first = await check();
+  assert.deepEqual(subject.state.retrieved, ["cs_0", "cs_1", "cs_2"]);
+  assert.deepEqual(first.skippedGiftSellerIds, ["extra"]);
+  clock += 119_999;
+  assert.deepEqual(await check(), first);
+  assert.deepEqual(subject.state.retrieved, ["cs_1", "cs_2"]);
+  clock++;
+  assert.deepEqual(await check(), first);
+  assert.deepEqual(subject.state.retrieved, ["cs_0", "cs_1", "cs_2"]);
+  sessionConfigs[1].status = "complete";
+  const processing = await check();
+  assert.deepEqual(subject.state.retrieved, ["cs_1", "cs_2"]);
+  assert.deepEqual(processing.processingSessions, [{ sellerId: "seller1", sessionId: "cs_1" }]);
+  assert.doesNotMatch(JSON.stringify(processing), /secret|Sample/);
+  sessionConfigs[1].paymentStatus = "paid";
+  sessionConfigs[2].metadata.sellerStripeAccountId = "acct_reconnected";
+  const hold = await check();
+  assert.deepEqual(subject.state.retrieved, ["cs_1", "cs_2"]);
+  assert.deepEqual(hold.completedSessionIds, ["cs_0", "cs_1"]);
+  assert.equal(hold.holdOnly, true);
+  assert.doesNotMatch(JSON.stringify(hold), /secret|Sample/);
+  assert.equal(subject.state.completedLookups, 5);
+});
+
+test("warm handoff follows verified payments to history only in the same group and cart", async () => {
+  const sessionConfigs = handoffShops();
+  const completedRows = [];
+  const actor = { buyerId: "buyer", cartId: "cart" };
+  const subject = resumeRoute({ sessionConfigs, completedRows, actor, unheldSellers: ["extra"] });
+  const check = async () => (await subject.get("", handoffHeaders)).json();
+  const first = await check();
+  sessionConfigs.shift();
+  completedRows.push({ stripeSessionId: "cs_0", checkoutGroupId: subject.group });
+  subject.state.retrieved.length = 0;
+  assert.deepEqual(await check(), first);
+  assert.deepEqual(subject.state.retrieved, ["cs_1", "cs_2"]);
+  sessionConfigs.length = 0;
+  for (const mutation of [() => { actor.buyerId = "other"; },
+    () => { actor.cartId = "other"; }, () => { completedRows[0].checkoutGroupId = "other"; }]) {
+    actor.buyerId = "buyer";
+    actor.cartId = "cart";
+    completedRows[0].checkoutGroupId = subject.group;
+    mutation();
+    const res = await subject.get("", handoffHeaders);
+    assert.equal(res.status, 503);
+    assert.doesNotMatch(await res.text(), /cs_|secret|Sample/);
+  }
+  assert.equal(subject.state.logged, 3);
+});
+
+test("warm handoff retains the exact buyer, cart and ready lock boundary", async () => {
+  for (const field of ["buyerId", "cartId", "sellerId", "payloadHash", "reservationId", "clientSecret", "sessionId"]) {
+    const actor = { buyerId: "buyer", cartId: "cart" };
+    const shops = handoffShops();
+    let denyFirst = false;
+    const subject = resumeRoute({ sessionConfigs: shops, actor, beforeRetrieve: id => {
+      if (denyFirst && id === shops[0].sessionId) throw new Error("Unavailable");
+    } });
+    const check = () => subject.get("", handoffHeaders);
+    assert.equal((await check()).status, 200);
+    denyFirst = true;
+    assert.equal((await check()).status, 200, field);
+    if (field in actor) actor[field] = "other";
+    else if (field === "sessionId") Object.assign(shops[0], { sessionId: "cs_replaced", clientSecret: "cs_replaced_secret_x" });
+    else shops[0][field] = field === "payloadHash" ? "B".repeat(32) : field === "clientSecret" ? "cs_0_secret_y" : "other";
+    const changed = await check();
+    assert.equal(changed.status, 503, field);
+    assert.equal(subject.state.logged, 1, field);
+    assert.doesNotMatch(await changed.text(), /cs_|secret|Sample/);
+  }
+});
+
+test("warm handoff never replaces a banner, normal recovery, or a new worker's verification", async () => {
+  const sessionConfigs = handoffShops();
+  const subject = resumeRoute({ sessionConfigs });
+  await subject.get("", handoffHeaders);
+  for (const [query, headers] of [["?open=1", handoffHeaders], ["", undefined], ["", { "X-Checkout-Handoff": "yes" }]]) {
+    subject.state.retrieved.length = 0;
+    await subject.get(query, headers);
+    assert.deepEqual(subject.state.retrieved, ["cs_0", "cs_1", "cs_2"]);
+  }
+  const cold = resumeRoute({ sessionConfigs });
+  await cold.get("", handoffHeaders);
+  assert.deepEqual(cold.state.retrieved, ["cs_0", "cs_1", "cs_2"]);
+});
+
+test("warm handoff leaves legacy and malformed payments on the fresh path", async () => {
+  for (const invalid of ["legacy", "bad-count", "single", "expired", "processing"]) {
+    const shops = handoffShops();
+    const first = shops[0];
+    if (invalid === "legacy") delete first.reservationId;
+    if (invalid === "bad-count") first.metadata.cartSellerCount = "wrong";
+    if (invalid === "single") first.metadata.cartSellerCount = "1";
+    if (invalid === "expired") Object.assign(first, { status: "expired", paymentStatus: "unpaid" });
+    if (invalid === "processing") first.paymentStatus = "unpaid";
+    const subject = resumeRoute({ sessionConfigs: shops });
+    for (let i = 0; i < 2; i++) {
+      subject.state.retrieved.length = 0;
+      assert.equal((await subject.get("", handoffHeaders)).status, 200);
+      assert.deepEqual(subject.state.retrieved, ["cs_0", "cs_1", "cs_2"], invalid);
+    }
+  }
+});
+
+test("a newer provider observation overrides a prior payment on the same worker", async () => {
+  for (const history of [true, false]) {
+    const sessionConfigs = handoffShops();
+    const first = history ? sessionConfigs.shift() : sessionConfigs[0];
+    const completedRows = [];
+    const subject = resumeRoute({ sessionConfigs, completedRows,
+      pastSession: id => ({
+        id, mode: "payment", ui_mode: "embedded", livemode: false, status: first.status,
+        payment_status: first.paymentStatus,
+        metadata: { ...first.metadata, buyerId: "buyer", cartId: "cart", sellerId: first.sellerId, checkoutGroupId: subject.group },
+      }),
+    });
+    if (history) completedRows.push({ stripeSessionId: first.sessionId, checkoutGroupId: subject.group });
+    const check = async headers => (await subject.get("", headers)).json();
+    assert.deepEqual((await check(handoffHeaders)).completedSessionIds, [first.sessionId]);
+    subject.state.retrieved.length = 0;
+    assert.deepEqual((await check(handoffHeaders)).completedSessionIds, [first.sessionId]);
+    assert.deepEqual(subject.state.retrieved, ["cs_1", "cs_2"]);
+    first.paymentStatus = "unpaid";
+    assert.equal((await check()).holdOnly, true);
+    const after = await check(handoffHeaders);
+    assert.deepEqual(after.completedSessionIds, []);
+    assert.equal(after.holdOnly, true);
+    assert.doesNotMatch(JSON.stringify(after), /secret|Sample/);
+  }
+});
+
+test("a cart cannot count a single-listing payment with mixed history metadata", async () => {
+  const pastSession = { id: "cs_past", mode: "payment", ui_mode: "embedded", livemode: false,
+    status: "complete", payment_status: "paid", metadata: {
+      ...delivery, buyerId: "buyer", cartId: "cart", sellerId: "seller", checkoutGroupId: "group",
+      listingId: "single", cartSellerCount: "3",
+    } };
+  const subject = resumeRoute({ sessionConfigs: [], completedRows: [{ stripeSessionId: "cs_past", checkoutGroupId: "group" }], pastSession });
+  const res = await subject.get("", handoffHeaders);
+  assert.equal(res.status, 503);
+  assert.doesNotMatch(await res.text(), /cs_past|Sample/);
+});
+
+test("a historical payment cannot substitute for verification of a ready lock", async () => {
+  const sessionConfigs = handoffShops();
+  const first = sessionConfigs.shift();
+  const completedRows = [];
+  const subject = resumeRoute({ sessionConfigs, completedRows, pastSession: id => ({
+    id, mode: "payment", ui_mode: "embedded", livemode: false, status: "complete", payment_status: "paid",
+    metadata: { ...first.metadata, buyerId: "buyer", cartId: "cart", sellerId: first.sellerId, checkoutGroupId: subject.group },
+  }) });
+  completedRows.push({ stripeSessionId: first.sessionId, checkoutGroupId: subject.group });
+  const check = async () => subject.get("", handoffHeaders);
+  assert.deepEqual((await (await check()).json()).completedSessionIds, [first.sessionId]);
+  sessionConfigs.push(first);
+  first.metadata.checkoutPayloadHash = "other";
+  subject.state.retrieved.length = 0;
+  assert.equal((await check()).status, 503);
+  assert.ok(subject.state.retrieved.includes(first.sessionId));
+});
+
+test("warm handoff evicts the oldest entry under sustained traffic", async () => {
+  const sessionConfigs = handoffShops();
+  const subject = resumeRoute({ sessionConfigs, now: () => 100 });
+  const check = async index => {
+    const sessionId = "cs_paid" + index;
+    Object.assign(sessionConfigs[0], { sessionId, clientSecret: sessionId + "_secret_x" });
+    subject.state.retrieved.length = 0;
+    const result = await (await subject.get("", handoffHeaders)).json();
+    assert.deepEqual(result.completedSessionIds, [sessionId]);
+    return subject.state.retrieved.includes(sessionId);
+  };
+  for (let i = 0; i <= 256; i++) assert.equal(await check(i), true);
+  assert.equal(await check(256), false);
+  assert.equal(await check(0), true);
+});
+
+test("a slow paid reply cannot seed the next handoff after a newer check disagrees", async () => {
+  const shops = handoffShops();
+  let delayed = true;
+  const started = Promise.withResolvers();
+  const wait = Promise.withResolvers();
+  const subject = resumeRoute({
+    sessionConfigs: shops,
+    beforeRetrieve: async id => {
+      if (delayed && id === "cs_0") {
+        delayed = false;
+        started.resolve();
+        await wait.promise;
+      }
+    },
+  });
+  const slow = subject.get("", handoffHeaders);
+  await started.promise;
+  shops[0].paymentStatus = "unpaid";
+  const fresh = await (await subject.get()).json();
+  assert.equal(fresh.holdOnly, true);
+  shops[0].paymentStatus = "paid";
+  wait.resolve();
+  assert.equal((await slow).status, 503);
+  shops[0].paymentStatus = "unpaid";
+  subject.state.retrieved.length = 0;
+  const next = await (await subject.get("", handoffHeaders)).json();
+  assert.deepEqual(subject.state.retrieved, ["cs_0", "cs_1", "cs_2"]);
+  assert.equal(next.holdOnly, true);
+  assert.doesNotMatch(JSON.stringify(next), /secret|Sample/);
+});
+
+test("a fresh read during payout verification retires a warm handoff before it releases a form", async () => {
+  const sessionConfigs = handoffShops();
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  let pause = false;
+  const subject = resumeRoute({ sessionConfigs, destinationCheck: async () => {
+    if (pause) {
+      started.resolve();
+      await finish.promise;
+    }
+    return true;
+  } });
+  await subject.get("", handoffHeaders);
+  pause = true;
+  const old = subject.get("", handoffHeaders);
+  await started.promise;
+  pause = false;
+  sessionConfigs[0].paymentStatus = "unpaid";
+  const current = await (await subject.get()).json();
+  assert.equal(current.holdOnly, true);
+  finish.resolve();
+  const retired = await old;
+  assert.equal(retired.status, 503);
+  assert.doesNotMatch(await retired.text(), /cs_|secret|Sample/);
+});
+
+test("warm handoff rechecks a completed row when the active group changes or disappears", async () => {
+  for (const changed of [false, true]) {
+    const shops = handoffShops();
+    const rows = [];
+    const subject = resumeRoute({ sessionConfigs: shops, completedRows: rows });
+    const check = () => subject.get("", handoffHeaders);
+    assert.equal((await check()).status, 200);
+    shops.shift();
+    if (changed) {
+      for (const shop of shops) shop.metadata.checkoutGroupId = "replacement";
+    } else {
+      shops.length = 0;
+    }
+    rows.push({ stripeSessionId: "cs_0", checkoutGroupId: changed ? "replacement" : subject.group });
+    subject.state.retrieved.length = 0;
+    const res = await check();
+    assert.ok(subject.state.retrieved.includes("cs_0"));
+    if (changed) {
+      const result = await res.json();
+      assert.deepEqual(result.completedSessionIds, []);
+      assert.equal(result.receiptMayBePartial, true);
+    } else {
+      assert.equal(res.status, 503);
+      assert.doesNotMatch(await res.text(), /cs_|secret|Sample/);
+    }
+  }
+});
+
+test("ten maker handoffs give identical receipts with prompt webhook cleanup and on cold workers", async () => {
+  for (const warm of [true, false]) {
+    const remaining = checkoutSellers(10);
+    for (const shop of remaining) shop.metadata = { ...delivery, cartSellerCount: "10" };
+    const completedRows = [];
+    const reads = [];
+    const worker = () => resumeRoute({
+      sessionConfigs: remaining,
+      completedRows,
+      beforeRetrieve: id => { reads.push(id); },
+      pastSession: id => ({
+        id, mode: "payment", ui_mode: "embedded", livemode: false, status: "complete", payment_status: "paid",
+        metadata: { cartId: "cart", buyerId: "buyer", sellerId: id.replace("cs_", "seller"),
+          checkoutGroupId: completedRows[0].checkoutGroupId, cartSellerCount: "10" },
+      }),
+    });
+    const same = worker();
+    while (remaining.length > 1) {
+      const paid = remaining.shift();
+      completedRows.push({ stripeSessionId: paid.sessionId, checkoutGroupId: same.group });
+      const route = warm ? same : worker();
+      const result = await (await route.get("", handoffHeaders)).json();
+      assert.deepEqual(result.completedSessionIds, completedRows.map(row => row.stripeSessionId));
+      assert.deepEqual(result.clientSecrets.map(entry => entry.sessionId), remaining.map(shop => shop.sessionId));
+      assert.equal(result.receiptMayBePartial, undefined);
+      assert.equal(route.state.logged, 0);
+    }
+    assert.equal(reads.length, warm ? 54 : 90);
+  }
+});

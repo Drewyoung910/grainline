@@ -692,6 +692,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
   async function resumeOpenCartCheckout(
     signal: AbortSignal,
+    source: "check" | "handoff" = "check",
   ): Promise<ResumeCheckoutResult> {
     if (accountSignal.aborted || signal.aborted || !routeActiveRef.current) return "aborted";
     // A manual check, history restore or maker handoff retires the panel.
@@ -706,6 +707,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     setError(null);
     try {
       const res = await fetch("/api/cart/checkout/resume", {
+        // A hint only. Never send the browser's list of paid sessions.
+        headers: source === "handoff" && submitted ? { "X-Checkout-Handoff": "1" } : undefined,
         cache: "no-store",
         redirect: "error",
         signal: checkoutSignal("standard", signal),
@@ -2929,7 +2932,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   // A sibling may have expired, been paid in another tab,
                   // or lost its payout destination during this payment.
                   submittedPaymentRef.current = activePaymentId;
-                  void resumeOpenCartCheckout(routeSignal());
+                  void resumeOpenCartCheckout(routeSignal(), "handoff");
                   return;
                 }
                 // The receipt page verifies the final payment directly.

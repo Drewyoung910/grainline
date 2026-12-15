@@ -12,6 +12,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { buyerPages } from "../../tests/helpers/buyer-order-page.mjs";
 import { receiptPage } from "../../tests/helpers/checkout-receipt-page.mjs";
 import { PrismaClient } from "@prisma/client";
+import { checkoutSellers, delivery, resumeRoute } from "../../tests/helpers/cart-resume-route.mjs";
 import { checkoutRouteFixture } from "../../tests/helpers/checkout-route-fixture.mjs";
 import { inspectPaidCheckouts } from "../../scripts/paid-checkout-inventory.mjs";
 import { fixture as paidFixture, session as paidSession } from "../../tests/helpers/paid-checkout-inventory.mjs";
@@ -294,6 +295,44 @@ async function failedLegacyGift(owner, pay, restored = false) {
   };
 }
 
+// Use the real completed reservation and app login. Only the other
+// shop, cart projection, Redis locks and provider responses are simulated.
+async function proveCartHandoff(prisma, f, seller, group) {
+  const { resumeCheckoutStockReservations } = loadWithStubs("src/lib/checkoutStockReservationAuthority.ts", {
+    "@/lib/db": { prisma },
+  });
+  const rows = await resumeCheckoutStockReservations({ buyerId: f.buyerId, checkoutGroupId: group });
+  assert.deepEqual(rows.map(row => row.stripeSessionId), [f.sessionId]);
+  const actor = { buyerId: f.buyerId, cartId: f.buyerId };
+  const identity = { ...actor, checkoutGroupId: group, cartSellerCount: "2", ...delivery };
+  const sessionConfigs = checkoutSellers(1);
+  Object.assign(sessionConfigs[0], { metadata: identity });
+  const route = resumeRoute({
+    actor, sessionConfigs, readCompleted: resumeCheckoutStockReservations,
+    pastSession: id => ({
+      id, mode: "payment", ui_mode: "embedded", livemode: false, status: "complete", payment_status: "paid",
+      metadata: { ...identity, sellerId: seller.sellerProfileId },
+    }),
+  });
+  const check = () => route.get("", { "X-Checkout-Handoff": "1" });
+  for (let i = 0; i < 2; i++) {
+    const result = await (await check()).json();
+    assert.deepEqual(result.completedSessionIds, [f.sessionId]);
+    assert.deepEqual(result.completedSellerIds, [seller.sellerProfileId]);
+    assert.deepEqual(result.clientSecrets.map(s => s.sessionId), ["cs_0"]);
+    assert.equal(result.receiptMayBePartial, undefined);
+  }
+  assert.deepEqual(route.state.retrieved, ["cs_0", f.sessionId, "cs_0"]);
+  assert.equal(route.state.completedLookups, 2);
+  assert.deepEqual(await resumeCheckoutStockReservations({ buyerId: seller.userId, checkoutGroupId: group }), []);
+  sessionConfigs[0].metadata = { ...identity, checkoutGroupId: "another-group" };
+  const other = await (await check()).json();
+  assert.deepEqual(other.completedSessionIds, []);
+  assert.equal(other.receiptMayBePartial, true);
+  assert.equal(route.state.logged, 0);
+  console.log("PG17 cart handoff rechecked completed reservations, ignored other groups and refused cross-buyer history");
+}
+
 // Use the normal runtime login and the actual generation-fenced SQL. A
 // cancellation can arrive as the repair job is handling the same session.
 async function proveInterruptedReservations(owner, prisma) {
@@ -463,7 +502,14 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       };
       const f = await seedBlockedPair(owner, seller, blocked ? "buyer_blocks_seller" : "seller_blocks_buyer",
         { cartItemId: line, quantity, weightGrams, extraLine });
+      const group = "36427b16-61fb-4056-9a1f-491071e62c08";
       if (!blocked) {
+        // The history window uses UTC timestamps without time zone.
+        // Do not compare a pg fixture's machine-local wall clock to database UTC.
+        await owner.query(`UPDATE public."CheckoutStockReservation"
+          SET "checkoutGroupId"=$2, "createdAt"=timezone('UTC',now()),
+              "expiresAt"=timezone('UTC',now()) + interval '30 minutes'
+          WHERE id=$1`, [f.reservationId, group]);
         const lookups = [];
         const quote = await quoteUnitShipping([
           { quantity, weightGrams, lengthCm: 20, widthCm: 10, heightCm: 5 },
@@ -582,6 +628,7 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
         assert.doesNotMatch(initialHistory, new RegExp(created.order_id));
       } else {
         assert.ok(initialHistory.includes("/dashboard/orders/" + created.order_id));
+        await proveCartHandoff(prisma, f, seller, group);
         assert.match(initialHistory, /Preparing/);
         assert.match(initialHistory, /\$160\.75/);
         assert.match(page, /Thanks for buying handmade/);
