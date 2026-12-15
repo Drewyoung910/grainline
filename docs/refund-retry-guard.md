@@ -15,6 +15,27 @@ The [shared scan](../src/lib/refundProviderScan.ts) checks all pages up to the e
 
 The original scan failed 72 of 78 initial cases. The old staff action failed four of six checks. The seller route also gave an incorrect rejection message. The corrected branch passed 498 refund and reconciliation tests plus 13 historical release checks, targeted lint and TypeScript. Three historical tests fail with every migration visible on both base and candidate. The historical checks passed in an isolated copy through the reviewed September 5 17:00 prefix, holding out the September 1 16:10 correction as in CI. No release checks were changed to bypass a failure.
 
+## First provider result and seller controls
+
+Four verified problems are fixed in this local candidate. No audit allegations were closed as stale or false. This pass covers the paths below, without reclassifying unrelated findings.
+
+1. A first refund response could have a different amount or claim and still record the requested amount. Creation and inspection now share payment and amount checks. A new receipt must echo the claim ID, generation, source, scope and component. Contradictions enter the existing reconciliation path. A network failure remains distinct.
+2. An accepted refund could still be pending. Seller feedback waits for order state. Buyer emails distinguish confirmed and unconfirmed outcomes. A case decision describes approval. Both notification displays soften the old unconditional settlement wording without changing stored history. Earlier emails, raw API rows and exports can retain the old text.
+3. A lost reply could leave a second action available. The seller page now coordinates label purchase, manual shipping, pickup and refund controls until a quote, correctable refusal or refreshed state resolves the operation. If the outcome is unknown, check the order first. A seller claim alone pauses handoff even before a payment event exists.
+4. A redirect could masquerade as a saved shipment. Interactive fulfillment requests opt into an order and action receipt. Existing clients and note updates keep their redirect. A label can be purchased immediately from a stored rate, so a lost first response also requires checking the order.
+
+### Reproduction and checks
+
+The tests for [first responses](../tests/refund-created-evidence.test.mjs), [seller controls](../tests/seller-refund-feedback.test.mjs), fulfillment receipts and email rendering failed against the original sources at 545ce55c9. The baseline used the new test harness and its context dependency without wiring that context into the old components.
+
+On disposable PostgreSQL 17 with 470 migrations and synthetic provider responses, exercise seller full refunds, blocked checkout and partial case decisions. Return one dollar less than requested, then try the correct amount with a different claim ID. The old code recorded all six as succeeded at the requested amount. The candidate rejected all six without a payment receipt. Repeat each path with succeeded, pending, requires_action and explicit null status. All twelve receipts retained their status and amount. The buyer and maker functions agreed and the opposite actor got no row. The app role lacked direct order update and ledger insert. The eight order notifications produced by the original SQL were checked through the bell read and the new formatter.
+
+Label preflight and manual shipping refused all six seller claims and all four recorded results. Ordinary shipping and pickup both returned the correct order and action. Chrome with production React and simulated HTTP and navigation passed 15 checks including competing clicks, lost replies, quote release, stale handlers, wrong order and pending status. A first browser check looked for the initial refund button after confirmation had opened. The corrected check verifies the active control is disabled.
+
+859 selected tests and 13 historical release checks passed without skips, along with scoped lint, project TypeScript and whitespace checks. Historical checks used the prefix described above. The first local notification fixture used a non-UUID ID and was rejected. The repeat used generated UUIDs. No production calls or actual money movement were involved.
+
 ## Remaining limits
 
 This patch cannot persist a conflict across worker crashes or a later empty provider response. It cannot fence old workers, prevent a concurrent external refund or establish settlement. Before release verify the exact app build, provider test-mode receipts, eligible prior sessions, drain and rollback compatibility. Keep ambiguous payments under manual review. Do not deploy the experimental schema or assume a database hold alone protects older apps.
+
+For release, replay the payment cases in provider test mode and verify an authenticated seller session with two tabs, current and prior client bundles, a lost reply and a delayed webhook. Verify the order, stock, reversal, buyer and staff views after a later failed or canceled refund. The existing payment reader can omit terminal failures. This candidate does not repair that lifecycle, alter stored notifications or enforce cross-tab exclusion in the browser. Keep the database review, rollback and release gates separate. Reconcile the delivery draft by behavior and preserve its package-aware routes and staff checks. Do not overwrite those files with this single-order version.

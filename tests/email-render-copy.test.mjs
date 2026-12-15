@@ -1,3 +1,4 @@
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import path from "node:path";
@@ -240,21 +241,72 @@ describe("refund after a checkout we could not complete", () => {
     const { subject, html } = email.renderRefundIssuedEmail({
       buyer: { email: "a@example.com" },
       refundAmountCents: 6170,
+      refundConfirmed: true,
       currency: "usd",
       orderId: "order-1",
       checkoutNotCompleted: true,
     });
     assert.match(subject, /could not be completed/);
     assert.match(html, /refunded you in full/);
+    assert.doesNotMatch(html, /charged for anything else/);
   });
 
   it("leaves an ordinary refund alone", () => {
     const { subject } = email.renderRefundIssuedEmail({
       buyer: { email: "a@example.com" },
       refundAmountCents: 6170,
+      refundConfirmed: true,
       currency: "usd",
       orderId: "order-1",
     });
     assert.match(subject, /Your refund has been issued/);
   });
+});
+
+describe("refund confirmation at the email boundary", () => {
+  it("does not infer provider success from an older payload", () => {
+    const rendered = email.renderRefundIssuedEmail({
+      buyer: { email: "a@example.com" }, orderId: "one", refundAmountCents: 5000, currency: "usd",
+    });
+    assert.doesNotMatch(rendered.subject + rendered.html, /refund issued|has been issued/i);
+    assert.match(rendered.html, /awaiting confirmation/);
+  });
+
+  for (const blocked of [false, true]) {
+    for (const status of ["succeeded", "pending", "requires_action", null]) {
+      it((blocked ? "blocked checkout " : "seller ") + status, async () => {
+        const tx = {};
+        let queued;
+        const record = async (_input, client) => {
+          assert.equal(client, tx);
+          return { buyerUserId: "buyer", orderId: "one", refundAmountCents: 5000, refundId: "re_one" };
+        };
+        const finalize = loadWithStubs("src/lib/orderRefundFinalization.ts", {
+          "@/lib/db": { prisma: { $transaction: work => work(tx) } },
+          "@/lib/email": email,
+          "@/lib/orderRefundRecordAuthority": { recordSellerOrderRefund: record, recordBlockedCheckoutOrderRefund: record },
+          "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { ORDER_PAYMENT: "ORDER_PAYMENT" } },
+          "@/lib/localRefundEvidence": { localRefundEvidenceEventId: () => "source" },
+          "@/lib/userEmailDeliveryAccess": { userEmailDeliveryRecipient: async () => ({ email: "a@example.com" }) },
+          "@/lib/emailOutbox": { enqueueEmailOutboxOnce: async (input, client) => {
+            assert.equal(client, tx);
+            queued = input;
+            return { job: null };
+          } },
+        });
+        await (blocked ? finalize.finalizeBlockedCheckoutOrderRefund : finalize.finalizeSellerOrderRefund)({
+          orderId: "one", actorUserId: "maker", evidence: { refundStatus: status }, claim: { currency: "usd" },
+        });
+        assert.equal(queued.dedupKey, "refund-issued:source");
+        assert.match(queued.html, /50.00/);
+        if (blocked) assert.match(queued.subject, /could not be completed/);
+        if (status === "succeeded") {
+          assert.match(queued.html, blocked ? /refunded you in full/ : /refund has been issued/);
+        } else {
+          assert.match(queued.html, /awaiting confirmation/);
+          assert.doesNotMatch(queued.subject + queued.html, /issued|refunded you|business days/i);
+        }
+      });
+    }
+  }
 });

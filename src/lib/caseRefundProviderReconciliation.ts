@@ -4,7 +4,7 @@ import { canonicalRefund, scanRefundProvider, type RefundProviderClient } from "
 import type {
   PreparedCaseStaffResolution,
 } from "./caseStaffResolutionAuthority.ts";
-import { createMarketplaceRefund } from "./marketplaceRefunds.ts";
+import { createMarketplaceRefund, refundNeedsManualFollowUp, StripeRefundEvidenceError } from "./marketplaceRefunds.ts";
 import { isDefinitiveStripeRefundRejection } from "./stripeRefundProviderErrors.ts";
 
 const SAFE_IDEMPOTENCY_RETRY_MS = 23 * 60 * 60 * 1000;
@@ -120,8 +120,7 @@ function providerResult(refund: Stripe.Refund): CaseRefundProviderResult {
     },
     requiresManualTransferReconciliation:
       refund.metadata?.grainline_refund_component === "platform",
-    requiresManualFollowUp:
-      refund.status === "pending" || refund.status === "requires_action",
+    requiresManualFollowUp: refundNeedsManualFollowUp(refund),
   };
 }
 
@@ -307,6 +306,7 @@ export async function resolveCaseRefundProviderOutcome(
   try {
     providerResult = await (options.createRefund ?? createMarketplaceRefund)({
       paymentIntentId: prepared.paymentIntentId,
+      currency: prepared.currency,
       resolution: prepared.resolution,
       amountCents: prepared.refundAmountCents,
       itemsSubtotalCents: prepared.itemsSubtotalCents,
@@ -319,6 +319,11 @@ export async function resolveCaseRefundProviderOutcome(
       reason: "requested_by_customer",
     });
   } catch (error) {
+    if (error instanceof StripeRefundEvidenceError) {
+      throw new CaseRefundProviderReconciliationRequiredError(
+        "Refund response requires reconciliation before another attempt",
+      );
+    }
     if (isDefinitiveStripeRefundRejection(error)) {
       throw new CaseRefundProviderReconciliationRequiredError(
         "Stripe definitively rejected the Case refund request; administrator reconciliation is required",

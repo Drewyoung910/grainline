@@ -653,15 +653,9 @@ export function renderCaseResolvedEmail(opts: {
   const orderUrl = `${APP_URL}/dashboard/orders/${orderId}`;
   const resolutionCopy = caseResolutionCopy(resolution, refundAmountCents, currency);
 
-  const refundNote =
-    resolutionCopy.refunding
-      ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">Refunds typically appear within 5–10 business days.</p>`
-      : "";
-
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your case has been resolved.</p>
     <p style="font-size:14px;line-height:1.6;margin:0 0 16px;">${esc(resolutionCopy.body)}</p>
-    ${refundNote}
     ${btn("View order", orderUrl)}
   `;
 
@@ -827,14 +821,32 @@ export function renderRefundIssuedEmail(opts: {
   currency?: string | null;
   orderId: string;
   checkoutNotCompleted?: boolean;
+  refundConfirmed?: boolean;
 }): RenderedEmail {
-  const { buyer, refundAmountCents, currency, orderId, checkoutNotCompleted } = opts;
+  const { buyer, refundAmountCents, currency, orderId, checkoutNotCompleted, refundConfirmed } = opts;
   const name = buyer.name || "there";
   const orderUrl = `${APP_URL}/dashboard/orders/${orderId}`;
 
+  // A queued payload without explicit confirmation cannot promise settlement.
+  if (refundConfirmed !== true) {
+    const message = checkoutNotCompleted
+      ? "we couldn’t complete your order. Your full refund is awaiting confirmation."
+      : "your refund is awaiting confirmation.";
+    return {
+      to: buyer.email,
+      subject: `${checkoutNotCompleted ? "Your order could not be completed" : "Refund awaiting confirmation"}${orderSubjectSuffix(orderId)}`,
+      html: baseTemplate("Refund submitted", `
+        <p>Hi ${esc(name)}, ${message}</p>
+        <p><strong>${fmtCents(refundAmountCents, currency)}</strong></p>
+        <p>Check your order for the latest status. Contact Grainline support if you need help.</p>
+        ${btn("View order", orderUrl)}
+      `),
+    };
+  }
+
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, ${checkoutNotCompleted
-      ? "we couldn't complete your order and have refunded you in full. You weren't charged for anything else."
+      ? "we couldn't complete your order and have refunded you in full."
       : "a refund has been issued for your order."}</p>
     <p style="font-size:28px;font-weight:700;color:#2C1F1A;margin:0 0 8px;">${fmtCents(refundAmountCents, currency)}</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 20px;">Refunds typically appear within 5–10 business days depending on your bank.</p>

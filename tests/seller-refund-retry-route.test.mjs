@@ -20,7 +20,7 @@ function compile(source) {
 class ReconciliationRequired extends Error {}
 class TerminalStatus extends Error {}
 
-const claim = { claimId: "order_refund_claim_1", claimGeneration: 1n, refundAmountCents: 5000, action: "replay" };
+const claim = { claimId: "order_refund_claim_1", claimGeneration: 1n, currency: "usd", refundAmountCents: 5000, action: "replay" };
 const refund = { primaryRefundId: "re_1", refundIds: ["re_1"] };
 
 // The real route, with the database and Stripe replaced. Which state the order
@@ -63,7 +63,7 @@ function fixture({ decisions, claimResult = claim, provider = async () => refund
         return claimResult;
       },
     },
-    "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: () => ({ evidence: true }) },
+    "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: value => ({ refundStatus: value.refundStatuses?.[0] ?? null }) },
     "@/lib/orderRefundFinalization": {
       finalizeSellerOrderRefund: async () => {
         state.finalized += 1;
@@ -158,3 +158,15 @@ test("other refund evidence goes to staff without telling the maker Stripe rejec
   assert.equal(subject.state.finalized, 0);
   assert.deepEqual(subject.state.ambiguous, ["SELLER_PROVIDER_AMBIGUOUS"]);
 });
+
+for (const status of ["succeeded", "pending", "requires_action", null]) {
+  test("seller receives scoped refund acknowledgement for " + status, async () => {
+    const subject = fixture({ decisions: ["READY"], provider: async () => ({ ...refund, refundStatuses: [status] }) });
+    const response = await subject.post();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      ok: true, orderId: "order", currency: "usd", refundAmountCents: 5000, refundFinal: status === "succeeded",
+    });
+    assert.equal(subject.state.finalized, 1);
+  });
+}

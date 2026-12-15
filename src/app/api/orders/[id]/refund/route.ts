@@ -276,7 +276,7 @@ export async function POST(
         return privateJson(
           {
             error:
-              "The refund provider did not confirm the result. Retry shortly; the same refund will not be duplicated.",
+              "The refund provider did not confirm the result. Check the order status before retrying.",
           },
           {
             status: HTTP_STATUS.SERVICE_UNAVAILABLE,
@@ -293,7 +293,10 @@ export async function POST(
     }
     return privateJson({
       ok: true,
+      orderId,
+      currency: refundClaim.currency,
       refundAmountCents,
+      refundFinal: refundProviderEvidence?.refundStatus === "succeeded",
     });
   } catch (err) {
     const accountResponse = accountAccessErrorResponse(err);

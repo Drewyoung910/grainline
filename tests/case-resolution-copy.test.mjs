@@ -10,18 +10,18 @@ describe("case resolution copy", () => {
   it("uses distinct buyer-facing copy for full refunds", () => {
     const copy = caseResolutionCopy("REFUND_FULL", 12_345, "usd");
 
-    assert.equal(copy.notificationTitle, "Full refund issued");
-    assert.equal(copy.body, "A full refund has been issued to your original payment method.");
-    assert.equal(copy.emailSubject, "Full refund issued for your case");
+    assert.equal(copy.notificationTitle, "Full refund approved");
+    assert.equal(copy.body, "Grainline approved a full refund. Check your order for the payment status.");
+    assert.equal(copy.emailSubject, "Full refund approved for your case");
     assert.equal(copy.refunding, true);
   });
 
   it("includes the partial refund amount and currency", () => {
     const copy = caseResolutionCopy("REFUND_PARTIAL", 12_345, "usd");
 
-    assert.equal(copy.notificationTitle, "Partial refund issued");
-    assert.equal(copy.body, "A partial refund of $123.45 has been issued to your original payment method.");
-    assert.equal(copy.emailSubject, "Partial refund issued for your case");
+    assert.equal(copy.notificationTitle, "Partial refund approved");
+    assert.equal(copy.body, "Grainline approved a partial refund of $123.45. Check your order for the payment status.");
+    assert.equal(copy.emailSubject, "Partial refund approved for your case");
     assert.equal(copy.refunding, true);
   });
 
@@ -35,7 +35,7 @@ describe("case resolution copy", () => {
   it("does not render a zero-dollar partial refund when older rows lack an amount", () => {
     const copy = caseResolutionCopy("REFUND_PARTIAL", null, "usd");
 
-    assert.equal(copy.body, "A partial refund has been issued to your original payment method.");
+    assert.equal(copy.body, "Grainline approved a partial refund. Check your order for the payment status.");
     assert.doesNotMatch(copy.body, /\$0\.00/);
     assert.equal(copy.refunding, true);
   });
@@ -52,11 +52,11 @@ describe("case resolution copy", () => {
   it("uses seller-facing decision copy without implying the seller received the refund", () => {
     assert.equal(
       caseResolutionSellerMessage("REFUND_FULL", 12_345, "usd"),
-      "Grainline resolved this case with a full refund to the buyer.",
+      "Grainline approved a full refund for the buyer.",
     );
     assert.equal(
       caseResolutionSellerMessage("REFUND_PARTIAL", 12_345, "usd"),
-      "Grainline resolved this case with a partial refund of $123.45 to the buyer.",
+      "Grainline approved a partial refund of $123.45 for the buyer.",
     );
     assert.equal(
       caseResolutionSellerMessage("DISMISSED", null, "usd"),

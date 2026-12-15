@@ -3,6 +3,7 @@ import type Stripe from "stripe";
 import { canonicalRefund, scanRefundProvider, type RefundProviderClient } from "./refundProviderScan.ts";
 import {
   createMarketplaceRefund,
+  StripeRefundEvidenceError,
   type OrderRefundClaimProviderMetadata,
 } from "./marketplaceRefunds.ts";
 import type { OrderRefundClaim } from "./orderRefundClaimAuthority.ts";
@@ -210,6 +211,7 @@ export async function resolveOrderRefundProviderOutcome(
   try {
     return await (options.createRefund ?? createMarketplaceRefund)({
       paymentIntentId: claim.paymentIntentId,
+      currency: claim.currency,
       resolution: "FULL",
       amountCents: claim.refundAmountCents,
       itemsSubtotalCents: claim.itemsSubtotalCents,
@@ -221,6 +223,11 @@ export async function resolveOrderRefundProviderOutcome(
       claimMetadata: claimMetadata(claim),
     });
   } catch (error) {
+    if (error instanceof StripeRefundEvidenceError) {
+      throw new OrderRefundProviderReconciliationRequiredError(
+        "Refund response requires reconciliation before another attempt",
+      );
+    }
     if (isDefinitiveStripeRefundRejection(error)) {
       throw new OrderRefundProviderReconciliationRequiredError(
         "Stripe definitively rejected the refund request; staff reconciliation is required",

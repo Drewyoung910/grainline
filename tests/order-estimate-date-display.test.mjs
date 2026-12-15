@@ -90,6 +90,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
     "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
     "@/components/LocalDate": { default: LocalDate },
     "@/components/OrderTimeline": { default: Timeline },
+    "@/components/SellerOrderActions": { default: React.Fragment },
   }).default;
   const tree = await Page({
     params: Promise.resolve(kind === "buyer" ? { id: fixtureOrder.id } : { orderId: fixtureOrder.id }),
@@ -184,6 +185,7 @@ function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentS
   }).default;
   const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
     "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
+    "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
   }).default;
   return renderToStaticMarkup(React.createElement(Label, {
     orderId: "order-fixture", labelStatus, labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture",
@@ -243,5 +245,18 @@ test("both participants see the pending full refund without premature fulfillmen
     const done = await detail(kind, fixture, undefined, { amountCents: 5500, status: "succeeded" });
     assert.match(done.html, /Fully refunded/);
     assert.doesNotMatch(done.html, /On hold|Fulfillment actions/);
+  }
+});
+
+test("a seller refund awaiting recovery pauses shipping and pickup before a receipt exists", async () => {
+  for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
+    const fixture = { fulfillmentStatus: "PENDING", shippedAt: null, fulfillmentMethod };
+    const eligible = await detail("seller", order(fixture));
+    assert.match(eligible.html, /Fulfillment actions/);
+    for (const sellerRefundState of ["PROCESSING", "AMBIGUOUS"]) {
+      const held = await detail("seller", order({ ...fixture, sellerRefundState }));
+      assert.doesNotMatch(held.html, /Fulfillment actions/);
+      assert.match(held.html, /Fulfillment is on hold/);
+    }
   }
 });

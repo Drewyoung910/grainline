@@ -60,9 +60,10 @@ describe("order payment presentation", () => {
       (salesDetail.match(/providerRefundPending=\{providerRefundPending\}/g) ?? []).length,
       2,
     );
+    const pending = refundPanel.indexOf("if (providerRefundPending)");
+    const recorded = refundPanel.indexOf('if (refundState === "RECORDED")');
     assert.ok(
-      refundPanel.indexOf("if (providerRefundPending && !result)")
-        < refundPanel.indexOf('if (refundState === "RECORDED" && !result)'),
+      pending >= 0 && pending < recorded,
       "provider-pending copy must take precedence over locally recorded copy",
     );
     assert.match(

@@ -13,7 +13,7 @@ import {
   type NotificationPageFilter,
 } from "@/lib/notificationOwnerAccess";
 import { isMissingDatabaseFunction } from "@/lib/databaseErrors";
-import { presentNotificationText } from "@/lib/notificationText";
+import { presentNotification } from "@/lib/notificationText";
 import SegmentedControl from "@/components/SegmentedControl";
 import { markReadRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { safeNotificationPath } from "@/lib/notificationLinks";
@@ -200,6 +200,7 @@ export default async function NotificationsPage({
       ) : (
         <ul className="divide-y divide-neutral-100 card-section overflow-hidden">
           {notifications.map((n) => {
+            const copy = presentNotification(n);
             const { Icon, color } = typeIcon(n.type);
             const path = safeNotificationPath(n.link);
             const rowContent = (
@@ -216,8 +217,8 @@ export default async function NotificationsPage({
                 )}
                 <Icon size={18} className={`mt-0.5 shrink-0 ${n.read ? "opacity-60 " : ""}${color}`} />
                 <div className="min-w-0 flex-1">
-                  <p className={`text-sm leading-tight ${n.read ? "font-normal text-neutral-600" : "font-semibold text-neutral-900"}`}>{presentNotificationText(n.title)}</p>
-                  <p className={`text-sm mt-0.5 ${n.read ? "text-neutral-500" : "text-neutral-700"}`}>{presentNotificationText(n.body)}</p>
+                  <p className={`text-sm leading-tight ${n.read ? "font-normal text-neutral-600" : "font-semibold text-neutral-900"}`}>{copy.title}</p>
+                  <p className={`text-sm mt-0.5 ${n.read ? "text-neutral-500" : "text-neutral-700"}`}>{copy.body}</p>
                   <p className="text-xs text-neutral-500 mt-1">
                     <LocalDate date={n.createdAt} />
                   </p>

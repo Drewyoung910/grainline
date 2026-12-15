@@ -1,3 +1,4 @@
+import { refundBelongsToPayment, refundMatchesAmountAndReversal } from "./marketplaceRefunds.ts";
 import type Stripe from "stripe";
 
 const MAX_REFUND_SCAN_PAGES = 20;
@@ -87,18 +88,6 @@ function possibleEffect(refund: Stripe.Refund) {
     || refund.failure_balance_transaction != null || refund.failure_reason != null;
 }
 
-function validReversal(refund: Stripe.Refund) {
-  const reversal = refund.transfer_reversal;
-  if (reversal == null) return true;
-  const id = typeof reversal === "string" ? reversal : reversal.id;
-  if (typeof id !== "string" || !/^trr_[a-zA-Z0-9]{1,216}$/.test(id)) return false;
-  if (typeof reversal === "string") return true;
-  const source = reversal.source_refund;
-  return Number.isSafeInteger(reversal.amount) && reversal.amount >= 0
-    && reversal.amount <= refund.amount && reversal.currency === refund.currency
-    && (source == null || (typeof source === "string" ? source : source.id) === refund.id);
-}
-
 // Both absence and presence can authorize a money action. A partial response
 // cannot prove either. Keep network errors distinct from contradictory evidence.
 export async function scanRefundProvider(
@@ -122,15 +111,9 @@ export async function scanRefundProvider(
     : partialCase ? "seller" : sellerAmount === 0 ? "tax-only" : "full";
 
   function validateRow(refund: Stripe.Refund) {
-    if (
-      !refund || refund.object !== "refund"
-      || typeof refund.id !== "string" || !/^re_[a-zA-Z0-9]{1,217}$/.test(refund.id)
-      || refundPaymentIntentId(refund) !== claim.paymentIntentId
-      || (refund.charge != null && !/^ch_[A-Za-z0-9]{1,252}$/.test(chargeId(refund) ?? ""))
-      || !Number.isSafeInteger(refund.amount) || refund.amount < 1
-      || typeof refund.currency !== "string" || refund.currency.toLowerCase() !== claim.currency
-      || !Number.isSafeInteger(refund.created) || refund.created < 1
-    ) throw new Required("Stripe refund evidence drifted from the payment");
+    if (!refundBelongsToPayment(refund, claim)) {
+      throw new Required("Stripe refund evidence drifted from the payment");
+    }
   }
 
   function validateMatch(refund: Stripe.Refund) {
@@ -149,8 +132,7 @@ export async function scanRefundProvider(
     }
     if (
       !matchesMetadata(refund.metadata)
-      || refund.amount !== claim.refundAmountCents
-      || !validReversal(refund)
+      || !refundMatchesAmountAndReversal(refund, claim.refundAmountCents)
       || refund.created < earliest
       || refund.metadata?.grainline_refund_component !== component
     ) throw new Required("Stripe refund evidence drifted from PostgreSQL authority");

@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
+import SellerOrderActions from "@/components/SellerOrderActions";
 import LabelSection from "@/components/LabelSection";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
@@ -193,7 +194,10 @@ export default async function SellerOrderDetailPage({
     providerRefundStatus: externalRefund?.status,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status);
+  // A seller refund can be in flight before the first payment event exists.
+  const unresolvedSellerRefund = sellerRefundState === "PROCESSING" || sellerRefundState === "AMBIGUOUS";
+  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status)
+    || (unresolvedSellerRefund && (status === "PENDING" || status === "READY_FOR_PICKUP"));
   const providerRefundPending = refundProcessing && externalRefund != null;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
@@ -202,6 +206,10 @@ export default async function SellerOrderDetailPage({
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
+  const actionKey = [
+    order.id, orderTotal, currency, sellerRefundState, paymentState, status,
+    order.labelStatus, caseUnresolved, deauthorizedReviewHold,
+  ].join(":");
   const buyerId = order.buyerId ?? "";
   const meId = me.id;
   const caseReplyUnavailableReason =
@@ -238,7 +246,9 @@ export default async function SellerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          "A full refund is processing. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
+          unresolvedSellerRefund
+            ? "Fulfillment is on hold. Check the refund status before shipping or handing over this order."
+            : "A full refund is processing. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
@@ -677,6 +687,7 @@ export default async function SellerOrderDetailPage({
         </div>
       ) : null}
 
+      <SellerOrderActions key={actionKey}>
       {/* Refund panel — shown when order is paid and not already fully refunded (by seller or admin) */}
       {/* A purchased label always makes the seller refund refuse (LABEL_BLOCKED
           in grainline_seller_refund_preflight), so say so instead of a button. */}
@@ -776,6 +787,7 @@ export default async function SellerOrderDetailPage({
           )}
         </section>
       )}
+      </SellerOrderActions>
 
       {/* Seller notes */}
       <section className="card-section p-4 space-y-3">
