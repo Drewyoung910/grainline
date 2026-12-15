@@ -107,9 +107,6 @@ export default async function SellerOrderDetailPage({
   const { summary, partial, replacementBox, hasVoidedLabel } = packageProgress(packages);
   const nextBox = replacementBox ?? packages.find(parcel => !parcel.carrier);
   const voidedCostCents = packages.reduce((sum, parcel) => sum + (parcel.voided ? parcel.cents ?? 0 : 0), 0);
-  const labelNotice = (
-    <p role="status">A label is being processed or needs review. Refresh before continuing. If it stays pending, contact support.</p>
-  );
   const postageReview = voidedCostCents > 0 || labelHeld;
   const hasOutsidePostage = packages.some(parcel => parcel.replacement || (parcel.carrier && parcel.cents === null));
   const previousCostCents = packages.reduce((sum, parcel) => sum + (parcel.cents ?? 0), 0);
@@ -197,9 +194,10 @@ export default async function SellerOrderDetailPage({
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
   // Preserve shipment history. While handoff is blocked, never pair a
   // disabled action with a "To ship" badge or a promised arrival date.
+  const postagePaused = labelHeld && method === "SHIPPING" && status === "PENDING";
   const handoffPaused = onHold || (!suppressActiveFulfillment
     && (status === "PENDING" || status === "READY_FOR_PICKUP")
-    && (methodUnconfirmed || !order.paidAt || caseUnresolved || deauthorizedReviewHold || shippingPurged));
+    && (methodUnconfirmed || !order.paidAt || caseUnresolved || deauthorizedReviewHold || shippingPurged || postagePaused));
   const fulfillmentStopped = handoffPaused || (suppressActiveFulfillment && status !== "SHIPPED");
   const canManageFulfillment = !methodUnconfirmed && !!order.paidAt && !shippingPurged && !onHold && !providerRefundReview
     && !suppressActiveFulfillment && !claimPending
@@ -270,6 +268,11 @@ export default async function SellerOrderDetailPage({
             : "This order has an open case."
         ) : shippingPurged && status === "PENDING" ? (
           "Shipping details were removed. Contact support before shipping this order."
+        ) : postagePaused && !deauthorizedReviewHold ? (
+          <span role="status">
+            A label is being processed or needs review. Wait before buying more postage or shipping.
+            {order.reviewNeeded ? " Contact support for help with the review." : " Refresh to check the status."}
+          </span>
         ) : handoffPaused ? (
           "Contact support before preparing or handing over this order."
         ) : providerRefundReview ? (
@@ -779,7 +782,7 @@ export default async function SellerOrderDetailPage({
                       {packageName(myItems.find(item => item.id === nextBox.itemId), nextBox.unit)}
                     </p>
                     {labelHeld ? (
-                      labelNotice
+                      <p className="text-sm">Postage for this package is on hold. Contact support if it stays pending.</p>
                     ) : replacementBox ? (
                       <>
                         <p className="text-sm">The original label was voided or reconciled. If you shipped this box with a replacement label bought elsewhere, enter its new tracking number. This won’t buy postage or issue a credit.</p>
@@ -801,7 +804,9 @@ export default async function SellerOrderDetailPage({
                   </section>
                 )}
                 {!packages.length && method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
-                  labelHeld && order.labelStatus !== "PURCHASED" ? labelNotice : (
+                  labelHeld && order.labelStatus !== "PURCHASED" ? (
+                    <p className="text-sm">Postage is on hold. Contact support if it stays pending.</p>
+                  ) : (
                     <div className="space-y-4">
                       {hasStreet || order.labelStatus === "PURCHASED" ? <LabelSection
                         allowDownload={allowLabelDownload}

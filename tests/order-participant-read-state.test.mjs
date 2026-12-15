@@ -154,6 +154,7 @@ it("decodes only the handoff fields and rejects inconsistent claim evidence", ()
   const row = { ...buyerRow, item_count: 0, items: [], seller_refund_amount_cents: 650 };
   const decode = handoff_payment => buyerOrderSummaryPageFromRows([{ ...row, handoff_payment }], 1).rows[0];
   const claim = { fulfillment_method: "PICKUP", handoff_hold: null, review_needed: true, seller_refund_state: "PROCESSING", seller_refund_amount_cents: null };
+  assert.throws(() => decode({ ...claim, fulfillment_method: "SHIPPING", handoff_hold: "POSTAGE" }), TypeError);
   const result = decode({ ...claim, review_reason: "private", ship_to_line_1: "private" });
   assert.equal(result.reviewNeeded, true);
   assert.equal(result.fulfillmentMethod, "PICKUP");
@@ -178,6 +179,8 @@ it("seller summaries fail closed on missing authority and reject unrecognized ho
   }], 1).rows[0];
   assert.equal(decode(null).handoffHold, "UNKNOWN");
   assert.equal(decode({ ...payment, handoff_hold: "CASE" }).handoffHold, "CASE");
+  assert.equal(decode({ ...payment, handoff_hold: "POSTAGE" }).handoffHold, "POSTAGE");
+  assert.throws(() => decode({ ...payment, fulfillment_method: "PICKUP", handoff_hold: "POSTAGE" }), TypeError);
   assert.equal(decode({ ...payment, handoff_hold: null }).handoffHold, null);
   for (const handoff_hold of [undefined, false, "", "BAD"]) {
     assert.throws(() => decode({ ...payment, handoff_hold }), TypeError);

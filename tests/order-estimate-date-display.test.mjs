@@ -480,6 +480,41 @@ for (const kind of ["seller", "buyer"]) {
   });
 }
 
+test("a maker reloading an unresolved purchase sees the hold before any shipping instructions", async () => {
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, labelHeld: true,
+    processingDeadline: new Date("2026-11-03T12:00:00Z") });
+  pending.items[0].quantity = 2;
+  const boxes = [
+    { id: "box1", itemId: "item", unit: 1, carrier: "UPS", tracking: "BOX1", cents: 6100 },
+    { id: "box2", itemId: "item", unit: 2, carrier: null, tracking: null, cents: null },
+  ];
+  for (const parcels of [[], boxes]) {
+    const sale = { ...pending, labelStatus: parcels.length ? "PURCHASED" : null };
+    const waiting = (await detail("seller", sale, null, undefined, parcels)).html;
+    assert.match(waiting, /On hold/);
+    assert.match(waiting, /label is being processed/i);
+    assert.doesNotMatch(waiting, /To ship|Ship by|New order|Estimated delivery|Overdue:|Get label rates|Enter tracking manually|Already shipped this box|Refund in full/i);
+    if (parcels.length) {
+      assert.match(waiting, /Download label 1/);
+      assert.match(waiting, /tracknum=BOX1/);
+    }
+    const uncertain = (await detail("seller", { ...sale, reviewNeeded: true }, null, undefined, parcels)).html;
+    assert.match(uncertain, /label is being processed/i);
+    assert.doesNotMatch(uncertain, /Get label rates|Ship by|Already shipped this box|Overdue:|Refund in full/i);
+    assert.match(uncertain, /Contact support for help with the review/);
+    if (parcels.length) {
+      assert.match(uncertain, /tracknum=BOX1/);
+      assert.doesNotMatch(uncertain, /Download label 1/);
+    }
+    const underReview = (await detail("seller", { ...sale, labelHeld: false, reviewNeeded: true }, null, undefined, parcels)).html;
+    assert.match(underReview, /On hold/);
+    assert.doesNotMatch(underReview, /label is being processed|Get label rates|Already shipped this box|Ship by|Overdue:/i);
+    const clear = (await detail("seller", { ...sale, labelHeld: false }, null, undefined, parcels)).html;
+    assert.match(clear, /Get label rates/);
+    assert.match(clear, /Overdue:|Ship by/);
+  }
+});
+
 test("a pending purchase on an older sale blocks duplicate postage even with no packages", async () => {
   const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, labelHeld: true });
   const render = async () => (await detail("seller", pending, null, undefined, [])).html;

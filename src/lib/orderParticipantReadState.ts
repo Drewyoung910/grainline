@@ -52,7 +52,7 @@ export type OrderSummaryItem = Readonly<{
 type SummaryPayment = Readonly<{
   fulfillmentMethod: "SHIPPING" | "PICKUP" | null;
   sellerRefundAmountCents: number | null;
-  handoffHold: "DEAUTHORIZED" | "PURGED" | "CASE" | "UNKNOWN" | null;
+  handoffHold: "DEAUTHORIZED" | "PURGED" | "CASE" | "POSTAGE" | "UNKNOWN" | null;
   sellerRefundState: ReturnType<typeof participantPaymentFromRow>["sellerRefundState"] | null;
   reviewNeeded: boolean;
 }>;
@@ -246,7 +246,7 @@ export function sellerOrderListPageFromRows(
   };
 }
 
-function summaryPayment(value: Record<string, unknown>, row: BuyerOrderListRow): SummaryPayment {
+function summaryPayment(value: Record<string, unknown>, row: BuyerOrderListRow, audience: "buyer" | "seller"): SummaryPayment {
   const payment = value.handoff_payment;
   if (payment == null) {
     return {
@@ -257,7 +257,9 @@ function summaryPayment(value: Record<string, unknown>, row: BuyerOrderListRow):
   }
   if (!isRecord(payment)) throw new TypeError("Order handoff is invalid");
   const hold = payment.handoff_hold;
-  if (hold !== null && hold !== "DEAUTHORIZED" && hold !== "PURGED" && hold !== "CASE" && hold !== "UNKNOWN") {
+  const postage = hold === "POSTAGE" && audience === "seller" && row.fulfillmentStatus === "PENDING"
+    && row.paidAt != null && payment.fulfillment_method !== "PICKUP";
+  if (hold !== null && hold !== "DEAUTHORIZED" && hold !== "PURGED" && hold !== "CASE" && hold !== "UNKNOWN" && !postage) {
     throw new TypeError("Order handoff reason is invalid");
   }
   const fulfillmentMethod = payment.fulfillment_method;
@@ -285,7 +287,7 @@ export function buyerOrderSummaryPageFromRows(
       if (!isRecord(value)) throw new TypeError("Buyer Order summary row is invalid");
       return {
         ...row,
-        ...summaryPayment(value, row),
+        ...summaryPayment(value, row, "buyer"),
         labelCarrier: optionalText(value.label_carrier, "label carrier", 100),
         labelTrackingNumber: optionalText(
           value.label_tracking_number,
@@ -309,7 +311,7 @@ export function sellerOrderSummaryPageFromRows(
       const value = values[index];
       if (!isRecord(value)) throw new TypeError("Seller Order summary row is invalid");
       return {
-        ...row, ...summaryPayment(value, row), ...summaryItems(value),
+        ...row, ...summaryPayment(value, row, "seller"), ...summaryItems(value),
       };
     }),
     cursor: page.cursor,

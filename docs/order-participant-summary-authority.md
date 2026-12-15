@@ -62,6 +62,15 @@ keeps the order out of the preparation queue. All seller list queries
 omit buyer email from the result sent to the app. The underlying database
 functions and their permissions are unchanged.
 
+For a paid pending shipment, seller pages now check the existing
+`grainline_order_seller_label_preflight` after higher-priority holds.
+The query receives a seller detail row and projects only a postage
+hold reason. No label, address or price payload is added to the
+summary. A pending purchase or a purchased label blocking the next
+step keeps it out of the Workshop queue. A paid first box with a valid
+next step stays in the queue. A buyer summary never runs this check or
+accepts the postage hold code.
+
 These checks inform the display. Both Case functions are volatile. A single
 statement does not guarantee that a concurrent Case change will agree
 with an earlier read, and no display state authorizes a write. Group
@@ -70,7 +79,7 @@ only eligible orders among the latest 50 and retains its limit indicator.
 
 There is database work per active order. See the [buyer timings](analytics-review-20261212.md#december-14-buyer-order-history)
 and [seller timings](analytics-review-20261212.md#december-15-maker-preparation-queue).
-The next change to participant summaries should return the needed scalars
+The longer-term query should return the needed scalars
 directly and compute seller holds for the page as a set. Verify identical
 visibility, Case handling and cursor ordering before replacing the calls.
 

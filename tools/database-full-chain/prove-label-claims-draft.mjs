@@ -37,6 +37,7 @@ import { createCiRoleScriptCallbacks } from "./scenarios/ci-role-scripts.mjs";
 import { applyFullMigrationChain, findRepositoryRoot, listMigrationArtifacts, sha256 } from "./scenarios/migration-chain.mjs";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
+import { workshopPayment, ordersAwaitingFulfillment } from "../../src/lib/workshopQueue.ts";
 import * as context from "../../src/lib/dbUserContextState.ts";
 import * as money from "../../src/lib/money.ts";
 import * as length from "../../src/lib/textLength.ts";
@@ -68,6 +69,22 @@ async function orderPackages(actor, order, client) {
   return result === null ? [] : labels.parseOrderShipping(result).packages;
 }
 const saleHeld = async (client, order) => (await participant.readSellerOrderDetail("maker", order, client)).labelHeld;
+const summaries = loadWithStubs("src/lib/orderParticipantReadAuthority.ts", {
+  ...imports, "@/lib/orderLabelAuthority": legacyLabels,
+  "@/lib/orderParticipantReadState": await import("../../src/lib/orderParticipantReadState.ts"),
+});
+async function assertPostageQueue(client, orderId, held, underReview = false) {
+  for (const page of [summaries.readSellerOrderSummaryPage, summaries.readSellerOrderGroupPage]) {
+    const { rows } = await page({ actorUserId: "maker", group: "TO_SHIP", limit: 50 }, client);
+    const row = rows.find(entry => entry.id === orderId);
+    assert.ok(row, "pending order remains available in sales history");
+    assert.equal(row.handoffHold, held ? "POSTAGE" : null, "postage hold in " + page.name);
+    assert.equal(row.reviewNeeded, underReview);
+    assert.equal(ordersAwaitingFulfillment([row], new Map()).length, held || underReview ? 0 : 1);
+    const status = held ? "Checking postage" : underReview ? "Order under review" : "To prepare";
+    assert.equal(workshopPayment(row).statusLabel, status);
+  }
+}
 const manual = loadWithStubs("src/lib/orderFulfillmentAuthority.ts", imports);
 const connections = [];
 async function connect() {
@@ -1160,8 +1177,34 @@ try {
   });
   assert.deepEqual((await previous.readSellerOrderDetail("maker", legacy.orderId, a)).packages, []);
   assert.deepEqual((await previous.readBuyerOrderDetail("buyer", legacy.orderId, a)).packages, []);
+  const priorSale = () => previous.readSellerOrderDetail("maker", legacy.orderId, a);
+  assert.equal((await priorSale()).labelHeld, false);
   const pending = await labels.claimSellerLabelPurchase({ ...legacy, rateObjectId: rate.objectId }, a);
   assert.equal(pending.outcome, "claimed");
+
+  assert.equal((await legacyLabels.sellerLabelPreflight(legacy, b)).reason, "label_claim_active");
+  assert.equal((await priorSale()).labelHeld, true, "legacy reload while a provider request is pending");
+  await assertPostageQueue(a, legacy.orderId, true);
+  const legacyKey = { ...legacy, claimId: pending.claimId, claimGeneration: pending.claimGeneration };
+  await a.db.query("BEGIN");
+  try {
+    assert.equal((await legacyLabels.recordSellerLabelProviderResult({ ...legacyKey, outcome: "AMBIGUOUS" }, a)).outcome, "ambiguous");
+    assert.equal((await priorSale()).labelHeld, true, "legacy reload after an uncertain purchase");
+    await assertPostageQueue(a, legacy.orderId, true, true);
+    assert.equal(await previous.readSellerOrderDetail("buyer", legacy.orderId, a), null);
+    assert.equal("labelHeld" in await previous.readBuyerOrderDetail("buyer", legacy.orderId, a), false);
+  } finally {
+    await a.db.query("ROLLBACK");
+  }
+  await a.db.query("BEGIN");
+  try {
+    assert.equal((await legacyLabels.recordSellerLabelProviderResult({ ...legacyKey, outcome: "REJECTED" }, a)).outcome, "released");
+    assert.equal((await priorSale()).labelHeld, false, "confirmed rejection releases the order");
+    await assertPostageQueue(a, legacy.orderId, false);
+  } finally {
+    await a.db.query("ROLLBACK");
+  }
+  console.log("PG17 seller reload distinguished open, pending, uncertain and rejected label purchases before upgrade");
 
   // Try a complete predecessor purchase inside a rollback. Leave the real
   // fixture in flight across installation and repeat the read afterwards.
@@ -1813,6 +1856,8 @@ async function packages(a, b, afterPause, installRefunds) {
         const releaseSql = `SELECT public.grainline_order_label_ambiguous_release(
           $1,$2,$3,$4,'PROVIDER_ERROR',$5) AS result`;
         for (const outcome of ["AMBIGUOUS", "REJECTED"]) {
+          // Releasing the ambiguous purchase keeps its independent staff review.
+          await assertPostageQueue(b, orderId, false, outcome === "REJECTED");
           const next = planned[1].id;
           const nextRate = { packageId: next, objectId: "retry-" + outcome, amountCents: 6100, currency: "usd", label: "UPS Ground" };
           assert.equal((await labels.replaceSellerLabelQuote({ ...input, shipmentId: "retry", rates: [nextRate] }, a)).outcome, "changed");
@@ -1852,6 +1897,8 @@ async function packages(a, b, afterPause, installRefunds) {
             const claim = (await owner.query(`SELECT "labelClaimId" AS "claimId", "labelClaimGeneration"::int AS "claimGeneration",
               "labelClaimStatus" AS status FROM public."Order" WHERE id=$1`, [orderId])).rows[0];
             assert.equal(claim.status, "PROVIDER_AMBIGUOUS");
+            assert.equal((await details.readSellerOrderDetail("maker", orderId)).labelHeld, true);
+            await assertPostageQueue(b, orderId, true, true);
             console.log("PG17 unbound receipt blocked retry, deduction and shipment without losing the first label");
             const args = ["agent", orderId, claim.claimId, claim.claimGeneration, "a".repeat(64)];
             assert.equal((await details.readBuyerOrderDetail("buyer", orderId)).caseOpenLabelBlocked, true);

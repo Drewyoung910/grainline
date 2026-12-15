@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { sellerPostageHeld } from "@/lib/orderLabelAuthority";
 import { prisma } from "@/lib/db";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
 import {
@@ -131,6 +132,8 @@ function summaryWithHandoff(actorUserId: string, role: "buyer" | "seller" | "gro
   const disconnected = role === "buyer"
     ? Prisma.sql`detail.deauthorized_case_access`
     : Prisma.sql`detail.deauthorized_review_hold`;
+  const postage = role === "buyer" ? Prisma.sql`NULL` : Prisma.sql`
+    CASE WHEN ${sellerPostageHeld(actorUserId)} THEN 'POSTAGE' END`;
   const handoffHold = Prisma.sql`
     CASE
       WHEN ${disconnected} THEN 'DEAUTHORIZED'
@@ -139,7 +142,7 @@ function summaryWithHandoff(actorUserId: string, role: "buyer" | "seller" | "gro
       WHEN page.order_id !~ '^[A-Za-z0-9._:-]{1,128}$' THEN 'UNKNOWN'
       ELSE CASE ${activeCase}(${actorUserId}, page.order_id)
         WHEN true THEN 'CASE'
-        WHEN false THEN NULL
+        WHEN false THEN ${postage}
         ELSE 'UNKNOWN'
       END
     END`;

@@ -1,5 +1,5 @@
 import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
-import { parseOrderShipping, participantOrderColumns } from "@/lib/orderLabelAuthority";
+import { parseOrderShipping, participantOrderColumns, sellerPostageHeld } from "@/lib/orderLabelAuthority";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
@@ -41,14 +41,19 @@ export async function readSellerOrderDetail(
 ) {
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
   const orderId = normalizedOrderId(orderIdInput);
+  // Legacy detail lacks the package projection's hold flag.
+  const shippingFields = PACKAGE_FULFILLMENT === true
+    ? Prisma.sql`public.grainline_order_packages(${actorUserId}::text, detail.order_id)`
+    : Prisma.sql`pg_catalog.jsonb_build_object(
+      'packages', '[]'::jsonb,
+      'downloadAllowed', detail.label_status IS NOT DISTINCT FROM 'PURCHASED',
+      'held', ${sellerPostageHeld(actorUserId)}
+    )`;
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT ${participantOrderColumns(actorUserId)}
-      FROM public.grainline_order_seller_detail_v5(${actorUserId}, ${orderId}) AS d
+    SELECT detail.*, ${shippingFields} AS shipping
+      FROM public.grainline_order_seller_detail_v5(${actorUserId}, ${orderId}) AS detail
   `);
   const detail = sellerOrderDetailFromRows(rows);
   if (!detail) return null;
-  const shipping = PACKAGE_FULFILLMENT === true
-    ? parseOrderShipping(rows[0].shipping)
-    : { packages: [], labelHeld: false, labelDownloadAllowed: detail.labelStatus === "PURCHASED" };
-  return { ...detail, ...shipping };
+  return { ...detail, ...parseOrderShipping(rows[0].shipping) };
 }

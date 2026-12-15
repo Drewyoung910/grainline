@@ -97,6 +97,7 @@ async function proveParticipantHistory() {
   assert.equal(first.rows[0].sellerRefundState, "PROCESSING");
   assert.equal(first.rows[0].sellerRefundAmountCents, null);
   const sales = loadWithStubs("src/lib/orderParticipantReadAuthority.ts", {
+    "@/lib/orderLabelAuthority": loadWithStubs("src/lib/orderLabelAuthority.ts", { "@prisma/client": { Prisma } }),
     "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
     "@/lib/dbUserContextState": await import("../../src/lib/dbUserContextState.ts"),
     "@/lib/orderParticipantReadState": await import("../../src/lib/orderParticipantReadState.ts"),

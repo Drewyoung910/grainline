@@ -17,6 +17,7 @@ export function ordersAwaitingFulfillment<T extends SellerOrderSummaryRow>(
 
 const holdLabels = {
   CASE: "Open case",
+  POSTAGE: "Checking postage",
   DEAUTHORIZED: "Contact support",
   PURGED: "Shipping details removed",
   UNKNOWN: "Check order details",

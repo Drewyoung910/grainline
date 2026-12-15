@@ -536,6 +536,18 @@ export type OrderPackage = {
   tracking: string | null; cents: number | null; voided: boolean; replacement: boolean;
 };
 
+// Only on a seller detail row aliased as detail. A pending sale can have an
+// in-flight purchase, or a previous label whose deduction still needs
+// review. The stable preflight knows when another package can proceed.
+// Consume only the decision in SQL, never its address or rate payload.
+export function sellerPostageHeld(actor: string) {
+  return Prisma.sql`CASE WHEN detail.fulfillment_status = 'PENDING' AND detail.paid_at_epoch_millis IS NOT NULL
+      AND detail.fulfillment_method IS DISTINCT FROM 'PICKUP'
+    THEN COALESCE(public.grainline_order_seller_label_preflight(${actor}::text, detail.order_id)
+      ->> 'reason' IN ('label_claim_active', 'label_purchased'), false)
+    ELSE false END`;
+}
+
 // d is the actor-scoped detail or export page. Fetch shipping in that same
 // statement so the tracking, hold and fulfillment status share a snapshot.
 export function participantOrderColumns(actor: string) {
