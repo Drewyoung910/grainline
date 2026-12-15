@@ -257,6 +257,8 @@ export async function resolveOrderRefundProviderOutcome(
   claim: OrderRefundClaim,
   options: {
     createRefund?: typeof createMarketplaceRefund;
+    // Staff verified an existing effect. This authorization is read-only at Stripe.
+    expectedRefundId?: string;
   } = {},
 ) {
   if (claim.action === "replay") {
@@ -265,6 +267,12 @@ export async function resolveOrderRefundProviderOutcome(
       providerAuthorizedAtSeconds: Math.floor(authorizedAt.getTime() / 1000),
     });
     if (inspection.disposition === "USABLE_REFUND") {
+      if (options.expectedRefundId !== undefined &&
+          inspection.providerResult?.primaryRefundId !== options.expectedRefundId) {
+        throw new OrderRefundProviderReconciliationRequiredError(
+          "The verified refund changed during reconciliation",
+        );
+      }
       return inspection.providerResult!;
     }
     if (inspection.disposition === "TERMINAL_NO_EFFECT") {
@@ -279,6 +287,11 @@ export async function resolveOrderRefundProviderOutcome(
     }
   }
 
+  if (options.expectedRefundId !== undefined) {
+    throw new OrderRefundProviderReconciliationRequiredError(
+      "The verified refund could not be confirmed again",
+    );
+  }
   try {
     return await (options.createRefund ?? createMarketplaceRefund)({
       paymentIntentId: claim.paymentIntentId,

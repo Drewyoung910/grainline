@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as presentation from "../src/lib/orderPaymentPresentation.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 const require = createRequire(import.meta.url);
@@ -25,7 +26,7 @@ const refund = { primaryRefundId: "re_1", refundIds: ["re_1"] };
 
 // The real route, with the database and Stripe replaced. Which state the order
 // is in comes from these answers, as it would from the fixed SQL functions.
-function fixture({ decisions, claimResult = claim, provider = async () => refund }) {
+function fixture({ decisions, claimResult = claim, provider = async () => refund, finalize }) {
   const path = "src/app/api/orders/[id]/refund/route.ts";
   const state = { claims: 0, providerCalls: 0, finalized: 0, ambiguous: [] };
   const queue = [...decisions];
@@ -55,6 +56,7 @@ function fixture({ decisions, claimResult = claim, provider = async () => refund
       privateJson: (body, init) => Response.json(body, init),
       privateResponse: (response) => response,
     },
+    "@/lib/orderPaymentPresentation": presentation,
     "@/lib/httpStatus": { HTTP_STATUS },
     "@/lib/orderSellerRefundPreflightAuthority": { sellerRefundPreflight: async () => queue.shift() },
     "@/lib/orderRefundClaimAuthority": {
@@ -63,11 +65,11 @@ function fixture({ decisions, claimResult = claim, provider = async () => refund
         return claimResult;
       },
     },
-    "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: () => ({ evidence: true }) },
+    "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: value => ({ refundStatus: value.refundStatuses?.[0] ?? null }) },
     "@/lib/orderRefundFinalization": {
       finalizeSellerOrderRefund: async () => {
         state.finalized += 1;
-        return { restoredActiveListingCount: 0 };
+        return finalize ? finalize() : { restoredActiveListingCount: 0 };
       },
     },
     "@/lib/marketplaceRefunds": { StripeRefundTerminalStatusError: TerminalStatus },
@@ -143,4 +145,50 @@ test("a dropped connection stays retryable and does not bother staff", async () 
   const response = await subject.post();
   assert.equal(response.status, 503);
   assert.deepEqual(subject.state.ambiguous, []);
+});
+
+test("only a succeeded provider refund can produce final seller confirmation", async () => {
+  for (const status of ["pending", "requires_action", null, "succeeded"]) {
+    const subject = fixture({ decisions: ["READY"], provider: async () => ({
+      ...refund, refundStatuses: [status],
+    }) });
+    const reply = await subject.post();
+    assert.equal(reply.status, 200);
+    assert.deepEqual(await reply.json(), {
+      ok: true, refundAmountCents: 5000, refundPending: status !== "succeeded",
+    });
+  }
+});
+
+test("staff review of uncertain evidence does not claim Stripe rejected the refund", async () => {
+  const subject = fixture({ decisions: ["PROCESSING"], provider: async () => {
+    throw new ReconciliationRequired("incomplete scan");
+  } });
+  const response = await subject.post();
+  assert.equal(response.status, 409);
+  const { error } = await response.json();
+  assert.doesNotMatch(error, /rejected/i);
+  assert.match(error, /staff/i);
+  assert.deepEqual(subject.state.ambiguous, ["SELLER_PROVIDER_AMBIGUOUS"]);
+});
+
+test("an interrupted local write retries only the record and reports uncertainty if it stays unavailable", async () => {
+  for (const failures of [1, 2]) {
+    let attempts = 0;
+    const subject = fixture({
+      decisions: ["READY"],
+      finalize: () => {
+        if (++attempts <= failures) throw new Error("commit unknown");
+        return { restoredActiveListingCount: 0 };
+      },
+    });
+    const reply = await subject.post();
+    assert.equal(reply.status, failures === 1 ? 200 : 503);
+    assert.equal(subject.state.finalized, 2);
+    assert.equal(subject.state.providerCalls, 1);
+    if (failures === 2) {
+      assert.equal(reply.headers.get("Retry-After"), "30");
+      assert.match((await reply.json()).error, /check the order/i);
+    }
+  }
 });

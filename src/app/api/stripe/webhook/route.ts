@@ -789,10 +789,6 @@ export async function POST(req: Request) {
               claim: refundClaim,
               evidence: refundProviderEvidence,
             });
-            if (refundRecordResult.restoredActiveListingCount > 0) {
-              revalidateListingSearchCaches();
-              revalidateFeaturedMakerCaches();
-            }
 
           } catch (refundError) {
             if (refundId) {
@@ -816,10 +812,6 @@ export async function POST(req: Request) {
                   claim: refundClaim,
                   evidence: refundProviderEvidence,
                 });
-                if (refundRecordResult.restoredActiveListingCount > 0) {
-                  revalidateListingSearchCaches();
-                  revalidateFeaturedMakerCaches();
-                }
               } catch (dbError) {
                 Sentry.captureException(dbError, {
                   tags: { source: "stripe_webhook_blocked_checkout_finalize_retry_failed" },

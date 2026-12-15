@@ -145,7 +145,9 @@ describe("public cache invalidation guardrails", () => {
 
     assert.match(refund, /refundRecordResult = await finalizeSellerOrderRefund\(\{/);
     assert.doesNotMatch(refund, /(?:prisma|tx)\.listing\.(?:update|updateMany)/);
-    assert.match(refund, /refundRecordResult\.restoredActiveListingCount > 0[\s\S]*revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/);
+    const finalization = source("src/lib/orderRefundFinalization.ts");
+    assert.equal(finalization.match(/refreshRefundListings\(committed\.result\)/g)?.length, 2);
+    assert.match(finalization, /result\.restoredActiveListingCount > 0[\s\S]*revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/);
 
     assert.match(
       caseResolve,

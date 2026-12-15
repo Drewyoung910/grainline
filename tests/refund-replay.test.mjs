@@ -99,3 +99,36 @@ for (const [source, resolution, component] of [
     assert.deepEqual(requests[0], requests[1]);
   });
 }
+
+test("a staff decision to record an existing refund never turns into a new provider request", async () => {
+  const now = new Date();
+  const claim = {
+    action: "replay", source: "SELLER", claimId: "order_refund_claim_fixture", claimGeneration: 1n,
+    idempotencyScope: "seller-refund:fixture:FULL:1000", paymentIntentId: "pi_fixture",
+    itemsSubtotalCents: 1000, shippingAmountCents: 0, taxAmountCents: 0, currency: "usd",
+    canReverseTransfer: true, refundAmountCents: 1000,
+  };
+  const refund = {
+    id: "re_expected", object: "refund", payment_intent: claim.paymentIntentId,
+    currency: "usd", amount: 1000, status: "succeeded", created: Math.floor(now.getTime() / 1000),
+    metadata: {
+      grainline_refund_claim_id: claim.claimId, grainline_refund_claim_generation: "1",
+      grainline_refund_claim_source: claim.source, grainline_refund_component: "full",
+      grainline_refund_idempotency_scope: claim.idempotencyScope,
+    },
+  };
+  let data = [];
+  const resolve = resolver("order", {
+    list: async () => ({ data, has_more: false }),
+    retrieve: async () => data[0],
+  }, now);
+  let creates = 0;
+  const options = { expectedRefundId: refund.id, createRefund: async () => { creates++; } };
+  await assert.rejects(resolve(claim, options), /verified refund/);
+  data = [{ ...refund, id: "re_different" }];
+  await assert.rejects(resolve(claim, options), /verified refund/);
+  data = [refund];
+  assert.equal((await resolve(claim, options)).primaryRefundId, refund.id);
+  await assert.rejects(resolve({ ...claim, action: "claimed" }, options), /verified refund/);
+  assert.equal(creates, 0);
+});
