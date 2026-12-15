@@ -281,9 +281,10 @@ describe("Stripe Connect v2 migration guardrails", () => {
     }
 
     const refunds = source("src/lib/marketplaceRefunds.ts");
-    assert.match(refunds, /if \(isFullRefund\) \{/);
+    assert.match(refunds, /marketplaceRefundPlan\(opts, opts\.resolution\)/);
     assert.match(refunds, /reverse_transfer: true/);
-    assert.match(refunds, /suffix.*"full"/s);
+    assert.match(refunds, /component === "full" \|\| component === "seller"/);
+    assert.match(refunds, /idempotencyKey: .\$\{opts.idempotencyKeyBase\}:\$\{component\}/);
   });
 
   it("keeps schema and migration diagnostics backward-compatible", () => {

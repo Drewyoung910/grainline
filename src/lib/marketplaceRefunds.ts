@@ -169,6 +169,26 @@ function transferReversalEvidence({
   };
 }
 
+// These names are part of the Stripe idempotency key and the persisted
+// evidence. Creation and recovery must derive them from the same inputs.
+export function marketplaceRefundPlan(
+  opts: Pick<MarketplaceRefundOptions, "itemsSubtotalCents" | "shippingAmountCents" |
+    "giftWrappingPriceCents" | "canReverseTransfer">,
+  resolution: RefundResolution,
+) {
+  const sellerPortionCents = Math.max(
+    0,
+    opts.itemsSubtotalCents +
+      opts.shippingAmountCents +
+      (opts.giftWrappingPriceCents ?? 0),
+  );
+  const isFullRefund = resolution === "FULL" || resolution === "REFUND_FULL";
+  const component = !opts.canReverseTransfer ? "platform"
+    : !isFullRefund ? "seller"
+    : sellerPortionCents === 0 ? "tax-only" : "full";
+  return { component, sellerPortionCents };
+}
+
 export async function createMarketplaceRefundWithCreator(
   opts: MarketplaceRefundOptions,
   createStripeRefund: RefundCreator,
@@ -177,12 +197,7 @@ export async function createMarketplaceRefundWithCreator(
     throw new Error("Refund amount must be positive.");
   }
 
-  const sellerPortionCents = Math.max(
-    0,
-    opts.itemsSubtotalCents +
-      opts.shippingAmountCents +
-      (opts.giftWrappingPriceCents ?? 0),
-  );
+  const { component, sellerPortionCents } = marketplaceRefundPlan(opts, opts.resolution);
   const taxAmountCents = Math.max(0, opts.taxAmountCents);
   const maxRefundCents = sellerPortionCents + taxAmountCents;
   const originalTransferAmountCents = calculateCheckoutAmounts({
@@ -190,143 +205,40 @@ export async function createMarketplaceRefundWithCreator(
     shippingAmountCents: opts.shippingAmountCents,
     giftWrapCents: opts.giftWrappingPriceCents ?? 0,
   }).sellerTransferAmountCents;
-  const isFullRefund =
-    opts.resolution === "FULL" || opts.resolution === "REFUND_FULL";
   if (opts.amountCents > maxRefundCents) {
     throw new Error("Refund amount exceeds order total.");
   }
   assertRefundIdempotencyKeyBase(opts.idempotencyKeyBase, opts);
 
-  const createRefund = async (
-    params: Stripe.RefundCreateParams,
-    suffix: string,
-  ) => {
-    const metadata = refundClaimMetadata(opts, suffix);
-    const refund = await createStripeRefund(
-      metadata ? { ...params, metadata } : params,
-      {
-      idempotencyKey: `${opts.idempotencyKeyBase}:${suffix}`,
-      },
-    );
-    assertCreatedRefundUsable(refund);
-    return refund;
-  };
-
-  if (!opts.canReverseTransfer) {
-    const refund = await createRefund(
-      {
-        payment_intent: opts.paymentIntentId,
-        amount: opts.amountCents,
-        ...(opts.reason ? { reason: opts.reason } : {}),
-      },
-      "platform",
-    );
-    return {
-      primaryRefundId: refund.id,
-      refundIds: [refund.id],
-      refundStatuses: [refund.status ?? null],
-      requiresManualFollowUp: refundNeedsManualFollowUp(refund),
-      sellerPortionCents: 0,
-      taxAmountCents,
-      accountingEvidence: transferReversalEvidence({
-        refund,
-        expectedTransferReversal: false,
-        buyerRefundAmountCents: opts.amountCents,
-        chargeAmountCents: maxRefundCents,
-        originalTransferAmountCents,
-      }),
-      requiresManualTransferReconciliation: true,
-      usedPlatformOnly: true,
-    };
-  }
-
-  if (isFullRefund && sellerPortionCents === 0) {
-    const refund = await createRefund(
-      {
-        payment_intent: opts.paymentIntentId,
-        amount: opts.amountCents,
-        ...(opts.reason ? { reason: opts.reason } : {}),
-      },
-      "tax-only",
-    );
-
-    return {
-      primaryRefundId: refund.id,
-      refundIds: [refund.id],
-      refundStatuses: [refund.status ?? null],
-      requiresManualFollowUp: refundNeedsManualFollowUp(refund),
-      sellerPortionCents: 0,
-      taxAmountCents,
-      accountingEvidence: transferReversalEvidence({
-        refund,
-        expectedTransferReversal: false,
-        buyerRefundAmountCents: opts.amountCents,
-        chargeAmountCents: maxRefundCents,
-        originalTransferAmountCents,
-      }),
-      requiresManualTransferReconciliation: false,
-      usedPlatformOnly: true,
-    };
-  }
-
-  if (isFullRefund) {
-    const refund = await createRefund(
-      {
-        payment_intent: opts.paymentIntentId,
-        amount: opts.amountCents,
-        reverse_transfer: true,
-        expand: ["transfer_reversal"],
-        ...(opts.reason ? { reason: opts.reason } : {}),
-      },
-      "full",
-    );
-
-    return {
-      primaryRefundId: refund.id,
-      refundIds: [refund.id],
-      refundStatuses: [refund.status ?? null],
-      requiresManualFollowUp: refundNeedsManualFollowUp(refund),
-      sellerPortionCents,
-      taxAmountCents,
-      accountingEvidence: transferReversalEvidence({
-        refund,
-        expectedTransferReversal: true,
-        buyerRefundAmountCents: opts.amountCents,
-        chargeAmountCents: maxRefundCents,
-        originalTransferAmountCents,
-      }),
-      requiresManualTransferReconciliation: false,
-      usedPlatformOnly: false,
-    };
-  }
-
-  const refund = await createRefund(
-    {
-      payment_intent: opts.paymentIntentId,
-      amount: opts.amountCents,
-      reverse_transfer: true,
-      expand: ["transfer_reversal"],
-      ...(opts.reason ? { reason: opts.reason } : {}),
-    },
-    "seller",
-  );
+  const reverse = component === "full" || component === "seller";
+  const metadata = refundClaimMetadata(opts, component);
+  const refund = await createStripeRefund({
+    payment_intent: opts.paymentIntentId,
+    amount: opts.amountCents,
+    ...(reverse ? { reverse_transfer: true, expand: ["transfer_reversal"] } : {}),
+    ...(opts.reason ? { reason: opts.reason } : {}),
+    ...(metadata ? { metadata } : {}),
+  }, {
+    idempotencyKey: `${opts.idempotencyKeyBase}:${component}`,
+  });
+  assertCreatedRefundUsable(refund);
 
   return {
     primaryRefundId: refund.id,
     refundIds: [refund.id],
     refundStatuses: [refund.status ?? null],
     requiresManualFollowUp: refundNeedsManualFollowUp(refund),
-    sellerPortionCents: opts.amountCents,
-    taxAmountCents: 0,
+    sellerPortionCents: component === "seller" ? opts.amountCents : reverse ? sellerPortionCents : 0,
+    taxAmountCents: component === "seller" ? 0 : taxAmountCents,
     accountingEvidence: transferReversalEvidence({
       refund,
-      expectedTransferReversal: true,
+      expectedTransferReversal: reverse,
       buyerRefundAmountCents: opts.amountCents,
       chargeAmountCents: maxRefundCents,
       originalTransferAmountCents,
     }),
-    requiresManualTransferReconciliation: false,
-    usedPlatformOnly: false,
+    requiresManualTransferReconciliation: component === "platform",
+    usedPlatformOnly: !reverse,
   };
 }
 

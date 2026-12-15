@@ -635,7 +635,8 @@ describe("payment and fulfillment side-effect observability", () => {
       route.indexOf("if (existingBlockedCheckoutRetry)"),
       route.indexOf("const cartId: string"),
     );
-    assert.match(existingRetryBranch, /await releaseCheckoutLock\(checkoutLockKey, sessionId\)/);
+    assert.match(route, /if \(!lockReleased\) lockReleased = await releaseCheckoutLock\(checkoutLockKey, sessionId\)/);
+    assert.match(existingRetryBranch, /await unlockCheckout\(\);\s*await refundBlockedCheckout/);
     assert.match(existingRetryBranch, /await refundBlockedCheckout\(\{/);
     assert.match(existingRetryBranch, /reason: existingBlockedCheckoutRetry\.retryReason/);
     assert.doesNotMatch(existingRetryBranch, /lineItems:/);

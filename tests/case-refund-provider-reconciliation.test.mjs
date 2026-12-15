@@ -259,3 +259,53 @@ describe("Case refund provider reconciliation", () => {
     );
   });
 });
+
+describe("Refund evidence integrity", () => {
+  const inspect = (pages, retrieved) => inspectCaseRefundProviderEffect(prepared(), {
+    client: client(pages, retrieved),
+    providerAuthorizedAtSeconds: 1_777_046_000,
+  });
+  const unrelated = refund({ metadata: {}, amount: 100 });
+  const one = (row) => [{ data: [row], has_more: false }];
+
+  it("does not infer absence from incomplete pagination", async () => {
+    for (const pages of [
+      [{ data: [] }],
+      [{ data: [], has_more: null }],
+      [{ data: [unrelated], has_more: true }, ...one(unrelated)],
+      [{ data: Array.from({ length: 101 }, (_, i) => ({ ...unrelated, id: 're_' + i })), has_more: false }],
+    ]) {
+      await rejectsReconciliationRequired(inspect(pages), /scan/);
+    }
+  });
+
+  it("does not discard malformed or wrong-payment rows as unrelated", async () => {
+    for (const drift of [
+      { payment_intent: "pi_another" }, { created: undefined }, { id: "" },
+      { amount: null }, { currency: "eur" }, { object: "charge" },
+    ]) {
+      await rejectsReconciliationRequired(inspect(one({ ...unrelated, ...drift })), /scan/);
+    }
+  });
+
+  it("ties the retrieved evidence to the exact listed refund, even for terminal outcomes", async () => {
+    for (const drift of [
+      { id: "re_wrong" }, { id: "re_wrong", status: "failed", transfer_reversal: null },
+      { created: undefined }, { created: 1_777_046_401 }, { object: "charge" },
+      { metadata: { ...metadata(), grainline_refund_component: "platform" } },
+    ]) {
+      await rejectsReconciliationRequired(inspect(one(refund()), refund(drift)), /evidence drifted/);
+    }
+  });
+
+  it("rejects contradictory list evidence even if retrieval looks valid", async () => {
+    await rejectsReconciliationRequired(inspect(one(refund({ amount: 100 })), refund()), /evidence drifted/);
+  });
+
+  it("permits a pending refund to settle between list and retrieval", async () => {
+    const result = await inspect(one(refund({ status: "pending", transfer_reversal: null })),
+      refund({ payment_intent: { id: "pi_claim" } }));
+    assert.equal(result.disposition, "USABLE_REFUND");
+    assert.deepEqual(result.providerResult.refundStatuses, ["succeeded"]);
+  });
+});
