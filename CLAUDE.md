@@ -556,7 +556,7 @@ All eight sections save through `updateSellerProfile` in one transaction.
 
 - **Schema**: `Order.giftNote String?`, `Order.giftWrapping Boolean @default(false)`, `Order.giftWrappingPriceCents Int?`; migrations `20260327190830_expand_seller_profile`, `20260327200559_add_gift_wrapping_price`
 - **`GiftNoteSection`** — controlled client component; "This is a gift" checkbox reveals gift note textarea (max 200 chars) and optional gift wrapping checkbox (shows seller's price if set); `onChange(note, wrapping)` callback
-- **Cart page** — per-seller `giftBySeller` state; passes `giftNote`, `giftWrapping`, `giftWrappingPriceCents` in checkout request body
+- **Cart page** — [Gift drafts](docs/analytics-review-20261212.md#december-15-cart-gift-ownership) are scoped to the reviewing account in this tab. Only explicit guest drafts transfer at sign-in. The cart sends each maker’s note, wrapping choice, reviewed amounts and expected account. The server checks the account against Clerk and prices wrapping from the shop record.
 - **Checkout routes** (`checkout-seller`, `checkout/single`) — if `giftWrapping && giftWrappingPriceCents > 0`, appends "Gift Wrapping" Stripe line item; all three values passed through session metadata
 - **Stripe webhook** — reads gift fields from metadata; saves to Order on create
 - **Order detail pages** — amber "🎁 Gift order" box shown to both buyer (`/dashboard/orders/[id]`) and seller (`/dashboard/sales/[orderId]`) when `giftNote` or `giftWrapping` is set

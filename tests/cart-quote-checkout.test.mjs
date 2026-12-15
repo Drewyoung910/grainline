@@ -103,6 +103,18 @@ function checkout(items) {
   return checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", { cartItems: items, shippingToken });
 }
 
+test("an account switch during cart checkout stops before a new reservation or charge", async () => {
+  const f = checkout([line("oak", 1)]);
+  for (const expectedUserId of ["previous", null]) {
+    const result = await f.post({ expectedUserId, giftNote: "Draft" });
+    assert.equal(result.status, 409);
+    assert.equal((await result.json()).code, "ACCOUNT_CHANGED");
+  }
+  assert.equal(f.state.createCalls, 0);
+  assert.equal(f.state.sellerReads ?? 0, 0);
+  assert.equal(f.state.reservations, 0);
+});
+
 test("same item, one or two units: the signed service price is charged once for the whole parcel", async () => {
   for (const items of [[line("oak", 1)], [line("oak", 2)], [line("oak", 1), line("maple", 1)]]) {
     const units = items.reduce((total, item) => total + item.quantity, 0);
@@ -115,7 +127,7 @@ test("same item, one or two units: the signed service price is charged once for 
     const amount = units === 1 ? 6100 : 27000;
     assert.equal(selected.amountCents, amount);
     const f = checkout(items);
-    const response = await f.post({ selectedRate: { ...selected, displayName: selected.label },
+    const response = await f.post({ expectedUserId: "clerk", selectedRate: { ...selected, displayName: selected.label },
       reviewedAmounts: { itemsCents: units * 5000, wrapCents: 0 } });
     assert.equal(response.status, 200, JSON.stringify(await response.json()));
     assert.equal(f.state.createCalls, 1);

@@ -5,6 +5,7 @@ import { validCheckoutDestination } from "@/lib/checkoutAddress";
 import { checkoutSignal } from "@/lib/checkoutRequest";
 import * as React from "react";
 import { Suspense } from "react";
+import { useUser } from "@clerk/nextjs";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
@@ -26,11 +27,9 @@ import {
   type AnonymousCartItem,
 } from "@/lib/anonymousCart";
 import {
-  CART_GIFTS_KEY,
-  clearCartGiftNotes,
   clearCartSessionStorage,
-  readCartSessionJson,
-  writeCartSessionJson,
+  restoreCartGifts,
+  saveCartGifts,
 } from "@/lib/cartSessionStorage";
 import { checkoutReceiptPath } from "@/lib/checkoutSuccessState";
 import { checkoutRollbackOutcomes, clientSecretMatchesSession, isCheckoutFormReply, isCheckoutSessionId } from "@/lib/checkoutStockReservationRepairState";
@@ -165,13 +164,38 @@ function CartEmptyState({
   );
 }
 
+function WaitingForCartAccount() {
+  const [slow, setSlow] = React.useState(false);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 15_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!slow) return <CartLoadingSkeleton />;
+  return (
+    <CartEmptyState
+      title="We’re still checking your sign-in"
+      description="Reload to check your cart. If you’ve already paid, check your orders before trying again."
+    >
+      <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+        Reload cart
+      </button>
+      <Link href="/account/orders" className="btn btn-secondary">Check orders</Link>
+    </CartEmptyState>
+  );
+}
+
 export default function CartPageWrapper() {
+  const { isLoaded, isSignedIn, user } = useUser();
   const [generation, resetCart] = React.useReducer(
     (value: number) => value + 1, 0,
   );
+  if (!isLoaded || (isSignedIn && !user?.id)) return <WaitingForCartAccount />;
+  const viewerId = isSignedIn ? user.id : null;
   return (
     <Suspense fallback={<CartLoadingSkeleton />}>
-      <CartPage key={generation} resetCart={resetCart} afterClear={generation > 0} />
+      <CartPage key={`${generation}:${viewerId ?? ""}`}
+        viewerId={viewerId} resetCart={resetCart} afterClear={generation > 0}
+      />
     </Suspense>
   );
 }
@@ -432,7 +456,11 @@ async function rollbackCheckoutSessions(
   };
 }
 
-function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear: boolean }) {
+function CartPage({ resetCart, afterClear, viewerId }: {
+  resetCart: () => void;
+  afterClear: boolean;
+  viewerId: string | null;
+}) {
   const [accountSignal] = React.useState(localAccountSignal);
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -497,9 +525,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   >({});
   const giftDrafts = React.useRef<Record<string, CartGiftSelection>>({});
   React.useEffect(() => {
-    giftDrafts.current = readCartSessionJson<Record<string, CartGiftSelection>>(CART_GIFTS_KEY, {}) ?? {};
+    if (accountSignal.aborted) return;
+    giftDrafts.current = restoreCartGifts(viewerId);
     setGiftBySeller(giftDrafts.current);
-  }, []);
+  }, [accountSignal, viewerId]);
 
   // A buyer can leave between makers. Persist the change before exposing
   // the next form, even if React never gets another render in this tab.
@@ -507,7 +536,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     if (accountSignal.aborted || !routeActiveRef.current) return;
     giftDrafts.current = next;
     setGiftBySeller(next);
-    if (!Object.keys(next).length || !writeCartSessionJson(CART_GIFTS_KEY, next)) clearCartGiftNotes();
+    saveCartGifts(viewerId, next);
   }
 
   function retirePaidGifts(sellerIds: string[]) {
@@ -2411,6 +2440,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
+            expectedUserId: viewerId,
             sellerId: g.sellerId,
             checkoutGroupId,
             checkoutSellerIds,

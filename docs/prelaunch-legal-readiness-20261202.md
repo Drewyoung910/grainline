@@ -33,8 +33,11 @@ business better than broad public claims.
 
 ### L0-1 — Accepted legal version does not identify the displayed text
 
-- This review branch keeps the December 2 Terms and updates the December 14 Privacy draft on
+- This review branch keeps the December 2 Terms and updates the December 15 Privacy draft on
   location, storage, activity counts, internal marketplace reporting and Guild decisions.
+  The checkout draft describes tab-scoped gift selections, the account or guest
+  marker and transfer on sign-in. Verify the release clears older unowned notes
+  and ships the matching cart before publishing that description.
   Optional permission here covers page counts only. Main at `545ce55c9` also
   includes Speed Insights. Verify the deployed script set, past collection and
   retention before replacing or publishing either disclosure. See the

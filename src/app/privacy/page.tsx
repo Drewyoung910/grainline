@@ -35,7 +35,7 @@ export default function PrivacyPage() {
 
       {/* Header */}
       <div className="mb-10">
-        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 14, 2026" />
+        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 15, 2026" />
 
         <div className="mt-8 max-w-3xl rounded-lg border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed March 30, 2026. This document
@@ -618,8 +618,12 @@ export default function PrivacyPage() {
             <li>
               <strong>Shopping and checkout.</strong> We use local storage for the guest cart.
               It can persist between visits and items may transfer to your account when you sign in.
-              During checkout we use session storage for shipping address, rate selections, gift
-              details and checkout progress. On shared devices, sign out and clear site data.
+              In this tab’s session storage we keep cart gift notes and wrapping choices with your
+              signed-in account ID or a guest marker. Guest drafts can transfer when you sign in.
+              The cart clears these drafts when it detects sign-out and removes them for shops
+              whose payment it confirms.
+              The cart does not save your shipping address, selected rates or payment credentials
+              in session storage. On shared devices, sign out and clear site data.
             </li>
             <li>
               <strong>Optional analytics.</strong> Vercel Web Analytics does not use cookies.

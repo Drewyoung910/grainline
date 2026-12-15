@@ -1231,7 +1231,7 @@ test("a mixed rollback after partial checkout creation requires cancellation bef
       second: { id: "rate_2" },
       third: { id: "rate_3" },
     },
-    giftBySeller: {},
+    viewerId: "clerk", giftBySeller: {},
     setError: (value) => calls.push(["error", value]),
     setStep: (value) => calls.push(["step", value]),
     router: { replace: (url) => calls.push(["replace", url]) },

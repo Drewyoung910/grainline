@@ -68,6 +68,7 @@ import {
 } from "@/lib/marketplaceTransactionGate";
 
 const CheckoutSellerSchema = z.object({
+  expectedUserId: z.string().min(1).nullable().optional(),
   sellerId: z.string().min(1),
   checkoutGroupId: z.string().uuid(),
   checkoutSellerIds: z.array(z.string().min(1).max(191)).min(1).max(MAX_CHECKOUT_MAKERS).optional(),
@@ -157,6 +158,13 @@ export async function POST(req: Request) {
         return privateJson({ error: "Invalid input", details: e.issues }, { status: HTTP_STATUS.BAD_REQUEST });
       }
       throw e;
+    }
+    // Old clients omit this precondition. Never use the submitted ID as authority.
+    if (body.expectedUserId !== undefined && body.expectedUserId !== userId) {
+      return privateJson(
+        { code: "ACCOUNT_CHANGED", error: "Your account changed. Reload the cart before paying." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
     }
     const { shippingAddress } = body;
     const sellerId = body.sellerId;

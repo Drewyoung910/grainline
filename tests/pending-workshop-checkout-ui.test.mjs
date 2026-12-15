@@ -10,6 +10,7 @@ import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts
 import * as checkoutSuccess from "../src/lib/checkoutSuccessState.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
 import * as cartHold from "../src/lib/cartCheckoutHold.ts";
+import * as cartStorage from "../src/lib/cartSessionStorage.ts";
 import * as cartGiftSelection from "../src/lib/cartGiftSelection.ts";
 import * as accountState from "../src/lib/localAccountState.ts";
 import * as recentlyViewed from "../src/lib/recentlyViewed.ts";
@@ -1462,6 +1463,20 @@ function cartScreen(t, items, lookup, edits) {
     assert.equal(url, "/api/cart/checkout/resume");
     return lookup(init);
   };
+  let saved = edits?.stored ?? (edits?.gifts && { owner: "clerk", drafts: edits.gifts });
+  globalThis.window.sessionStorage = {
+    getItem: key => key === cartStorage.CART_GIFTS_KEY && saved ? JSON.stringify(saved) : null,
+    setItem(key, value) {
+      if (key !== cartStorage.CART_GIFTS_KEY) return;
+      saved = JSON.parse(value);
+      if (edits) edits.gifts = saved.drafts ?? saved;
+    },
+    removeItem(key) {
+      if (key !== cartStorage.CART_GIFTS_KEY) return;
+      saved = undefined;
+      if (edits) edits.gifts = {};
+    },
+  };
   const page = hooks();
   const wrapper = hooks();
   // The wrapper owns the remount key, while each page has its own hooks.
@@ -1492,9 +1507,11 @@ function cartScreen(t, items, lookup, edits) {
     "@/components/RollingAmount": { default: "rolling-amount" },
     "@/lib/anonymousCart": { anonymousCartLineKey, readAnonymousCartItems: () => [] },
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String },
-    "@/lib/cartSessionStorage": { clearCartSessionStorage() {}, CART_GIFTS_KEY: "gifts", clearCartGiftNotes() { if (edits) edits.gifts = {}; }, readCartSessionJson: () => edits?.gifts ?? {}, writeCartSessionJson(key, value) { if (edits && key === "gifts") edits.gifts = value; return true; } },
+    "@clerk/nextjs": { useUser: () => edits?.auth ?? { isLoaded: true, isSignedIn: true, user: { id: "clerk" } } },
+    "@/lib/cartSessionStorage": cartStorage,
   }).default;
-  const renderWrapper = () => wrapper.render(Wrapper).props.children;
+  const renderRoot = () => wrapper.render(Wrapper);
+  const renderWrapper = () => renderRoot().props.children;
   const child = renderWrapper();
   const view = () => nodes(page.render(child.type, child.props));
   t.after(() => {
@@ -1502,13 +1519,89 @@ function cartScreen(t, items, lookup, edits) {
     if (originalWindow === undefined) delete globalThis.window; else globalThis.window = originalWindow;
     globalThis.fetch = originalFetch;
   });
-  return { view, navigation, requests, renderWrapper };
+  return { view, navigation, requests, renderWrapper, renderRoot, page, stored: () => saved };
 }
 
 const line = { id: "line", quantity: 1, priceCents: 1500, listing: { sellerId: "maker", currency: "usd" } };
 const continueButton = n => n.type === "button" && [n.props.children].flat().some(
   child => typeof child === "string" && child.trim() === "Continue to address",
 );
+for (const owner of ["other", "clerk", null, "legacy"]) {
+  test("fresh cart document checks gift ownership before display and payment: " + owner, async t => {
+    const drafts = { maker: { giftNote: "Birthday", giftWrapping: true } };
+    const item = { ...line, listing: { ...line.listing, offersGiftWrapping: true, giftWrappingPriceCents: 400 } };
+    const sent = [];
+    const edits = {
+      stored: owner === "legacy" ? drafts : { owner, drafts },
+      query: "", read: () => response({ items: [item], checkoutAvailability: { newCheckoutEnabled: true } }),
+      create: body => {
+        sent.push(body);
+        return response({ sessionId: "cs_maker", clientSecret: "cs_maker_secret_fixture" });
+      },
+    };
+    const f = cartScreen(t, [item], null, edits);
+    f.view();
+    await flush();
+    const gift = f.view().find(n => n.type === "cart-gift").props;
+    const keep = owner === "clerk" || owner === null;
+    assert.equal(gift.giftNote, keep ? "Birthday" : "");
+    assert.equal(gift.giftWrapping, keep);
+    assert.deepEqual(f.stored(), keep ? { owner: "clerk", drafts } : undefined);
+    await startCartPayments({ ...f, edits });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].expectedUserId, "clerk");
+    assert.equal(sent[0].giftNote, gift.giftNote);
+    assert.equal(sent[0].reviewedAmounts.wrapCents, keep ? 400 : 0);
+  });
+}
+
+test("a guest cannot inherit a signed-in note, even when the shared account marker is gone", async t => {
+  const edits = {
+    auth: { isLoaded: true, isSignedIn: false, user: null },
+    stored: { owner: "old", drafts: { maker: { giftNote: "Private", giftWrapping: false } } },
+    query: "", read: () => response({}, 401),
+  };
+  const f = cartScreen(t, [], null, edits);
+  f.view();
+  await flush();
+  assert.equal(f.stored(), undefined);
+  edits.auth = { isLoaded: false };
+  assert.equal(f.renderWrapper(), undefined);
+  edits.auth = { isLoaded: true, isSignedIn: true, user: { id: "second" } };
+  assert.equal(f.renderWrapper().props.viewerId, "second");
+});
+
+test("unresolved sign-in never restores drafts or starts checkout and offers a bounded reload", t => {
+  const f = cartScreen(t, [], null, { auth: { isLoaded: false } });
+  const waiting = f.renderRoot();
+  let timeout, cleared = false, reloads = 0;
+  window.setTimeout = (run, ms) => { timeout = { run, ms }; return 7; };
+  window.clearTimeout = id => { cleared = id === 7; };
+  window.location = { reload() { reloads++; } };
+  const h = f.page;
+  h.render(waiting.type);
+  assert.equal(timeout.ms, 15_000);
+  timeout.run();
+  const links = nodes(h.render(waiting.type));
+  assert.ok(links.some(n => n.props.href === "/account/orders"));
+  links.find(n => n.props.children === "Reload cart").props.onClick();
+  assert.equal(reloads, 1);
+  assert.deepEqual(f.requests, []);
+  h.unmount();
+  assert.equal(cleared, true);
+});
+
+test("cart saves edited drafts with their reviewer and drops them on sign-out", async t => {
+  const edits = { query: "", read: () => response({ items: [line] }) };
+  const f = cartScreen(t, [line], null, edits);
+  f.view();
+  await flush();
+  f.view().find(n => n.type === "cart-gift").props.onChange("Gift", false);
+  assert.deepEqual(f.stored(), { owner: "clerk", drafts: { maker: { giftNote: "Gift", giftWrapping: false } } });
+  accountState.clearSignedOutLocalAccountState();
+  assert.equal(f.stored(), undefined);
+});
+
 function quantityFixture(t, update, read) {
   const initial = { ...line, listing: { ...line.listing, id: "chair", title: "Chair", maxQuantity: 5 } };
   let reads = 0;
@@ -1701,13 +1794,13 @@ test("a fresh payment link cannot attribute an older purchase to the current car
   const edits = {
     query: "step=payment",
     read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
-    gifts: { shop: { giftNote: "keep" } },
+    gifts: { shop: { giftNote: "keep", giftWrapping: false } },
   };
   const f = cartScreen(t, [line], () => response(paidCart), edits);
   f.view();
   await flush();
   assert.equal(recentReceipt(f), "/checkout/success?session_id=cs_paid");
-  assert.deepEqual(edits.gifts, { shop: { giftNote: "keep" } });
+  assert.deepEqual(edits.gifts, { shop: { giftNote: "keep", giftWrapping: false } });
   const view = f.view();
   assert.ok(view.some(n => n.props.href === "/account/orders"));
   assert.equal(view.some(n => n.type === "panel" || continueButton(n)), false);
@@ -3018,7 +3111,7 @@ test("a failed cancellation cannot expand to another tab or turn into a payment 
 test("a repeated cancel sends only unresolved shops and preserves a paid shop", async t => {
   const sent = [];
   const edits = {
-    gifts: { paid: { giftNote: "paid" }, done: { giftNote: "restored" }, unknown: { giftNote: "retry" } },
+    gifts: { paid: { giftNote: "paid", giftWrapping: false }, done: { giftNote: "restored", giftWrapping: false }, unknown: { giftNote: "retry", giftWrapping: false } },
     query: "", banner: { clientSecrets: ["paid", "done", "unknown"].map(id => ({ sellerId: id, sessionId: "cs_" + id })) },
     read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
     rollback: ({ sessionIds }) => {
@@ -3036,7 +3129,7 @@ test("a repeated cancel sends only unresolved shops and preserves a paid shop", 
   const cancel = () => f.view().find(n => n.props.children === "Cancel checkout").props.onClick();
   cancel();
   await flush();
-  assert.deepEqual(edits.gifts, { done: { giftNote: "restored" }, unknown: { giftNote: "retry" } });
+  assert.deepEqual(edits.gifts, { done: { giftNote: "restored", giftWrapping: false }, unknown: { giftNote: "retry", giftWrapping: false } });
   cancel();
   await flush();
   assert.deepEqual(sent, [["cs_paid", "cs_done", "cs_unknown"], ["cs_unknown"]]);
@@ -3084,10 +3177,10 @@ test("a paid maker loses its gift draft before the next form, even if checkout s
 
 for (const processing of [true, false]) {
   test(`a status check retires only confirmed gift drafts while another payment is ${processing ? "processing" : "open"}`, async t => {
-    const keep = { giftNote: "next" };
+    const keep = { giftNote: "next", giftWrapping: false };
     const edits = {
       query: "step=payment", read: () => response({ items: [line] }),
-      gifts: { earlier: { giftNote: "done" }, shop: keep },
+      gifts: { earlier: { giftNote: "done", giftWrapping: false }, shop: keep },
     };
     const f = cartScreen(t, [line], () => response({
       ...openCart, completedSessionIds: ["cs_paid"], completedSellerIds: ["earlier"],
@@ -3102,7 +3195,7 @@ for (const processing of [true, false]) {
 }
 
 test("resume group integrity blocks an older server's second form for a paid shop", async t => {
-  const drafts = { shop: { giftNote: "open" }, other: { giftNote: "keep" } };
+  const drafts = { shop: { giftNote: "open", giftWrapping: false }, other: { giftNote: "keep", giftWrapping: false } };
   const cancelled = [];
   const edits = {
     query: "step=payment", read: () => response({ items: [line] }), gifts: drafts,
@@ -3130,13 +3223,13 @@ test("resume group integrity blocks an older server's second form for a paid sho
 test("an unrelated paid-only lookup never clears a draft even with a seller hint", async t => {
   const edits = {
     query: "step=payment", read: () => response({ items: [line] }),
-    gifts: { earlier: { giftNote: "different order" } },
+    gifts: { earlier: { giftNote: "different order", giftWrapping: false } },
   };
   const f = cartScreen(t, [line], () => response({ ...paidCart, completedSellerIds: ["earlier"] }), edits);
   f.view();
   await flush();
   assert.ok(recentReceipt(f));
-  assert.deepEqual(edits.gifts, { earlier: { giftNote: "different order" } });
+  assert.deepEqual(edits.gifts, { earlier: { giftNote: "different order", giftWrapping: false } });
 });
 
 test("resuming after one payment keeps shop numbering through the remaining forms", async t => {
@@ -3361,7 +3454,7 @@ function largeCart(t, count = 11, query = "", lookup = null) {
       const sessionId = "cs_" + body.sellerId;
       return response({ sessionId, clientSecret: sessionId + "_secret_fixture" });
     },
-    gifts: { m0: { giftNote: "keep" }, m1: { giftNote: "send" } },
+    gifts: { m0: { giftNote: "keep", giftWrapping: false }, m1: { giftNote: "send", giftWrapping: false } },
   };
   const f = cartScreen(t, items, lookup, edits);
   const choices = () => f.view().filter(n => n.type === "input" && n.props.type === "checkbox");
@@ -3398,12 +3491,12 @@ test("large cart checks out only explicitly selected makers and keeps the other 
   const first = f.view().find(n => n.type === "panel").props;
   first.onComplete();
   await flush();
-  assert.deepEqual(f.edits.gifts, { m0: { giftNote: "keep" } });
+  assert.deepEqual(f.edits.gifts, { m0: { giftNote: "keep", giftWrapping: false } });
   assert.equal(f.view().some(n => n.props.role === "status" && /earlier checkout/.test(n.props.children)), false);
   first.onComplete();
   f.view().find(n => n.type === "panel").props.onComplete();
   assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_m10&session_ids=cs_m1");
-  assert.deepEqual(f.edits.gifts, { m0: { giftNote: "keep" } });
+  assert.deepEqual(f.edits.gifts, { m0: { giftNote: "keep", giftWrapping: false } });
 });
 
 test("a full cart cannot select an eleventh maker or bypass selection through an address link", async t => {
@@ -3474,7 +3567,7 @@ test("reloading a large cart cannot retain paid notes by guessing the former sel
   const edits = {
     query: "step=payment",
     read: () => response({ items, checkoutAvailability: { newCheckoutEnabled: true } }),
-    gifts: { shop: { giftNote: "private" } },
+    gifts: { shop: { giftNote: "private", giftWrapping: false } },
   };
   const f = cartScreen(t, items, () => response(openCart), edits);
   f.view();
@@ -4353,7 +4446,7 @@ for (const mode of ["complete", "partial", "legacy", "overlap", "missing paid id
     }));
     const edits = {
       query: "step=payment", read: () => response({ items }),
-      gifts: { earlier: { giftNote: "paid" }, shop: { giftNote: "current" }, skipped: keep, removed: keep },
+      gifts: { earlier: { giftNote: "paid", giftWrapping: false }, shop: { giftNote: "current", giftWrapping: false }, skipped: keep, removed: keep },
     };
     let lookup = { ...openCart, completedSessionIds: ["cs_paid"],
       completedSellerIds: mode === "missing paid identity" ? undefined : mode === "bad identity" ? [null] : ["earlier"],
@@ -4379,7 +4472,7 @@ for (const initial of ["already_completed", "expire_failed"]) {
     const sent = [];
     const edits = {
       query: "", banner: separateHolds,
-      gifts: { maker: { giftNote: "paid" }, second: { giftNote: "pending" }, other: { giftNote: "keep" } },
+      gifts: { maker: { giftNote: "paid", giftWrapping: false }, second: { giftNote: "pending", giftWrapping: false }, other: { giftNote: "keep", giftWrapping: false } },
       read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
       rollback: ({ sessionIds }) => {
         sent.push(sessionIds);
@@ -4412,10 +4505,10 @@ for (const initial of ["already_completed", "expire_failed"]) {
     await check({ ...paidCart, completedSessionIds: [], processingSessions: [remaining] });
     assert.ok(f.view().some(n => String(n.props.children).includes("a payment is processing")));
     assert.ok(!f.view().some(n => n.props.children === "Cancel open checkouts"));
-    assert.deepEqual(edits.gifts, { second: { giftNote: "pending" }, other: { giftNote: "keep" } });
+    assert.deepEqual(edits.gifts, { second: { giftNote: "pending", giftWrapping: false }, other: { giftNote: "keep", giftWrapping: false } });
     await check({ ...paidCart, completedSessionIds: ["cs_two"] });
     assert.ok(f.view().some(n => n.props.title === "You paid for separate checkouts"));
-    assert.deepEqual(edits.gifts, { other: { giftNote: "keep" } });
+    assert.deepEqual(edits.gifts, { other: { giftNote: "keep", giftWrapping: false } });
     assert.deepEqual(sent, [["cs_one", "cs_two"]]);
   });
 }
@@ -4519,7 +4612,7 @@ for (const path of ["processing", "Back to shipping", "unrelated result"]) {
     const edits = {
       query: back ? "step=payment" : "", banner,
       read: () => response({ items }),
-      gifts: { shop: { giftNote: "paid" }, released: { giftNote: "keep" } },
+      gifts: { shop: { giftNote: "paid", giftWrapping: false }, released: { giftNote: "keep", giftWrapping: false } },
       rollback: () => response({ ok: false, results: [
         { sessionId: "cs_open", status: "failed", reason: back ? "already_paid" : "already_completed" },
         { sessionId: "cs_other", status: "restored" },
@@ -4540,7 +4633,7 @@ for (const path of ["processing", "Back to shipping", "unrelated result"]) {
       await click("Check payment status");
     }
     assert.match(f.navigation.at(-1), /^\/checkout\/success\?session_id=/);
-    assert.deepEqual(edits.gifts, path === "unrelated result" ? {} : { released: { giftNote: "keep" } });
+    assert.deepEqual(edits.gifts, path === "unrelated result" ? {} : { released: { giftNote: "keep", giftWrapping: false } });
   });
 }
 

@@ -96,7 +96,7 @@ function creationFixture(kind, response, ports = {}) {
     accountSignal: new AbortController().signal, routeActiveRef: { current: true },
     choosingMakers: false, hasBlockingCartChange: false,
     groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", subtotalCents: 12500, items: [{ listing: {} }] }],
-    selectedRates: { "fixture-maker": { objectId: "fixture-rate", token: "fixture-token" } }, giftBySeller: {},
+    selectedRates: { "fixture-maker": { objectId: "fixture-rate", token: "fixture-token" } }, viewerId: "clerk", giftBySeller: {},
     interruptedStep: { current: null }, checkoutAttemptRef: { current: 0 }, newCheckoutGroupId: () => "fixture-group",
     effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
     clearCompletedCheckoutSessions: record("clearCompleted"), router: { replace: record("navigate") },

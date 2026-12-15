@@ -14,6 +14,8 @@ const {
   clearCartCheckoutSecrets,
   clearCartSessionStorage,
   readCartSessionJson,
+  restoreCartGifts,
+  saveCartGifts,
   writeCartSessionJson,
 } = await import("../src/lib/cartSessionStorage.ts");
 const {
@@ -75,6 +77,25 @@ describe("local account state cleanup", () => {
     assert.equal(storage.getItem(CART_GIFTS_KEY), null);
   });
 
+  it("does not restore malformed choices or carry a signed-in draft to a guest", t => {
+    const previous = globalThis.window;
+    const storage = memoryStorage();
+    globalThis.window = { sessionStorage: storage };
+    t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+    const valid = { giftNote: "Keep", giftWrapping: false };
+    saveCartGifts("a", { one: valid, two: null, three: { giftNote: "x", giftWrapping: "false" },
+      four: { giftNote: "x".repeat(201), giftWrapping: true } });
+    assert.deepEqual(restoreCartGifts("a"), { one: valid });
+    assert.deepEqual(restoreCartGifts(null), {});
+    assert.equal(storage.getItem(CART_GIFTS_KEY), null);
+    saveCartGifts(null, { one: valid });
+    assert.deepEqual(restoreCartGifts("a"), { one: valid });
+    assert.deepEqual(restoreCartGifts("b"), {});
+    Object.defineProperty(window, "sessionStorage", { get() { throw new Error("blocked"); } });
+    assert.doesNotThrow(() => saveCartGifts("a", { one: valid }));
+    assert.deepEqual(restoreCartGifts("a"), {});
+  });
+
   it("clears anonymous cart and all cart session PII on sign-out cleanup", () => {
     const localStorage = memoryStorage();
     const sessionStorage = memoryStorage();
@@ -110,7 +131,7 @@ describe("local account state cleanup", () => {
     assert.doesNotMatch(cartPage, /writeCartSessionJson\(CART_RATES_KEY/);
     assert.doesNotMatch(cartPage, /readCartSessionJson<ShippingAddress/);
     assert.doesNotMatch(cartPage, /readCartSessionJson<Record<string, SelectedShippingRate>>/);
-    assert.match(cartPage, /<CartPage key=\{generation\}/);
+    assert.match(cartPage, /<CartPage key=\{[^}]*generation[^>]+viewerId/);
     assert.match(cartPage, /accountSignal\.addEventListener\("abort", handleLocalAccountStateCleared\)/);
   });
 
