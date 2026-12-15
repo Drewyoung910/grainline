@@ -25,10 +25,10 @@ async function renderOnboarding({ allowed, localChargesEnabled = false }) {
       sellerDeliveryReady: (settings) => settings.allowLocalPickup === true,
     },
     "@/lib/stripe": {
-      stripe: { accounts: { retrieve: async () => { stripeCalls += 1; return { charges_enabled: true }; } } },
+      stripe: { accounts: { retrieve: async () => { stripeCalls += 1; return { id: "acct_1", charges_enabled: true }; } } },
     },
     "@/lib/stripeWebhookMirror": {
-      mirrorStripeChargesEnabled: async ({ chargesEnabled }) => ({ matched: true, chargesEnabled }),
+      mirrorStripeChargesEnabled: async ({ account }) => ({ matched: true, chargesEnabled: account.charges_enabled, sellerId: "seller-1" }),
     },
     "@/lib/ratelimit": {
       stripeConnectRatelimit: "stripe-connect",

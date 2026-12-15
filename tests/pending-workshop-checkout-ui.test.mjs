@@ -1,3 +1,5 @@
+import * as rollbackConcurrency from "../src/lib/concurrency.ts";
+import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
 import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
 import * as handles from "../src/lib/checkoutSessionHandle.ts";
 import assert from "node:assert/strict";
@@ -348,6 +350,8 @@ async function buyNowBack(t, { closeDuringCreation = false, pageHide = false, la
 async function rollbackReply(f, session, buyerId = "buyer") {
   const actions = [];
   const { POST } = loadWithStubs(source("src/app/api/cart/checkout/rollback/route.ts"), {
+    "@/lib/concurrency": rollbackConcurrency,
+    "@/lib/checkoutRequest": checkoutRequest,
     "@/lib/checkoutStockReservationRepairState": repair,
     zod: await import("zod"),
     "@/lib/checkoutSessionHandle": handles,
@@ -359,14 +363,15 @@ async function rollbackReply(f, session, buyerId = "buyer") {
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
     "@/lib/stripe": { stripe: { checkout: { sessions: {
-      retrieve: async (id) => ({ id, mode: "payment", ui_mode: "embedded", ...session, metadata: { buyerId } }),
+      retrieve: async (id) => ({ id, mode: "payment", ui_mode: "embedded", livemode: false, ...session, metadata: { buyerId, checkoutReservationId: "reservation" } }),
       expire: async (id) => {
         actions.push(["expire", id]);
-        return { id, status: "expired", payment_status: "unpaid" };
+        return { id, mode: "payment", ui_mode: "embedded", livemode: false, metadata: { buyerId, checkoutReservationId: "reservation" }, status: "expired", payment_status: "unpaid" };
       },
     } } } },
     "@/lib/checkoutStockRestore": { restoreBuyerExpiredCheckoutStockOnce: async (input) => {
       actions.push(["restore", input.sessionId, input.buyerId]);
+      return "restored";
     } },
   });
   const { body, method, headers } = f.requests.find((r) => r.url.endsWith("/rollback"));

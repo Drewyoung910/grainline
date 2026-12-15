@@ -39,16 +39,17 @@ export async function GET() {
 
   try {
     const account = await stripe.accounts.retrieve(seller.stripeAccountId);
-    const chargesEnabled = account.charges_enabled ?? false;
     const mirrorResult = await mirrorStripeChargesEnabled({
       accountId: seller.stripeAccountId,
-      chargesEnabled,
+      account,
+      expectedSellerId: seller.id,
       route: "/api/stripe/connect/status",
     });
 
+    if (!mirrorResult.matched || mirrorResult.sellerId !== seller.id) throw new Error("Stripe account link changed");
     return privateJson({
       hasStripeAccount: true,
-      chargesEnabled: mirrorResult.matched ? mirrorResult.chargesEnabled : chargesEnabled,
+      chargesEnabled: mirrorResult.chargesEnabled,
     });
   } catch (error) {
     logServerError(error, {

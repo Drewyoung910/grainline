@@ -277,13 +277,13 @@ export default async function SellerSettingsPage({
     try {
       const { stripe } = await import("@/lib/stripe");
       const account = await stripe.accounts.retrieve(currentRow.stripeAccountId);
-      const chargesEnabled = account.charges_enabled ?? false;
       const mirrorResult = await mirrorStripeChargesEnabled({
         accountId: currentRow.stripeAccountId,
-        chargesEnabled,
+        account,
+        expectedSellerId: seller.id,
         route: "/dashboard/seller",
       });
-      if (mirrorResult.matched) {
+      if (mirrorResult.matched && mirrorResult.sellerId === seller.id) {
         currentRow = { ...currentRow, chargesEnabled: mirrorResult.chargesEnabled };
       }
     } catch (error) {

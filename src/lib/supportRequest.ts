@@ -1,3 +1,4 @@
+import { codePointLength } from "./textLength.ts";
 import { normalizeUserText, truncateText } from "./sanitize.ts";
 
 export type SupportRequestKind = "support" | "data_request";
@@ -43,7 +44,7 @@ const EMAIL_CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
 
 function normalizeEmailAddress(email: string | null | undefined): string | null {
   const normalized = normalizeUserText(email ?? "").trim().normalize("NFC").toLowerCase();
-  if (!normalized || EMAIL_CONTROL_CHARS.test(normalized) || !SUPPORT_EMAIL_PATTERN.test(normalized)) {
+  if (!normalized || normalized.length > 254 || EMAIL_CONTROL_CHARS.test(normalized) || !SUPPORT_EMAIL_PATTERN.test(normalized)) {
     return null;
   }
   return normalized;
@@ -65,8 +66,10 @@ function cleanOptionalText(value: unknown, maxLength: number): string | null {
   return cleaned || null;
 }
 
-function cleanRequiredText(value: unknown, maxLength: number): string {
-  return typeof value === "string" ? truncateText(sanitizeText(value), maxLength).trim() : "";
+// Required text can contain a request or the record of how it was
+// resolved. Reject an oversized submission instead of losing the end.
+function cleanRequiredText(value: unknown): string {
+  return typeof value === "string" ? sanitizeText(value) : "";
 }
 
 export function normalizeSupportRequest(
@@ -90,8 +93,10 @@ export function normalizeSupportRequest(
   const topic = typeof input.topic === "string" && allowedTopics.has(input.topic)
     ? input.topic
     : "other";
-  const message = cleanRequiredText(input.message, 4000);
-  if (message.length < 10) return { ok: false, error: "Add a few details so we can help." };
+  const message = cleanRequiredText(input.message);
+  const length = codePointLength(message);
+  if (length > 4000) return { ok: false, error: "Keep your message within 4,000 characters." };
+  if (length < 10) return { ok: false, error: "Add a few details so we can help." };
 
   return {
     ok: true,
@@ -143,8 +148,12 @@ export function supportRequestEmailNotificationState(input: {
 export function normalizeSupportRequestClosureEvidence(
   value: unknown,
 ): { ok: true; evidence: string } | { ok: false; error: string } {
-  const evidence = cleanRequiredText(value, SUPPORT_REQUEST_CLOSURE_EVIDENCE_MAX_CHARS);
-  if (evidence.length < SUPPORT_REQUEST_CLOSURE_EVIDENCE_MIN_CHARS) {
+  const evidence = cleanRequiredText(value);
+  const length = codePointLength(evidence);
+  if (length > SUPPORT_REQUEST_CLOSURE_EVIDENCE_MAX_CHARS) {
+    return { ok: false, error: "Keep closure evidence within 4,000 characters." };
+  }
+  if (length < SUPPORT_REQUEST_CLOSURE_EVIDENCE_MIN_CHARS) {
     return { ok: false, error: "Add closure evidence before closing this data request." };
   }
   return { ok: true, evidence };

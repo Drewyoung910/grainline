@@ -102,7 +102,9 @@ test("ops-health consumes only the fixed aggregate and returns unhealthy on Orde
 });
 
 test("staff navigation surfaces the existing review queue count on desktop and mobile", () => {
-  assert.match(adminLayout, /readStaffOrderPage\(user\.id, "REVIEW_NEEDED", 1, 1,/);
+  const counts = readFileSync("src/lib/adminQueueCounts.ts", "utf8");
+  assert.match(adminLayout, /reviewNeededForRequest\(user\.id\)/);
+  assert.match(counts, /readStaffOrderPage\(actorId, "REVIEW_NEEDED", 1, 1, getOrderStaffReadClient\(\)\)/);
   assert.match(adminLayout, /reviewNeededOrderCount = reviewNeededOrders\.totalCount/);
   assert.match(adminLayout, /reviewNeededOrderCount > 99 \? "99\+" : reviewNeededOrderCount/);
   assert.match(adminMobileNav, /badgeKey: "reviewNeededOrderCount"/);

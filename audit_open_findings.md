@@ -1,5 +1,13 @@
 # Grainline Open Audit Findings
 
+## 2026-12-15 — Follow-up candidate above PR 844
+
+- Messaging and form work at 27abdc5ee keeps drafts on uncertain sends, validates attachment paths and prevents pending actions from firing again. The first fixture lacked the Next navigation and React context ports. After correcting it, 1,321 selected checks passed.
+- The reporting integration first failed ten checks. It now includes the corresponding Case, checkout repair, Connect and scheduled job outcomes. A failed finalization is distinct from a confirmed payment missing its order. Account cleanup and the scheduled sweep share the same bounded repair code. Keep buyer cancellation limited to an embedded session on both reads. A regression test caught the missing mode check in the rehearsal.
+- Stripe status must match the account retrieved. The seller link path rechecks the active association. Validate reassignment, slow provider replies, concurrent staff changes, and expiry versus webhook completion with test accounts before release.
+- Local follow-up verification passed 1,463 selected checks, TypeScript and scoped lint. Additional source-package checks required restoring tracked proof scripts and docs in the local harness. No changes to migrations, credentials or switches. The measurement design is a proposal. Keep optional counters and draft SQL disabled. Shipping quote collection, remaining delivery, access and privacy work are not complete.
+- Release status is independent of test counts. The checkout PR checks do not cover these follow-up commits.
+
 ## 2026-12-15 — Integration in progress, [PR 844](https://github.com/Drewyoung910/grainline/pull/844)
 
 Base 545ce55c9. This record supersedes the separate-branch status below. It does not establish release or deployment.

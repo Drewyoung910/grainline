@@ -1,7 +1,9 @@
+import * as staffForm from "../src/lib/staffFormText.ts";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import * as support from "../src/lib/supportRequest.ts";
 import {
   ADMIN_PIN_COOKIE_NAME, ADMIN_PIN_MAX_AGE_SECONDS,
   createAdminPinSessionCookieValue, verifyAdminPinCookieValue,
@@ -93,6 +95,7 @@ const pages = [
   ["broadcasts/page.tsx", "prisma.sellerBroadcast.count("],
   ["verification/page.tsx", "makerVerificationStaffPendingPage("],
   ["audit/page.tsx", "adminAuditLogStaffCount("],
+  ["metrics/page.tsx", "getCachedHomepageStats("],
   ["users/page.tsx", "userStaffDirectoryCount("],
   ["reviews/page.tsx", "prisma.review.count("],
   ["review/page.tsx", "sellerProfileStaffListingReviewQueue("],
@@ -146,9 +149,8 @@ test("support status actions use the PIN-verified local actor for one bounded tr
       },
     },
     "@/lib/supportRequestState": { isSupportRequestStatus: () => true },
-    "@/lib/supportRequest": {
-      normalizeSupportRequestClosureEvidence: () => ({ ok: true, evidence: "e".repeat(40) }),
-    },
+    "@/lib/staffFormText": staffForm,
+    "@/lib/supportRequest": support,
     "@/lib/supportRequestAccess": {
       transitionSupportRequest: async (input) => { calls.push(input); return "updated"; },
     },
@@ -156,6 +158,15 @@ test("support status actions use the PIN-verified local actor for one bounded tr
     "next/cache": { revalidatePath: (path) => calls.push(path) },
   });
   const formData = new FormData();
+  const submit = () => action.setSupportRequestStatus("request-2", "CLOSED", undefined, formData);
+  for (const invalid of ["📦".repeat(20), "e".repeat(4001), "e".repeat(40) + "\0", new File(["details"], "ticket")]) {
+    formData.set("closureEvidence", invalid);
+    assert.equal((await submit()).ok, false);
+  }
+  formData.set("closureEvidence", "e".repeat(40));
+  formData.append("closureEvidence", "other");
+  assert.equal((await submit()).ok, false);
+  assert.deepEqual(calls, []);
   formData.set("closureEvidence", "e".repeat(40));
   assert.deepEqual(
     await action.setSupportRequestStatus("request-2", "CLOSED", undefined, formData),
@@ -186,7 +197,7 @@ test("every sensitive admin page returns the existing challenge before its data 
     const Page = loadSubject(path, {
       "react/jsx-runtime": { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
       "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {
-        assert.equal(role, ["audit/page.tsx", "users/page.tsx"].includes(relative) ? "ADMIN" : undefined);
+        assert.equal(role, ["audit/page.tsx", "metrics/page.tsx", "users/page.tsx"].includes(relative) ? "ADMIN" : undefined);
         guarded++; return null;
       } },
       "@/components/AdminPinGate": { __esModule: true, default: PinGate },

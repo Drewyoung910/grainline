@@ -4,7 +4,7 @@
 import React, { useLayoutEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, User, Star, MessageCircle } from "@/components/icons";
+import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, BarChart, User, Star, MessageCircle } from "@/components/icons";
 import { isAdminNavItemActive } from "@/lib/adminNavState";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 
@@ -27,6 +27,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/admin/reviews",       label: "Reviews",    Icon: Star },
   { href: "/admin/reports",      label: "Reports",    Icon: AlertTriangle, badgeKey: "openReportCount" as const },
   { href: "/admin/support",      label: "Support",    Icon: MessageCircle, badgeKey: "openSupportRequestCount" as const },
+  { href: "/admin/metrics",      label: "Metrics",    Icon: BarChart, adminOnly: true },
   { href: "/admin/users",        label: "Users",      Icon: User, adminOnly: true },
   { href: "/admin/audit",        label: "Audit",      Icon: Shield, adminOnly: true },
 ];
@@ -73,6 +74,7 @@ export default function AdminMobileNav(counts: Counts) {
           <Link
             key={href}
             href={href}
+            prefetch={href === "/admin/metrics" ? false : undefined}
             aria-current={active ? "page" : undefined}
             className={`relative flex flex-col items-center gap-0.5 px-3 py-2 rounded-lg min-w-[56px] min-h-[44px] justify-center
               ${active
