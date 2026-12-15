@@ -309,12 +309,12 @@ function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
 
 // Both sign-in and Undo restore missing options. Never turn a retry into
 // an incremental Add, including on a server predating the restore contract.
-async function restoreAccountLine(listingId: string, quantity: number, selectedVariantOptionIds?: string[]) {
+async function restoreAccountLine(viewerId: string | null, listingId: string, quantity: number, selectedVariantOptionIds?: string[]) {
   const res = await fetch("/api/cart/add", {
     redirect: "error",
     signal: checkoutSignal("standard"),
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
     body: JSON.stringify({ restore: { listingId, quantity, selectedVariantOptionIds } }),
   });
   const data = await res.json().catch(() => null);
@@ -324,6 +324,7 @@ async function restoreAccountLine(listingId: string, quantity: number, selectedV
   return {
     ok: res.ok,
     status: res.status,
+    accountChanged: res.status === 409 && data.code === "ACCOUNT_CHANGED",
     keptAccountQuantity: data.keptAccountQuantity === true,
     error: typeof data.error === "string" ? data.error : undefined,
     addable: typeof data.addable === "number" ? data.addable : null,
@@ -335,7 +336,9 @@ async function restoreAccountLine(listingId: string, quantity: number, selectedV
 async function mergeAnonymousCartIntoAccount(
   items: AnonymousCartItem[],
   accountSignal: AbortSignal,
+  viewerId: string | null,
 ): Promise<{
+  accountChanged: boolean;
   mergedCount: number;
   rejectedCount: number;
   retryableFailure: boolean;
@@ -345,10 +348,15 @@ async function mergeAnonymousCartIntoAccount(
 }> {
   let keptAccountQuantity = false;
   let reducedForStock = false;
+  let accountChanged = false;
   const result = await mergeAnonymousCartItemsToAccount(items, async (item) => {
     return addAnonymousCartItemWithStockFallback(item, async quantity => {
       accountSignal.throwIfAborted();
-      const attempt = await restoreAccountLine(item.listingId, quantity, item.selectedVariantOptionIds);
+      // Other workers may still be finishing their first batch. Do not
+      // dispatch queued lines or stock retries once one detects a switch.
+      if (accountChanged) return { ok: false, status: 409, addable: null, inCart: 0, lineInCart: 0 };
+      const attempt = await restoreAccountLine(viewerId, item.listingId, quantity, item.selectedVariantOptionIds);
+      if (attempt.accountChanged) accountChanged = true;
       if (attempt.ok) {
         if (attempt.keptAccountQuantity) keptAccountQuantity = true;
         else if (quantity < item.quantity) reducedForStock = true;
@@ -373,7 +381,7 @@ async function mergeAnonymousCartIntoAccount(
       else clearAnonymousCart();
     }
   }
-  return { ...result, keptAccountQuantity, reducedForStock };
+  return { ...result, keptAccountQuantity, reducedForStock, accountChanged };
 }
 
 type CheckoutRollbackResult = {
@@ -395,6 +403,7 @@ type ResumeCheckoutResult =
 async function rollbackCheckoutSessions(
   sessionIds: string[],
   accountSignal: AbortSignal,
+  viewerId: string | null,
 ): Promise<CheckoutRollbackResult> {
   const uniqueSessionIds = [...new Set(sessionIds.filter(Boolean))];
   if (uniqueSessionIds.length === 0) {
@@ -429,9 +438,16 @@ async function rollbackCheckoutSessions(
         signal: checkoutSignal("payment", accountSignal),
         method: "POST",
         keepalive: true,
-        headers: { "content-type": "application/json" },
+        headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
         body: JSON.stringify({ sessionIds: batchSessionIds }),
       });
+      if (response.status === 401 || response.status === 409) {
+        // No authenticated result for this batch. Leave it and every
+        // remaining session unresolved for the original buyer.
+        allRestored = false;
+        for (const id of uniqueSessionIds.slice(offset)) retrySessionIds.add(id);
+        break;
+      }
       if (response.ok) result = await response.json().catch(() => null);
     } catch {
       // Best effort; the Stripe expiration webhook is still a fallback.
@@ -1207,7 +1223,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
     if (heldActionRef.current || held.processingSessionIds || !routeActiveRef.current) return false;
     heldActionRef.current = "release";
     try {
-      const rollback = await rollbackCheckoutSessions([...held.sessionIds], accountSignal);
+      const rollback = await rollbackCheckoutSessions([...held.sessionIds], accountSignal, viewerId);
       if (!routeActiveRef.current || accountSignal.aborted) return false;
       const finished = new Set([...completedSessionIds, ...rollback.completedSessionIds]);
       const remaining = remainingCheckoutHold(held, rollback);
@@ -1448,7 +1464,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
       applyCheckoutAvailability(data);
 
       if (mode === "restore" && anonymousItems.length > 0) {
-        const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems, accountSignal);
+        const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems, accountSignal, viewerId);
         if (accountSignal.aborted) return;
         // A restore already sent may have committed even after this load
         // became obsolete. Notify counts, but don't overwrite the new page.
@@ -1456,6 +1472,10 @@ function CartPage({ resetCart, afterClear, viewerId }: {
           notifyCartUpdated();
         }
         if (isStale()) return;
+        if (mergeResult.accountChanged) {
+          setAccountChanged(true);
+          return;
+        }
         if (mergeResult.retryableFailure) {
           setCartLoadFailed(true);
           setError(
@@ -1552,10 +1572,11 @@ function CartPage({ resetCart, afterClear, viewerId }: {
         redirect: "error",
         signal: checkoutSignal("standard", accountSignal),
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
         body: JSON.stringify(body),
       });
       const data = await res.json();
+      if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") setAccountChanged(true);
       if (res.ok && data?.ok === true) return { ok: true } as const;
       if (!res.ok && typeof data?.error === "string") return { ok: false, error: data.error } as const;
     } catch {
@@ -1680,7 +1701,11 @@ function CartPage({ resetCart, afterClear, viewerId }: {
         let message: string | undefined;
         let keptQuantity = false;
         try {
-          const result = await restoreAccountLine(removed.listing.id, removed.quantity, removed.selectedVariantOptionIds ?? []);
+          const result = await restoreAccountLine(viewerId, removed.listing.id, removed.quantity, removed.selectedVariantOptionIds ?? []);
+          if (result.accountChanged) {
+            if (routeActiveRef.current && !accountSignal.aborted) setAccountChanged(true);
+            return;
+          }
           if (!result.ok) message = result.error || "Could not put that item back.";
           else keptQuantity = result.keptAccountQuantity;
         } catch {
@@ -2541,7 +2566,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
     } catch (e) {
       const message = (e as Error).message;
       if (openedSessionIds.length > 0 && !accountSignal.aborted) {
-        cleanup = await rollbackCheckoutSessions(openedSessionIds, accountSignal);
+        cleanup = await rollbackCheckoutSessions(openedSessionIds, accountSignal, viewerId);
       }
       if (attempt !== checkoutAttemptRef.current) return;
       if (awaitingSellerId || secrets.length !== openedSessionIds.length ||
@@ -2600,7 +2625,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
         // A late success also owns a reservation. Never expire a reused session
         // or repeat a cleanup already started for an earlier shop.
         if (openedSessionIds.length && !cleanup) {
-          cleanup = await rollbackCheckoutSessions(openedSessionIds, accountSignal);
+          cleanup = await rollbackCheckoutSessions(openedSessionIds, accountSignal, viewerId);
         }
         if (interruptedStep.current && routeActiveRef.current && !accountSignal.aborted) {
           const target = interruptedStep.current;
@@ -2640,6 +2665,7 @@ function CartPage({ resetCart, afterClear, viewerId }: {
           .map((entry) => entry.sessionId)
           .filter((sessionId) => !completedSessionIds.has(sessionId)),
         accountSignal,
+        viewerId,
       );
       if (!routeActiveRef.current || accountSignal.aborted) return;
       if (pending.completed && !rollback.completedSessionIds.includes(pending.id) &&

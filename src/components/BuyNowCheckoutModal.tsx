@@ -70,14 +70,14 @@ type Props = {
 
 // The order writer can clear the ready lock before the next resume lookup.
 // Keep the exact Session's result, even when the request itself returned 200.
-async function rollbackCheckoutSessions(sessionIds: [string]): Promise<RollbackOutcome> {
+async function rollbackCheckoutSessions(sessionIds: [string], viewerId: string): Promise<RollbackOutcome> {
   try {
     const response = await fetch("/api/cart/checkout/rollback", {
       redirect: "error",
       signal: checkoutSignal("payment"),
       method: "POST",
       keepalive: true,
-      headers: { "content-type": "application/json" },
+      headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
       body: JSON.stringify({ sessionIds }),
     });
     if (!response.ok) return "unknown";
@@ -199,7 +199,7 @@ export default function BuyNowCheckoutModal({
     if (existing) return existing;
 
     setRollingBackSession(true);
-    const rollback = rollbackCheckoutSessions([currentSessionId]);
+    const rollback = rollbackCheckoutSessions([currentSessionId], viewerId);
     rollbackSessionPromiseRef.current = rollback;
     void rollback
       .then((outcome) => {
@@ -224,7 +224,7 @@ export default function BuyNowCheckoutModal({
         if (mountedRef.current) setRollingBackSession(false);
       });
     return rollback;
-  }, [accountSignal]);
+  }, [accountSignal, viewerId]);
 
   const resetCheckoutState = useCallback(
     ({ rollback, keepError = false }: { rollback: boolean; keepError?: boolean }) => {
@@ -492,10 +492,10 @@ export default function BuyNowCheckoutModal({
       const current = activeFormRef.current;
       activeFormRef.current = null;
       if (!accountSignal.aborted && !completedRef.current && current && current.context.origin === "created") {
-        void rollbackCheckoutSessions([current.context.sessionId]);
+        void rollbackCheckoutSessions([current.context.sessionId], viewerId);
       }
     };
-  }, [accountSignal]);
+  }, [accountSignal, viewerId]);
 
   const recheckPayment = useCallback((form: PaymentForm) => {
     if (accountSignal.aborted || !mountedRef.current || !isOpenRef.current ||
@@ -640,7 +640,7 @@ export default function BuyNowCheckoutModal({
         if (data.reused) {
           if (mountedRef.current) historySessionRef.current = { ...context, origin: "resumed" };
         } else if (mountedRef.current) await rollbackEstablishedSession(nextSessionId);
-        else await rollbackCheckoutSessions([nextSessionId]);
+        else await rollbackCheckoutSessions([nextSessionId], viewerId);
         return;
       }
       if (creatingSessionRef.current !== true) {

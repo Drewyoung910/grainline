@@ -3,7 +3,7 @@ import { checkoutSellers, compile, delivery, resumeRoute } from "./helpers/cart-
 import { z as rollbackZod } from "zod";
 import { validCheckoutDestination } from "../src/lib/checkoutAddress.ts";
 import { isPickupRateObjectId } from "../src/lib/shippingQuoteState.ts";
-import { checkoutSignal, checkoutViewerHeaders } from "../src/lib/checkoutRequest.ts";
+import { checkoutSignal, checkoutViewerHeaders, checkoutAccountConflict } from "../src/lib/checkoutRequest.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -236,6 +236,7 @@ function rollbackRoute(sessions) {
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
+    "@/lib/checkoutRequest": { checkoutAccountConflict },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@sentry/nextjs": { captureException() {} },
     zod: { z: rollbackZod },

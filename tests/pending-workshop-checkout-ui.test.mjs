@@ -1,3 +1,4 @@
+import * as guestMerge from "../src/lib/anonymousCartMerge.ts";
 import { checkoutSellers, delivery, resumeRoute } from "./helpers/cart-resume-route.mjs";
 import { isPickupRateObjectId } from "../src/lib/shippingQuoteState.ts";
 import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
@@ -1147,6 +1148,7 @@ async function rollbackReply(f, session, buyerId = "buyer") {
   const actions = [];
   const bound = { mode: "payment", livemode: false, metadata: { buyerId, checkoutReservationId: "reserved" } };
   const { POST } = loadWithStubs(source("src/app/api/cart/checkout/rollback/route.ts"), {
+    "@/lib/checkoutRequest": checkoutRequest,
     "@/lib/concurrency": await import("../src/lib/concurrency.ts"),
     "@/lib/checkoutStockReservationRepairState": await import("../src/lib/checkoutStockReservationRepairState.ts"),
     zod: await import("zod"),
@@ -1154,7 +1156,7 @@ async function rollbackReply(f, session, buyerId = "buyer") {
     "@/lib/httpStatus": await import("../src/lib/httpStatus.ts"),
     "@/lib/requestBody": await import("../src/lib/requestBody.ts"),
     "@/lib/requestOriginGuard": await import("../src/lib/requestOriginGuard.ts"),
-    "@clerk/nextjs/server": { auth: async () => ({ userId: "signed-in" }) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
     "@/lib/stripe": { stripe: { checkout: { sessions: {
@@ -1170,6 +1172,7 @@ async function rollbackReply(f, session, buyerId = "buyer") {
     } },
   });
   const { body, method, headers } = f.requests.find((r) => r.url.endsWith("/rollback"));
+  assert.equal(new Headers(headers).get("X-Checkout-Viewer"), "clerk");
   const res = await POST(new Request("https://example.invalid/api/cart/checkout/rollback", { body, method, headers }));
   assert.equal(res.status, 200);
   assert.match(res.headers.get("cache-control"), /no-store/);
@@ -1497,7 +1500,7 @@ function cartScreen(t, items, lookup, edits) {
   const requests = [], navigation = [];
   const router = { replace: url => navigation.push(url), push: url => navigation.push(url) };
   globalThis.fetch = async (url, init) => {
-    if (edits?.add && url === "/api/cart/add") return edits.add(JSON.parse(init.body));
+    if (edits?.add && url === "/api/cart/add") return edits.add(JSON.parse(init.body), init.headers);
     if (edits?.create && url.endsWith("/checkout-seller")) return edits.create(JSON.parse(init.body), init.headers);
     if (edits?.rollback && url.endsWith("/rollback")) return edits.rollback(JSON.parse(init.body));
     if (edits && url === "/api/cart/update") return edits.update(JSON.parse(init.body), init.signal);
@@ -1550,7 +1553,8 @@ function cartScreen(t, items, lookup, edits) {
     "@/lib/checkoutSuccessState": checkoutSuccess,
     "@/components/Toast": { useToast: () => ({ dismiss, toast: edits?.toast ?? (() => {}) }) },
     "@/components/RollingAmount": { default: "rolling-amount" },
-    "@/lib/anonymousCart": { anonymousCartLineKey, readAnonymousCartItems: () => [] },
+    "@/lib/anonymousCartMerge": guestMerge,
+    "@/lib/anonymousCart": { anonymousCartLineKey, readAnonymousCartItems: () => edits?.guestItems ?? [] },
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String },
     "@clerk/nextjs": { useUser: () => edits?.auth ?? { isLoaded: true, isSignedIn: true, user: { id: "clerk" } } },
     "@/lib/cartSessionStorage": cartStorage,
@@ -5365,3 +5369,46 @@ test("payment recovery defers even the first lookup across browser history", asy
   assert.equal(reads, 2);
   assert.ok(f.requests.every(r => r.url.includes("/resume?")));
 });
+
+test("signed-in Add sends the page account and never confirms an account conflict", async t => {
+  const events = [];
+  const f = fixture(t, "src/components/AddToCartButton.tsx", {
+    viewerId: "original", listingId: "piece", listingTitle: "Chair", loading: false,
+    onLoadingChange: busy => events.push(busy),
+  }, async () => Response.json({ code: "ACCOUNT_CHANGED", error: "Reload first" }, { status: 409 }), {
+    "next/navigation": { useRouter: () => ({ push: assert.fail }) },
+    "@/lib/publicPaths": { publicListingPath: () => "/listing/chair" },
+    "@/components/Toast": { useToast: () => ({ toast: (message, kind) => events.push([message, kind]) }) },
+    "@/lib/cartEvents": { notifyCartUpdated: assert.fail },
+    "@/lib/flyToCart": { flyToCart: assert.fail },
+  });
+  await f.render().props.onClick();
+  assert.equal(f.requests.length, 1);
+  assert.equal(new Headers(f.requests[0].headers).get("X-Checkout-Viewer"), "original");
+  assert.equal(f.requests[0].redirect, "error");
+  assert.deepEqual(events, [true, ["Reload first", "error"], false]);
+});
+
+for (const conflictAt of ["read", "restore"]) {
+  test("cart change during guest transfer stops at " + conflictAt, async t => {
+    const seen = [];
+    const mismatch = () => response({ code: "ACCOUNT_CHANGED" }, 409);
+    const edits = {
+      guestItems: [{ lineKey: "chair", listingId: "chair", quantity: 1, snapshot: { title: "Chair" } }],
+      query: "",
+      read() {
+        seen.push("read");
+        return conflictAt === "read" ? mismatch() : response({ items: [], checkoutAvailability: { newCheckoutEnabled: true } });
+      },
+      add(body, headers) {
+        seen.push([body.restore.listingId, new Headers(headers).get("X-Checkout-Viewer")]);
+        return mismatch();
+      },
+    };
+    const f = cartScreen(t, [], assert.fail, edits);
+    f.view();
+    await flush();
+    assert.ok(f.view().some(n => n.props.title === "Your account changed"));
+    assert.deepEqual(seen, conflictAt === "read" ? ["read"] : ["read", ["chair", "clerk"]]);
+  });
+}

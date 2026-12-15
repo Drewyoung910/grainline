@@ -14,6 +14,7 @@ const snapshot = id => ({
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
 const common = {
+  "@/lib/checkoutRequest": await import("../src/lib/checkoutRequest.ts"),
   zod: await import("zod"),
   "@/lib/concurrency": concurrency,
   "@/lib/checkoutStockReservationRepairState": policy,
@@ -76,9 +77,9 @@ function fixture({ read = snapshot, expire = id => ({ ...snapshot(id), status: "
     calls, released, finalized, alerts, claims, peak: () => peak,
     repair: source => source === "cron" ? service.restoreStaleCheckoutStockReservations()
       : service.repairClaimedCheckoutStockReservations(claims, source),
-    async cancel(sessionIds = ids.slice(0, 20), signal) {
+    async cancel(sessionIds = ids.slice(0, 20), signal, headers) {
       const res = await POST(new Request("https://example.invalid/api/cart/checkout/rollback", {
-        method: "POST", body: JSON.stringify({ sessionIds }), signal,
+        method: "POST", body: JSON.stringify({ sessionIds }), signal, headers,
       }));
       return { status: res.status, body: await res.json() };
     },
@@ -237,3 +238,12 @@ for (const source of ["cron", "account"]) {
     assert.equal(cronRunPartialIssueSummary(result).count, 50);
   });
 }
+
+test("a different account cannot start cancellation or trigger a provider lookup", async () => {
+  const f = fixture();
+  const reply = await f.cancel([ids[0]], undefined, { "X-Checkout-Viewer": "previous" });
+  assert.equal(reply.status, 409);
+  assert.equal(reply.body.code, "ACCOUNT_CHANGED");
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.released, []);
+});

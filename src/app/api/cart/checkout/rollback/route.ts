@@ -1,3 +1,4 @@
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { auth } from "@clerk/nextjs/server";
 import * as Sentry from "@sentry/nextjs";
 import type Stripe from "stripe";
@@ -55,6 +56,9 @@ export async function POST(req: Request) {
     const { userId } = await auth();
     if (!userId)
       return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+
+    const accountConflict = checkoutAccountConflict(req, userId);
+    if (accountConflict) return accountConflict;
 
     const me = await ensureUserByClerkId(userId);
     const rl = await safeRateLimit(cartMutationRatelimit, me.id);

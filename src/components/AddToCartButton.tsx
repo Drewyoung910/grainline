@@ -7,12 +7,13 @@ import { addAnonymousCartItem, type AnonymousCartSnapshot } from "@/lib/anonymou
 import { notifyCartUpdated } from "@/lib/cartEvents";
 import { publicListingPath } from "@/lib/publicPaths";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
+import { checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import { flyToCart } from "@/lib/flyToCart";
 
 export default function AddToCartButton({
   listingId,
   listingTitle,
-  signedIn,
+  viewerId,
   loading,
   onLoadingChange,
   className = "",
@@ -23,7 +24,7 @@ export default function AddToCartButton({
 }: {
   listingId: string;
   listingTitle: string;
-  signedIn: boolean;
+  viewerId: string | null;
   loading: boolean;
   onLoadingChange: (loading: boolean) => void;
   className?: string;
@@ -64,7 +65,7 @@ export default function AddToCartButton({
     if (loadingRef.current) return;
     // The listing panel flags the missing option next to the options.
     if (!variantSelectionComplete) return;
-    if (!signedIn) {
+    if (!viewerId) {
       if (!anonymousSnapshot) {
         router.push(signInPathForRedirect(listingPath));
         return;
@@ -101,7 +102,8 @@ export default function AddToCartButton({
       onLoadingChange(true);
       const res = await fetch("/api/cart/add", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        redirect: "error",
+        headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
         body: JSON.stringify({
           listingId,
           quantity: 1,

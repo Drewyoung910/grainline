@@ -130,7 +130,7 @@ describe("client async guardrails", () => {
     assert.match(modal, /mountedRef/);
     assert.match(modal, /resetCheckoutState\(\{ rollback: true \}\)/);
     assert.match(modal, /keepalive: true/);
-    assert.match(modal, /if \(data\.reused\) \{\s*if \(mountedRef\.current\) historySessionRef\.current = \{ \.\.\.context, origin: "resumed" \};\s*\} else if \(mountedRef\.current\) await rollbackEstablishedSession\(nextSessionId\);\s*else await rollbackCheckoutSessions\(\[nextSessionId\]\)/);
+    assert.match(modal, /if \(data\.reused\) \{\s*if \(mountedRef\.current\) historySessionRef\.current = \{ \.\.\.context, origin: "resumed" \};\s*\} else if \(mountedRef\.current\) await rollbackEstablishedSession\(nextSessionId\);\s*else await rollbackCheckoutSessions\(\[nextSessionId\], viewerId\)/);
     assert.match(modal, /requestId !== createSessionRequestRef\.current/);
     assert.match(modal, /completedRef\.current = true/);
     assert.match(modal, /if \(!completedRef\.current && current\)/);

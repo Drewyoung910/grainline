@@ -325,7 +325,7 @@ export default function ListingPurchasePanel({
               onLoadingChange={setAddingToCart}
               listingId={listingId}
               listingTitle={listingTitle}
-              signedIn={!!userId}
+              viewerId={userId}
               selectedVariantOptionIds={selectedOptionIds}
               variantSelectionComplete={variantSelectionComplete}
               anonymousSnapshot={{

@@ -1,3 +1,4 @@
+import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -76,7 +77,7 @@ function cartFixture({ beforeLock, stockQuantity = 4, otherQuantity = 0 } = {}) 
     seller: { id: "maker", userId: "seller", chargesEnabled: true, stripeAccountSupported: true, ownerAccountActive: true },
   };
   const { POST } = loadWithStubs("src/app/api/cart/update/route.ts", {
-    zod, "@/lib/requestBody": body, "@/lib/privateResponse": responses, "@/lib/httpStatus": status,
+    zod, "@/lib/requestBody": body, "@/lib/privateResponse": responses, "@/lib/checkoutRequest": checkoutRequest, "@/lib/httpStatus": status,
     "@/lib/listingVariants": variants, "@/lib/cartAddMutation": stock,
     "@clerk/nextjs/server": { auth: () => ({ userId: "buyer" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: () => ({ id: "buyer" }), isAccountAccessError: () => false },
@@ -99,8 +100,8 @@ function cartFixture({ beforeLock, stockQuantity = 4, otherQuantity = 0 } = {}) 
       },
     },
   });
-  const update = (quantity, acceptPrice, expectedQuantity) => POST(new Request("https://example.test/api/cart/update", {
-    method: "POST", body: JSON.stringify({ cartItemId: line.id, quantity, acceptPrice, expectedQuantity }),
+  const update = (quantity, acceptPrice, expectedQuantity, headers) => POST(new Request("https://example.test/api/cart/update", {
+    method: "POST", headers, body: JSON.stringify({ cartItemId: line.id, quantity, acceptPrice, expectedQuantity }),
   }));
   return { line, update };
 }
@@ -203,7 +204,7 @@ function addFixture({ madeToOrder = false, stockQuantity = 8 } = {}) {
     }
   };
   const { POST } = loadWithStubs("src/app/api/cart/add/route.ts", {
-    zod, "@prisma/client": prisma, "@/lib/requestBody": body, "@/lib/privateResponse": responses,
+    zod, "@prisma/client": prisma, "@/lib/requestBody": body, "@/lib/privateResponse": responses, "@/lib/checkoutRequest": checkoutRequest,
     "@/lib/httpStatus": status, "@/lib/listingVariants": variants, "@/lib/cartAddMutation": stock,
     "@/lib/sellerOrderState": sellerState, "@/lib/serverErrorLogger": { logServerError: e => { throw e; } },
     "@clerk/nextjs/server": { auth: () => ({ userId: "buyer" }) },
@@ -217,8 +218,8 @@ function addFixture({ madeToOrder = false, stockQuantity = 8 } = {}) {
       upsertOwnerCart: () => ({ id: "cart" }),
     },
   });
-  const post = (payload) => POST(new Request("https://example.invalid/api/cart/add", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
+  const post = (payload, headers) => POST(new Request("https://example.invalid/api/cart/add", {
+    method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(payload),
   }));
   return { lines, listing, post };
 }
@@ -258,4 +259,21 @@ test("overlapping guest restores and a lost reply cannot increment an existing o
   assert.deepEqual([...lines.values()].map(row => row.quantity), [1, 3]);
   assert.equal((await post({ ...oak, restore: ash })).status, 400);
   assert.equal((await post({ restore: { ...oak, quantity: 0 } })).status, 400);
+});
+
+test("cart writes reject a different account before adding, restoring, editing or removing a line", async () => {
+  const { post, lines } = addFixture({});
+  const { update, line } = cartFixture();
+  const stale = checkoutRequest.checkoutViewerHeaders("previous");
+  for (const res of [await post(oak, stale), await post({ restore: oak }, stale),
+    await update(0, undefined, 2, stale), await update(3, undefined, 2, stale)]) {
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).code, "ACCOUNT_CHANGED");
+    assert.match(res.headers.get("cache-control"), /no-store/);
+  }
+  assert.equal(lines.size, 0);
+  assert.equal(line.quantity, 2);
+  const current = checkoutRequest.checkoutViewerHeaders("buyer");
+  assert.equal((await post({ restore: oak }, current)).status, 200);
+  assert.equal((await update(3, undefined, 2, current)).status, 200);
 });

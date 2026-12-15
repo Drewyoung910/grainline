@@ -132,6 +132,7 @@ async function cancel({ retrieved = session, expiry = expired, result = "restore
     },
   });
   const { POST } = loadWithStubs("src/app/api/cart/checkout/rollback/route.ts", {
+    "@/lib/checkoutRequest": await import("../src/lib/checkoutRequest.ts"),
     zod: await import("zod"),
     "@/lib/concurrency": await import("../src/lib/concurrency.ts"),
     "@/lib/checkoutStockReservationRepairState": policy,

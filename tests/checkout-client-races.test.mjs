@@ -1241,7 +1241,7 @@ test("account clear stops queued guest restores, reduced-stock retries and late 
   });
   const pending = merge(Array.from({ length: 6 }, (_, i) => ({
     listingId: String(i), quantity: 3, snapshot: { title: "Fixture" },
-  })), account.signal);
+  })), account.signal, "clerk");
   await flush();
   assert.equal(calls.length, 4);
   account.abort();
@@ -1292,13 +1292,13 @@ test("guest restore retries a lost reply without sending an incremental Add or r
   });
   const { signal } = new AbortController();
   for (let i = 0; i < 2; i++) {
-    assert.equal((await merge([item], signal)).retryableFailure, true);
+    assert.equal((await merge([item], signal, "clerk")).retryableFailure, true);
     assert.deepEqual(saved, [item]);
   }
   saved = [item, other];
-  assert.equal((await merge([item], signal)).keptAccountQuantity, true);
+  assert.equal((await merge([item], signal, "clerk")).keptAccountQuantity, true);
   assert.deepEqual(saved, [other]);
-  await merge([item], signal);
+  await merge([item], signal, "clerk");
   assert.deepEqual(saved, [other]);
   assert.deepEqual(calls, Array(4).fill(["/api/cart/add", {
     restore: { listingId: "piece", quantity: 3, selectedVariantOptionIds: ["oak"] },
@@ -1316,7 +1316,7 @@ test("partial guest restore keeps the restore contract for the reduced-stock ret
     },
     readAnonymousCartItems: () => [item], clearAnonymousCart() {}, writeAnonymousCartItems() {},
   });
-  const result = await merge([item], new AbortController().signal);
+  const result = await merge([item], new AbortController().signal, "clerk");
   assert.deepEqual(quantities, [3, 1]);
   assert.equal(result.reducedForStock, true);
 });
@@ -1579,4 +1579,43 @@ test("quote deadline clears the chosen rate and a manual retry has a fresh signa
   assert.equal(f.requests.length, 2);
   assert.equal(f.requests[1].signal.aborted, false);
   assert.equal(f.selections.at(-1)?.objectId, "fresh-rate");
+});
+
+test("guest restore stops the queue after an account change and keeps unresolved lines", async () => {
+  let saved = Array.from({ length: 8 }, (_, i) => ({
+    lineKey: String(i), listingId: String(i), quantity: 2, snapshot: { title: "Piece" },
+  }));
+  const headers = [];
+  const merge = bindSourceFunction(cartFile, "mergeAnonymousCartIntoAccount", {
+    addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount,
+    fetch: async (_, init) => {
+      headers.push(new Headers(init.headers).get("X-Checkout-Viewer"));
+      if (headers.length === 1) return Response.json({ ok: true });
+      return Response.json({ code: "ACCOUNT_CHANGED" }, { status: 409 });
+    },
+    readAnonymousCartItems: () => saved, writeAnonymousCartItems: items => { saved = items; },
+    clearAnonymousCart: assert.fail,
+  });
+  const result = await merge(saved, new AbortController().signal, "original");
+  assert.deepEqual(headers, Array(4).fill("original"));
+  assert.equal(result.accountChanged, true);
+  assert.equal(result.mergedCount, 1);
+  assert.deepEqual(saved.map(item => item.lineKey), ["1","2","3","4","5","6","7"]);
+});
+
+test("a changed account stops later cancellation batches without reporting success", async () => {
+  const seen = [];
+  const rollback = bindSourceFunction(cartFile, "rollbackCheckoutSessions", {
+    checkoutRollbackOutcomes,
+    fetch: async (_, options) => {
+      seen.push(new Headers(options.headers).get("X-Checkout-Viewer"));
+      return Response.json({ code: "ACCOUNT_CHANGED" }, { status: 409 });
+    },
+  });
+  const ids = Array.from({ length: 21 }, (_, i) => "cs_" + i);
+  const result = await rollback(ids, new AbortController().signal, "original");
+  assert.deepEqual(seen, ["original"]);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.retrySessionIds, ids);
+  assert.deepEqual(result.restoredSessionIds, []);
 });
