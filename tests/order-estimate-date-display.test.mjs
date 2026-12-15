@@ -44,9 +44,9 @@ function order(overrides = {}) {
 }
 
 // Execute both actual participant pages and their actual timeline with explicit
-// identity/read/no-case ports. This proves display composition, not database
+// identity, read and Case ports. This proves display composition, not database
 // authority, a real shipment, Next hydration or a live label operation.
-async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
+async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase = null) {
   const checks = [], reads = [];
   const estimateModule = {
     deliveryEstimatePassed(estimate, reference) {
@@ -78,7 +78,9 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
       buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
       sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
     },
-    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => null },
+    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => activeCase },
+    "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages: [], isHistoricalPage: false }) },
+    "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ recipientUnavailableReason: null }) },
     "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: false }) },
@@ -90,6 +92,10 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
     "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
     "@/components/LocalDate": { default: LocalDate },
     "@/components/OrderTimeline": { default: Timeline },
+    "@/components/LabelSection": loadWithStubs(source("src/components/LabelSection.tsx"), {
+      "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
+      "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
+    }),
     "@/components/SellerOrderActions": { default: React.Fragment },
   }).default;
   const tree = await Page({
@@ -188,7 +194,7 @@ function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentS
     "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
   }).default;
   return renderToStaticMarkup(React.createElement(Label, {
-    orderId: "order-fixture", labelStatus, labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture",
+    allowDownload: true, orderId: "order-fixture", labelStatus, labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture",
     labelPurchasedAt: date, fulfillmentStatus, shippingAmountCents: 500, currency: "usd",
   }));
 }
@@ -258,5 +264,22 @@ test("a seller refund awaiting recovery pauses shipping and pickup before a rece
       assert.doesNotMatch(held.html, /Fulfillment actions/);
       assert.match(held.html, /Fulfillment is on hold/);
     }
+  }
+});
+
+test("held sales keep tracking without inviting the maker to print the original label", async () => {
+  const render = async (changes = {}, outcome, activeCase) => (await detail("seller",
+    order({ labelStatus: "PURCHASED", labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture", ...changes }),
+    null, outcome, activeCase)).html;
+  assert.match(await render(), /Download Label/);
+  assert.match(await render({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 500 }), /Download Label/);
+  for (const html of [
+    await render({ sellerRefundState: "PROCESSING" }),
+    await render({ sellerRefundState: "AMBIGUOUS" }),
+    await render({}, { status: "pending", amountCents: 5500 }),
+    await render({}, undefined, { id: "case", status: "OPEN", reason: "OTHER" }),
+  ]) {
+    assert.doesNotMatch(html, /Download Label|api\/orders\/order-fixture\/label/);
+    assert.match(html, /tracking-fixture/);
   }
 });

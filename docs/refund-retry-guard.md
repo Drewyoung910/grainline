@@ -44,6 +44,27 @@ Six [order detail checks](../tests/buyer-order-display-consistency.test.mjs) fai
 
 The final local pass ran 972 selected tests and the same 13 historical release checks without failures or skips. Project TypeScript, scoped lint and whitespace checks passed. The separate delivery rehearsal suite overlaps this selection.
 
+## Shipping label downloads after a hold
+
+On the route and 470 migrations from `545ce55c9`, a purchased label could still redirect to the carrier after the buyer address had been purged. Hiding the button alone leaves the same route reachable from a bookmark. The refund guard now checks a seller's current permission twice, before consulting the carrier and immediately before issuing the redirect. The second check must match the order, transaction, rate, amount and currency. Each check uses one statement against existing seller functions. It returns no address to the handler. It adds a database read on success and no carrier calls.
+
+Local PostgreSQL 17 replay used a synthetic paid order, the real claim and purchase recording path, an app login, the real retention job and a simulated authenticated request and carrier. These are observed HTTP results, not evidence of a production download.
+
+| State | Before | Candidate | Candidate carrier reads |
+| --- | --- | --- | --- |
+| Purchased, eligible | 302 | 302 | 1 |
+| Buyer requesting seller copy | 403 | 403 | 0 |
+| Refund claim starts during carrier read | 302 | 404 | 1 |
+| Outstanding seller refund | 302 | 404 | 0 |
+| Full refund recorded | 302 | 404 | 0 |
+| Completed partial refund, no stock restoration | 302 | 302 | 1 |
+| Seller disconnected | 302 | 404 | 0 |
+| After address purge at day 91 | 302 | 404 | 0 |
+
+**Compatibility limit.** This app-only bridge relies on the [existing preflight](../prisma/migrations/20261013170000_move_order_label_seller_private_sql_caller/migration.sql) checking payment, refund, dispute, Case and disconnection before ordinary repeat-purchase refusals. Only accept the exact expected refusal for a purchased shipping label in the corresponding fulfillment state. The [database regression](../tests/order-label-authority-postgres.test.mjs) exercises those routines with a reduced seller detail projection. The [route checks](../tests/label-download-rate-limit.test.mjs) also cover changed carrier evidence. Recheck the order of those decisions on any preflight replacement. Prefer the shared database rule once package preparation is installed. Keep package selection and the second read when reconciling the two branches.
+
+This protects new redirects through this build. It does not restrict older servers or change the legacy SQL function in isolation. A change after the last read, a previously issued carrier URL and a printed copy remain outside this control. Verify authenticated downloads and carrier URL lifetime in approved staging before release. The local selection passed 722 tests with no skips, TypeScript, scoped lint and whitespace checks.
+
 ## Remaining limits
 
 This patch cannot persist a conflict across worker crashes or a later empty provider response. It cannot fence old workers, prevent a concurrent external refund or establish settlement. Before release verify the exact app build, provider test-mode receipts, eligible prior sessions, drain and rollback compatibility. Keep ambiguous payments under manual review. Do not deploy the experimental schema or assume a database hold alone protects older apps.

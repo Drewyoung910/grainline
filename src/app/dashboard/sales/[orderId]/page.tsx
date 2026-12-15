@@ -206,6 +206,9 @@ export default async function SellerOrderDetailPage({
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
+  const allowLabelDownload = !!order.paidAt && !caseUnresolved && !order.buyerDataPurgedAt
+    && !claimPending && paymentState !== "FULLY_REFUNDED"
+    && !(refundProcessing && (refundCents ?? 0) >= orderTotal);
   const actionKey = [
     order.id, orderTotal, currency, sellerRefundState, paymentState, status,
     order.labelStatus, caseUnresolved, deauthorizedReviewHold,
@@ -762,6 +765,7 @@ export default async function SellerOrderDetailPage({
               {method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
                 <div className="space-y-4">
                   <LabelSection
+                    allowDownload={allowLabelDownload}
                     orderId={order.id}
                     labelStatus={order.labelStatus ?? null}
                     labelCarrier={order.labelCarrier ?? null}

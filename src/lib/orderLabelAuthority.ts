@@ -466,8 +466,31 @@ export async function sellerLabelDownload(
 ): Promise<SellerLabelDownloadResult> {
   const actor = normalizeDbUserContextUserId(input.actorUserId);
   const orderId = id(input.orderId, "Order label Order id", 191);
+  // The legacy download authority proves ownership and the purchased receipt,
+  // but retained shipment evidence can outlive the buyer's address. Evaluate
+  // both existing seller gates in that same snapshot, returning no detail row.
   const value = await oneResult(client, Prisma.sql`
-    SELECT public.grainline_order_seller_label_download(${actor}::text, ${orderId}::text) AS result
+    WITH receipt AS MATERIALIZED (
+      SELECT public.grainline_order_seller_label_download(${actor}::text, ${orderId}::text) AS proof
+    )
+    SELECT CASE
+      WHEN proof->>'outcome' IS DISTINCT FROM 'ready' THEN proof
+      WHEN EXISTS (
+        SELECT FROM public.grainline_order_seller_detail_v5(${actor}::text, ${orderId}::text) d
+        WHERE d.order_id = ${orderId}::text AND d.buyer_data_purged_at_epoch_millis IS NULL
+          AND d.paid_at_epoch_millis IS NOT NULL AND d.deauthorized_review_hold IS FALSE
+          AND d.label_status = 'PURCHASED' AND COALESCE(d.fulfillment_method, 'SHIPPING') = 'SHIPPING'
+          -- Purchase preflight checks refunds, disputes, Cases and seller
+          -- deauthorization before these two normal repeat-purchase refusals.
+          AND public.grainline_order_seller_label_preflight(${actor}::text, d.order_id) =
+            CASE WHEN d.fulfillment_status = 'PENDING'
+              THEN '{"outcome":"conflict","reason":"label_purchased"}'::jsonb
+              WHEN d.fulfillment_status IN ('SHIPPED','DELIVERED')
+              THEN '{"outcome":"conflict","reason":"state_changed"}'::jsonb
+            END
+      ) THEN proof
+      ELSE '{"outcome":"conflict","reason":"label_unavailable"}'::jsonb
+    END AS result FROM receipt
   `, "Order label download");
   const unauthorized = nullableAuthority(value);
   if (unauthorized) return unauthorized;

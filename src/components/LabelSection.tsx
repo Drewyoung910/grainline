@@ -15,6 +15,7 @@ type Rate = {
 };
 
 export type LabelSectionProps = {
+  allowDownload: boolean;
   orderId: string;
   labelStatus: string | null;
   labelCarrier: string | null;
@@ -32,6 +33,7 @@ function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
 const TERMINAL_STATUSES = ["SHIPPED", "DELIVERED", "PICKED_UP"];
 
 export default function LabelSection({
+  allowDownload,
   orderId,
   labelStatus,
   labelCarrier,
@@ -53,15 +55,17 @@ export default function LabelSection({
     return (
       <div className="space-y-2">
         <div className="flex items-center gap-2">
-          <a
-            href={`/api/orders/${orderId}/label`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-success-solid btn-sm"
-          >
-            Download Label
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
+          {allowDownload && (
+            <a
+              href={`/api/orders/${orderId}/label`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-success-solid btn-sm"
+            >
+              Download Label
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
           <span className="text-sm font-medium text-green-700">Label purchased</span>
         </div>
         <div className="space-y-0.5 text-xs text-neutral-500">
