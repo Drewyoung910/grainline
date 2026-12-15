@@ -28,7 +28,7 @@ const limits = loadWithStubs(source("src/lib/sellerProfileLimits.ts"));
 async function fixture({ stored = [], active = [], lookup, publicCards = [], concurrentFaq = null, conflict = null } = {}) {
   const cardReads = [], toggles = [];
   const session = { userId: "clerk-fixture" }, admission = { success: true };
-  const writes = [], profileWrites = [], invalidations = [], rates = [], ownerReads = [];
+  const writes = [], profileWrites = [], profileInputs = [], invalidations = [], rates = [], ownerReads = [];
   let atLimit = false;
   const attempts = [], snapshots = [];
   const retry = loadWithStubs(source("src/lib/transactionRetry.ts"), { "@prisma/client": { Prisma } });
@@ -68,7 +68,7 @@ async function fixture({ stored = [], active = [], lookup, publicCards = [], con
       toggles.push([tx.userId, sellerProfileId, listingId]);
       return { applied: true, featured: !stored.includes(listingId) };
     },
-    updateSellerOwnerProfile: async (tx) => { profileWrites.push(tx.userId); return { duplicateDisplayName: false }; },
+    updateSellerOwnerProfile: async (tx, input) => { profileInputs.push(input); profileWrites.push(tx.userId); return { duplicateDisplayName: false }; },
   };
   const drafts = loadWithStubs(source("src/lib/sellerProfileDrafts.ts"), {
     "@/lib/sanitize": sanitize, "@/lib/sellerProfileLimits": limits, "@/lib/sellerOwnerPrivateAccess": privateAccess,
@@ -95,7 +95,7 @@ async function fixture({ stored = [], active = [], lookup, publicCards = [], con
     "@/lib/transactionRetry": retry,
     "@/lib/uploadPersistenceVerification": { filterVerifiedFirstPartyMediaUrlsForUser: async () => [] },
     "@/lib/sellerProfileText": { SELLER_PROFILE_TEXT_LIMITS: {}, cleanSellerProfileRichText: () => null },
-    "@/lib/sellerShopSettingsInput": { parseOptionalMoneyField: () => ({ ok: true, value: null }) },
+    "@/lib/sellerShopSettingsInput": await import("../src/lib/sellerShopSettingsInput.ts"),
     "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: lookup, sellerListingCardsInContext: async (tx, ids) => {
       assert.equal(tx, snapshots.at(-1));
       cardReads.push([tx.userId, ids]);
@@ -114,7 +114,7 @@ async function fixture({ stored = [], active = [], lookup, publicCards = [], con
   assert.ok(form?.props.action, "the FAQs sit inside the Save profile form");
   ownerReads.length = 0;
   return {
-    form, writes, profileWrites, attempts, snapshots, invalidations, rates, ownerReads, session, admission, cardReads, toggles,
+    form, writes, profileWrites, profileInputs, attempts, snapshots, invalidations, rates, ownerReads, session, admission, cardReads, toggles,
     setAtLimit: () => { atLimit = true; },
     async submit(question = "Can you match a finish?", answer = "Yes, please send a sample.") {
       const data = new FormData(); data.set("displayName", "Oak");
@@ -317,4 +317,17 @@ test("removing picks rechecks eligibility even when there are no additions", asy
   assert.equal((await f.form.props.action(null, data)).ok, true);
   assert.deepEqual(f.cardReads, [["actor", stored]]);
   assert.deepEqual(f.toggles, [["actor", "seller", "sold"]]);
+});
+
+test("an enabled blank gift-wrap price is saved as explicit free wrapping", async () => {
+  for (const [enabled, price, cents] of [[true, "", 0], [true, "0", 0], [true, "4.50", 450], [false, "", null]]) {
+    const f = await fixture();
+    const data = new FormData();
+    data.set("displayName", "Oak");
+    if (enabled) data.set("offersGiftWrapping", "on");
+    data.set("giftWrappingPriceCents", price);
+    assert.deepEqual(await f.form.props.action(null, data), { ok: true });
+    assert.equal(f.profileInputs[0].offersGiftWrapping, enabled);
+    assert.equal(f.profileInputs[0].giftWrappingPriceCents, cents);
+  }
 });

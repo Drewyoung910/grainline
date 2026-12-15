@@ -12,7 +12,7 @@ export async function verifyPaidCartReadiness(client, owner, installed = true) {
              WHERE oid IN ('public."Cart"'::regclass,'public."CartItem"'::regclass)
                AND relrowsecurity AND relforcerowsecurity AND relowner=$1::regrole)`, [owner]);
   const expected = installed
-    ? "ec5ec2a2a11c92db22648d1a3fbf8bae5fe04b5c113596a6a49eddbf4cd78742"
+    ? "fd8fad4e52a996b9aa8e02436f8d85910c38b31f60dcc9d0cae5a83520b84183"
     : "10593d084718b4a5d33c12ce17c5d49bab65602d9ed547747c5a6c47e27add69";
   if (result.rows.length !== 1 || result.rows[0].digest !== expected) {
     throw new Error("Paid cart writer or RLS differs from the recorded release");

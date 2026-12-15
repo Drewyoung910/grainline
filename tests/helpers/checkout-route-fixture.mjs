@@ -185,6 +185,7 @@ export function checkoutRouteFixture(path, {
           sessions: {
             create: async (params, options) => {
               state.lines = params.line_items;
+              state.metadata = params.metadata;
               state.shippingOptions = params.shipping_options;
               state.createCalls += 1;
               state.createOptions = options;

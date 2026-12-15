@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { checkoutRouteFixture } from "./helpers/checkout-route-fixture.mjs";
 
 function source(path) {
   return readFileSync(path, "utf8");
@@ -59,3 +60,40 @@ describe("checkout payment method guardrails", () => {
     }
   });
 });
+
+for (const route of ["checkout/single", "checkout-seller"]) {
+  const fixture = (price, offered = true) => checkoutRouteFixture(`src/app/api/cart/${route}/route.ts`, {
+    listingOverrides: { seller: { offersGiftWrapping: offered, giftWrappingPriceCents: price } },
+  });
+
+  for (const cents of [null, 0, 450]) {
+    it(`${route} uses exclusive prices and charges wrapping only once (${cents} cents)`, async () => {
+      const f = fixture(cents);
+      const res = await f.post({ giftWrapping: true, reviewedAmounts: { itemsCents: 5000, wrapCents: cents ?? 0 } });
+      assert.equal(res.status, 200, await res.text());
+      assert.deepEqual(Array.from(f.state.lines, line => line.price_data.unit_amount), cents ? [5000, cents] : [5000]);
+      for (const line of f.state.lines) {
+        assert.equal(line.price_data.tax_behavior, "exclusive");
+        assert.equal(line.quantity, 1);
+      }
+      assert.equal(f.state.shippingOptions[0].shipping_rate_data.tax_behavior, "exclusive");
+      assert.equal(f.state.metadata.giftWrapping, "true");
+      assert.equal(f.state.metadata.giftWrappingPriceCents, String(cents ?? 0));
+    });
+  }
+
+  it(`${route} rejects unavailable wrapping before reserving stock and still accepts gift notes`, async () => {
+    for (const f of [fixture(0, false)]) {
+      const res = await f.post({ giftWrapping: true, reviewedAmounts: { itemsCents: 5000, wrapCents: 0 } });
+      assert.equal(res.status, 400);
+      assert.equal(f.state.reservations, 0);
+      assert.equal(f.state.createCalls, 0);
+    }
+    const f = fixture(null);
+    const res = await f.post({ giftNote: "Congratulations", reviewedAmounts: { itemsCents: 5000, wrapCents: 0 } });
+    assert.equal(res.status, 200, await res.text());
+    assert.equal(f.state.lines.length, 1);
+    assert.equal(f.state.metadata.giftWrapping, "false");
+    assert.equal(f.state.metadata.giftNote, "Congratulations");
+  });
+}

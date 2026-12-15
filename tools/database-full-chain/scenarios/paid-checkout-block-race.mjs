@@ -110,8 +110,8 @@ async function asRuntime(database, sql, params = []) {
   }
 }
 
-export async function seedBlockedPair(database, seller, direction, { cartItemId, quantity = 1, weightGrams = 900, extraLine } = {}) {
-  const suffix = direction === "buyer_blocks_seller" ? "buyer" : "seller";
+export async function seedBlockedPair(database, seller, direction, { cartItemId, quantity = 1, weightGrams = 900, extraLine, fixtureSuffix } = {}) {
+  const suffix = fixtureSuffix ?? (direction === "buyer_blocks_seller" ? "buyer" : "seller");
   const now = new Date();
   const buyerId = `full_chain_702_buyer_${suffix}`;
   const listingId = `full_chain_702_listing_${suffix}`;

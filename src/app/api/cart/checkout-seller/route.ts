@@ -6,7 +6,7 @@ import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
-import { calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
+import { type CheckoutLineItem, calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents, type SelectedVariantSnapshot } from "@/lib/listingVariants";
 import { stripeStatementDescriptorSuffix } from "@/lib/stripeStatementDescriptor";
 import {
@@ -469,15 +469,13 @@ export async function POST(req: Request) {
     }
 
     // Stripe line items
-    const line_items: {
-      quantity: number;
-      price_data: { currency: string; unit_amount: number; product_data: { name: string; images?: string[]; metadata?: Record<string, string>; tax_code?: string } };
-    }[] = resolvedSellerItems.map((i) => {
+    const line_items: CheckoutLineItem[] = resolvedSellerItems.map((i) => {
       const variantSuffix = i.selectedVariantLabels.length > 0 ? ` (${i.selectedVariantLabels.join(", ")})` : "";
       return {
         quantity: i.quantity,
         price_data: {
           currency,
+          tax_behavior: "exclusive",
           unit_amount: i.unitPriceCents,
           product_data: {
             name: `${i.listing.title}${variantSuffix}`,
@@ -508,6 +506,7 @@ export async function POST(req: Request) {
         quantity: 1,
         price_data: {
           currency,
+          tax_behavior: "exclusive",
           unit_amount: giftWrappingPriceCents,
           product_data: { name: "Gift Wrapping", tax_code: "txcd_99999999" },
         },
@@ -739,7 +738,7 @@ export async function POST(req: Request) {
       itemsSubtotalCents: String(itemsSubtotalCents),
       giftNote: giftNote ?? "",
       giftWrapping: giftWrapping ? "true" : "false",
-      giftWrappingPriceCents: giftWrapping && giftWrappingPriceCents > 0 ? String(giftWrappingPriceCents) : "",
+      giftWrappingPriceCents: giftWrapping ? String(giftWrappingPriceCents) : "",
       cartSellerCount: String(cartSellerCount),
       ...(cartSellers.size > cartSellerCount ? { otherMakersInCart: "true" } : {}),
       multiSellerCheckout: cartSellerCount > 1 ? "true" : "false",

@@ -1,6 +1,17 @@
 const PLATFORM_FEE_RATE = 0.05;
 const MIN_SELLER_TRANSFER_CENTS = 100;
 
+// The paid order writer adds tax to the reviewed merchandise, wrap and shipping amounts.
+export type CheckoutLineItem = {
+  quantity: number;
+  price_data: {
+    currency: string;
+    tax_behavior: "exclusive";
+    unit_amount: number;
+    product_data: { name: string; images?: string[]; metadata?: Record<string, string>; tax_code?: string };
+  };
+};
+
 export type CheckoutAmountInput = {
   itemsSubtotalCents: number;
   shippingAmountCents: number;

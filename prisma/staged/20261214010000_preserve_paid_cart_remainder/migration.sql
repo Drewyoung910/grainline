@@ -39,6 +39,18 @@ DECLARE
       END IF;
     END LOOP;
   END IF;$after$;
+  -- An enabled legacy offer with an explicit JSON null meant free. Missing
+  -- fields, disabled offers and provider prices that differ must still fail.
+  old_wrap constant text := $old_wrap$         source_snapshot#>>'{seller,offersGiftWrapping}' <> 'true'
+         OR source_snapshot#>>'{seller,giftWrappingPriceCents}' IS NULL
+         OR (source_snapshot#>>'{seller,giftWrappingPriceCents}')::integer
+            IS DISTINCT FROM source_gift_wrapping_price$old_wrap$;
+  new_wrap constant text := $new_wrap$         source_snapshot#>'{seller,offersGiftWrapping}' IS DISTINCT FROM 'true'::jsonb
+         OR (CASE
+               WHEN source_snapshot#>'{seller,giftWrappingPriceCents}' = 'null'::jsonb
+                 THEN '0'::jsonb
+               ELSE source_snapshot#>'{seller,giftWrappingPriceCents}'
+             END) IS DISTINCT FROM pg_catalog.to_jsonb(source_gift_wrapping_price)$new_wrap$;
   definition text;
   body text;
 BEGIN
@@ -48,12 +60,13 @@ BEGIN
      AND proconfig = ARRAY['search_path=pg_catalog'];
   IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body, 'UTF8')), 'hex')
        <> '10593d084718b4a5d33c12ce17c5d49bab65602d9ed547747c5a6c47e27add69'
-     OR pg_catalog.strpos(body, old_cleanup) = 0 THEN
+     OR pg_catalog.strpos(body, old_cleanup) = 0
+     OR pg_catalog.strpos(body, old_wrap) = 0 THEN
     RAISE EXCEPTION 'Paid checkout predecessor differs from reviewed source';
   END IF;
-  EXECUTE pg_catalog.replace(definition, old_cleanup, new_cleanup);
+  EXECUTE pg_catalog.replace(pg_catalog.replace(definition, old_cleanup, new_cleanup), old_wrap, new_wrap);
   IF (SELECT prosrc FROM pg_catalog.pg_proc WHERE oid = writer)
-       IS DISTINCT FROM pg_catalog.replace(body, old_cleanup, new_cleanup) THEN
+       IS DISTINCT FROM pg_catalog.replace(pg_catalog.replace(body, old_cleanup, new_cleanup), old_wrap, new_wrap) THEN
     RAISE EXCEPTION 'Unexpected paid checkout replacement';
   END IF;
 END;

@@ -7,7 +7,7 @@ import { isFallbackRate } from "@/types/checkout";
 import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
-import { calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
+import { type CheckoutLineItem, calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
 import { stripeStatementDescriptorSuffix } from "@/lib/stripeStatementDescriptor";
 import {
   acquireCheckoutLock,
@@ -559,18 +559,12 @@ export async function POST(req: Request) {
       : "";
 
     // Line items
-    const line_items: {
-      quantity: number;
-      price_data: {
-        currency: string;
-        unit_amount: number;
-        product_data: { name: string; images?: string[]; metadata?: Record<string, string>; tax_code?: string };
-      };
-    }[] = [
+    const line_items: CheckoutLineItem[] = [
       {
         quantity: body.quantity,
         price_data: {
           currency,
+          tax_behavior: "exclusive",
           unit_amount: unitPriceCents,
           product_data: {
             name: `${listing.title}${variantDesc}`,
@@ -598,6 +592,7 @@ export async function POST(req: Request) {
         quantity: 1,
         price_data: {
           currency,
+          tax_behavior: "exclusive",
           unit_amount: giftWrapCents,
           product_data: { name: "Gift Wrapping", tax_code: "txcd_99999999" },
         },

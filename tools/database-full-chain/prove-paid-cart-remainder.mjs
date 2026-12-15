@@ -7,6 +7,8 @@ import { quoteUnitShipping } from "../../src/lib/unitShipping.ts";
 import { normalizeShippoRateObjectId } from "../../src/lib/stripeWebhookState.ts";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
+import { checkoutRouteFixture } from "../../tests/helpers/checkout-route-fixture.mjs";
+import { deliver } from "../../tests/helpers/signed-webhook-fixture.mjs";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
@@ -25,6 +27,118 @@ async function waitForLock(owner, pid, blocker) {
 }
 
 // Reuse the marked shipping lab and its distinct runtime login. No provider calls.
+// Exercise both HTTP handlers. The local provider maps the actual outgoing
+// line items to their expanded shape without filling in missing product keys.
+async function paidGiftInput(f, seller, cart, price) {
+  const variantGroups = ["wood", "finish"].map((name, index) => ({
+    id: name, name, options: [{ id: index ? "matte" : "oak", label: index ? "Matte" : "Oak",
+      priceAdjustCents: index ? 0 : 100, inStock: true }],
+  }));
+  const selectedVariantOptionIds = ["oak", "matte"];
+  const quantity = cart ? 2 : 1;
+  const itemsCents = 600 * quantity;
+  const route = cart ? "checkout-seller" : "checkout/single";
+  const { state, post } = checkoutRouteFixture(`src/app/api/cart/${route}/route.ts`, {
+    buyerId: f.buyerId, reservationId: f.reservationId,
+    listingOverrides: {
+      id: f.listingId, sellerId: seller.sellerProfileId, priceCents: 500, stockQuantity: quantity, variantGroups,
+      seller: { id: seller.sellerProfileId, userId: seller.userId, offersGiftWrapping: true, giftWrappingPriceCents: price },
+    },
+    itemOverrides: { id: "wrap_line", quantity, priceCents: 600, selectedVariantOptionIds, variantKey: "matte,oak" },
+  });
+  const response = await post({ sellerId: seller.sellerProfileId, listingId: f.listingId, quantity,
+    selectedVariantOptionIds, giftWrapping: true, reviewedAmounts: { itemsCents, wrapCents: price ?? 0 } });
+  assert.equal(response.status, 200, await response.text());
+  const lines = state.lines.map(({ price_data: data, quantity }, index) => ({
+    id: "li_" + index, quantity, price: { unit_amount: data.unit_amount, product: data.product_data },
+  }));
+  const subtotal = lines.reduce((sum, line) => sum + line.quantity * line.price.unit_amount, 0);
+  const shipping = state.shippingOptions[0].shipping_rate_data;
+  const payment = f.provider;
+  const session = {
+    id: f.sessionId, object: "checkout.session", mode: "payment", status: "complete", payment_status: "paid",
+    currency: "usd", livemode: false, amount_subtotal: subtotal, metadata: state.metadata,
+    shipping_cost: { amount_subtotal: shipping.fixed_amount.amount, shipping_rate: shipping },
+    total_details: { amount_tax: 50 }, amount_total: subtotal + shipping.fixed_amount.amount + 50,
+    customer_details: { email: payment.buyerEmail },
+    payment_intent: { id: payment.stripePaymentIntentId, latest_charge: {
+      id: payment.stripeChargeId, transfer: payment.stripeTransferId, application_fee: payment.stripeApplicationFeeId,
+    } },
+  };
+  const result = await deliver({ type: "checkout.session.completed", id: f.eventId, object: "event",
+    livemode: false, created: Math.floor(f.paidAt.getTime() / 1000), data: { object: session } }, { lines, claimGeneration: 1n });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.calls.map(([step]) => step), ["reserve", "write", "release", "complete"]);
+  const input = result.calls[1][1];
+  assert.equal(input.provider.itemsSubtotalCents, itemsCents);
+  assert.equal(input.provider.giftWrappingPriceCents, price ?? 0);
+  assert.equal(input.provider.giftWrapping, true);
+  assert.equal(input.provider.paidItems.length, 1);
+  assert.equal(input.provider.paidItems[0].variantKey, "matte,oak");
+  return { input, selectedVariantOptionIds, variantGroups };
+}
+
+// Build the frozen seller terms with the real reservation projection. Only the
+// fixture connection can change them. Create and replay run as the app login.
+async function proveGiftWrapping(owner, pay, prisma) {
+  const { createOrderFromPaidCheckout } = loadWithStubs("src/lib/orderPaidCheckoutAuthority.ts", {
+    "@/lib/db": { prisma }, "./orderPaidCheckoutState": loadWithStubs("src/lib/orderPaidCheckoutState.ts"),
+  });
+  const seller = await seedSellerProfilePrivateFixture(owner, { suffix: "gift" });
+  for (const cart of [false, true]) {
+    const f = await seedBlockedPair(owner, seller, "buyer_blocks_seller", cart
+      ? { fixtureSuffix: "wrapcart", cartItemId: "wrap_line", quantity: 2 }
+      : { fixtureSuffix: "wrapsingle" });
+    await owner.query('DELETE FROM "Block" WHERE "blockerId"=$1 AND "blockedId"=$2', [f.buyerId, seller.userId]);
+    for (const [offered, price, paid, valid, omitPrice] of [
+      [true, null, 0, true], [true, 0, 0, true], [true, 450, 450, true],
+      [true, null, 450, false], [true, 450, 0, false], [true, 450, 449, false],
+      [false, null, 0, false], [true, null, 0, false, true],
+    ]) {
+      await owner.query('UPDATE "SellerProfile" SET "offersGiftWrapping"=$1,"giftWrappingPriceCents"=$2 WHERE id=$3',
+        [offered, price, seller.sellerProfileId]);
+      await owner.query(`UPDATE "CheckoutStockReservation" SET "sourceSnapshot" =
+        jsonb_set("sourceSnapshot", '{seller}', public.grainline_checkout_reservation_seller_witness($1))
+        WHERE id=$2`, [seller.sellerProfileId, f.reservationId]);
+      if (omitPrice) await owner.query(`UPDATE "CheckoutStockReservation" SET "sourceSnapshot" =
+        "sourceSnapshot" #- '{seller,giftWrappingPriceCents}' WHERE id=$1`, [f.reservationId]);
+      if (valid) {
+        const { input, selectedVariantOptionIds, variantGroups } = await paidGiftInput(f, seller, cart, price);
+        const row = cart ? ["items", "0"] : ["item"];
+        await owner.query(`UPDATE "CheckoutStockReservation" SET "sourceSnapshot" =
+          jsonb_set(jsonb_set("sourceSnapshot", $1, $2), $3, $4) WHERE id=$5`,
+        [[...row, "selectedVariantOptionIds"], JSON.stringify(selectedVariantOptionIds),
+          [...row, "listing", "variantGroups"], JSON.stringify(variantGroups), f.reservationId]);
+        const rollback = new Error("discard successful gift replay");
+        await assert.rejects(prisma.$transaction(async tx => {
+          const first = await createOrderFromPaidCheckout(input, tx);
+          assert.equal(first.outcome, "created");
+          assert.equal(first.invalidReason, null);
+          const retry = await createOrderFromPaidCheckout(input, tx);
+          assert.equal(retry.outcome, "replayed");
+          assert.equal(retry.orderId, first.orderId);
+          throw rollback;
+        }), error => error === rollback);
+        await owner.query(`UPDATE "CheckoutStockReservation" SET "sourceSnapshot" =
+          jsonb_set(jsonb_set("sourceSnapshot", $1, '[]'), $2, '[]') WHERE id=$3`,
+        [[...row, "selectedVariantOptionIds"], [...row, "listing", "variantGroups"], f.reservationId]);
+        continue;
+      }
+      const provider = { ...f.provider, giftWrapping: true, giftWrappingPriceCents: paid,
+        chargedTotalCents: f.provider.chargedTotalCents + paid };
+      const create = () => pay.query("SELECT * FROM public.grainline_stripe_checkout_order_create($1,1,$2,$3,$4::timestamp,$5::jsonb)",
+        [f.eventId, f.reservationId, f.sessionId, f.paidAt, JSON.stringify(provider)]);
+      await pay.query("BEGIN");
+      try {
+        await assert.rejects(create, { code: "23514", message: "Paid checkout gift-wrap source is invalid" });
+      } finally {
+        await pay.query("ROLLBACK");
+      }
+    }
+  }
+  console.log("PG17 Buy Now and cart POST to signed webhook and writer with variants, gift prices, mismatches and replay passed");
+}
+
 export async function provePaidCartRemainder({ owner, direct, target, root, lab, inspect }) {
   assertDisposablePostgresTarget(direct, undefined, { expectedMajor: "17" });
   assert.equal(direct.host, "127.0.0.1:55191");
@@ -99,6 +213,7 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       "@/lib/dbUserContext": userContext,
     });
     const pay = await runtime();
+    await proveGiftWrapping(owner, pay, prisma);
     const edit = await runtime();
     const seller = await seedSellerProfilePrivateFixture(owner, { suffix: "remainder" });
     for (const blocked of [false, true]) {
