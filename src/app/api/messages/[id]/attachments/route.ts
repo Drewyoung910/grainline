@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { messageRouteId } from "@/lib/messageInputState";
 import { auth } from "@clerk/nextjs/server";
 import sharp from "sharp";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
@@ -33,6 +34,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
   const { id } = await params;
+  if (!messageRouteId(id)) return privateJson({ error: "Conversation not found" }, { status: 404 });
   let me;
   try { me = await ensureUserByClerkId(userId); } catch (error) {
     const response = accountAccessErrorResponse(error); if (response) return response; throw error;

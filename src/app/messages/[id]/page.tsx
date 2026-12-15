@@ -28,7 +28,8 @@ import BlockReportButton from "@/components/BlockReportButton";
 import MessageThreadBackLink from "@/components/MessageThreadBackLink";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { messagingUnavailableReason } from "@/lib/messageRecipientState";
-import { sanitizeText, truncateText } from "@/lib/sanitize";
+import { sanitizeText } from "@/lib/sanitize";
+import { codePointLength } from "@/lib/textLength";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { logServerError } from "@/lib/serverErrorLogger";
@@ -67,7 +68,7 @@ export default async function ThreadPage({
 }) {
   const [{ id }, queryParams] = await Promise.all([params, searchParams]);
   const { listing: requestedListingParam, returnTo: requestedReturnTo } = firstSearchParams(queryParams);
-  if (!messageRouteId(id) || id === "." || id === "..") return notFound();
+  if (!messageRouteId(id)) return notFound();
 
   const { userId, sessionId } = await auth();
   if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
@@ -185,11 +186,10 @@ export default async function ThreadPage({
     "use server";
 
     const { userId } = await auth();
-    // Every refusal says so: a message must never look sent when it wasn't.
-    if (!userId) return { ok: false, error: "You're signed out, so this didn't send. Sign in again and resend it." };
+    if (!userId) return { ok: false, error: "Sign in again to send your message." };
 
     const me = await userClerkActor(prisma, userId);
-    if (!me) return { ok: false, error: "We couldn't load your account, so this didn't send. Refresh and try again." };
+    if (!me) return { ok: false, error: "We couldn’t verify your account. Your message was not sent." };
     if (me.banned || me.deletedAt) return { ok: false, error: "Your account has been suspended." };
 
     // Rate limit: 30 messages per 5 minutes
@@ -199,12 +199,19 @@ export default async function ThreadPage({
 
     const rawBody = String(formData.get("body") ?? "").trim();
     // Never shorten a message silently: say so and let the sender trim it.
-    if (Array.from(rawBody).length > 2000) {
+    if (codePointLength(rawBody) > 2000) {
       return { ok: false, error: "Messages can be up to 2,000 characters. Please shorten it and try again." };
     }
-    const body = truncateText(sanitizeText(rawBody), 2000);
+    const body = sanitizeText(rawBody);
+    // A single glyph such as ½ can expand to several characters on save.
+    if (codePointLength(body) > 2000) {
+      return { ok: false, error: "Some symbols expand when saved. Please shorten your message to fit 2,000 characters." };
+    }
+    if (rawBody && !body) {
+      return { ok: false, error: "Your text couldn’t be saved. Edit or clear it before sending." };
+    }
     const submittedContextListingId = String(formData.get("contextListingId") ?? "").trim();
-    if (submittedContextListingId.length > 191) {
+    if (submittedContextListingId && !messageRouteId(submittedContextListingId)) {
       return { ok: false, error: "The listing context is invalid." };
     }
     const attachments = parsePendingPrivateMessageAttachments(String(formData.get("attachments") ?? ""));
@@ -236,7 +243,7 @@ export default async function ThreadPage({
     if (
       !c
       || (c.userAId !== me.id && c.userBId !== me.id)
-    ) return { ok: false, error: "This conversation isn't available, so your message didn't send." };
+    ) return { ok: false, error: "This conversation is unavailable. Your message was not sent." };
 
     const recipientId = c.userAId === me.id ? c.userBId : c.userAId;
     const currentParticipants = await userConversationParticipants(prisma, {
@@ -249,7 +256,7 @@ export default async function ThreadPage({
 
     // Block check — reject if either user has blocked the other
     if (await userBlockPairIsBlocked(me.id, recipientId)) {
-      return { ok: false, error: "You can't message this person, so this didn't send." };
+      return { ok: false, error: "Messaging is unavailable for this conversation." };
     }
 
     const verifiedUploads: Array<{ id: string; name: string | null }> = [];
@@ -450,9 +457,6 @@ export default async function ThreadPage({
   const messageComposerFormId = `message-composer-${convo.id}`;
 
   return (
-    // svh, not dvh: on a phone dvh grows and shrinks with Safari's toolbar as
-    // the page scrolls, and a chat that keeps its newest message in view then
-    // has to re-scroll itself on every one of those frames.
     <main data-messages-app className="h-[calc(100svh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0] lg:h-full">
       <div className="flex h-full w-full min-w-0 flex-col">
         {isParticipant && <MarkReadClient id={id} />}
@@ -598,6 +602,7 @@ export default async function ThreadPage({
 
           {/* Scrollable thread */}
           <ThreadMessages
+            key={JSON.stringify([me.id, convo.id])}
             convoId={convo.id}
             meId={me.id}
             initial={messages}
@@ -626,14 +631,14 @@ export default async function ThreadPage({
         {/* Sticky composer at the bottom edge — rounded top on desktop only */}
         {isParticipant && !otherUnavailableReason ? (
           <ActionForm
+            key={JSON.stringify([me.id, convo.id])}
             id={messageComposerFormId}
             action={sendMessage}
-            // The thread itself confirms it: the message only ever appears once
-            // it is saved, marked "Sent".
+            // The sent message appearing in the thread is the confirmation.
             successToast={null}
             connectionErrorMessage={{
-              offline: "You're offline, so this didn't send. It's still here; send it when you're back online.",
-              unconfirmed: "We couldn't reach Grainline, so we can't tell if this sent. If it isn't in the conversation in a moment, send it again.",
+              offline: "You’re offline. We couldn’t confirm the send. When you reconnect, check the conversation before sending again.",
+              unconfirmed: "We couldn’t confirm the send. Check the conversation before sending again.",
             }}
             className="w-full min-w-0 max-w-full shrink-0"
           >

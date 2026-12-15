@@ -7,6 +7,8 @@ import {
   messageSearchQuery,
   messageSearchQueryIsWithinBounds,
 } from "../src/lib/messageInputState.ts";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { normalizeDbUserContextUserId } from "../src/lib/dbUserContextState.ts";
 import { codePointLength } from "../src/lib/textLength.ts";
 import { userRelationshipTargetState } from "../src/lib/userRelationshipAccess.ts";
 
@@ -15,6 +17,15 @@ test("message route ids reject malformed values before an authority call", () =>
   assert.equal(messageRouteId("a b"), null);
   assert.equal(messageRouteId(""), null);
   assert.equal(messageRouteId("x".repeat(192)), null);
+});
+
+test("thread history, stream and read status skip the database for NUL identifiers", async () => {
+  const { getActorConversation } = loadWithStubs("src/lib/conversationMessageAuthority.ts", {
+    "@/lib/dbUserContextState": { normalizeDbUserContextUserId },
+  });
+  assert.equal(await getActorConversation("reader", "bad\u0000id", {
+    $queryRaw() { assert.fail("invalid conversation sent to PostgreSQL"); },
+  }), null);
 });
 
 test("message inbox search is bounded by Unicode code points", () => {

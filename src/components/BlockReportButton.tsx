@@ -283,10 +283,11 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
               bottom: menuPos?.bottom,
               left: menuPos?.left ?? 0,
               width: MENU_WIDTH,
+              maxWidth: `calc(100vw - ${2 * MENU_MARGIN}px)`,
               maxHeight: menuPos?.maxHeight,
               transform: menuPos ? undefined : "translate(-200vw,-200vw)",
             }}
-            className="popover-fade-in scrollbar-hidden z-[9999] overflow-y-auto rounded-2xl bg-white p-1.5 popover-shadow"
+            className="popover-fade-in scrollbar-hidden z-[9999] overflow-y-auto rounded-2xl bg-white p-1.5 popover-shadow [overflow-wrap:anywhere]"
           >
             {view === "menu" ? (
               <>
@@ -350,7 +351,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
                 {error && (
                   <p className="text-xs text-red-600" role="alert">{error}</p>
                 )}
-                <div className="flex gap-2 pt-0.5">
+                <div className="flex flex-wrap gap-2 pt-0.5">
                   <button
                     type="button"
                     onClick={() => setView("menu")}
