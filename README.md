@@ -71,15 +71,17 @@ If a Prisma migration has already been applied in production, do not rename its 
 
 ## Operational Docs
 
-- `CLAUDE.md` is the canonical project knowledge base for agents and implementation history.
-- `docs/architecture.md` is the short human onboarding map for future engineers.
-- `docs/security-hardening-plan.md` defines the adversarial security audit process and RLS stance.
-- `docs/security-audit-log.md` tracks the current hardening pass and verified/non-finding spot checks.
-- `docs/maintainability-plan.md` defines the stabilization, review, and bug-resistance plan.
-- `docs/legal-risk-register.md` tracks product/legal risks for attorney review.
-- `docs/launch-checklist.md` covers launch-critical vendor/env/smoke-test steps.
-- `docs/runbook.md` covers production incident response, rollback, webhook recovery, restore drills, and secret rotation.
-- `.env.example` lists required and optional environment variables.
+| I need to… | Start here |
+| --- | --- |
+| Understand a request, payment or shipment | [Architecture](docs/architecture.md) and [project contracts](CLAUDE.md) |
+| Find an issue or a candidate fix | [Open findings](audit_open_findings.md) and [how to record a change](docs/maintainability-plan.md#tracking-a-fix-through-release) |
+| Check why an issue was closed | [Verified closures](audit_closed.md) and [historical evidence](CLOSED_AUDIT_HISTORY.md) |
+| Respond to an incident or roll back | [Operations runbook](docs/runbook.md) and [RLS operator guide](docs/rls-operator-guide.md) |
+| Decide whether a release is ready | [Launch checklist](docs/launch-checklist.md), [deferred work](docs/deferred-launch-backlog.md) and [legal risks](docs/legal-risk-register.md) |
+| Review security or maintainability | [Hardening plan](docs/security-hardening-plan.md), [security review notes](docs/security-audit-log.md) and [maintenance plan](docs/maintainability-plan.md) |
+| Configure a development environment | [Environment variable examples](.env.example) |
+
+For live status, verify the deployed commit, database release evidence and feature flags. A dated report describes the snapshot its author tested.
 
 ## Current Launch Notes
 

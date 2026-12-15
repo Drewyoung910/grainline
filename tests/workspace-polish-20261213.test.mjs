@@ -27,7 +27,7 @@ test("photo sorting: the opening is the place closest to the photo in hand", () 
 });
 
 // The real draft reader and saver, with the database operations as ports.
-function drafts({ stored = [], limitReached = false, refuse = () => false } = {}) {
+function drafts({ stored = [], hidden = [], limitReached = false, refuse = () => false } = {}) {
   const calls = [];
   const featured = new Set(stored);
   const loaded = loadWithStubs(source("src/lib/sellerProfileDrafts.ts"), {
@@ -40,8 +40,14 @@ function drafts({ stored = [], limitReached = false, refuse = () => false } = {}
     "@/lib/sellerOwnerPrivateAccess": {
       toggleSellerOwnerFeaturedListing: async (tx, { listingId }) => {
         calls.push(["toggle", listingId]);
-        if (refuse(listingId) || (!featured.has(listingId) && featured.size >= 6)) return { applied: false, featured: false };
-        if (!featured.delete(listingId)) featured.add(listingId);
+        // The owner function removes ineligible pieces before counting slots.
+        const removing = featured.has(listingId);
+        if (refuse(listingId) || (!removing && [...featured].filter((id) => !hidden.includes(id)).length >= 6)) {
+          return { applied: false, featured: false };
+        }
+        for (const id of hidden) featured.delete(id);
+        if (removing) featured.delete(listingId);
+        else featured.add(listingId);
         return { applied: true, featured: featured.has(listingId) };
       },
     },
@@ -84,9 +90,29 @@ test("shop profile: a listing already in the wanted state is never toggled back"
 });
 
 test("shop profile: a featured piece the maker can't see makes room, never one they chose", async () => {
-  const f = drafts({ stored: ["a", "b", "c", "d", "hidden-1", "hidden-2"] });
+  const f = drafts({ stored: ["a", "b", "c", "d", "hidden-1", "hidden-2"], hidden: ["hidden-1", "hidden-2"] });
   await f.save(f.readSellerProfileDrafts(f.form({ before: ["a", "b", "c", "d"], chosen: ["a", "b", "c", "d", "e"] })));
-  assert.deepEqual([...f.featured], ["a", "b", "c", "d", "hidden-2", "e"]);
+  assert.deepEqual([...f.featured], ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(f.calls, [["toggle", "e"]]);
+});
+
+test("shop profile: another tab taking the last slot cannot silently lose its pick", async () => {
+  const before = ["a", "b", "c", "d", "e"];
+  const stored = [...before, "other-tab"];
+  const f = drafts({ stored });
+  await assert.rejects(f.save(f.readSellerProfileDrafts(f.form({ before, chosen: [...before, "mine"] }))),
+    (error) => error instanceof f.SellerProfileDraftRefusal);
+  assert.deepEqual([...f.featured], stored);
+  assert.deepEqual(f.calls, [["toggle", "mine"]]);
+});
+
+test("shop profile: reject non-text content and collapse identical FAQ drafts after cleaning", async () => {
+  const f = drafts();
+  const read = (add) => f.readSellerProfileDrafts(f.form({ faq: { add, remove: [] } }));
+  assert.equal(read([{ question: {}, answer: "A" }]).ok, false);
+  assert.equal(read([{ question: "Q", answer: ["A"] }]).ok, false);
+  await f.save(read([{ question: "Q", answer: "A" }, { question: " Q ", answer: "A" }]));
+  assert.deepEqual(f.calls, [["add", "Q", "A"]]);
 });
 
 test("shop profile: a refused draft throws, so the whole save rolls back", async () => {
@@ -146,4 +172,90 @@ test("Workshop: orders to fulfill show the first piece, and keep the icon when i
   const none = workshopAttentionRows(base).find((row) => row.key === "orders");
   assert.equal(none.imageUrl, null);
   assert.equal(none.icon, "truck");
+});
+
+test("drag commits before an immediate Save, and a changed list cannot move a different photo", (t) => {
+  const listeners = new Map();
+  const events = {
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: (type) => listeners.delete(type),
+  };
+  const page = { dataset: {} };
+  globalThis.document = { documentElement: page, createElement: () => ({ style: {}, setAttribute() {}, remove() {} }) };
+  globalThis.window = {
+    ...events, innerHeight: 800, setTimeout: () => 1, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    getSelection: () => null, matchMedia: () => ({ matches: false }),
+  };
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const list = { ...events, clientWidth: 200, clientHeight: 100, dataset: {}, append() {},
+    getBoundingClientRect: () => ({ left: 0, top: 200 }), querySelectorAll: () => [...photos] };
+  const photo = (id) => ({
+    id, parentElement: list, style: {}, dataset: {}, offsetWidth: 100, offsetHeight: 100,
+    get offsetLeft() { return 100 * photos.indexOf(this); }, offsetTop: 0,
+    closest(selector) { return selector === "[data-sortable-item]" ? this : null; },
+    getBoundingClientRect() { return { left: this.offsetLeft, top: 200 }; },
+  });
+  let photos = [photo("a"), photo("b")];
+  const { useSortableGrid } = loadWithStubs(source("src/hooks/useSortableGrid.ts"), {
+    react: { useState: (v) => [v === null ? list : v, () => {}], useCallback: (fn) => fn,
+      useEffect: (fn) => { const clean = fn(); if (clean) t.after(clean); }, useRef: (current) => ({ current }) },
+    "react-dom": { flushSync: (fn) => fn() },
+    "@/lib/sortableGrid": { nearestSlot, shiftedIndex },
+  });
+  useSortableGrid((from, to) => { photos = movedItem(photos, from, to); });
+  function drag() {
+    listeners.get("pointerdown")({ button: 0, isPrimary: true, pointerId: 1, target: photos[0], clientX: 50, clientY: 250 });
+    listeners.get("pointermove")({ pointerId: 1, clientX: 150, clientY: 250 });
+  }
+  drag();
+  listeners.get("pointerup")({ pointerId: 1 });
+  assert.deepEqual(photos.map((p) => p.id), ["b", "a"]);
+  assert.equal(page.dataset.sorting, undefined);
+  drag();
+  photos[0] = photo("c");
+  listeners.get("pointerup")({ pointerId: 1 });
+  assert.deepEqual(photos.map((p) => p.id), ["c", "a"]);
+});
+
+test("stock controls respect bounds and retry the original attempt even after journal clearance", async (t) => {
+  const stock = await import("../src/lib/inventoryStockAttempt.ts");
+  const values = new Map();
+  const attempts = [];
+  const savedFetch = globalThis.fetch;
+  globalThis.sessionStorage = { getItem: (k) => values.get(k) ?? null, setItem: (k,v) => values.set(k,v), removeItem: (k) => values.delete(k) };
+  globalThis.fetch = async (_, { body }) => { attempts.push(JSON.parse(body)); throw new Error("lost response"); };
+  t.after(() => { delete globalThis.sessionStorage; globalThis.fetch = savedFetch; });
+  let cursor = 0;
+  const hooks = [];
+  function useState(initial) {
+    const i = cursor++;
+    if (!(i in hooks)) hooks[i] = initial;
+    return [hooks[i], (v) => { hooks[i] = v; }];
+  }
+  const Control = loadWithStubs(source("src/components/InventoryQuantityControl.tsx"), {
+    react: { useState, useRef: (current) => useState({ current })[0], useEffect: (fn) => { if (!hooks[cursor++]) { hooks[cursor - 1] = true; fn(); } } },
+    "react-dom": { useFormStatus: () => ({ pending: false }) }, "next/navigation": { useRouter: () => ({}) },
+    "@/lib/inventoryStockAttempt": stock, "@/lib/stockMutationState": await import("../src/lib/stockMutationState.ts"),
+  }).default;
+  function render() {
+    cursor = 0;
+    const children = Control({ actorScope: "shop", listing: { id: "item", stockQuantity: 10 } }).props.children;
+    const [minus, input, plus] = children.find((node) => node?.props?.role === "group").props.children;
+    return { minus: minus.props, input: input.props, plus: plus.props, save: children.at(-1).props.onClick };
+  }
+  render();
+  const stepped = [];
+  for (const value of ["", "1.5", "1000000"]) {
+    render().input.onChange({ target: { value } });
+    render().plus.onClick();
+    stepped.push(render().input.value);
+  }
+  render().input.onChange({ target: { value: "11" } });
+  await render().save();
+  assert.equal(render().input.disabled, true);
+  values.clear();
+  await render().save();
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[1], attempts[0]);
+  assert.deepEqual(stepped, ["", "1.5", "1000000"]);
 });

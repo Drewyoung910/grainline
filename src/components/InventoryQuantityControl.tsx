@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import { useRouter } from "next/navigation";
 import { useFormStatus } from "react-dom";
 import { acknowledgeInventoryStockAttempt, prepareInventoryStockAttempt, readInventoryStockAttempt, restoreRecoveredInventoryStockAttempt, type InventoryStockAttempt } from "@/lib/inventoryStockAttempt";
@@ -21,9 +22,9 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
   const expectedQuantityRef = React.useRef(listing.stockQuantity ?? 0);
   const [pendingAttempt, setPendingAttempt] = React.useState(false);
   const [journalReady, setJournalReady] = React.useState(false);
-  // The pending attempt this view recovered from the journal, kept so a retry
+  // Keep the pending attempt this view created or recovered so a retry
   // reuses its mutation id even after another view clears the journal.
-  const recoveredAttemptRef = React.useRef<InventoryStockAttempt | null>(null);
+  const pendingStockRef = React.useRef<InventoryStockAttempt | null>(null);
   const journalKey = `grainline-stock:${actorScope}:${listing.id}`;
 
   React.useEffect(() => {
@@ -32,7 +33,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
       setPendingAttempt(Boolean(pending));
       setJournalReady(true);
       if (pending) {
-        recoveredAttemptRef.current = pending;
+        pendingStockRef.current = pending;
         expectedQuantityRef.current = pending.expectedQuantity;
         setQty(String(pending.quantity));
         setError("A stock save is pending. Retry it before entering another adjustment.");
@@ -43,6 +44,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
       setError("Cannot recover stock save state. Check browser storage or contact support before adjusting stock.");
       return;
     }
+    pendingStockRef.current = null;
     expectedQuantityRef.current = listing.stockQuantity ?? 0;
     setQty(String(listing.stockQuantity ?? 0));
   }, [journalKey, listing.stockQuantity]);
@@ -50,8 +52,8 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
   async function handleSave() {
     if (savingRef.current || !journalReady || contentPending) return;
     const quantity = /^\d+$/.test(qty) ? Number(qty) : NaN;
-    if (!Number.isSafeInteger(quantity) || quantity < 0) {
-      setError("Enter a valid quantity (0 or more).");
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > MAX_MANUAL_STOCK_QUANTITY) {
+      setError("Enter a whole number from 0 to 1,000,000.");
       return;
     }
     savingRef.current = true;
@@ -59,11 +61,14 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
     setError(null);
     setSaved(false);
     try {
-      const recovered = recoveredAttemptRef.current;
+      const recovered = pendingStockRef.current;
       if (recovered && recovered.quantity === quantity) {
         restoreRecoveredInventoryStockAttempt(sessionStorage, journalKey, recovered);
       }
       const attempt = prepareInventoryStockAttempt(sessionStorage, journalKey, quantity, expectedQuantityRef.current);
+      // Keep this identity even if another mounted view clears the journal
+      // while this request is still in flight.
+      pendingStockRef.current = attempt;
       setPendingAttempt(true);
       const res = await fetch(`/api/listings/${listing.id}/stock/adjustments`, {
         method: "PATCH",
@@ -76,7 +81,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
           // Only an engine-serialized, absent-receipt rejection permits a new
           // attempt. A timeout, generic error or mismatched result never does.
           const currentQuantity = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
-          recoveredAttemptRef.current = null;
+          pendingStockRef.current = null;
           setPendingAttempt(false);
           expectedQuantityRef.current = currentQuantity;
           setQty(String(currentQuantity));
@@ -86,7 +91,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
       }
       const data: unknown = await res.json().catch(() => null);
       const committedQuantity = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
-      recoveredAttemptRef.current = null;
+      pendingStockRef.current = null;
       setPendingAttempt(false);
       expectedQuantityRef.current = committedQuantity;
       setQty(String(committedQuantity));
@@ -103,10 +108,11 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
 
   const locked = saving || pendingAttempt || !journalReady || contentPending;
   const current = /^\d+$/.test(qty) ? Number(qty) : null;
+  const valid = current !== null && Number.isSafeInteger(current) && current <= MAX_MANUAL_STOCK_QUANTITY;
   const changed = pendingAttempt || current !== (listing.stockQuantity ?? 0);
   const step = (by: number) => {
-    if (locked) return;
-    setQty(String(Math.max(0, (current ?? 0) + by)));
+    if (locked || !valid || current + by < 0 || current + by > MAX_MANUAL_STOCK_QUANTITY) return;
+    setQty(String(current + by));
     setSaved(false);
     setError(null);
   };
@@ -123,7 +129,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
           <button
             type="button"
             aria-label="One fewer in stock"
-            aria-disabled={locked || current === 0 || undefined}
+            aria-disabled={locked || !valid || current === 0 || undefined}
             onClick={() => { if (current !== 0) step(-1); }}
             className={STEP_CLASS}
           >
@@ -143,7 +149,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
           <button
             type="button"
             aria-label="One more in stock"
-            aria-disabled={locked || undefined}
+            aria-disabled={locked || !valid || current === MAX_MANUAL_STOCK_QUANTITY || undefined}
             onClick={() => step(1)}
             className={STEP_CLASS}
           >

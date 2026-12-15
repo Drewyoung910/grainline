@@ -1,6 +1,6 @@
 # Grainline Maintainability And Bug-Resistance Plan
 
-Last updated: 2026-05-13
+Original assessment, May 13, 2026. Tracking guidance updated December 15, 2026.
 
 Grainline does not need a rewrite. It needs stabilization, clear ownership boundaries, and a stricter change discipline now that the product is close to commercial launch.
 
@@ -85,16 +85,21 @@ Tackle only after security launch blockers are closed:
    - Convert repeated owner/staff predicates into shared helpers where the pattern is stable.
    - Avoid clever abstractions until at least two real call sites match.
 
+## Tracking a fix through release
+
+Use the [README](../README.md#operational-docs) to find the owner document. Keep one stable finding ID across the investigation, test, PR and release. Reuse an existing ID when the symptom has already been filed. For new issues use an area and short name, adding a date if needed. Preserve old IDs when moving entries.
+
+1. **Verify.** Keep raw reports in review notes. Once reproduced or confirmed by inspection, add one short entry in [open findings](../audit_open_findings.md). Include affected user, impact, evidence and baseline commit. Label simulated behavior explicitly.
+2. **Implement.** Update that entry with the candidate commit or PR, regression test and remaining check. Keep long reproductions with the relevant feature. If deferred, link the [backlog](deferred-launch-backlog.md) decision, owner and evidence needed to finish.
+3. **Integrate.** Record the main commit after CI and merge. For staged changes distinguish app deployment, database preparation, activation and rollback. A merged fix can still be inactive.
+4. **Verify and close.** Record the environment, date, deployed revision and outcome against the original symptom. Include migration, flag or job evidence when applicable. Put the verified disposition in [closed findings](../audit_closed.md) and leave a pointer under the original ID. For a stale report, record the counterexample and tested revision. A source-only correction can close on main with its test when no runtime step applies.
+5. **Operate.** Put recovery instructions in the [runbook](runbook.md) and durable invariants in the relevant architecture or security section. Link to evidence without pasting private messages, addresses, payment secrets or connection strings.
+
+For handoff, use a short row with **ID · impact · state · evidence · next check and owner**. Name an owner only when assigned. Historic counters and dated reports do not measure today's remaining work. Search by ID before opening another entry. If a fix regresses, reopen the same ID and link the previous disposition.
+
 ## Documentation Plan
 
-- `docs/architecture.md`: onboarding map for developers.
-- `docs/security-hardening-plan.md`: adversarial security workflow and RLS stance.
-- `docs/maintainability-plan.md`: stabilization and refactor plan.
-- `docs/legal-risk-register.md`: legal/compliance tracker for attorney review.
-- `CLAUDE.md`: detailed behavior contracts and implementation memory.
-- `CLOSED_AUDIT_HISTORY.md`: recent closed audit logs inside the rolling 60-day window.
-- `CLOSED_AUDIT_ARCHIVE.md`: older closed audit logs moved out of the rolling history.
-- `audit_open_findings.md`: verified findings and status changes.
+Keep recent historical entries in `CLOSED_AUDIT_HISTORY.md` and move older entries into `CLOSED_AUDIT_ARCHIVE.md` under the rolling archive policy.
 
 Recommendation routing rule:
 
