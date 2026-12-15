@@ -66,6 +66,22 @@ export function checkoutSuccessParams(params: {
   return { sessionId, sessionIds, partial: partial || conflicting || Boolean(malformed) };
 }
 
+// Both the receipt page and the earlier authentication redirect must use
+// the same primary, group budget and partial hint. Ownership is checked
+// separately on the server after sign-in.
+export function resolveCheckoutReceipt(params: Parameters<typeof checkoutSuccessParams>[0]) {
+  const { sessionId, sessionIds, partial } = checkoutSuccessParams(params);
+  if (!isCheckoutSessionId(sessionId)) return null;
+  const bounded = checkoutSuccessSessionIds({ sessionId, sessionIds });
+  const incomplete = partial || bounded.truncatedCount > 0;
+  return {
+    sessionId,
+    ...bounded,
+    partial: incomplete,
+    path: checkoutReceiptPath(sessionId, bounded.sessionIds, incomplete),
+  };
+}
+
 export type CheckoutSessionGroupCheck = { id: string; status: "same" | "foreign" | "unknown" };
 
 export async function checkCheckoutSessionGroup(input: {

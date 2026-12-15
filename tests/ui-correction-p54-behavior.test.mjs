@@ -536,7 +536,7 @@ test("a refresh drops unavailable choices from price, cart and checkout together
   const money = { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String };
   const panel = load("src/components/ListingPurchasePanel.tsx", {
     react: { ...runtime.react, useMemo: (make) => make() },
-    "next/navigation": { useSearchParams: () => new URLSearchParams("variant_options=oak,raw") },
+    "next/navigation": { useSearchParams: () => new URLSearchParams("buy_now=1&variant_options=oak,raw") },
     "./VariantSelector": selector,
     "./BuyNowButton": checkout,
     "./AddToCartButton": cart,
@@ -567,6 +567,7 @@ test("a refresh drops unavailable choices from price, cart and checkout together
   const stale = render([updated, finish]);
   assert.equal(stale.purchase.priceCents, 20000);
   assert.equal(stale.purchase.variantSelectionComplete, false);
+  assert.equal(stale.purchase.autoOpen, true, "consume stale sign-in intent before the next option click");
   assert.deepEqual(stale.add.selectedVariantOptionIds, ["raw"]);
   assert.deepEqual(stale.add.anonymousSnapshot.variantLabels, ["Finish: raw"]);
   assert.equal(render([material, finish]).purchase.variantSelectionComplete, false, "no silent reselection on restock");
@@ -584,6 +585,14 @@ for (const autoOpen of [false, true]) {
   test(`open checkout keeps the chosen option and price until close (autoOpen ${autoOpen})`, () => {
     const runtime = hooks();
     const account = new AbortController();
+    const writes = [];
+    const window = {
+      location: new URL("https://thegrainline.com/listing/bench?variant_options=oak&buy_now=1"),
+      history: { replaceState: (state, title, url) => {
+        writes.push([state, title, url]);
+        window.location = new URL(url);
+      } },
+    };
     const Button = load("src/components/BuyNowButton.tsx", {
       react: runtime.react,
       "next/dynamic": () => "dialog",
@@ -591,7 +600,7 @@ for (const autoOpen of [false, true]) {
       "@clerk/nextjs": { useUser: () => ({}) },
       "@/lib/internalReturnUrl": {},
       "@/lib/money": { DEFAULT_CURRENCY: "usd" },
-    }).default;
+    }, { window }).default;
     function render(priceCents, selectedVariantOptionIds) {
       runtime.begin();
       const tree = nodes(Button({
@@ -617,6 +626,7 @@ for (const autoOpen of [false, true]) {
     const reopened = render(8000, ["ash"])("dialog");
     assert.equal(reopened.priceCents, 8000);
     assert.deepEqual(reopened.selectedVariantOptionIds, ["ash"]);
+    assert.deepEqual(writes, autoOpen ? [[null, "", "https://thegrainline.com/listing/bench?variant_options=oak"]] : []);
   });
 }
 

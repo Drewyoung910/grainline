@@ -90,3 +90,41 @@ test("large message counts keep the complete accessible link name", () => {
   assert.equal(Badge({ count: 126 }).props.children, "99+");
   assert.equal(Badge({ count: 0 }), null);
 });
+
+test("desktop and mobile sign-in links keep filters while dropping location and stale payment fields", async () => {
+  const returns = await import("../src/lib/internalReturnUrl.ts");
+  const slots = [];
+  let cursor, pathname = "/browse";
+  const Header = loadWithStubs("src/components/Header.tsx", {
+    react: {
+      useState(initial) {
+        const i = cursor++;
+        if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
+        return [slots[i], value => { slots[i] = value; }];
+      },
+      useCallback: fn => fn, useId: () => "id", useRef: current => ({ current }),
+      useLayoutEffect() {}, useEffect() {},
+    },
+    "next/navigation": { usePathname: () => pathname },
+    "@clerk/nextjs": { useClerk: () => ({}), useUser: () => ({ isLoaded: true, isSignedIn: false }) },
+    "@/lib/internalReturnUrl": returns,
+    "@/components/SearchParamsListener": { default: "query-listener" },
+  }).default;
+  const collect = node => Array.isArray(node) ? node.flatMap(collect)
+    : node?.props ? [node, ...collect(node.props.children), ...collect(node.props.fallback)] : [];
+  function render() {
+    cursor = 0;
+    return collect(Header());
+  }
+  const initial = render();
+  const changeQuery = initial.find(n => n.type === "query-listener").props.onChange;
+  changeQuery("q=oak&lat=30&lng=-90&page=2&payment_intent_client_secret=private");
+  initial.find(n => n.props["aria-label"] === "Open menu").props.onClick();
+  const links = () => render().filter(n => n.props.href?.startsWith("/sign-in?"))
+    .map(n => new URL(n.props.href, "https://thegrainline.com").searchParams.get("redirect_url"));
+  assert.deepEqual(links(), ["/browse?q=oak&page=2", "/browse?q=oak&page=2"]);
+  pathname = "/checkout/success";
+  changeQuery("session_id=cs_a&session_ids=cs_b,cs_a&client_secret=private");
+  const receipt = "/checkout/success?session_id=cs_a&session_ids=cs_b";
+  assert.deepEqual(links(), [receipt, receipt]);
+});

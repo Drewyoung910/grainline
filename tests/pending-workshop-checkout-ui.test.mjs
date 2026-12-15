@@ -1139,6 +1139,71 @@ test("account clear leaves a previous buyer's Buy Now payment alone and ignores 
   assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
 });
 
+for (const [reason, query, selected, complete] of [
+  ["missing option", "variant_options=oak,raw", ["raw"], false],
+  ["substituted option", "variant_options=oak,raw", ["pine", "raw"], true],
+  ["removed group", "variant_options=oak,raw", ["oak"], true],
+  ["duplicate choice", "variant_options=oak,oak", ["oak", "raw"], true],
+  ["conflicting choices", "variant_options=oak&variant_options=pine", ["oak"], true],
+  ["repeated intent", "variant_options=oak&buy_now=1", ["oak"], true],
+]) {
+  test("Buy Now requires another click after a changed return: " + reason, t => {
+    const prior = globalThis.window;
+    globalThis.window = Object.assign(new EventTarget(), {
+      location: new URL("https://thegrainline.com/listing/oak?buy_now=1&" + query),
+      history: { replaceState: (_, __, path) => { window.location = new URL(path); } },
+    });
+    t.after(() => { if (prior === undefined) delete globalThis.window; else globalThis.window = prior; });
+    const props = { signedIn: true, autoOpen: true, selectedVariantOptionIds: selected, variantSelectionComplete: complete };
+    const f = fixture(t, "src/components/BuyNowButton.tsx", props, assert.fail, {
+      "@/lib/localAccountState": accountState,
+      "next/dynamic": { default: () => "dialog" },
+      "@clerk/nextjs": { useUser: () => ({ isSignedIn: true }) },
+    });
+    const get = type => nodes(f.render()).find(n => n.type === type)?.props;
+    get("button");
+    assert.equal(window.location.searchParams.has("buy_now"), false);
+    props.variantSelectionComplete = true;
+    props.selectedVariantOptionIds = ["pine", "raw"];
+    assert.equal(get("dialog"), undefined);
+    get("button").onClick();
+    assert.deepEqual(get("dialog").selectedVariantOptionIds, ["pine", "raw"]);
+  });
+}
+
+test("Buy Now consumes a sign-in return once, keeping choices and the listing anchor", t => {
+  const prior = globalThis.window;
+  const href = "https://thegrainline.com/listing/oak?buy_now=1&variant_options=oak%2Craw&from=home#purchase";
+  const replaced = [];
+  globalThis.window = Object.assign(new EventTarget(), {
+    location: new URL(href),
+    history: { replaceState: (_, __, path) => {
+      replaced.push(String(path));
+      window.location = new URL(path);
+    } },
+  });
+  t.after(() => { if (prior === undefined) delete globalThis.window; else globalThis.window = prior; });
+  const props = { signedIn: true, autoOpen: true, selectedVariantOptionIds: ["raw", "oak"] };
+  const auth = { isSignedIn: false };
+  const f = fixture(t, "src/components/BuyNowButton.tsx", props, assert.fail, {
+    "@/lib/localAccountState": accountState,
+    "next/dynamic": { default: () => "dialog" },
+    "@clerk/nextjs": { useUser: () => auth },
+  });
+  const dialog = () => nodes(f.render()).find(n => n.type === "dialog")?.props;
+  assert.equal(dialog(), undefined);
+  assert.deepEqual(replaced, []);
+  auth.isSignedIn = true;
+  dialog();
+  assert.equal(dialog().isOpen, true);
+  props.autoOpen = false;
+  assert.equal(dialog().isOpen, true);
+  dialog().onClose();
+  assert.equal(dialog().isOpen, false);
+  assert.equal(replaced.length, 1);
+  assert.equal(new URL(replaced[0], href).href, href.replace("buy_now=1&", ""));
+});
+
 test("account clear discards even a closed Buy Now draft and honors a loaded sign-out", (t) => {
   const prior = globalThis.window;
   globalThis.window = Object.assign(new EventTarget(), { location: { pathname: "/listing", search: "" } });
@@ -1622,13 +1687,42 @@ test("cart payment recovery keeps processing status visible when no cart lines r
   assert.equal(view.some(n => n.type === "panel"), false);
 });
 
-test("cart payment recovery allows checkout after an explicit empty result", async t => {
-  const f = cartScreen(t, [line], () => response({ ...paidCart, completedSessionIds: [] }));
+for (const items of [[], [line]]) {
+  test("a fresh payment link without a match offers an explicit way back to review, lines=" + items.length, async t => {
+    let lookup = { ...paidCart, completedSessionIds: [] };
+    const f = cartScreen(t, items, () => response(lookup));
+    f.view();
+    await flush();
+    const view = f.view();
+    assert.ok(!view.some(n => continueButton(n) || n.type === "panel" || n.props.children === "View recent receipt"));
+    assert.ok(view.some(n => n.props.href === "/account/orders"));
+    assert.ok(view.some(n => n.props.href === "/support"));
+    assert.deepEqual(f.navigation, []);
+    const review = view.find(n => n.props.children === "Review current cart");
+    assert.ok(review);
+    if (items.length) {
+      lookup = paidCart;
+      await view.find(n => n.props.children === "Check payment status").props.onClick();
+      await flush();
+      assert.equal(recentReceipt(f), "/checkout/success?session_id=cs_paid");
+    } else {
+      review.props.onClick();
+      assert.equal(f.renderWrapper().props.afterClear, true);
+    }
+  });
+}
+
+test("a lost payment lookup followed by an empty retry does not silently start over", async t => {
+  let count = 0;
+  const f = cartScreen(t, [line], () => ++count === 1 ? response({}, 503) : response({ ...paidCart, completedSessionIds: [] }));
   f.view();
   await flush();
+  await f.view().find(n => n.props.children === "Check payment status").props.onClick();
+  await flush();
   const view = f.view();
-  assert.ok(view.some(n => continueButton(n) && !n.props.disabled));
-  assert.deepEqual(f.navigation, ["/cart"]);
+  assert.ok(!view.some(continueButton));
+  assert.ok(view.some(n => n.props.children === "Review current cart"));
+  assert.deepEqual(f.navigation, []);
 });
 
 const nextShop = { sellerId: "other", sellerName: "Other", sessionId: "cs_next", secret: "cs_next_secret_ok" };

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useUser } from "@clerk/nextjs";
 import dynamic from "next/dynamic";
 import { signUpPathForRedirect } from "@/lib/internalReturnUrl";
@@ -51,7 +51,7 @@ export default function BuyNowButton({
     ...piece
   } = openSelection ?? purchase;
   const [hasOpened, setHasOpened] = useState<AbortSignal | null>(null);
-  const openedFromRedirect = useRef(false);
+  const [reviewSelection, setReviewSelection] = useState(false);
   const { isSignedIn } = useUser();
   // The server renders this control only for an authenticated account. Clerk
   // may still be hydrating, but that should not turn the first tap into a no-op.
@@ -72,9 +72,23 @@ export default function BuyNowButton({
   }, [hasOpened]);
 
   useEffect(() => {
-    if (!autoOpen || openedFromRedirect.current || !signedInNow) return;
-    if (!variantSelectionComplete) return;
-    openedFromRedirect.current = true;
+    if (!autoOpen || !signedInNow) return;
+    // Read and consume this visit's intent once, even if sign-in outlasted
+    // an option. Keep choices and the anchor across refresh and Back.
+    const url = new URL(window.location.href);
+    const intents = url.searchParams.getAll("buy_now");
+    if (intents[0] !== "1") return;
+    url.searchParams.delete("buy_now");
+    window.history.replaceState(null, "", url.href);
+
+    const options = url.searchParams.getAll("variant_options");
+    const requested = options[0]?.split(",") ?? [];
+    const selected = purchase.selectedVariantOptionIds ?? [];
+    if (!variantSelectionComplete || intents.length !== 1 || options.length > 1 ||
+        requested.length !== selected.length || !selected.every(id => requested.includes(id))) {
+      setReviewSelection(true);
+      return;
+    }
     setHasOpened(localAccountSignal());
     setOpenSelection(purchase);
   }, [autoOpen, signedInNow, variantSelectionComplete, purchase]);
@@ -91,6 +105,7 @@ export default function BuyNowButton({
             window.location.href = signUpPathForRedirect(window.location.pathname + window.location.search);
             return;
           }
+          setReviewSelection(false);
           setHasOpened(localAccountSignal());
           setOpenSelection(purchase);
         }}
@@ -101,6 +116,12 @@ export default function BuyNowButton({
       >
         {children ?? "Buy now"}
       </button>
+
+      {reviewSelection && (
+        <p role="status" className="text-sm text-neutral-700">
+          Your options changed during sign-in. Review your selection and price before continuing.
+        </p>
+      )}
 
       {hasOpened && (
         <BuyNowCheckoutModal

@@ -1,3 +1,4 @@
+import { resolveCheckoutReceipt } from "./checkoutSuccessState.ts";
 import { APP_BASE_URL } from "./appBaseUrl.ts";
 
 const DEFAULT_APP_URL = APP_BASE_URL;
@@ -59,14 +60,25 @@ export function safeInternalPath(
 
 // Apply only at the authentication boundary. In-app map and listing links
 // still need the distance filter. Sign-up can nest a terms redirect.
-function authReturnPath(
+export function authReturnPath(
   value: string | string[] | null | undefined,
   fallback: string,
   depth = 0,
 ): string {
   const path = safeInternalPath(value, fallback);
   const parsed = new URL(path, "https://thegrainline.com");
-  for (const field of ["lat", "lng", "radius", "near"]) {
+  if (parsed.pathname === "/checkout/success" || parsed.pathname === "/checkout/success/") {
+    const receipt = resolveCheckoutReceipt({
+      session_id: parsed.searchParams.getAll("session_id"),
+      session_ids: parsed.searchParams.getAll("session_ids"),
+      partial: parsed.searchParams.getAll("partial"),
+    });
+    return receipt?.path ?? "/account/orders";
+  }
+  for (const field of [
+    "lat", "lng", "radius", "near",
+    "session_id", "session_ids", "client_secret", "payment_intent_client_secret", "setup_intent_client_secret",
+  ]) {
     if (parsed.searchParams.has(field)) parsed.searchParams.delete(field);
   }
   const nested = parsed.searchParams.get("redirect_url");

@@ -26,6 +26,7 @@ function withCheckoutRefs(scope) {
   scope.remainingCheckoutHold ??= remainingCheckoutHold;
   scope.heldActionRef ??= { current: false };
   scope.step ??= "review";
+  scope.enteredAtPayment ??= false;
   scope.heldCheckout ??= null;
   scope.completedSessionIds ??= new Set();
   scope.retireRollbackGifts ??= () => {};

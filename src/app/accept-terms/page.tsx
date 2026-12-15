@@ -3,7 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
-import { safeInternalPath, signInPathForRedirect } from "@/lib/internalReturnUrl";
+import { authReturnPath, signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { hasAcceptedCurrentTerms } from "@/lib/termsAcceptance";
 import AcceptTermsForm from "./AcceptTermsForm";
 
@@ -18,7 +18,7 @@ export default async function AcceptTermsPage({
   searchParams: Promise<{ redirect_url?: string | string[] }>;
 }) {
   const params = await searchParams;
-  const redirectUrl = safeInternalPath(params.redirect_url, "/account");
+  const redirectUrl = authReturnPath(params.redirect_url, "/account");
   const { userId } = await auth();
 
   if (!userId) {

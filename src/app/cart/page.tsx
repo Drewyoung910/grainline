@@ -475,9 +475,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const [heldCheckout, setHeldCheckout] = React.useState<HeldCheckout | null>(
     null,
   );
-  const [checkingHeldCheckout, setCheckingHeldCheckout] = React.useState(
-    () => afterClear || searchParams.get("step") !== "payment",
-  );
+  const [enteredAtPayment] = React.useState(() => !afterClear && searchParams.get("step") === "payment");
+  const [checkingHeldCheckout, setCheckingHeldCheckout] = React.useState(!enteredAtPayment);
   const heldActionRef = React.useRef(false);
   const [cancellingHeldCheckout, setCancellingHeldCheckout] =
     React.useState(false);
@@ -945,13 +944,20 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return "failed";
       }
       if (!data.shippingAddress || resumedSecrets.length === 0) {
+        // A reload loses the identity of the checkout. An empty lookup
+        // cannot establish that no charge went through. Keep orders and
+        // recheck available until the buyer chooses a fresh review.
+        if (enteredAtPayment && !heldCheckout) {
+          setResumeIssue("changed-hold");
+          return "failed";
+        }
         setHeldCheckout(null);
         setClientSecrets([]);
         clearCompletedCheckoutSessions();
         setStep("review");
         router.replace("/cart", { scroll: false });
         setError(
-          "That checkout is no longer available. Review your cart and start checkout again.",
+          "That checkout is no longer available. If you submitted payment, check your orders before paying again.",
         );
         return "absent";
       }
@@ -1644,7 +1650,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     const changedHold = resumeIssue === "changed-hold";
     return (
       <CartEmptyState
-        title={signIn ? "Sign in to check your payment" : changedHold ? "This checkout changed" : "We couldn’t confirm your payment status"}
+        title={signIn ? "Sign in to check your payment" : changedHold ? "We couldn’t match this checkout" : "We couldn’t confirm your payment status"}
         description={resumeIssue === "rate-limit"
           ? "Wait a minute before checking payment status again. You can view your orders now. If you see a charge but no order, contact support."
           : "Check your orders before paying again. If you see a charge but no order, contact support."}

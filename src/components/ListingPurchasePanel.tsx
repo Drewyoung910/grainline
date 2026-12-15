@@ -155,7 +155,9 @@ export default function ListingPurchasePanel({
     returnUrl.searchParams.set("variant_options", selectedOptionIds.join(","));
   }
   const buyNowRedirectPath = `${returnUrl.pathname}${returnUrl.search}`;
-  const shouldAutoOpenBuyNow = userId != null && searchParams.get("buy_now") === "1" && variantSelectionComplete;
+  // Let the button retire the return even if a selected option sold out
+  // during sign-in. Choosing a replacement must not trigger checkout.
+  const shouldAutoOpenBuyNow = userId != null && searchParams.get("buy_now") === "1";
 
   const handleSelectionChange = useCallback((groupId: string, optionId: string) => {
     setChoices((previous) => ({ ...previous, [groupId]: optionId }));

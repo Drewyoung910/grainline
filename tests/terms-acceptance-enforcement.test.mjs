@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as returns from "../src/lib/internalReturnUrl.ts";
+import * as terms from "../src/lib/termsAcceptance.ts";
+import * as requestId from "../src/lib/requestId.ts";
+import * as searchQuery from "../src/lib/searchQueryState.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { describe, it } from "node:test";
@@ -134,5 +139,75 @@ describe("terms acceptance enforcement", () => {
       acceptance.indexOf("acceptUserOwnerLegalTerms(tx") < acceptance.indexOf("await logUserAuditActionOrThrow"),
       "the trusted audit row must be written after the legal state in the same transaction",
     );
+  });
+});
+
+describe("payment returns through the account gates", () => {
+  const origin = "https://thegrainline.com";
+  const receipt = "/checkout/success?session_id=cs_first&session_ids=cs_second&partial=1";
+  const original = "/checkout/success?session_id=cs_first&session_ids=cs_second,cs_x_secret_token&payment_intent_client_secret=remove";
+  const target = path => new URL(path, origin).searchParams.get("redirect_url");
+  const redirect = path => { throw new Error(path); };
+  const modules = {
+    "@/lib/internalReturnUrl": returns,
+    "@/lib/termsAcceptance": terms,
+    "next/navigation": { redirect },
+  };
+
+  it("preserves a partial receipt through middleware, Clerk sign-in and sign-up", async () => {
+    const middleware = loadWithStubs("src/middleware.ts", {
+      ...modules,
+      "@clerk/nextjs/server": { clerkMiddleware: handler => handler, createRouteMatcher },
+      "next/server": require("next/server"),
+      "@/lib/accountStateCache": { getCachedAccountStateForMiddleware: async () => ({}) },
+      "@/lib/requestId": requestId,
+      "@/lib/searchQueryState": searchQuery,
+    }).default;
+    const { NextRequest } = require("next/server");
+    const enter = async userId => {
+      const result = await middleware(async () => ({ userId }), new NextRequest(origin + original));
+      return new URL(result.headers.get("location"));
+    };
+    const signedOut = await enter(null);
+    assert.equal(signedOut.pathname, "/sign-in");
+    assert.equal(target(signedOut), receipt);
+    const needsTerms = await enter("buyer");
+    assert.equal(needsTerms.pathname, "/accept-terms");
+    assert.equal(target(needsTerms), receipt);
+    for (const name of ["sign-in", "sign-up"]) {
+      const page = loadWithStubs("src/app/" + name + "/[[..." + name + "]]/page.tsx", modules).default;
+      const tree = await page({ searchParams: Promise.resolve({ redirect_url: original }) });
+      const widget = tree.props.children.props;
+      assert.equal(target(widget.forceRedirectUrl), receipt);
+      assert.equal(widget.fallbackRedirectUrl, widget.forceRedirectUrl);
+      if (name === "sign-in") assert.equal(target(widget.signUpUrl), receipt);
+      else assert.equal(target(target(widget.signInUrl)), receipt);
+    }
+  });
+
+  it("filters direct terms links before the form, accepted redirect or session renewal", async () => {
+    let userId = "buyer", account = {};
+    const page = loadWithStubs("src/app/accept-terms/page.tsx", {
+      ...modules,
+      "@clerk/nextjs/server": { auth: async () => ({ userId }) },
+      "@/lib/userIdentityAccess": { userClerkGate: async () => account },
+      "./AcceptTermsForm": { default: "terms-form" },
+    }).default;
+    const open = () => page({ searchParams: Promise.resolve({ redirect_url: original }) });
+    const tree = await open();
+    const form = tree.props.children.props.children.find(child => child.type === "terms-form");
+    assert.equal(form.props.redirectUrl, receipt);
+    account = { termsAcceptedAt: new Date(), ageAttestedAt: new Date(), termsVersion: terms.CURRENT_TERMS_VERSION };
+    await assert.rejects(open(), { message: receipt });
+    userId = null;
+    await assert.rejects(open(), error => target(target(error.message)) === receipt);
+  });
+
+  it("uses the same return if the session expires between middleware and a server page", async () => {
+    const { ensureUserForPage } = loadWithStubs("src/lib/pageAuth.ts", {
+      ...modules,
+      "@/lib/ensureUser": { ensureUser: async () => null, accountAccessPageRedirectPath: () => null },
+    });
+    await assert.rejects(ensureUserForPage(original), { message: returns.signInPathForRedirect(receipt) });
   });
 });

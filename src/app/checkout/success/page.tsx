@@ -9,7 +9,7 @@ import CartCountRefresh from "./CartCountRefresh";
 import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import { matchesPaymentSession } from "@/lib/checkoutStockReservationRepairState";
-import { checkoutReceiptPath, checkCheckoutSessionGroup, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds, isCheckoutSessionId } from "@/lib/checkoutSuccessState";
+import { checkCheckoutSessionGroup, checkoutReceiptSessionGroups, resolveCheckoutReceipt } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
@@ -130,20 +130,15 @@ export default async function CheckoutSuccessPage({
 }: {
   searchParams: Promise<{ session_id?: string | string[]; session_ids?: string | string[]; partial?: string | string[] }>;
 }) {
-  const params = await searchParams;
-  const { sessionId, sessionIds: rawSessionIds, partial: partialLink } = checkoutSuccessParams(params);
-  if (!isCheckoutSessionId(sessionId)) redirect("/cart");
+  const receipt = resolveCheckoutReceipt(await searchParams);
+  if (!receipt) redirect("/cart");
+  const { sessionId, sessionIds: requestedSessionIds, truncatedCount, partial } = receipt;
   // A single clock survives payment confirmation and the first recorded order.
   const refresh = <ProcessingRefresh key={sessionId} />;
-  const { sessionIds: requestedSessionIds, truncatedCount } = checkoutSuccessSessionIds({
-    sessionId,
-    sessionIds: rawSessionIds,
-  });
 
   // Signing in comes back to the whole group, not just the primary session.
   const others = requestedSessionIds.filter((id) => id !== sessionId);
-  const partial = truncatedCount > 0 || partialLink;
-  const me = await ensureUserForPage(checkoutReceiptPath(sessionId, requestedSessionIds, partial));
+  const me = await ensureUserForPage(receipt.path);
   const receiptNotice = (missingShops = false, showOrderLink = false) => partial || missingShops ? (
     <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
       This may be a partial receipt. {truncatedCount > 0 && (

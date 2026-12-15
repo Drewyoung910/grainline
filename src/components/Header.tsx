@@ -2,6 +2,7 @@
 "use client";
 
 import Link from "next/link";
+import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { usePathname } from "next/navigation";
 import { Show, useClerk, useUser } from "@clerk/nextjs";
 import * as React from "react";
@@ -34,7 +35,7 @@ export default function Header() {
   // Sign in returns to the page it was opened from, filters and page number
   // included.
   const signInHref = pathname && !pathname.startsWith("/sign-") && (pathname !== "/" || searchQuery)
-    ? `/sign-in?redirect_url=${encodeURIComponent(searchQuery ? `${pathname}?${searchQuery}` : pathname)}`
+    ? signInPathForRedirect(searchQuery ? `${pathname}?${searchQuery}` : pathname)
     : "/sign-in";
   // The homepage opens clear over the photo, then settles into frosted paper
   // as soon as the visitor starts scrolling. A tiny two-way buffer avoids

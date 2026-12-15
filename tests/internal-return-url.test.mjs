@@ -114,3 +114,42 @@ it("auth and terms links retain search intent without carrying device location",
     }
   }
 });
+
+describe("checkout authentication returns", () => {
+  const target = path => new URL(path, "https://thegrainline.com").searchParams.get("redirect_url");
+  const receipt = "/checkout/success?session_id=cs_primary&session_ids=cs_a%2Ccs_b&partial=1";
+
+  it("carries only the receipt handles across every auth hop, including repeated fields", () => {
+    const raw = "/checkout/success/?session_id=cs_primary&session_id=cs_other" +
+      "&session_ids=cs_a,cs_primary&session_ids=cs_b,cs_a,cs_x_secret_value" +
+      "&payment_intent_client_secret=private&redirect_url=/cart&near=home#private";
+    for (const build of [signInPathForRedirect, signUpPathForRedirect, acceptTermsPathForRedirect]) {
+      assert.equal(target(build(raw)), receipt);
+      assert.equal(target(build(receipt)), receipt);
+    }
+    const terms = "/accept-terms?redirect_url=" + encodeURIComponent(raw);
+    assert.equal(target(target(signInPathForRedirect(terms))), receipt);
+  });
+
+  it("never promotes a secondary session when the primary is absent or unreadable", () => {
+    for (const query of ["", "session_id=", "session_id=cs_bad_secret_value", "session_id=bad&session_id=cs_valid"]) {
+      assert.equal(target(signInPathForRedirect("/checkout/success?" + query + "&session_ids=cs_other")), "/account/orders");
+    }
+  });
+
+  it("bounds large receipts before the first redirect, retaining the primary and partial hint", () => {
+    const group = Array.from({ length: 25 }, (_, i) => "cs_" + i);
+    const raw = "/checkout/success?session_id=cs_last&session_ids=" + group.join(",");
+    const params = new URL(target(signInPathForRedirect(raw)), "https://thegrainline.com").searchParams;
+    assert.equal(params.get("session_id"), "cs_last");
+    assert.deepEqual(params.get("session_ids").split(","), group.slice(0, 19));
+    assert.equal(params.get("partial"), "1");
+  });
+
+  it("keeps purchase intent and filters without forwarding stale payment fields on unrelated paths", () => {
+    const path = "/listing/oak?buy_now=1&variant=42";
+    const query = "&session_id=cs_one&session_ids=cs_2&client_secret=a&payment_intent_client_secret=b&setup_intent_client_secret=c";
+    assert.equal(target(signInPathForRedirect(path + query + "#purchase")), path + "#purchase");
+    assert.equal(target(signInPathForRedirect("/cart?step=payment")), "/cart?step=payment");
+  });
+});
