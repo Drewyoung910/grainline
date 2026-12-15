@@ -178,7 +178,10 @@ export default async function CheckoutSuccessPage({
   if (!matchesPaymentSession(s, sessionId) || (s.payment_status === "paid" && s.status !== "complete")) {
     return <PaymentUnconfirmed notice={receiptNotice()} />;
   }
-  if (s.payment_status !== "paid") {
+  // The return URL names the last shop. Its payment may still be
+  // processing after earlier shops in this cart have been paid.
+  const primaryPending = s.status === "complete" && s.payment_status === "unpaid";
+  if (s.payment_status !== "paid" && !primaryPending) {
     if (s.status === "complete") return <PaymentUnconfirmed notice={receiptNotice()} refresh={refresh} />;
     // A lost Buy Now hold can still have a verifiable provider status.
     // Returning to the cart would show unrelated items. Never reopen a
@@ -193,18 +196,15 @@ export default async function CheckoutSuccessPage({
     redirect("/cart");
   }
 
-  // The other session IDs come from the address, so keep only the ones
-  // Stripe says belong to this same checkout: one buyer, one checkout group.
-  // Without this, a hand-built link could group unrelated past orders into
-  // one "N orders paid" total.
+  // URL handles alone cannot bind earlier payments to this checkout.
+  // A pending return needs an explicit cart. Only already-paid groups
+  // can use the older format where every session omits the cart ID.
   const primaryGroupId = sessionMetadata.checkoutGroupId;
-  // Three outcomes per extra session: confirmed same checkout (its order
-  // counts in this receipt), confirmed elsewhere (dropped), or unconfirmed
-  // because payment or lookup is pending. Unknown sessions never add an order to
-  // the paid total (the receipt read only knows the buyer, not the group);
-  // they show as still confirming, and the page keeps checking.
-  const groupCheckAllowed = others.length > 0 && typeof primaryGroupId === "string" &&
-    primaryGroupId.trim().length > 0 && primaryGroupId.length <= 100 &&
+  const cartId = sessionMetadata.cartId;
+  const hasCart = typeof cartId === "string" && cartId.trim().length > 0;
+  const groupCheckAllowed = others.length > 0 && sessionMetadata.listingId === undefined &&
+    (hasCart || (!primaryPending && cartId === undefined)) &&
+    typeof primaryGroupId === "string" && primaryGroupId.trim().length > 0 && primaryGroupId.length <= 100 &&
     (await safeRateLimitOpen(
       checkoutReceiptRatelimit,
       `checkout-success-group:${me.id}`,
@@ -214,21 +214,23 @@ export default async function CheckoutSuccessPage({
         sessionIds: others,
         buyerId: me.id,
         checkoutGroupId: primaryGroupId,
+        cartId,
         livemode: s.livemode,
         retrieveSession,
       })
     : others.map((id) => ({ id, status: "unknown" as const }));
-  const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(sessionId, checked);
+  const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(primaryPending ? null : sessionId, checked);
+  if (!sessionIds.length) return <PaymentUnconfirmed notice={receiptNotice()} refresh={refresh} />;
 
   // A provider return can carry just one session. The original cart size
   // is a display hint only. It cannot establish another charge or authorize a read.
   const originalShops = Number(sessionMetadata.cartSellerCount);
   const missingShops = Number.isSafeInteger(originalShops) && originalShops > sessionIds.length;
 
-  // A cart checkout with several makers reads the whole group; a single
-  // checkout reads its one session.
+  // Even a single paid order may belong to an earlier maker. The
+  // database payment index is relative to this exact list of paid IDs.
   const readRequestedReceipts = () =>
-    sessionIds.length > 1
+    primaryPending || sessionIds.length > 1
       ? readBuyerCheckoutReceipts(me.id, sessionIds)
       : readBuyerCheckoutReceipts(me.id, [sessionId]);
   let orders: OrderCheckoutReceipt[];
@@ -268,7 +270,7 @@ export default async function CheckoutSuccessPage({
 
   const pendingCount = sessionIds.length - orders.length;
   const hasNotice = orders.some(order => order.notice);
-  const waiting = pendingCount > 0 || unconfirmedCount > 0;
+  const waiting = primaryPending || pendingCount > 0 || unconfirmedCount > 0;
   const notice = receiptNotice(missingShops, !waiting);
   const confirmation = (
     <p className="text-neutral-600 text-sm">
@@ -277,6 +279,7 @@ export default async function CheckoutSuccessPage({
   );
   const status = waiting ? (
     <div className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+      {primaryPending && <p>One payment is unconfirmed. It’s excluded from this receipt.</p>}
       {chargeMismatch ? (
         <p>We couldn’t load a receipt that matches your payment.</p>
       ) : readFailed ? (
@@ -314,7 +317,7 @@ export default async function CheckoutSuccessPage({
     return (
       <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
         <header className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold">Payment received</h1>
+          <h1 className="font-display text-2xl font-semibold">{primaryPending ? "Payment status" : "Payment received"}</h1>
           {confirmation}
         </header>
         {status}
@@ -325,7 +328,7 @@ export default async function CheckoutSuccessPage({
     );
   }
 
-  if (sessionIds.length > 1 || unconfirmedCount > 0) {
+  if (sessionIds.length > 1 || waiting) {
     const currencies = [...new Set(orders.map((order) => order.currency || DEFAULT_CURRENCY))];
     const currency = currencies[0] ?? DEFAULT_CURRENCY;
     const totalChargedCents = orders.reduce(

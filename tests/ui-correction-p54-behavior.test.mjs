@@ -109,6 +109,149 @@ for (const status of ["pending", "offline"]) {
   });
 }
 
+// The last maker's completion is the return URL's primary. Earlier makers
+// can already be paid even when that final payment is still processing.
+const cartPayment = (id, pending = true) => ({
+  payment_status: pending && id === "cs_primary" ? "unpaid" : "paid",
+  metadata: {
+    buyerId: "buyer", cartId: "cart", checkoutGroupId: "current", sellerId: id.slice(3),
+    cartSellerCount: "2", otherMakersInCart: "true",
+  },
+});
+const recorded = (_, ids, orders) => ids.flatMap((id, paymentIndex) =>
+  orders[id] ? [{ ...orders[id], paymentIndex }] : []);
+
+for (const outcome of ["recorded", "delayed", "read failure", "mismatch", "refund"]) {
+  test("last maker pending keeps the earlier payment distinct – " + outcome, async () => {
+    const r = await receiptFixture("same", {
+      override: id => cartPayment(id),
+      readOrders: (...args) => {
+        if (outcome === "read failure") throw new Error("private db detail");
+        if (outcome === "delayed") return [];
+        const [order] = recorded(...args);
+        if (outcome === "mismatch") order.itemsSubtotalCents = 10000;
+        if (outcome === "refund") order.notice = "Refund processing";
+        return [order];
+      },
+    });
+    assert.deepEqual(r.retrieves, ["cs_primary", "cs_other"]);
+    assert.deepEqual(r.reads, Array(outcome === "delayed" ? 2 : 1).fill(["cs_other"]));
+    assert.match(r.text, /1\s+payment\s+confirmed/i);
+    assert.match(r.text, /one payment is unconfirmed/i);
+    assert.match(r.text, /don’t pay again/i);
+    assert.doesNotMatch(r.text, /2\s+payments|CENTS:10000|CENTS:60000|private db detail|Thanks for buying/i);
+    const view = nodes(r.tree);
+    const links = view.map(n => n.props?.href);
+    assert.ok(links.includes("/account/orders") && links.includes("/support"));
+    assert.ok(!links.includes("/cart") && !links.includes("/dashboard/orders/primary"));
+    const shown = outcome === "recorded" || outcome === "refund";
+    assert.equal(links.includes("/dashboard/orders/older"), shown);
+    assert.deepEqual(view.filter(n => n.type === "cart-refresh").map(n => n.props.recordedOrders), shown ? [1] : []);
+    assert.equal(view.some(n => n.type === "processing-refresh" && n.key === "cs_primary"),
+      !["read failure", "mismatch"].includes(outcome));
+    if (shown) {
+      assert.match(r.text, /recorded orders only/i);
+      assert.match(r.text, /CENTS:50000/);
+    } else assert.doesNotMatch(r.text, /CENTS/);
+    if (outcome === "refund") assert.match(r.text, /Original charge/);
+    if (outcome === "mismatch") assert.match(r.text, /matches your payment/);
+    if (outcome === "delayed") assert.match(r.text, /1\s+receipt is\s+unavailable/i);
+  });
+}
+
+test("last maker settles after earlier orders arrive out of sequence", async () => {
+  for (const pending of [true, false]) {
+    const r = await receiptFixture("same", {
+      extras: "cs_other,cs_third,cs_other",
+      override: id => {
+        const session = cartPayment(id, pending);
+        session.metadata.cartSellerCount = "3";
+        return session;
+      },
+      readOrders: (attempt, ids, orders) => recorded(attempt, ids, {
+        ...orders, cs_third: { ...orders.cs_other, id: "third" },
+      }).reverse(),
+    });
+    assert.deepEqual(r.reads, [pending ? ["cs_other", "cs_third"] : ["cs_primary", "cs_other", "cs_third"]]);
+    assert.match(r.text, pending ? /2\s+payments\s+confirmed/ : /3\s+payments\s+confirmed/);
+    assert.match(r.text, pending ? /CENTS:100000/ : /CENTS:110000/);
+    assert.equal(nodes(r.tree).some(n => n.type === "processing-refresh"), pending);
+    assert.equal(nodes(r.tree).some(n => n.props?.href === "/cart"), !pending);
+    assert.equal(/one payment is unconfirmed/i.test(r.text), pending);
+  }
+});
+
+for (const [name, patch] of Object.entries({
+  "different cart": { cartId: "other" },
+  "unrelated listing": { listingId: "buy-now" },
+  "missing cart": { cartId: undefined },
+  "foreign group": { checkoutGroupId: "different" },
+  "foreign buyer": { buyerId: "other" },
+})) {
+  test("pending maker never credits an earlier session with " + name, async () => {
+    for (const pending of [false, true]) {
+      const r = await receiptFixture("same", { override: id => {
+        const session = cartPayment(id, pending);
+        if (id === "cs_other") Object.assign(session.metadata, patch);
+        return session;
+      } });
+      assert.deepEqual(r.reads, pending ? [] : [["cs_primary"]]);
+      assert.doesNotMatch(r.text, /CENTS:50000|CENTS:60000/);
+      assert.ok(!nodes(r.tree).some(n => n.props?.href === "/dashboard/orders/older"));
+    }
+  });
+}
+
+for (const scenario of ["limited", "unknown", "blank cart", "blank group", "Buy Now", "wrong mode", "processing", "wrong id"]) {
+  test("pending last maker cannot expose an unverified cart receipt – " + scenario, async () => {
+    const r = await receiptFixture(scenario, {
+      override(id) {
+        const session = cartPayment(id);
+        if (id === "cs_primary") {
+          if (scenario === "blank cart") session.metadata.cartId = " ";
+          if (scenario === "blank group") session.metadata.checkoutGroupId = " ";
+          if (scenario === "Buy Now") session.metadata.listingId = "piece";
+        } else {
+          if (scenario === "wrong mode") session.livemode = true;
+          if (scenario === "processing") session.payment_status = "unpaid";
+          if (scenario === "wrong id") session.id = "cs_wrong";
+        }
+        return session;
+      },
+    });
+    assert.deepEqual(r.reads, []);
+    const skip = ["limited", "blank cart", "blank group", "Buy Now"].includes(scenario);
+    assert.deepEqual(r.retrieves, skip ? ["cs_primary"] : ["cs_primary", "cs_other"]);
+    assert.doesNotMatch(r.text, /CENTS|payment confirmed|cs_primary|cs_other|lookup failure/i);
+    assert.match(r.text, /before paying again|do not pay again/i);
+    assert.equal(nodes(r.tree).filter(n => n.type === "processing-refresh").length, 1);
+    assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart"));
+  });
+}
+
+test("pending last maker keeps one verified receipt through a late read and an unresolved sibling", async () => {
+  const r = await receiptFixture("same", {
+    extras: "cs_foreign,cs_other,cs_waiting,cs_other,cs_primary",
+    override(id) {
+      const session = cartPayment(id);
+      session.metadata.cartSellerCount = "3";
+      if (id === "cs_foreign") session.metadata.buyerId = "different";
+      if (id === "cs_waiting") session.payment_status = "unpaid";
+      return session;
+    },
+    readOrders: (attempt, ids, orders) => attempt === 1 ? [] : recorded(attempt, ids, orders),
+  });
+  assert.deepEqual(r.reads, [["cs_other"], ["cs_other"]]);
+  assert.deepEqual(r.retrieves, ["cs_primary", "cs_foreign", "cs_other", "cs_waiting"]);
+  assert.match(r.text, /1\s+payment\s+confirmed/);
+  assert.match(r.text, /one payment is unconfirmed/i);
+  assert.match(r.text, /another checkout session/);
+  assert.match(r.text, /CENTS:50000/);
+  assert.doesNotMatch(r.text, /CENTS:10000|cs_|2\s+payments|Thanks for buying/);
+  assert.equal(nodes(r.tree).filter(n => n.type === "processing-refresh").length, 1);
+  assert.ok(!nodes(r.tree).some(n => n.props?.href === "/cart"));
+});
+
 test("receipt refresh rejects another buyer or expired checkout before showing payment status", async () => {
   for (const status of ["foreign-pending", "expired", "wrong-id"]) {
     await assert.rejects(receiptFixture(status), /redirect:\/cart/);

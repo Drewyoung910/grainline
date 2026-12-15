@@ -88,6 +88,7 @@ export async function checkCheckoutSessionGroup(input: {
   sessionIds: readonly string[];
   buyerId: string;
   checkoutGroupId: string;
+  cartId?: string;
   livemode: boolean;
   retrieveSession: (sessionId: string) => Promise<{
     id: string;
@@ -105,12 +106,19 @@ export async function checkCheckoutSessionGroup(input: {
       const session = await input.retrieveSession(id);
       if (!matchesPaymentSession(session, id) || session.livemode !== input.livemode ||
           session.status !== "complete") return { id, status: "unknown" } as const;
-      const { buyerId, checkoutGroupId } = session.metadata ?? {};
+      const { buyerId, checkoutGroupId, cartId, listingId } = session.metadata ?? {};
       if ((buyerId?.trim() && buyerId !== input.buyerId) ||
           (checkoutGroupId?.trim() && checkoutGroupId !== input.checkoutGroupId)) {
         return { id, status: "foreign" } as const;
       }
-      if (!buyerId?.trim() || !checkoutGroupId?.trim()) return { id, status: "unknown" } as const;
+      // Allow two sessions without cart IDs for compatibility. Never mix
+      // a bound session with an unbound one, a different cart or Buy Now.
+      if (listingId !== undefined || (cartId && input.cartId && cartId !== input.cartId)) {
+        return { id, status: "foreign" } as const;
+      }
+      if (!buyerId?.trim() || !checkoutGroupId?.trim() || cartId !== input.cartId) {
+        return { id, status: "unknown" } as const;
+      }
       return { id, status: session.payment_status === "paid" ? "same" : "unknown" } as const;
     },
   );
@@ -124,9 +132,11 @@ export async function checkCheckoutSessionGroup(input: {
 // confirmed as this buyer's same checkout are read into the paid receipt;
 // unverified payments and lookup failures are shown as still confirming and
 // never add an order to the total; confirmed-foreign ones are dropped.
-export function checkoutReceiptSessionGroups(primarySessionId: string, checked: CheckoutSessionGroupCheck[]) {
+export function checkoutReceiptSessionGroups(paidPrimaryId: string | null, checked: CheckoutSessionGroupCheck[]) {
+  const sessionIds = checked.filter(entry => entry.status === "same").map(entry => entry.id);
+  if (paidPrimaryId) sessionIds.unshift(paidPrimaryId);
   return {
-    sessionIds: [primarySessionId, ...checked.filter((entry) => entry.status === "same").map((entry) => entry.id)],
+    sessionIds,
     unconfirmedCount: checked.filter((entry) => entry.status === "unknown").length,
   };
 }

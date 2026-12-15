@@ -20,7 +20,7 @@ export function receiptPage(prisma) {
     ...db, "@/lib/dbUserContextState": dbContext, "@/lib/orderCheckoutReceiptState": receiptState,
     "@/lib/orderPaymentEventReadAuthority": outcomes,
   });
-  const render = async (buyerId, ids, amount) => {
+  const render = async (buyerId, ids, amount, { primaryPending = false } = {}) => {
     const page = loadWithStubs("src/app/checkout/success/page.tsx", {
       "next/link": { default: ({ href, children }) => createElement("a", { href }, children) },
       "next/navigation": { redirect() { throw new Error("Unexpected redirect"); } },
@@ -34,8 +34,9 @@ export function receiptPage(prisma) {
       "@/lib/publicPaths": { publicListingPath: () => "/listing/example" },
       "@/lib/ratelimit": { safeRateLimitOpen: async () => ({ success: true }) },
       "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async id => ({
-        id, currency: "usd", amount_total: amount, mode: "payment", livemode: false, payment_status: "paid", status: "complete",
-        metadata: { buyerId, checkoutGroupId: "group", otherMakersInCart: "true" },
+        id, currency: "usd", amount_total: amount, mode: "payment", livemode: false, status: "complete",
+        payment_status: primaryPending && id === ids[0] ? "unpaid" : "paid",
+        metadata: { buyerId, cartId: "cart", checkoutGroupId: "group", otherMakersInCart: "true" },
       }) } } } },
     }).default;
     return renderToStaticMarkup(await page({

@@ -3701,7 +3701,7 @@ All emoji replaced with SVG icon components from `src/components/icons/` or plai
 - **Browse popular tags** — same seller safety filters added
 - **About page "Become a Maker"** — links to `/sign-up` for signed-out users, `/dashboard` for signed-in
 - **`sendWelcomeSeller`** — confirmed NOT dead code (called in Clerk webhook on `user.created`)
-- **Multi-seller success page** — deferred. Only shows last seller's receipt. Fixing requires checkout flow refactor; other orders visible via "View my orders".
+- **Multi-seller receipts** — The local candidate shows verified paid orders from the same checkout even when the final maker’s payment remains unconfirmed. Keep that payment out of database reads and totals. A direct provider return can name just one shop. Preserve “View my orders” for missing history. [Evidence and staging limits](docs/analytics-review-20261212.md#december-15-pending-last-maker-receipts).
 
 ### Final homepage safety audit (2026-04-21)
 - **Former homepage tile query (removed)** — this historical pass added `seller: { chargesEnabled, vacationMode: false, banned: false }`. The current single-photo hero performs no listing-photo query; do not recreate one from this note.

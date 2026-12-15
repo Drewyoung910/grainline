@@ -2921,6 +2921,17 @@ try {
     assert.equal(group.split(label).length, 2);
   }
   assert.deepEqual(await receipts.read("maker", ["cs_individual", "cs_normal", "cs_partial"]), []);
+  // Even with a local order, a still-unconfirmed payment must never
+  // contribute its charge or displace a paid sibling's refund status.
+  const pending = await receipts.render("buyer", ["cs_individual", "cs_normal", "cs_partial"],
+    12999, { primaryPending: true });
+  assert.match(pending, /2 payments confirmed/);
+  assert.match(pending, /One payment is unconfirmed/);
+  assert.match(pending, /cents-25998/);
+  assert.match(pending, /Refund processing/);
+  assert.match(pending, /Partially refunded/);
+  assert.doesNotMatch(pending, /Fully refunded|orders\/individual|cents-38997|href="\/cart"/);
+  console.log("PG17 buyer receipts kept two paid orders and their refund notices during a pending final payment");
   const sessions = ["cs_partial", "cs_missing", "cs_normal", "cs_individual"];
   const sparse = await receipts.read("buyer", sessions);
   assert.equal(sparse.length, 3);
