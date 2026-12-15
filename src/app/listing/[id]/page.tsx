@@ -1,4 +1,5 @@
 // src/app/listing/[id]/page.tsx
+import { canOfferGiftWrapping } from "@/lib/cartGiftSelection";
 import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
@@ -596,7 +597,7 @@ export default async function ListingPage({
             listingType={listing.listingType}
             stockQuantity={listing.stockQuantity}
             processingLabel={processingLabel}
-            offersGiftWrapping={listing.seller.offersGiftWrapping}
+            offersGiftWrapping={canOfferGiftWrapping(listing.seller)}
             giftWrappingPriceCents={listing.seller.giftWrappingPriceCents}
             ratingDisplay={stars ? stars.display.toFixed(1) : null}
             ratingCount={countReviews}

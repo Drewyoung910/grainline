@@ -43,6 +43,7 @@ import {
   type HeldCheckout,
 } from "@/lib/cartCheckoutHold";
 import {
+  canOfferGiftWrapping,
   effectiveCartGiftSelection,
   type CartGiftSelection,
 } from "@/lib/cartGiftSelection";
@@ -266,7 +267,7 @@ function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
       sellerVacationMode: false,
       sellerUnavailable: false,
       photos: item.snapshot.imageUrl ? [{ url: item.snapshot.imageUrl }] : [],
-      offersGiftWrapping: !!item.snapshot.offersGiftWrapping,
+      offersGiftWrapping: canOfferGiftWrapping(item.snapshot),
       giftWrappingPriceCents: item.snapshot.giftWrappingPriceCents ?? null,
     },
   }));
@@ -1078,10 +1079,6 @@ function CartPage() {
     }
   }
 
-  React.useEffect(() => {
-    load();
-  }, []);
-
   // Another tab changed the cart (added, removed or changed a quantity):
   // reload so this page shows the same cart that checkout will use. Only on
   // the review step and when nothing here is mid-save; later steps check the
@@ -1094,6 +1091,10 @@ function CartPage() {
       load,
     };
   });
+  React.useEffect(() => {
+    // Use the same current loader as cross-tab updates, once on mount.
+    void crossTabStateRef.current.load();
+  }, []);
   React.useEffect(() => {
     if (!("BroadcastChannel" in window)) return;
     const channel = new BroadcastChannel("grainline-cart");

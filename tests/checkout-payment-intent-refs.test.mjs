@@ -126,3 +126,41 @@ test("checkout transfer retries reject unbounded delay schedules", async () => {
     /retry delays are invalid/,
   );
 });
+
+const charge = { id: "ch_expected", payment_intent: "pi_expected", transfer: "tr_expected" };
+for (const [caseName, intent, readCharge] of [
+  ["different intent", { id: "pi_other", latest_charge: { ...charge, payment_intent: "pi_other" } }],
+  ["unidentified intent", { latest_charge: charge }],
+  ["charge lookup switched IDs", { id: "pi_expected", latest_charge: "ch_other" }, charge],
+  ["charge belongs to a different intent", { id: "pi_expected", latest_charge: { ...charge, payment_intent: "pi_other" } }],
+  ["transfer points to another charge", { id: "pi_expected", latest_charge: {
+    ...charge, transfer: { id: "tr_expected", source_transaction: "ch_other" },
+  } }],
+]) {
+  test("inconsistent checkout evidence remains retryable — " + caseName, async () => {
+    await assert.rejects(resolveCheckoutPaymentIntentRefs({ payment_intent: "pi_expected" }, {
+      retryDelaysMs: [0],
+      retrievePaymentIntent: async () => intent,
+      retrieveCharge: async () => readCharge,
+    }), /Checkout payment reference mismatch/);
+  });
+}
+
+test("a transfer retry cannot switch the previously observed charge", async () => {
+  await assert.rejects(resolveCheckoutPaymentIntentRefs({
+    payment_intent: { id: "pi_expected", latest_charge: { id: "ch_first", transfer: null } },
+  }, {
+    retryDelaysMs: [0],
+    retrievePaymentIntent: async () => ({ id: "pi_expected", latest_charge: charge }),
+    retrieveCharge: async () => charge,
+  }), /Checkout payment reference mismatch/);
+});
+
+test("string and expanded references can identify the same payment", async () => {
+  const result = await resolveCheckoutPaymentIntentRefs({ payment_intent: "pi_expected" }, {
+    retrievePaymentIntent: async () => ({ id: "pi_expected", latest_charge: "ch_expected" }),
+    retrieveCharge: async () => ({ ...charge, payment_intent: { id: "pi_expected" },
+      transfer: { id: "tr_expected", source_transaction: { id: "ch_expected" } } }),
+  });
+  assert.equal(result.stripeTransferId, "tr_expected");
+});

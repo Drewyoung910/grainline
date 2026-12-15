@@ -236,8 +236,8 @@ describe("message and case policy guardrails", () => {
       assert.match(page, /caseEscalationAvailable/);
       assert.match(page, /caseReplyUnavailableReason != null/);
       assert.match(page, /activeCase\.status === "OPEN"/);
-      assert.match(page, /activeCase\.status !== "OPEN" && <CaseMarkResolvedButton/);
-      assert.match(page, /<CaseEscalateButton caseId=\{activeCase\.id\} \/>/);
+      assert.match(page, /canMark=\{activeCase\.status !== "OPEN"\}/);
+      assert.match(page, /<CaseParticipantActions[\s\S]*?caseId=\{activeCase\.id\}[\s\S]*?canEscalate=\{escalateAvailable\}/);
     }
   });
 

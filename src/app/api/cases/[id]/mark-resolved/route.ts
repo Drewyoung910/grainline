@@ -2,7 +2,7 @@
 // Buyer or seller can call this to mark their side as resolved.
 // When both parties have marked resolved → RESOLVED (DISMISSED).
 // When only one party → PENDING_CLOSE.
-// Note: a cron job should auto-close PENDING_CLOSE cases with no new messages after 48h.
+// The case cron checks for 7 days of inactivity in PENDING_CLOSE.
 import { auth } from "@clerk/nextjs/server";
 import { sendCaseUpdateEmail } from "@/lib/caseEmail";
 import * as Sentry from "@sentry/nextjs";
@@ -77,6 +77,7 @@ async function notifyCounterpartyOfResolutionMark({
   if (!recipientId) return;
   const recipientIsBuyer = recipientId === buyerId;
   const resolved = status === "RESOLVED";
+  const pendingMessage = "The other party marked this case resolved. If you still need help, reply now or escalate to staff if replies are unavailable. After 7 days of inactivity the case can close without a refund.";
 
   try {
     await createNotification({
@@ -85,7 +86,7 @@ async function notifyCounterpartyOfResolutionMark({
       title: resolved ? "Case resolved" : "Case marked resolved",
       body: resolved
         ? "The case was resolved after both parties confirmed."
-        : "The other party marked this case resolved. Confirm resolution or continue the discussion.",
+        : pendingMessage,
       link: recipientIsBuyer
         ? `/dashboard/orders/${orderId}`
         : `/dashboard/sales/${orderId}`,
@@ -112,7 +113,7 @@ async function notifyCounterpartyOfResolutionMark({
     heading: resolved ? "Your case is closed" : "Your case will close soon",
     message: resolved
       ? "You both marked this case resolved, so it is now closed."
-      : "The other party marked this case resolved. If you still need help, reply in the case within 7 days. Otherwise it will close automatically.",
+      : pendingMessage,
   });
 }
 
@@ -150,7 +151,9 @@ export async function POST(
       throw error;
     }
 
-    const message = caseResolutionMessage(result.status);
+    const message = result.action === "historical_replay"
+      ? "This case was already resolved."
+      : caseResolutionMessage(result.status);
     if (result.action !== "historical_replay") {
       await notifyCounterpartyOfResolutionMark({
         caseId: result.caseId,

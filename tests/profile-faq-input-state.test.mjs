@@ -26,11 +26,11 @@ const limits = loadWithStubs(source("src/lib/sellerProfileLimits.ts"));
 // or native form proof.
 async function fixture() {
   const session = { userId: "clerk-fixture" }, admission = { success: true };
-  const writes = [], profileWrites = [], invalidations = [], rates = [], ownerReads = [];
+  const writes = [], profileWrites = [], profileInputs = [], invalidations = [], rates = [], ownerReads = [];
   let atLimit = false;
   const privateAccess = {
     sellerOwnerProfileEditorState: async () => ({ displayName: "Oak", faqs: [], featuredListingIds: [] }),
-    updateSellerOwnerProfile: async (tx) => { profileWrites.push(tx.userId); return { duplicateDisplayName: false }; },
+    updateSellerOwnerProfile: async (tx, input) => { profileInputs.push(input); profileWrites.push(tx.userId); return { duplicateDisplayName: false }; },
   };
   const drafts = loadWithStubs(source("src/lib/sellerProfileDrafts.ts"), {
     "@/lib/sanitize": sanitize, "@/lib/sellerProfileLimits": limits, "@/lib/sellerOwnerPrivateAccess": privateAccess,
@@ -55,7 +55,7 @@ async function fixture() {
     "@/lib/dbUserContext": { withDbUserContext: async (userId, work) => work({ userId }) },
     "@/lib/uploadPersistenceVerification": { filterVerifiedFirstPartyMediaUrlsForUser: async () => [] },
     "@/lib/sellerProfileText": { SELLER_PROFILE_TEXT_LIMITS: {}, cleanSellerProfileRichText: () => null },
-    "@/lib/sellerShopSettingsInput": { parseOptionalMoneyField: () => ({ ok: true, value: null }) },
+    "@/lib/sellerShopSettingsInput": await import("../src/lib/sellerShopSettingsInput.ts"),
     "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: async () => [] },
     "@/lib/publicPaths": { publicSellerPath: id => `/seller/${id}` },
     "@/lib/sanitize": sanitize,
@@ -69,7 +69,7 @@ async function fixture() {
   assert.ok(form?.props.action, "the FAQs sit inside the Save profile form");
   ownerReads.length = 0;
   return {
-    form, writes, profileWrites, invalidations, rates, ownerReads, session, admission,
+    form, writes, profileWrites, profileInputs, invalidations, rates, ownerReads, session, admission,
     setAtLimit: () => { atLimit = true; },
     async submit(question = "Can you match a finish?", answer = "Yes, please send a sample.") {
       const data = new FormData(); data.set("displayName", "Oak");
@@ -158,4 +158,17 @@ test("FAQ fields describe their limits and preserve the full editable draft", as
   }
   assert.match(html, /name="faqChangesJson" value="{&quot;add&quot;:\[\],&quot;remove&quot;:\[\]}"/, "opening the page changes nothing");
   assert.equal((await fixture()).form.props.preserveOnError, true);
+});
+
+test("an enabled blank gift-wrap price is saved as explicit free wrapping", async () => {
+  for (const [enabled, price, cents] of [[true, "", 0], [true, "0", 0], [true, "4.50", 450], [false, "", null]]) {
+    const f = await fixture();
+    const data = new FormData();
+    data.set("displayName", "Oak");
+    if (enabled) data.set("offersGiftWrapping", "on");
+    data.set("giftWrappingPriceCents", price);
+    assert.deepEqual(await f.form.props.action(null, data), { ok: true });
+    assert.equal(f.profileInputs[0].offersGiftWrapping, enabled);
+    assert.equal(f.profileInputs[0].giftWrappingPriceCents, cents);
+  }
 });

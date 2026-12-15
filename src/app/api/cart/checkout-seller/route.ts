@@ -1,4 +1,5 @@
 // src/app/api/cart/checkout-seller/route.ts
+import { canOfferGiftWrapping } from "@/lib/cartGiftSelection";
 import { auth } from "@clerk/nextjs/server";
 import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
@@ -6,7 +7,7 @@ import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
-import { calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
+import { type CheckoutLineItem, calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents, type SelectedVariantSnapshot } from "@/lib/listingVariants";
 import { stripeStatementDescriptorSuffix } from "@/lib/stripeStatementDescriptor";
 import {
@@ -300,9 +301,9 @@ export async function POST(req: Request) {
     const destination = checkoutPrivateState.stripeAccountId;
 
     // Gift wrapping: reject if buyer requested it but seller does not offer it.
-    if (giftWrapping && !sellerItems[0].listing.seller.offersGiftWrapping) {
+    if (giftWrapping && !canOfferGiftWrapping(sellerItems[0].listing.seller)) {
       return privateJson(
-        { error: "This seller does not offer gift wrapping." },
+        { error: "Gift wrapping is unavailable. Turn it off to continue. You can still include a gift note." },
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
@@ -434,15 +435,13 @@ export async function POST(req: Request) {
     }
 
     // Stripe line items
-    const line_items: {
-      quantity: number;
-      price_data: { currency: string; unit_amount: number; product_data: { name: string; images?: string[]; metadata?: Record<string, string>; tax_code?: string } };
-    }[] = resolvedSellerItems.map((i) => {
+    const line_items: CheckoutLineItem[] = resolvedSellerItems.map((i) => {
       const variantSuffix = i.selectedVariantLabels.length > 0 ? ` (${i.selectedVariantLabels.join(", ")})` : "";
       return {
         quantity: i.quantity,
         price_data: {
           currency,
+          tax_behavior: "exclusive",
           unit_amount: i.unitPriceCents,
           product_data: {
             name: `${i.listing.title}${variantSuffix}`,
@@ -473,6 +472,7 @@ export async function POST(req: Request) {
         quantity: 1,
         price_data: {
           currency,
+          tax_behavior: "exclusive",
           unit_amount: giftWrappingPriceCents,
           product_data: { name: "Gift Wrapping", tax_code: "txcd_99999999" },
         },
@@ -524,6 +524,7 @@ export async function POST(req: Request) {
       },
       giftWrapping,
       giftNote,
+      ...(giftWrapping ? { giftWrapCents } : {}),
     });
 
     const existingCheckoutLock = await getCheckoutLock(checkoutLockKeyValue);
@@ -679,7 +680,7 @@ export async function POST(req: Request) {
       itemsSubtotalCents: String(itemsSubtotalCents),
       giftNote: giftNote ?? "",
       giftWrapping: giftWrapping ? "true" : "false",
-      giftWrappingPriceCents: giftWrapping && giftWrappingPriceCents > 0 ? String(giftWrappingPriceCents) : "",
+      giftWrappingPriceCents: giftWrapping ? String(giftWrappingPriceCents) : "",
       cartSellerCount: String(cartSellerCount),
       multiSellerCheckout: cartSellerCount > 1 ? "true" : "false",
       checkoutLockKey: checkoutLockKeyValue,
