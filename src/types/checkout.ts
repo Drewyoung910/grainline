@@ -21,8 +21,4 @@ export type SelectedShippingRate = {
 }
 
 // A display-only comparison. Never reuse the old token after a cart edit.
-export type ShippingChoiceSummary = Pick<SelectedShippingRate, "displayName" | "amountCents" | "currency">
-
-export function isFallbackRate(rate: SelectedShippingRate): boolean {
-  return rate.objectId === "fallback"
-}
+export type ShippingChoiceSummary = Pick<SelectedShippingRate, "displayName" | "amountCents" | "currency" | "estDays">

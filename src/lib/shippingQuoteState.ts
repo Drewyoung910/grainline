@@ -304,6 +304,12 @@ export function preferredAutomaticShippingRate<
   return cheapest;
 }
 
+// Never cut a parenthesized estimate in half. The numeric field is authoritative.
+export function shippingQuoteLabel(name: string, estDays: number | null) {
+  const estimate = estDays === null ? "" : ` (${estDays}d)`;
+  return name.length + estimate.length <= 100 ? name + estimate : name;
+}
+
 function normalizeCarrier(value: string) {
   return value.trim().toLowerCase();
 }
@@ -360,8 +366,8 @@ export function filterShippoRatesForCheckout(input: {
       }
       continue;
     }
-    const estimate = estDays === null ? "" : ` (${estDays}d)`;
-    const label = checkoutTextLimit(`${carrier} ${service}${estimate}`);
+    const name = checkoutTextLimit(`${carrier} ${service}`).trimEnd();
+    const label = shippingQuoteLabel(name, estDays);
     byId.set(objectId, {
       currency: text.currency, allowed,
       rate: { objectId, amountCents, carrier, service, estDays, label },

@@ -272,8 +272,8 @@ export default function BuyNowCheckoutModal({
       // An automatic quote refresh must not dismiss a payment refusal.
       resetCheckoutState({ rollback: true, keepError: !chosenByBuyer });
       if (rate) {
-        const { displayName, amountCents, currency } = rate;
-        setPreviousChoice({ displayName, amountCents, currency });
+        const { displayName, amountCents, currency, estDays } = rate;
+        setPreviousChoice({ displayName, amountCents, currency, estDays });
       }
       setSelectedRate(rate);
     },

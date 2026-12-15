@@ -135,7 +135,6 @@ export function checkoutRouteFixture(path, {
     },
     "@/lib/shippingQuoteState": shippingState,
     "@/lib/stripeWebhookState": { SHIPPING_ESTIMATED_DAYS_MAX: 60 },
-    "@/types/checkout": { isFallbackRate: () => false },
     "@/lib/sellerTransactionAccess": { sellerSingleCheckoutSource: async () => listing },
     "@/lib/cartOwnerAccess": {
       ownerCartForCheckoutSeller: async () => ({

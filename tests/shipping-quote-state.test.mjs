@@ -19,7 +19,7 @@ const {
   safeProviderShippingCents,
   safeShippingEstimatedDays,
 } = await import("../src/lib/shippingQuoteState.ts");
-const { SHIPPING_ESTIMATED_DAYS_MAX } = await import("../src/lib/shippingRateBounds.ts");
+const { SHIPPING_ESTIMATED_DAYS_MAX, shippingServiceTitle } = await import("../src/lib/shippingRateBounds.ts");
 
 const normalizeShippoRatesForCheckout = rates => filterShippoRatesForCheckout({ rates, currency: "usd" }).rates;
 
@@ -224,6 +224,13 @@ describe("shipping quote state helpers", () => {
       assert.deepEqual(result.rates.map(r => r.objectId), ["quote-only:ok"]);
       assert.equal(result.blockedByCarrierPreference, false);
     }
+  });
+
+  it("only removes the matching transit suffix and keeps service details", () => {
+    const displayName = "Express (2d)";
+    assert.equal(shippingServiceTitle({ displayName, estDays: null }), displayName);
+    assert.equal(shippingServiceTitle({ displayName, estDays: 4 }), displayName);
+    assert.equal(shippingServiceTitle({ displayName: displayName + " (4d)", estDays: 4 }), displayName);
   });
 
   it("bounds the signed label and carrier without splitting a character at checkout", () => {

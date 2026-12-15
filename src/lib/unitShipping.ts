@@ -1,7 +1,7 @@
 import type { ShippingQuoteProviderParcel } from "./shippingQuoteProvider.ts";
 import {
   filterShippoRatesForCheckout, hasShippoRateShape, MAX_PROVIDER_SHIPPING_CENTS,
-  quoteOnlyRateObjectId, type CompletedShippoShipment, type NormalizedCheckoutShippoRate,
+  quoteOnlyRateObjectId, shippingQuoteLabel, type CompletedShippoShipment, type NormalizedCheckoutShippoRate,
 } from "./shippingQuoteState.ts";
 import { shippingRateSubjectHash } from "./shipping-token.ts";
 
@@ -108,8 +108,9 @@ export async function quoteUnitShipping(
     }
     if (components.length !== offers.length || !Number.isSafeInteger(amountCents) ||
         amountCents > MAX_PROVIDER_SHIPPING_CENTS) continue;
-    const label = `${first.carrier} ${first.service}${estDays === null ? "" : ` (${estDays}d)`}`;
-    if (label.length > 100) continue;
+    const name = `${first.carrier} ${first.service}`;
+    if (name.length > 100) continue;
+    const label = shippingQuoteLabel(name, estDays);
     if (offers.length !== groups.size) return incomplete;
     rates.push({ ...first, label, estDays, amountCents,
       objectId: `quote-only:unit-v1:${shippingRateSubjectHash(components)}` });

@@ -901,6 +901,19 @@ for (const mode of ["cart", "single"]) {
     });
   }
 
+  test(`${mode} shows the carrier estimate as transit after dispatch and preserves the signed name`, async t => {
+    const rate = { ...original, label: "UPS Ground (4d)" };
+    const f = shippingFixture(t, offer(rate), { mode });
+    f.render("78701");
+    await flush();
+    const chosen = f.selections.at(-1);
+    assert.equal(chosen.displayName, rate.label);
+    const tree = JSON.stringify(f.render("78701", chosen));
+    assert.match(tree, /UPS Ground/);
+    assert.doesNotMatch(tree, /\(4d\)/);
+    assert.match(tree, /4 business days after shipment/);
+  });
+
   test(`${mode} package limit clears a prior rate and returns to the purchase without another quote`, async t => {
     let edits = 0;
     const edit = () => edits++;
@@ -1011,7 +1024,7 @@ for (const mode of ["cart", "single"]) {
   }
 
   test(`${mode} returning to shipping after an edit shows the prior price and requires a fresh selection`, async t => {
-    const previousChoice = { displayName: "UPS Ground (4d)", currency: "usd", amountCents: 6100 };
+    const previousChoice = { displayName: "UPS Ground (4d)", currency: "usd", amountCents: 6100, estDays: 4 };
     const replacement = { ...original, amountCents: 27000, label: "Express", subjectHash: "updated" };
     const f = shippingFixture(t, offer(replacement), { mode, previousChoice, unitCount: 2 });
     f.render("78701");
@@ -1020,6 +1033,8 @@ for (const mode of ["cart", "single"]) {
     const tree = f.render("78701");
     assert.equal(findRadio(tree).props.checked, false);
     assert.match(JSON.stringify(tree), /UPS Ground/);
+    assert.doesNotMatch(JSON.stringify(tree), /\(4d\)/);
+    assert.match(JSON.stringify(tree), /4 business days after shipment/);
     assert.match(JSON.stringify(tree), /61[.]00/);
     assert.match(JSON.stringify(tree), /270[.]00/);
     assert.match(JSON.stringify(tree), /2 items/);

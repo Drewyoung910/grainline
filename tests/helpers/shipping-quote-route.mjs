@@ -28,6 +28,7 @@ export async function quote(items, request = {}, plan = {}) {
       return { shipFromLine1: "1 Example", shipFromCity: "Sample", shipFromState: "TX",
         shipFromPostal: "77777", shipFromCountry: "US", useCalculatedShipping: true, ...plan.seller };
     } },
+    "@/lib/db": { prisma: { siteConfig: { findUnique: async () => ({ fallbackShippingCents: 975 }) } } },
     "@/lib/money": { DEFAULT_CURRENCY: "usd" },
     "@/lib/shipping-token": plan.token ?? shippingToken,
     "@/lib/shippoHttp": shippoHttp,

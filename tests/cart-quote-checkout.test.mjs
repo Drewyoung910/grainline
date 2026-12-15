@@ -278,6 +278,30 @@ const groundRate = { object_id: "g", currency: "USD", provider: "UPS",
   servicelevel: { token: "ups_ground", name: "Ground" }, amount: "61.00", estimated_days: 3 };
 const separatePlan = { token: separateToken, lookup: () => ({ rates: [groundRate] }) };
 
+for (const mode of ["single", "cart"]) {
+  test(mode + " keeps transit metadata without promising delivery before a maker can build the piece", async () => {
+    const item = line("oak", 1, { listingType: "MADE_TO_ORDER", processingTimeMaxDays: 28, stockQuantity: 0 });
+    const fields = mode === "single"
+      ? { listingId: item.listingId, quantity: 1, selectedVariantOptionIds: ["oak"] } : {};
+    const { rates: [rate] } = await quote([item], { mode, ...fields }, separatePlan);
+    assert.equal(rate.estDays, 3);
+    const path = mode === "single" ? "checkout/single" : "checkout-seller";
+    const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
+      cartItems: [item], listingOverrides: item.listing, shippingToken: separateToken,
+    });
+    const res = await f.post({ ...fields, selectedRate: { ...rate, displayName: rate.label },
+      reviewedAmounts: { itemsCents: 5000, wrapCents: 0 } });
+    assert.equal(res.status, 200, JSON.stringify(await res.json()));
+    const charge = f.state.shippingOptions[0].shipping_rate_data;
+    assert.equal(charge.delivery_estimate, undefined);
+    assert.equal(charge.display_name, "UPS Ground");
+    assert.equal(charge.metadata.estDays, "3");
+    assert.equal(charge.metadata.objectId, rate.objectId);
+    assert.equal(charge.fixed_amount.amount, 6100);
+    assert.equal(charge.fixed_amount.currency, "usd");
+  });
+}
+
 for (const mode of ["cart", "single"]) {
   test(mode + " carrier IDs cannot designate a package plan or a seller shipping policy", async () => {
     const item = line("oak", 1);
@@ -291,6 +315,40 @@ for (const mode of ["cart", "single"]) {
       assert.ok(invalid.error);
       const mixed = await quote([item], request, { token, lookup: () => ({ rates: [...reserved, groundRate] }) });
       assert.deepEqual(mixed.rates.map(rate => rate.objectId), ["quote-only:g"]);
+    }
+  });
+
+  test(mode + " keeps the verified platform backup price without inventing a shipping window", async () => {
+    const item = line("oak", 1);
+    const fields = mode === "single" ? { listingId: item.listingId, quantity: 1, selectedVariantOptionIds: ["oak"] } : {};
+    const { rates: [rate] } = await quote([item], { mode, ...fields }, { lookup: () => ({ rates: [] }) });
+    assert.equal(rate.objectId, "fallback");
+    const path = mode === "single" ? "checkout/single" : "checkout-seller";
+    const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
+      cartItems: [item], listingOverrides: item.listing, shippingToken,
+    });
+    const result = await f.post({ ...fields, selectedRate: { ...rate, displayName: rate.label },
+      reviewedAmounts: { itemsCents: 5000, wrapCents: 0 } });
+    assert.equal(result.status, 200, JSON.stringify(await result.json()));
+    const charge = f.state.shippingOptions[0].shipping_rate_data;
+    assert.equal(charge.fixed_amount.amount, 975);
+    assert.equal(charge.display_name, "Standard shipping");
+    assert.equal(charge.metadata.objectId, "fallback");
+    assert.equal(charge.metadata.estDays, "");
+    assert.equal(charge.delivery_estimate, undefined);
+  });
+
+  test(mode + " keeps a long service name intact when only the transit suffix exceeds the limit", async () => {
+    const name = "G".repeat(94);
+    for (const quantity of [1, 2]) {
+      const item = line("oak", quantity);
+      const fields = mode === "single" ? { listingId: item.listingId, quantity, selectedVariantOptionIds: ["oak"] } : {};
+      const response = await quote([item], { mode, ...fields }, { token: separateToken,
+        lookup: () => ({ rates: [{ ...groundRate, servicelevel: { name, token: "long" } }] }) });
+      assert.equal(response.rates.length, 1);
+      assert.equal(response.rates[0].label, "UPS " + name);
+      assert.equal(response.rates[0].estDays, 3);
+      assert.equal(response.rates[0].amountCents, quantity * 6100);
     }
   });
 
@@ -492,6 +550,8 @@ test("separate boxes share a service, use the slowest estimate and price all qua
   assert.equal(f.state.shippingOptions.length, 1);
   const charge = f.state.shippingOptions[0].shipping_rate_data;
   assert.equal(charge.fixed_amount.amount, 14525);
+  assert.equal(charge.display_name, "UPS Ground");
+  assert.equal(charge.metadata.estDays, "6");
   assert.equal(charge.metadata.objectId, rate.objectId);
   assert.deepEqual(Array.from(f.state.lines, line => [line.quantity, line.price_data.product_data.metadata.shippingWidthCm]),
     [[2, "50"], [1, "51"]]);

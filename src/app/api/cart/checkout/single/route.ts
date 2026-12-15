@@ -5,7 +5,6 @@ import { heldCheckoutResponse, publishCheckout, retryCheckout } from "@/lib/chec
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
-import { isFallbackRate } from "@/types/checkout";
 import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
@@ -54,7 +53,7 @@ import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
-import { checkoutFormHash, matchesCheckoutForm } from "@/lib/checkoutForm";
+import { checkoutFormHash, checkoutShippingOption, matchesCheckoutForm } from "@/lib/checkoutForm";
 import { buyNowListingProductMetadata } from "@/lib/orderItemSnapshot";
 import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess";
 import { checkoutDestinationsMatch, sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
@@ -345,7 +344,6 @@ export async function POST(req: Request) {
     }
 
     // Resolve shipping amount from the signed selected rate.
-    const isFallback = isFallbackRate(body.selectedRate);
     const shippingAmountCents = body.selectedRate.amountCents;
 
     if (sellerShippingRateChanged(body.selectedRate, listing.seller, itemsSubtotalCents)) {
@@ -623,32 +621,7 @@ export async function POST(req: Request) {
       mode: "payment",
       payment_method_types: ["card"],
       line_items,
-      shipping_options: [
-        {
-          shipping_rate_data: {
-            type: "fixed_amount",
-            fixed_amount: { amount: shippingAmountCents, currency },
-            display_name: isFallback ? "Standard shipping" : body.selectedRate.displayName,
-            tax_behavior: "exclusive",
-            ...(body.selectedRate.estDays != null && {
-              delivery_estimate: {
-                minimum: {
-                  unit: "business_day" as const,
-                  value: body.selectedRate.estDays,
-                },
-                maximum: {
-                  unit: "business_day" as const,
-                  value: body.selectedRate.estDays + 2,
-                },
-              },
-            }),
-            metadata: {
-              objectId: isFallback ? "" : body.selectedRate.objectId,
-              estDays: body.selectedRate.estDays != null ? String(body.selectedRate.estDays) : "",
-            },
-          },
-        },
-      ],
+      shipping_options: [checkoutShippingOption(body.selectedRate, currency)],
       customer_email: buyerEmail,
       automatic_tax: {
         enabled: true,

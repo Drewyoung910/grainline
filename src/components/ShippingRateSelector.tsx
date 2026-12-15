@@ -6,7 +6,7 @@ import { readApiErrorMessage } from "@/lib/apiError";
 import { formatCurrencyCents } from "@/lib/money";
 import {
   MAX_ORDER_RATE_ID_LENGTH, SHIPPING_ESTIMATED_DAYS_MAX,
-  SHIPPING_RATE_TOKEN_TTL_SECONDS, titleImpliesLocalPickup,
+  SHIPPING_RATE_TOKEN_TTL_SECONDS, shippingServiceTitle, titleImpliesLocalPickup,
 } from "@/lib/shippingRateBounds";
 import { preferredAutomaticShippingRate } from "@/lib/shippingQuoteState";
 import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } from "@/types/checkout";
@@ -38,11 +38,8 @@ function consistentQuote(rates: QuoteRate[]) {
   return true;
 }
 
-// The signed rate name ends with an estimate like " (4d)"; the row shows the
-// estimate separately, so drop it from the name.
-function rateTitle(rate: SelectedShippingRate): string {
-  if (rate.objectId === "pickup") return "Local pickup";
-  return rate.displayName.replace(/\s*\(\d+d\)$/u, "");
+function transitEstimate(days: number) {
+  return days === 1 ? "1 business day after shipment" : `${days} business days after shipment`;
 }
 
 type Props = {
@@ -312,7 +309,8 @@ export default function ShippingRateSelector({
         <p role="status" className="text-sm font-medium text-neutral-800">
           {previousChoice && (
             <span className="block font-normal [overflow-wrap:anywhere]">
-              Previous choice: {previousChoice.displayName} · {formatCurrencyCents(previousChoice.amountCents, previousChoice.currency)}
+              Previous choice: {shippingServiceTitle(previousChoice)} · {formatCurrencyCents(previousChoice.amountCents, previousChoice.currency)}
+              {previousChoice.estDays != null && ` · Estimated transit · ${transitEstimate(previousChoice.estDays)}`}
             </span>
           )}
           Shipping was updated. Please choose a delivery option again.
@@ -343,14 +341,14 @@ export default function ShippingRateSelector({
                 className="radio-spring shrink-0"
               />
               <span className="min-w-0 text-sm font-medium text-neutral-900 [overflow-wrap:anywhere]">
-                {rateTitle(rate)}
+                {rate.objectId === "pickup" ? "Local pickup" : shippingServiceTitle(rate)}
                 {rate.objectId === "pickup" ? (
                   <span className="block text-xs font-normal text-neutral-600">
                     Confirm the pickup location with the maker by message before paying.
                   </span>
                 ) : rate.estDays != null && (
                   <span className="block text-xs font-normal text-neutral-600">
-                    {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
+                    Estimated transit · {transitEstimate(rate.estDays)}
                   </span>
                 )}
               </span>

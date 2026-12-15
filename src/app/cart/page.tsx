@@ -3072,8 +3072,8 @@ function CartPage({ resetCart, afterClear, viewerId }: {
                   disabled={creatingSession}
                   onSelect={(rate) => {
                     if (rate) {
-                      const { displayName, amountCents, currency } = rate;
-                      setPreviousChoices(prev => ({ ...prev, [g.sellerId]: { displayName, amountCents, currency } }));
+                      const { displayName, amountCents, currency, estDays } = rate;
+                      setPreviousChoices(prev => ({ ...prev, [g.sellerId]: { displayName, amountCents, currency, estDays } }));
                     }
                     setSelectedRates((prev) => {
                       const next = { ...prev };

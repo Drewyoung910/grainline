@@ -667,7 +667,7 @@ test("Buy Now retains only the previous shipping description and cost across an 
   f.view();
   await flush();
   f.get("address-form").onConfirm({ name: "Test" });
-  const choice = { displayName: "Ground", amountCents: 6100, currency: "usd" };
+  const choice = { displayName: "Ground", amountCents: 6100, currency: "usd", estDays: 4 };
   f.get("rates").onSelect({ ...choice, objectId: "rate", token: "old", subjectHash: "old" });
   f.view().find(n => n.props?.children === "Change").props.onClick();
   f.get("address-form").onConfirm({ name: "Test again" });
@@ -851,7 +851,7 @@ test("Buy Now clears a server-rejected choice and keeps only the old price for c
   await flush();
   f.get("address-form").onConfirm({ name: "Test" });
   const button = () => f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props;
-  const choice = { displayName: "Ground", amountCents: 6100, currency: "usd" };
+  const choice = { displayName: "Ground", amountCents: 6100, currency: "usd", estDays: null };
   f.get("rates").onSelect({ ...choice, objectId: "first", token: "old" });
   await button().onClick();
   f.view();

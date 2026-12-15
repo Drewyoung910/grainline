@@ -56,7 +56,7 @@ import { APP_BASE_URL } from "@/lib/appBaseUrl";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
-import { checkoutFormHash, matchesCheckoutForm } from "@/lib/checkoutForm";
+import { checkoutFormHash, checkoutShippingOption, matchesCheckoutForm } from "@/lib/checkoutForm";
 import { checkoutShippingPackageMetadata } from "@/lib/orderItemSnapshot";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import { cartQuantitiesByListing } from "@/lib/stockMutationState";
@@ -715,20 +715,7 @@ export async function POST(req: Request) {
       payment_method_types: ["card"],
       return_url,
       line_items,
-      shipping_options: [
-        {
-          shipping_rate_data: {
-            type: "fixed_amount",
-            fixed_amount: { amount: shippingAmountCents, currency },
-            display_name: body.selectedRate.displayName,
-            tax_behavior: "exclusive",
-            metadata: {
-              objectId: body.selectedRate.objectId,
-              estDays: body.selectedRate.estDays != null ? String(body.selectedRate.estDays) : "",
-            },
-          },
-        },
-      ],
+      shipping_options: [checkoutShippingOption(body.selectedRate, currency)],
       customer_email: buyerEmail,
       automatic_tax: { enabled: true, liability: { type: "self" as const } },
       payment_intent_data: {

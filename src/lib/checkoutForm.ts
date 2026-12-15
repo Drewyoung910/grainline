@@ -1,4 +1,23 @@
 import { createHash } from "node:crypto";
+import { shippingServiceTitle } from "./shippingRateBounds.ts";
+import type { SelectedShippingRate } from "../types/checkout.ts";
+
+// Both entry points submit one verified rate per shop. Transit starts at
+// shipment. Only the order writer also accounts for the maker's prep time.
+export function checkoutShippingOption(rate: SelectedShippingRate, currency: string) {
+  return {
+    shipping_rate_data: {
+      type: "fixed_amount" as const,
+      fixed_amount: { amount: rate.amountCents, currency },
+      display_name: shippingServiceTitle(rate),
+      tax_behavior: "exclusive" as const,
+      metadata: {
+        objectId: rate.objectId,
+        estDays: rate.estDays === null ? "" : String(rate.estDays),
+      },
+    },
+  };
+}
 
 // Bind the actual order inputs separately from the request hash echoed by
 // Stripe. Empty metadata values can disappear on the wire. Key order is
