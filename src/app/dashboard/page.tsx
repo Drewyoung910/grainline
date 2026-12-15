@@ -275,7 +275,7 @@ async function DashboardPageContent({
           <ul className="divide-y divide-neutral-100">
             {orderQueue.recent.map((order) => {
               const refund = orderQueue.refundOutcomes.get(order.id) ?? null;
-              const { total, statusLabel } = workshopPayment(order, refund);
+              const { total, statusLabel, paymentNotice } = workshopPayment(order, refund);
               const item = order.items[0];
               const extraItems = order.itemCount - 1;
               return (
@@ -298,6 +298,7 @@ async function DashboardPageContent({
                       <span className="block truncate text-sm text-neutral-500">
                         {sellerFacingOrderBuyerLabel(order, "Buyer")} · <LocalDate date={order.createdAt} dateOnly />
                       </span>
+                      {paymentNotice && <span className="block text-xs font-medium text-neutral-700">{paymentNotice}</span>}
                     </span>
                     <span className="hidden shrink-0 rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[12.5px] font-medium text-neutral-700 sm:inline">
                       {statusLabel}

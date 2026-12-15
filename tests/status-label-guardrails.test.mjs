@@ -64,12 +64,19 @@ describe("status label guardrails", () => {
       "src/app/admin/orders/[id]/page.tsx",
       "src/app/dashboard/orders/[id]/page.tsx",
       "src/app/dashboard/sales/[orderId]/page.tsx",
-      "src/app/dashboard/sales/page.tsx",
+      "src/lib/orderPaymentPresentation.ts",
+      "src/lib/workshopQueue.ts",
     ]) {
       const text = source(path);
       assert.match(text, /fulfillmentStatusLabel/);
       assert.doesNotMatch(text, /fulfillmentStatus[^\n]*\.replaceAll\("_", " "\)/);
       assert.doesNotMatch(text, /status\.replaceAll\("_", " "\)/);
+    }
+    for (const path of ["src/app/dashboard/page.tsx", "src/app/dashboard/sales/page.tsx"]) {
+      const text = source(path);
+      assert.match(text, /workshopPayment\(/);
+      assert.match(text, /statusLabel/);
+      assert.doesNotMatch(text, /(?:fulfillmentStatus|status)\.replaceAll\("_", " "\)/);
     }
   });
 });

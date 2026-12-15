@@ -121,6 +121,37 @@ describe("My Account recent-order status (#1256)", () => {
   const myAccountRow = (order, outcome) => buyerSummary(ACCOUNT_PAGE, order, outcome);
   const accountOrdersRow = (order, outcome) => buyerSummary(ACCOUNT_ORDERS_PAGE, order, outcome);
 
+  for (const path of [ACCOUNT_PAGE, ACCOUNT_ORDERS_PAGE, "src/app/dashboard/orders/page.tsx"]) {
+    for (const [fulfillmentStatus, outcome, notice] of [
+      ["SHIPPED", { status: "needs_review", amountCents: null }, "Refund needs review"],
+      ["DELIVERED", { status: "pending", amountCents: null }, "Refund processing"],
+      ["PICKED_UP", { status: "succeeded", currency: "eur", amountCents: 500 }, "Refund needs review"],
+      ["SHIPPED", { status: "succeeded", amountCents: 10000 }, "Fully refunded"],
+      ["DELIVERED", { status: "succeeded", amountCents: 10000 }, "Fully refunded"],
+      ["PENDING", { status: "succeeded", amountCents: 500 }, "Partially refunded"],
+    ]) {
+      it("buyer history shows " + fulfillmentStatus + " with " + notice + " on " + path, async () => {
+        const order = summaryOrder({ fulfillmentStatus });
+        const html = await buyerSummary(path, order, outcome);
+        // The overview timeline also lists future milestones. Check the actual order row.
+        const row = html.split("Recent orders").at(-1);
+        const milestone = fulfillmentStatusLabel(fulfillmentStatus, { audience: "buyer" });
+        assert.ok(row.includes("/dashboard/orders/" + order.id));
+        assert.ok(row.includes(milestone), "missing " + milestone);
+        assert.equal(row.split(notice).length - 1, 1, "expected one " + notice);
+        assert.doesNotMatch(row, /Fulfillment closed/);
+        if (notice === "Fully refunded") assert.doesNotMatch(html, /In progress/);
+        if (notice === "Refund needs review" || notice === "Refund processing") {
+          assert.doesNotMatch(row, /Fully refunded|Partially refunded|Refund: -|-\$|€|\$5\.00/);
+        }
+        if (path === ACCOUNT_PAGE && (fulfillmentStatus === "SHIPPED" || fulfillmentStatus === "PENDING")
+            && notice !== "Fully refunded") {
+          assert.ok(html.split("Recent orders")[0].includes(notice), "missing notice on progress card");
+        }
+      });
+    }
+  }
+
   for (const [reason, fields, outcome, label] of [
     ["unpaid pickup", { paidAt: null }, null, "Unpaid"],
     ["open case", { handoffHold: "CASE" }, null, "Open case"],
@@ -165,6 +196,39 @@ describe("My Account recent-order status (#1256)", () => {
       assert.doesNotMatch(complete, /Total unavailable/);
       const stored = await buyerSummary(path, { ...order, itemsSubtotalCents: 54000 });
       assert.match(stored, /\$550\.00/);
+    }
+  });
+
+  it("keeps a late refund warning on the progress card past the five most recent orders", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => summaryOrder({ id: "done" + i, fulfillmentStatus: "DELIVERED" }));
+    rows.push(summaryOrder({ id: "older", fulfillmentStatus: "SHIPPED" }));
+    const html = await renderBuyerPage(ACCOUNT_PAGE, "buyer", {
+      "@/lib/orderParticipantReadAuthority": {
+        readBuyerOrderSummaryPage: async () => ({ rows }),
+      },
+      "@/lib/orderPaymentEventReadAuthority": {
+        buyerRefundOutcomes: async (buyer, ids) => {
+          assert.equal(buyer, "buyer");
+          assert.deepEqual(ids, rows.map(order => order.id));
+          return new Map([["older", { status: "needs_review", currency: "usd", amountCents: null }]]);
+        },
+      },
+    });
+    const [progress, history] = html.split("Recent orders");
+    assert.match(progress, /Refund needs review/);
+    assert.ok(progress.includes("/dashboard/orders/older"));
+    assert.doesNotMatch(history, /Refund needs review|orders\/older/);
+  });
+
+  it("does not subtract an unconfirmed refund when the payment record is missing", async () => {
+    for (const path of [ACCOUNT_PAGE, ACCOUNT_ORDERS_PAGE, "src/app/dashboard/orders/page.tsx"]) {
+      for (const fulfillmentStatus of ["READY_FOR_PICKUP", "SHIPPED"]) {
+        const order = summaryOrder({ fulfillmentStatus, paidAt: null });
+        const html = await buyerSummary(path, order, { status: "pending", amountCents: 500 });
+        assert.doesNotMatch(html, /Ready for pickup|Refund: -|-\$5|Fully refunded|Partially refunded/);
+        assert.match(html, /Refund needs review/);
+        if (fulfillmentStatus === "SHIPPED") assert.match(html, /Shipped/);
+      }
     }
   });
 
@@ -305,10 +369,10 @@ describe("buyer order detail early Case access (#1224)", () => {
     assert.equal(hasRefund(null, { hasCaseRefund: true }), true);
     const alert = smallest(sf, node => ts.isBinaryExpression(node)
       && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-      && node.getText(sf).includes("not confirmed the final outcome"), "refund notice");
+      && node.getText(sf).includes("confirmed the final outcome"), "refund notice");
     const html = renderToStaticMarkup(run("const __result = (" + alert + ");", {
       hasRefund: hasRefund(null), refundReview: true, refundCents: null,
-      paymentState: "REFUND_PROCESSING", Link,
+      refundPending: true, Link,
     }));
     assert.match(html, /A refund needs review/);
     assert.match(html, /href="\/support"/);

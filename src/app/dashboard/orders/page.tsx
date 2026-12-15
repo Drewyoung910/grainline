@@ -79,7 +79,7 @@ async function OrdersContent() {
             const total = orderTotalCentsForSummary(o);
             const {
               paymentState, paymentLabel, badge, refundAmountCents, providerStatus,
-              settled: suppressActiveFulfillment,
+              closesHandoff,
             } = buyerSummaryPresentation(o, total, refundOutcomes.get(o.id));
 
             return (
@@ -97,8 +97,8 @@ async function OrdersContent() {
                     <div className="text-neutral-500">
                       <LocalDate date={o.createdAt} />
                       {` · ${paymentLabel}`}
-                      {badge && badge !== paymentLabel && ` · ${badge}`}
-                      {suppressActiveFulfillment ? " · Fulfillment closed" : ""}
+                      {badge !== paymentLabel && ` · ${badge}`}
+                      {closesHandoff ? " · Fulfillment closed" : ""}
                     </div>
                   </div>
                   <div className="text-sm font-semibold">
@@ -110,7 +110,7 @@ async function OrdersContent() {
                   {o.items.map((it) => {
                     const img = it.imageUrl;
                     return (
-                      <li key={it.id} className="flex items-center gap-3 px-4 py-3">
+                      <li key={it.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                         {img ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
@@ -128,14 +128,14 @@ async function OrdersContent() {
                           >
                             {it.title}
                           </Link>
-                          <div className="text-xs text-neutral-500">
+                          <div className="text-xs text-neutral-500 wrap-anywhere">
                             Maker: {it.sellerName}
                           </div>
                           <div className="mt-1 text-sm text-neutral-700">
                             {fmtMoney(it.priceCents, currency)} × {it.quantity}
                           </div>
                         </div>
-                        <div className="text-sm font-medium">
+                        <div className="col-start-2 text-sm font-medium sm:col-start-3">
                           {fmtMoney(it.priceCents * it.quantity, currency)}
                         </div>
                       </li>

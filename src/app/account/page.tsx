@@ -1,6 +1,5 @@
 // src/app/account/page.tsx
 import LocalDate from "@/components/LocalDate";
-import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import Link from "next/link";
 import { savedSearchHref, savedSearchLabel } from "@/lib/savedSearchPresentation";
 import { prisma } from "@/lib/db";
@@ -72,16 +71,13 @@ async function AccountPageContent() {
     const { settled, onHold } = paymentFor(order);
     return settled || onHold;
   });
+  const activePaymentNotice = onItsWay && paymentFor(onItsWay).paymentNotice;
   const onItsWaySteps = onItsWay ? orderProgressSteps(onItsWay) : [];
 
   // Completed order count for sellers
   let completedOrderCount = 0;
   if (sellerProfile) {
     completedOrderCount = await countSellerCompletedOrders(me.id);
-  }
-
-  function formatStatus(status: string | null) {
-    return fulfillmentStatusLabel(status, { audience: "buyer" });
   }
 
   function statusColor(status: string | null) {
@@ -118,6 +114,7 @@ async function AccountPageContent() {
               <p className="mt-1 text-sm text-neutral-500">
                 {onItsWay.items[0]?.sellerName ? `${onItsWay.items[0].sellerName} · ` : ""}Order #{onItsWay.id.slice(-8)}
               </p>
+              {activePaymentNotice && <p className="mt-1 text-sm font-medium">{activePaymentNotice}</p>}
             </div>
             <Link href={`/dashboard/orders/${onItsWay.id}`} className="btn btn-primary btn-sm">
               {onItsWay.labelTrackingNumber || onItsWay.fulfillmentStatus === "SHIPPED" ? "View order and tracking" : "View order"}
@@ -184,12 +181,12 @@ async function AccountPageContent() {
               const firstItem = order.items[0];
               const thumb = firstItem?.imageUrl;
               const total = orderTotalCentsForSummary(order);
-              const { badge, settled: suppressActiveFulfillment } = paymentFor(order);
+              const { badge, closesHandoff, paymentNotice } = paymentFor(order);
               return (
                 <li key={order.id}>
                   <Link
                     href={`/dashboard/orders/${order.id}`}
-                    className="flex items-center gap-4 p-3 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300"
+                    className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-3 transition-colors min-[440px]:grid-cols-[auto_minmax(0,1fr)_auto] hover:bg-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300"
                   >
                     {thumb ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -206,13 +203,14 @@ async function AccountPageContent() {
                         {total == null ? "Total unavailable" : formatCurrencyCents(total, order.currency)}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-3">
+                    <div className="col-span-2 flex flex-wrap items-center justify-between gap-1 min-[440px]:col-span-1 min-[440px]:flex-col min-[440px]:items-end">
+                      {paymentNotice && <span className="text-xs font-medium text-neutral-700">{paymentNotice}</span>}
                       <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                        suppressActiveFulfillment
+                        closesHandoff
                           ? "bg-green-100 text-green-800"
                           : statusColor(order.fulfillmentStatus)
                       }`}>
-                        {badge ?? formatStatus(order.fulfillmentStatus)}
+                        {badge}
                       </span>
                     </div>
                   </Link>

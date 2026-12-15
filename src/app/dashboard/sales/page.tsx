@@ -250,7 +250,7 @@ async function SalesContent({
               const status = o.fulfillmentStatus ?? "PENDING";
               const {
                 paymentState, paymentLabel, refundAmountCents, providerStatus,
-                total: orderTotal, onHold, statusLabel, settled: suppressActiveFulfillment,
+                total: orderTotal, onHold, statusLabel, closesHandoff, settled: suppressActiveFulfillment,
               } = workshopPayment(o, refundOutcomes.get(o.id));
               const refundProcessing = paymentState === "REFUND_PROCESSING";
               // The list has a processing deadline for both methods. Only
@@ -261,9 +261,9 @@ async function SalesContent({
 
               return (
                 <li key={o.id} className="card-section">
-                  <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
-                    <div className="text-sm">
-                      <div className="flex items-center gap-2 font-medium">
+                  <div className="flex flex-col gap-2 border-b border-neutral-100 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 text-sm">
+                      <div className="flex flex-wrap items-center gap-2 font-medium">
                         <Link
                           href={`/dashboard/sales/${o.id}`}
                           className="hover:underline"
@@ -272,7 +272,7 @@ async function SalesContent({
                         </Link>
                         {onHold ? (
                           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">On hold</span>
-                        ) : suppressActiveFulfillment ? <RefundedBadge /> : (
+                        ) : closesHandoff ? <RefundedBadge /> : (
                           statusLabel !== paymentLabel && <StatusBadge status={status} label={statusLabel} />
                         )}
                         {o.sellerNotesPresent && (
@@ -283,11 +283,11 @@ async function SalesContent({
                       </div>
                       <div className="text-neutral-500">
                         <LocalDate date={o.createdAt} />
-                        {/* The badge already says Fully refunded; don't repeat it. */}
-                        {!suppressActiveFulfillment && ` · ${paymentLabel}`}
+                        {/* Before shipment the badge already says Fully refunded. */}
+                        {!closesHandoff && ` · ${paymentLabel}`}
                         {onHold && statusLabel !== paymentLabel && ` · ${statusLabel}`}
                       </div>
-                      <div className="text-xs text-neutral-500">
+                      <div className="text-xs text-neutral-500 wrap-anywhere">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}
                       </div>
                       {due && (
@@ -297,7 +297,7 @@ async function SalesContent({
                         </div>
                       )}
                     </div>
-                    <div className="text-sm font-semibold">
+                    <div className="shrink-0 text-sm font-semibold">
                       {orderTotal == null ? "Total unavailable" : fmtMoney(orderTotal, currency)}
                     </div>
                   </div>
@@ -306,7 +306,7 @@ async function SalesContent({
                     {myItems.map((it) => {
                       const img = it.imageUrl;
                       return (
-                        <li key={it.id} className="flex items-center gap-3 px-4 py-3">
+                        <li key={it.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                           {img ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={img} alt="" className="h-16 w-16 rounded-lg object-cover" />
@@ -324,7 +324,7 @@ async function SalesContent({
                               {fmtMoney(it.priceCents, currency)} × {it.quantity}
                             </div>
                           </div>
-                          <div className="text-sm font-medium">
+                          <div className="col-start-2 text-sm font-medium sm:col-start-3">
                             {fmtMoney(it.priceCents * it.quantity, currency)}
                           </div>
                         </li>

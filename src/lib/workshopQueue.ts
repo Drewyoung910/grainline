@@ -1,6 +1,6 @@
 import { fulfillmentStatusLabel } from "./fulfillmentLabels.ts";
 import { orderTotalCentsForSummary } from "./orderTotals.ts";
-import { participantPaymentPresentation, type RefundOutcome } from "./orderPaymentPresentation.ts";
+import { participantPaymentPresentation, summaryPaymentNotice, type RefundOutcome } from "./orderPaymentPresentation.ts";
 import type { SellerOrderSummaryRow } from "./orderParticipantReadState.ts";
 
 // Use the same bounded summary and payment decision as the sales page.
@@ -30,14 +30,13 @@ export function workshopPayment(order: SellerOrderSummaryRow, refundOutcome?: Re
   const payment = participantPaymentPresentation(order, total, refundOutcome);
   const hold = order.handoffHold && !payment.settled ? holdLabels[order.handoffHold] : null;
   const onHold = payment.onHold || !!hold;
-  const awaitingPayment = !order.paidAt
-    && (order.fulfillmentStatus === "PENDING" || order.fulfillmentStatus === "READY_FOR_PICKUP");
-  const statusLabel = awaitingPayment || payment.settled || payment.refundHold
+  const awaitingPayment = !order.paidAt && payment.awaitingHandoff;
+  const statusLabel = awaitingPayment || payment.closesHandoff || payment.refundHold
     ? payment.paymentLabel
     : hold ?? (payment.onHold ? payment.paymentLabel
       : order.fulfillmentStatus === "PENDING" ? "To prepare"
       : fulfillmentStatusLabel(order.fulfillmentStatus, { audience: "seller" }));
-  return { total, ...payment, onHold, statusLabel };
+  return { total, ...payment, onHold, statusLabel, paymentNotice: summaryPaymentNotice(payment, statusLabel) };
 }
 
 // The Workshop header pill. Null means that read failed, which must not change it.

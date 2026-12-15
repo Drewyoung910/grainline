@@ -1,3 +1,4 @@
+import { fulfillmentStatusLabel } from "./fulfillmentLabels.ts";
 import type { BuyerOrderSummaryRow } from "./orderParticipantReadState.ts";
 import type { SellerRefundDisplayState } from "./refundLockState.ts";
 
@@ -104,7 +105,10 @@ export function participantPaymentPresentation(
   const claimPending = order.sellerRefundState === "PROCESSING";
   const recorded = order.sellerRefundState === "RECORDED" || local != null;
   const differingAmounts = local != null && amount != null && local !== amount;
-  const mismatch = order.sellerRefundState === "AMBIGUOUS"
+  // The charge itself must be confirmed before a refund can be credited.
+  // Preserve UNPAID for action guards, but surface the conflict for review.
+  const paymentMissing = !order.paidAt && (refund != null || recorded || claimPending);
+  const mismatch = paymentMissing || order.sellerRefundState === "AMBIGUOUS"
     || (refund != null && refund.currency !== order.currency)
     || (amount != null && (total == null || !Number.isSafeInteger(amount) || amount <= 0 || amount > total))
     || (isFinalRefundStatus(refund?.status) && (amount == null || differingAmounts))
@@ -129,29 +133,39 @@ export function participantPaymentPresentation(
   // not itself a refund or a prohibition on confirming actual receipt.
   const onHold = active && !settled && (unavailable || order.reviewNeeded || refundHold);
   let paymentLabel: string = orderPaymentPresentationLabel(paymentState, providerStatus);
-  if (unavailable) paymentLabel = "Check order details";
+  if (paymentState === "UNPAID" && mismatch) paymentLabel = orderPaymentPresentationLabel("REFUND_PROCESSING", providerStatus);
+  else if (unavailable) paymentLabel = "Check order details";
   else if (order.reviewNeeded && (paymentState === "PAID" || (onHold && paymentState === "PARTIALLY_REFUNDED"))) {
     paymentLabel = "Order under review";
   }
   return {
     paymentState, paymentLabel, providerStatus, onHold, refundHold, settled,
+    awaitingHandoff: active,
+    // A full refund can stop new work. It cannot undo a shipment.
+    closesHandoff: settled && active,
     // An earlier partial event does not price a new, unresolved claim.
     refundAmountCents: mismatch || differingAmounts || unavailable || claimPending ? null : amount,
   };
 }
 
-// Only the buyer list badge and progress card use this label. The payment
-// record and the ability to confirm a real delivery stay independent.
+// Compact order rows omit routine payment confirmation. Keep exceptions
+// visible even when no amount is safe to show next to the original total.
+export function summaryPaymentNotice(payment: ReturnType<typeof participantPaymentPresentation>, badge: string) {
+  return payment.paymentLabel === badge || payment.paymentLabel === orderPaymentPresentationLabel("PAID")
+    ? null : payment.paymentLabel;
+}
+
 export function buyerSummaryPresentation(
   order: BuyerOrderSummaryRow, total: number | null, refund?: RefundOutcome | null,
 ) {
   const payment = participantPaymentPresentation(order, total, refund);
-  const active = order.fulfillmentStatus === "PENDING" || order.fulfillmentStatus === "READY_FOR_PICKUP";
-  const hold = active && !payment.settled ? order.handoffHold : null;
-  const onHold = payment.onHold || !!hold || (active && !order.paidAt);
-  let badge = onHold || payment.settled ? payment.paymentLabel : null;
+  const hold = payment.awaitingHandoff && !payment.settled ? order.handoffHold : null;
+  const onHold = payment.onHold || !!hold || (payment.awaitingHandoff && !order.paidAt);
+  let badge = onHold || payment.closesHandoff
+    ? payment.paymentLabel
+    : fulfillmentStatusLabel(order.fulfillmentStatus, { audience: "buyer" });
   if (hold && !payment.refundHold && order.paidAt) {
     badge = hold === "CASE" ? "Open case" : hold === "UNKNOWN" ? "Check order details" : "On hold";
   }
-  return { ...payment, onHold, badge };
+  return { ...payment, onHold, badge, paymentNotice: summaryPaymentNotice(payment, badge) };
 }

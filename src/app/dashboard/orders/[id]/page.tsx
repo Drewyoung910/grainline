@@ -238,7 +238,7 @@ export default async function BuyerOrderDetailPage({
   const claimPending = order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS";
   const {
     paymentState, paymentLabel, providerStatus, refundAmountCents: refundCents,
-    onHold, refundHold, settled: suppressActiveFulfillment,
+    onHold, refundHold, closesHandoff, settled: suppressActiveFulfillment,
   } = participantPaymentPresentation({
     ...order,
     sellerRefundState: hasCaseRefund && !claimPending ? "RECORDED" : order.sellerRefundState,
@@ -252,7 +252,7 @@ export default async function BuyerOrderDetailPage({
       || (!!order.buyerDataPurgedAt && order.fulfillmentMethod !== "PICKUP"));
   const fulfillmentStopped = onHold || handoffPaused || (suppressActiveFulfillment && status !== "SHIPPED");
   const refundReview = providerStatus === "needs_review";
-  const refundPending = paymentState === "REFUND_PROCESSING";
+  const refundPending = refundReview || paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
     fulfillmentMethod: order.fulfillmentMethod,
     fulfillmentStatus: status,
@@ -307,7 +307,7 @@ export default async function BuyerOrderDetailPage({
           </span>
           <Badge>{methodUnconfirmed ? "Delivery method unconfirmed" : method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {refundHold || handoffPaused ? "On hold" : onHold ? "Review in progress" : suppressActiveFulfillment
+            {refundHold || handoffPaused ? "On hold" : onHold ? "Review in progress" : closesHandoff
               ? paymentLabel
               : fulfillmentStatusLabel(status, { audience: "buyer" })}
           </Badge>
@@ -319,8 +319,10 @@ export default async function BuyerOrderDetailPage({
           "Fulfillment is on hold while a refund is awaiting confirmation."
         ) : onHold ? (
           "This order is under review. Contact support before arranging a handoff."
-        ) : suppressActiveFulfillment ? (
+        ) : closesHandoff ? (
           "Fully refunded. No fulfillment is needed."
+        ) : suppressActiveFulfillment ? (
+          "This order was marked shipped and has been fully refunded."
         ) : handoffPaused && !order.paidAt ? (
           "Payment has not been confirmed. Contact support before paying again."
         ) : handoffPaused && !caseUnresolved ? (
@@ -373,14 +375,14 @@ export default async function BuyerOrderDetailPage({
 
       {(hasRefund || refundReview) && (
         <div className={`rounded-md border px-4 py-3 text-sm ${
-          paymentState === "REFUND_PROCESSING"
+          refundPending
             ? "border-amber-300 bg-amber-50 text-amber-900"
             : "border-green-300 bg-green-50 text-green-900"
         }`}>
           A refund{refundCents != null && <> of <span className="font-semibold">{fmtMoney(refundCents, currency)}</span></>}{" "}
           {refundReview
-            ? <>needs review. The payment provider has not confirmed the final outcome. <Link href="/support" className="underline">Contact support</Link> with your order number for an update.</>
-            : paymentState === "REFUND_PROCESSING"
+            ? <>needs review. We haven’t confirmed the final outcome. <Link href="/support" className="underline">Contact support</Link> with your order number for an update.</>
+            : refundPending
             ? "is awaiting confirmation. If you need an update, contact Grainline support with your order number."
             : "has been issued to your original payment method. Please allow 5–10 business days."}
         </div>

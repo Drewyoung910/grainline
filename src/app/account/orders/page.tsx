@@ -1,5 +1,4 @@
 // src/app/account/orders/page.tsx
-import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { redirect } from "next/navigation";
@@ -77,10 +76,6 @@ export default async function AccountOrdersPage({
         boundary: orderListCursorFromRow(lastOrder),
       }))}`;
 
-  function formatStatus(status: string | null) {
-    return fulfillmentStatusLabel(status, { audience: "buyer" });
-  }
-
   function statusColor(status: string | null) {
     switch (status) {
       case "DELIVERED":
@@ -122,7 +117,7 @@ export default async function AccountOrdersPage({
             const total = orderTotalCentsForSummary(order);
             const {
               paymentState, badge, refundAmountCents, providerStatus,
-              settled: suppressActiveFulfillment,
+              closesHandoff, paymentNotice,
             } = buyerSummaryPresentation(order, total, refundOutcomes.get(order.id));
 
             return (
@@ -139,12 +134,13 @@ export default async function AccountOrdersPage({
                     <span className="text-xs text-neutral-500">
                       <LocalDate date={order.createdAt} />
                     </span>
+                    {paymentNotice && <span className="text-xs font-medium text-neutral-700">{paymentNotice}</span>}
                     <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                      suppressActiveFulfillment
+                      closesHandoff
                         ? "bg-green-100 text-green-800"
                         : statusColor(order.fulfillmentStatus)
                     }`}>
-                      {badge ?? formatStatus(order.fulfillmentStatus)}
+                      {badge}
                     </span>
                   </div>
                 </div>

@@ -396,6 +396,14 @@ for (const kind of ["buyer", "seller"]) {
       assert.doesNotMatch(result.html, /Ships in|Estimated delivery|Ship by|Overdue:|Fulfillment actions/);
       assert.doesNotMatch(result.timelineHtml, /Shipped|Delivered/);
       const transit = await detail(kind, fixture, undefined, outcome);
+      const header = transit.html.split("</header>")[0];
+      assert.match(header, />Shipped</);
+      assert.match(header, status === "pending" ? /Refund processing/ : /Fully refunded/);
+      assert.doesNotMatch(transit.html, /No fulfillment is needed/);
+      if (status === "succeeded") {
+        assert.match(result.html, /Fully refunded\. No fulfillment is needed/);
+        assert.doesNotMatch(transit.html, /Fulfillment actions|Mark shipped|Get label rates/);
+      }
       assert.match(transit.timelineHtml, /Shipped/);
       assert.match(transit.timelineHtml, /tracking-fixture/);
       assert.match(transit.timelineHtml, /Estimated delivery:/);
@@ -814,6 +822,22 @@ for (const kind of ["buyer", "seller"]) {
       const transit = await detail(kind, order(), null, outcome);
       assert.match(transit.timelineHtml, /tracking-fixture/);
       assert.doesNotMatch(transit.html, /Confirm delivery|Received your order/);
+    }
+  });
+}
+
+for (const kind of ["buyer", "seller"]) {
+  test(kind + " never reports a completed refund when payment confirmation is missing", async () => {
+    for (const [fields, outcome] of [
+      [{}, { status: "pending", amountCents: 500 }],
+      [{}, { status: "succeeded", amountCents: 500 }],
+      [{ sellerRefundState: "RECORDED", sellerRefundAmountCents: 500 }, null],
+      [{ sellerRefundState: "PROCESSING" }, null],
+    ]) {
+      const result = await detail(kind, order({ paidAt: null, ...fields }), null, outcome);
+      assert.doesNotMatch(result.html, /Refund issued|has been issued|Net total|−\$5|Fully refunded|Partially refunded|Try the refund again/);
+      assert.match(result.html, /Refund needs review/);
+      assert.match(result.timelineHtml, /tracking-fixture/);
     }
   });
 }

@@ -171,7 +171,7 @@ export default async function SellerOrderDetailPage({
   const claimPending = sellerRefundState === "PROCESSING" || sellerRefundState === "AMBIGUOUS";
   const {
     paymentState, paymentLabel, providerStatus, refundAmountCents: refundCents,
-    refundHold, onHold, settled: suppressActiveFulfillment,
+    refundHold, onHold, closesHandoff, settled: suppressActiveFulfillment,
   } = participantPaymentPresentation({
     ...order,
     sellerRefundState: hasCaseRefund && !claimPending ? "RECORDED" : sellerRefundState,
@@ -242,7 +242,7 @@ export default async function SellerOrderDetailPage({
           </span>
           <Badge>{methodUnconfirmed ? "Delivery method unconfirmed" : method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {handoffPaused ? "On hold" : suppressActiveFulfillment
+            {handoffPaused ? "On hold" : closesHandoff
               ? paymentLabel
               : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
@@ -258,8 +258,10 @@ export default async function SellerOrderDetailPage({
           "A refund is awaiting confirmation. Do not ship, hand over the order or start another refund until it is resolved."
         ) : canRecordReplacement ? (
           "If this box already shipped, add its replacement tracking below. Contact support before shipping anything else."
-        ) : suppressActiveFulfillment ? (
+        ) : closesHandoff ? (
           "Fully refunded. No fulfillment is needed."
+        ) : suppressActiveFulfillment ? (
+          "This order was marked shipped and has been fully refunded."
         ) : !order.paidAt && handoffPaused ? (
           "Payment has not been confirmed. Wait before preparing this order."
         ) : caseUnresolved ? (

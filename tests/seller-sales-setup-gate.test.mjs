@@ -165,6 +165,68 @@ test("a shared processing deadline never instructs a pickup seller to ship", asy
   }
 });
 
+test("Sales and Workshop retain the shipment alongside a refund without reopening work", async () => {
+  const { workshopPayment, ordersAwaitingFulfillment } = common["@/lib/workshopQueue"];
+  for (const [status, amountCents, notice] of [
+    ["succeeded", 1200, "Fully refunded"],
+    ["needs_review", null, "Refund needs review"],
+    ["pending", null, "Refund processing"],
+  ]) {
+    const row = orderRow({ fulfillmentStatus: "SHIPPED", listGroup: "SENT" });
+    const outcome = { status, amountCents, currency: row.currency };
+    const { html } = await renderTabbedSales({ tab: "sent", rows: [row], outcome });
+    assert.match(html, />Shipped</);
+    assert.equal(html.split(notice).length - 1, 1);
+    assert.doesNotMatch(html, /Due by|Late:|To prepare/);
+    const summary = workshopPayment(row, outcome);
+    assert.equal(summary.statusLabel, "Shipped");
+    assert.equal(summary.paymentNotice, notice);
+    assert.deepEqual(ordersAwaitingFulfillment([row], new Map([[row.id, outcome]])), []);
+  }
+});
+
+test("Workshop recent orders pair each refund with the correct shipment or pickup", async () => {
+  const recent = [
+    orderRow({ id: "shipped", fulfillmentStatus: "SHIPPED" }),
+    orderRow({ id: "collected", fulfillmentStatus: "PICKED_UP" }),
+    orderRow({ id: "normal" }),
+  ];
+  const refundOutcomes = new Map([
+    ["shipped", { currency: "usd", status: "succeeded", amountCents: 1200 }],
+    ["collected", { currency: "usd", status: "needs_review", amountCents: null }],
+  ]);
+  const page = loadWithStubs("src/app/dashboard/page.tsx", {
+    ...common,
+    "@/lib/ensureSeller": { ensureSeller: async () => ({
+      me: { id: "user-1" }, seller: { id: "seller-1", userId: "user-1", displayName: "Oak" },
+    }) },
+    "@/lib/sellerProfileOwnerAccess": { sellerOwnerDashboardState: async () => ({ sellerProfileId: "seller-1" }) },
+    "@/lib/workshopData": {
+      readWorkshopOrderQueue: async () => ({ recent, refundOutcomes, awaiting: [recent[2]], capped: false }),
+      readWorkshopListingAttention: async () => null,
+    },
+  });
+  const content = page.default({ searchParams: Promise.resolve({}) }).props.children;
+  const html = renderToStaticMarkup(await content.type(content.props));
+  const row = id => html.split("Recent orders").at(-1).split("</li>").find(part => part.includes("/dashboard/sales/" + id));
+  assert.match(row("shipped"), /Fully refunded/);
+  assert.match(row("shipped"), /Shipped/);
+  assert.doesNotMatch(row("shipped"), /Refund needs review/);
+  assert.match(row("collected"), /Refund needs review/);
+  assert.match(row("collected"), /Picked up/);
+  assert.doesNotMatch(row("collected"), /Fully refunded/);
+  assert.match(row("normal"), /To prepare/);
+  assert.doesNotMatch(row("normal"), /refund|Paid/i);
+});
+
+test("unconfirmed payment with refund evidence does not show a deduction on Sales", async () => {
+  const { html } = await renderTabbedSales({
+    rows: [orderRow({ paidAt: null })], outcome: { amountCents: 200, status: "pending" },
+  });
+  assert.doesNotMatch(html, /-\$2|Due by|Late:|To prepare/);
+  assert.match(html, /Refund needs review/);
+});
+
 test("an unknown tab falls back to all orders", async () => {
   const { calls } = await renderTabbedSales({ tab: "bogus", rows: [orderRow()] });
   assert.equal(calls[0].group, "ALL");

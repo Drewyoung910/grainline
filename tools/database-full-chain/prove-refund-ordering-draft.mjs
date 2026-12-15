@@ -2533,6 +2533,32 @@ async function proveLateUpdates(staff, staffClient) {
       assert.deepEqual(rows, [{status:"PICKED_UP",blocked:false}]);
     }
   }
+  // Put both real outcomes in the five-row overview together. Only the
+  // fixture owner changes their sort keys. Pages use the runtime login.
+  const history = buyerPages(app);
+  const shiftHistory = days => owner.query(
+    `UPDATE public."Order" SET "createdAt"="createdAt" + $1::integer * interval '1 day' WHERE id=ANY($2::text[])`,
+    [days, [match, "donepickup"]],
+  );
+  await shiftHistory(30);
+  try {
+    for (const path of ["src/app/account/page.tsx", "src/app/account/orders/page.tsx", "src/app/dashboard/orders/page.tsx"]) {
+      const html = await history.render("buyer", path);
+      const rows = html.split("Recent orders").at(-1).split(/<li\b/);
+      const card = id => rows.find(part => part.includes("/dashboard/orders/" + id));
+      const pickupRow = card("donepickup");
+      const shippedRow = card(match);
+      assert.match(pickupRow, /Picked up/, path);
+      assert.match(pickupRow, /Refund needs review/, path);
+      assert.doesNotMatch(pickupRow, /Partially refunded|Fully refunded|Ready for pickup/, path);
+      assert.match(shippedRow, /Shipped/, path);
+      assert.match(shippedRow, /Partially refunded/, path);
+      assert.doesNotMatch(shippedRow, /Refund needs review/, path);
+    }
+  } finally {
+    await shiftHistory(-30);
+  }
+  console.log("Verified buyer shipment and pickup history alongside separate refund outcomes");
   console.log("Verified notice-first race, shipping, partial release, pickup, receipt and completed predicate");
   assert.equal(firstRead.currency, "usd");
   assert.equal(preflight, "AMBIGUOUS");
