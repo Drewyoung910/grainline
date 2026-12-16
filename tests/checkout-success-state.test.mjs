@@ -24,8 +24,8 @@ describe("checkout success session parsing", () => {
       })),
       { sessionIds: ["cs_first", "cs_third", "cs_fourth"], truncatedCount: 0 },
     );
-    assert.deepEqual(checkoutSuccessParams({ session_id: "cs_one" }), { sessionId: "cs_one", sessionIds: undefined });
-    assert.deepEqual(checkoutSuccessParams(null), { sessionId: undefined, sessionIds: undefined });
+    assert.deepEqual(checkoutSuccessParams({ session_id: "cs_one" }), { sessionId: "cs_one", sessionIds: undefined, partial: false });
+    assert.deepEqual(checkoutSuccessParams(null), { sessionId: undefined, sessionIds: undefined, partial: false });
   });
 
   it("drops session ids with characters Stripe never uses, such as NUL", () => {

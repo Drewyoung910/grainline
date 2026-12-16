@@ -7,7 +7,7 @@ import LocalDate from "@/components/LocalDate";
 import CartCountRefresh from "./CartCountRefresh";
 import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
-import { checkCheckoutSessionGroup, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
+import { checkCheckoutSessionGroup, checkoutReceiptSessionGroups, resolveCheckoutReceipt } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
@@ -124,22 +124,13 @@ function retrieveSession(id: string) {
 export default async function CheckoutSuccessPage({
   searchParams,
 }: {
-  searchParams: Promise<{ session_id?: string | string[]; session_ids?: string | string[] }>;
+  searchParams: Promise<{ session_id?: string | string[]; session_ids?: string | string[]; partial?: string | string[] }>;
 }) {
-  const { sessionId, sessionIds: rawSessionIds } = checkoutSuccessParams(await searchParams);
-  if (!sessionId) redirect("/cart");
-  const { sessionIds: requestedSessionIds, truncatedCount } = checkoutSuccessSessionIds({
-    sessionId,
-    sessionIds: rawSessionIds,
-  });
-
-  // Signing in comes back to the whole group, not just the primary session.
+  const receipt = resolveCheckoutReceipt(await searchParams);
+  if (!receipt) redirect("/cart");
+  const { sessionId, sessionIds: requestedSessionIds, truncatedCount, partial } = receipt;
   const others = requestedSessionIds.filter((id) => id !== sessionId);
-  const me = await ensureUserForPage(
-    `/checkout/success?session_id=${encodeURIComponent(sessionId)}${
-      others.length > 0 ? `&session_ids=${encodeURIComponent(others.join(","))}` : ""
-    }`,
-  );
+  const me = await ensureUserForPage(receipt.path);
 
   const s = await retrieveSession(sessionId).catch(() => null);
   if (!s || s.id !== sessionId) return <PaymentProcessing orderCount={0} />;
@@ -203,7 +194,7 @@ export default async function CheckoutSuccessPage({
     requestedOrders = await readRequestedReceipts();
   }
 
-  if (sessionIds.length > 1 || unconfirmedCount > 0 || truncatedCount > 0) {
+  if (sessionIds.length > 1 || unconfirmedCount > 0 || partial) {
     const orders = requestedOrders;
 
     if (orders.length > 0) {
@@ -235,6 +226,11 @@ export default async function CheckoutSuccessPage({
               {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet. Only confirmed receipts are included below. Check your orders before paying again.</p>}
               <Link href="/dashboard/orders" className="underline underline-offset-4">See your orders</Link>
             </div>
+          )}
+          {partial && !truncatedCount && (
+            <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+              This receipt may be incomplete. <Link href="/account/orders" className="underline">Check your orders</Link> before paying again.
+            </p>
           )}
           {truncatedCount > 0 && (
             <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
