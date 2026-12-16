@@ -1,26 +1,34 @@
 // src/app/api/shipping/quote/route.ts
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
+import { quoteUnitShipping, type ParcelLine } from "@/lib/unitShipping";
 import { auth } from "@clerk/nextjs/server";
+import { countQuoteOutcome, type QuoteOutcome } from "@/lib/quoteReliability";
 import { prisma } from "@/lib/db";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
-import { shippoRequest } from "@/lib/shippo";
+import { shippoCredentialTestMode, shippoRequest } from "@/lib/shippo";
+import { InvalidShippoResponse } from "@/lib/shippoHttp";
 import {
+  PACKAGE_QUOTES_PAUSED,
+  PER_UNIT_SHIPPING,
   shippingRateSubjectHash,
   signRate,
   type SignedRateFields,
 } from "@/lib/shipping-token";
 import {
+  checkoutShippingOrigin,
+  completedShippoShipment,
+  type ShippoShipment,
   filterShippoRatesForCheckout,
-  normalizeShippoRatesForCheckout,
-  PICKUP_RATE_OBJECT_ID,
   resolveSellerCheckoutShippingPolicy,
   safeFallbackShippingCents,
+  type NormalizedCheckoutShippoRate,
   type SellerConfiguredShippingRate,
-  type ShippoQuoteRate,
 } from "@/lib/shippingQuoteState";
 import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrderState";
 import { shippingQuoteRatelimit, safeRateLimit, rateLimitResponse } from "@/lib/ratelimit";
 import { DEFAULT_CURRENCY } from "@/lib/money";
+import { addressFieldFits, addressLimits } from "@/lib/checkoutAddress";
 import { sanitizeAddressField } from "@/lib/addressFields";
 import { logServerError } from "@/lib/serverErrorLogger";
 import {
@@ -35,9 +43,12 @@ import { HTTP_STATUS } from "@/lib/httpStatus";
 import { ownerCartForShippingQuote, ownerCartForShippingQuoteById } from "@/lib/cartOwnerAccess";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import { sellerListingTransactionSource } from "@/lib/sellerTransactionAccess";
+import { checkoutShippingPackageSnapshot } from "@/lib/orderItemSnapshot";
 import { buildShippoCheckoutQuoteShipment } from "@/lib/shippingQuoteProvider";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { normalizeUsState } from "@/lib/usStates";
+import { cartQuantitiesByListing } from "@/lib/stockMutationState";
+import { cartPriceReviewState } from "@/lib/cartPriceReviewState";
 import { sellerShippingQuoteState } from "@/lib/sellerShippingPrivateAccess";
 
 type SignedRateDestination = Pick<
@@ -48,6 +59,12 @@ type SignedRateDestination = Pick<
 const ShippingQuoteSchema = z.object({
   mode: z.enum(["cart", "single"]).optional(),
   cartId: z.string().min(1).optional().nullable(),
+  // Older clients omit this. Authoritative lines always come from the owner cart.
+  reviewedCart: z.array(z.object({
+    id: z.string().min(1).max(191),
+    quantity: z.number().int().min(1).max(99),
+    priceVersion: z.number().int().positive(),
+  })).min(1).max(50).optional(),
   sellerId: z.string().min(1).optional().nullable(),
   listingId: z.string().min(1).optional().nullable(),
   quantity: z.number().int().min(1).max(99).optional().nullable(),
@@ -60,7 +77,7 @@ const ShippingQuoteSchema = z.object({
     (value) => normalizeUsState(value) !== "",
     "Select a valid US state.",
   ),
-  toCity: z.string().trim().min(1).max(100),
+  toCity: z.string().trim().min(1).refine(value => addressFieldFits(value, addressLimits.city), "City is too long."),
   toCountry: z.string().trim().length(2).refine(
     (value) => value.toUpperCase() === "US",
     "Only US shipping addresses are supported.",
@@ -163,7 +180,7 @@ function sellerConfiguredRate({
   subjectHash,
   ...destination
 }: {
-  rate: SellerConfiguredShippingRate;
+  rate: Omit<SellerConfiguredShippingRate, "objectId"> & { objectId: string };
   currency: string;
   contextId: string;
   buyerId: string;
@@ -212,7 +229,7 @@ function pickupOnlyResponse({
   });
 }
 
-function quoteBlockedResponse(error: string, status = HTTP_STATUS.BAD_REQUEST) {
+function quoteBlockedResponse(error: string, status: number = HTTP_STATUS.BAD_REQUEST) {
   return privateJson({ rates: [], error }, { status });
 }
 
@@ -227,6 +244,7 @@ function quoteBlockedResponse(error: string, status = HTTP_STATUS.BAD_REQUEST) {
  *   { rates: [{ label, amountCents, currency, carrier?, service?, estDays?, taxBehavior? }] }
  */
 export async function POST(req: Request) {
+  let outcome: QuoteOutcome | null = null;
   try {
     const crossOriginRejection = getExplicitCrossOriginPostRejection(req);
     if (crossOriginRejection) {
@@ -235,6 +253,9 @@ export async function POST(req: Request) {
 
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+
+    const accountConflict = checkoutAccountConflict(req, userId);
+    if (accountConflict) return accountConflict;
 
     const { success: rlOk, reset } = await safeRateLimit(shippingQuoteRatelimit, userId);
     if (!rlOk) return privateResponse(rateLimitResponse(reset, "Too many shipping quote requests."));
@@ -268,34 +289,20 @@ export async function POST(req: Request) {
     let sellerFreeShippingOverCents: number | null = null;
     let itemsSubtotalCents = 0;
     let totalWeightGrams = 0;
+    const parcelLines: ParcelLine[] = [];
     let packagesComplete = true;
-    let lengthCm: number | null = null;
-    let widthCm: number | null = null;
-    let heightCm: number | null = null;
+    let lengthCm = 0;
+    let widthCm = 0;
+    let heightCm = 0;
     let subjectHash = "";
 
-    let shipFrom:
-      | {
-          name?: string | null;
-          line1?: string | null;
-          line2?: string | null;
-          city?: string | null;
-          state?: string | null;
-          postal?: string | null;
-          country?: string | null;
-          defaults?: {
-            weight?: number | null;
-            len?: number | null;
-            wid?: number | null;
-            hgt?: number | null;
-          };
-        }
-      | null = null;
+    let from: ReturnType<typeof checkoutShippingOrigin>;
 
     // Zod establishes the US destination shape before sanitization. The HMAC
     // below binds the normalized city/state/postal/country and checkout derives
     // the same fields from body.shippingAddress.
-    const sanitizedToCity = sanitizeAddressField(body.toCity, 100);
+    const sanitizedToCity = sanitizeAddressField(body.toCity, addressLimits.city);
+    if (!sanitizedToCity) return quoteBlockedResponse("Enter a city for the shipping address.");
     const sanitizedToState = sanitizeAddressField(body.toState, 2);
     const sanitizedToCountry = sanitizeAddressField(body.toCountry, 2);
     const shipTo = {
@@ -327,10 +334,27 @@ export async function POST(req: Request) {
       } else {
         cart = await ownerCartForShippingQuote(me.id, body.sellerId);
       }
+      // A different tab can replace an option without changing the subtotal.
+      // Bind the displayed lines to this read. The signed quote then binds them to checkout.
+      if (body.reviewedCart) {
+        const reviewed = new Map(body.reviewedCart.map(line => [line.id, line]));
+        if (!cart || reviewed.size !== body.reviewedCart.length || reviewed.size !== cart.items.length
+          || cart.items.some(item => {
+            const line = reviewed.get(item.id);
+            return !line || line.quantity !== item.quantity || line.priceVersion !== item.priceVersion;
+          })) {
+          return quoteBlockedResponse("Your cart changed. Review your cart before choosing shipping.", HTTP_STATUS.CONFLICT);
+        }
+      }
       if (!cart || cart.items.length === 0) {
         return privateJson({ rates: [] });
       }
       sellerId = cart.items[0].listing.sellerId;
+      // Legacy requests may omit sellerId only for a single-shop cart.
+      if ((body.sellerId && body.sellerId !== sellerId)
+        || cart.items.some(item => item.listing.sellerId !== sellerId)) {
+        return quoteBlockedResponse("Choose shipping separately for each maker.");
+      }
       currency = (cart.items[0].listing.currency || DEFAULT_CURRENCY).toLowerCase();
 
       const mixedCurrencyItem = cart.items.find(
@@ -380,18 +404,33 @@ export async function POST(req: Request) {
         return quoteBlockedResponse(`"${invalidMadeToOrderItem.listing.title}" can only be ordered one at a time.`);
       }
 
-      const unavailableStockItem = cart.items.find((it) => {
-        if (it.listing.listingType !== "IN_STOCK") return false;
-        const available = it.listing.stockQuantity ?? 0;
-        return available <= 0 || it.quantity > available;
-      });
-      if (unavailableStockItem) {
-        const available = unavailableStockItem.listing.stockQuantity ?? 0;
-        return quoteBlockedResponse(
-          available <= 0
-            ? `"${unavailableStockItem.listing.title}" is currently out of stock.`
-            : `Only ${available} available for "${unavailableStockItem.listing.title}".`,
-        );
+      const quantities = cartQuantitiesByListing(cart.items);
+      for (const item of cart.items) {
+        const { listing } = item;
+        if (listing.listingType === "IN_STOCK") {
+          const available = listing.stockQuantity ?? 0;
+          const total = quantities.get(listing.id) ?? item.quantity;
+          if (available <= 0) return quoteBlockedResponse(`"${listing.title}" is currently out of stock.`);
+          if (total > available) {
+            return quoteBlockedResponse(total > item.quantity
+              ? `Only ${available} available across all options of "${listing.title}".`
+              : `Only ${available} available for "${listing.title}".`);
+          }
+        }
+
+        // A stored selection or price can change between review and shipping.
+        // Do not sign a stale subtotal or apply a free-shipping threshold to it.
+        const choice = resolveListingVariantSelection(listing.variantGroups, item.selectedVariantOptionIds ?? []);
+        if (!choice.ok || choice.variantKey !== item.variantKey) {
+          return quoteBlockedResponse("An option changed. Review your cart before choosing shipping.", HTTP_STATUS.CONFLICT);
+        }
+        const unitPrice = listing.priceCents + choice.variantAdjustCents;
+        if (validateVariantUnitPriceCents(unitPrice) || cartPriceReviewState({
+          oldPriceCents: item.priceCents, newPriceCents: unitPrice,
+          oldPriceVersion: item.priceVersion, newPriceVersion: listing.priceVersion,
+        })) {
+          return quoteBlockedResponse("A price changed. Review your cart before choosing shipping.", HTTP_STATUS.CONFLICT);
+        }
       }
 
       // Load seller defaults + ship-from
@@ -414,21 +453,7 @@ export async function POST(req: Request) {
         0,
       );
 
-      shipFrom = {
-        name: seller.shipFromName,
-        line1: seller.shipFromLine1,
-        line2: seller.shipFromLine2,
-        city: seller.shipFromCity,
-        state: seller.shipFromState,
-        postal: seller.shipFromPostal ?? undefined,
-        country: seller.shipFromCountry ?? "US",
-        defaults: {
-          weight: seller.defaultPkgWeightGrams ?? null,
-          len: seller.defaultPkgLengthCm ?? null,
-          wid: seller.defaultPkgWidthCm ?? null,
-          hgt: seller.defaultPkgHeightCm ?? null,
-        },
-      };
+      from = checkoutShippingOrigin(seller);
 
       // Aggregate: sum weights, take max dims (simple heuristic)
       for (const it of cart.items) {
@@ -444,12 +469,15 @@ export async function POST(req: Request) {
         if (![w, l, wi, h].every((value) => Number.isFinite(value) && value > 0)) {
           packagesComplete = false;
         }
+        parcelLines.push({ weightGrams: w, lengthCm: l, widthCm: wi, heightCm: h, quantity: qty });
         totalWeightGrams += w * qty;
-        lengthCm = Math.max(lengthCm ?? 0, l);
-        widthCm = Math.max(widthCm ?? 0, wi);
-        heightCm = Math.max(heightCm ?? 0, h);
+        lengthCm = Math.max(lengthCm, l);
+        widthCm = Math.max(widthCm, wi);
+        heightCm = Math.max(heightCm, h);
       }
       subjectHash = shippingRateSubjectHash({
+        ...(PER_UNIT_SHIPPING === true && parcelLines.reduce((n, line) => n + line.quantity, 0) > 1
+          ? { packagePlan: "unit-v1" } : {}),
         mode: "cart",
         sellerId,
         items: cart.items
@@ -525,21 +553,7 @@ export async function POST(req: Request) {
       sellerFlatRateCents = seller.shippingFlatRateCents;
       sellerFreeShippingOverCents = seller.freeShippingOverCents;
 
-      shipFrom = {
-        name: seller.shipFromName,
-        line1: seller.shipFromLine1,
-        line2: seller.shipFromLine2,
-        city: seller.shipFromCity,
-        state: seller.shipFromState,
-        postal: seller.shipFromPostal ?? undefined,
-        country: seller.shipFromCountry ?? "US",
-        defaults: {
-          weight: seller.defaultPkgWeightGrams ?? null,
-          len: seller.defaultPkgLengthCm ?? null,
-          wid: seller.defaultPkgWidthCm ?? null,
-          hgt: seller.defaultPkgHeightCm ?? null,
-        },
-      };
+      from = checkoutShippingOrigin(seller);
 
       const w = listing.packagedWeightGrams ?? seller.defaultPkgWeightGrams ?? 0;
       const l = listing.packagedLengthCm ?? seller.defaultPkgLengthCm ?? 0;
@@ -547,6 +561,7 @@ export async function POST(req: Request) {
       const h = listing.packagedHeightCm ?? seller.defaultPkgHeightCm ?? 0;
 
       packagesComplete = [w, l, wi, h].every((value) => Number.isFinite(value) && value > 0);
+      parcelLines.push({ weightGrams: w, lengthCm: l, widthCm: wi, heightCm: h, quantity: qty });
       totalWeightGrams = w * qty;
       lengthCm = l;
       widthCm = wi;
@@ -565,6 +580,8 @@ export async function POST(req: Request) {
       }
       itemsSubtotalCents = unitPriceCents * qty;
       subjectHash = shippingRateSubjectHash({
+        ...(PER_UNIT_SHIPPING === true && parcelLines.reduce((n, line) => n + line.quantity, 0) > 1
+          ? { packagePlan: "unit-v1" } : {}),
         mode: "single",
         listingId: listing.id,
         quantity: qty,
@@ -580,6 +597,9 @@ export async function POST(req: Request) {
       return privateJson({ error: "Bad mode" }, { status: HTTP_STATUS.BAD_REQUEST });
     }
 
+    const multipleItems = parcelLines.reduce((n, line) => n + line.quantity, 0) > 1;
+    const separate = PER_UNIT_SHIPPING === true && multipleItems;
+
     // contextId ties the HMAC signature to either the seller (cart)
     // or the specific listing (buy-now). This prevents a cheap rate
     // signed for one seller/listing from being replayed against another.
@@ -587,6 +607,17 @@ export async function POST(req: Request) {
     const contextId: string =
       mode === "single" ? (body.listingId ?? "") : (sellerId ?? "");
 
+    // One observation per eligible delivery request. All account, ownership,
+    // listing and destination checks above stay outside this denominator.
+    outcome = "error";
+    if (PACKAGE_QUOTES_PAUSED === true && multipleItems) {
+      if (sellerAllowsPickup) {
+        outcome = "pickup";
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
+      }
+      outcome = "paused";
+      return privateJson({ rates: [], code: "EDIT_ORDER", error: "Shipping multiple items is temporarily unavailable. Try again later or check out one item at a time." });
+    }
     const sellerShippingPolicy = resolveSellerCheckoutShippingPolicy({
       useCalculatedShipping: sellerUseCalculatedShipping,
       flatRateCents: sellerFlatRateCents,
@@ -601,7 +632,10 @@ export async function POST(req: Request) {
         ReturnType<typeof sellerConfiguredRate> | ReturnType<typeof pickupRate>
       > = sellerShippingPolicy.configuredRate
         ? [sellerConfiguredRate({
-            rate: sellerShippingPolicy.configuredRate,
+            rate: separate ? {
+              ...sellerShippingPolicy.configuredRate,
+              objectId: `quote-only:unit-v1:${sellerShippingPolicy.configuredRate.carrier}`,
+            } : sellerShippingPolicy.configuredRate,
             currency,
             contextId,
             buyerId: me.id,
@@ -618,142 +652,73 @@ export async function POST(req: Request) {
     };
 
     if (!sellerShippingPolicy.useCalculatedShipping) {
+      outcome = "seller";
       return privateJson({ rates: configuredAndPickupRates() });
     }
 
-    // Need a valid ship-from + nonzero package for shippable rates. Pickup-only
-    // sellers can still produce a signed pickup option, but it must be explicit.
-    if (
-      !shipFrom?.line1?.trim() ||
-      !shipFrom.city?.trim() ||
-      !shipFrom.state?.trim() ||
-      !shipFrom.postal?.trim() ||
-      !shipFrom.country?.trim()
-    ) {
-      const configuredRates = configuredAndPickupRates();
-      if (configuredRates.length > 0) {
-        return privateJson({
-          rates: configuredRates,
-          ...(sellerShippingPolicy.configuredRate === null && sellerAllowsPickup
-            ? {
-                pickupOnly: true,
-                warning: "This maker only has local pickup available for this address. Choose it only if you can pick up the order in person; no shipping label will be created.",
-              }
-            : {}),
-        });
+    // The label preflight applies the snapshot limits to the combined
+    // parcel. Several valid individual items can exceed them together.
+    const eachFitsLabel = () => parcelLines.every(line => checkoutShippingPackageSnapshot({
+      shippingWeightGrams: line.weightGrams, shippingLengthCm: line.lengthCm,
+      shippingWidthCm: line.widthCm, shippingHeightCm: line.heightCm,
+    }).shippingPackageComplete);
+    const fitsLabel = separate ? eachFitsLabel() : checkoutShippingPackageSnapshot({
+      shippingWeightGrams: totalWeightGrams,
+      shippingLengthCm: lengthCm,
+      shippingWidthCm: widthCm,
+      shippingHeightCm: heightCm,
+    }).shippingPackageComplete;
+    if (!from || !packagesComplete || !fitsLabel) {
+      outcome = sellerShippingPolicy.configuredRate ? "seller" : sellerAllowsPickup ? "pickup" : "setup";
+      if (sellerShippingPolicy.configuredRate) {
+        return privateJson({ rates: configuredAndPickupRates() });
       }
-      return privateJson({ rates: [] });
-    }
-    if (!packagesComplete || !totalWeightGrams || !lengthCm || !widthCm || !heightCm) {
-      const configuredRates = configuredAndPickupRates();
-      if (configuredRates.length > 0) {
-        return privateJson({
-          rates: configuredRates,
-          ...(sellerShippingPolicy.configuredRate === null && sellerAllowsPickup
-            ? {
-                pickupOnly: true,
-                warning: "This maker only has local pickup available for this address. Choose it only if you can pick up the order in person; no shipping label will be created.",
-              }
-            : {}),
-        });
-      }
-      return privateJson({ rates: [] });
-    }
-
-    type ShippoShipment = { rates?: ShippoQuoteRate[] };
-    let rates: ShippoQuoteRate[] = [];
-
-    try {
-      // Build Shippo shipment + fetch rates (async=false embeds rates)
-      const shipment = await shippoRequest<ShippoShipment>("/shipments/", {
-        method: "POST",
-        body: JSON.stringify(
-          buildShippoCheckoutQuoteShipment({
-            from: {
-              name: shipFrom.name,
-              line1: shipFrom.line1,
-              line2: shipFrom.line2,
-              city: shipFrom.city,
-              state: shipFrom.state,
-              postal: shipFrom.postal,
-              country: shipFrom.country,
-            },
-            to: shipTo,
-            parcel: {
-              lengthCm,
-              widthCm,
-              heightCm,
-              weightGrams: totalWeightGrams,
-            },
-          }),
-        ),
-      });
-      rates = Array.isArray(shipment?.rates) ? shipment.rates : [];
-    } catch (err) {
-      logServerError(err, {
-        source: "shipping_quote_shippo_fallback",
-        extra: { mode, sellerId, contextId },
-      });
-      const configuredRates = configuredAndPickupRates();
-      if (configuredRates.length > 0) {
-        if (sellerShippingPolicy.configuredRate === null && sellerAllowsPickup) {
-          return pickupOnlyResponse({
-            currency,
-            contextId,
-            buyerId: me.id,
-            subjectHash,
-            ...signedDestination,
-          });
-        }
-        return privateJson({ rates: configuredRates });
-      }
-      let fallbackShippingCents: number | null | undefined;
-      try {
-        const siteConfig = await prisma.siteConfig.findUnique({
-          where: { id: 1 },
-          select: { fallbackShippingCents: true },
-        });
-        fallbackShippingCents = siteConfig?.fallbackShippingCents;
-      } catch (siteConfigError) {
-        logServerError(siteConfigError, {
-          source: "shipping_quote_fallback_config",
-          extra: { mode, sellerId, contextId },
-        });
-      }
-      const fallbackRates = [
-        fallbackRate({
-          amountCents: safeFallbackShippingCents(fallbackShippingCents),
-          currency,
-          contextId,
-          buyerId: me.id,
-          subjectHash,
-          ...signedDestination,
-        }),
-      ];
-      return privateJson({ rates: fallbackRates });
-    }
-
-    // Filter by seller's preferred carriers (if set) before signing.
-    // Do not replace carrier-filtered results with a platform fallback; that
-    // silently bypasses the seller's configured carrier policy.
-    const filtered = filterShippoRatesForCheckout({
-      rates,
-      currency,
-      preferredCarriers: sellerPreferredCarriers,
-    });
-    if (filtered.blockedByCarrierPreference) {
       if (sellerAllowsPickup) {
         return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
-      return privateJson({
-        rates: [],
-        error: "No shipping rates matched this maker's carrier preferences.",
+      if (packagesComplete && !fitsLabel) {
+        outcome = "packageLimit";
+        if (separate || !multipleItems || !eachFitsLabel()) {
+          return privateJson({ rates: [], code: "EDIT_ORDER",
+            error: "An item is too large for a single shipping label. Contact the maker about delivery options." });
+        }
+        if (from) return privateJson({ rates: [], code: "EDIT_ORDER",
+          error: "This order is too large for a single shipping label. Try fewer items from this shop or contact the maker." });
+      }
+      return privateJson({ rates: [],
+        error: "Shipping isn't set up for this order yet. Contact the maker about delivery options.",
       });
     }
 
-    const validRates = normalizeShippoRatesForCheckout(filtered.rates).slice(0, 12);
-
-    const out = validRates
+    // A malformed response must not authorize a new platform charge.
+    // Preserve explicit pickup and the existing policy for a real empty array.
+    const unusableQuote = () => {
+      outcome = sellerAllowsPickup ? "pickup" : "invalid";
+      return sellerAllowsPickup
+        ? pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination })
+        : privateJson({ rates: [], error: "Shipping rates are temporarily unavailable. Please try again." });
+    };
+    let testMode: boolean;
+    try {
+      testMode = shippoCredentialTestMode();
+    } catch (error) {
+      logServerError(error, { source: "shipping_quote_shippo_mode" });
+      return unusableQuote();
+    }
+    const lookup = async (parcel: Omit<ParcelLine, "quantity">) => {
+      try {
+        const shipment = await shippoRequest<ShippoShipment>("/shipments/", {
+          method: "POST",
+          body: JSON.stringify(buildShippoCheckoutQuoteShipment({ from, to: shipTo, parcel })),
+        });
+        return completedShippoShipment(shipment, testMode);
+      } catch (error) {
+        // Both quote paths reserve fallback pricing for outages or empty results.
+        if (error instanceof InvalidShippoResponse) return null;
+        throw error;
+      }
+    };
+    const signCarrierRates = (validRates: NormalizedCheckoutShippoRate[]) => validRates
       .map(({ label, amountCents, carrier, service, estDays, objectId }) => {
         const { token, expiresAt } = signRate({
           objectId,
@@ -783,59 +748,138 @@ export async function POST(req: Request) {
         };
       });
 
-    if (out.length === 0) {
-      if (sellerShippingPolicy.configuredRate) {
-        out.push(...configuredAndPickupRates());
-      } else if (!sellerAllowsPickup) {
-        let fallbackShippingCents: number | null | undefined;
-        try {
-          const siteConfig = await prisma.siteConfig.findUnique({
-            where: { id: 1 },
-            select: { fallbackShippingCents: true },
-          });
-          fallbackShippingCents = siteConfig?.fallbackShippingCents;
-        } catch (siteConfigError) {
-          logServerError(siteConfigError, {
-            source: "shipping_quote_empty_rates_fallback_config",
-            extra: { mode, sellerId, contextId },
-          });
-        }
-        out.push(
-          fallbackRate({
-            amountCents: safeFallbackShippingCents(fallbackShippingCents),
-            currency,
-            contextId,
-            buyerId: me.id,
-            subjectHash,
-            ...signedDestination,
-          }),
-        );
+    if (separate) {
+      const result = await quoteUnitShipping(parcelLines, lookup, currency, sellerPreferredCarriers);
+      if (result.error === "unavailable") {
+        logServerError(result.cause, { source: "shipping_quote_shippo_fallback", extra: { mode, sellerId, contextId } });
       }
+      if ("rates" in result && result.rates) {
+        const signed = signCarrierRates(result.rates);
+        if (sellerAllowsPickup) signed.unshift(pickupRate({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination }));
+        outcome = "carrier";
+        return privateJson({ rates: signed });
+      }
+      if (sellerShippingPolicy.configuredRate && (result.error === "empty" || result.error === "unavailable")) {
+        outcome = "seller";
+        return privateJson({ rates: configuredAndPickupRates() });
+      }
+      if (sellerAllowsPickup) {
+        outcome = "pickup";
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
+      }
+      // Count only the final response, after maker pricing and pickup.
+      switch (result.error) {
+        case "limit":
+          outcome = "packageLimit";
+          return privateJson({ rates: [], code: "EDIT_ORDER",
+            error: "This order has too many different package sizes to quote together. Try fewer items from this shop or contact the maker." });
+        case "no-common-rate":
+          outcome = "noCommonRate";
+          return privateJson({ rates: [], code: "EDIT_ORDER",
+            error: "We couldn’t find one shipping option for all these packages. Try fewer items from this shop or contact the maker." });
+        case "empty": outcome = "empty"; break;
+        case "unavailable": outcome = "error"; break;
+        default: outcome = result.error;
+      }
+      return privateJson({ rates: [], error: "We couldn’t get a shipping price for every package. Try again or contact the maker." });
     }
 
-    const pickupOnly = out.length === 0 && sellerAllowsPickup;
+    // Only the single-parcel path can use the site fallback. Keep the
+    // same seller and pickup precedence on empty results and outages.
+    const singleParcelFallback = async (source: "shipping_quote_fallback_config" | "shipping_quote_empty_rates_fallback_config") => {
+      if (sellerShippingPolicy.configuredRate) {
+        outcome = "seller";
+        return privateJson({ rates: configuredAndPickupRates() });
+      }
+      if (sellerAllowsPickup) {
+        outcome = "pickup";
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
+      }
+      outcome = "fallback";
+      let fallbackShippingCents: number | null | undefined;
+      try {
+        const siteConfig = await prisma.siteConfig.findUnique({
+          where: { id: 1 },
+          select: { fallbackShippingCents: true },
+        });
+        fallbackShippingCents = siteConfig?.fallbackShippingCents;
+      } catch (siteConfigError) {
+        logServerError(siteConfigError, { source, extra: { mode, sellerId, contextId } });
+      }
+      return privateJson({
+        rates: [fallbackRate({
+          amountCents: safeFallbackShippingCents(fallbackShippingCents),
+          currency,
+          contextId,
+          buyerId: me.id,
+          subjectHash,
+          ...signedDestination,
+        })],
+      });
+    };
 
-    // Local pickup option — injected as a synthetic rate if seller allows it.
-    // configuredAndPickupRates() already appends it on the seller-fallback path.
-    if (sellerAllowsPickup && !out.some((rate) => rate.objectId === PICKUP_RATE_OBJECT_ID)) {
+    let rates: unknown;
+    try {
+      rates = (await lookup({ lengthCm, widthCm, heightCm, weightGrams: totalWeightGrams }))?.rates;
+    } catch (err) {
+      logServerError(err, {
+        source: "shipping_quote_shippo_fallback",
+        extra: { mode, sellerId, contextId },
+      });
+      return await singleParcelFallback("shipping_quote_fallback_config");
+    }
+
+    if (!Array.isArray(rates)) return unusableQuote();
+
+    // Filter by seller's preferred carriers (if set) before signing.
+    // Do not replace carrier-filtered results with a platform fallback; that
+    // silently bypasses the seller's configured carrier policy.
+    const filtered = filterShippoRatesForCheckout({
+      rates,
+      currency,
+      preferredCarriers: sellerPreferredCarriers,
+    });
+    if (filtered.blockedByCarrierPreference) {
+      outcome = sellerAllowsPickup ? "pickup" : "filtered";
+      if (sellerAllowsPickup) {
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
+      }
+      return privateJson({
+        rates: [],
+        error: "No shipping rates matched this maker's carrier preferences.",
+      });
+    }
+
+    const validRates = filtered.rates.slice(0, 12);
+
+    // Only an empty list is evidence of no service. A malformed amount or
+    // foreign-currency-only response cannot authorize a substitute charge.
+    if (validRates.length === 0 && rates.length > 0) {
+      return unusableQuote();
+    }
+
+    if (!validRates.length) return await singleParcelFallback("shipping_quote_empty_rates_fallback_config");
+
+    const out = signCarrierRates(validRates);
+    if (sellerAllowsPickup) {
       out.unshift(pickupRate({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination }));
     }
-
-    return privateJson({
-      rates: out,
-      ...(pickupOnly
-        ? {
-            pickupOnly: true,
-            warning: "This maker only has local pickup available for this address. Choose it only if you can pick up the order in person; no shipping label will be created.",
-          }
-        : {}),
-    });
+    outcome = "carrier";
+    return privateJson({ rates: out });
   } catch (err) {
+    if (outcome !== null) outcome = "error";
     const accountResponse = accountAccessErrorResponse(err);
     if (accountResponse) return accountResponse;
 
     logServerError(err, { source: "shipping_quote_route" });
     // Fail closed: checkout requires a signed rate from this endpoint.
     return privateJson({ rates: [] });
+  } finally {
+    // An exception escaping finally would replace even a successfully signed quote.
+    try {
+      if (outcome !== null && !req.headers.has("sec-gpc")) countQuoteOutcome(outcome);
+    } catch {
+      // Optional measurement must never change the buyer's response.
+    }
   }
 }

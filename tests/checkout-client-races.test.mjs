@@ -60,6 +60,8 @@ function creationFixture(kind, response, ports = {}) {
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args]);
   const scope = {
+    checkoutViewerHeaders, viewerId: "viewer",
+    setSelectedRate: record("rate"), setQuoteRevision: record("refresh"), setQuoteRevisions: record("refresh"),
     shippingAddress: { line1: "Fixture address", city: "Austin", state: "TX", postalCode: "78701" },
     selectedRate: { objectId: "fixture-rate", token: "fixture-token" },
     listingId: "fixture-piece", quantity: 1, giftNote: "", giftWrapping: false, selectedVariantOptionIds: [],
@@ -227,6 +229,22 @@ test("the current saved-cart restore still reports retryable errors and reads th
 });
 
 for (const kind of ["single", "cart"]) {
+  test(`${kind} requires a new shipping choice after rejection without reopening payment`, async () => {
+    const f = creationFixture(kind, () => ({ ok: false, json: async () => ({ code: "SHIPPING_CHANGED", error: "Choose again" }) }));
+    await f.proceed();
+    const refresh = f.calls.find(([action]) => action === "refresh")[1];
+    const reset = f.calls.find(([action]) => action === (kind === "cart" ? "rates" : "rate"))[1];
+    if (kind === "cart") {
+      assert.deepEqual(refresh({ other: 2 }), { other: 2, "fixture-maker": 1 });
+      assert.deepEqual(reset({ other: chosen, ...f.scope.selectedRates }), { other: chosen });
+    } else {
+      assert.equal(refresh(5), 6);
+      assert.equal(reset, null);
+    }
+    assert.equal(f.calls.some(([action]) => action === "step"), false);
+    assert.equal(f.calls.find(([action]) => action === "fetch")[2].headers["X-Checkout-Viewer"], "viewer");
+  });
+
   test(`${kind} checkout creation dispatches once for two immediate clicks`, async () => {
     const pending = deferred();
     const f = creationFixture(kind, () => pending.promise);
@@ -557,11 +575,12 @@ function shippingFixture(t, oldResponse, nextRates) {
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: () => "$12.34" },
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
+    "@/lib/checkoutRequest": { checkoutViewerHeaders },
   }).default;
   const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
     effects = [];
-    const tree = Selector({ sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate, disabled });
+    const tree = Selector({ viewerId: "viewer", sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate, disabled });
     for (const effect of effects) effect();
     return tree;
   };

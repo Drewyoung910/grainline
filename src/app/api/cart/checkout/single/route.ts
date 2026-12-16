@@ -4,8 +4,7 @@ import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
-import { isFallbackRate } from "@/types/checkout";
-import { shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
+import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { type CheckoutLineItem, calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
@@ -39,7 +38,10 @@ import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { logSecurityEvent } from "@/lib/security";
 import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrderState";
 import { DEFAULT_CURRENCY } from "@/lib/money";
-import { isPickupRateObjectId } from "@/lib/shippingQuoteState";
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
+import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess";
+import { checkoutShippingOption } from "@/lib/checkoutShippingOption";
+import { isPickupRateObjectId, sellerShippingRateChanged } from "@/lib/shippingQuoteState";
 import { SHIPPING_ESTIMATED_DAYS_MAX } from "@/lib/stripeWebhookState";
 import { normalizeCheckoutShippingAddress } from "@/lib/addressFields";
 import {
@@ -128,6 +130,8 @@ export async function POST(req: Request) {
 
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    const accountConflict = checkoutAccountConflict(req, userId);
+    if (accountConflict) return accountConflict;
 
     if (!marketplaceTransactionsEnabled()) {
       return privateJson(
@@ -208,12 +212,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const checkoutPrivateState = await sellerCheckoutPrivateState({
+    const sellerContext = {
       buyerUserId: me.id,
       sellerProfileId: listing.sellerId,
       cartId: null,
       listingId: listing.id,
-    });
+    };
+    const checkoutPrivateState = await sellerCheckoutPrivateState(sellerContext);
     if (!checkoutPrivateState) {
       return privateJson(
         { error: "This seller is not currently accepting orders. Please try again later." },
@@ -272,7 +277,10 @@ export async function POST(req: Request) {
     // Verify every shipping rate, including fallback. Fallback rates must be
     // signed by /api/shipping/quote; clients cannot force the fallback objectId.
     const contextId = body.listingId;
+    const multipleUnits = body.quantity > 1;
+    const expectUnitPackages = PER_UNIT_SHIPPING === true && multipleUnits;
     const subjectHash = shippingRateSubjectHash({
+      ...(expectUnitPackages ? { packagePlan: "unit-v1" } : {}),
       mode: "single",
       listingId: listing.id,
       quantity: body.quantity,
@@ -286,6 +294,7 @@ export async function POST(req: Request) {
     });
     const rateVerification = verifyRate(
       {
+        expectUnitPackages,
         objectId: body.selectedRate.objectId,
         amountCents: body.selectedRate.amountCents,
         currency,
@@ -316,20 +325,25 @@ export async function POST(req: Request) {
         });
       }
       return privateJson(
-        { error: rateVerification.error },
+        { code: "SHIPPING_CHANGED", error: rateVerification.error },
         { status: rateVerification.status },
       );
     }
 
+    if (PACKAGE_QUOTES_PAUSED === true && multipleUnits && !isPickupRateObjectId(body.selectedRate.objectId)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "Shipping multiple items is temporarily unavailable. Refresh your options." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     if (isPickupRateObjectId(body.selectedRate.objectId) && !listing.seller.allowLocalPickup) {
       return privateJson(
-        { error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },
+        { code: "SHIPPING_CHANGED", error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
 
     // Resolve shipping amount from the signed selected rate.
-    const isFallback = isFallbackRate(body.selectedRate);
     const shippingAmountCents = body.selectedRate.amountCents;
 
     // Gift wrap price is sourced server-side from the seller's profile
@@ -338,6 +352,12 @@ export async function POST(req: Request) {
       : 0;
 
     const itemsSubtotalCents = unitPriceCents * body.quantity;
+    if (sellerShippingRateChanged(body.selectedRate, listing.seller, itemsSubtotalCents)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "This maker’s shipping price changed. Review the updated options before paying." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     const checkoutAmounts = calculateCheckoutAmounts({
       itemsSubtotalCents,
       shippingAmountCents,
@@ -418,6 +438,12 @@ export async function POST(req: Request) {
     }
 
     checkoutPayloadHashValue = payloadHash;
+    if (await checkoutCarrierChoiceChanged(sellerContext, body.selectedRate)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "Shipping options changed. Choose a new option before paying." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     const checkoutLockOwnerTokenValue = await acquireCheckoutLock(checkoutLockKeyValue, payloadHash);
     checkoutLockOwnerToken = checkoutLockOwnerTokenValue;
     checkoutLockAcquired = checkoutLockOwnerTokenValue !== null;
@@ -623,32 +649,7 @@ export async function POST(req: Request) {
       mode: "payment",
       payment_method_types: ["card"],
       line_items,
-      shipping_options: [
-        {
-          shipping_rate_data: {
-            type: "fixed_amount",
-            fixed_amount: { amount: shippingAmountCents, currency },
-            display_name: isFallback ? "Standard shipping" : body.selectedRate.displayName,
-            tax_behavior: "exclusive",
-            ...(body.selectedRate.estDays != null && {
-              delivery_estimate: {
-                minimum: {
-                  unit: "business_day" as const,
-                  value: body.selectedRate.estDays,
-                },
-                maximum: {
-                  unit: "business_day" as const,
-                  value: body.selectedRate.estDays + 2,
-                },
-              },
-            }),
-            metadata: {
-              objectId: isFallback ? "" : body.selectedRate.objectId,
-              estDays: body.selectedRate.estDays != null ? String(body.selectedRate.estDays) : "",
-            },
-          },
-        },
-      ],
+      shipping_options: [checkoutShippingOption(body.selectedRate, currency)],
       customer_email: buyerEmail,
       automatic_tax: {
         enabled: true,

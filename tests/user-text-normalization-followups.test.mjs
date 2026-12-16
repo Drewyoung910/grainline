@@ -92,7 +92,7 @@ describe("user text normalization followups", () => {
     assert.match(seller, /shipFromPhone !== null && !isE164Phone\(shipFromPhone\)/);
     assert.match(checkoutSeller, /const shippingAddress = normalizeCheckoutShippingAddress\(body\.shippingAddress\)/);
     assert.match(checkoutSingle, /const shippingAddress = normalizeCheckoutShippingAddress\(body\.shippingAddress\)/);
-    assert.match(quote, /const sanitizedToCity = sanitizeAddressField\(body\.toCity, 100\)/);
+    assert.match(quote, /const sanitizedToCity = sanitizeAddressField\(body\.toCity, addressLimits\.city\)/);
     assert.match(quote, /const sanitizedToState = sanitizeAddressField\(body\.toState, 2\)/);
     assert.match(quote, /const sanitizedToCountry = sanitizeAddressField\(body\.toCountry, 2\)/);
     assert.match(quote, /postal: sanitizeAddressField\(body\.toPostal, 20\)/);

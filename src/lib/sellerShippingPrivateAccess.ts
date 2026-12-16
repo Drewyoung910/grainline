@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { carrierChoiceChanged, needsCarrierPolicyCheck } from "./shippingQuoteState.ts";
 import { prisma } from "@/lib/db";
 
 type SellerShippingClient = Pick<Prisma.TransactionClient, "$queryRaw">;
@@ -87,4 +88,30 @@ export async function sellerShippingQuoteState(
     throw new Error("Seller shipping quote-state authority returned an invalid result");
   }
   return rows[0] ?? null;
+}
+
+// Reuse the buyer-scoped quote authority without returning the origin or
+// payment account to checkout. Existing sessions retain their agreed terms.
+export async function checkoutCarrierChoiceChanged(
+  input: Parameters<typeof sellerShippingQuoteState>[0],
+  selected: { objectId: string; carrier: string },
+  client: SellerShippingClient = prisma,
+) {
+  if (!needsCarrierPolicyCheck(selected.objectId)) return false;
+  const rows = await client.$queryRaw<Pick<SellerShippingQuoteState,
+    "preferredCarriers" | "useCalculatedShipping" | "shippingFlatRateCents">[]>`
+    SELECT "preferredCarriers", "useCalculatedShipping", "shippingFlatRateCents"
+      FROM public.grainline_seller_shipping_quote_state(
+        ${input.buyerUserId}::text,
+        ${input.sellerProfileId}::text,
+        ${input.cartId}::text,
+        ${input.listingId}::text
+      )
+  `;
+  const row = rows[0];
+  if (rows.length !== 1 || !row || typeof row.useCalculatedShipping !== "boolean"
+    || !nullableNumber(row.shippingFlatRateCents) || !Array.isArray(row.preferredCarriers)
+    || !row.preferredCarriers.every(c => typeof c === "string")) return true;
+
+  return carrierChoiceChanged(selected, row);
 }

@@ -83,7 +83,7 @@ function optionalPositiveNumber(value: unknown, max: number): number | null {
     : null;
 }
 
-function checkoutShippingPackageSnapshot(value: {
+export function checkoutShippingPackageSnapshot(value: {
   shippingWeightGrams?: unknown;
   shippingLengthCm?: unknown;
   shippingWidthCm?: unknown;

@@ -1,5 +1,7 @@
 "use client";
 
+import { checkoutViewerHeaders } from "@/lib/checkoutRequest";
+
 import { useState, useCallback, useEffect, useRef } from "react";
 import { isCheckoutFormReply, isCheckoutSessionId } from "@/lib/checkoutSessionHandle";
 import dynamic from "next/dynamic";
@@ -34,6 +36,7 @@ const BUY_NOW_STEPS = [
 ] as const;
 
 type Props = {
+  viewerId: string | null;
   listingId: string;
   listingTitle: string;
   listingImageUrl?: string;
@@ -84,6 +87,7 @@ const ROLLBACK_FAILED_MESSAGE =
   "We couldn't confirm cancellation. Check your orders before trying to pay again.";
 
 export default function BuyNowCheckoutModal({
+  viewerId,
   listingId,
   listingTitle,
   listingImageUrl,
@@ -109,6 +113,7 @@ export default function BuyNowCheckoutModal({
   // the dialog drops back a step, and "shipping" without an address would
   // render nothing: show the address form instead.
   const step: ModalStep = rawStep === "shipping" && !shippingAddress ? "address" : rawStep;
+  const [quoteRevision, setQuoteRevision] = useState(0);
   const [selectedRate, setSelectedRate] = useState<SelectedShippingRate | null>(
     null,
   );
@@ -459,7 +464,7 @@ export default function BuyNowCheckoutModal({
         redirect: "error",
         signal: AbortSignal.timeout?.(65_000),
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...checkoutViewerHeaders(viewerId), "Content-Type": "application/json" },
         body: JSON.stringify({
           listingId,
           quantity,
@@ -472,7 +477,12 @@ export default function BuyNowCheckoutModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error ?? "Failed to create payment session");
+        if (data?.code === "SHIPPING_CHANGED" && mountedRef.current && isOpenRef.current &&
+            requestId === createSessionRequestRef.current) {
+          setSelectedRate(null);
+          setQuoteRevision(current => current + 1);
+        }
+        throw new Error(data?.error ?? "Failed to create payment session");
       }
       if (!isCheckoutFormReply(data)) throw new Error("Could not confirm this payment form.");
       const { clientSecret: nextClientSecret, sessionId: nextSessionId } = data;
@@ -663,6 +673,8 @@ export default function BuyNowCheckoutModal({
               </div>
 
               <ShippingRateSelector
+                viewerId={viewerId}
+                quoteRevision={quoteRevision}
                 sellerId={sellerId}
                 sellerDisplayName={sellerName}
                 address={shippingAddress}

@@ -47,6 +47,18 @@ export function stockAlertBody(stockQuantity: number | null | undefined) {
     : "The piece you saved may be available again. Check the listing for current stock.";
 }
 
+// Option lines share one listing's stock. Keep cart display, shipping and
+// checkout consistent with the reservation writer's GROUP BY listing.id.
+export function cartQuantitiesByListing(
+  items: readonly { listing: { id: string }; quantity: number }[],
+) {
+  const totals = new Map<string, number>();
+  for (const { listing, quantity } of items) {
+    totals.set(listing.id, (totals.get(listing.id) ?? 0) + quantity);
+  }
+  return totals;
+}
+
 export function cartItemExceedsLiveStock({
   listingType,
   quantity,
