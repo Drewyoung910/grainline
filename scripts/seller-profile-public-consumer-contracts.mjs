@@ -191,7 +191,9 @@ export function verifySellerProfilePublicConsumerContracts(root) {
       // AdminAuditLog preparation moves its deletion selector and retry
       // payload construction behind fixed authorities, removing two more
       // app-side residual shapes without adding SellerProfile access.
-      || reviewedNonTargetResiduals.length !== 10) {
+      // The cart count replaces the former item lookup as an owner-filtered
+      // factory call. Increment and single-unit writes now use explicit fields.
+      || reviewedNonTargetResiduals.length !== 8) {
     throw new Error(
       `SellerProfile opaque-shape review drifted: target=${targetOpaqueShapes.length}; `
       + `factoryCalls=${reviewedNonTargetFactoryCalls.length}; residuals=${reviewedNonTargetResiduals.length}`,
