@@ -199,7 +199,7 @@ describe("guards behind the browser checks", () => {
 
   it("won't let a stepper press aim at a quantity the server must refuse", () => {
     const cart = source("src/app/cart/page.tsx");
-    assert.match(cart, /Math\.min\(shownQuantity - 1, stockLimit\)/);
+    assert.match(cart, /madeToOrder \? 1 : shownQuantity - 1/);
     assert.match(cart, /shownQuantity >= stockLimit/);
     assert.match(cart, /if \(cartBusy\) return;\s*setStep\("address"\)/);
   });

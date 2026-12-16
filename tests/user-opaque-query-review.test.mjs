@@ -64,7 +64,12 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // The browse page's list of cities moved into cityCatalog.ts, which the
   // footer now shares: the same two publicListingWhere() predicates under a new
   // file name. With the old name put back the digest is the previous 8a1c491b.
-  assert.equal(report.opaqueShapes.length, 83);
+  // Two opaque writes became explicit quantity updates. The locked
+  // line read is now owner-scoped SQL and the badge uses an owner aggregate.
+  const badgeShape = "src/lib/cartOwnerAccess.ts|CartItem|where||ownerCartItemWhere(userId)";
+  const priorFactories = reviewedFactories.filter(shape => canonicalShape(shape) !== badgeShape);
+  assert.equal(priorFactories.length, 64);
+  assert.equal(report.opaqueShapes.length, 81);
   // Author pagination shares its exact public predicate/cutoff across metadata
   // count and page slice. Only the author-page frontier changes: two copies of
   // publicBlogPostWhere({ sellerProfileId: author.id }) become one cached
@@ -72,9 +77,9 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // The actual author-page behavior proof pins shared object identity and all
   // published/account-active/seller-orderable restrictions. No User access.
   assert.equal(reviewedFactories.length, 65);
-  assert.equal(reviewedResidual.length, 18);
+  assert.equal(reviewedResidual.length, 16);
   assert.equal(report.opaqueFactoryShapes.length, 11);
-  assert.deepEqual(digest(reviewedFactories), {
+  assert.deepEqual(digest(priorFactories), {
     unique: 50,
     sha256: "bf9c599f820955226e254185f9f60e804a3c1f132aae6906fd89de74b66d104f",
   });

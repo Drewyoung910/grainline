@@ -338,7 +338,7 @@ export default function ListingPurchasePanel({
             <AddToCartButton
               listingId={listingId}
               listingTitle={listingTitle}
-              signedIn={!!userId}
+              viewerId={userId}
               selectedVariantOptionIds={selectedOptionIds}
               variantSelectionComplete={variantSelectionComplete}
               anonymousSnapshot={{

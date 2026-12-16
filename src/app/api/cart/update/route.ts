@@ -1,3 +1,4 @@
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
@@ -34,6 +35,11 @@ const CartUpdateSchema = z.object({
   cartItemId: z.string().min(1).optional(),
   listingId: z.string().min(1).optional(),
   quantity: z.number().int().min(0).max(99),
+  expectedQuantity: z.number().int().min(1).max(99).optional(),
+  acceptPrice: z.object({
+    cents: z.number().int().positive(),
+    version: z.number().int().positive(),
+  }).optional(),
 });
 const CART_UPDATE_BODY_MAX_BYTES = 16 * 1024;
 const MAX_CART_TOTAL_QUANTITY = 200;
@@ -49,6 +55,8 @@ export async function POST(req: Request) {
 
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    const accountConflict = checkoutAccountConflict(req, userId);
+    if (accountConflict) return accountConflict;
 
     const me = await ensureUserByClerkId(userId);
     const { success, reset } = await safeRateLimit(cartMutationRatelimit, me.id);
@@ -69,7 +77,10 @@ export async function POST(req: Request) {
       }
       throw e;
     }
-    const { cartItemId, listingId, quantity } = parsed;
+    const { cartItemId, listingId, quantity, acceptPrice } = parsed;
+    if (acceptPrice && (!cartItemId || quantity === 0)) {
+      return privateJson({ error: "Select a cart line to review its price." }, { status: HTTP_STATUS.BAD_REQUEST });
+    }
     if (!cartItemId && !listingId) {
       return privateJson({ error: "cartItemId or listingId required" }, { status: HTTP_STATUS.BAD_REQUEST });
     }
@@ -168,10 +179,23 @@ export async function POST(req: Request) {
 
       const lockedItem = await lockOwnerCartItem(me.id, item.cartId, item.id, tx);
 
-      if (!lockedItem) {
+      // A paid checkout or another tab may have consumed units since the
+      // buyer saw this line. Older clients still get the read-to-lock check.
+      if (!lockedItem || lockedItem.quantity !== (parsed.expectedQuantity ?? item.quantity)) {
         return {
           ok: false as const,
           error: "Cart item changed. Refresh and try again.",
+          status: HTTP_STATUS.CONFLICT,
+        };
+      }
+
+      // A quantity press never acknowledges a price. A price confirmation
+      // must not overwrite a quantity changed since the buyer saw the line.
+      if (acceptPrice && (acceptPrice.cents !== livePriceCents ||
+        acceptPrice.version !== livePriceVersion || quantity !== lockedItem.quantity)) {
+        return {
+          ok: false as const,
+          error: "This item changed again. Review the updated cart before continuing.",
           status: HTTP_STATUS.CONFLICT,
         };
       }
@@ -181,7 +205,9 @@ export async function POST(req: Request) {
         return { ok: true as const };
       }
 
-      if (availableListingStock !== null) {
+      // Reducing an existing line reserves nothing. Other options may still
+      // need reducing before the cart can be quoted or checked out.
+      if (availableListingStock !== null && quantity >= lockedItem.quantity) {
         const listingQuantityStats = await ownerCartItemListingQuantityStats(
           me.id,
           cart.id,
@@ -219,11 +245,9 @@ export async function POST(req: Request) {
         me.id,
         lockedItem.cartId,
         lockedItem.id,
-        {
-          quantity,
-          priceCents: livePriceCents,
-          priceVersion: livePriceVersion,
-        },
+        acceptPrice
+          ? { priceCents: livePriceCents, priceVersion: livePriceVersion }
+          : { quantity },
         tx,
       );
       if (updated.count === 0) {

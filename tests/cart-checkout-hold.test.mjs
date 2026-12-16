@@ -14,6 +14,8 @@ import { cartResumeGroup, heldCheckoutFromResume } from "../src/lib/cartCheckout
 // The cart page's checkout functions also read the route-lifetime and
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
+  scope.checkoutViewerHeaders = checkoutRequest.checkoutViewerHeaders;
+  scope.viewerId = "viewer";
   scope.cartResumeGroup ??= cartResumeGroup;
   scope.heldCheckout ??= null;
   scope.completedSessionIds ??= new Set();
@@ -1376,7 +1378,7 @@ test("changing a held line releases the hold before the server judges the change
     replaceWithCompletedCheckout() {},
     fetch: async (url) => {
       calls.push(["update", url]);
-      return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => ({ ok: true }) };
     },
     load: async () => {},
     notifyCartUpdated() {},
@@ -1420,7 +1422,7 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
     replaceWithCompletedCheckout() {},
     fetch: async (url) => {
       calls.push(["update", url]);
-      return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => ({ ok: true }) };
     },
     load() {},
     notifyCartUpdated() {},
@@ -1518,7 +1520,7 @@ test("accepting new prices ends a checkout built on the old ones, before the upd
     replaceWithCompletedCheckout() {},
     fetch: async (url) => {
       calls.push(["update", url]);
-      return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => ({ ok: true }) };
     },
     load: async () => {},
     notifyCartUpdated() {},
@@ -1567,7 +1569,7 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
     replaceWithCompletedCheckout() {},
     fetch: async (url) => {
       calls.push(["update", url]);
-      return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => ({ ok: true }) };
     },
     load() {},
     notifyCartUpdated() {},
@@ -1617,7 +1619,7 @@ test("a failed hold release keeps the hold visible and does not mutate the cart"
     },
     fetch: async (url) => {
       calls.push(["update", url]);
-      return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => ({ ok: true }) };
     },
     load: async () => {},
     notifyCartUpdated() {},
@@ -1708,7 +1710,7 @@ test("accepting updated prices runs once at a time and reloads after a partial f
       updates += 1;
       if (updates === 1) {
         await firstUpdate;
-        return { ok: true, json: async () => ({}) };
+        return { ok: true, json: async () => ({ ok: true }) };
       }
       return { ok: false, json: async () => ({ error: "That item's price changed again." }) };
     },

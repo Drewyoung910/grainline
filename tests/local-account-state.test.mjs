@@ -111,7 +111,7 @@ describe("local account state cleanup", () => {
     assert.doesNotMatch(cartPage, /readCartSessionJson<Record<string, SelectedShippingRate>>/);
     assert.match(cartPage, /LOCAL_ACCOUNT_STATE_CLEARED_EVENT/);
     assert.match(cartPage, /addEventListener\(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, resetCart\)/);
-    assert.match(cartPage, /<CartPage key=\{accountRevision\}/);
+    assert.ok(cartPage.includes('<CartPage key={`${accountRevision}:${viewerId ?? ""}`}'));
   });
 
   it("clears cart session state when the authenticated browser user changes", () => {

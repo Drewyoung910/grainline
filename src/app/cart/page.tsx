@@ -10,11 +10,15 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import CheckoutAddressSummary, { PickupSummary } from "@/components/CheckoutAddressSummary";
 import CheckoutSteps from "@/components/CheckoutSteps";
+import { useUser } from "@clerk/nextjs";
+import { checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import GiftNoteSection from "@/components/GiftNoteSection";
 import ShippingAddressForm from "@/components/ShippingAddressForm";
 import ShippingRateSelector from "@/components/ShippingRateSelector";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 import {
+  anonymousLineStock,
+  canRestoreAnonymousCartItem,
   clearAnonymousCart,
   readAnonymousCartItems,
   updateAnonymousCartItem,
@@ -32,6 +36,7 @@ import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import {
   addAnonymousCartItemWithStockFallback,
   mergeAnonymousCartItemsToAccount,
+  remainingGuestLines,
 } from "@/lib/anonymousCartMerge";
 import { notifyCartUpdated } from "@/lib/cartEvents";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
@@ -159,6 +164,8 @@ function CartEmptyState({
 export default function CartPageWrapper() {
   // A new account gets a fresh checkout, including request refs, held
   // payments, child form drafts and the initial cart load.
+  const { isLoaded, user } = useUser();
+  const viewerId = user?.id ?? null;
   const [accountRevision, resetCart] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
     window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, resetCart);
@@ -166,7 +173,7 @@ export default function CartPageWrapper() {
   }, []);
   return (
     <Suspense fallback={<CartLoadingSkeleton />}>
-      <CartPage key={accountRevision} />
+      {isLoaded ? <CartPage key={`${accountRevision}:${viewerId ?? ""}`} viewerId={viewerId} /> : <CartLoadingSkeleton />}
     </Suspense>
   );
 }
@@ -240,59 +247,68 @@ function newCheckoutGroupId() {
 }
 
 function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
-  return items.map((item) => ({
-    id: item.lineKey,
-    quantity: item.quantity,
-    priceCents: item.snapshot.priceCents,
-    livePriceCents: item.snapshot.priceCents,
-    livePriceVersion: 1,
-    priceVersion: 1,
-    priceChanged: false,
-    variantUnavailable: false,
-    stockExceeded: false,
-    variantLabels: item.snapshot.variantLabels ?? [],
-    selectedVariantOptionIds: item.selectedVariantOptionIds,
-    listing: {
-      id: item.listingId,
-      title: item.snapshot.title,
-      sellerId: item.snapshot.sellerId,
-      currency: item.snapshot.currency ?? DEFAULT_CURRENCY,
-      listingType: item.snapshot.listingType ?? undefined,
-      maxQuantity:
-        item.snapshot.listingType === "MADE_TO_ORDER"
-          ? 1
-          : Math.max(1, item.snapshot.maxQuantity ?? 99),
-      status: "ACTIVE",
-      sellerName: item.snapshot.sellerName,
-      sellerVacationMode: false,
-      sellerUnavailable: false,
-      photos: item.snapshot.imageUrl ? [{ url: item.snapshot.imageUrl }] : [],
-      offersGiftWrapping: canOfferGiftWrapping(item.snapshot),
-      giftWrappingPriceCents: item.snapshot.giftWrappingPriceCents ?? null,
-    },
-  }));
+  return items.map((item) => {
+    const { maxQuantity, sharedStock } = anonymousLineStock(items, item);
+    return {
+      id: item.lineKey,
+      quantity: item.quantity,
+      priceCents: item.snapshot.priceCents,
+      livePriceCents: item.snapshot.priceCents,
+      livePriceVersion: 1,
+      priceVersion: 1,
+      priceChanged: false,
+      variantUnavailable: false,
+      stockExceeded: item.quantity > maxQuantity,
+      sharedStock,
+      variantLabels: item.snapshot.variantLabels ?? [],
+      selectedVariantOptionIds: item.selectedVariantOptionIds,
+      listing: {
+        id: item.listingId,
+        title: item.snapshot.title,
+        sellerId: item.snapshot.sellerId,
+        currency: item.snapshot.currency ?? DEFAULT_CURRENCY,
+        listingType: item.snapshot.listingType ?? undefined,
+        maxQuantity,
+        status: "ACTIVE",
+        sellerName: item.snapshot.sellerName,
+        sellerVacationMode: false,
+        sellerUnavailable: false,
+        photos: item.snapshot.imageUrl ? [{ url: item.snapshot.imageUrl }] : [],
+        offersGiftWrapping: canOfferGiftWrapping(item.snapshot),
+        giftWrappingPriceCents: item.snapshot.giftWrappingPriceCents ?? null,
+      },
+    };
+  });
 }
 
 async function mergeAnonymousCartIntoAccount(
+  viewerId: string | null,
   items: AnonymousCartItem[],
+  isStale: () => boolean,
 ): Promise<{
+  adjusted: boolean;
   mergedCount: number;
   rejectedCount: number;
   retryableFailure: boolean;
   errors: string[];
 }> {
+  let adjusted = false;
   const result = await mergeAnonymousCartItemsToAccount(items, async (item) => {
     const add = async (quantity: number) => {
+      if (isStale()) throw new Error("Cart changed during restore.");
       const res = await fetch("/api/cart/add", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+        redirect: "error",
+        headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
+        body: JSON.stringify({ restore: {
           listingId: item.listingId,
           quantity,
           selectedVariantOptionIds: item.selectedVariantOptionIds,
-        }),
+        } }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok !== true) throw new Error("Cannot verify cart restore.");
+      if (res.ok && (quantity !== item.quantity || (data.keptAccountQuantity && data.item?.quantity !== item.quantity))) adjusted = true;
       return {
         res,
         error: typeof data?.error === "string" ? data.error : undefined,
@@ -314,13 +330,18 @@ async function mergeAnonymousCartIntoAccount(
     });
   });
 
-  if (result.remainingItems.length > 0) {
-    writeAnonymousCartItems(result.remainingItems);
-  } else {
-    clearAnonymousCart();
+  if (!isStale()) {
+    const current = readAnonymousCartItems();
+    const remaining = remainingGuestLines(items, result.remainingItems, current);
+    if (remaining.length !== current.length) {
+      const saved = remaining.length ? writeAnonymousCartItems(remaining) : clearAnonymousCart();
+      if (!saved) {
+        result.retryableFailure = true;
+        result.errors.push("We couldn't clear restored items from this browser.");
+      }
+    }
   }
-
-  return result;
+  return { ...result, adjusted };
 }
 
 type CheckoutRollbackResult = {
@@ -446,7 +467,7 @@ async function rollbackCheckoutSessions(
   };
 }
 
-function CartPage() {
+function CartPage({ viewerId }: { viewerId: string | null }) {
   const searchParams = useSearchParams();
   const router = useRouter();
 
@@ -471,7 +492,7 @@ function CartPage() {
   >(() => new Map());
   const loadRequestRef = React.useRef(0);
   const { drafts: stepDrafts, step: stepQuantity } = useQuantitySteps(
-    (itemId, quantity) => setQuantity(itemId, quantity),
+    (itemId, quantity, expected) => setQuantity(itemId, quantity, expected),
   );
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -1018,7 +1039,7 @@ function CartPage() {
     setCartLoadFailed(false);
     try {
       const anonymousItems = readAnonymousCartItems();
-      const res = await fetch("/api/cart", { cache: "no-store" });
+      const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
       if (isStale()) return;
       if (res.status === 401) {
         setNeedsSignIn(true);
@@ -1038,7 +1059,7 @@ function CartPage() {
       applyCheckoutAvailability(data);
 
       if (anonymousItems.length > 0) {
-        const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems);
+        const mergeResult = await mergeAnonymousCartIntoAccount(viewerId, anonymousItems, isStale);
         // A restore already sent may have committed even after this load
         // became obsolete. Notify counts, but don't overwrite the new page.
         if (mergeResult.mergedCount > 0 || mergeResult.rejectedCount > 0) {
@@ -1052,8 +1073,10 @@ function CartPage() {
           );
         } else if (mergeResult.rejectedCount > 0) {
           setError(mergeResult.errors.join(" "));
+        } else if (mergeResult.adjusted) {
+          setError("Some quantities changed to match available stock or your account cart. Check them before paying.");
         }
-        const refreshed = await fetch("/api/cart", { cache: "no-store" });
+        const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
         if (!refreshed.ok) {
           const data = await refreshed.json().catch(() => ({}));
           throw new Error(data?.error || "Failed to load cart");
@@ -1106,13 +1129,14 @@ function CartPage() {
     return () => channel.close();
   }, []);
 
-  async function setQuantity(cartItemId: string, quantity: number) {
+  async function setQuantity(cartItemId: string, quantity: number, expectedQuantity: number) {
     if (heldCheckout?.processing || heldCheckout?.unverified) return false;
     setError(null);
     if (needsSignIn) {
-      const result = updateAnonymousCartItem(cartItemId, quantity);
+      const result = updateAnonymousCartItem(cartItemId, quantity, undefined, expectedQuantity);
       if (!result.ok) {
-        setError("Could not update your saved cart in this browser.");
+        setItems(cartItemsFromAnonymous(result.items));
+        setError(result.stockChanged ? "Your cart changed. Check the quantities and try again." : "Could not update your saved cart in this browser.");
         return false;
       }
       setItems(cartItemsFromAnonymous(result.items));
@@ -1128,6 +1152,7 @@ function CartPage() {
     setPendingQuantities((current) =>
       new Map(current).set(cartItemId, quantity),
     );
+    let updateSent = false;
     try {
       // Changing the cart ends the checkout built from it. Release its hold
       // first, or the update is judged against stock this buyer is holding.
@@ -1159,13 +1184,17 @@ function CartPage() {
         }
         setHeldCheckout(null);
       }
+      updateSent = true;
       const res = await fetch("/api/cart/update", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cartItemId, quantity }),
+        redirect: "error",
+        headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
+        body: JSON.stringify({ cartItemId, quantity, expectedQuantity }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || "Failed to update cart");
+      if (!res.ok || data?.ok !== true) {
+        throw new Error(data?.error || "Failed to update cart");
+      }
       await load();
       notifyCartUpdated();
       // Reset checkout state on cart change
@@ -1176,6 +1205,7 @@ function CartPage() {
       clearCompletedCheckoutSessions();
       return true;
     } catch (e) {
+      if (updateSent && routeActiveRef.current) await load();
       setError((e as Error).message);
       return false;
     } finally {
@@ -1203,6 +1233,9 @@ function CartPage() {
             (entry) => entry.lineKey === anonymousEntry.item.lineKey,
           )
         ) {
+          if (!canRestoreAnonymousCartItem(current, anonymousEntry.item)) {
+            throw new Error("That quantity no longer fits in your cart.");
+          }
           const next = [...current];
           next.splice(
             Math.min(anonymousEntry.index, next.length),
@@ -1216,15 +1249,16 @@ function CartPage() {
       } else {
         const res = await fetch("/api/cart/add", {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
+          redirect: "error",
+          headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
+          body: JSON.stringify({ restore: {
             listingId: removed.listing.id,
             quantity: removed.quantity,
             selectedVariantOptionIds: removed.selectedVariantOptionIds ?? [],
-          }),
+          } }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok)
+        if (!res.ok || data?.ok !== true)
           throw new Error(data?.error || "Could not put that item back.");
         await load();
       }
@@ -1248,7 +1282,7 @@ function CartPage() {
     acceptingPricesRef.current = true;
     setAcceptingPrices(true);
     setError(null);
-    let acceptedAny = false;
+    let requestedPrice = false;
     try {
       // The open checkout has the old price, and it holds the stock this is judged against.
       if (heldCheckout) {
@@ -1280,18 +1314,20 @@ function CartPage() {
         setHeldCheckout(null);
       }
       for (const item of changedItems) {
+        requestedPrice = true;
         const res = await fetch("/api/cart/update", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          redirect: "error",
+          headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
           body: JSON.stringify({
             cartItemId: item.id,
             quantity: item.quantity,
+            acceptPrice: { cents: item.livePriceCents, version: item.livePriceVersion },
           }),
         });
         const data = await res.json().catch(() => null);
-        if (!res.ok)
+        if (!res.ok || data?.ok !== true)
           throw new Error(data?.error || "Failed to refresh cart prices");
-        acceptedAny = true;
       }
       await load();
       notifyCartUpdated();
@@ -1306,7 +1342,7 @@ function CartPage() {
       // Each line saves on its own, so some may already be accepted: reload
       // so the cart shows which, and a retry starts from the rest. The reload
       // clears errors, so the refusal is shown again after it.
-      if (acceptedAny) {
+      if (requestedPrice) {
         await load().catch(() => {});
         setError(message);
       }
@@ -1328,6 +1364,7 @@ function CartPage() {
   const removeItem = (cartItemId: string) => {
     if (removingIds.has(cartItemId)) return;
     const removed = items.find((item) => item.id === cartItemId);
+    if (!removed) return;
     let anonymousEntry: { item: AnonymousCartItem; index: number } | null =
       null;
     if (needsSignIn) {
@@ -1349,12 +1386,12 @@ function CartPage() {
       "(prefers-reduced-motion: reduce)",
     ).matches;
     if (reduceMotion) {
-      void setQuantity(cartItemId, 0).then(offerUndo);
+      void setQuantity(cartItemId, 0, removed.quantity).then(offerUndo);
       return;
     }
     setRemovingIds((current) => new Set(current).add(cartItemId));
     window.setTimeout(() => {
-      void setQuantity(cartItemId, 0)
+      void setQuantity(cartItemId, 0, removed.quantity)
         .then(offerUndo)
         .finally(() => {
           setRemovingIds((current) => {
@@ -1615,13 +1652,9 @@ function CartPage() {
                       // counting and collapse into one more save.
                       const controlsWait = cartBusy && !stepDrafts.has(i.id);
                       const atLeast = controlsWait || shownQuantity <= 1;
-                      // A line can be over stock after someone else buys. One
-                      // press brings it down to what's available, because the
-                      // server would refuse every quantity in between.
-                      const stockLimit = Math.max(
-                        1,
-                        i.listing.maxQuantity ?? 99,
-                      );
+                      const madeToOrder = i.listing.listingType === "MADE_TO_ORDER";
+                      const stockLimit = madeToOrder ? 1 : Math.min(99, i.listing.maxQuantity ?? 99);
+                      const pickerLimit = madeToOrder ? 1 : Math.max(shownQuantity, stockLimit);
                       const atMost =
                         controlsWait || shownQuantity >= stockLimit;
                       return (
@@ -1641,21 +1674,38 @@ function CartPage() {
                               if (!atLeast)
                                 void stepQuantity(
                                   i.id,
-                                  Math.min(shownQuantity - 1, stockLimit),
+                                  madeToOrder ? 1 : shownQuantity - 1,
+                                  i.quantity,
                                 );
                             }}
                           >
                             <span aria-hidden="true">−</span>
                           </button>
-                          <span
-                            aria-live="polite"
-                            className="min-w-7 px-1 text-center text-sm font-medium text-neutral-900"
-                          >
-                            <RollingNumber
+                          <label className="relative flex min-h-11 min-w-11 items-center justify-center gap-1 text-sm font-medium text-neutral-900 focus-within:bg-[#EFEAE0] focus-within:ring-2 focus-within:ring-inset focus-within:ring-neutral-600">
+                            <span aria-live="polite" aria-atomic="true">
+                              <RollingNumber
+                                value={shownQuantity}
+                                grouped={false}
+                              />
+                            </span>
+                            <ChevronRight aria-hidden="true" size={13} className="rotate-90" />
+                            <select
+                              aria-label={`Change quantity of ${i.listing.title}`}
                               value={shownQuantity}
-                              grouped={false}
-                            />
-                          </span>
+                              disabled={controlsWait}
+                              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                              onChange={(event) => void stepQuantity(i.id, Number(event.target.value), i.quantity)}
+                            >
+                              {shownQuantity > pickerLimit && (
+                                <option value={shownQuantity} disabled>{shownQuantity} (in cart)</option>
+                              )}
+                              {Array.from({ length: pickerLimit }, (_, index) => (
+                                <option key={index + 1} value={index + 1}>
+                                  {index + 1}{index + 1 > stockLimit ? " (over stock)" : ""}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
                           <button
                             type="button"
                             aria-label="One more"
@@ -1663,7 +1713,7 @@ function CartPage() {
                             className={QUANTITY_STEP_CLASS}
                             onClick={() => {
                               if (!atMost)
-                                void stepQuantity(i.id, shownQuantity + 1);
+                                void stepQuantity(i.id, shownQuantity + 1, i.quantity);
                             }}
                           >
                             <span aria-hidden="true">+</span>

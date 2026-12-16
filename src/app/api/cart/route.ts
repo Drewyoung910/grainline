@@ -1,5 +1,6 @@
 // src/app/api/cart/route.ts
 import { canOfferGiftWrapping } from "@/lib/cartGiftSelection";
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
@@ -9,7 +10,7 @@ import { DEFAULT_CURRENCY } from "@/lib/money";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
-import { ownerCartForDisplay } from "@/lib/cartOwnerAccess";
+import { ownerCartForDisplay, ownerCartQuantity } from "@/lib/cartOwnerAccess";
 import {
   MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
   marketplaceTransactionsEnabled,
@@ -17,16 +18,21 @@ import {
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
 
+    const accountConflict = checkoutAccountConflict(request, userId);
+    if (accountConflict) return accountConflict;
     const { success, reset } = await safeRateLimit(cartReadRatelimit, userId);
     if (!success) return privateResponse(rateLimitResponse(reset, "Too many cart reads."));
 
     const me = await ensureUserByClerkId(userId);
 
+    if (new URL(request.url).searchParams.get("view") === "count") {
+      return privateJson({ count: await ownerCartQuantity(me.id) });
+    }
     const cart = await ownerCartForDisplay(me.id);
 
     // Stock is per piece, but each choice of options is its own cart line, so
