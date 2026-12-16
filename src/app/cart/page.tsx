@@ -360,7 +360,8 @@ type ResumeCheckoutResult =
   | "aborted";
 
 async function rollbackCheckoutSessions(
-  sessionIds: string[],
+  sessionIds: readonly string[],
+  viewerId: string | null,
 ): Promise<CheckoutRollbackResult> {
   const uniqueSessionIds = [...new Set(sessionIds.filter(Boolean))];
   if (uniqueSessionIds.length === 0) {
@@ -388,7 +389,8 @@ async function rollbackCheckoutSessions(
       const response = await fetch("/api/cart/checkout/rollback", {
         method: "POST",
         keepalive: true,
-        headers: { "content-type": "application/json" },
+        redirect: "error",
+        headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
         body: JSON.stringify({ sessionIds: batchSessionIds }),
       });
       if (response.ok) result = await response.json().catch(() => null);
@@ -733,10 +735,16 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     setError(null);
     try {
       const res = await fetch("/api/cart/checkout/resume", {
+        headers: checkoutViewerHeaders(viewerId),
+        redirect: "error",
         cache: "no-store",
         signal,
       });
       if (signal.aborted || generation !== resumeGenerationRef.current) return "aborted";
+      if (res.status === 401 && viewerId) {
+        setAccountChanged(true);
+        return "failed";
+      }
       if (res.status === 401) {
         setClientSecrets([]);
         setHeldCheckout(null);
@@ -747,6 +755,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       const data = await res.json();
       if (signal.aborted || generation !== resumeGenerationRef.current) return "aborted";
+      if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+        setAccountChanged(true);
+        return "failed";
+      }
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
       const group = cartResumeGroup(data);
       if (!group) throw new Error("Could not verify every payment. Check your orders before trying again.");
@@ -833,11 +845,19 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   async function findHeldCheckout(signal: AbortSignal) {
     try {
       const res = await fetch("/api/cart/checkout/resume?open=1", {
+        headers: checkoutViewerHeaders(viewerId),
+        redirect: "error",
         cache: "no-store",
         signal,
       });
+      const data = res.ok || res.status === 409 ? await res.json() : null;
+      if (signal.aborted || !routeActiveRef.current) return;
+      if ((res.status === 409 && data?.code === "ACCOUNT_CHANGED") || (res.status === 401 && viewerId)) {
+        setAccountChanged(true);
+        return;
+      }
       if (res.status === 401) return;
-      const group = res.ok ? cartResumeGroup(await res.json()) : null;
+      const group = res.ok ? cartResumeGroup(data) : null;
       const held = group
         ? heldCheckoutFromResume(group)
         : { sellerIds: [], sessionIds: [], unverified: true };
@@ -868,9 +888,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     setCancellingHeldCheckout(true);
     setError(null);
     try {
-      const rollback = await rollbackCheckoutSessions([
-        ...heldCheckout.sessionIds,
-      ]);
+      const rollback = await rollbackCheckoutSessions(heldCheckout.sessionIds, viewerId);
       // The buyer left while this was cancelling: don't navigate them back.
       if (!routeActiveRef.current) return;
       const finishedSessionIds = [
@@ -1160,9 +1178,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       // Changing the cart ends the checkout built from it. Release its hold
       // first, or the update is judged against stock this buyer is holding.
       if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([
-          ...heldCheckout.sessionIds,
-        ]);
+        const rollback = await rollbackCheckoutSessions(heldCheckout.sessionIds, viewerId);
         if (rollback.processingSessionIds.length > 0) {
           setHeldCheckout({
             ...heldCheckout,
@@ -1289,9 +1305,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     try {
       // The open checkout has the old price, and it holds the stock this is judged against.
       if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([
-          ...heldCheckout.sessionIds,
-        ]);
+        const rollback = await rollbackCheckoutSessions(heldCheckout.sessionIds, viewerId);
         if (rollback.processingSessionIds.length > 0) {
           setHeldCheckout({
             ...heldCheckout,
@@ -1359,7 +1373,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     return (
       <CartEmptyState
         title="Your sign-in changed"
-        description="Reload to see the cart for your current account."
+        description="Reload to see your current cart. If you started a payment, check your orders under the original account before paying again."
       >
         <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
           Reload cart
@@ -1907,7 +1921,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         // The buyer went back while this was being prepared.
         // Keep the creation lock until bounded server cleanup settles, so a
         // replacement checkout cannot race the old sessions' release.
-        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds, viewerId);
         return;
       }
       setClientSecrets(secrets);
@@ -1916,12 +1930,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
       if (attempt !== checkoutAttemptRef.current) {
-        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds, viewerId);
         return;
       }
       const message = (e as Error).message;
       if (openedSessionIds.length > 0) {
-        const rollback = await rollbackCheckoutSessions(openedSessionIds);
+        const rollback = await rollbackCheckoutSessions(openedSessionIds, viewerId);
         if (attempt !== checkoutAttemptRef.current) return;
         if (!rollback.ok) {
           const recovery = applyFailedRollbackRecovery(rollback, secrets);
@@ -1974,6 +1988,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         clientSecrets
           .map((entry) => entry.sessionId)
           .filter((sessionId) => !completedSessionIds.has(sessionId)),
+        viewerId,
       );
       if (!routeActiveRef.current) return;
       if (!rollback.ok) {

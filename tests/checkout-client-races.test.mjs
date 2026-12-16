@@ -457,6 +457,7 @@ test("a held-checkout response parsed after leaving cannot navigate back to the 
   const calls = [];
   const routeActiveRef = { current: true };
   const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
+    checkoutViewerHeaders, viewerId: "viewer",
     fetch: async () => ({ ok: true, json: () => body.promise }), cartResumeGroup, heldCheckoutFromResume, routeActiveRef,
     setHeldCheckout: (held) => calls.push(["held", held]), setStep: (step) => calls.push(["step", step]),
     router: { replace: (href) => calls.push(["navigate", href]) }, setCheckingHeldCheckout() {},
@@ -489,6 +490,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const requests = [];
   const errors = [];
   const scope = {
+    checkoutViewerHeaders, viewerId: "viewer",
     setResumeFailed() {}, isOpen: true, isSignedIn: true, creatingSession: false, rollingBackSession: false,
     clientSecret: null, processingId: null, checkingPayment: false, setCheckingPayment() {}, setRollbackNotice() {},
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
@@ -524,6 +526,7 @@ test("Buy Now tracks and coalesces established-session rollback until it settles
   const rollbacks = [];
   const toasts = [];
   const scope = {
+    checkoutViewerHeaders, viewerId: "viewer",
     rollbackSessionPromiseRef: { current: null },
     setRollingBackSession: (value) => states.push(value),
     setRollbackNotice: notice => assert.equal(notice, null), setStep() {},
@@ -566,6 +569,7 @@ test("a current payable or processing session does not trigger another resume lo
 test("Buy Now still resumes an earlier checkout when no creation or payment is active", () => {
   const f = resumeFixture({});
   assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.requests[0].headers, checkoutViewerHeaders("viewer"));
   f.cleanup();
   assert.equal(f.requests[0].signal.aborted, true);
 });
@@ -834,6 +838,7 @@ test("a stale resume failure cannot stop the new cart's status check or display 
   const pending = deferred();
   const events = [];
   const resume = bindSourceFunction("src/app/cart/page.tsx", "resumeOpenCartCheckout", {
+    checkoutViewerHeaders, viewerId: "viewer",
     resumeGenerationRef: generation, fetch: () => pending.promise,
     setError: value => events.push(value), setResumingCheckout: value => events.push(value),
   });
@@ -856,4 +861,34 @@ test("a temporarily unverifiable group offers a status check without cancellatio
   const f = creationFixture("cart", readySession, { heldCheckout: held[0] });
   await f.proceed();
   assert.equal(f.calls.some(([key]) => key === "fetch"), false);
+});
+
+test("cart resume and discovery stop when the signed-in buyer changes", async () => {
+  for (const name of ["resumeOpenCartCheckout", "findHeldCheckout"]) {
+    for (const status of [401, 409]) {
+      const requests = [];
+      const changes = [];
+      const run = bindSourceFunction("src/app/cart/page.tsx", name, {
+        checkoutViewerHeaders, viewerId: "viewer",
+        routeActiveRef: { current: true }, resumeGenerationRef: { current: 0 },
+        setResumingCheckout() {}, setError() {}, setCheckingHeldCheckout() {},
+        setAccountChanged: value => changes.push(value),
+        fetch: async (url, options) => { requests.push({ url, ...options }); return { status, json: async () => ({ code: "ACCOUNT_CHANGED" }) }; },
+      });
+      await run(new AbortController().signal);
+      assert.deepEqual(changes, [true]);
+      assert.equal(requests.length, 1);
+      assert.deepEqual(requests[0].headers, checkoutViewerHeaders("viewer"));
+      assert.equal(requests[0].redirect, "error");
+    }
+  }
+});
+
+test("Buy Now distinguishes an account switch from an unavailable listing", async () => {
+  for (const code of ["ACCOUNT_CHANGED", "UNAVAILABLE"]) {
+    const f = resumeFixture({}, async () => ({ ok: false, status: 409, json: async () => ({ code }) }));
+    await flush();
+    f.cleanup();
+    assert.equal(f.errors.some(message => /sign-in changed/.test(message)), code === "ACCOUNT_CHANGED");
+  }
 });
