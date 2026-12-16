@@ -1,5 +1,12 @@
 # Grainline Open Audit Findings
 
+## 2026-12-15 — Buyer receipt recovery and payment checks
+
+- A final maker can still be pending while earlier payments are complete. Look up recent completed reservations only for a verified buyer and group on a direct return. An explicit partial return never expands the search. Keep the primary within the existing 20-session budget, with at most three concurrent secondary lookups and a shared ten-second provider deadline.
+- Bind each receipt to its payment by input position. Compare each amount, currency and available unit count even when the combined total would match. Keep original charges separate from refunds. Until REFUND-LIFECYCLE-20261215 is resolved, the projection may omit a later failure, so these receipts never claim final refund settlement.
+- No new SQL function, grant or RLS change. The access inventory now includes one more consumer of the existing buyer refund reader. Preserve the newer sign-in validation and present uncertain provider responses without reopening checkout. A hidden tab skips missed retries. Refresh the cart only after an order appears.
+- 540 local checks across 39 files and three isolated historical receipt release checks passed, plus TypeScript and scoped lint. The new PGlite test renders two receipts using the actual buyer functions with table access revoked, verifies a different buyer sees none and confirms direct Order reads fail. Stripe replies were simulated. Real redirect and webhook timing still need a test-mode run.
+
 ## 2026-12-15 — Seller setup, Stripe status and package edits
 
 - The setup wizard and Workshop now check the linked account version. Stripe availability and a draft listing are separate from a shop being open. Refreshing a browser status cannot enable a different shop. Recheck the saved delivery method on completion.

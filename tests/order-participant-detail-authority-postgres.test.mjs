@@ -465,6 +465,51 @@ describe("Order participant detail authority", () => {
     }
   });
 
+  it("renders verified receipts through the buyer projections without table privileges", async () => {
+    const { receiptPage } = await import("./helpers/checkout-receipt-page.mjs");
+    const database = await createDatabase();
+    try {
+      const payment = readFileSync(
+        "prisma/migrations/20260829020000_prepare_order_payment_event_read_authority/migration.sql", "utf8",
+      );
+      // Keep the fixture subtotal consistent with its five item lines.
+      await database.exec(`
+        UPDATE public."Order" SET "itemsSubtotalCents" = 1000 WHERE id = 'order-1';
+        CREATE TABLE public."OrderPaymentEvent" (
+          id text PRIMARY KEY, "orderId" text, "eventType" text, "amountCents" integer,
+          currency text, status text, "createdAt" timestamp(3)
+        );
+        INSERT INTO public."OrderPaymentEvent"
+          VALUES ('event', 'order-3', 'REFUND', 300, 'usd', 'pending', '2026-08-31 15:00:00');
+        ${migrationFunction(payment, "grainline_order_payment_buyer_refund_outcomes")}
+        REVOKE ALL ON FUNCTION public.grainline_order_payment_buyer_refund_outcomes(text,text[]) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION public.grainline_order_payment_buyer_refund_outcomes(text,text[]) TO grainline_app_runtime;
+        REVOKE ALL ON ALL TABLES IN SCHEMA public FROM grainline_app_runtime;
+        SET SESSION AUTHORIZATION grainline_app_runtime;
+      `);
+      await assert.rejects(database.query('SELECT * FROM public."Order"'), { code: "42501" });
+      const reader = receiptPage({
+        $queryRaw: async sql => (await database.query(sql.text, sql.values)).rows,
+      }, async id => ({
+        id, mode: "payment", livemode: false, status: "complete", payment_status: "paid",
+        currency: "usd", amount_total: id === "cs_paid_order_1" ? 1175 : 300,
+        metadata: { buyerId: "buyer-1", checkoutGroupId: "legacy" },
+      }));
+      const ids = ["cs_paid_order_3", "cs_paid_order_1"];
+      assert.deepEqual(await reader.read("buyer-2", ids), []);
+      const rows = await reader.read("buyer-1", ids);
+      assert.deepEqual(rows.map(r => [r.id, r.paymentIndex, r.notice]), [
+        ["order-1", 1, "Refund recorded"], ["order-3", 0, "Refund processing"],
+      ]);
+      const html = await reader.render("buyer-1", ids);
+      assert.match(html, /cents-1475/);
+      assert.match(html, /Refund processing/);
+      assert.doesNotMatch(html, /cs_paid|re_secret|unexpectedSecret|Staff only|Fully refunded|href="\/cart"/);
+    } finally {
+      await database.close();
+    }
+  });
+
   it("rejects malformed checkout receipt sets", async () => {
     const database = await createDatabase();
     try {
