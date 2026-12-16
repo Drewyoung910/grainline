@@ -51,6 +51,22 @@ describe("listing package input", () => {
     assert.equal(storedPackageWeightGramsToLb(2495), 5.5);
   });
 
+  it("keeps the listing form's existing signed decimal format", () => {
+    assert.deepEqual(parseListingPackageInput({ lengthIn: "+1" }), parseListingPackageInput({ lengthIn: "1" }));
+  });
+
+  it("preserves package facts through a no-op edit, including fractional and boundary inputs", () => {
+    for (const [lengthIn, weightLb] of [[12.25, 12.25], [37.125, 32.45], [0.1, 0.1], [240, 500], [20, 45.04]]) {
+      const original = parseListingPackageInput({ lengthIn, weightLb });
+      assert.equal(original.ok, true);
+      const saved = parseListingPackageInput({
+        lengthIn: String(storedPackageDimensionCmToIn(original.value.packagedLengthCm)),
+        weightLb: String(storedPackageWeightGramsToLb(original.value.packagedWeightGrams)),
+      });
+      assert.deepEqual(saved, original);
+    }
+  });
+
   it("rejects non-finite, non-positive, and unreasonable package values", () => {
     for (const [field, value, expected] of [
       ["lengthIn", "Infinity", /finite number/],

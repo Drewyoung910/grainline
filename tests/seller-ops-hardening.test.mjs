@@ -395,7 +395,7 @@ describe("seller operational route hardening", () => {
     assert.match(sellerSettings, /sellerProfileRatelimit/);
     assert.ok(
       sellerSettings.indexOf("safeRateLimit(sellerProfileRatelimit, userId)") <
-        sellerSettings.indexOf("const { seller } = await ensureSeller()"),
+        sellerSettings.indexOf("await existingSellerForEdit(userId,"),
       "shop settings update should rate-limit before seller lookup/write preparation",
     );
 

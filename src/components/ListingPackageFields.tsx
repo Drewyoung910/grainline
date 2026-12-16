@@ -82,8 +82,8 @@ export default function ListingPackageFields({
         </label>
       </div>
       <p className="mt-2 text-xs text-neutral-500">
-        Enter the ready-to-ship package size and weight in inches and pounds. If left blank,
-        your shop&apos;s default package will be used.
+        Measure one packed item, including the box and padding. Each blank field uses
+        the matching default from Shop Settings.
       </p>
     </div>
   );

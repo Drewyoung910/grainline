@@ -9,7 +9,7 @@ import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { sellerStripeOwnerState } from "@/lib/sellerStripePrivateAccess";
 
-export async function POST() {
+export async function POST(req: Request) {
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
 
@@ -26,6 +26,9 @@ export async function POST() {
   }
 
   const seller = await sellerStripeOwnerState(me.id);
+  if (seller && req.headers.get("X-Setup-Shop") !== seller.id) {
+    return privateJson({ error: "Your shop changed. Reload this page before continuing." }, { status: HTTP_STATUS.CONFLICT });
+  }
   const stripeAccountId = seller?.stripeAccountId;
   if (!stripeAccountId) {
     return privateJson({ error: "No Stripe account connected" }, { status: HTTP_STATUS.BAD_REQUEST });

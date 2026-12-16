@@ -115,7 +115,7 @@ test("seller status keeps prior state on failed verification and honors confirme
       "@/lib/privateResponse": { privateJson: (body, init) => Response.json(body, init) },
       "@/lib/httpStatus": { HTTP_STATUS: { SERVICE_UNAVAILABLE: 503 } },
     });
-    const response = await GET();
+    const response = await GET(new Request("https://example.org", { headers: { "X-Setup-Shop": "seller" } }));
     const confirmed = account.id === "acct" && account.charges_enabled === false;
     assert.equal(response.status, confirmed ? 200 : 503);
     assert.deepEqual(await response.json(), confirmed
@@ -150,8 +150,34 @@ test("Stripe setup issues a link only for a verified, active existing associatio
       "@/lib/privateResponse": { privateJson: (body, init) => Response.json(body, init) },
       "@/lib/httpStatus": { HTTP_STATUS: { SERVICE_UNAVAILABLE: 503 } },
     });
-    const response = await POST(new Request("https://example.org", { method: "POST" }));
+    const response = await POST(new Request("https://example.org", { method: "POST", headers: { "X-Setup-Shop": mode === "reassigned" ? "old" : "seller" } }));
     assert.equal(response.status, mode === "ready" ? 200 : 503, mode);
     assert.deepEqual(links, mode === "ready" ? ["acct"] : []);
   }
+});
+
+test("a stale or missing shop precondition stops Connect before any provider request", async () => {
+  let providerCalls = 0;
+  const unexpected = async () => { providerCalls++; throw new Error("unexpected provider request"); };
+  for (const [path, method] of [["create", "POST"], ["status", "GET"], ["login-link", "POST"]]) {
+    for (const stripeAccountId of ["acct", null]) {
+      const route = loadWithStubs(`src/app/api/stripe/connect/${path}/route.ts`, {
+        zod: { z },
+        "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+        "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+        "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "user" }) },
+        "@/lib/sellerStripePrivateAccess": { sellerStripeOwnerState: async () => ({ id: "seller", stripeAccountId }) },
+        "@/lib/stripeConnectV2": { createStripeConnectV2Account: unexpected, isSupportedStripeConnectAccountVersion: () => true },
+        "@/lib/stripe": { stripe: { accounts: { retrieve: unexpected, createLoginLink: unexpected }, accountLinks: { create: unexpected } } },
+        "@/lib/privateResponse": { privateJson: (body, init) => Response.json(body, init) },
+        "@/lib/httpStatus": { HTTP_STATUS: { CONFLICT: 409 } },
+      });
+      for (const headers of [{}, { "X-Setup-Shop": "other" }]) {
+        const response = await route[method](new Request("https://example.org", { method, headers }));
+        assert.equal(response.status, 409);
+        assert.match((await response.json()).error, /reload/i);
+      }
+    }
+  }
+  assert.equal(providerCalls, 0);
 });

@@ -3,12 +3,23 @@ import { randomUUID } from "node:crypto";
 import { auth, currentUser, clerkClient } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 import { AccountAccessError, ensureUserByClerkId } from "@/lib/ensureUser";
-import { userAccountByClerkId } from "@/lib/userIdentityAccess";
-import { sellerOwnerBootstrap } from "@/lib/sellerProfileOwnerAccess";
+import { userAccountByClerkId, userClerkGate } from "@/lib/userIdentityAccess";
+import { sellerOwnerBootstrap, sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import {
   normalizeDisplayNameForLookup,
   sanitizeUserName,
 } from "@/lib/sanitize";
+
+// A stale settings form must never bootstrap a shop on a different account.
+// The expected ID is a precondition only. The owner read uses session identity.
+export async function existingSellerForEdit(clerkId: string, expected: unknown) {
+  if (typeof expected !== "string" || !expected) return null;
+  const actor = await userClerkGate(prisma, clerkId);
+  if (!actor || actor.banned || actor.deletedAt) return null;
+  const shop = await sellerOwnerCore(actor.id);
+  if (shop?.sellerProfileId !== expected) return null;
+  return { id: shop.sellerProfileId, userId: actor.id };
+}
 
 export async function ensureSeller() {
   const { userId } = await auth();

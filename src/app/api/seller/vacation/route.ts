@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { auth } from "@clerk/nextjs/server";
-import { ensureSeller } from "@/lib/ensureSeller";
+import { existingSellerForEdit } from "@/lib/ensureSeller";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { z } from "zod";
@@ -67,8 +67,10 @@ export async function POST(req: Request) {
     const { success, reset } = await safeRateLimit(vacationRatelimit, userId);
     if (!success) return privateResponse(rateLimitResponse(reset, "Too many vacation mode updates."));
 
-    const { seller } = await ensureSeller();
-
+    const seller = await existingSellerForEdit(userId, req.headers.get("X-Setup-Shop"));
+    if (!seller) {
+      return privateJson({ error: "Your shop changed. Reload this page before continuing." }, { status: HTTP_STATUS.CONFLICT });
+    }
     let vacParsed;
     try {
       vacParsed = VacationSchema.parse(await readBoundedJson(req, SELLER_VACATION_BODY_MAX_BYTES));

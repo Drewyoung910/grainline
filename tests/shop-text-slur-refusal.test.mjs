@@ -46,7 +46,10 @@ function load(path, exportName, { mediaVerification = { ok: true } } = {}) {
     "@/lib/ratelimit": new Proxy({}, {
       get: (_target, key) => (key === "safeRateLimit" ? async () => ({ success: true }) : {}),
     }),
-    "@/lib/ensureSeller": { ensureSeller: async () => ({ seller, me: { id: "user" } }) },
+    "@/lib/ensureSeller": {
+      ensureSeller: async () => ({ seller, me: { id: "user" } }),
+      existingSellerForEdit: async (clerk, id) => clerk === "clerk" && id === seller.id ? seller : null,
+    },
     "@/lib/userIdentityAccess": {
       userAccountByClerkId: async () => ({ id: "user" }),
       userClerkCommissionContext: async () => ({ id: "user", banned: false, deletedAt: null }),
@@ -68,7 +71,7 @@ function load(path, exportName, { mediaVerification = { ok: true } } = {}) {
       privateJson: (body, init) => Response.json(body, init),
       privateResponse: (response) => response,
     },
-    "@/lib/httpStatus": { HTTP_STATUS: { BAD_REQUEST: 400, INTERNAL_SERVER_ERROR: 500 } },
+    "@/lib/httpStatus": { HTTP_STATUS: { CONFLICT: 409, BAD_REQUEST: 400, INTERNAL_SERVER_ERROR: 500 } },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerVacationUpdate: write },
     "@/lib/sellerShopSettingsInput": {
       parseOptionalMoneyField: () => ({ ok: true, value: null }),
@@ -104,8 +107,8 @@ describe("shop text saves refuse slur-tier words and keep mild words", () => {
   const paths = [
     ["profile bio", "src/app/dashboard/profile/page.tsx", "updateSellerProfile", (text) => [null, form({ displayName: "Shop", bio: text })]],
     ["profile name", "src/app/dashboard/profile/page.tsx", "updateSellerProfile", (text) => [null, form({ displayName: text })]],
-    ["onboarding step 1", "src/app/dashboard/onboarding/actions.ts", "saveStep1", (text) => [form({ displayName: "Shop", tagline: text })]],
-    ["onboarding step 2", "src/app/dashboard/onboarding/actions.ts", "saveStep2", (text) => [form({ returnPolicy: text })]],
+    ["onboarding step 1", "src/app/dashboard/onboarding/actions.ts", "saveStep1", (text) => [form({ displayName: "Shop", tagline: text }), "seller"]],
+    ["onboarding step 2", "src/app/dashboard/onboarding/actions.ts", "saveStep2", (text) => [form({ returnPolicy: text }), "seller"]],
   ];
 
   for (const [name, path, exportName, args] of paths) {
@@ -153,10 +156,22 @@ describe("shop text saves refuse slur-tier words and keep mild words", () => {
     });
   }
 
+  it("stale vacation forms cannot change another shop", async () => {
+    const { action, calls } = load("src/app/api/seller/vacation/route.ts", "POST");
+    const response = await action(new Request("https://example.test/api/seller/vacation", {
+      method: "POST",
+      headers: { "X-Setup-Shop": "other" },
+      body: JSON.stringify({ vacationMode: true }),
+    }));
+    assert.equal(response.status, 409);
+    assert.equal(calls.writes, 0);
+  });
+
   it("vacation message: refused with a clear message, and nothing is written", async () => {
     const { action, calls } = load("src/app/api/seller/vacation/route.ts", "POST");
     const response = await action(new Request("https://example.test/api/seller/vacation", {
       method: "POST",
+      headers: { "X-Setup-Shop": "seller" },
       body: JSON.stringify({ vacationMode: true, vacationMessage: `Back soon. ${SLUR}` }),
     }));
     assert.equal(response.status, 400);

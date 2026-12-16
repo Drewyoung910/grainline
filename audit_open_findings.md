@@ -1,5 +1,12 @@
 # Grainline Open Audit Findings
 
+## 2026-12-15 — Seller setup, Stripe status and package edits
+
+- The setup wizard and Workshop now check the linked account version. Stripe availability and a draft listing are separate from a shop being open. Refreshing a browser status cannot enable a different shop. Recheck the saved delivery method on completion.
+- Compare the shop on screen to the signed-in owner for wizard, shop shipping and vacation edits and Stripe setup, status and login-link requests. Settings saves no longer create a shop. Older open forms missing the shop ID need a reload.
+- Use checkout's rate and ship-from rules, keep free shipping valid, and round-trip stored package sizes through both editing forms. Reject invalid shop package input before writing. In a local sweep all 226,796 whole-gram weights and 60,960 hundredth-centimeter lengths within the shop limits survived a no-change edit.
+- 498 checks across 57 files, project types and scoped lint passed locally. Provider replies were synthetic. No SQL or release workflow changes. The current check cannot establish per-listing package coverage or exclude every archived listing. The database correction still depends on verifying the refund queue release first. Preserve the held Clerk migration and refresh the delivery source digest against main before proposing that database change.
+
 ## 2026-12-15 — Shipping quote and checkout integration
 
 - Cart and Buy Now now share the payment shipping option. Check the viewer, current package, maker prices, pickup eligibility and carrier policies before new payments. Preserve existing session recovery. Require explicit pickup and refresh rejected shipping choices. A malformed carrier price is not an outage.

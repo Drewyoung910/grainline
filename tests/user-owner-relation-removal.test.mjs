@@ -61,14 +61,14 @@ test("onboarding resolves Clerk owner and denies unavailable accounts before rea
       },
     },
   }, "\nexport { getSeller as testGetSeller };\n");
-  const seller = await loaded.testGetSeller();
+  const seller = await loaded.testGetSeller("seller");
   assert.equal(seller.userId, "local_owner");
   assert.equal(queries.length, 1);
   assert.equal(queries[0].where.userId, "local_owner");
   assert.equal("user" in queries[0].select, false);
   for (const unavailable of [null, { ...owner, banned: true }, { ...owner, deletedAt: new Date() }]) {
     owner = unavailable;
-    await assert.rejects(loaded.testGetSeller(), /No seller profile|Account suspended/);
+    await assert.rejects(loaded.testGetSeller("seller"), /No seller profile|Account suspended/);
   }
   assert.equal(queries.length, 1);
 });
@@ -106,7 +106,7 @@ test("Stripe Connect creation uses authenticated owner email without a nested Us
     "@/lib/appBaseUrl": { APP_BASE_URL: "https://app.example" },
     "@/lib/privateResponse": { privateJson: (body) => body },
   });
-  const result = await loaded.POST({});
+  const result = await loaded.POST(new Request("https://app.example", { method: "POST", headers: { "X-Setup-Shop": "seller" } }));
   assert.equal(result.url, "https://test.example/onboarding");
   assert.deepEqual(operations, [["create", "owner@example.com", "US", "connect-v2-account:seller"], ["persist", "acct_test"], ["link", "acct_test"]]);
 });
@@ -170,7 +170,7 @@ test("Connect rechecks the owner binding before issuing an onboarding link", asy
       "@/lib/privateResponse": { privateJson: (body, init) => ({ ...body, status: init?.status ?? 200 }) },
       "@/lib/httpStatus": { HTTP_STATUS: { CONFLICT: 409, SERVICE_UNAVAILABLE: 503 } },
     });
-    const result = await loaded.POST({});
+    const result = await loaded.POST(new Request("https://app.example", { method: "POST", headers: { "X-Setup-Shop": "seller" } }));
     const failedVerification = scenario === "different shop" || scenario === "changed during outage";
     assert.equal(result.status, failedVerification ? 503 : scenario === "unchanged" ? 200 : 409, scenario);
     assert.equal(reads, failedVerification ? 1 : 2, scenario);

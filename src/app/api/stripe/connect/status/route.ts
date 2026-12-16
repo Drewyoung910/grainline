@@ -10,7 +10,7 @@ import { HTTP_STATUS } from "@/lib/httpStatus";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { sellerStripeOwnerState } from "@/lib/sellerStripePrivateAccess";
 
-export async function GET() {
+export async function GET(req: Request) {
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
 
@@ -27,6 +27,9 @@ export async function GET() {
   }
 
   const seller = await sellerStripeOwnerState(me.id);
+  if (seller && req.headers.get("X-Setup-Shop") !== seller.id) {
+    return privateJson({ error: "Your shop changed. Reload this page before continuing." }, { status: HTTP_STATUS.CONFLICT });
+  }
   if (!seller?.stripeAccountId) {
     return privateJson({ hasStripeAccount: false, chargesEnabled: false });
   }

@@ -1,10 +1,15 @@
 export const MIN_LISTING_PACKAGE_VALUE = 0.1;
+// Shop defaults allow smaller values. At three decimal places this is the
+// first input that rounds to a positive hundredth of a cm and a whole gram.
+export const MIN_SHOP_PACKAGE_VALUE = 0.002;
 export const MAX_LISTING_PACKAGE_DIMENSION_IN = 240;
 export const MAX_LISTING_PACKAGE_WEIGHT_LB = 500;
 
 const INCHES_TO_CENTIMETERS = 2.54;
 const POUNDS_TO_GRAMS = 453.59237;
-const DECIMAL_INPUT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const LISTING_INPUT = { minimum: MIN_LISTING_PACKAGE_VALUE, decimal: /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/ };
+const SHOP_INPUT = { minimum: MIN_SHOP_PACKAGE_VALUE, decimal: /^(?:\d+(?:\.\d+)?|\.\d+)$/ };
+type PackageInputRules = { minimum: number; decimal: RegExp };
 
 type ParsedOptionalNumber =
   | { ok: true; value: number | null }
@@ -26,14 +31,18 @@ function parseOptionalPackageNumber(
   label: string,
   unit: string,
   max: number,
+  { minimum, decimal }: PackageInputRules,
 ): ParsedOptionalNumber {
+  if (value != null && typeof value !== "number" && typeof value !== "string") {
+    return { ok: false, error: `${label} must be a finite number.` };
+  }
   const raw = typeof value === "number"
     ? String(value)
     : typeof value === "string"
       ? value.trim()
       : "";
   if (raw === "") return { ok: true, value: null };
-  if (!DECIMAL_INPUT.test(raw)) {
+  if (!decimal.test(raw)) {
     return { ok: false, error: `${label} must be a finite number.` };
   }
 
@@ -41,10 +50,10 @@ function parseOptionalPackageNumber(
   if (!Number.isFinite(parsed)) {
     return { ok: false, error: `${label} must be a finite number.` };
   }
-  if (parsed < MIN_LISTING_PACKAGE_VALUE || parsed > max) {
+  if (parsed < minimum || parsed > max) {
     return {
       ok: false,
-      error: `${label} must be between ${MIN_LISTING_PACKAGE_VALUE} and ${max} ${unit}.`,
+      error: `${label} must be between ${minimum} and ${max} ${unit}.`,
     };
   }
   return { ok: true, value: parsed };
@@ -60,17 +69,28 @@ function poundsToGrams(value: number | null): number | null {
   return Math.round(value * POUNDS_TO_GRAMS);
 }
 
-export function parseListingPackageInput(input: Readonly<{
+type PackageFields = Readonly<{
   lengthIn: unknown;
   widthIn: unknown;
   heightIn: unknown;
   weightLb: unknown;
-}>): ListingPackageInputResult {
+}>;
+
+export function parseListingPackageInput(input: PackageFields): ListingPackageInputResult {
+  return parsePackage(input, LISTING_INPUT);
+}
+
+export function parseShopPackageInput(input: PackageFields): ListingPackageInputResult {
+  return parsePackage(input, SHOP_INPUT);
+}
+
+function parsePackage(input: PackageFields, rules: PackageInputRules): ListingPackageInputResult {
   const length = parseOptionalPackageNumber(
     input.lengthIn,
     "Package length",
     "inches",
     MAX_LISTING_PACKAGE_DIMENSION_IN,
+    rules,
   );
   if (!length.ok) return length;
   const width = parseOptionalPackageNumber(
@@ -78,6 +98,7 @@ export function parseListingPackageInput(input: Readonly<{
     "Package width",
     "inches",
     MAX_LISTING_PACKAGE_DIMENSION_IN,
+    rules,
   );
   if (!width.ok) return width;
   const height = parseOptionalPackageNumber(
@@ -85,6 +106,7 @@ export function parseListingPackageInput(input: Readonly<{
     "Package height",
     "inches",
     MAX_LISTING_PACKAGE_DIMENSION_IN,
+    rules,
   );
   if (!height.ok) return height;
   const weight = parseOptionalPackageNumber(
@@ -92,6 +114,7 @@ export function parseListingPackageInput(input: Readonly<{
     "Package weight",
     "pounds",
     MAX_LISTING_PACKAGE_WEIGHT_LB,
+    rules,
   );
   if (!weight.ok) return weight;
 
@@ -106,12 +129,21 @@ export function parseListingPackageInput(input: Readonly<{
   };
 }
 
-export function storedPackageDimensionCmToIn(value: number | null | undefined): number | null {
+// Use the shortest imperial value that re-encodes to the stored metric
+// measurement. Three decimal places suffice for 0.01 cm and whole grams.
+function editValue(value: number | null | undefined, factor: number, convert: (raw: number) => number | null) {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
-  return Math.round((value / INCHES_TO_CENTIMETERS + Number.EPSILON) * 10) / 10;
+  for (const scale of [1, 10, 100]) {
+    const candidate = Math.round(value / factor * scale) / scale;
+    if (convert(candidate) === value) return candidate;
+  }
+  return Math.round(value / factor * 1000) / 1000;
+}
+
+export function storedPackageDimensionCmToIn(value: number | null | undefined): number | null {
+  return editValue(value, INCHES_TO_CENTIMETERS, inchesToCentimeters);
 }
 
 export function storedPackageWeightGramsToLb(value: number | null | undefined): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
-  return Math.round((value / POUNDS_TO_GRAMS + Number.EPSILON) * 10) / 10;
+  return editValue(value, POUNDS_TO_GRAMS, poundsToGrams);
 }
