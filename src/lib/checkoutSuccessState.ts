@@ -1,4 +1,4 @@
-import { isCheckoutSessionId } from "./checkoutSessionHandle.ts";
+import { checkoutGroupConflicts, isCheckoutSessionId, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 
 // The reservation resume authority and rollback endpoint both cap a checkout
@@ -80,41 +80,113 @@ export function resolveCheckoutReceipt(params: Parameters<typeof checkoutSuccess
   };
 }
 
-export type CheckoutSessionGroupCheck = { id: string; status: "same" | "foreign" | "unknown" };
+export type CheckoutSessionGroupCheck = { id: string; status: "same" | "foreign" | "unknown" | "conflict" };
+
+type ReceiptSession = {
+  id: string;
+  mode: string;
+  livemode: boolean;
+  status: string | null;
+  payment_status: string;
+  ui_mode?: string | null;
+  created?: number;
+  metadata: Record<string, string | undefined> | null;
+};
+
+function receiptIdentity(value: unknown, max = 191): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= max && value === value.trim();
+}
+
+// Only a paid, unbound receipt can use the older group-only format.
+// Never reinterpret incomplete cart metadata as a legacy receipt.
+export function receiptGroupSource(session: ReceiptSession) {
+  const meta = session.metadata;
+  const groupId = meta?.checkoutGroupId;
+  if (!meta) return null;
+  const hasCart = meta.cartId !== undefined || meta.multiSellerCheckout !== undefined ||
+    meta.cartSellerCount !== undefined || meta.cartUnitCount !== undefined || meta.otherMakersInCart !== undefined;
+  const incomplete = { kind: "incomplete" } as const;
+  if (!receiptIdentity(groupId, 100) || meta.listingId !== undefined) {
+    return hasCart || groupId !== undefined ? incomplete : null;
+  }
+  if (!hasCart && meta.checkoutReservationId === undefined) {
+    return session.status === "complete" && session.payment_status === "paid"
+      ? { kind: "legacy", groupId } as const : incomplete;
+  }
+  const shops = Number(meta.cartSellerCount);
+  const created = session.created;
+  if (session.ui_mode !== "embedded" || meta.multiSellerCheckout !== String(shops > 1) ||
+      !receiptIdentity(meta.cartId) || !receiptIdentity(meta.checkoutReservationId) || !receiptIdentity(meta.sellerId) ||
+      !Number.isInteger(shops) || shops < 1 || shops > CHECKOUT_SUCCESS_SESSION_LIMIT ||
+      String(shops) !== meta.cartSellerCount || typeof created !== "number" || !Number.isSafeInteger(created) ||
+      created <= 0) return incomplete;
+  return {
+    kind: "cart", groupId, cartId: meta.cartId,
+    sellerId: meta.sellerId, reservationId: meta.checkoutReservationId, shops, created,
+  } as const;
+}
 
 export async function checkCheckoutSessionGroup(input: {
   sessionIds: readonly string[];
   buyerId: string;
-  checkoutGroupId: string;
-  retrieveMetadata: (sessionId: string) => Promise<Record<string, string | undefined>>;
+  source: Extract<ReturnType<typeof receiptGroupSource>, { groupId: string }>;
+  livemode: boolean;
+  retrieveSession: (sessionId: string) => Promise<ReceiptSession>;
 }): Promise<CheckoutSessionGroupCheck[]> {
+  const { source } = input;
   const results = await mapWithConcurrency(
     input.sessionIds,
     CHECKOUT_SUCCESS_STRIPE_CONCURRENCY,
     async (id) => {
-      const metadata = await input.retrieveMetadata(id);
-      return {
-        id,
-        status: metadata.buyerId === input.buyerId
-          && metadata.checkoutGroupId === input.checkoutGroupId
-          ? "same"
-          : "foreign",
-      } as const;
+      const session = await input.retrieveSession(id);
+      if (!matchesPaymentSession(session, id) || session.livemode !== input.livemode ||
+          session.status !== "complete") return { id, status: "unknown" } as const;
+      const { buyerId, checkoutGroupId, listingId } = session.metadata ?? {};
+      if (listingId !== undefined || (buyerId?.trim() && buyerId !== input.buyerId) ||
+          (checkoutGroupId?.trim() && checkoutGroupId !== source.groupId)) {
+        return { id, status: "foreign" } as const;
+      }
+      if (buyerId !== input.buyerId || session.payment_status !== "paid" || checkoutGroupId !== source.groupId) {
+        return { id, status: "unknown" } as const;
+      }
+      const sibling = receiptGroupSource(session);
+      if (source.kind === "legacy") {
+        return { id, status: sibling?.kind === "legacy" ? "same" : "conflict" } as const;
+      }
+      if (sibling?.kind !== "cart" || sibling.cartId !== source.cartId || sibling.shops !== source.shops ||
+          checkoutGroupConflicts([source, sibling], source.shops)) {
+        return { id, status: "conflict" } as const;
+      }
+      return { id, status: "same", shop: sibling } as const;
     },
   );
 
-  return results.map((result, index) => result.status === "fulfilled"
-    ? result.value
-    : { id: input.sessionIds[index]!, status: "unknown" });
+  // Never pick a winner by row order when two payments claim one shop or hold.
+  const shops = results.flatMap(r => r.status === "fulfilled" && r.value.shop ? [r.value.shop] : []);
+  // The return session can be anywhere in the preparation sequence.
+  // Compare the earliest and latest forms, including the primary.
+  if (source.kind === "cart") shops.push(source);
+  const ambiguous = source.kind === "cart" && checkoutGroupConflicts(shops, source.shops);
+  return results.map((result, index) => {
+    const id = input.sessionIds[index]!;
+    if (result.status === "rejected") return { id, status: "unknown" };
+    if (ambiguous && result.value.status === "same") return { id, status: "conflict" };
+    const { status } = result.value;
+    // Preserve the legacy treatment of unrelated URL hints. Modern cart
+    // mismatches leave the group incomplete regardless of the ID source.
+    return { id, status: source.kind === "cart" && status === "foreign" ? "conflict" : status };
+  });
 }
 
 // Splits the extra sessions from a success link. Only sessions Stripe
 // confirmed as this buyer's same checkout are read into the paid receipt;
-// unknown ones (Stripe couldn't be asked) are shown as still confirming and
+// unverified payments and lookup failures are shown as still confirming and
 // never add an order to the total; confirmed-foreign ones are dropped.
-export function checkoutReceiptSessionGroups(primarySessionId: string, checked: CheckoutSessionGroupCheck[]) {
+export function checkoutReceiptSessionGroups(paidPrimaryId: string | null, checked: CheckoutSessionGroupCheck[]) {
+  const sessionIds = checked.filter(entry => entry.status === "same").map(entry => entry.id);
+  if (paidPrimaryId) sessionIds.unshift(paidPrimaryId);
   return {
-    sessionIds: [primarySessionId, ...checked.filter((entry) => entry.status === "same").map((entry) => entry.id)],
+    sessionIds,
     unconfirmedCount: checked.filter((entry) => entry.status === "unknown").length,
   };
 }

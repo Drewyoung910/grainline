@@ -56,6 +56,13 @@ and proven. Semantic-call inventory now pins the checkout, webhook, buyer
 rollback, seller/admin expiry, cron, account deletion, resume and export paths
 so zero direct delegates cannot hide an omitted capability.
 
+The local checkout receipt candidate also consumes the existing bounded
+resume projection in `src/app/checkout/success/page.tsx`. It always passes
+the signed-in buyer and the primary payment’s verified group. Only recent
+completed rows can suggest additional session IDs. Each payment must still
+pass provider verification before the buyer receipt lookup. No new table
+access, role grants or policies are needed.
+
 ## Findings
 
 ### CSR-A01: one generic restore function is over-authorized

@@ -35,6 +35,7 @@ describe("CheckoutStockReservation RLS authority audit", () => {
       "src/lib/checkoutStockRestore.ts": /claimStaleCheckoutStockReservations[\s\S]*pruneCheckoutStockReservationBatch/,
       "src/lib/accountDeletion.ts": /claimAccountCheckoutStockReservations[\s\S]*scrubCheckoutStockReservationsForAccount/,
       "src/app/api/cart/checkout/resume/route.ts": /resumeCheckoutStockReservations/,
+      "src/app/checkout/success/page.tsx": /resumeCheckoutStockReservations/,
       "src/app/api/account/export/route.ts": /exportCheckoutStockReservations/,
     };
     for (const [file, pattern] of Object.entries(semanticSources)) {

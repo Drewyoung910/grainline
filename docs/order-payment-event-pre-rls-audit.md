@@ -273,6 +273,7 @@ than disappearing from the audit.
 
 ### Participant and staff projections
 
+- `src/lib/orderCheckoutReceiptAuthority.ts` reads buyer refund outcomes only for orders returned by the same buyer's verified checkout receipt lookup.
 - `src/app/account/orders/page.tsx`
 - `src/app/account/page.tsx`
 - `src/app/dashboard/orders/page.tsx`

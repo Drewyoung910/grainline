@@ -1,16 +1,15 @@
 # Order checkout receipt authority and product audit
 
-Status: isolated compatible candidate. It has not been merged, applied,
-deployed, or used in production. `Order` RLS remains off.
+The September audit records the original release design. The December changes below are a local candidate. Verify current deployment and RLS state separately.
 
 Prepared: 2026-09-01
 
 ## Product decision
 
 The checkout-success page remains a confirmation and receipt surface; it does
-not become a second Order writer. Stripe's primary Checkout Session must be
-retrieved as paid and its signed `buyerId` metadata must match the authenticated
-Grainline user before any receipt lookup. The Stripe webhook remains the only
+not become a second Order writer. The primary Checkout Session must belong to the signed-in buyer.
+Every receipt requires its own verified, completed, paid session for that buyer.
+An unfinished final payment can coexist with earlier paid orders. The Stripe webhook remains the only
 Order creator.
 
 A fresh product, privacy and failure-state audit found four defects in the
@@ -28,9 +27,7 @@ direct reader:
 
 The compatible application now uses one shared receipt renderer, checkout-time
 buyer identity, actor-specific current Listing link availability, and one
-bounded 250 ms retry after the verified Stripe payment. If the webhook has not
-committed after that retry, the page honestly reports that processing is still
-in progress and links to order history.
+bounded 250 ms retry after the verified Stripe payment. When a receipt is missing, the page links to order history and support. A delayed webhook and an intentionally detached order can both return an empty result.
 
 The audit did not find a reason to redesign the primary Stripe verification,
 one-seller-per-Order receipt structure, money formatting, gift-wrap line, or
@@ -53,10 +50,15 @@ The fixed function:
   actor-visible current Listing links; and
 - returns rows in deterministic newest-first `(createdAt,id)` order.
 
-The additional session IDs used by multi-seller checkout are not trusted as
-authority. Only the primary Stripe Session is provider-verified, while the
-fixed database function independently limits every returned row to a paid
-Order owned by the authenticated buyer.
+## December 15 buyer receipt update
+
+The checkout page checks at most 20 sessions. Extra payments must have the same buyer, checkout group and mode as the primary payment. Foreign sessions contribute nothing. Unverified sessions can trigger a retry but cannot establish a charge.
+
+The page compares each receipt with the amount, currency and available item count already retrieved for its payment. A combined total could hide opposite errors on two makers. The query uses input positions to associate payments and receipts even when an order is missing or rows arrive newest first. It calls the fixed receipt projection for each input and the buyer detail function for each matching row in one database request. Only the review flag and two seller refund fields are added from detail. A second bounded request reads buyer refund outcomes only for returned order IDs. These reads can observe different instants. Unsettled claims and conflicting results keep a conservative label. A missing detail or read failure withholds the totals.
+
+The original charge remains visible on a valid receipt. The current refund projection excludes failed and canceled events. Show recorded, processing and needs-review notices, with no claim that a refund has settled. None of these states offers a route back to payment. An order detached during a block stays private even if the checkout session still has the original buyer metadata. The page never infers a block from missing data.
+
+A recent direct payment return can now look up other makers through the existing reservation projection. The same 20-session cap includes these checks and the primary. A partial link never triggers discovery. No grants, migrations, payment writes or refund actions change.
 
 ## Historical-data gate
 
