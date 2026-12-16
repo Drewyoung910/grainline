@@ -1,8 +1,12 @@
+import React from "react";
+import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
+import * as versions from "../src/lib/stripeConnectV2State.ts";
+import { renderToStaticMarkup } from "react-dom/server";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-async function renderOnboarding({ allowed, localChargesEnabled = false }) {
+async function renderOnboarding({ allowed, localChargesEnabled = false, fail = false, version = "v2", accountId = "acct_1", matched = true, sellerId = "seller-1" }) {
   let stripeCalls = 0;
   const rateLimitKeys = [];
   const page = loadWithStubs("src/app/dashboard/onboarding/page.tsx", {
@@ -11,24 +15,20 @@ async function renderOnboarding({ allowed, localChargesEnabled = false }) {
     "@/lib/sellerOwnerPrivateAccess": {
       sellerOwnerOnboardingState: async () => ({
         onboardingComplete: false,
-        stripeAccountId: "acct_1",
+        stripeAccountId: accountId, stripeAccountVersion: version,
         chargesEnabled: localChargesEnabled,
         _count: { listings: 0 },
         listings: [],
       }),
-      sellerOwnerShopSettingsState: async () => ({
-        shippingFlatRateCents: null,
-        allowLocalPickup: true,
-      }),
+      sellerOwnerShopSettingsState: async () => ({ allowLocalPickup: true, shippingFlatRateCents: null }),
     },
-    "@/lib/sellerDeliveryReadiness": {
-      sellerDeliveryReady: (settings) => settings.allowLocalPickup === true,
-    },
+    "@/lib/sellerDeliveryReadiness": delivery,
+    "@/lib/stripeConnectV2State": versions,
     "@/lib/stripe": {
-      stripe: { accounts: { retrieve: async () => { stripeCalls += 1; return { id: "acct_1", charges_enabled: true }; } } },
+      stripe: { accounts: { retrieve: async () => { stripeCalls += 1; if (fail) throw new Error("unavailable"); return { id: "acct_1", charges_enabled: true }; } } },
     },
     "@/lib/stripeWebhookMirror": {
-      mirrorStripeChargesEnabled: async ({ account }) => ({ matched: true, chargesEnabled: account.charges_enabled, sellerId: "seller-1" }),
+      mirrorStripeChargesEnabled: async ({ account }) => ({ matched, sellerId, chargesEnabled: account.charges_enabled }),
     },
     "@/lib/ratelimit": {
       stripeConnectRatelimit: "stripe-connect",
@@ -56,4 +56,106 @@ test("repeated onboarding loads over the limit use the saved status and do not c
   assert.equal(stripeCalls, 0);
   assert.equal(props.chargesEnabled, true);
   assert.equal(props.hasStripeAccount, true);
+});
+
+test("a refresh failure preserves the linked account without claiming it is ready", async () => {
+  const { props } = await renderOnboarding({ allowed: true, fail: true, localChargesEnabled: true });
+  assert.equal(props.hasStripeAccount, true);
+  assert.equal(props.refreshUnavailable, true);
+  assert.equal(props.chargesEnabled, false);
+});
+
+test("linked shops distinguish an unavailable check from incomplete setup and confirmed payments", () => {
+  const Wizard = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
+    "next/navigation": { useRouter: () => ({}) },
+    "next/link": { default: ({ children }) => children },
+    "@/components/icons": { ChevronRight: () => null, Store: () => null },
+  }).default;
+  const render = (chargesEnabled, refreshUnavailable) => renderToStaticMarkup(React.createElement(Wizard, {
+    sellerId: "seller", initialStep: 3, hasStripeAccount: true, listingCount: 1, chargesEnabled, refreshUnavailable,
+  }));
+  const unavailable = render(false, true);
+  assert.match(unavailable, /Stripe status unavailable/);
+  assert.doesNotMatch(unavailable, /Stripe Setup Incomplete|Stripe Connected/);
+  assert.match(render(false, false), /Stripe Setup Incomplete/);
+  const ready = render(true, false);
+  assert.match(ready, /Your shop can accept payments through Stripe/);
+  assert.doesNotMatch(ready, /can receive payouts/);
+});
+
+test("the final setup summary separates saved drafts, payment readiness and delivery", () => {
+  const Wizard = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
+    "next/navigation": { useRouter: () => ({}) },
+    "next/link": { default: "a" },
+    "@/components/icons": { ChevronRight: () => null, Store: () => null },
+  }).default;
+  const show = (status, overrides = {}) => renderToStaticMarkup(React.createElement(Wizard, {
+    sellerId: "seller", initialStep: 5, hasStripeAccount: true, listingCount: status ? 1 : 0,
+    latestListing: status ? { id: "chair", title: "Chair", status } : null, chargesEnabled: true,
+    deliveryReady: true, ...overrides,
+  }));
+  const draft = show("DRAFT");
+  assert.doesNotMatch(draft, /Your shop is ready|First listing created/);
+  assert.match(draft, /Latest draft: Chair/);
+  assert.match(draft, /href="\/dashboard\/listings\/chair\/edit"/);
+  assert.match(draft, /Open draft/);
+  assert.doesNotMatch(show("ACTIVE", { chargesEnabled: false }), /draft listing|Open draft/i);
+  assert.match(show("ACTIVE", { deliveryReady: false }), /Choose a flat rate or pickup/);
+  assert.match(show(null), /Create your first listing/);
+  assert.doesNotMatch(show(null), /First listing created/);
+});
+
+test("unsupported or blank Stripe links cannot enable onboarding or trigger retrieval", async () => {
+  for (const link of [{ version: "future" }, { accountId: "   " }]) {
+    const result = await renderOnboarding({ allowed: true, localChargesEnabled: true, ...link });
+    assert.equal(result.stripeCalls, 0);
+    assert.deepEqual(result.rateLimitKeys, []);
+    assert.equal(result.props.chargesEnabled, false);
+    assert.equal(result.props.hasStripeAccount, false);
+  }
+  assert.equal((await renderOnboarding({ allowed: true, version: null })).stripeCalls, 1);
+});
+
+test("a successful browser check requests fresh server state without enabling a disconnected shop", async (t) => {
+  const calls = [];
+  const state = [];
+  let index, effect;
+  const Wizard = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
+    react: {
+      useState(initial) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = initial;
+        return [state[slot], next => { state[slot] = typeof next === "function" ? next(state[slot]) : next; }];
+      },
+      useEffect(fn) { effect = fn; },
+    },
+    "next/navigation": { useRouter: () => ({
+      refresh: () => calls.push("refresh"), replace: path => calls.push(path),
+    }) },
+    "@/components/icons": { ChevronRight: () => null, Store: () => null },
+  }).default;
+  const show = (linked, ready, stripeReturn = false) => {
+    index = 0;
+    return renderToStaticMarkup(React.createElement(Wizard, {
+      sellerId: "seller", initialStep: 3, hasStripeAccount: linked, chargesEnabled: ready, stripeReturn, listingCount: 1,
+    }));
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ hasStripeAccount: true, chargesEnabled: true }));
+  show(true, false);
+  assert.equal(effect(), undefined, "no duplicate Stripe call on an ordinary visit");
+  show(true, false, true);
+  const cleanup = effect();
+  await new Promise(resolve => setImmediate(resolve));
+  cleanup();
+  assert.doesNotMatch(show(false, false), /Stripe Connected/);
+  assert.deepEqual(calls, ["/dashboard/onboarding"]);
+  assert.match(show(true, true), /Stripe Connected/);
+});
+
+test("a stale Stripe reply cannot confirm a different shop", async () => {
+  for (const result of [{ matched: false }, { sellerId: "seller-2" }]) {
+    const { props } = await renderOnboarding({ allowed: true, localChargesEnabled: true, ...result });
+    assert.equal(props.chargesEnabled, false);
+    assert.equal(props.refreshUnavailable, true);
+  }
 });

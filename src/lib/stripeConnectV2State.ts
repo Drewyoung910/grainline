@@ -9,6 +9,13 @@ export function isSupportedStripeConnectAccountVersion(version: string | null | 
   return version == null || version === STRIPE_CONNECT_ACCOUNT_VERSION;
 }
 
+export function hasSupportedStripeLink(state: {
+  stripeAccountId: string | null;
+  stripeAccountVersion: string | null;
+} | null) {
+  return Boolean(state?.stripeAccountId?.trim() && isSupportedStripeConnectAccountVersion(state.stripeAccountVersion));
+}
+
 export type StripeConnectV2AccountCreateParams = {
   contact_email?: string;
   identity: {

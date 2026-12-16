@@ -12,6 +12,7 @@ interface Props {
 }
 
 export default function VacationModeForm({
+  sellerId,
   vacationMode: initialVacationMode,
   vacationReturnDate: initialReturnDate,
   vacationMessage: initialMessage,
@@ -75,7 +76,7 @@ export default function VacationModeForm({
       try {
         res = await fetch("/api/seller/vacation", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "X-Setup-Shop": sellerId },
           body: JSON.stringify({
             vacationMode: enabled,
             vacationReturnDate: returnDate || null,

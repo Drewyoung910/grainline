@@ -17,9 +17,11 @@ import {
   advanceSellerOwnerOnboardingStep,
   completeSellerOwnerOnboarding,
   sellerOwnerOnboardingMutationState,
+  sellerOwnerShopSettingsState,
   updateSellerOwnerOnboardingStepOne,
   updateSellerOwnerOnboardingStepTwo,
 } from "@/lib/sellerOwnerPrivateAccess";
+import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { withDbUserContext } from "@/lib/dbUserContext";
 
 type ActionResult = { ok: true } | { ok: false; error: string };
@@ -30,11 +32,14 @@ function actionError(error: unknown): ActionResult {
   if (error instanceof Error && error.message === SELLER_PROFILE_RATE_LIMITED) {
     return { ok: false, error: "Too many profile updates. Try again shortly." };
   }
+  if (error instanceof Error && error.message === "SHOP_CHANGED") {
+    return { ok: false, error: "Your shop changed. Reload this page before continuing." };
+  }
   logServerError(error, { source: "seller_onboarding_action" });
   return { ok: false, error: "We couldn't save that step. Please try again." };
 }
 
-async function getSeller(): Promise<{
+async function getSeller(expectedSellerId: string): Promise<{
   id: string;
   userId: string;
   onboardingStep: number;
@@ -54,6 +59,9 @@ async function getSeller(): Promise<{
 
   const seller = await sellerOwnerOnboardingMutationState(me.id);
   if (!seller) throw new Error("No seller profile");
+  // Always derive authority from the session. A form in another tab can
+  // belong to a previous sign-in even when the new owner has a valid shop.
+  if (seller.id !== expectedSellerId) throw new Error("SHOP_CHANGED");
   return {
     id: seller.id,
     userId: seller.userId,
@@ -64,9 +72,9 @@ async function getSeller(): Promise<{
   };
 }
 
-export async function saveStep1(formData: FormData): Promise<ActionResult> {
+export async function saveStep1(formData: FormData, expectedSellerId: string): Promise<ActionResult> {
   try {
-    const seller = await getSeller();
+    const seller = await getSeller(expectedSellerId);
     const displayName = sanitizeUserName(String(formData.get("displayName") || ""));
     const bio = cleanSellerProfileRichText(formData.get("bio"), SELLER_PROFILE_TEXT_LIMITS.bio);
     const taglineRaw = truncateText(String(formData.get("tagline") || "").trim(), 100);
@@ -118,9 +126,9 @@ export async function saveStep1(formData: FormData): Promise<ActionResult> {
   }
 }
 
-export async function saveStep2(formData: FormData): Promise<ActionResult> {
+export async function saveStep2(formData: FormData, expectedSellerId: string): Promise<ActionResult> {
   try {
-    const seller = await getSeller();
+    const seller = await getSeller(expectedSellerId);
     const yearsRaw = formData.get("yearsInBusiness");
     const yearsNum = yearsRaw ? parseInt(String(yearsRaw), 10) : NaN;
     const yearsInBusiness = !Number.isNaN(yearsNum) ? Math.max(0, Math.min(100, yearsNum)) : null;
@@ -152,9 +160,9 @@ export async function saveStep2(formData: FormData): Promise<ActionResult> {
   }
 }
 
-export async function advanceStep(targetStep: number): Promise<ActionResult> {
+export async function advanceStep(targetStep: number, expectedSellerId: string): Promise<ActionResult> {
   try {
-    const seller = await getSeller();
+    const seller = await getSeller(expectedSellerId);
     const normalizedStep = Math.max(0, Math.min(5, Math.floor(targetStep)));
     if (normalizedStep > seller.onboardingStep + 1) {
       return { ok: false, error: "Complete the current onboarding step first." };
@@ -175,9 +183,9 @@ export async function advanceStep(targetStep: number): Promise<ActionResult> {
   }
 }
 
-export async function completeOnboarding(): Promise<ActionResult> {
+export async function completeOnboarding(expectedSellerId: string): Promise<ActionResult> {
   try {
-    const seller = await getSeller();
+    const seller = await getSeller(expectedSellerId);
     if (seller.onboardingStep < 5) {
       return { ok: false, error: "Finish the current step before completing setup." };
     }
@@ -186,6 +194,10 @@ export async function completeOnboarding(): Promise<ActionResult> {
     }
     if (seller.listingCount < 1) {
       return { ok: false, error: "Create your first listing before completing onboarding." };
+    }
+    const settings = await sellerOwnerShopSettingsState(seller.id, seller.userId);
+    if (!settings || !sellerDeliveryReady(settings)) {
+      return { ok: false, error: "Check your delivery settings before finishing setup." };
     }
     const completed = await withDbUserContext(seller.userId, (tx) =>
       completeSellerOwnerOnboarding(tx, { sellerProfileId: seller.id, userId: seller.userId }),

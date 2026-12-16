@@ -54,3 +54,14 @@ test("the Workshop flags a missing delivery option but not an unknown one", () =
   // A failed read is neither open nor closed.
   assert.deepEqual(workshopShopStatus({ ...status, deliveryReady: null }), { label: "Status unavailable", open: false, unknown: true });
 });
+
+test("setup uses the same origin and rate limits as checkout", () => {
+  for (const shippingFlatRateCents of [-1, 1.5, 500001, NaN]) {
+    assert.equal(sellerDeliveryReady({ ...none, shippingFlatRateCents }), false);
+  }
+  assert.equal(sellerDeliveryReady({ ...none, shippingFlatRateCents: 500000 }), true);
+  for (const key of Object.keys(fullAddress)) {
+    assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, [key]: "  " }), false);
+  }
+  assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, shipFromCountry: null }), true);
+});

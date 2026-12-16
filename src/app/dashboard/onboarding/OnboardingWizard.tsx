@@ -26,12 +26,13 @@ interface Props {
   acceptsCustomOrders: boolean;
   /** Stripe account ID exists (but may not be fully set up) */
   hasStripeAccount: boolean;
-  /** Stripe account is fully onboarded and charges_enabled = true */
+  /** The linked Stripe account can accept charges */
   chargesEnabled: boolean;
+  refreshUnavailable?: boolean;
   stripeReturn?: boolean;
   listingCount: number;
   latestListing: { id: string; title: string; status: string } | null;
-  /** A buyer can get at least one delivery option (flat rate, pickup, or calculated rates). */
+  /** Owner delivery configuration. Individual packages and carrier rates can still be unavailable. */
   deliveryReady: boolean;
 }
 
@@ -52,6 +53,7 @@ export default function OnboardingWizard({
   acceptsCustomOrders,
   hasStripeAccount,
   chargesEnabled,
+  refreshUnavailable = false,
   stripeReturn = false,
   listingCount,
   deliveryReady,
@@ -61,7 +63,10 @@ export default function OnboardingWizard({
   const [step, setStep] = useState(initialStep);
   const [loading, setLoading] = useState(false);
   const [connectingStripe, setConnectingStripe] = useState(false);
-  const [checkingStripe, setCheckingStripe] = useState(stripeReturn && hasStripeAccount && !chargesEnabled);
+  const checkReturn = stripeReturn && hasStripeAccount && !chargesEnabled;
+  const [returnStatus, setReturnStatus] = useState<"checking" | "failed" | "done">("checking");
+  const statusUnavailable = refreshUnavailable || (checkReturn && returnStatus === "failed");
+  const checkingStripe = checkReturn && returnStatus === "checking";
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Summary marks on step 5. Profile and Shop are marked by what was saved
@@ -70,48 +75,58 @@ export default function OnboardingWizard({
   const [completed, setCompleted] = useState({
     step1: profileStepFilled(bio, tagline, avatarImageUrl),
     step2: shopStepFilled(city, state),
-    step3: chargesEnabled,
-    step4: listingCount > 0,
   });
 
   // Step 1 of 4 fills a quarter of the bar.
   const progressPct = Math.round((step / (TOTAL_STEPS - 1)) * 100);
-  const hasListing = listingCount > 0 || completed.step4;
-  const stripeReady = chargesEnabled || completed.step3;
-  const canComplete = stripeReady && listingCount > 0;
+  const hasListing = listingCount > 0;
+  const latestIsDraft = latestListing?.status === "DRAFT";
+  const stripeReady = hasStripeAccount && chargesEnabled;
+  const canComplete = stripeReady && listingCount > 0 && deliveryReady;
   const latestListingTitle = latestListing?.title?.trim() || "Your latest listing";
 
   useEffect(() => {
-    if (!hasStripeAccount || chargesEnabled) return;
-    let cancelled = false;
+    // The page already checked the account. Allow one follow-up for a
+    // hosted return, without spending Connect attempts on ordinary visits.
+    if (!checkReturn) return;
+    const controller = new AbortController();
     async function refreshStripeStatus() {
-      setCheckingStripe(true);
+      setReturnStatus("checking");
       try {
-        const res = await fetch("/api/stripe/connect/status", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as { chargesEnabled?: boolean };
-        if (cancelled) return;
-        if (data.chargesEnabled) {
-          setCompleted((current) => ({ ...current, step3: true }));
+        const res = await fetch("/api/stripe/connect/status", {
+          cache: "no-store",
+          headers: { "X-Setup-Shop": sellerId },
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("Status unavailable");
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (data?.hasStripeAccount !== true || typeof data.chargesEnabled !== "boolean") {
+          throw new Error("Status unavailable");
+        }
+        setReturnStatus("done");
+        if (data.chargesEnabled || refreshUnavailable) {
+          // A browser reply can outlive a link change. Re-read the current
+          // owner's state instead of caching a positive result in the wizard.
           router.replace("/dashboard/onboarding", { scroll: false });
         }
       } catch {
-        // Status refresh is best effort; the Connect button remains available.
-      } finally {
-        if (!cancelled) setCheckingStripe(false);
+        if (!controller.signal.aborted) {
+          setReturnStatus("failed");
+        }
       }
     }
     void refreshStripeStatus();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [chargesEnabled, hasStripeAccount, router, stripeReturn]);
+  }, [checkReturn, refreshUnavailable, router, sellerId]);
 
   async function advance(targetStep: number) {
     setLoading(true);
     setActionError(null);
     try {
-      const result = await advanceStep(targetStep);
+      const result = await advanceStep(targetStep, sellerId);
       if (!result.ok) {
         setActionError(result.error);
         return;
@@ -132,7 +147,7 @@ export default function OnboardingWizard({
     setLoading(true);
     setActionError(null);
     try {
-      const result = await saveStep1(formData);
+      const result = await saveStep1(formData, sellerId);
       if (!result.ok) {
         setActionError(result.error);
         return;
@@ -175,7 +190,7 @@ export default function OnboardingWizard({
     setLoading(true);
     setActionError(null);
     try {
-      const result = await saveStep2(formData);
+      const result = await saveStep2(formData, sellerId);
       if (!result.ok) {
         setActionError(result.error);
         return;
@@ -200,12 +215,12 @@ export default function OnboardingWizard({
     try {
       const res = await fetch("/api/stripe/connect/create", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "X-Setup-Shop": sellerId },
         body: JSON.stringify({ returnUrl: "/dashboard/onboarding?stripe_return=1" }),
       });
       const data = await res.json();
       const redirectUrl = safeStripeRedirectUrl(data.url);
-      if (redirectUrl) {
+      if (res.ok && redirectUrl) {
         window.location.href = redirectUrl;
         return;
       }
@@ -221,12 +236,13 @@ export default function OnboardingWizard({
     setLoading(true);
     setActionError(null);
     try {
-      const result = await completeOnboarding();
+      const result = await completeOnboarding(sellerId);
       if (!result.ok) {
         setActionError(result.error);
         setLoading(false);
       }
     } catch {
+      setActionError("We couldn’t confirm setup. Refresh before trying again.");
       setLoading(false);
     }
   }
@@ -477,12 +493,12 @@ export default function OnboardingWizard({
                   address consent, so this links there instead of duplicating it. */}
               <div className={`rounded-xl px-4 py-3 text-sm ${deliveryReady ? "bg-green-50 text-green-900" : "bg-[#EFEAE0] text-neutral-800"}`}>
                 <p className="font-medium">
-                  {deliveryReady ? "Delivery is set up." : "How will buyers get their order?"}
+                  {deliveryReady ? "Delivery method selected." : "How will buyers get their order?"}
                 </p>
                 <p className="mt-0.5 text-neutral-600">
                   {deliveryReady
-                    ? "Buyers will see your options at checkout."
-                    : "Choose at least one: a flat shipping rate, local pickup, or a ship-from address for live carrier rates. Buyers can't check out until you do."}
+                    ? "For live rates, check the packed weight and dimensions on each listing or set package defaults in Shop settings."
+                    : "Choose a flat rate or local pickup. For live rates, add a ship-from address and the packed weight and dimensions in shop settings or on each piece."}
                 </p>
                 {!deliveryReady && (
                   <a href="/dashboard/seller?section=shipping" className="mt-2 inline-flex font-medium text-[#2C1F1A] underline underline-offset-4">
@@ -567,7 +583,7 @@ export default function OnboardingWizard({
                 <div>
                   <p className="font-medium text-green-800">Stripe Connected</p>
                   <p className="text-sm text-green-700">
-                    You&apos;re all set to receive payouts.
+                    Your shop can accept payments through Stripe.
                   </p>
                 </div>
               </div>
@@ -577,15 +593,17 @@ export default function OnboardingWizard({
                 <div className="flex items-center gap-3 rounded-md bg-amber-50 border border-amber-200 px-4 py-3 mb-3">
                   <span className="text-amber-600 text-lg">⚠</span>
                   <div>
-                    <p className="font-medium text-amber-800">Stripe Setup Incomplete</p>
+                    <p className="font-medium text-amber-800">{statusUnavailable ? "Stripe status unavailable" : "Stripe Setup Incomplete"}</p>
                     <p className="text-sm text-amber-700">
-                      Your Stripe account exists but isn&apos;t fully set up yet.
+                      {statusUnavailable
+                        ? "We couldn’t confirm your payment status. Refresh this page in a few minutes."
+                        : "Your Stripe account is linked but isn’t ready to accept payments yet."}
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={handleConnectStripe}
-                  disabled={connectingStripe || loading}
+                  disabled={connectingStripe || loading || checkingStripe}
                   className="btn btn-primary group inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
                 >
                   {connectingStripe ? "Connecting…" : (
@@ -601,7 +619,7 @@ export default function OnboardingWizard({
               <div className="space-y-3 mb-6">
                 <button
                   onClick={handleConnectStripe}
-                  disabled={connectingStripe || loading}
+                  disabled={connectingStripe || loading || checkingStripe}
                   className="btn btn-primary group inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
                 >
                   {connectingStripe ? "Connecting…" : (
@@ -659,14 +677,14 @@ export default function OnboardingWizard({
               Show buyers what you make. You can always add more later.
             </p>
 
-            {listingCount > 0 || completed.step4 ? (
+            {hasListing ? (
               <>
                 <div className="flex items-center gap-3 rounded-md bg-green-50 border border-green-200 px-4 py-4 mb-6">
                   <span className="text-green-600 text-lg">✓</span>
                   <div>
-                    <p className="font-medium text-green-800">You&apos;ve already listed something.</p>
+                    <p className="font-medium text-green-800">You&apos;ve saved a listing.</p>
                     <p className="text-sm text-green-700">
-                      {listingCount} listing{listingCount !== 1 ? "s" : ""} in your shop.
+                      {listingCount} listing{listingCount !== 1 ? "s" : ""} saved, including drafts.
                     </p>
                   </div>
                 </div>
@@ -688,7 +706,7 @@ export default function OnboardingWizard({
                 <Link
                   href="/dashboard/listings/new"
                   onClick={() => {
-                    void advanceStep(5);
+                    void advanceStep(5, sellerId);
                   }}
                   className="btn btn-primary group mb-3 inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
                 >
@@ -713,14 +731,12 @@ export default function OnboardingWizard({
           <div className="card-section p-8 text-center">
             <div className="flex justify-center mb-4 text-neutral-600"><Store size={48} /></div>
             <h2 className="text-2xl font-semibold font-display mb-2">
-              {canComplete && deliveryReady ? "Your shop is ready" : "Finish your shop setup"}
+              {canComplete ? "Ready to finish setup" : "Finish your shop setup"}
             </h2>
             <p className="text-neutral-600 mb-6">
-              {canComplete && deliveryReady
-                ? "Here's a summary of what you set up:"
-                : canComplete
-                  ? "One more thing: add a way to get pieces to buyers so they can check out."
-                  : "Complete the remaining items below before opening your dashboard."}
+              {canComplete
+                ? "Check your listings in Workshop to see which pieces are live. Drafts stay private until you publish them."
+                : "Check the items below to finish setup. You can still manage existing orders in the Workshop."}
             </p>
 
             <div className="text-left rounded-lg border border-neutral-200 divide-y divide-neutral-100 mb-8 overflow-hidden">
@@ -760,7 +776,7 @@ export default function OnboardingWizard({
                 >
                   {stripeReady ? "✓" : "○"}
                 </span>
-                <span className="text-sm flex-1">Stripe payouts connected</span>
+                <span className="text-sm flex-1">Stripe payments enabled</span>
                 <button
                   type="button"
                   onClick={() => setStep(3)}
@@ -775,8 +791,8 @@ export default function OnboardingWizard({
                 </span>
                 <span className="text-sm flex-1">
                   {deliveryReady
-                    ? "Delivery options set"
-                    : "Delivery options: buyers can't check out until you add a flat rate, local pickup, or your ship-from address"}
+                    ? "Delivery method selected"
+                    : "Choose a flat rate or pickup, or check your ship-from address and package details."}
                 </span>
                 <Link href="/dashboard/seller?section=shipping" className="btn btn-secondary btn-sm shrink-0">
                   {deliveryReady ? "View" : "Set up"}
@@ -793,14 +809,16 @@ export default function OnboardingWizard({
                   {hasListing ? "✓" : "○"}
                 </span>
                 <span className="text-sm flex-1">
-                  {latestListing ? `First listing created: ${latestListingTitle}` : "First listing created"}
+                  {latestListing
+                    ? `${latestIsDraft ? "Latest draft" : "Latest listing"}: ${latestListingTitle}`
+                    : hasListing ? "Listing saved" : "Create your first listing"}
                 </span>
                 {latestListing ? (
                   <Link
                     href={`/dashboard/listings/${latestListing.id}/edit`}
                     className="btn btn-secondary btn-sm"
                   >
-                    Edit
+                    {latestIsDraft ? "Open draft" : "Edit"}
                   </Link>
                 ) : (
                   <button
@@ -814,24 +832,17 @@ export default function OnboardingWizard({
               </div>
             </div>
 
-            {latestListing && !stripeReady && (
-              <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-800">
-                Your draft listing is saved. You can keep editing it while Stripe setup is pending.
-                <Link href={`/dashboard/listings/${latestListing.id}/edit`} className="ml-1 font-semibold underline">
-                  Open draft
-                </Link>
-              </div>
-            )}
-
             {!stripeReady && (
               <>
                 <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                  Stripe payouts are not fully connected yet. Finish Stripe setup before completing onboarding.
+                  {statusUnavailable
+                    ? "We couldn’t check your Stripe connection. Refresh this page to try again."
+                    : "Finish Stripe setup before completing onboarding."}
                 </div>
                 <button
                   type="button"
                   onClick={handleConnectStripe}
-                  disabled={connectingStripe || loading}
+                  disabled={connectingStripe || loading || checkingStripe}
                   className="btn btn-primary group mb-3 inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
                 >
                   {connectingStripe ? "Connecting…" : (
@@ -846,16 +857,21 @@ export default function OnboardingWizard({
 
             <button
               onClick={handleComplete}
-              disabled={loading || !stripeReady || listingCount < 1}
+              disabled={loading || !canComplete}
               className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
             >
               {loading ? "Loading…" : (
                 <>
-                  Go to My Dashboard
+                  Finish setup
                   <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 </>
               )}
             </button>
+            {!canComplete && (
+              <Link href="/dashboard" className="btn btn-secondary w-full mt-3">
+                Go to Workshop
+              </Link>
+            )}
           </div>
         )}
       </div>

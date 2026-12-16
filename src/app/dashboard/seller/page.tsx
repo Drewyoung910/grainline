@@ -3,7 +3,7 @@ import LocalDate from "@/components/LocalDate";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { ensureSeller } from "@/lib/ensureSeller";
+import { ensureSeller, existingSellerForEdit } from "@/lib/ensureSeller";
 import { revalidatePath } from "next/cache";
 import SellerLocationSection from "@/components/SellerLocationSection";
 import VacationModeForm from "./VacationModeForm";
@@ -28,7 +28,8 @@ import {
   sanitizeOptionalE164Phone,
 } from "@/lib/addressFields";
 import { accountAccessPageRedirectPath, ensureUser } from "@/lib/ensureUser";
-import { safeRateLimit, sellerProfileRatelimit } from "@/lib/ratelimit";
+import { hasSupportedStripeLink } from "@/lib/stripeConnectV2State";
+import { safeRateLimit, sellerProfileRatelimit, stripeConnectRatelimit } from "@/lib/ratelimit";
 import { revalidateFooterMetrosCache } from "@/lib/footerMetros";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { ChevronRight } from "@/components/icons";
@@ -46,6 +47,14 @@ import {
   sellerShopSettingsDatabaseErrorMessage,
   validateSellerShippingInput,
 } from "@/lib/sellerShopSettingsInput";
+import {
+  MAX_LISTING_PACKAGE_DIMENSION_IN,
+  MAX_LISTING_PACKAGE_WEIGHT_LB,
+  MIN_SHOP_PACKAGE_VALUE,
+  parseShopPackageInput,
+  storedPackageDimensionCmToIn,
+  storedPackageWeightGramsToLb,
+} from "@/lib/listingPackageInput";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { withDbUserContext } from "@/lib/dbUserContext";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
@@ -53,8 +62,6 @@ import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 import Link from "next/link";
 
 const MAX_SELLER_SHIPPING_MONEY_CENTS = 500_000; // $5,000
-const MAX_DEFAULT_PACKAGE_DIMENSION_IN = 240;
-const MAX_DEFAULT_PACKAGE_WEIGHT_LB = 500;
 type SellerSettingsSection = "operations" | "shipping" | "notifications" | "updates";
 
 const inputClass =
@@ -66,15 +73,6 @@ function shortText(v: unknown, maxLength: number) {
   const s = typeof v === "string" ? sanitizeText(v).slice(0, maxLength).trim() : "";
   return s || null;
 }
-function toBoundedNonNegativeFloat(v: unknown, max: number) {
-  const raw = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : "";
-  // Accept ".5" as well as "0.5".
-  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw)) return null;
-  const n = Number(raw);
-  if (n == null) return null;
-  if (n < 0 || n > max) return null;
-  return n;
-}
 
 async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   "use server";
@@ -84,8 +82,10 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
   if (!success) return { ok: false, error: "Too many shop settings updates. Try again shortly." };
 
-  const { seller } = await ensureSeller();
-
+  const seller = await existingSellerForEdit(userId, formData.get("expectedSellerId"));
+  if (!seller) {
+    return { ok: false, error: "Your shop changed. Reload this page before saving." };
+  }
   const city = shortText(formData.get("city"), 100);
   const state = shortText(formData.get("state"), 50);
   if (containsSlur(`${city}\n${state}`)) return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };
@@ -157,18 +157,13 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   if (!shippingInputResult.ok) return shippingInputResult;
   const { shipFromCountry, preferredCarriers } = shippingInputResult.value;
 
-  // Default package — form accepts inches/lb but DB stores cm/g.
-  // Conversions: 1 in = 2.54 cm; 1 lb = 453.592 g.
-  const inToCm = (v: number | null) => (v == null ? null : Math.round(v * 2.54 * 10) / 10);
-  const lbToG = (v: number | null) => (v == null ? null : Math.round(v * 453.592));
-  const defaultPkgLengthCm = inToCm(toBoundedNonNegativeFloat(formData.get("defaultPkgLengthIn"), MAX_DEFAULT_PACKAGE_DIMENSION_IN));
-  const defaultPkgWidthCm = inToCm(toBoundedNonNegativeFloat(formData.get("defaultPkgWidthIn"), MAX_DEFAULT_PACKAGE_DIMENSION_IN));
-  const defaultPkgHeightCm = inToCm(toBoundedNonNegativeFloat(formData.get("defaultPkgHeightIn"), MAX_DEFAULT_PACKAGE_DIMENSION_IN));
-  const defaultPkgWeightGrams = (() => {
-    const raw = toBoundedNonNegativeFloat(formData.get("defaultPkgWeightLb"), MAX_DEFAULT_PACKAGE_WEIGHT_LB);
-    if (raw == null) return null;
-    return lbToG(raw);
-  })();
+  const parcel = parseShopPackageInput({
+    lengthIn: formData.get("defaultPkgLengthIn"),
+    widthIn: formData.get("defaultPkgWidthIn"),
+    heightIn: formData.get("defaultPkgHeightIn"),
+    weightLb: formData.get("defaultPkgWeightLb"),
+  });
+  if (!parcel.ok) return parcel;
 
   try {
     await withDbUserContext(seller.userId, (client) =>
@@ -191,10 +186,10 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
         shipFromPostal,
         shipFromCountry,
         shipFromPhone,
-        defaultPkgLengthCm,
-        defaultPkgWidthCm,
-        defaultPkgHeightCm,
-        defaultPkgWeightGrams,
+        defaultPkgLengthCm: parcel.value.packagedLengthCm,
+        defaultPkgWidthCm: parcel.value.packagedWidthCm,
+        defaultPkgHeightCm: parcel.value.packagedHeightCm,
+        defaultPkgWeightGrams: parcel.value.packagedWeightGrams,
       }),
     );
   } catch (error) {
@@ -273,7 +268,11 @@ export default async function SellerSettingsPage({
     ? rawSection
     : "operations";
   let currentRow = row;
-  if ((stripeParams.stripe_return != null || stripeParams.onboarded != null) && currentRow?.stripeAccountId) {
+  const supportedLink = hasSupportedStripeLink(row);
+  let refreshUnavailable = false;
+  if (section === "operations" && supportedLink && currentRow?.stripeAccountId
+    && (stripeParams.stripe_return != null || stripeParams.onboarded != null)
+    && (await safeRateLimit(stripeConnectRatelimit, `onboarding:${seller.userId}`)).success) {
     try {
       const { stripe } = await import("@/lib/stripe");
       const account = await stripe.accounts.retrieve(currentRow.stripeAccountId);
@@ -283,13 +282,13 @@ export default async function SellerSettingsPage({
         expectedSellerId: seller.id,
         route: "/dashboard/seller",
       });
-      if (mirrorResult.matched && mirrorResult.sellerId === seller.id) {
-        currentRow = { ...currentRow, chargesEnabled: mirrorResult.chargesEnabled };
-      }
+      if (!mirrorResult.matched || mirrorResult.sellerId !== seller.id) throw new Error("Stripe account link changed");
+      currentRow = { ...currentRow, chargesEnabled: mirrorResult.chargesEnabled };
     } catch (error) {
+      refreshUnavailable = true;
       logServerError(error, {
         source: "seller_stripe_connect_status_refresh",
-        extra: { sellerId: seller.id, stripeAccountId: currentRow.stripeAccountId },
+        extra: { sellerId: seller.id },
       });
     }
   }
@@ -344,14 +343,20 @@ export default async function SellerSettingsPage({
             </p>
           </div>
         )}
-        {currentRow?.chargesEnabled && currentRow?.stripeAccountId ? (
+        {refreshUnavailable ? (
+          <p role="status" className="text-sm text-amber-800">
+            We couldn’t confirm your Stripe connection. Refresh this page in a few minutes.
+          </p>
+        ) : currentRow?.stripeAccountId && !supportedLink ? (
+          <p className="text-sm text-amber-800">Contact support to reconnect your Stripe account.</p>
+        ) : currentRow?.chargesEnabled && supportedLink ? (
           <div className="space-y-3">
             <p className="text-sm text-green-700 font-medium">✓ Stripe Connected</p>
-            <StripeLoginButton hasStripeAccount={true} />
+            <StripeLoginButton hasStripeAccount={true} sellerId={seller.id} />
             {draftCount > 0 && (
               <div className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3">
                 <p className="text-sm text-amber-800 font-medium">
-                  You have {draftCount} draft {draftCount === 1 ? "listing" : "listings"} ready to activate.
+                  You have {draftCount} draft {draftCount === 1 ? "listing" : "listings"} to review before publishing.
                 </p>
                 <a
                   href="/dashboard/listings?status=draft"
@@ -365,24 +370,25 @@ export default async function SellerSettingsPage({
           </div>
         ) : currentRow?.stripeAccountId && !currentRow?.chargesEnabled ? (
           <div className="space-y-3">
-            <p className="text-sm text-amber-700 font-medium">⚠ Stripe setup incomplete</p>
+            <p className="text-sm text-amber-700 font-medium">Stripe payments not enabled</p>
             <p className="text-sm text-neutral-500">
-              You started Stripe setup but didn&apos;t finish. Complete it to receive payouts and publish listings.
+              Check your Stripe account for any steps needed to accept payments.
             </p>
-            <StripeConnectButton />
+            <StripeConnectButton sellerId={seller.id} />
           </div>
         ) : (
           <div className="space-y-3">
             <p className="text-sm text-neutral-500">
               Connect Stripe to receive payouts from your sales.
             </p>
-            <StripeConnectButton />
+            <StripeConnectButton sellerId={seller.id} />
           </div>
         )}
           </section>
 
           {/* Vacation Mode */}
           <VacationModeForm
+            key={seller.id}
             sellerId={seller.id}
             vacationMode={currentRow?.vacationMode ?? false}
             vacationReturnDate={currentRow?.vacationReturnDate ?? null}
@@ -392,7 +398,8 @@ export default async function SellerSettingsPage({
       )}
 
       {section === "shipping" && (
-        <ActionForm action={updateSellerProfile} preserveOnError warnOnUnsavedChanges className="card-section space-y-6 p-6">
+        <ActionForm action={updateSellerProfile} key={seller.id} preserveOnError warnOnUnsavedChanges className="card-section space-y-6 p-6">
+          <input type="hidden" name="expectedSellerId" value={seller.id} />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="seller-city" className="block text-sm font-medium text-neutral-700 mb-1">City</label>
@@ -540,7 +547,7 @@ export default async function SellerSettingsPage({
         <div className="border-t border-neutral-100 pt-4 space-y-3">
           <h2 className="text-lg font-semibold font-display">Default package size</h2>
           <p className="text-xs text-neutral-500">
-            Used for live carrier quotes when a listing doesn&apos;t specify its own packaged dimensions and weight.
+            Enter measurements for one packed item. Each blank measurement on a listing uses its shop default. Leave a field empty to clear that default.
           </p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <label className="space-y-1">
@@ -551,15 +558,11 @@ export default async function SellerSettingsPage({
                 type="number"
                 inputMode="decimal"
                 step="any"
-                min="0"
-                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                min={MIN_SHOP_PACKAGE_VALUE}
+                max={MAX_LISTING_PACKAGE_DIMENSION_IN}
                 placeholder="Length (in)"
                 autoComplete="off"
-                defaultValue={
-                  currentRow?.defaultPkgLengthCm != null
-                    ? Math.round((currentRow.defaultPkgLengthCm / 2.54) * 10) / 10
-                    : ""
-                }
+                defaultValue={storedPackageDimensionCmToIn(currentRow?.defaultPkgLengthCm) ?? ""}
                 className={inputClass}
               />
             </label>
@@ -571,15 +574,11 @@ export default async function SellerSettingsPage({
                 type="number"
                 inputMode="decimal"
                 step="any"
-                min="0"
-                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                min={MIN_SHOP_PACKAGE_VALUE}
+                max={MAX_LISTING_PACKAGE_DIMENSION_IN}
                 placeholder="Width (in)"
                 autoComplete="off"
-                defaultValue={
-                  currentRow?.defaultPkgWidthCm != null
-                    ? Math.round((currentRow.defaultPkgWidthCm / 2.54) * 10) / 10
-                    : ""
-                }
+                defaultValue={storedPackageDimensionCmToIn(currentRow?.defaultPkgWidthCm) ?? ""}
                 className={inputClass}
               />
             </label>
@@ -591,15 +590,11 @@ export default async function SellerSettingsPage({
                 type="number"
                 inputMode="decimal"
                 step="any"
-                min="0"
-                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                min={MIN_SHOP_PACKAGE_VALUE}
+                max={MAX_LISTING_PACKAGE_DIMENSION_IN}
                 placeholder="Height (in)"
                 autoComplete="off"
-                defaultValue={
-                  currentRow?.defaultPkgHeightCm != null
-                    ? Math.round((currentRow.defaultPkgHeightCm / 2.54) * 10) / 10
-                    : ""
-                }
+                defaultValue={storedPackageDimensionCmToIn(currentRow?.defaultPkgHeightCm) ?? ""}
                 className={inputClass}
               />
             </label>
@@ -611,15 +606,11 @@ export default async function SellerSettingsPage({
                 type="number"
                 inputMode="decimal"
                 step="any"
-                min="0"
-                max={MAX_DEFAULT_PACKAGE_WEIGHT_LB}
+                min={MIN_SHOP_PACKAGE_VALUE}
+                max={MAX_LISTING_PACKAGE_WEIGHT_LB}
                 placeholder="Weight (lb)"
                 autoComplete="off"
-                defaultValue={
-                  currentRow?.defaultPkgWeightGrams != null
-                    ? Math.round((currentRow.defaultPkgWeightGrams / 453.592) * 10) / 10
-                    : ""
-                }
+                defaultValue={storedPackageWeightGramsToLb(currentRow?.defaultPkgWeightGrams) ?? ""}
                 className={inputClass}
               />
             </label>

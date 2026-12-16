@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-function setup({ completed = true, step = 5, count = 1, chargesEnabled = true, banned = false } = {}) {
+function setup({ completed = true, step = 5, count = 1, chargesEnabled = true, banned = false, settings = { allowLocalPickup: true } } = {}) {
   const calls = [];
   const tx = {
     async $queryRaw(sql, ...values) {
@@ -13,6 +14,7 @@ function setup({ completed = true, step = 5, count = 1, chargesEnabled = true, b
   };
   const owner = loadWithStubs("src/lib/sellerOwnerPrivateAccess.ts");
   const actions = loadWithStubs("src/app/dashboard/onboarding/actions.ts", {
+    "@/lib/sellerDeliveryReadiness": delivery,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "auth-1" }) },
     "next/navigation": { redirect(path) { throw new Error("redirect:" + path); } },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
@@ -25,17 +27,21 @@ function setup({ completed = true, step = 5, count = 1, chargesEnabled = true, b
     },
     "@/lib/sellerOwnerPrivateAccess": {
       ...owner,
+      sellerOwnerShopSettingsState: async (id, userId) => {
+        assert.deepEqual([id, userId], ["seller", "owner"]);
+        return settings;
+      },
       sellerOwnerOnboardingMutationState: async () => ({
         userId: "owner", id: "seller", onboardingStep: step, chargesEnabled, _count: { listings: count },
       }),
     },
   });
-  return { run: actions.completeOnboarding, calls };
+  return { run: () => actions.completeOnboarding("seller"), actions, calls };
 }
 
 test("the server derives the owner and writes only on the actor transaction", async () => {
   const { run, calls } = setup();
-  await assert.rejects(run("someone-else"), /redirect:\/dashboard/);
+  await assert.rejects(run(), /redirect:\/dashboard/);
   assert.deepEqual(calls, ["owner", ["owner", "seller"]]);
 });
 
@@ -58,4 +64,28 @@ test("setup cannot skip the account, payment, listing or step checks", async () 
     assert.equal((await run()).ok, false);
     assert.deepEqual(calls, []);
   }
+});
+
+test("a missing or removed delivery method blocks stale completions without a write", async () => {
+  for (const settings of [null, { allowLocalPickup: false, shippingFlatRateCents: null }]) {
+    const { run, calls } = setup({ settings });
+    assert.match((await run()).error, /delivery settings/);
+    assert.deepEqual(calls, []);
+  }
+  const { run } = setup({ settings: { shippingFlatRateCents: 0 } });
+  await assert.rejects(run(), /redirect:\/dashboard/);
+});
+
+test("setup cannot apply another tab’s profile, shop, progress or completion to the current account", async () => {
+  const { actions, calls } = setup();
+  for (const id of [undefined, "previous-shop"]) {
+    for (const result of [
+      await actions.saveStep1(new FormData(), id), await actions.saveStep2(new FormData(), id),
+      await actions.advanceStep(4, id), await actions.completeOnboarding(id),
+    ]) {
+      assert.equal(result.ok, false);
+      assert.match(result.error, /shop changed/i);
+    }
+  }
+  assert.deepEqual(calls, []);
 });

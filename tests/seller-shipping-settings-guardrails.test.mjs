@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as packageInput from "../src/lib/listingPackageInput.ts";
+import * as settingsInput from "../src/lib/sellerShopSettingsInput.ts";
 
 const sellerSettings = readFileSync("src/app/dashboard/seller/page.tsx", "utf8");
 
@@ -28,29 +31,70 @@ describe("seller shipping settings guardrails", () => {
     assert.match(sellerSettings, /used if the carrier quote provider is temporarily unavailable\./);
   });
 
-  it("drops negative or extreme package defaults before Prisma writes", () => {
-    assert.match(sellerSettings, /const MAX_DEFAULT_PACKAGE_DIMENSION_IN = 240/);
-    assert.match(sellerSettings, /const MAX_DEFAULT_PACKAGE_WEIGHT_LB = 500/);
-    assert.match(sellerSettings, /max=\{MAX_DEFAULT_PACKAGE_DIMENSION_IN\}/);
-    assert.match(sellerSettings, /max=\{MAX_DEFAULT_PACKAGE_WEIGHT_LB\}/);
-    assert.match(sellerSettings, /function toBoundedNonNegativeFloat\(v: unknown, max: number\)/);
-    // Plain decimals only (".5" is allowed); signs and exponents are refused.
-    assert.match(sellerSettings, /if \(!\/\^\(\?:\\d\+\(\?:\\\.\\d\+\)\?\|\\\.\\d\+\)\$\/\.test\(raw\)\) return null;/);
-    assert.match(
-      sellerSettings,
-      /toBoundedNonNegativeFloat\(formData\.get\("defaultPkgLengthIn"\), MAX_DEFAULT_PACKAGE_DIMENSION_IN\)/,
-    );
-    assert.match(
-      sellerSettings,
-      /toBoundedNonNegativeFloat\(formData\.get\("defaultPkgWidthIn"\), MAX_DEFAULT_PACKAGE_DIMENSION_IN\)/,
-    );
-    assert.match(
-      sellerSettings,
-      /toBoundedNonNegativeFloat\(formData\.get\("defaultPkgHeightIn"\), MAX_DEFAULT_PACKAGE_DIMENSION_IN\)/,
-    );
-    assert.match(
-      sellerSettings,
-      /toBoundedNonNegativeFloat\(formData\.get\("defaultPkgWeightLb"\), MAX_DEFAULT_PACKAGE_WEIGHT_LB\)/,
-    );
+  it("keeps package defaults through a real shop form render and save, and rejects invalid edits before writing", async () => {
+    const writes = [];
+    const row = { defaultPkgLengthCm: 31.1, defaultPkgWidthCm: 94.3, defaultPkgHeightCm: 0.3, defaultPkgWeightGrams: 5557 };
+    const owner = loadWithStubs("src/lib/ensureSeller.ts", {
+      "@/lib/userIdentityAccess": { userClerkGate: (_, clerk) => clerk === "clerk" ? { id: "maker" } : null },
+      "@/lib/sellerProfileOwnerAccess": {
+        sellerOwnerCore: (id) => id === "maker" ? { sellerProfileId: "shop" } : null,
+        sellerOwnerBootstrap: () => assert.fail("a save must not create a shop"),
+      },
+    });
+    const page = loadWithStubs("src/app/dashboard/seller/page.tsx", {
+      "@clerk/nextjs/server": { auth: () => ({ userId: "clerk" }) },
+      "@/lib/ensureSeller": { ...owner, ensureSeller: () => ({ seller: { id: "shop", userId: "maker" } }) },
+      "@/lib/ensureUser": { ensureUser: () => ({ id: "maker" }) },
+      "@/lib/listingOwnerAccess": { listingOwnerCounts: async () => ({ draftCount: 0 }) },
+      "@/lib/listingPackageInput": packageInput,
+      "@/lib/sellerShopSettingsInput": settingsInput,
+      "@/lib/dbUserContext": { withDbUserContext: (actor, fn) => fn({ actor }) },
+      "@/lib/sellerOwnerPrivateAccess": {
+        sellerOwnerShopSettingsState: () => row,
+        updateSellerOwnerShopSettings: (tx, data) => writes.push({ ...data, actor: tx.actor }),
+      },
+      "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+    }).default;
+    const tree = await page({ searchParams: Promise.resolve({ section: "shipping" }) });
+    const inputs = new Map();
+    let action, expectedSellerId;
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node?.props) return;
+      if (node.props.name === "expectedSellerId") expectedSellerId = node.props.value;
+      if (node.props.action) action = node.props.action;
+      if (node.props.name?.startsWith("defaultPkg")) inputs.set(node.props.name, node.props);
+      visit(node.props.children);
+    }
+    visit(tree);
+    const form = new FormData();
+    assert.equal(inputs.size, 4);
+    assert.equal(expectedSellerId, "shop");
+    form.set("expectedSellerId", "previous-shop");
+    const stale = await action(null, form);
+    assert.equal(stale.ok, false);
+    assert.match(stale.error, /shop changed/i);
+    assert.equal(writes.length, 0);
+    form.set("expectedSellerId", expectedSellerId);
+    for (const [key, props] of inputs) {
+      assert.equal(props.min, 0.002);
+      assert.equal(props.max, key === "defaultPkgWeightLb" ? 500 : 240);
+      form.set(key, String(props.defaultValue));
+    }
+    assert.deepEqual(await action(null, form), { ok: true });
+    assert.equal(writes[0].actor, "maker");
+    for (const [key, metric] of Object.entries(row)) assert.equal(writes[0][key], metric, key);
+    for (const [key, props] of inputs) {
+      for (const invalid of ["-1", "0", "0.001", "+1", "1e2", "5lb", String(props.max + 1)]) {
+        form.set(key, invalid);
+        assert.equal((await action(null, form)).ok, false, key + invalid);
+      }
+      form.set(key, "");
+    }
+    assert.equal(writes.length, 1);
+    form.set("defaultPkgWeightLb", ".5");
+    assert.deepEqual(await action(null, form), { ok: true });
+    assert.equal(writes[1].defaultPkgWeightGrams, 227);
+    assert.equal(writes[1].defaultPkgLengthCm, null);
   });
 });

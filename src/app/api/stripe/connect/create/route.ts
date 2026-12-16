@@ -46,6 +46,9 @@ export async function POST(req: Request) {
   }
 
   const seller = await sellerStripeOwnerState(me.id);
+  if (seller && req.headers.get("X-Setup-Shop") !== seller.id) {
+    return privateJson({ error: "Your shop changed. Reload this page before continuing." }, { status: HTTP_STATUS.CONFLICT });
+  }
   if (!seller) return privateJson({ error: "Seller profile not found" }, { status: HTTP_STATUS.NOT_FOUND });
 
   // Optional custom return URL (used by onboarding wizard)

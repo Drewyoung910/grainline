@@ -3,7 +3,7 @@ import * as React from "react";
 import { safeStripeRedirectUrl } from "@/lib/stripeRedirect";
 import { ChevronRight } from "@/components/icons";
 
-export default function StripeLoginButton({ hasStripeAccount }: { hasStripeAccount: boolean }) {
+export default function StripeLoginButton({ hasStripeAccount, sellerId }: { hasStripeAccount: boolean; sellerId: string }) {
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -23,10 +23,10 @@ export default function StripeLoginButton({ hasStripeAccount }: { hasStripeAccou
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/stripe/connect/login-link", { method: "POST" });
+      const res = await fetch("/api/stripe/connect/login-link", { method: "POST", headers: { "X-Setup-Shop": sellerId } });
       const data = await res.json().catch(() => ({}));
       const redirectUrl = safeStripeRedirectUrl(data.url);
-      if (redirectUrl) {
+      if (res.ok && redirectUrl) {
         window.open(redirectUrl, "_blank", "noopener,noreferrer");
       } else {
         // Keep the server's own explanation (for example, an older account
