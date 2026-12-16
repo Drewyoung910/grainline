@@ -563,6 +563,7 @@ export default function PrivacyPage() {
             <li><strong>Cloudflare security cookies (__cf_bm):</strong> Set by Cloudflare to distinguish humans from bots and protect against DDoS attacks. Expires after 30 minutes of inactivity.</li>
             <li><strong>Stripe cookies:</strong> Set by Stripe&apos;s client-side library (Stripe.js) on pages with payment functionality for fraud prevention and payment processing. Governed by Stripe&apos;s Cookie Policy.</li>
             <li><strong>Grainline rate-limiting cookies:</strong> httpOnly cookies that store up to 50 recently viewed or clicked listing IDs to prevent duplicate tracking counts. Expire within 24 hours.</li>
+            <li><strong>Cart gift drafts.</strong> We use your browser&apos;s session storage to keep gift notes and wrapping choices when you reload the cart. Signed-in drafts include an account identifier so we can check whose draft to show. A guest draft can follow you when you sign in on that tab.</li>
             <li><strong>Grainline recent-search history:</strong> Up to 5 of your recent searches, kept in your browser&apos;s local storage so the search box can offer them again. The list stays on your device and is cleared when you sign out or clear it from the search box.</li>
             <li><strong>Grainline recently-viewed cookie:</strong> Client-side cookie containing listing IDs (up to 10) for your browsing history display. Expires after 30 days. Contains only listing identifiers — no personal information.</li>
           </ul>
