@@ -33,17 +33,50 @@ export function checkoutSuccessSessionIds(input: {
   };
 }
 
+// Keep the primary even on very large carts. A partial link limits discovery
+// to the supplied IDs. Every payment still needs independent verification.
+export function checkoutReceiptPath(sessionId: string, sessionIds: readonly string[], partial = false) {
+  if (!isCheckoutSessionId(sessionId)) return "/account/orders";
+  const handles = sessionIds.filter(isCheckoutSessionId);
+  const bounded = checkoutSuccessSessionIds({ sessionId, sessionIds: handles.join(",") });
+  const params = new URLSearchParams({ session_id: sessionId });
+  const others = bounded.sessionIds.filter(id => id !== sessionId);
+  if (others.length) params.set("session_ids", others.join(","));
+  if (partial || handles.length !== sessionIds.length || bounded.truncatedCount > 0) params.set("partial", "1");
+  return `/checkout/success?${params}`;
+}
+
 // A repeated query parameter reaches the page as an array.
 export function checkoutSuccessParams(params: {
   session_id?: string | string[];
   session_ids?: string | string[];
+  partial?: string | string[];
 } | null | undefined) {
   const rawSessionId = params?.session_id;
   const rawSessionIds = params?.session_ids;
-  const primary = Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId;
+  const sessionId = Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId;
+  const sessionIds = Array.isArray(rawSessionIds) ? rawSessionIds.join(",") : rawSessionIds;
+  // Repeated primaries never authorize extra reads. Preserve uncertainty
+  // across sign-in if a link conflicts or drops an unreadable session.
+  const partial = Array.isArray(params?.partial) ? params.partial.includes("1") : params?.partial === "1";
+  const conflicting = Array.isArray(rawSessionId) && rawSessionId.some(id => id !== sessionId);
+  const malformed = sessionIds?.split(",").some(id => id.trim() && !isCheckoutSessionId(id.trim()));
+  return { sessionId: isCheckoutSessionId(sessionId) ? sessionId : undefined, sessionIds, partial: partial || conflicting || Boolean(malformed) };
+}
+
+// Both the receipt page and the earlier authentication redirect must use
+// the same primary, group budget and partial hint. Ownership is checked
+// separately on the server after sign-in.
+export function resolveCheckoutReceipt(params: Parameters<typeof checkoutSuccessParams>[0]) {
+  const { sessionId, sessionIds, partial } = checkoutSuccessParams(params);
+  if (!isCheckoutSessionId(sessionId)) return null;
+  const bounded = checkoutSuccessSessionIds({ sessionId, sessionIds });
+  const incomplete = partial || bounded.truncatedCount > 0;
   return {
-    sessionId: isCheckoutSessionId(primary) ? primary : undefined,
-    sessionIds: Array.isArray(rawSessionIds) ? rawSessionIds.join(",") : rawSessionIds,
+    sessionId,
+    ...bounded,
+    partial: incomplete,
+    path: checkoutReceiptPath(sessionId, bounded.sessionIds, incomplete),
   };
 }
 
