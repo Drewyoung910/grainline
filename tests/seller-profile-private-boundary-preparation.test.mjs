@@ -290,9 +290,9 @@ describe("SellerProfile private-boundary additive preparation", () => {
     assert.match(checkoutAppAuthorityMigration, /JOIN public\."SellerProfilePrivate"/);
     assert.doesNotMatch(checkoutAppAuthorityMigration, /GRANT\s+(?:SELECT|INSERT|UPDATE|DELETE)[\s\S]*SellerProfilePrivate/i);
     assert.match(provisioning, /public\."grainline_seller_checkout_private_state"\(text, text, text, text\)/);
-    for (const source of [singleCheckout, singleCheckoutResume]) {
-      assert.match(source, /sellerCheckoutPrivateState\(\{/);
-    }
+    assert.match(singleCheckout, /const sellerContext = \{\s*buyerUserId: me\.id,\s*sellerProfileId: listing\.sellerId,\s*cartId: null,\s*listingId: listing\.id,/);
+    assert.match(singleCheckout, /sellerCheckoutPrivateState\(sellerContext\)/);
+    assert.match(singleCheckoutResume, /sellerCheckoutPrivateState\(\{/);
   });
 
   it("centralizes staff Guild private state behind one compatibility boundary", () => {

@@ -54,6 +54,7 @@ export default function BuyNowButton(props: Props) {
 }
 
 function BuyNowForViewer({
+  viewerId,
   listingId,
   listingTitle,
   listingImageUrl,
@@ -108,6 +109,7 @@ function BuyNowForViewer({
 
       {hasOpened && (
         <BuyNowCheckoutModal
+          viewerId={viewerId}
           listingId={listingId}
           listingTitle={listingTitle}
           listingImageUrl={listingImageUrl}

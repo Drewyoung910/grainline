@@ -1,3 +1,10 @@
+import { loadWithStubs } from "./load-with-stubs.mjs";
+import * as checkoutRequest from "../../src/lib/checkoutRequest.ts";
+import * as shippingState from "../../src/lib/shippingQuoteState.ts";
+import * as orderItemSnapshot from "../../src/lib/orderItemSnapshot.ts";
+import * as listingVariants from "../../src/lib/listingVariants.ts";
+import * as stockMutationState from "../../src/lib/stockMutationState.ts";
+import * as checkoutShippingOption from "../../src/lib/checkoutShippingOption.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
@@ -14,12 +21,17 @@ export function checkoutRouteFixture(path, {
   listingType = "IN_STOCK",
   createSession,
   listingOverrides = {},
+  cartItems,
+  shippingToken,
+  carrierPolicy = { preferredCarriers: [], useCalculatedShipping: true, shippingFlatRateCents: null },
   existingLock = null,
   payloadHash = () => "hash",
   reserveError = null,
   transactionsEnabled = true,
 } = {}) {
   const state = {
+    lockReads: 0,
+    sellerReads: 0,
     reservations: 0,
     aborts: 0,
     lockReleases: 0,
@@ -43,7 +55,20 @@ export function checkoutRouteFixture(path, {
     return { id: "reservation" };
   };
   const session = { id: "cs_test", client_secret: "cs_test_secret_x" };
+  state.policyReads = [];
+  const shippingAccess = loadWithStubs("src/lib/sellerShippingPrivateAccess.ts", {
+    "./shippingQuoteState.ts": shippingState,
+    "@/lib/db": { prisma: { $queryRaw: async (sql, ...values) => {
+      state.policyReads.push({ sql: sql.join("?"), values });
+      return carrierPolicy === null ? [] : [carrierPolicy];
+    } } },
+  });
   const dependencies = {
+    "@/lib/checkoutRequest": checkoutRequest,
+    "@/lib/sellerShippingPrivateAccess": shippingAccess,
+    "@/lib/stockMutationState": stockMutationState,
+    "@/lib/checkoutShippingOption": checkoutShippingOption,
+
     zod: require("zod"),
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer", email: "b@example.test" }) },
@@ -71,19 +96,19 @@ export function checkoutRouteFixture(path, {
     },
     "@/lib/addressFields": { normalizeCheckoutShippingAddress: (address) => address },
     "@/lib/usStates": { normalizeUsState: (value) => value },
-    "@/lib/shipping-token": {
+    "@/lib/shipping-token": shippingToken ?? {
       shippingRateExpiresAtIsTooFarFuture: () => false,
       shippingRateSubjectHash: () => "subject",
       verifyRate: () => ({ ok: true }),
     },
-    "@/lib/shippingQuoteState": { isPickupRateObjectId: () => false },
+    "@/lib/shippingQuoteState": shippingState,
     "@/lib/stripeWebhookState": { SHIPPING_ESTIMATED_DAYS_MAX: 60 },
     "@/types/checkout": { isFallbackRate: () => false },
     "@/lib/sellerTransactionAccess": { sellerSingleCheckoutSource: async () => listing },
     "@/lib/cartOwnerAccess": {
       ownerCartForCheckoutSeller: async () => ({
         id: "cart",
-        items: [{
+        items: cartItems ?? [{
           id: "line", listingId: listing.id, quantity: 1, priceCents: 5000, priceVersion: 1,
           selectedVariantOptionIds: [], listing,
         }],
@@ -93,9 +118,9 @@ export function checkoutRouteFixture(path, {
     "@/lib/sellerOrderState": { sellerOrderBlockReason: () => null, sellerOrderBlockMessage: () => "" },
     "@/lib/checkoutBlockState": { checkoutPairIsBlocked: async () => false, CHECKOUT_PAIR_UNAVAILABLE_MESSAGE: "" },
     "@/lib/sellerCheckoutPrivateAccess": {
-      sellerCheckoutPrivateState: async () => ({ stripeAccountId: "acct" }),
+      sellerCheckoutPrivateState: async () => { state.sellerReads++; return { stripeAccountId: "acct" }; },
     },
-    "@/lib/listingVariants": {
+    "@/lib/listingVariants": shippingToken ? listingVariants : {
       resolveListingVariantSelection: () => ({
         ok: true, variantAdjustCents: 0, variantKey: "", selectedVariantLabels: [], selectedVariantsSnapshot: [],
       }),
@@ -110,7 +135,7 @@ export function checkoutRouteFixture(path, {
       cartCheckoutLockKey: () => "lock",
       checkoutPayloadHash: payloadHash,
       checkoutSessionCreateIdempotencyKey: () => "key",
-      getCheckoutLock: async () => existingLock,
+      getCheckoutLock: async () => { state.lockReads++; return existingLock; },
       acquireCheckoutLock: async () => "owner",
       markCheckoutLockReady: async () => true,
       releaseCheckoutLock: async () => true,
@@ -156,7 +181,7 @@ export function checkoutRouteFixture(path, {
       },
     },
     "@/lib/stripeStatementDescriptor": { stripeStatementDescriptorSuffix: () => "MAKER" },
-    "@/lib/orderItemSnapshot": {
+    "@/lib/orderItemSnapshot": shippingToken ? orderItemSnapshot : {
       buyNowListingProductMetadata: () => ({}),
       checkoutShippingPackageMetadata: () => ({}),
     },
@@ -186,8 +211,9 @@ export function checkoutRouteFixture(path, {
   };
   return {
     state,
-    post: (fields = {}) => exports.POST(new Request("https://example.test/checkout", {
+    post: (fields = {}, headers = {}) => exports.POST(new Request("https://example.test/checkout", {
       method: "POST",
+      headers,
       body: JSON.stringify({ ...body, ...fields }),
     })),
   };

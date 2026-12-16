@@ -243,7 +243,8 @@ describe("shipping rate tokens", () => {
     assert.match(quoteRoute, /subjectHash = shippingRateSubjectHash\(\{/);
     assert.match(quoteRoute, /subjectHash,/);
     assert.match(quoteRoute, /token,\s*expiresAt,\s*subjectHash,/s);
-    assert.match(selector, /quoteBodyExtra\?: Record<string, string \| number \| string\[\]>/);
+    assert.match(selector, /reviewedCart: \{ id: string; quantity: number; priceVersion: number \}\[\]/);
+    assert.match(readFileSync("src/app/cart/page.tsx", "utf8"), /reviewedCart: g\.items\.map/);
     assert.match(
       buyNowModal,
       /quoteBodyExtra=\{\{\s*mode: "single",\s*listingId,\s*quantity,\s*selectedVariantOptionIds,\s*\}\}/s,
@@ -281,7 +282,7 @@ describe("shipping rate tokens", () => {
     assert.match(shippingState, /export function isPickupRateObjectId/);
 
     for (const source of [sellerCheckout, singleCheckout]) {
-      assert.match(source, /import \{ isPickupRateObjectId \} from "@\/lib\/shippingQuoteState"/);
+      assert.match(source, /import \{ isPickupRateObjectId, sellerShippingRateChanged \} from "@\/lib\/shippingQuoteState"/);
       assert.match(source, /if \(isPickupRateObjectId\(body\.selectedRate\.objectId\) && !/);
       assert.match(source, /Local pickup is no longer available for this seller/);
     }
@@ -313,13 +314,8 @@ describe("shipping rate tokens", () => {
 
   it("returns the explicit pickup-only warning when Shippo fails", () => {
     const quoteRoute = readFileSync("src/app/api/shipping/quote/route.ts", "utf8");
-    const catchBranch = quoteRoute.slice(
-      quoteRoute.indexOf('source: "shipping_quote_shippo_fallback"'),
-      quoteRoute.indexOf("let fallbackShippingCents", quoteRoute.indexOf('source: "shipping_quote_shippo_fallback"')),
-    );
-
-    assert.match(catchBranch, /sellerShippingPolicy\.configuredRate === null && sellerAllowsPickup/);
-    assert.match(catchBranch, /return pickupOnlyResponse/);
+    assert.match(quoteRoute, /if \(sellerAllowsPickup\) \{\s*outcome = "pickup";\s*return pickupOnlyResponse/);
+    assert.match(quoteRoute, /await singleParcelFallback\("shipping_quote_fallback_config"\)/);
   });
 
   it("refreshes visible shipping rates before their signed tokens expire", () => {

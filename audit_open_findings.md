@@ -1,5 +1,11 @@
 # Grainline Open Audit Findings
 
+## 2026-12-15 — Shipping quote and checkout integration
+
+- Cart and Buy Now now share the payment shipping option. Check the viewer, current package, maker prices, pickup eligibility and carrier policies before new payments. Preserve existing session recovery. Require explicit pickup and refresh rejected shipping choices. A malformed carrier price is not an outage.
+- In the isolated unit-plan tests two 45,360 g pieces use one 45,360 g quote and charge twice its price. Never reuse a checkout quote to purchase a label. Separate box sizes require a common service. The six-size limit applies only to per-unit calculated prices.
+- 1,021 local checks passed across 81 files with synthetic carrier and payment replies. Type checking and scoped lint passed. No live provider test. Release stage remains legacy. Do not change it until the package database authority, per-box fulfillment, participant tracking, refunds, seller recovery and compatibility checks have passed. No schema, grant, provider or production changes in this step.
+
 ## 2026-12-15 — Cart quantity integration
 
 - Preserve explicit price review on repeated adds and quantity changes. Compare the buyer's expected quantity under the owner-scoped line lock before writing, including removal. Allow reductions when options share an exhausted stock pool.

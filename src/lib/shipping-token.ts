@@ -1,6 +1,9 @@
+import { packageStage } from "./packageStage.mjs";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { MAX_ORDER_RATE_ID_LENGTH, SHIPPING_RATE_TOKEN_TTL_SECONDS, titleImpliesLocalPickup } from "./shippingRateBounds.ts";
+import { isPickupRateObjectId } from "./shippingQuoteState.ts";
 
-export const SHIPPING_RATE_TOKEN_TTL_SECONDS = 30 * 60;
+export { SHIPPING_RATE_TOKEN_TTL_SECONDS };
 export const SHIPPING_RATE_FUTURE_SKEW_SECONDS = 5 * 60;
 
 // Fail loudly if secret is missing.
@@ -102,6 +105,8 @@ export type SignedRateFields = {
   subjectHash?: string | null;
 };
 
+export const { PACKAGE_FULFILLMENT, PER_UNIT_SHIPPING, PACKAGE_QUOTES_PAUSED } = packageStage;
+
 export function shippingRateSubjectHash(value: unknown): string {
   return createHash("sha256")
     .update(JSON.stringify(value))
@@ -131,7 +136,7 @@ export type VerifyRateResult =
   | { ok: false; error: string; status: 400 | 422 };
 
 export function verifyRate(
-  fields: SignedRateFields,
+  fields: SignedRateFields & { expectUnitPackages?: boolean },
   token: string,
   expiresAt: number,
   nowSeconds = Math.floor(Date.now() / 1000),
@@ -194,6 +199,22 @@ export function verifyRate(
       ok: false,
       error: "Invalid shipping rate.",
       status: 400,
+    };
+  }
+
+  // Older tabs can still present a correctly signed but unfulfillable offer.
+  // Checkout derives the expected plan from the current basket and release
+  // stage. Keep the accepted IDs aligned with grainline_package_seed.
+  const pickup = isPickupRateObjectId(fields.objectId);
+  const packageMismatch = fields.expectUnitPackages && !pickup
+    ? !/^quote-only:unit-v1:([A-Za-z0-9_-]{32}|seller-flat|seller-free)$/.test(fields.objectId)
+    : fields.objectId.startsWith("quote-only:unit-v1:");
+  if (packageMismatch || fields.objectId.length > MAX_ORDER_RATE_ID_LENGTH ||
+      titleImpliesLocalPickup(fields.displayName) !== pickup) {
+    return {
+      ok: false,
+      error: "Please go back and select a new shipping option.",
+      status: 422,
     };
   }
 

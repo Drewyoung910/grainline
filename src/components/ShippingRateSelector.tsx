@@ -1,5 +1,7 @@
 "use client";
 
+import { checkoutViewerHeaders } from "@/lib/checkoutRequest";
+
 import { useState, useEffect, useRef } from "react";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -27,6 +29,8 @@ function rateTitle(rate: SelectedShippingRate): string {
 }
 
 type Props = {
+  viewerId: string | null;
+  quoteRevision?: number;
   sellerId: string;
   sellerDisplayName: string;
   address: ShippingAddress;
@@ -35,7 +39,9 @@ type Props = {
   // Optional: extra fields merged into quote body.
   // For Buy Now: { mode: "single", listingId: "xxx", quantity: 2 }
   // Omit for cart (default cart behavior preserved).
-  quoteBodyExtra?: Record<string, string | number | string[]>;
+  quoteBodyExtra?:
+    | { mode: "single"; listingId: string; quantity: number; selectedVariantOptionIds: string[] }
+    | { reviewedCart: { id: string; quantity: number; priceVersion: number }[] };
   /** Locks the choice while checkout is being prepared with it. A scheduled
    * re-quote waits until then, so it can't swap the rate under the session. */
   disabled?: boolean;
@@ -57,6 +63,8 @@ function toSelectedRate(r: QuoteRate): SelectedShippingRate {
 }
 
 export default function ShippingRateSelector({
+  viewerId,
+  quoteRevision = 0,
   sellerId,
   sellerDisplayName,
   address,
@@ -130,7 +138,7 @@ export default function ShippingRateSelector({
       try {
         const res = await fetch("/api/shipping/quote", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { ...checkoutViewerHeaders(viewerId), "Content-Type": "application/json" },
           signal: ac.signal,
           body: JSON.stringify({
             mode: "cart",
@@ -226,7 +234,7 @@ export default function ShippingRateSelector({
       if (refreshTimer) clearTimeout(refreshTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sellerId, address.postalCode, address.state, address.city, quoteBodyStr, requestRevision]);
+  }, [viewerId, quoteRevision, sellerId, address.postalCode, address.state, address.city, quoteBodyStr, requestRevision]);
 
   if (loading) {
     return (
@@ -303,7 +311,7 @@ export default function ShippingRateSelector({
                   </span>
                 ) : rate.estDays != null && (
                   <span className="block text-xs font-normal text-neutral-600">
-                    {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
+                    In transit after shipping · {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
                   </span>
                 )}
               </span>

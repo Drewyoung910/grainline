@@ -182,7 +182,7 @@ type CartItem = {
   id: string;
   quantity: number;
   priceCents: number;
-  priceVersion?: number;
+  priceVersion: number;
   livePriceCents?: number;
   livePriceVersion?: number;
   priceChanged?: boolean;
@@ -540,6 +540,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   const [shippingAddress, setShippingAddress] =
     React.useState<ShippingAddress | null>(null);
 
+  // Requote only the affected shop after a server refusal.
+  const [quoteRevisions, setQuoteRevisions] = React.useState<Record<string, number>>({});
   // Shipping rate selection per seller
   const [selectedRates, setSelectedRates] = React.useState<
     Record<string, SelectedShippingRate>
@@ -1834,7 +1836,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
         const res = await fetch("/api/cart/checkout-seller", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
           body: JSON.stringify({
             sellerId: g.sellerId,
             checkoutGroupId,
@@ -1849,7 +1851,15 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         // overwrite its draft or navigate back from the buyer's next page.
         if (!res.ok && attempt !== checkoutAttemptRef.current) break;
         if (!res.ok) {
-          if (data?.code === "PRICE_CHANGED") {
+          if (data?.code === "SHIPPING_CHANGED") {
+            setSelectedRates(previous => {
+              const next = { ...previous };
+              delete next[g.sellerId];
+              return next;
+            });
+            setQuoteRevisions(previous => ({ ...previous, [g.sellerId]: (previous[g.sellerId] ?? 0) + 1 }));
+          }
+          if (data?.code === "PRICE_CHANGED" || data?.code === "CART_CHANGED") {
             await load();
             if (attempt !== checkoutAttemptRef.current) break;
             clearCartSessionStorage();
@@ -2282,6 +2292,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               </h2>
               {groups.map((g) => (
                 <ShippingRateSelector
+                  viewerId={viewerId}
+                  quoteRevision={quoteRevisions[g.sellerId] ?? 0}
+                  quoteBodyExtra={{
+                    reviewedCart: g.items.map(({ id, quantity, priceVersion }) => ({ id, quantity, priceVersion })),
+                  }}
                   key={g.sellerId}
                   sellerId={g.sellerId}
                   sellerDisplayName={g.sellerName}

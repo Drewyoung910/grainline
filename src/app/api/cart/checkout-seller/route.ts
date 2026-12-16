@@ -4,7 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
-import { shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
+import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { type CheckoutLineItem, calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
@@ -40,7 +40,11 @@ import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrd
 import { DEFAULT_CURRENCY } from "@/lib/money";
 import { ownerCartForCheckoutSeller } from "@/lib/cartOwnerAccess";
 import { cartPriceReviewState } from "@/lib/cartPriceReviewState";
-import { isPickupRateObjectId } from "@/lib/shippingQuoteState";
+import { cartQuantitiesByListing } from "@/lib/stockMutationState";
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
+import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess";
+import { checkoutShippingOption } from "@/lib/checkoutShippingOption";
+import { isPickupRateObjectId, sellerShippingRateChanged } from "@/lib/shippingQuoteState";
 import { SHIPPING_ESTIMATED_DAYS_MAX } from "@/lib/stripeWebhookState";
 import { normalizeCheckoutShippingAddress } from "@/lib/addressFields";
 import {
@@ -128,6 +132,8 @@ export async function POST(req: Request) {
 
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    const accountConflict = checkoutAccountConflict(req, userId);
+    if (accountConflict) return accountConflict;
 
     if (!marketplaceTransactionsEnabled()) {
       return privateJson(
@@ -262,6 +268,7 @@ export async function POST(req: Request) {
       );
     }
 
+    const quantities = cartQuantitiesByListing(sellerItems);
     for (const item of sellerItems) {
       if (item.listing.listingType === "MADE_TO_ORDER" && item.quantity !== 1) {
         return privateJson(
@@ -277,21 +284,23 @@ export async function POST(req: Request) {
             { status: HTTP_STATUS.BAD_REQUEST },
           );
         }
-        if (item.quantity > available) {
+        const total = quantities.get(item.listing.id) ?? item.quantity;
+        if (total > available) {
           return privateJson(
-            { error: `Only ${available} available for "${item.listing.title}".` },
+            { error: total > item.quantity ? `Only ${available} available across all options for "${item.listing.title}".` : `Only ${available} available for "${item.listing.title}".` },
             { status: HTTP_STATUS.BAD_REQUEST },
           );
         }
       }
     }
 
-    const checkoutPrivateState = await sellerCheckoutPrivateState({
+    const sellerContext = {
       buyerUserId: me.id,
       sellerProfileId: sellerId,
       cartId: cart.id,
       listingId: null,
-    });
+    };
+    const checkoutPrivateState = await sellerCheckoutPrivateState(sellerContext);
     if (!checkoutPrivateState) {
       return privateJson(
         { error: "This seller is not currently accepting orders. Please try again later." },
@@ -371,7 +380,11 @@ export async function POST(req: Request) {
     // signed by /api/shipping/quote; clients cannot force the fallback objectId.
     const contextId = body.sellerId;
     const sellerDefaults = checkoutPrivateState;
+    const cartUnitCount = resolvedSellerItems.reduce((n, item) => n + item.quantity, 0);
+    const multipleUnits = cartUnitCount > 1;
+    const expectUnitPackages = PER_UNIT_SHIPPING === true && multipleUnits;
     const subjectHash = shippingRateSubjectHash({
+      ...(expectUnitPackages ? { packagePlan: "unit-v1" } : {}),
       mode: "cart",
       sellerId,
       items: resolvedSellerItems
@@ -392,6 +405,7 @@ export async function POST(req: Request) {
 
     const rateVerification = verifyRate(
       {
+        expectUnitPackages,
         objectId: body.selectedRate.objectId,
         amountCents: body.selectedRate.amountCents,
         currency,
@@ -422,14 +436,22 @@ export async function POST(req: Request) {
         });
       }
       return privateJson(
-        { error: rateVerification.error },
+        body.selectedRate.subjectHash !== subjectHash
+          ? { code: "CART_CHANGED", error: "Your cart changed. Review your items and choose shipping again." }
+          : { code: "SHIPPING_CHANGED", error: rateVerification.error },
         { status: rateVerification.status },
       );
     }
 
+    if (PACKAGE_QUOTES_PAUSED === true && multipleUnits && !isPickupRateObjectId(body.selectedRate.objectId)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "Shipping multiple items is temporarily unavailable. Refresh your options." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     if (isPickupRateObjectId(body.selectedRate.objectId) && !sellerItems[0].listing.seller.allowLocalPickup) {
       return privateJson(
-        { error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },
+        { code: "SHIPPING_CHANGED", error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
@@ -488,6 +510,12 @@ export async function POST(req: Request) {
     const shippingAmountCents = body.selectedRate.amountCents;
 
     const giftWrapCents = giftWrapping ? giftWrappingPriceCents : 0;
+    if (sellerShippingRateChanged(body.selectedRate, sellerItems[0].listing.seller, itemsSubtotalCents)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "This maker’s shipping price changed. Review the updated options before paying." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     const checkoutAmounts = calculateCheckoutAmounts({
       itemsSubtotalCents,
       shippingAmountCents,
@@ -557,6 +585,12 @@ export async function POST(req: Request) {
     }
 
     checkoutPayloadHashValue = payloadHash;
+    if (await checkoutCarrierChoiceChanged(sellerContext, body.selectedRate)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "Shipping options changed. Choose a new option before paying." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     const checkoutLockOwnerTokenValue = await acquireCheckoutLock(checkoutLockKeyValue, payloadHash);
     checkoutLockOwnerToken = checkoutLockOwnerTokenValue;
     checkoutLockAcquired = checkoutLockOwnerTokenValue !== null;
@@ -681,6 +715,7 @@ export async function POST(req: Request) {
       giftNote: giftNote ?? "",
       giftWrapping: giftWrapping ? "true" : "false",
       giftWrappingPriceCents: giftWrapping ? String(giftWrappingPriceCents) : "",
+      cartUnitCount: String(cartUnitCount),
       cartSellerCount: String(cartSellerCount),
       multiSellerCheckout: cartSellerCount > 1 ? "true" : "false",
       checkoutLockKey: checkoutLockKeyValue,
@@ -700,20 +735,7 @@ export async function POST(req: Request) {
       payment_method_types: ["card"],
       return_url,
       line_items,
-      shipping_options: [
-        {
-          shipping_rate_data: {
-            type: "fixed_amount",
-            fixed_amount: { amount: shippingAmountCents, currency },
-            display_name: body.selectedRate.displayName,
-            tax_behavior: "exclusive",
-            metadata: {
-              objectId: body.selectedRate.objectId,
-              estDays: body.selectedRate.estDays != null ? String(body.selectedRate.estDays) : "",
-            },
-          },
-        },
-      ],
+      shipping_options: [checkoutShippingOption(body.selectedRate, currency)],
       customer_email: buyerEmail,
       automatic_tax: { enabled: true, liability: { type: "self" as const } },
       payment_intent_data: {
