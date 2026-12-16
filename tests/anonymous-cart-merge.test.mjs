@@ -148,3 +148,10 @@ describe("anonymous cart merge durability", () => {
     assert.deepEqual(result.errors, ["b retry later", "d retry later"]);
   });
 });
+
+it("preserves new, replaced, edited and retryable lines without reviving deletions", async () => {
+  const { remainingGuestLines } = await import("../src/lib/anonymousCartMerge.ts");
+  const started = ["done", "retry", "deleted", "changed", "replaced"].map(key => item(key));
+  const retained = [item("new"), item("retry"), { ...item("changed"), quantity: 3 }, { ...item("replaced"), addedAt: 2 }];
+  assert.deepEqual(remainingGuestLines(started, [item("retry"), item("deleted")], [item("done"), ...retained]), retained);
+});

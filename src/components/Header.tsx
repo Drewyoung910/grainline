@@ -1,6 +1,7 @@
 // src/components/Header.tsx
 "use client";
 
+import { checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Show, useClerk, useUser } from "@clerk/nextjs";
@@ -350,17 +351,19 @@ export default function Header() {
     const controller = new AbortController();
     cartCountAbortRef.current = controller;
     try {
-      const res = await fetch("/api/cart", { cache: "no-store", signal: controller.signal });
+      const res = await fetch("/api/cart?view=count", { headers: checkoutViewerHeaders(activeUserId), cache: "no-store", signal: controller.signal });
       if (requestId !== cartCountRequestRef.current || controller.signal.aborted) return;
       if (!res.ok) {
         setCartCount(0);
         return;
       }
-      const data = await res.json().catch(() => ({ items: [] as Array<{ quantity?: number }> }));
+      const data = await res.json();
       if (requestId !== cartCountRequestRef.current || controller.signal.aborted) return;
-      const items: Array<{ quantity?: number }> = data?.items ?? [];
-      const total = items.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
-      setCartCount(total);
+      // During a rolling deploy the previous server still returns the full cart.
+      const total = data?.count ?? (Array.isArray(data?.items)
+        ? data.items.reduce((sum: number, item: { quantity: number }) => sum + item.quantity, 0)
+        : 0);
+      setCartCount(Number.isSafeInteger(total) && total >= 0 ? total : 0);
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
       if (requestId !== cartCountRequestRef.current) return;
@@ -370,7 +373,7 @@ export default function Header() {
         cartCountAbortRef.current = null;
       }
     }
-  }, []);
+  }, [activeUserId]);
 
   const loadAnonymousCartCount = React.useCallback(() => {
     cartCountAbortRef.current?.abort();

@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { addAnonymousCartItem, type AnonymousCartSnapshot } from "@/lib/anonymousCart";
+import { checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import { notifyCartUpdated } from "@/lib/cartEvents";
 import { publicListingPath } from "@/lib/publicPaths";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
@@ -12,7 +13,7 @@ import { flyToCart } from "@/lib/flyToCart";
 export default function AddToCartButton({
   listingId,
   listingTitle,
-  signedIn,
+  viewerId,
   className = "",
   redirectToCart = false,
   selectedVariantOptionIds = [],
@@ -21,7 +22,7 @@ export default function AddToCartButton({
 }: {
   listingId: string;
   listingTitle: string;
-  signedIn: boolean;
+  viewerId: string | null;
   className?: string;
   redirectToCart?: boolean;
   selectedVariantOptionIds?: string[];
@@ -61,7 +62,7 @@ export default function AddToCartButton({
     if (loadingRef.current) return;
     // The listing panel flags the missing option next to the options.
     if (!variantSelectionComplete) return;
-    if (!signedIn) {
+    if (!viewerId) {
       if (!anonymousSnapshot) {
         router.push(signInPathForRedirect(listingPath));
         return;
@@ -95,7 +96,8 @@ export default function AddToCartButton({
       setLoading(true);
       const res = await fetch("/api/cart/add", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        redirect: "error",
+        headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
         body: JSON.stringify({
           listingId,
           quantity: 1,
@@ -108,13 +110,13 @@ export default function AddToCartButton({
         return;
       }
       const text = await res.text();
-      let data: { error?: string; raw?: string } = {};
+      let data: { ok?: boolean; error?: string; raw?: string } = {};
       try {
         data = text ? JSON.parse(text) : {};
       } catch {
         data = { raw: text };
       }
-      if (!res.ok) throw new Error(data?.error || "Failed to add to cart");
+      if (!res.ok || data?.ok !== true) throw new Error(data?.error || "Check your cart before trying again.");
       notifyCartUpdated();
       if (redirectToCart) {
         router.push("/cart");

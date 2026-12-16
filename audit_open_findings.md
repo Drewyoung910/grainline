@@ -1,5 +1,11 @@
 # Grainline Open Audit Findings
 
+## 2026-12-15 — Cart quantity integration
+
+- Preserve explicit price review on repeated adds and quantity changes. Compare the buyer's expected quantity under the owner-scoped line lock before writing, including removal. Allow reductions when options share an exhausted stock pool.
+- Restore missing lines without incrementing an existing account line on retry. Compare the latest browser cart with the starting snapshot before cleanup. Reject stale viewer requests and read only the owner quantity for the header.
+- Local cart and checkout checks passed (847 tests), along with type checking and scoped lint. No migration or package activation. Recheck rapid quantity edits, restore and price confirmation on a signed-in staging cart before release.
+
 ## 2026-12-15 — PR 845 integration checks
 
 - Run 49648909369 failed at the email service source check. Its ops-health assertion expected the obsolete one-argument call. Check the result, job name and legacy lengths together. Keep both approved analytics wrapper assertions intact.

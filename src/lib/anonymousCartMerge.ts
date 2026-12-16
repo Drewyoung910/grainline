@@ -116,3 +116,13 @@ export async function mergeAnonymousCartItemsToAccount(
     errors: displayErrors(errors),
   };
 }
+
+// Preserve changes from other tabs while the account restore was in flight.
+export function remainingGuestLines(started: AnonymousCartItem[], retry: AnonymousCartItem[], current: AnonymousCartItem[]) {
+  const pending = new Set(retry.map(item => item.lineKey));
+  const completed = new Map(started.filter(item => !pending.has(item.lineKey)).map(item => [item.lineKey, item]));
+  return current.filter(item => {
+    const original = completed.get(item.lineKey);
+    return !original || original.addedAt !== item.addedAt || original.quantity !== item.quantity;
+  });
+}

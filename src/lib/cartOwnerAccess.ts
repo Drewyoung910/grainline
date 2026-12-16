@@ -56,6 +56,17 @@ export function ownerCartItemWhere(
   return { AND: [{ cart: { userId } }, where] };
 }
 
+// Header badges need the number of units, without loading listing details.
+export async function ownerCartQuantity(userId: string) {
+  return withDbUserContext(userId, async (db) => {
+    const { _sum } = await db.cartItem.aggregate({
+      where: ownerCartItemWhere(userId),
+      _sum: { quantity: true },
+    });
+    return _sum.quantity ?? 0;
+  });
+}
+
 export async function ownerCartForDisplay(userId: string) {
   return withDbUserContext(userId, async (db) => {
     const cart = await db.cart.findUnique({
@@ -173,12 +184,11 @@ export async function markOwnerCartItemMadeToOrder(
   cartId: string,
   listingId: string,
   variantKey: string,
-  data: Prisma.CartItemUpdateManyMutationInput,
   db: CartOwnerAccessClient,
 ) {
   return db.cartItem.updateMany({
     where: ownerCartItemWhere(userId, { cartId, listingId, variantKey }),
-    data,
+    data: { quantity: 1 },
   });
 }
 
@@ -188,7 +198,6 @@ export async function incrementOwnerCartItemQuantity(
   listingId: string,
   variantKey: string,
   quantity: number,
-  data: Omit<Prisma.CartItemUpdateManyMutationInput, "quantity">,
   db: CartOwnerAccessClient,
 ) {
   return db.cartItem.updateMany({
@@ -199,7 +208,6 @@ export async function incrementOwnerCartItemQuantity(
       quantity: { lte: 99 - quantity },
     }),
     data: {
-      ...data,
       quantity: { increment: quantity },
     },
   });
@@ -247,10 +255,16 @@ export async function lockOwnerCartItem(
   itemId: string,
   db: CartOwnerAccessClient,
 ) {
-  return db.cartItem.findFirst({
-    where: ownerCartItemWhere(userId, { id: itemId, cartId }),
-    select: { id: true, cartId: true, quantity: true },
-  });
+  // The order writer locks the line independently of the parent cart.
+  // Read the post-wait quantity and hold it through the mutation.
+  const rows = await db.$queryRaw<Array<{ id: string; cartId: string; quantity: number }>>`
+    SELECT item.id, item."cartId", item.quantity
+      FROM "CartItem" AS item
+      JOIN "Cart" AS cart ON cart.id = item."cartId"
+     WHERE item.id = ${itemId} AND item."cartId" = ${cartId} AND cart."userId" = ${userId}
+       FOR UPDATE OF item
+  `;
+  return rows[0] ?? null;
 }
 
 export async function deleteOwnerCartItem(

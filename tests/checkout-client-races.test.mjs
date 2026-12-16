@@ -89,10 +89,13 @@ function creationFixture(kind, response, ports = {}) {
 
 const readySession = () => ({ ok: true, json: async () => ({ clientSecret: "cs_fixture_secret_fixture", sessionId: "cs_fixture" }) });
 
+import { checkoutViewerHeaders } from "../src/lib/checkoutRequest.ts";
+
 function cartLoadFixture(response, ports = {}) {
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args]);
   const scope = {
+    checkoutViewerHeaders, viewerId: "viewer",
     loadRequestRef: { current: 0 }, routeActiveRef: { current: true },
     setLoading: record("loading"), setError: record("error"), setCartLoadFailed: record("failed"),
     setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
@@ -739,7 +742,9 @@ test("account clearing creates a new cart tree and detaches the reset listener o
   t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
   let revision = 0;
   let cleanup;
+  let user = { id: "first" };
   const Wrapper = loadWithStubs(source("src/app/cart/page.tsx"), {
+    "@clerk/nextjs": { useUser: () => ({ isLoaded: true, user }) },
     "next/dynamic": { default: () => () => null },
     "@/lib/localAccountState": { LOCAL_ACCOUNT_STATE_CLEARED_EVENT: "clear" },
     react: {
@@ -753,6 +758,8 @@ test("account clearing creates a new cart tree and detaches the reset listener o
   const second = Wrapper().props.children;
   assert.equal(second.type, first.type);
   assert.notEqual(second.key, first.key);
+  user = { id: "second" };
+  assert.notEqual(Wrapper().props.children.key, second.key);
   cleanup();
   window.dispatchEvent(new Event("clear"));
   assert.equal(revision, 1);
