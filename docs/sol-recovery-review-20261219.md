@@ -63,7 +63,7 @@ Disposition by changed area:
 
 Verification completed in the isolated checkout:
 
-- 43 focused tests passed.
+- 48 focused tests passed.
 - The email test executes the real route four times and independently fails
   buyer/seller lookup and render stages. The existing real queue-helper test
   covers queue failure without inventing a throwing helper contract.
