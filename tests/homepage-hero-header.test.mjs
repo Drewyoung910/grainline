@@ -20,7 +20,7 @@ describe("homepage hero and header contracts", () => {
     const home = source("src/app/page.tsx");
     const header = source("src/components/Header.tsx");
     // A source-layer guard, not acceptance of Safari's native browser chrome.
-    assert.match(home, /h-\[calc\(var\(--site-header-offset\)\*1\.5\)\][^\"]*from-\[#1c1410\]\/55/);
+    assert.match(home, /hidden lg:block h-\[calc\(var\(--site-header-offset\)\*1\.5\)\][^\"]*from-\[#1c1410\]\/55/);
     assert.doesNotMatch(header, /from-\[#1c1410\]\/55|h-\[150%\]/);
   });
   it("ships one optimized local cabinet photograph as the decorative hero", () => {
@@ -35,7 +35,7 @@ describe("homepage hero and header contracts", () => {
     assert.match(home, /src="\/hero-maple-cabinets\.jpg"[\s\S]*alt=""[\s\S]*aria-hidden="true"[\s\S]*fill[\s\S]*preload[\s\S]*quality=\{88\}[\s\S]*sizes="\(max-width: 639px\) 150vw, 100vw"/);
     assert.match(nextConfig, /images:\s*\{[\s\S]*qualities: \[75, 88\]/);
     assert.match(home, /object-\[43%_58%\][\s\S]*sm:object-\[26%_58%\][\s\S]*md:object-\[35%_58%\][\s\S]*lg:object-\[center_58%\]/);
-    assert.match(home, /h-\[clamp\(520px,68svh,600px\)\]/);
+    assert.match(home, /h-\[clamp\(480px,68svh,600px\)\]/);
     assert.match(home, /sm:h-\[clamp\(600px,78svh,760px\)\]/);
     assert.ok(home.includes("rgba(44,31,26,0.78)_0%,rgba(44,31,26,0.62)_44%,rgba(44,31,26,0.24)_76%,rgba(44,31,26,0.04)_100%"));
     assert.ok(home.includes("lg:bg-[linear-gradient(90deg,rgba(44,31,26,0.78)_0%,rgba(44,31,26,0.60)_28%,rgba(44,31,26,0.18)_48%,rgba(44,31,26,0)_66%)]"));
@@ -48,7 +48,7 @@ describe("homepage hero and header contracts", () => {
     assert.doesNotMatch(home, /HeroMosaic|mosaicListings|heroCollagePhotos/);
   });
 
-  it("pins one frosted header: clear over the homepage photo, frosted paper everywhere else", () => {
+  it("pins one header: clear over the homepage photo from lg up, solid cream there on phones, frosted paper everywhere else", () => {
     const header = source("src/components/Header.tsx");
     const globals = source("src/app/globals.css");
 
@@ -66,22 +66,35 @@ describe("homepage hero and header contracts", () => {
     // Message threads keep their own pinned chat header, so the site header
     // scrolls away there.
     assert.match(header, /const pinned = !pathname\.startsWith\("\/messages\/"\);/);
-    assert.match(header, /\$\{isHome \? "fixed" : pinned \? "sticky" : "relative"\} isolate inset-x-0 top-0 z-\[50\]/);
+    assert.match(header, /\$\{isHome \? "sticky lg:fixed" : pinned \? "sticky" : "relative"\} isolate inset-x-0 top-0 z-\[50\]/);
     assert.match(header, /data-header-state=\{clear \? "clear" : "frosted"\}/);
     // The frost is its own layer so the menu's fixed click-catcher is not
     // trapped inside a backdrop-filtered header box.
     const frost = openingTagWith(header, "data-header-frost");
-    assert.match(frost, /absolute inset-0 -z-10 bg-\[#F7F5F0\]\/85/);
+    assert.match(frost, /pointer-events-none absolute inset-0 -z-10 /);
     assert.match(
       frost,
-      /clear \? "opacity-0" : "opacity-100 backdrop-blur-xl backdrop-saturate-150"/,
+      /: "bg-\[#F7F5F0\]\/85 shadow-\[0_1px_0_rgba\(44,31,26,0\.12\)\] backdrop-blur-xl backdrop-saturate-150"/,
+    );
+    // Homepage below lg: solid page cream with a soft shadow, scrolled or not,
+    // so it runs into the phone browser's cream bars. The clear and frosted
+    // states belong to lg and up only.
+    assert.match(
+      frost,
+      /\? "bg-\[#F7F5F0\] shadow-\[0_8px_18px_-10px_rgba\(44,31,26,0\.38\)\] lg:bg-\[#F7F5F0\]\/85 lg:shadow-\[0_1px_0_rgba\(44,31,26,0\.12\)\]"/,
+    );
+    assert.match(
+      frost,
+      /clear \? "lg:opacity-0" : "lg:opacity-100 lg:backdrop-blur-xl lg:backdrop-saturate-150"/,
     );
     const headerTag = openingTagWith(header, "data-header-state");
     assert.doesNotMatch(headerTag, /backdrop-blur/);
-    // One masked logo tinted cream over the photo and espresso on paper.
+    assert.match(headerTag, /\? "text-neutral-900 lg:text-\[#F5EFE6\] /);
+    assert.doesNotMatch(headerTag, /["\s]text-\[#F5EFE6\]/);
+    // One masked logo: cream over the photo (lg up), espresso on paper.
     assert.equal((header.match(/data-site-logo-mark/g) ?? []).length, 1);
     assert.match(header, /logo-mark block h-5 w-\[92px\][^`]*lg:h-8 lg:w-\[148px\]/);
-    assert.match(header, /clear \? "bg-\[#E5DFD2\]" : "bg-\[#2C1F1A\]"/);
+    assert.match(header, /clear \? "bg-\[#2C1F1A\] lg:bg-\[#E5DFD2\]" : "bg-\[#2C1F1A\]"/);
     assert.match(globals, /\.logo-mark \{[\s\S]*mask: url\("\/logo\.svg"\) center \/ contain no-repeat;/);
     assert.doesNotMatch(globals, /\.hero-logo-mark|\.logo-mark \{[^}]*background-color/);
     assert.match(header, /aria-label="Grainline home"/);
@@ -161,7 +174,7 @@ describe("homepage hero and header contracts", () => {
     const header = source("src/components/Header.tsx");
     assert.match(hero, /relative isolate/);
     assert.doesNotMatch(hero, /mt-|pt-|top-/);
-    assert.match(header, /isHome \? "fixed"/);
+    assert.match(header, /isHome \? "sticky lg:fixed"/);
     assert.match(header, /pt-\[env\(safe-area-inset-top\)\]/);
     assert.doesNotMatch(header, /ref=\{headerRef\}/);
   });

@@ -37,10 +37,12 @@ export default function Header() {
   const signInHref = pathname && !pathname.startsWith("/sign-") && (pathname !== "/" || searchQuery)
     ? `/sign-in?redirect_url=${encodeURIComponent(searchQuery ? `${pathname}?${searchQuery}` : pathname)}`
     : "/sign-in";
-  // The homepage opens clear over the photo, then settles into frosted paper
-  // as soon as the visitor starts scrolling. A tiny two-way buffer avoids
-  // elastic-scroll flicker without delaying the transition until the hero is
-  // gone.
+  // From lg up, the homepage opens clear over the photo, then settles into
+  // frosted paper as soon as the visitor starts scrolling. Below lg the header
+  // is solid page cream from the start, so it runs into the phone browser's
+  // own cream bars; that split is CSS only (`lg:`), so nothing flashes.
+  // A tiny two-way buffer avoids elastic-scroll flicker without delaying the
+  // transition until the hero is gone.
   const [scrolled, setScrolled] = React.useState(false);
   const [headerAnimates, setHeaderAnimates] = React.useState(false);
   const scrolledRef = React.useRef(false);
@@ -541,11 +543,11 @@ export default function Header() {
   return (
     <header
       data-header-state={clear ? "clear" : "frosted"}
-      className={`${isHome ? "fixed" : pinned ? "sticky" : "relative"} isolate inset-x-0 top-0 z-[50] pt-[env(safe-area-inset-top)] ${
+      className={`${isHome ? "sticky lg:fixed" : pinned ? "sticky" : "relative"} isolate inset-x-0 top-0 z-[50] pt-[env(safe-area-inset-top)] ${
         isHome && headerAnimates ? "transition-colors duration-200 ease-out" : ""
       } ${
         clear
-          ? "text-[#F5EFE6] [&_a:focus-visible]:outline-[#F5EFE6] [&_button:focus-visible]:outline-[#F5EFE6]"
+          ? "text-neutral-900 lg:text-[#F5EFE6] lg:[&_a:focus-visible]:outline-[#F5EFE6] lg:[&_button:focus-visible]:outline-[#F5EFE6]"
           : "text-neutral-900"
       }`}
     >
@@ -555,20 +557,25 @@ export default function Header() {
           paint into its native toolbar, even when that paint later fades. */}
       {/* Frosted paper lives on its own layer: a backdrop-filter on the
           header itself would trap the menu's fixed card inside the
-          header's box. It fades in as soon as the homepage starts scrolling. */}
+          header's box. On the homepage it is solid with a soft shadow below
+          lg, and from lg up it fades in as soon as scrolling starts. */}
       <span
         aria-hidden="true"
         data-header-frost
-        className={`pointer-events-none absolute inset-0 -z-10 bg-[#F7F5F0]/85 shadow-[0_1px_0_rgba(44,31,26,0.12)] ${
-          isHome && headerAnimates ? "transition-opacity duration-200 ease-out" : ""
-        } ${clear ? "opacity-0" : "opacity-100 backdrop-blur-xl backdrop-saturate-150"}`}
+        className={`pointer-events-none absolute inset-0 -z-10 ${
+          isHome
+            ? "bg-[#F7F5F0] shadow-[0_8px_18px_-10px_rgba(44,31,26,0.38)] lg:bg-[#F7F5F0]/85 lg:shadow-[0_1px_0_rgba(44,31,26,0.12)]"
+            : "bg-[#F7F5F0]/85 shadow-[0_1px_0_rgba(44,31,26,0.12)] backdrop-blur-xl backdrop-saturate-150"
+        } ${isHome && headerAnimates ? "transition-opacity duration-200 ease-out" : ""} ${
+          isHome ? (clear ? "lg:opacity-0" : "lg:opacity-100 lg:backdrop-blur-xl lg:backdrop-saturate-150") : ""
+        }`}
       />
       <nav
         aria-label="Main navigation"
         className="mx-auto flex max-w-[1600px] items-center gap-2 px-3 py-2.5 sm:px-6 lg:gap-5 lg:px-8 lg:py-3 xl:gap-6"
       >
         {/* Logo: one mask so its color can follow the header from cream over
-            the photo to espresso on frosted paper. */}
+            the photo (lg up) to espresso on paper. */}
         <Link
           href="/"
           className="flex min-h-[44px] shrink-0 items-center"
@@ -578,7 +585,7 @@ export default function Header() {
             aria-hidden="true"
             data-site-logo-mark
             className={`logo-mark block h-5 w-[92px] ${isHome && headerAnimates ? "transition-[background-color] duration-200" : ""} min-[360px]:h-6 min-[360px]:w-[111px] sm:h-7 sm:w-[129px] lg:h-8 lg:w-[148px] ${
-              clear ? "bg-[#E5DFD2]" : "bg-[#2C1F1A]"
+              clear ? "bg-[#2C1F1A] lg:bg-[#E5DFD2]" : "bg-[#2C1F1A]"
             }`}
           />
         </Link>

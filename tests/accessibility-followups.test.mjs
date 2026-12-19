@@ -455,7 +455,7 @@ describe("accessibility follow-ups", () => {
     }
 
     assert.match(home, /data-home-hero/);
-    assert.match(home, /h-\[clamp\(520px,68svh,600px\)\]/);
+    assert.match(home, /h-\[clamp\(480px,68svh,600px\)\]/);
     assert.match(home, /sm:h-\[clamp\(600px,78svh,760px\)\]/);
     assert.match(home, /src="\/hero-maple-cabinets\.jpg"/);
     assert.match(home, /quality=\{88\}/);
