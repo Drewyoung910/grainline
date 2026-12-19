@@ -34,6 +34,8 @@ import {
   startActorConversation,
 } from "@/lib/conversationMessageAuthority";
 import {
+  hasCommissionContext,
+  hasCustomRequestContext,
   parseCommissionInterestMessageBody,
   parseCustomOrderRequestMessageBody,
 } from "@/lib/messageBodies";
@@ -405,30 +407,47 @@ export default async function CustomListingPage({
     listingTitle?: string | null;
     commissionId?: string;
   };
+  function customRequest(body: string): RequestContext | null {
+    const req = parseCustomOrderRequestMessageBody(body);
+    if (!hasCustomRequestContext(req)) return null;
+    return {
+      kind: "custom",
+      description: req.description,
+      dimensions: req.dimensions,
+      budget: req.budget != null
+        ? formatCurrencyCents(Math.round(req.budget * 100), DEFAULT_CURRENCY)
+        : null,
+      timelineLabel: req.timelineLabel,
+      listingTitle: req.listingTitle,
+    };
+  }
+
   let requestData: RequestContext | null = null;
   let requestFallback = false;
   if (requestId) {
     const recent = await listLatestActorMessages(me.id, convo, 200);
     const clicked = recent.find((message) => message.id === requestId);
-    if (clicked?.kind === "custom_order_request" && clicked.senderId === buyerId) {
-      const req = parseCustomOrderRequestMessageBody(clicked.body);
-      requestData = {
-        kind: "custom",
-        description: req.description,
-        dimensions: req.dimensions,
-        budget: req.budget != null ? formatCurrencyCents(Math.round(Number(req.budget) * 100), DEFAULT_CURRENCY) : null,
-        timelineLabel: req.timelineLabel,
-        listingTitle: req.listingTitle,
-      };
-    } else if (clicked?.kind === "commission_interest_card" && clicked.senderId === me.id) {
+    if (
+      clicked?.kind === "custom_order_request"
+      && clicked.senderId === buyerId
+      && clicked.recipientId === me.id
+    ) {
+      requestData = customRequest(clicked.body);
+    } else if (
+      clicked?.kind === "commission_interest_card"
+      && clicked.senderId === me.id
+      && clicked.recipientId === buyerId
+    ) {
       const card = parseCommissionInterestMessageBody(clicked.body);
-      requestData = {
-        kind: "commission",
-        description: card.commissionTitle ?? null,
-        budget: formatCommissionBudgetRange(card.budgetMinCents, card.budgetMaxCents) || null,
-        timelineLabel: card.timeline ?? null,
-        commissionId: card.commissionId,
-      };
+      requestData = hasCommissionContext(card)
+        ? {
+          kind: "commission",
+          description: card.commissionTitle ?? null,
+          budget: formatCommissionBudgetRange(card.budgetMinCents, card.budgetMaxCents) || null,
+          timelineLabel: card.timeline ?? null,
+          commissionId: card.commissionId,
+        }
+        : null;
     } else {
       requestFallback = true;
     }
@@ -440,15 +459,7 @@ export default async function CustomListingPage({
       buyerId,
     );
     if (requestMsg) {
-      const req = parseCustomOrderRequestMessageBody(requestMsg.body);
-      requestData = {
-        kind: "custom",
-        description: req.description,
-        dimensions: req.dimensions,
-        budget: req.budget != null ? formatCurrencyCents(Math.round(Number(req.budget) * 100), DEFAULT_CURRENCY) : null,
-        timelineLabel: req.timelineLabel,
-        listingTitle: req.listingTitle,
-      };
+      requestData = customRequest(requestMsg.body);
     }
   }
 

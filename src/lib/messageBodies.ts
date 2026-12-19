@@ -1,3 +1,4 @@
+import { extractRouteId } from "./publicPaths.ts";
 import { sanitizeText, truncateText } from "./sanitize.ts";
 import { isR2PublicUrl } from "./urlValidation.ts";
 import { parsePrivateMessageAttachment, type PrivateMessageAttachmentMetadata } from "./privateMessageAttachmentInput.ts";
@@ -46,6 +47,10 @@ export type ThreadMessageEventMessage = {
   attachment?: PrivateMessageAttachmentMetadata;
 };
 
+// Account removal replaces the body but intentionally retains the original
+// kind for the immutable conversation record.
+export const DELETED_MESSAGE_BODY = "[Message deleted]";
+
 const MAX_FILE_MESSAGE_URL_LENGTH = 1000;
 const MAX_FILE_MESSAGE_NAME_LENGTH = 200;
 const MAX_FILE_MESSAGE_TYPE_LENGTH = 100;
@@ -65,10 +70,6 @@ function parseJsonRecord(raw: string): Record<string, unknown> | null {
   }
 }
 
-function optionalString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value : undefined;
-}
-
 function optionalCleanNullableString(value: unknown, maxLength: number): string | null | undefined {
   if (value === null) return null;
   if (value === undefined) return undefined;
@@ -86,6 +87,7 @@ function cleanMessageText(text: string): string {
 }
 
 function streamMessageBody(body: string, kind: unknown): string {
+  if (body === DELETED_MESSAGE_BODY) return body;
   // The same field-level parsers handle cards on first render, poll and stream.
   // Cleaning a serialized JSON envelope first can change escaped text or URLs.
   if (kind === "commission_interest_card" || kind === "custom_order_request" || kind === "custom_order_link") {
@@ -103,6 +105,11 @@ function optionalNullableNumber(value: unknown): number | null | undefined {
   if (value === null) return null;
   if (value === undefined) return undefined;
   return optionalNumber(value);
+}
+
+function publicRouteId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return extractRouteId(value) === value ? value : undefined;
 }
 
 export function parseFileMessageBody(
@@ -131,7 +138,7 @@ export function parseCommissionInterestMessageBody(raw: string): CommissionInter
   const obj = parseJsonRecord(raw);
   if (!obj) return {};
   return {
-    commissionId: optionalString(obj.commissionId),
+    commissionId: publicRouteId(obj.commissionId),
     commissionTitle: optionalCleanNullableString(obj.commissionTitle, MAX_STRUCTURED_MESSAGE_SHORT_TEXT_LENGTH) ?? undefined,
     sellerName: optionalCleanNullableString(obj.sellerName, MAX_STRUCTURED_MESSAGE_SHORT_TEXT_LENGTH) ?? undefined,
     budgetMinCents: optionalNullableNumber(obj.budgetMinCents),
@@ -152,11 +159,27 @@ export function parseCustomOrderRequestMessageBody(raw: string): CustomOrderRequ
   };
 }
 
+// The inbox, thread, and maker form must agree about whether a stored envelope
+// still contains enough context to present as a request.
+export function hasCommissionContext(card: CommissionInterestMessageBody): boolean {
+  return Boolean(card.commissionId || card.commissionTitle);
+}
+
+export function hasCustomRequestContext(req: CustomOrderRequestMessageBody): boolean {
+  return Boolean(
+    req.description
+    || req.dimensions
+    || req.listingTitle
+    || req.timelineLabel
+    || req.budget != null
+  );
+}
+
 export function parseCustomOrderLinkMessageBody(raw: string): CustomOrderLinkMessageBody {
   const obj = parseJsonRecord(raw);
   if (!obj) return {};
   return {
-    listingId: optionalString(obj.listingId),
+    listingId: publicRouteId(obj.listingId),
     title: optionalCleanNullableString(obj.title, MAX_STRUCTURED_MESSAGE_SHORT_TEXT_LENGTH) ?? undefined,
     priceCents: optionalNumber(obj.priceCents),
     currency: optionalCleanNullableString(obj.currency, MAX_STRUCTURED_MESSAGE_CURRENCY_LENGTH) ?? undefined,

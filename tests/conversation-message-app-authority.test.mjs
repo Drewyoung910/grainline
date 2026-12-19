@@ -204,6 +204,14 @@ describe("Conversation and Message application authority conversion", () => {
     assert.match(customListing, /findLatestActorCustomOrderRequest\(/);
     assert.match(customListing, /convo\.userAId === me\.id/);
     assert.match(customListing, /convo\.userBId === me\.id/);
+    assert.match(
+      customListing,
+      /clicked\?\.kind === "custom_order_request"[\s\S]*clicked\.senderId === buyerId[\s\S]*clicked\.recipientId === me\.id/,
+    );
+    assert.match(
+      customListing,
+      /clicked\?\.kind === "commission_interest_card"[\s\S]*clicked\.senderId === me\.id[\s\S]*clicked\.recipientId === buyerId/,
+    );
     assert.match(order, /findActorConversationPair\(me\.id, sellerUserId\)/);
     const newMessage = source("src/app/messages/new/page.tsx");
     const startAccess = source("src/lib/conversationStartAccess.ts");

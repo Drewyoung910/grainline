@@ -7,6 +7,9 @@ import Link from "next/link";
 import { MessageCircle, Commission, CustomWork } from "@/components/icons";
 import { avatarInitials } from "@/lib/avatarInitials";
 import {
+  DELETED_MESSAGE_BODY,
+  hasCommissionContext,
+  hasCustomRequestContext,
   parseCommissionInterestMessageBody,
   parseCustomOrderLinkMessageBody,
   parseCustomOrderRequestMessageBody,
@@ -701,10 +704,22 @@ export default function ThreadMessages({
           );
           const alignRight = mine || reviewPresentation?.alignRight === true;
           const body = (m.body ?? "").toString().trim();
+          const deleted = body === DELETED_MESSAGE_BODY;
+          const kind = deleted ? null : m.kind;
+          // Only present a structured action when its stored envelope contains
+          // the context that the destination can actually use.
+          const card = kind === "commission_interest_card"
+            ? parseCommissionInterestMessageBody(body)
+            : null;
+          const req = kind === "custom_order_request"
+            ? parseCustomOrderRequestMessageBody(body)
+            : null;
+          const link = kind === "custom_order_link"
+            ? parseCustomOrderLinkMessageBody(body)
+            : null;
 
           // ── Commission interest card ────────────────────────────────────
-          if (m.kind === "commission_interest_card") {
-            const card = parseCommissionInterestMessageBody(body);
+          if (card && hasCommissionContext(card)) {
             // The maker sends this card, so the maker is the one who can turn
             // the agreed commission into the buyer's private listing.
             const canCreateCustomListing = canCreateCustomListings && mine;
@@ -769,8 +784,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
           }
 
           // ── Custom order request card ───────────────────────────────────
-          if (m.kind === "custom_order_request") {
-            const req = parseCustomOrderRequestMessageBody(body);
+          if (req && hasCustomRequestContext(req)) {
             const canCreateCustomListing = canCreateCustomListings && !mine;
             return (
               <React.Fragment key={m.id}>
@@ -811,8 +825,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
           }
 
           // ── Custom order link card ──────────────────────────────────────
-          if (m.kind === "custom_order_link") {
-            const link = parseCustomOrderLinkMessageBody(body);
+          if (link?.listingId) {
             return (
               <React.Fragment key={m.id}>
               {dayDivider}
@@ -831,13 +844,11 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                       {formatCurrencyCents(link.priceCents, link.currency ?? DEFAULT_CURRENCY)}
                     </p>
                   )}
-                  {link.listingId && (
-                    <div className="pt-1">
-                      <Link href={publicListingPath(link.listingId, link.title)} className="btn btn-sm btn-primary">
-                        View custom piece
-                      </Link>
-                    </div>
-                  )}
+                  <div className="pt-1">
+                    <Link href={publicListingPath(link.listingId, link.title)} className="btn btn-sm btn-primary">
+                      View custom piece
+                    </Link>
+                  </div>
                 </ThreadCard>
                 <div className={`mt-1 px-1 text-[11px] text-neutral-500 ${alignRight ? "text-right" : ""}`}>
                   {formatMessageTime(m.createdAt, timeZone)}
@@ -848,7 +859,9 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
           }
 
           // ── Standard message rendering ──────────────────────────────────
-          const privateImage = parsePrivateMessageAttachment(m.attachment, m.id);
+          const privateImage = kind === "file" && body === "Sent an attachment"
+            ? parsePrivateMessageAttachment(m.attachment, m.id)
+            : undefined;
           const privateImageUrl = privateImage ? `/api/messages/${encodeURIComponent(convoId)}/attachments/${encodeURIComponent(privateImage.id)}` : null;
           const file = parseFileMessageBody(body);
           const fileUrlTrusted = file ? isTrustedMediaUrl(file.url) : false;
@@ -862,7 +875,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
             : isTrustedPdfUrl(body);
 
           // Attachment bubbles are always light for readability
-          const isAttachment = privateImage || file || isImage || isPdf;
+          const isAttachment = kind === "file" || privateImage || file || isImage || isPdf;
           const bubbleClass = isAttachment
             ? "bg-white text-neutral-900 ring-1 ring-stone-200/80"
             : mine
@@ -871,7 +884,13 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
 
           let bubble: React.ReactNode;
 
-          if (privateImage && privateImageUrl) {
+          if (card || req || link) {
+            bubble = (
+              <span>
+                {link ? "Custom listing link unavailable" : "Request details unavailable"}
+              </span>
+            );
+          } else if (privateImage && privateImageUrl) {
             bubble = <a href={privateImageUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
               aria-label={`Open ${privateImage.originalName ?? "private image attachment"} in a new tab`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -928,6 +947,10 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
             );
           } else if (isPdf) {
             bubble = <PdfChip url={body} name={"Document.pdf"} />;
+          } else if (kind === "file") {
+            // Missing private metadata and retired file envelopes are not
+            // ordinary message text. Never offer an unverified URL fallback.
+            bubble = <span className="text-sm text-neutral-600">Attachment unavailable</span>;
           } else {
             bubble = <div className="whitespace-pre-wrap break-words">{body}</div>;
           }
@@ -972,7 +995,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
 
               <div className={`min-w-0 max-w-[75%] sm:max-w-[65%] ${alignRight ? "text-right" : ""}`}>
                 <ReviewAuthorLabel presentation={reviewPresentation} />
-                {m.contextListing ? (
+                {!deleted && m.contextListing ? (
                   <Link
                     href={publicListingPath(m.contextListing.id, m.contextListing.title)}
                     className="mb-1 block truncate text-left text-[11px] font-medium text-neutral-500 hover:text-neutral-900 hover:underline"

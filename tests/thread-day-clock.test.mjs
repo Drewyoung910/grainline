@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as messageBodies from "../src/lib/messageBodies.ts";
+import * as privateInput from "../src/lib/privateMessageAttachmentInput.ts";
 import * as staffPresentation from "../src/lib/staffThreadMessagePresentation.ts";
 
 const root = process.env.THREAD_DAY_SOURCE_ROOT ?? process.cwd();
@@ -96,6 +97,7 @@ function fixture(t, now, zone = "America/Chicago") {
     react: hooks, "react/jsx-runtime": jsx, "next/link": { default: "link" },
     "@/lib/inboxTime": inboxTime, "@/components/MessageTime": timeModule,
     "@/lib/messageBodies": messageBodies, "@/lib/staffThreadMessagePresentation": staffPresentation,
+    "@/lib/privateMessageAttachmentInput": privateInput,
     "@/lib/avatarInitials": { avatarInitials: () => "M" }, "@/lib/urlValidation": { isTrustedMediaUrl: () => false },
   }).default;
   function mount(Component, props, phase) {
@@ -351,4 +353,59 @@ test("a new local year relabels yesterday without changing the stored message in
   const thread = f.thread(messages, { liveUpdates: false });
   f.advance(31_000);
   assert.deepEqual(thread.labels(), ["Yesterday"]); assert.deepEqual(messages, before);
+});
+
+test("file messages require parent-bound private metadata and never expose retired payloads", t => {
+  const now = "2026-12-19T15:00:00Z";
+  const f = fixture(t, now);
+  const raw = JSON.stringify({ kind: "file", url: "https://retired.invalid/a.jpg" });
+  const attachment = {
+    id: "image_1",
+    messageId: "valid",
+    originalName: "photo.jpg",
+    contentType: "image/jpeg",
+    byteSize: 40,
+  };
+  const h = f.thread([
+    { ...initialMessage(now, "old"), body: raw, kind: "file" },
+    { ...initialMessage(now, "missing"), body: "Sent an attachment", kind: "file", attachment },
+    { ...initialMessage(now, "valid"), body: "Sent an attachment", kind: "file", attachment },
+    { ...initialMessage(now, "plain"), body: "Sent an attachment" },
+  ]);
+  assert.equal(text(h.tree).split("Attachment unavailable").length - 1, 2);
+  assert.equal(text(h.tree).split("Sent an attachment").length - 1, 1);
+  const urls = nodes(h.tree).flatMap(node => [node.props?.href, node.props?.src]).filter(Boolean);
+  assert.equal(urls.filter(url => url === "/api/messages/conversation-fixture/attachments/image_1").length, 2);
+  assert.equal(urls.some(url => String(url).includes("retired.invalid")), false);
+});
+
+test("deleted structured messages never present stale context or actions", t => {
+  const now = "2026-12-19T15:00:00Z";
+  const f = fixture(t, now);
+  const rows = ["file", "commission_interest_card", "custom_order_request", "custom_order_link"].map(kind => ({
+    ...initialMessage(now, kind),
+    kind,
+    body: "[Message deleted]",
+    contextListing: { id: "old", title: "Old context" },
+    attachment: { id: "img", messageId: kind, originalName: "old.jpg", contentType: "image/jpeg", byteSize: 40 },
+  }));
+  const h = f.thread(rows);
+  assert.equal(text(h.tree).split("[Message deleted]").length - 1, 4);
+  assert.doesNotMatch(text(h.tree), /Old context|Custom order|Attachment unavailable/);
+  assert.equal(nodes(h.tree).some(node => node.props?.href || node.props?.src), false);
+});
+
+test("unusable requests and invalid listing ids never offer dead actions", t => {
+  const now = "2026-12-19T15:00:00Z";
+  const f = fixture(t, now);
+  const h = f.thread([
+    { ...initialMessage(now, "commission"), body: '{"commissionId":".."}', kind: "commission_interest_card" },
+    { ...initialMessage(now, "request"), body: "invalid", kind: "custom_order_request" },
+    { ...initialMessage(now, "listing"), body: '{"listingId":"bad.id"}', kind: "custom_order_link" },
+  ]);
+  h.props.canCreateCustomListings = true;
+  h.render();
+  assert.equal(text(h.tree).split("Request details unavailable").length - 1, 2);
+  assert.match(text(h.tree), /Custom listing link unavailable/);
+  assert.equal(nodes(h.tree).some(node => node.props?.href), false);
 });
