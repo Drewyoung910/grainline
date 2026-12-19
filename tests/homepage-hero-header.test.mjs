@@ -66,7 +66,7 @@ describe("homepage hero and header contracts", () => {
     // Message threads keep their own pinned chat header, so the site header
     // scrolls away there.
     assert.match(header, /const pinned = !pathname\.startsWith\("\/messages\/"\);/);
-    assert.match(header, /\$\{phonePinned \? "sticky" : "relative"\} \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate inset-x-0 top-0 z-\[50\]/);
+    assert.match(header, /\$\{!pinned \|\| phoneHeader === "flow" \? "relative" : phoneHeader === "gone" \? "hidden lg:block" : "fixed"\} \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate inset-x-0 top-0 z-\[50\]/);
     assert.match(header, /data-header-state=\{clear \? "clear" : "frosted"\}/);
     // The frost is its own layer so the menu's fixed click-catcher is not
     // trapped inside a backdrop-filtered header box.
@@ -178,13 +178,16 @@ describe("homepage hero and header contracts", () => {
     const hook = source("src/hooks/usePhoneHeaderReveal.ts");
     const globals = source("src/app/globals.css");
 
-    // Anything pinned at the top edge, even invisible, makes iOS Safari paint
-    // a solid strip behind the clock, so hidden must mean unpinned.
-    assert.match(header, /const phonePinned = pinned && \(phoneHeader !== "flow" \|\| drawerOpen \|\| searchOpen\);/);
-    assert.match(hook, /next === "leaving"[\s\S]*stateRef\.current = "flow";/);
+    // iOS Safari keeps the strip behind the clock until the pinned element
+    // stops being rendered, so pinned must pass through "gone" before "flow".
+    assert.match(hook, /next === "leaving"\) timerRef\.current = window\.setTimeout\(\(\) => apply\("gone"\), LEAVE_MS\)/);
+    assert.match(hook, /next === "gone"\) timerRef\.current = window\.setTimeout\(\(\) => apply\("flow"\), GONE_MS\)/);
+    assert.equal((hook.match(/apply\("flow"\)/g) ?? []).length, 2, "only after gone, or on desktop");
+    assert.match(header, /h-\[var\(--site-header-offset\)\] shrink-0 lg:contents/);
+    assert.match(header, /if \(drawerOpen \|\| searchOpen\) pinPhoneHeader\(\);/);
     assert.match(hook, /aria-expanded="true"/);
     assert.match(hook, /min-width: 1024px/);
-    assert.match(globals, /@media \(max-width: 1023\.98px\) \{[\s\S]*\[data-phone-header="shown"\][\s\S]*backwards;/);
+    assert.match(globals, /@media \(max-width: 1023\.98px\) \{[\s\S]*\[data-phone-header="entering"\][\s\S]*backwards;/);
     assert.match(globals, /prefers-reduced-motion: reduce[\s\S]*\[data-phone-header\],[\s\S]*animation: none !important/);
     // Bars below the header follow it.
     assert.match(globals, /:root\[data-phone-header-shown\] \{\s*--site-header-pin: var\(--site-header-offset\);/);
