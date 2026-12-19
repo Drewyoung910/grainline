@@ -66,7 +66,7 @@ describe("homepage hero and header contracts", () => {
     // Message threads keep their own pinned chat header, so the site header
     // scrolls away there.
     assert.match(header, /const pinned = !pathname\.startsWith\("\/messages\/"\);/);
-    assert.match(header, /\$\{!pinned \|\| phoneHeader === "flow" \? "relative" : phoneHeader === "gone" \? "hidden lg:block" : "fixed"\} \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate inset-x-0 top-0 z-\[50\]/);
+    assert.match(header, /\} \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate inset-x-0 top-0 z-\[50\]/);
     assert.match(header, /data-header-state=\{clear \? "clear" : "frosted"\}/);
     // The frost is its own layer so the menu's fixed click-catcher is not
     // trapped inside a backdrop-filtered header box.
@@ -178,11 +178,16 @@ describe("homepage hero and header contracts", () => {
     const hook = source("src/hooks/usePhoneHeaderReveal.ts");
     const globals = source("src/app/globals.css");
 
-    // iOS Safari keeps the strip behind the clock until the pinned element
-    // stops being rendered, so pinned must pass through "gone" before "flow".
-    assert.match(hook, /next === "leaving"\) timerRef\.current = window\.setTimeout\(\(\) => apply\("gone"\), LEAVE_MS\)/);
-    assert.match(hook, /next === "gone"\) timerRef\.current = window\.setTimeout\(\(\) => apply\("flow"\), GONE_MS\)/);
-    assert.equal((hook.match(/apply\("flow"\)/g) ?? []).length, 2, "only after gone, or on desktop");
+    // iOS Safari keeps the strip behind the clock while the element that was
+    // pinned still has a box. So a wrapper does the pinning and turns into
+    // `display: contents` in the update that puts the header back in the page.
+    assert.match(header, /pinned && phonePinned \? "fixed inset-x-0 top-0 z-\[50\] bg-\[#EFEAE0\]" : "contents"\} lg:contents/);
+    const headerTag = openingTagWith(header, "data-header-state");
+    assert.doesNotMatch(headerTag, /"fixed/);
+    assert.match(header, /phoneHeader === "released" \? \{ top: releasedTop \} : undefined/);
+    assert.match(header, /"absolute before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-28 before:bg-\[#EFEAE0\] lg:before:hidden"/);
+    assert.match(hook, /const BLEED_PX = 112;/);
+    assert.match(hook, /apply\("released", now\)/);
     assert.match(header, /h-\[var\(--site-header-offset\)\] shrink-0 lg:contents/);
     assert.match(header, /if \(drawerOpen \|\| searchOpen\) pinPhoneHeader\(\);/);
     assert.match(hook, /aria-expanded="true"/);
