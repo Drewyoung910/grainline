@@ -4162,7 +4162,11 @@ Hero behavior:
   Safari paints a solid strip behind the clock for anything full width pinned
   at the top edge, even see-through or off screen, and shows the page with its
   own soft fade only when nothing is. So never pin a fade, overlay or hidden
-  header there. Bars that stick under the header use `--site-header-pin`, not
+  header there. Safari also keeps the last strip while the element that made it
+  still has a box, so a wrapper does the pinning and becomes `display: contents`
+  in the same update that puts the header back in the page at its on-screen
+  spot ("released"), where it scrolls off with the content. Never pin the
+  `<header>` element itself below `lg`. Bars that stick under the header use `--site-header-pin`, not
   `--site-header-offset`. The dark fade at the top of the photo exists only
   for the clear header and is `lg` only. `SearchBar` takes `tone="glass" | "solid"`; the box
   turns solid white while focused and has no "/" hint. Mobile search opens

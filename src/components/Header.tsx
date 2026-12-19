@@ -86,7 +86,7 @@ export default function Header() {
   // site header scrolls away there instead of eating a third of a phone.
   const pinned = !pathname.startsWith("/messages/");
   const headerRef = React.useRef<HTMLElement>(null);
-  const { state: phoneHeader, reveal: revealPhoneHeader } = usePhoneHeaderReveal(headerRef, pathname);
+  const { state: phoneHeader, pinned: phonePinned, releasedTop, reveal: revealPhoneHeader, pin: pinPhoneHeader } = usePhoneHeaderReveal(headerRef, pathname);
   const { signOut } = useClerk();
   // Clerk auth state — used to re-fetch /api/me when the session appears or
   // disappears client-side. Without this, signing in could leave the header
@@ -255,6 +255,10 @@ export default function Header() {
     inside: [mobileSearchPopupRef, mobileSearchTriggerRef],
     onOutsidePress: closeMobileSearch,
   });
+  // An open menu or search keeps the header on screen with it.
+  React.useEffect(() => {
+    if (drawerOpen || searchOpen) pinPhoneHeader();
+  }, [drawerOpen, searchOpen, pinPhoneHeader]);
   const openMobileSearch = React.useCallback(() => {
     clearMobileSearchCloseTimer();
     setSearchClosing(false);
@@ -545,15 +549,25 @@ export default function Header() {
   };
   const navLinkCurrent = (href: string) => (pathname === href ? ("page" as const) : undefined);
 
-  // An open menu or search keeps the header in place with it.
-  const phonePinned = pinned && (phoneHeader !== "flow" || drawerOpen || searchOpen);
-
   return (
+    // Below lg the outer box holds the header's place, and the inner one does
+    // the pinning: see usePhoneHeaderReveal for why it is not the header.
+    <div className="h-[var(--site-header-offset)] shrink-0 lg:contents">
+    <div
+      data-phone-header={pinned ? phoneHeader : undefined}
+      className={`${pinned && phonePinned ? "fixed inset-x-0 top-0 z-[50] bg-[#EFEAE0]" : "contents"} lg:contents`}
+    >
     <header
       ref={headerRef}
       data-header-state={clear ? "clear" : "frosted"}
-      data-phone-header={pinned ? phoneHeader : undefined}
-      className={`${phonePinned ? "sticky" : "relative"} ${isHome ? "lg:fixed" : pinned ? "lg:sticky" : ""} isolate inset-x-0 top-0 z-[50] bg-[#EFEAE0] pt-[env(safe-area-inset-top)] shadow-[0_8px_18px_-10px_rgba(44,31,26,0.38)] lg:bg-transparent lg:shadow-none ${
+      style={pinned && phoneHeader === "released" ? { top: releasedTop } : undefined}
+      className={`${
+        // The cream above it passes behind the clock with the header, so the
+        // two leave as one piece instead of showing the page in between.
+        pinned && phoneHeader === "released"
+          ? "absolute before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-28 before:bg-[#EFEAE0] lg:before:hidden"
+          : "relative"
+      } ${isHome ? "lg:fixed" : pinned ? "lg:sticky" : ""} isolate inset-x-0 top-0 z-[50] bg-[#EFEAE0] pt-[env(safe-area-inset-top)] shadow-[0_8px_18px_-10px_rgba(44,31,26,0.38)] lg:bg-transparent lg:shadow-none ${
         isHome && headerAnimates ? "transition-colors duration-200 ease-out" : ""
       } ${
         clear
@@ -992,6 +1006,8 @@ export default function Header() {
         </>
       )}
     </header>
+    </div>
+    </div>
   );
 }
 
