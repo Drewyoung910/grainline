@@ -48,7 +48,7 @@ describe("homepage hero and header contracts", () => {
     assert.doesNotMatch(home, /HeroMosaic|mosaicListings|heroCollagePhotos/);
   });
 
-  it("pins one header: clear over the homepage photo from lg up, solid cream there on phones, frosted paper everywhere else", () => {
+  it("keeps one header: clear over the homepage photo from lg up, frosted paper elsewhere, solid footer cream on phones", () => {
     const header = source("src/components/Header.tsx");
     const globals = source("src/app/globals.css");
 
@@ -66,27 +66,21 @@ describe("homepage hero and header contracts", () => {
     // Message threads keep their own pinned chat header, so the site header
     // scrolls away there.
     assert.match(header, /const pinned = !pathname\.startsWith\("\/messages\/"\);/);
-    assert.match(header, /\$\{isHome \? "sticky lg:fixed" : pinned \? "sticky" : "relative"\} isolate inset-x-0 top-0 z-\[50\]/);
+    assert.match(header, /\$\{phonePinned \? "sticky" : "relative"\} \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate inset-x-0 top-0 z-\[50\]/);
     assert.match(header, /data-header-state=\{clear \? "clear" : "frosted"\}/);
     // The frost is its own layer so the menu's fixed click-catcher is not
     // trapped inside a backdrop-filtered header box.
     const frost = openingTagWith(header, "data-header-frost");
     assert.match(frost, /pointer-events-none absolute inset-0 -z-10 /);
+    assert.match(frost, /hidden bg-\[#F7F5F0\]\/85 shadow-\[0_1px_0_rgba\(44,31,26,0\.12\)\] lg:block/);
     assert.match(
       frost,
-      /: "bg-\[#F7F5F0\]\/85 shadow-\[0_1px_0_rgba\(44,31,26,0\.12\)\] backdrop-blur-xl backdrop-saturate-150"/,
+      /clear \? "opacity-0" : "opacity-100 backdrop-blur-xl backdrop-saturate-150"/,
     );
-    // Homepage below lg: solid page cream with a soft shadow, scrolled or not,
-    // so it runs into the phone browser's cream bars. The clear and frosted
-    // states belong to lg and up only.
-    assert.match(
-      frost,
-      /\? "bg-\[#F7F5F0\] shadow-\[0_8px_18px_-10px_rgba\(44,31,26,0\.38\)\] lg:bg-\[#F7F5F0\]\/85 lg:shadow-\[0_1px_0_rgba\(44,31,26,0\.12\)\]"/,
-    );
-    assert.match(
-      frost,
-      /clear \? "lg:opacity-0" : "lg:opacity-100 lg:backdrop-blur-xl lg:backdrop-saturate-150"/,
-    );
+    // Below lg the header element itself is plain footer cream, scrolled or
+    // not, because Safari reads that for the strip behind the clock. The clear
+    // and frosted states belong to lg and up only.
+    assert.match(header, /z-\[50\] bg-\[#EFEAE0\] pt-\[env\(safe-area-inset-top\)\][^`]*lg:bg-transparent lg:shadow-none/);
     const headerTag = openingTagWith(header, "data-header-state");
     assert.doesNotMatch(headerTag, /backdrop-blur/);
     assert.match(headerTag, /\? "text-neutral-900 lg:text-\[#F5EFE6\] /);
@@ -139,12 +133,12 @@ describe("homepage hero and header contracts", () => {
     );
     assert.doesNotMatch(globals, /scroll-padding-top:/);
     assert.match(globals, /section\[id\],[\s\S]*\[data-scroll-anchor\][\s\S]*scroll-margin-top: calc\(var\(--site-header-offset\) \+ 0\.75rem\);/);
-    assert.match(source("src/components/SectionTabs.tsx"), /top-\[var\(--site-header-offset\)\]/);
+    assert.match(source("src/components/SectionTabs.tsx"), /top-\[var\(--site-header-pin\)\]/);
     assert.match(
       source("src/components/SectionTabs.tsx"),
       /event\.button !== 0[\s\S]*event\.metaKey[\s\S]*event\.ctrlKey[\s\S]*event\.shiftKey[\s\S]*event\.altKey/,
     );
-    assert.match(source("src/components/MobileFilterBar.tsx"), /top-\[var\(--site-header-offset\)\]/);
+    assert.match(source("src/components/MobileFilterBar.tsx"), /top-\[var\(--site-header-pin\)\]/);
     const filters = source("src/components/FilterSidebar.tsx");
     assert.doesNotMatch(filters, /100dvh-var\(--site-header-offset\)-2rem|scrollbar-width:thin/);
     assert.match(filters, /aria-controls=\{categoryOpen \? `\$\{baseId\}-category-options` : undefined\}/);
@@ -164,8 +158,9 @@ describe("homepage hero and header contracts", () => {
     // bar. `black-translucent` is the documented full-screen treatment.
     assert.match(layout, /statusBarStyle:\s*["']black-translucent["']/);
     // The overscroll canvas matches the page, not a fixed dark/white slab.
-    assert.match(layout, /<html[^>]*bg-\[#F7F5F0\]/);
-    assert.match(layout, /<body[^>]*bg-\[#F7F5F0\]/);
+    assert.match(layout, /<html[^>]*bg-\[#EFEAE0\] lg:bg-\[#F7F5F0\]/);
+    assert.match(layout, /<body[^>]*bg-\[#EFEAE0\][^>]*lg:bg-\[#F7F5F0\]/);
+    assert.match(layout, /id="main-content"[^>]*bg-\[#F7F5F0\]/);
     assert.equal(manifest.background_color, "#F7F5F0");
     assert.equal(manifest.theme_color, "#F7F5F0");
 
@@ -174,9 +169,25 @@ describe("homepage hero and header contracts", () => {
     const header = source("src/components/Header.tsx");
     assert.match(hero, /relative isolate/);
     assert.doesNotMatch(hero, /mt-|pt-|top-/);
-    assert.match(header, /isHome \? "sticky lg:fixed"/);
+    assert.match(header, /isHome \? "lg:fixed"/);
     assert.match(header, /pt-\[env\(safe-area-inset-top\)\]/);
-    assert.doesNotMatch(header, /ref=\{headerRef\}/);
+  });
+
+  it("lets the phone header scroll away unpinned and return on the way up", () => {
+    const header = source("src/components/Header.tsx");
+    const hook = source("src/hooks/usePhoneHeaderReveal.ts");
+    const globals = source("src/app/globals.css");
+
+    // Anything pinned at the top edge, even invisible, makes iOS Safari paint
+    // a solid strip behind the clock, so hidden must mean unpinned.
+    assert.match(header, /const phonePinned = pinned && \(phoneHeader !== "flow" \|\| drawerOpen \|\| searchOpen\);/);
+    assert.match(hook, /next === "leaving"[\s\S]*stateRef\.current = "flow";/);
+    assert.match(hook, /aria-expanded="true"/);
+    assert.match(hook, /min-width: 1024px/);
+    assert.match(globals, /@media \(max-width: 1023\.98px\) \{[\s\S]*\[data-phone-header="shown"\][\s\S]*backwards;/);
+    assert.match(globals, /prefers-reduced-motion: reduce[\s\S]*\[data-phone-header\],[\s\S]*animation: none !important/);
+    // Bars below the header follow it.
+    assert.match(globals, /:root\[data-phone-header-shown\] \{\s*--site-header-pin: var\(--site-header-offset\);/);
   });
 
   it("keeps the homepage photo and shade in one overscroll-safe plane", () => {

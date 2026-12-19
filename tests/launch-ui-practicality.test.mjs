@@ -10,7 +10,9 @@ test("mobile browser chrome and optimistic buttons use the warm page canvas", as
     source("src/app/layout.tsx"),
     source("src/app/globals.css"),
   ]);
-  assert.match(layout, /themeColor:\s*"#F7F5F0"/);
+  // Phones: the header and footer cream. Desktop: the page.
+  assert.match(layout, /media: "\(max-width: 1023\.98px\)", color: "#EFEAE0"/);
+  assert.match(layout, /media: "\(min-width: 1024px\)", color: "#F7F5F0"/);
   assert.match(layout, /statusBarStyle:\s*"black-translucent"/);
   assert.doesNotMatch(css, /\[aria-busy="true"\][\s\S]{0,200}cursor:\s*wait/);
 });

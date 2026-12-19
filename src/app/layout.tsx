@@ -31,10 +31,14 @@ const releaseCommit = [
 ].find((commit) => commit && /^[0-9a-f]{40}$/.test(commit));
 
 export const viewport: Viewport = {
-  // Keep Safari's translucent browser chrome on the same warm paper as the
-  // site canvas. A global dark theme color made the address-bar surround
-  // flash charcoal during otherwise light route transitions.
-  themeColor: "#F7F5F0",
+  // Older phone browsers color their bars from this; below lg it matches the
+  // header and footer cream, and from lg up the page. Safari on iOS 26 reads
+  // the pinned header and the body background instead. Never a dark color: it
+  // flashed charcoal around the address bar during route changes.
+  themeColor: [
+    { media: "(max-width: 1023.98px)", color: "#EFEAE0" },
+    { media: "(min-width: 1024px)", color: "#F7F5F0" },
+  ],
   viewportFit: "cover",
 };
 
@@ -106,8 +110,8 @@ async function FooterCityLinks() {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${geist.variable} ${newsreader.variable} bg-[#F7F5F0]`}>
-      <body className="min-h-[100dvh] flex flex-col bg-[#F7F5F0] text-neutral-900">
+    <html lang="en" className={`${geist.variable} ${newsreader.variable} bg-[#EFEAE0] lg:bg-[#F7F5F0]`}>
+      <body className="min-h-[100dvh] flex flex-col bg-[#EFEAE0] text-neutral-900 lg:bg-[#F7F5F0]">
         <a href="#main-content" className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2 focus-visible:z-[9999] focus-visible:bg-[#2C1F1A] focus-visible:text-white focus-visible:px-4 focus-visible:py-2 focus-visible:rounded-md focus-visible:text-sm">
           Skip to content
         </a>

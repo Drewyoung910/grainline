@@ -134,5 +134,5 @@ test("no invisible full-screen layer exists anywhere in the interface", () => {
 test("the shop section bar is pinned only once it nears the top", () => {
   const tabs = readFileSync("src/components/SectionTabs.tsx", "utf8");
   assert.match(tabs, /rootMargin: "0px 0px -50% 0px"/);
-  assert.match(tabs, /pinned \? "sticky top-\[var\(--site-header-offset\)\] z-30" : "relative z-30"/);
+  assert.match(tabs, /pinned \? "sticky top-\[var\(--site-header-pin\)\] [^"]*z-30" : "relative z-30"/);
 });

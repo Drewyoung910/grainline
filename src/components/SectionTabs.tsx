@@ -159,7 +159,7 @@ export default function SectionTabs({
     <nav
       ref={navRef}
       aria-label={label}
-      className={pinned ? "sticky top-[var(--site-header-offset)] z-30" : "relative z-30"}
+      className={pinned ? "sticky top-[var(--site-header-pin)] transition-[top] duration-200 ease-out motion-reduce:transition-none z-30" : "relative z-30"}
     >
       <div className="w-full border-b border-stone-200/70 bg-[#F7F5F0]/90 backdrop-blur-xl">
       <ScrollFadeRow
