@@ -140,8 +140,8 @@ describe("admin navigation current-page state (#1296)", () => {
     const mobileNav = source("src/components/AdminMobileNav.tsx");
     assert.match(mobileNav, /scrollRef=\{rowRef\}/);
     assert.match(mobileNav, /querySelector<HTMLElement>\('\[aria-current="page"\]'\)/);
-    assert.match(mobileNav, /sticky top-\[var\(--site-header-pin\)\]/);
-    assert.match(layout, /md:sticky md:top-\[var\(--site-header-pin\)\]/);
+    assert.match(mobileNav, /sticky under-site-header/);
+    assert.match(layout, /under-site-header md:sticky/);
     assert.match(layout, /md:max-h-\[calc\(100dvh-var\(--site-header-offset\)\)\]/);
     assert.match(layout, /className="min-w-0 flex-1 overflow-auto p-4 md:p-8"/);
   });

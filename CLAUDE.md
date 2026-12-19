@@ -4157,17 +4157,15 @@ Hero behavior:
   used by the header. Below `lg` (2026-12-18, Drew) every page's header is
   solid footer cream (`#EFEAE0`, as are `html`, `body` and the phone
   `themeColor`) with a soft shadow and espresso logo and icons; the homepage
-  photo starts under it. It scrolls away with the page and returns as soon as
-  the visitor scrolls up (`usePhoneHeaderReveal`). Hidden means unpinned: iOS
-  Safari paints a solid strip behind the clock for anything full width pinned
-  at the top edge, even see-through or off screen, and shows the page with its
-  own soft fade only when nothing is. So never pin a fade, overlay or hidden
-  header there. Safari also keeps the last strip while the element that made it
-  still has a box, so a wrapper does the pinning and becomes `display: contents`
-  in the same update that puts the header back in the page at its on-screen
-  spot ("released"), where it scrolls off with the content. Never pin the
-  `<header>` element itself below `lg`. Bars that stick under the header use `--site-header-pin`, not
-  `--site-header-offset`. The dark fade at the top of the photo exists only
+  photo starts under it. It scrolls off with the page and scrolls back in as
+  soon as the visitor scrolls up (`PhoneHeaderFrame`). The browser does that
+  movement: the header sticks inside a track that ends at its resting place,
+  and script only moves that place while the header is hidden or at the edge.
+  Do not animate it or re-render React mid-scroll. iOS Safari paints a solid
+  strip behind the clock for anything full width pinned at the top edge, even
+  see-through, and keeps it while that element still has a box, so never pin
+  a fade, an overlay or the `<header>` element itself below `lg`. Bars that
+  stick under the header use `.under-site-header`. The dark fade at the top of the photo exists only
   for the clear header and is `lg` only. `SearchBar` takes `tone="glass" | "solid"`; the box
   turns solid white while focused and has no "/" hint. Mobile search opens
   on demand from the header search button.

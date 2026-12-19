@@ -165,7 +165,7 @@ export default function WorkspaceSidebar({
       </div>
       <nav
         aria-label={navLabel}
-        className="sticky top-[var(--site-header-pin)] transition-[top] duration-200 ease-out motion-reduce:transition-none z-30 -mx-4 border-y border-[#2C1F1A]/10 bg-[#F7F5F0]/95 py-2 shadow-[0_8px_18px_-18px_rgba(44,31,26,0.65)] backdrop-blur-md sm:-mx-6 lg:hidden"
+        className="sticky under-site-header z-30 -mx-4 border-y border-[#2C1F1A]/10 bg-[#F7F5F0]/95 py-2 shadow-[0_8px_18px_-18px_rgba(44,31,26,0.65)] backdrop-blur-md sm:-mx-6 lg:hidden"
       >
         <ScrollFadeRow
           scrollRef={phoneRowRef}

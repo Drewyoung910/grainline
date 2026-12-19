@@ -366,24 +366,83 @@
 :root {
   --site-header-h: 4rem;
   --site-header-offset: calc(var(--site-header-h) + env(safe-area-inset-top));
-  /* Where bars that stick under the header stop. Below lg the header scrolls
-     away (usePhoneHeaderReveal), so they rise to the top and drop back down
-     when it returns. */
-  --site-header-pin: env(safe-area-inset-top);
-}
-:root[data-phone-header-shown] {
-  --site-header-pin: var(--site-header-offset);
 }
 @media (min-width: 1024px) {
   :root {
     --site-header-h: 4.375rem;
-    --site-header-pin: var(--site-header-offset);
   }
 }
+
+/* Bars that stick under the header. Below lg the header comes and goes, so
+   they rise to the top and drop back down with it. A plain rule rather than a
+   custom property on :root, which would restyle the whole page mid-scroll. */
+.under-site-header {
+  top: var(--site-header-offset);
+}
+
+/* The phone header's boxes: see PhoneHeaderFrame for what each mode does. */
+.phone-header-frame,
+.phone-header-track,
+.phone-header-pin,
+.phone-header-place {
+  display: contents;
+}
+.phone-header-bleed {
+  display: none;
+}
 @media (max-width: 1023.98px) {
-  /* `backwards` on the way in, so no transform is left behind to trap the
-     menu's fixed card inside the header. */
-  [data-phone-header="entering"] {
+  .under-site-header {
+    top: env(safe-area-inset-top);
+    transition: top 200ms ease-out;
+  }
+  :root[data-phone-header-shown] .under-site-header {
+    top: var(--site-header-offset);
+  }
+  .phone-header-frame {
+    display: block;
+    flex-shrink: 0;
+    height: var(--site-header-offset);
+  }
+  [data-phone-header="track"] > .phone-header-track {
+    display: block;
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 50;
+    pointer-events: none;
+  }
+  [data-phone-header="track"] > .phone-header-track > .phone-header-pin {
+    display: block;
+    position: sticky;
+    top: 0;
+    pointer-events: auto;
+  }
+  [data-phone-header="held"] > .phone-header-track > .phone-header-pin {
+    display: block;
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 50;
+  }
+  [data-phone-header="released"] .phone-header-place {
+    display: block;
+    position: absolute;
+    inset-inline: 0;
+    z-index: 50;
+  }
+  /* Cream above the header that passes behind the clock with it. Ordinary
+     page content on purpose: Safari does not draw pinned content there. */
+  [data-phone-header="track"] > .phone-header-bleed,
+  [data-phone-header="released"] > .phone-header-bleed {
+    display: block;
+    position: absolute;
+    inset-inline: 0;
+    z-index: 49;
+    height: 240px;
+    background: #EFEAE0;
+    pointer-events: none;
+  }
+  /* `backwards`, so no transform is left behind to trap the menu's fixed card
+     inside the header. */
+  [data-phone-header-slide] > .phone-header-track > .phone-header-pin {
     animation: header-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   }
 }
@@ -726,7 +785,8 @@ html[data-sorting] * {
     animation: none !important;
   }
   .animate-pulse,
-  [data-phone-header],
+  .phone-header-pin,
+  .under-site-header,
   .animate-menu-in,
   .animate-menu-out,
   .animate-search-pop-in,
