@@ -8,11 +8,9 @@ function source(path) {
 
 describe("pre-launch UI correctness guardrails", () => {
   it("does not treat IME composition Enter events as search or message commands", () => {
-    for (const path of [
-      "src/components/MessageComposer.tsx",
-      "src/components/SearchBar.tsx",
-      "src/components/BlogSearchBar.tsx",
-    ]) {
+    const composer = source("src/components/MessageComposer.tsx");
+    assert.match(composer, /if \(e\.nativeEvent\.isComposing \|\| e\.nativeEvent\.keyCode === 229\) return;/);
+    for (const path of ["src/components/SearchBar.tsx", "src/components/BlogSearchBar.tsx"]) {
       assert.match(source(path), /if \(e\.nativeEvent\.isComposing\) return;/);
     }
   });
@@ -20,6 +18,7 @@ describe("pre-launch UI correctness guardrails", () => {
   it("does not request an empty message submission from the Enter shortcut", () => {
     const composer = source("src/components/MessageComposer.tsx");
 
+    assert.match(composer, /if \(e\.repeat\) return;/);
     assert.match(
       composer,
       // Also blocked while a send is pending, so Enter can't submit twice.
