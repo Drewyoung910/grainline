@@ -1370,3 +1370,132 @@ test("newest order first and delayed orders both use their own verified payment"
   assert.match(delayed.text, /couldn’t load/);
   assert.doesNotMatch(delayed.text, /CENTS/);
 });
+
+test("one cart change reaches each tab once, including multiple subscribers and teardown", () => {
+  const channels = new Set();
+  const messages = [];
+  class Channel {
+    constructor(name) { this.name = name; channels.add(this); }
+    postMessage(data) {
+      messages.push(data);
+      for (const other of channels) {
+        if (other !== this && other.name === this.name) other.onmessage?.({ data });
+      }
+    }
+    close() { channels.delete(this); }
+  }
+  const tab = () => load("src/lib/cartEvents.ts", {}, {
+    window: Object.assign(new EventTarget(), { BroadcastChannel: Channel }), BroadcastChannel: Channel,
+  });
+  const a = tab(), b = tab();
+  const counts = [0, 0, 0];
+  let remote = 0;
+  const remoteOnly = a.subscribeCartUpdated(() => remote++, { remoteOnly: true });
+  const first = a.subscribeCartUpdated(() => counts[0]++);
+  const second = a.subscribeCartUpdated(() => counts[1]++);
+  const third = b.subscribeCartUpdated(() => counts[2]++);
+  a.notifyCartUpdated();
+  assert.deepEqual(counts, [1, 1, 1]);
+  assert.equal(remote, 0);
+  first();
+  b.notifyCartUpdated();
+  assert.equal(remote, 1);
+  remoteOnly();
+  remoteOnly();
+  assert.deepEqual(counts, [1, 2, 2]);
+  second();
+  a.notifyCartUpdated();
+  assert.deepEqual(counts, [1, 2, 3]);
+  third();
+  assert.equal(channels.size, 0);
+  assert.deepEqual(messages, Array(3).fill({ type: "cart:updated" }));
+});
+
+for (const failure of ["open", "post"]) {
+  test("cart updates stay local when cross-tab messaging fails at " + failure, () => {
+    class Channel {
+      constructor() { if (failure === "open") throw new Error("blocked"); }
+      postMessage() { throw new Error("unavailable"); }
+      close() {}
+    }
+    const cart = load("src/lib/cartEvents.ts", {}, {
+      window: Object.assign(new EventTarget(), { BroadcastChannel: Channel }), BroadcastChannel: Channel,
+    });
+    let count = 0;
+    const stop = cart.subscribeCartUpdated(() => count++);
+    cart.notifyCartUpdated();
+    stop();
+    cart.notifyCartUpdated();
+    assert.equal(count, 1);
+  });
+}
+
+test("a real asynchronous cart broadcast reaches the other context without echoing", async t => {
+  const channelName = "cart-test-" + crypto.randomUUID();
+  class Channel extends BroadcastChannel {
+    constructor(name) { super(channelName + name); }
+  }
+  const tab = () => load("src/lib/cartEvents.ts", {}, {
+    window: Object.assign(new EventTarget(), { BroadcastChannel: Channel }), BroadcastChannel: Channel,
+  });
+  const a = tab(), b = tab();
+  const counts = [0, 0];
+  const timeout = AbortSignal.timeout(3000);
+  const arrived = new Promise((resolve, reject) => {
+    timeout.addEventListener("abort", () => reject(timeout.reason), { once: true });
+    t.after(a.subscribeCartUpdated(() => {
+      if (++counts[0] === 2) resolve();
+    }));
+    t.after(b.subscribeCartUpdated(() => {
+      if (++counts[1] === 1) b.notifyCartUpdated();
+    }));
+  });
+  a.notifyCartUpdated();
+  await arrived;
+  assert.deepEqual(counts, [2, 2]);
+});
+
+
+for (const next of [null, "second"]) {
+  test(`this tab clears private state even if another tab set the marker to ${next}`, async () => {
+    let marker = null;
+    const events = [];
+    const runtime = hooks();
+    let auth;
+    const Boundary = load("src/components/RecentlyViewedAuthBoundary.tsx", {
+      react: runtime.react,
+      "@clerk/nextjs": { useUser: () => auth },
+      "@/lib/recentlyViewed": await import("../src/lib/recentlyViewed.ts"),
+      "@/lib/localAccountState": {
+        ...await import("../src/lib/localAccountState.ts"),
+        clearSignedOutLocalAccountState: () => events.push("clear"),
+      },
+    }, {
+      window: {
+        localStorage: {
+          getItem: () => marker,
+          setItem: (_key, id) => { marker = id; },
+          removeItem: () => { marker = null; },
+        },
+        location: { reload: () => events.push("reload") },
+      },
+    }).default;
+    function render(id, isLoaded = true) {
+      auth = { isLoaded, isSignedIn: !!id, user: id && { id } };
+      runtime.begin();
+      Boundary();
+      runtime.commit();
+    }
+    render(null);
+    render("first");
+    render(null, false);
+    assert.deepEqual(events, [], "preserve the guest cart and ignore auth loading");
+    marker = next;
+    render(next);
+    assert.deepEqual(events, next ? ["clear", "reload"] : ["clear"]);
+    if (!next) {
+      render("second");
+      assert.deepEqual(events, ["clear", "reload"]);
+    }
+  });
+}

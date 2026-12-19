@@ -100,7 +100,7 @@ function cartLoadFixture(response, ports = {}) {
     checkoutViewerHeaders, viewerId: "viewer",
     loadRequestRef: { current: 0 }, routeActiveRef: { current: true },
     setLoading: record("loading"), setError: record("error"), setCartLoadFailed: record("failed"),
-    setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
+    setAccountChanged: record("accountChanged"), setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
     setCheckoutDisabledMessage: record("disabledMessage"), setItems: record("items"),
     setHasLoadedCart: record("loaded"), applyCheckoutAvailability: record("availability"),
     readAnonymousCartItems: () => [], cartItemsFromAnonymous: (items) => items,
@@ -110,6 +110,51 @@ function cartLoadFixture(response, ports = {}) {
   };
   return { calls, scope, load: bindSourceFunction("src/app/cart/page.tsx", "load", scope) };
 }
+
+test("a remote cart refresh reads the server without submitting saved guest lines", async () => {
+  const items = [{ id: "account-line" }];
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items }) }), {
+    readAnonymousCartItems: () => [{ id: "guest-line" }],
+  });
+  await f.load("readOnly");
+  assert.deepEqual(f.calls.filter(([key]) => key === "items"), [["items", items]]);
+  assert.equal(f.calls.filter(([key]) => key === "fetch").length, 1);
+  assert.equal(f.calls.some(([key, value]) => key === "notify" || (key === "failed" && value)), false);
+});
+
+for (const status of [401, 409]) {
+  for (const afterRestore of [false, true]) {
+    test(`a ${status} account change ${afterRestore ? "after guest restore" : "on refresh"} stops the old cart`, async () => {
+      let requests = 0;
+      const f = cartLoadFixture(() => afterRestore && ++requests === 1
+        ? { ok: true, json: async () => ({ items: [] }) }
+        : { ok: false, status, json: async () => ({ code: "ACCOUNT_CHANGED" }) }, {
+        readAnonymousCartItems: () => [{ id: "guest-line" }],
+        mergeAnonymousCartIntoAccount: async () => ({ mergedCount: 1, rejectedCount: 0 }),
+      });
+      await f.load(afterRestore ? "restore" : "readOnly");
+      assert.ok(f.calls.some(([key, value]) => key === "accountChanged" && value === true));
+      assert.equal(f.calls.some(([key]) => key === "items"), false);
+    });
+  }
+}
+
+test("an actual guest can refresh a local cart without signing in", async () => {
+  const items = [{ id: "guest-line" }];
+  const f = cartLoadFixture(() => ({ status: 401 }), {
+    viewerId: null, readAnonymousCartItems: () => items,
+  });
+  await f.load("readOnly");
+  assert.deepEqual(f.calls.filter(([key]) => key === "items"), [["items", items]]);
+  assert.equal(f.calls.some(([key]) => key === "accountChanged"), false);
+});
+
+test("a malformed cart read cannot clear a warning or replace lines with an empty cart", async () => {
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({}) }));
+  await f.load("readOnly");
+  assert.ok(f.calls.some(([key, value]) => key === "failed" && value === true));
+  assert.equal(f.calls.some(([key, value]) => key === "items" || (key === "error" && value === null)), false);
+});
 
 test("an older cart body cannot replace checkout availability after the latest load wins", async () => {
   const body = deferred();

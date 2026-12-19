@@ -1,3 +1,5 @@
+import type { CartGiftSelection } from "./cartGiftSelection.ts";
+
 export const CART_ADDRESS_KEY = "grainline_cart_shipping_address";
 export const CART_RATES_KEY = "grainline_cart_selected_rates";
 export const CART_CHECKOUTS_KEY = "grainline_checkouts";
@@ -84,4 +86,33 @@ export function clearCartGiftNotes(
   } catch {
     return false;
   }
+}
+
+type GiftDrafts = Record<string, CartGiftSelection>;
+
+export function saveCartGifts(owner: string | null, drafts: GiftDrafts) {
+  if (!Object.keys(drafts).length || !writeCartSessionJson(CART_GIFTS_KEY, { owner, drafts })) {
+    clearCartGiftNotes();
+  }
+}
+
+// A tab can reload after another tab updated the shared sign-in marker.
+// Only an explicitly anonymous draft can transfer to a new account.
+export function restoreCartGifts(owner: string | null): GiftDrafts {
+  const saved = readCartSessionJson<{ owner?: unknown; drafts?: GiftDrafts } | null>(CART_GIFTS_KEY, null);
+  if (saved === null) return {};
+  const drafts = saved?.drafts;
+  if ((saved.owner !== owner && saved.owner !== null) ||
+      !drafts || typeof drafts !== "object" || Array.isArray(drafts)) {
+    clearCartGiftNotes();
+    return {};
+  }
+  const valid = Object.fromEntries(Object.entries(drafts).filter(([, gift]) =>
+    typeof gift?.giftNote === "string" && gift.giftNote.length <= 200 &&
+    typeof gift.giftWrapping === "boolean",
+  ));
+  if (saved.owner !== owner || Object.keys(valid).length !== Object.keys(drafts).length) {
+    saveCartGifts(owner, valid);
+  }
+  return valid;
 }

@@ -26,11 +26,10 @@ import {
   type AnonymousCartItem,
 } from "@/lib/anonymousCart";
 import {
-  CART_GIFTS_KEY,
   clearCartGiftNotes,
   clearCartSessionStorage,
-  readCartSessionJson,
-  writeCartSessionJson,
+  restoreCartGifts,
+  saveCartGifts,
 } from "@/lib/cartSessionStorage";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import {
@@ -38,7 +37,7 @@ import {
   mergeAnonymousCartItemsToAccount,
   remainingGuestLines,
 } from "@/lib/anonymousCartMerge";
-import { notifyCartUpdated } from "@/lib/cartEvents";
+import { notifyCartUpdated, subscribeCartUpdated } from "@/lib/cartEvents";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -499,6 +498,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   // Set when the cart itself could not be read, so an empty list means
   // "unknown" rather than "your cart is empty".
   const [cartLoadFailed, setCartLoadFailed] = React.useState(false);
+  const [accountChanged, setAccountChanged] = React.useState(false);
   const [needsSignIn, setNeedsSignIn] = React.useState(false);
   const [newCheckoutEnabled, setNewCheckoutEnabled] = React.useState<
     boolean | null
@@ -521,19 +521,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   const [giftBySeller, setGiftBySeller] = React.useState<
     Record<string, CartGiftSelection>
   >({});
-  const [giftStorageLoaded, setGiftStorageLoaded] = React.useState(false);
+  const giftDrafts = React.useRef(giftBySeller);
   React.useEffect(() => {
-    setGiftBySeller(
-      readCartSessionJson<Record<string, CartGiftSelection>>(
-        CART_GIFTS_KEY,
-        {},
-      ),
-    );
-    setGiftStorageLoaded(true);
-  }, []);
-  React.useEffect(() => {
-    if (giftStorageLoaded) writeCartSessionJson(CART_GIFTS_KEY, giftBySeller);
-  }, [giftBySeller, giftStorageLoaded]);
+    giftDrafts.current = restoreCartGifts(viewerId);
+    setGiftBySeller(giftDrafts.current);
+  }, [viewerId]);
 
   // Checkout step state
   const [step, setStep] = React.useState<CheckoutStep>("review");
@@ -1028,7 +1020,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
-  async function load() {
+  async function load(mode: "restore" | "readOnly" = "restore") {
     if (!routeActiveRef.current) return;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
@@ -1037,12 +1029,16 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     const isStale = () =>
       !routeActiveRef.current || requestId !== loadRequestRef.current;
     setLoading(true);
-    setError(null);
+    if (mode === "restore") setError(null);
     setCartLoadFailed(false);
     try {
       const anonymousItems = readAnonymousCartItems();
-      const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
+      const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store", redirect: "error" });
       if (isStale()) return;
+      if (res.status === 401 && viewerId) {
+        setAccountChanged(true);
+        return;
+      }
       if (res.status === 401) {
         setNeedsSignIn(true);
         setNewCheckoutEnabled(null);
@@ -1055,12 +1051,17 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setNeedsSignIn(false);
       const data = await res.json().catch(() => ({}));
       if (isStale()) return;
+      if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+        setAccountChanged(true);
+        return;
+      }
       if (!res.ok) {
         throw new Error(data?.error || "Failed to load cart");
       }
+      if (!Array.isArray(data?.items)) throw new Error("Could not verify your cart. Please retry.");
       applyCheckoutAvailability(data);
 
-      if (anonymousItems.length > 0) {
+      if (mode === "restore" && anonymousItems.length > 0) {
         const mergeResult = await mergeAnonymousCartIntoAccount(viewerId, anonymousItems, isStale);
         // A restore already sent may have committed even after this load
         // became obsolete. Notify counts, but don't overwrite the new page.
@@ -1078,20 +1079,23 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         } else if (mergeResult.adjusted) {
           setError("Some quantities changed to match available stock or your account cart. Check them before paying.");
         }
-        const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
-        if (!refreshed.ok) {
-          const data = await refreshed.json().catch(() => ({}));
-          throw new Error(data?.error || "Failed to load cart");
-        }
-        const refreshedData = await refreshed.json();
+        const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store", redirect: "error" });
         if (isStale()) return;
+        const refreshedData = await refreshed.json().catch(() => null);
+        if (isStale()) return;
+        if (refreshed.status === 401 || (refreshed.status === 409 && refreshedData?.code === "ACCOUNT_CHANGED")) {
+          setAccountChanged(true);
+          return;
+        }
+        if (!refreshed.ok) throw new Error(refreshedData?.error || "Failed to load cart");
+        if (!Array.isArray(refreshedData?.items)) throw new Error("Could not verify your cart. Please retry.");
         applyCheckoutAvailability(refreshedData);
-        setItems(refreshedData.items || []);
+        setItems(refreshedData.items);
         return;
       }
 
       if (isStale()) return;
-      setItems(data.items || []);
+      setItems(data.items);
     } catch (e) {
       if (isStale()) return;
       setError((e as Error).message || "Failed to load cart");
@@ -1104,32 +1108,29 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
   }
 
-  // Another tab changed the cart (added, removed or changed a quantity):
-  // reload so this page shows the same cart that checkout will use. Only on
-  // the review step and when nothing here is mid-save; later steps check the
-  // cart again on the server before charging.
-  const crossTabStateRef = React.useRef({ step, busy: false, load });
+  // Coalesce other tabs' changes while editing. A remote refresh must never
+  // submit this tab's saved guest lines or echo another cart update.
+  const [remoteChange, setRemoteChange] = React.useState(false);
+  const loadRef = React.useRef(load);
   React.useEffect(() => {
-    crossTabStateRef.current = {
-      step,
-      busy: loading || removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0,
-      load,
-    };
+    loadRef.current = load;
   });
   React.useEffect(() => {
-    // Use the same current loader as cross-tab updates, once on mount.
-    void crossTabStateRef.current.load();
+    const stop = subscribeCartUpdated(() => setRemoteChange(true), { remoteOnly: true });
+    void loadRef.current();
+    return stop;
   }, []);
+  // While a reload, a quantity change or a removal is in flight, quantity
+  // and Remove controls wait, so two updates (and their reloads) cannot race.
+  const holdControlsBusy = resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
+    pendingQuantities.size > 0 || removingIds.size > 0 || stepDrafts.size > 0;
+  const canRefresh = step === "review" && !loading && !checkingHeldCheckout &&
+    !holdControlsBusy && !rollingBackCheckout && !cartLoadFailed && !accountChanged;
   React.useEffect(() => {
-    if (!("BroadcastChannel" in window)) return;
-    const channel = new BroadcastChannel("grainline-cart");
-    channel.onmessage = (event) => {
-      if (event.data?.type !== "cart:updated") return;
-      const current = crossTabStateRef.current;
-      if (current.step === "review" && !current.busy) void current.load();
-    };
-    return () => channel.close();
-  }, []);
+    if (!remoteChange || !canRefresh) return;
+    setRemoteChange(false);
+    void loadRef.current("readOnly");
+  }, [remoteChange, canRefresh]);
 
   async function setQuantity(cartItemId: string, quantity: number, expectedQuantity: number) {
     if (heldCheckout?.processing || heldCheckout?.unverified) return false;
@@ -1354,13 +1355,22 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
   }
 
+  if (accountChanged) {
+    return (
+      <CartEmptyState
+        title="Your sign-in changed"
+        description="Reload to see the cart for your current account."
+      >
+        <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+          Reload cart
+        </button>
+      </CartEmptyState>
+    );
+  }
+
   if ((loading && !hasLoadedCart) || checkingHeldCheckout)
     return <CartLoadingSkeleton />;
 
-  // While a reload, a quantity change or a removal is in flight, quantity
-  // and Remove controls wait, so two updates (and their reloads) cannot race.
-  const holdControlsBusy = resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
-    pendingQuantities.size > 0 || removingIds.size > 0 || stepDrafts.size > 0;
   const cartBusy = loading || holdControlsBusy || Boolean(heldCheckout?.processing || heldCheckout?.unverified);
 
   const removeItem = (cartItemId: string) => {
@@ -1762,12 +1772,18 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           }
           currency={g.currency}
           disabled={heldCheckout !== null}
-          onChange={(note, wrapping) =>
-            setGiftBySeller((prev) => ({
-              ...prev,
-              [g.sellerId]: { giftNote: note, giftWrapping: wrapping },
-            }))
-          }
+          onChange={(note, wrapping) => {
+            if (!routeActiveRef.current) return;
+            const drafts = { ...giftDrafts.current };
+            if (note || wrapping) {
+              drafts[g.sellerId] = { giftNote: note, giftWrapping: wrapping };
+            } else {
+              delete drafts[g.sellerId];
+            }
+            giftDrafts.current = drafts;
+            setGiftBySeller(drafts);
+            saveCartGifts(viewerId, drafts);
+          }}
         />
         {heldCheckout && (
           <p className="mt-2 text-xs text-amber-700">
