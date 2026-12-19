@@ -454,7 +454,7 @@ export default async function HomePage() {
       {/* ── Hero ────────────────────────────────────────────────────────── */}
       <section
         data-home-hero
-        className="relative isolate h-[clamp(520px,68svh,600px)] overflow-hidden bg-[#18201f] sm:h-[clamp(600px,78svh,760px)]"
+        className="relative isolate h-[clamp(480px,68svh,600px)] overflow-hidden bg-[#18201f] sm:h-[clamp(600px,78svh,760px)]"
       >
         <div aria-hidden="true" className="absolute inset-0">
           <Image
@@ -477,11 +477,12 @@ export default async function HomePage() {
           aria-hidden="true"
         />
 
+        {/* Only the clear lg header sits on the photo and needs this fade. */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[calc(var(--site-header-offset)*1.5)] bg-gradient-to-b from-[#1c1410]/55 via-[#1c1410]/25 to-transparent"
+          className="pointer-events-none absolute inset-x-0 top-0 hidden lg:block h-[calc(var(--site-header-offset)*1.5)] bg-gradient-to-b from-[#1c1410]/55 via-[#1c1410]/25 to-transparent"
         />
-        <div className="relative z-10 mx-auto flex h-full max-w-[1600px] items-center px-4 pb-14 pt-24 sm:px-6 sm:pb-16 sm:pt-28 lg:px-8">
+        <div className="relative z-10 mx-auto flex h-full max-w-[1600px] items-center px-4 py-12 sm:px-6 sm:py-16 lg:px-8 lg:pt-28">
           <HomeHeroIntro>
             <div className="w-full max-w-[630px] text-left text-[#E5DFD2]">
               <h1 data-hero-intro-heading className="font-display text-[clamp(2.125rem,10.5vw,4rem)] font-semibold leading-[1] drop-shadow-[0_2px_18px_rgba(0,0,0,0.24)] sm:text-[clamp(3.5rem,7vw,4.75rem)] lg:text-[clamp(4rem,5vw,5.25rem)]">
