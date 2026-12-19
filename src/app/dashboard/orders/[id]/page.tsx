@@ -9,6 +9,7 @@ import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav from "@/components/CaseMessageHistoryNav";
+import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
 import LocalDate from "@/components/LocalDate";
 import { ArrowLeft, Truck, Gift } from "@/components/icons";
@@ -740,11 +741,10 @@ export default async function BuyerOrderDetailPage({
             />
           )}
 
-          {activeCase.status === "UNDER_REVIEW" && (
-            <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-3 text-sm text-neutral-500">
-              This case is under review by Grainline staff.
-            </div>
-          )}
+          {activeCase.status === "UNDER_REVIEW" &&
+            !caseMessageHistory.isHistoricalPage && (
+              <CaseUnderReview orderId={order.id} />
+            )}
 
           {(activeCase.status === "RESOLVED" || activeCase.status === "CLOSED") && (
             <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-3 text-sm text-neutral-500">
