@@ -4154,12 +4154,17 @@ Hero behavior:
   Header icon buttons use `text-current` so they follow the header color.
   Header popovers (notifications, account, menu, search suggestions) are
   solid in every state; the translucent `overlay` variants are no longer
-  used by the header. Below `lg` (2026-12-18, Drew) the homepage header is
-  never clear or frosted: it is `sticky`, solid `#F7F5F0`, with a soft shadow
-  and espresso logo and icons from the first paint, so it runs into mobile
-  Safari's cream bars, and the photo starts under it instead of behind it.
-  Keep that split in `lg:` utilities, not JavaScript. The dark fade at the top
-  of the photo exists only for the clear header and is `lg` only. `SearchBar` takes `tone="glass" | "solid"`; the box
+  used by the header. Below `lg` (2026-12-18, Drew) every page's header is
+  solid footer cream (`#EFEAE0`, as are `html`, `body` and the phone
+  `themeColor`) with a soft shadow and espresso logo and icons; the homepage
+  photo starts under it. It scrolls away with the page and returns as soon as
+  the visitor scrolls up (`usePhoneHeaderReveal`). Hidden means unpinned: iOS
+  Safari paints a solid strip behind the clock for anything full width pinned
+  at the top edge, even see-through or off screen, and shows the page with its
+  own soft fade only when nothing is. So never pin a fade, overlay or hidden
+  header there. Bars that stick under the header use `--site-header-pin`, not
+  `--site-header-offset`. The dark fade at the top of the photo exists only
+  for the clear header and is `lg` only. `SearchBar` takes `tone="glass" | "solid"`; the box
   turns solid white while focused and has no "/" hint. Mobile search opens
   on demand from the header search button.
 - The semantic four-item stats `<dl>` sits exactly half inside and half below

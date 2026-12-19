@@ -29,13 +29,19 @@
 @layer base {
   /* Match the page canvas during elastic scrolling. Safari's own toolbar
      translucency is browser-owned; do not fake it with a fixed overlay. */
-  html {
-    background: #F7F5F0;
+  /* Below lg the canvas is the footer and phone header cream, so Safari's
+     bars and the overscroll at both ends join them. #main-content paints the
+     page color over it. */
+  html,
+  body {
+    background: #EFEAE0;
     color: #111827; /* neutral-900 */
   }
-  body {
-    background: #F7F5F0;
-    color: #111827; /* neutral-900 */
+  @media (min-width: 1024px) {
+    html,
+    body {
+      background: #F7F5F0;
+    }
   }
 
   /* Tailwind v4 draws a bare `border`/`divide-*` in currentColor (the text
@@ -360,11 +366,35 @@
 :root {
   --site-header-h: 4rem;
   --site-header-offset: calc(var(--site-header-h) + env(safe-area-inset-top));
+  /* Where bars that stick under the header stop. Below lg the header scrolls
+     away (usePhoneHeaderReveal), so they rise to the top and drop back down
+     when it returns. */
+  --site-header-pin: env(safe-area-inset-top);
+}
+:root[data-phone-header-shown] {
+  --site-header-pin: var(--site-header-offset);
 }
 @media (min-width: 1024px) {
   :root {
     --site-header-h: 4.375rem;
+    --site-header-pin: var(--site-header-offset);
   }
+}
+@media (max-width: 1023.98px) {
+  /* `backwards` on the way in, so no transform is left behind to trap the
+     menu's fixed card inside the header. */
+  [data-phone-header="shown"] {
+    animation: header-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+  [data-phone-header="leaving"] {
+    animation: header-out 180ms ease-in forwards;
+  }
+}
+@keyframes header-in {
+  from { transform: translateY(-110%); }
+}
+@keyframes header-out {
+  to { transform: translateY(-110%); }
 }
 html {
   /* Keep the scrollbar lane reserved while a dialog locks scrolling, so the
@@ -702,6 +732,7 @@ html[data-sorting] * {
     animation: none !important;
   }
   .animate-pulse,
+  [data-phone-header],
   .animate-menu-in,
   .animate-menu-out,
   .animate-search-pop-in,
