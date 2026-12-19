@@ -60,4 +60,25 @@ describe("CaseMessage history pagination", () => {
       assert.match(page, /<CaseMessageHistoryNav/);
     }
   });
+
+  it("keeps the under-review support path on the latest participant page only", () => {
+    const component = fs.readFileSync(
+      "src/components/CaseUnderReview.tsx",
+      "utf8",
+    );
+    assert.match(component, /export default function CaseUnderReview/);
+    assert.match(component, /href="\/support"/);
+    assert.match(component, /include order ID/);
+
+    for (const path of [
+      "src/app/dashboard/orders/[id]/page.tsx",
+      "src/app/dashboard/sales/[orderId]/page.tsx",
+    ]) {
+      const page = fs.readFileSync(path, "utf8");
+      assert.match(
+        page,
+        /activeCase\.status === "UNDER_REVIEW"[\s\S]*!caseMessageHistory\.isHistoricalPage[\s\S]*<CaseUnderReview orderId=\{order\.id\}/,
+      );
+    }
+  });
 });

@@ -85,6 +85,16 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "@/lib/caseMessagingState": await import("../src/lib/caseMessagingState.ts"),
     "@/lib/caseLabels": await import("../src/lib/caseLabels.ts"),
     "@/components/CaseReplyBox": { default: () => "Write a reply" },
+    "@/components/CaseUnderReview": {
+      default: loadWithStubs(
+        source("src/components/CaseUnderReview.tsx"),
+        { "next/link": { default: Link } },
+      ).default,
+    },
+    "@/components/CaseMessageHistoryNav": loadWithStubs(
+      source("src/components/CaseMessageHistoryNav.tsx"),
+      { "next/link": { default: Link } },
+    ),
     "@/components/CaseParticipantActions": loadWithStubs(source("src/components/CaseParticipantActions.tsx"), {
       "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
     }),
@@ -341,6 +351,16 @@ for (const actor of ["buyer", "seller"]) {
       assert.doesNotMatch(await panel(status, false, false), /Escalate to Staff/);
       assert.match(await panel(status, false, false, false, "2020"), /Escalate to Staff/);
     }
+    const reviewed = await panel("UNDER_REVIEW", false, false);
+    assert.match(
+      reviewed,
+      /Replies and uploads are paused.*href="\/support".*include order ID/s,
+    );
+    assert.match(reviewed, /order-fixture/);
+    assert.doesNotMatch(
+      await panel("UNDER_REVIEW", false, false, true),
+      /Replies and uploads are paused/,
+    );
     for (const status of ["UNDER_REVIEW", "CLOSED", "PENDING_CLOSE"]) {
       assert.doesNotMatch(await panel(status, false, true, status === "PENDING_CLOSE"),
         /Escalate to Staff|Mark Resolved|Write a reply/);

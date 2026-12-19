@@ -312,6 +312,13 @@ export default async function AdminCaseDetailPage({
             <p className="text-xs font-medium text-neutral-500 mb-2">
               Reply as Grainline Staff
             </p>
+            <p className="mb-3 text-sm text-neutral-700">
+              The buyer and maker can both see this reply and its attachments. Keep
+              internal payment details private.
+              {caseRecord.status === "UNDER_REVIEW"
+                ? " They cannot reply here during review. Direct questions to support."
+                : null}
+            </p>
             <CaseReplyBox
               key={caseRecord.id}
               threadHref={`/admin/cases/${caseRecord.id}`}

@@ -63,6 +63,8 @@ describe("case route observability follow-ups", () => {
 
     assert.match(page, /import LocalDate from "@\/components\/LocalDate"/);
     assert.match(page, /<LocalDate date=\{caseRecord\.sellerRespondBy\} \/>/);
+    assert.match(page, /buyer and maker can both see this reply/);
+    assert.match(page, /Keep\s+internal payment details private/);
     assert.doesNotMatch(page, /deadline\.toLocaleString/);
   });
 
@@ -104,4 +106,158 @@ describe("case route observability follow-ups", () => {
       "fixed Case authority must run before transactional participant delivery reservations",
     );
   });
+});
+
+it("isolates each staff Case email recipient across lookup and render failures", async () => {
+  const { loadWithStubs } = await import("./helpers/load-with-stubs.mjs");
+  const { z } = await import("zod");
+
+  for (const failureStage of ["lookup", "render"]) {
+    for (const failedUserId of ["buyer", "seller"]) {
+      const queued = [];
+      const errors = [];
+      const { POST } = loadWithStubs("src/app/api/cases/[id]/messages/route.ts", {
+        zod: { z },
+        "@clerk/nextjs/server": {
+          auth: async () => ({ userId: "staff", sessionId: "session" }),
+        },
+        "@sentry/nextjs": {
+          captureException: (_, context) => errors.push(context),
+        },
+        "@/lib/db": { prisma: {} },
+        "@/lib/ensureUser": {
+          ensureUserByClerkId: async () => ({
+            id: "staff",
+            name: "Staff",
+            role: "ADMIN",
+          }),
+        },
+        "@/lib/apiAccountAccess": { accountAccessErrorResponse: () => null },
+        "@/lib/notifications": { createNotification: async () => undefined },
+        "@/lib/notificationSources": {
+          NOTIFICATION_SOURCE_TYPES: { CASE_MESSAGE: "CASE_MESSAGE" },
+        },
+        "@/lib/email": {
+          renderCaseMessageEmail: input => {
+            if (
+              failureStage === "render"
+              && input.recipientEmail === `${failedUserId}@example.test`
+            ) {
+              throw new Error("render failed");
+            }
+            return input;
+          },
+        },
+        "@/lib/caseEmail": {
+          queueCaseEmail: async job => {
+            queued.push(job);
+          },
+        },
+        "@/lib/sellerProfileOwnerAccess": {
+          sellerOwnerCore: async () => null,
+        },
+        "@/lib/ratelimit": {
+          adminActionRatelimit: {},
+          caseMessageRatelimit: {},
+          rateLimitResponse: () => new Response(null, { status: 429 }),
+          safeRateLimit: async () => ({ success: true }),
+        },
+        "@/lib/caseMessagingState": {
+          unavailableCaseRecipientMessage: () => "Unavailable",
+        },
+        "@/lib/caseMessageBody": {
+          normalizeCaseMessageBody: body => ({ ok: true, body }),
+        },
+        "@/lib/sanitize": { truncateText: value => value },
+        "@/lib/requestBody": {
+          isInvalidJsonBodyError: () => false,
+          isRequestBodyTooLargeError: () => false,
+          readBoundedJson: async () => ({ body: "We are reviewing this." }),
+        },
+        "@/lib/requestOriginGuard": {
+          getExplicitCrossOriginPostRejection: () => null,
+        },
+        "@/lib/emailBaseUrl": { EMAIL_APP_URL: "https://example.test" },
+        "@/lib/serverErrorLogger": { logServerError: () => undefined },
+        "@/lib/privateResponse": {
+          privateJson: Response.json,
+          privateResponse: response => response,
+        },
+        "@/lib/adminPinApi": {
+          requireStaffAdminPinForApi: async () => null,
+        },
+        "@/lib/caseEvidence": {
+          MAX_CASE_MESSAGE_ATTACHMENTS: 5,
+          verifyPrivateCaseEvidenceForReply: async () => {
+            throw new Error("No attachment verification expected");
+          },
+        },
+        "@/lib/caseEvidenceRelease": {
+          caseEvidenceAttachmentsEnabled: () => false,
+        },
+        "@/lib/caseReplyAuthority": {
+          replyToCaseWithFixedAuthority: async () => ({
+            action: "created",
+            actsAsStaff: true,
+            attachments: [],
+            authorKind: "STAFF",
+            authorUserId: "staff",
+            buyerUserId: "buyer",
+            caseId: "case",
+            createdAt: new Date("2026-12-19T12:00:00Z"),
+            messageId: "message",
+            orderId: "order",
+            sellerUserId: "seller",
+          }),
+        },
+        "@/lib/prismaRawSqlError": { getPrismaRawSqlState: () => null },
+        "@/lib/caseMessagePreflightAuthority": {
+          getCaseMessagePreflight: async () => ({
+            actsAsStaff: true,
+            canCreateMessage: true,
+            recipientUnavailableReason: null,
+          }),
+        },
+        "@/lib/userEmailDeliveryAccess": {
+          userEmailDeliveryRecipient: async (_, { userId }) => {
+            if (failureStage === "lookup" && userId === failedUserId) {
+              throw new Error("lookup failed");
+            }
+            return {
+              email: `${userId}@example.test`,
+              name: userId === "buyer" ? "Buyer" : "Maker",
+            };
+          },
+        },
+      });
+
+      const response = await POST(
+        new Request("https://example.test/api/cases/case/messages", {
+          method: "POST",
+        }),
+        { params: Promise.resolve({ id: "case" }) },
+      );
+
+      assert.equal(response.status, 201);
+      assert.equal(errors.length, 1);
+      assert.equal(errors[0].tags.source, "case_staff_message_email");
+      assert.equal(
+        errors[0].extra.page,
+        failedUserId === "buyer" ? "orders" : "sales",
+      );
+      const deliveredUserId = failedUserId === "buyer" ? "seller" : "buyer";
+      assert.equal(queued.length, 1);
+      assert.equal(queued[0].userId, deliveredUserId);
+      assert.equal(
+        queued[0].dedupKey,
+        `case-message:message:${deliveredUserId}`,
+      );
+      assert.equal(
+        queued[0].email.caseLink,
+        `https://example.test/dashboard/${
+          deliveredUserId === "buyer" ? "orders" : "sales"
+        }/order`,
+      );
+    }
+  }
 });

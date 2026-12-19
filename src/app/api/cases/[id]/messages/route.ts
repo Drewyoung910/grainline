@@ -316,63 +316,50 @@ export async function POST(
         });
       }
 
-      // Send emails to both parties
-      try {
-        const [buyer, seller] = await Promise.all([
-          committedCaseRecord.buyerId
-            ? userEmailDeliveryRecipient(prisma, {
-                userId: committedCaseRecord.buyerId,
-                preferenceKey: "EMAIL_CASE_MESSAGE",
-              })
-            : Promise.resolve(null),
-          userEmailDeliveryRecipient(prisma, {
-            userId: committedCaseRecord.sellerId,
+      // A failed recipient lookup or render on one side must not silence the other.
+      const sendStaffMessage = async (
+        userId: string | null,
+        page: "orders" | "sales",
+      ) => {
+        if (!userId) return;
+        try {
+          const recipient = await userEmailDeliveryRecipient(prisma, {
+            userId,
             preferenceKey: "EMAIL_CASE_MESSAGE",
-          }),
-        ]);
-        if (committedCaseRecord.buyerId && buyer) {
+          });
+          if (!recipient) return;
           await queueCaseEmail({
             email: renderCaseMessageEmail({
-              recipientName: buyer.name,
-              recipientEmail: buyer.email,
+              recipientName: recipient.name,
+              recipientEmail: recipient.email,
               senderName: "Grainline Staff",
-              caseLink: `${appUrl}/dashboard/orders/${committedCaseRecord.orderId}`,
+              caseLink: `${appUrl}/dashboard/${page}/${committedCaseRecord.orderId}`,
               messageSnippet: messageBody,
               orderId: committedCaseRecord.orderId,
               fromStaff: true,
             }),
             caseId: result.caseId,
-            dedupKey: `case-message:${message.id}:${committedCaseRecord.buyerId}`,
+            dedupKey: `case-message:${message.id}:${userId}`,
             templateName: "case_message",
-            userId: committedCaseRecord.buyerId,
+            userId,
             preferenceKey: "EMAIL_CASE_MESSAGE",
           });
-        }
-        if (seller) {
-          await queueCaseEmail({
-            email: renderCaseMessageEmail({
-              recipientName: seller.name,
-              recipientEmail: seller.email,
-              senderName: "Grainline Staff",
-              caseLink: `${appUrl}/dashboard/sales/${committedCaseRecord.orderId}`,
-              messageSnippet: messageBody,
+        } catch (emailError) {
+          Sentry.captureException(emailError, {
+            level: "warning",
+            tags: { source: "case_staff_message_email" },
+            extra: {
+              caseId: result.caseId,
               orderId: committedCaseRecord.orderId,
-              fromStaff: true,
-            }),
-            caseId: result.caseId,
-            dedupKey: `case-message:${message.id}:${committedCaseRecord.sellerId}`,
-            templateName: "case_message",
-            userId: committedCaseRecord.sellerId,
-            preferenceKey: "EMAIL_CASE_MESSAGE",
+              page,
+            },
           });
         }
-      } catch (emailError) {
-        Sentry.captureException(emailError, {
-          level: "warning",
-          tags: { source: "case_staff_message_email" },
-          extra: { caseId: result.caseId, orderId: committedCaseRecord.orderId },
-        });
-      }
+      };
+      await Promise.all([
+        sendStaffMessage(committedCaseRecord.buyerId, "orders"),
+        sendStaffMessage(committedCaseRecord.sellerId, "sales"),
+      ]);
     } else {
       // Buyer or seller message — notify the other party
       const recipientId =
