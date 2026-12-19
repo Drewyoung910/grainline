@@ -58,14 +58,14 @@ type RollbackOutcome = "restored" | "paid" | "processing" | "unknown";
 
 // The order writer can clear the ready lock before the next resume lookup.
 // Keep the exact Session's result, even when the request itself returned 200.
-async function rollbackCheckoutSessions(sessionIds: [string]): Promise<RollbackOutcome> {
+async function rollbackCheckoutSessions(sessionIds: [string], viewerId: string | null): Promise<RollbackOutcome> {
   try {
     const response = await fetch("/api/cart/checkout/rollback", {
       method: "POST",
       keepalive: true,
       redirect: "error",
       signal: AbortSignal.timeout?.(65_000),
-      headers: { "content-type": "application/json" },
+      headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
       body: JSON.stringify({ sessionIds }),
     });
     if (response.status !== 200) return "unknown";
@@ -176,7 +176,7 @@ export default function BuyNowCheckoutModal({
     if (existing) return existing;
 
     setRollingBackSession(true);
-    const rollback = rollbackCheckoutSessions([currentSessionId]);
+    const rollback = rollbackCheckoutSessions([currentSessionId], viewerId);
     rollbackSessionPromiseRef.current = rollback;
     void rollback
       .then((outcome) => {
@@ -201,7 +201,7 @@ export default function BuyNowCheckoutModal({
         if (mountedRef.current) setRollingBackSession(false);
       });
     return rollback;
-  }, []);
+  }, [viewerId]);
 
   const resetCheckoutState = useCallback(
     ({ rollback }: { rollback: boolean }) => {
@@ -320,6 +320,7 @@ export default function BuyNowCheckoutModal({
     void fetch(
       `/api/cart/checkout/single/resume?listingId=${encodeURIComponent(listingId)}`,
       {
+        headers: checkoutViewerHeaders(viewerId),
         cache: "no-store",
         redirect: "error",
         signal: controller.signal,
@@ -327,6 +328,13 @@ export default function BuyNowCheckoutModal({
     )
       .then(async (response) => {
         const data = await response.json();
+        if (response.status === 401 || (response.status === 409 && data?.code === "ACCOUNT_CHANGED")) {
+          if (!controller.signal.aborted && mountedRef.current && isOpenRef.current &&
+              requestId === resumeSessionRequestRef.current) {
+            setError("Your sign-in changed. Reload this page and check your orders before paying again.");
+          }
+          throw new Error("Checkout account changed");
+        }
         if (!response.ok)
           throw new Error(data?.error || "Could not resume checkout.");
         if (
@@ -403,6 +411,7 @@ export default function BuyNowCheckoutModal({
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [
     resumeRevision,
+    viewerId,
     isOpen,
     isSignedIn,
     listingId,
@@ -425,11 +434,11 @@ export default function BuyNowCheckoutModal({
       createSessionRequestRef.current += 1;
       const currentSessionId = sessionIdRef.current;
       if (!completedRef.current && currentSessionId) {
-        void rollbackCheckoutSessions([currentSessionId]);
+        void rollbackCheckoutSessions([currentSessionId], viewerId);
       }
       sessionIdRef.current = null;
     };
-  }, []);
+  }, [viewerId]);
 
   useEffect(() => {
     function rollbackOpenCheckoutSession() {
@@ -494,7 +503,7 @@ export default function BuyNowCheckoutModal({
         // A late create can return an existing session paid in another tab.
         // A still-mounted dialog must remember the result across reopens.
         if (mountedRef.current) await rollbackEstablishedSession(nextSessionId);
-        else await rollbackCheckoutSessions([nextSessionId]);
+        else await rollbackCheckoutSessions([nextSessionId], viewerId);
         return;
       }
       sessionIdRef.current = nextSessionId;

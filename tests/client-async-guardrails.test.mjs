@@ -131,7 +131,7 @@ describe("client async guardrails", () => {
     assert.match(modal, /mountedRef/);
     assert.match(modal, /resetCheckoutState\(\{ rollback: true \}\)/);
     assert.match(modal, /keepalive: true/);
-    assert.match(modal, /await rollbackCheckoutSessions\(\[nextSessionId\]\)/);
+    assert.match(modal, /await rollbackCheckoutSessions\(\[nextSessionId\], viewerId\)/);
     assert.match(modal, /requestId !== createSessionRequestRef\.current/);
     assert.match(modal, /completedRef\.current = true/);
     assert.match(modal, /if \(!completedRef\.current && currentSessionId\)/);
@@ -172,7 +172,7 @@ describe("client async guardrails", () => {
     const authority = source("docs/rls-drafts/checkout-stock-reservation-authority.sql")
       .replace(/\s+/g, " ");
 
-    assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*cache: "no-store",\s*signal,?\s*\},?\s*\)/);
+    assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*headers: checkoutViewerHeaders\(viewerId\),\s*redirect: "error",\s*cache: "no-store",\s*signal,?\s*\},?\s*\)/);
     assert.match(cartPage, /urlStep === "payment"[\s\S]*?resumeOpenCartCheckout\(controller\.signal\)/);
     assert.match(cartPage, /setShippingAddress\(data\.shippingAddress\)/);
     assert.match(cartPage, /setClientSecrets\(resumedSecrets\)/);

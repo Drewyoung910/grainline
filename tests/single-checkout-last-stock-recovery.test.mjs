@@ -1,3 +1,4 @@
+import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -16,9 +17,11 @@ function singleResumeRouteFixture({
   session: routeSession,
   listing = sourceListing,
 }) {
+  let providerReads = 0;
   const state = { listingReads: 0, privateReads: 0, blockReads: 0 };
   const path = "src/app/api/cart/checkout/single/resume/route.ts";
   const dependencies = {
+    "@/lib/checkoutRequest": checkoutRequest,
     "@clerk/nextjs/server": {
       auth: async () => ({ userId: "clerk-buyer" }),
     },
@@ -41,7 +44,7 @@ function singleResumeRouteFixture({
     },
     "@/lib/stripe": {
       stripe: {
-        checkout: { sessions: { retrieve: async () => routeSession } },
+        checkout: { sessions: { retrieve: async () => { providerReads++; return routeSession; } } },
       },
     },
     "@/lib/privateResponse": {
@@ -91,10 +94,12 @@ function singleResumeRouteFixture({
   );
   return {
     state,
-    get: () =>
+    providerReads: () => providerReads,
+    get: (headers) =>
       exports.GET(
         new Request(
           `https://example.test/api/cart/checkout/single/resume?listingId=${expected.listingId}`,
+          { headers },
         ),
       ),
   };
@@ -627,4 +632,18 @@ describe("single-checkout last-stock recovery", () => {
       /signedPickupRate/,
     );
   });
+});
+
+it("rejects a changed Buy Now reviewer before loading the listing or retrieving payment", async () => {
+  for (const previous of ["previous-buyer", null]) {
+    const subject = singleResumeRouteFixture({ session });
+    const reply = await subject.get(checkoutRequest.checkoutViewerHeaders(previous));
+    assert.equal(reply.status, 409);
+    assert.equal((await reply.json()).code, "ACCOUNT_CHANGED");
+    assert.match(reply.headers.get("cache-control"), /no-store/);
+    assert.equal(subject.providerReads(), 0);
+    assert.deepEqual(subject.state, { listingReads: 0, privateReads: 0, blockReads: 0 });
+  }
+  const current = singleResumeRouteFixture({ session });
+  assert.equal((await current.get(checkoutRequest.checkoutViewerHeaders("clerk-buyer"))).status, 200);
 });

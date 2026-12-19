@@ -1,5 +1,17 @@
 # Grainline Open Audit Findings
 
+## 2026-12-15 — Keep checkout recovery with the reviewing account
+
+- The cart and Buy Now already checked the viewer on creation. Pass the same precondition for open holds, resume and every cancellation batch, including late replies and dialog cleanup. Both resume routes reject mismatched page identities before payment lookups. Clerk remains authoritative. Older clients that omit the header retain the existing server ownership checks.
+- Buy Now can also return a conflict for an unavailable listing. Show the account-change explanation only for a lost sign-in or the specific account conflict. Do not infer that a refused cancellation released stock or that another payment is safe.
+- TypeScript, scoped lint and 816 checks across 51 files passed. Route tests exercise mismatched and empty viewer IDs, matched and older clients, zero provider calls for mismatches, and cancellation batches. Recheck account changes between real browser tabs in test mode. No database changes or provider actions.
+
+## 2026-12-15 — Cart gift drafts and cross-tab changes
+
+- A shared sign-in marker can change in another tab before this one clears. Track this tab's previous sign-in too. Clear private cart state even when a cookie write fails. Bind saved notes and wrapping choices to the buyer. Discard legacy drafts without an owner. An explicitly guest draft can follow the first sign-in on this tab. The privacy draft describes the storage.
+- A cart notification from elsewhere waits for an idle review and only reads the cart. It cannot resubmit guest items. Local updates still notify the header once when cross-tab messaging is unavailable. Reject malformed cart responses. If a signed-in read loses its session or the server reports a different buyer, hide the cart and ask for a reload.
+- TypeScript, scoped lint and 664 checks across 37 files passed locally, including an asynchronous BroadcastChannel exchange, account transitions, blocked storage and cart reads before and after restore. Clerk sign-ins were simulated. No schema, role or payment-provider changes.
+
 ## 2026-12-15 — Buyer receipt recovery and payment checks
 
 - A final maker can still be pending while earlier payments are complete. Look up recent completed reservations only for a verified buyer and group on a direct return. An explicit partial return never expands the search. Keep the primary within the existing 20-session budget, with at most three concurrent secondary lookups and a shared ten-second provider deadline.

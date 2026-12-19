@@ -280,13 +280,14 @@ async function buyNowBack(t, { closeDuringCreation = false, pageHide = false, la
   const creation = deferred();
   const id = "cs_test_one";
   const props = {
-    isOpen: true, isSignedIn: true, listingId: "listing_123", priceCents: 1900,
+    isOpen: true, isSignedIn: true, viewerId: "signed-in", listingId: "listing_123", priceCents: 1900,
     quantity: 1, sellerName: "Shop", sellerId: "seller", listingTitle: "Box",
     onClose: () => { props.isOpen = false; },
   };
   const router = { replace: (url) => navigations.push(url) };
   let attempts = 0, lookups = 0;
-  const f = fixture(t, "src/components/BuyNowCheckoutModal.tsx", props, async ({ url, body }) => {
+  const f = fixture(t, "src/components/BuyNowCheckoutModal.tsx", props, async ({ url, body, headers }) => {
+    assert.equal(headers["X-Checkout-Viewer"], "signed-in");
     if (url.startsWith("/api/cart/checkout/single/resume?")) return response({ sessionId: null, clientSecret: null, completedSessionId: null, processingSessionId: null, ...(++lookups > 1 ? laterResume : {}) });
     if (url === "/api/cart/checkout/single") {
       if (closeDuringCreation) await creation.promise;
@@ -296,6 +297,7 @@ async function buyNowBack(t, { closeDuringCreation = false, pageHide = false, la
     assert.deepEqual(JSON.parse(body), { sessionIds: [id] });
     return ++attempts === 1 ? pending.promise : retry.promise;
   }, {
+    "@/lib/checkoutRequest": checkoutRequest,
     "@/lib/checkoutSessionHandle": handles,
     "next/navigation": { useRouter: () => router },
     "next/dynamic": { default: () => "payment-panel" },

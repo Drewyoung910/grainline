@@ -100,7 +100,7 @@ function cartLoadFixture(response, ports = {}) {
     checkoutViewerHeaders, viewerId: "viewer",
     loadRequestRef: { current: 0 }, routeActiveRef: { current: true },
     setLoading: record("loading"), setError: record("error"), setCartLoadFailed: record("failed"),
-    setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
+    setAccountChanged: record("accountChanged"), setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
     setCheckoutDisabledMessage: record("disabledMessage"), setItems: record("items"),
     setHasLoadedCart: record("loaded"), applyCheckoutAvailability: record("availability"),
     readAnonymousCartItems: () => [], cartItemsFromAnonymous: (items) => items,
@@ -110,6 +110,51 @@ function cartLoadFixture(response, ports = {}) {
   };
   return { calls, scope, load: bindSourceFunction("src/app/cart/page.tsx", "load", scope) };
 }
+
+test("a remote cart refresh reads the server without submitting saved guest lines", async () => {
+  const items = [{ id: "account-line" }];
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items }) }), {
+    readAnonymousCartItems: () => [{ id: "guest-line" }],
+  });
+  await f.load("readOnly");
+  assert.deepEqual(f.calls.filter(([key]) => key === "items"), [["items", items]]);
+  assert.equal(f.calls.filter(([key]) => key === "fetch").length, 1);
+  assert.equal(f.calls.some(([key, value]) => key === "notify" || (key === "failed" && value)), false);
+});
+
+for (const status of [401, 409]) {
+  for (const afterRestore of [false, true]) {
+    test(`a ${status} account change ${afterRestore ? "after guest restore" : "on refresh"} stops the old cart`, async () => {
+      let requests = 0;
+      const f = cartLoadFixture(() => afterRestore && ++requests === 1
+        ? { ok: true, json: async () => ({ items: [] }) }
+        : { ok: false, status, json: async () => ({ code: "ACCOUNT_CHANGED" }) }, {
+        readAnonymousCartItems: () => [{ id: "guest-line" }],
+        mergeAnonymousCartIntoAccount: async () => ({ mergedCount: 1, rejectedCount: 0 }),
+      });
+      await f.load(afterRestore ? "restore" : "readOnly");
+      assert.ok(f.calls.some(([key, value]) => key === "accountChanged" && value === true));
+      assert.equal(f.calls.some(([key]) => key === "items"), false);
+    });
+  }
+}
+
+test("an actual guest can refresh a local cart without signing in", async () => {
+  const items = [{ id: "guest-line" }];
+  const f = cartLoadFixture(() => ({ status: 401 }), {
+    viewerId: null, readAnonymousCartItems: () => items,
+  });
+  await f.load("readOnly");
+  assert.deepEqual(f.calls.filter(([key]) => key === "items"), [["items", items]]);
+  assert.equal(f.calls.some(([key]) => key === "accountChanged"), false);
+});
+
+test("a malformed cart read cannot clear a warning or replace lines with an empty cart", async () => {
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({}) }));
+  await f.load("readOnly");
+  assert.ok(f.calls.some(([key, value]) => key === "failed" && value === true));
+  assert.equal(f.calls.some(([key, value]) => key === "items" || (key === "error" && value === null)), false);
+});
 
 test("an older cart body cannot replace checkout availability after the latest load wins", async () => {
   const body = deferred();
@@ -412,6 +457,7 @@ test("a held-checkout response parsed after leaving cannot navigate back to the 
   const calls = [];
   const routeActiveRef = { current: true };
   const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
+    checkoutViewerHeaders, viewerId: "viewer",
     fetch: async () => ({ ok: true, json: () => body.promise }), cartResumeGroup, heldCheckoutFromResume, routeActiveRef,
     setHeldCheckout: (held) => calls.push(["held", held]), setStep: (step) => calls.push(["step", step]),
     router: { replace: (href) => calls.push(["navigate", href]) }, setCheckingHeldCheckout() {},
@@ -444,6 +490,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const requests = [];
   const errors = [];
   const scope = {
+    checkoutViewerHeaders, viewerId: "viewer",
     setResumeFailed() {}, isOpen: true, isSignedIn: true, creatingSession: false, rollingBackSession: false,
     clientSecret: null, processingId: null, checkingPayment: false, setCheckingPayment() {}, setRollbackNotice() {},
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
@@ -479,6 +526,7 @@ test("Buy Now tracks and coalesces established-session rollback until it settles
   const rollbacks = [];
   const toasts = [];
   const scope = {
+    checkoutViewerHeaders, viewerId: "viewer",
     rollbackSessionPromiseRef: { current: null },
     setRollingBackSession: (value) => states.push(value),
     setRollbackNotice: notice => assert.equal(notice, null), setStep() {},
@@ -521,6 +569,7 @@ test("a current payable or processing session does not trigger another resume lo
 test("Buy Now still resumes an earlier checkout when no creation or payment is active", () => {
   const f = resumeFixture({});
   assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.requests[0].headers, checkoutViewerHeaders("viewer"));
   f.cleanup();
   assert.equal(f.requests[0].signal.aborted, true);
 });
@@ -789,6 +838,7 @@ test("a stale resume failure cannot stop the new cart's status check or display 
   const pending = deferred();
   const events = [];
   const resume = bindSourceFunction("src/app/cart/page.tsx", "resumeOpenCartCheckout", {
+    checkoutViewerHeaders, viewerId: "viewer",
     resumeGenerationRef: generation, fetch: () => pending.promise,
     setError: value => events.push(value), setResumingCheckout: value => events.push(value),
   });
@@ -811,4 +861,34 @@ test("a temporarily unverifiable group offers a status check without cancellatio
   const f = creationFixture("cart", readySession, { heldCheckout: held[0] });
   await f.proceed();
   assert.equal(f.calls.some(([key]) => key === "fetch"), false);
+});
+
+test("cart resume and discovery stop when the signed-in buyer changes", async () => {
+  for (const name of ["resumeOpenCartCheckout", "findHeldCheckout"]) {
+    for (const status of [401, 409]) {
+      const requests = [];
+      const changes = [];
+      const run = bindSourceFunction("src/app/cart/page.tsx", name, {
+        checkoutViewerHeaders, viewerId: "viewer",
+        routeActiveRef: { current: true }, resumeGenerationRef: { current: 0 },
+        setResumingCheckout() {}, setError() {}, setCheckingHeldCheckout() {},
+        setAccountChanged: value => changes.push(value),
+        fetch: async (url, options) => { requests.push({ url, ...options }); return { status, json: async () => ({ code: "ACCOUNT_CHANGED" }) }; },
+      });
+      await run(new AbortController().signal);
+      assert.deepEqual(changes, [true]);
+      assert.equal(requests.length, 1);
+      assert.deepEqual(requests[0].headers, checkoutViewerHeaders("viewer"));
+      assert.equal(requests[0].redirect, "error");
+    }
+  }
+});
+
+test("Buy Now distinguishes an account switch from an unavailable listing", async () => {
+  for (const code of ["ACCOUNT_CHANGED", "UNAVAILABLE"]) {
+    const f = resumeFixture({}, async () => ({ ok: false, status: 409, json: async () => ({ code }) }));
+    await flush();
+    f.cleanup();
+    assert.equal(f.errors.some(message => /sign-in changed/.test(message)), code === "ACCOUNT_CHANGED");
+  }
 });

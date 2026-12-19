@@ -127,6 +127,7 @@ function resumeRoute({
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
+    "@/lib/checkoutRequest": checkoutRequest,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": {
       ensureUserByClerkId: async () => ({ id: "buyer" }),
@@ -241,9 +242,9 @@ function resumeRoute({
   );
   return {
     state,
-    get: (query = "") =>
+    get: (query = "", headers) =>
       exports.GET(
-        new Request(`https://example.test/api/cart/checkout/resume${query}`),
+        new Request(`https://example.test/api/cart/checkout/resume${query}`, { headers }),
       ),
   };
 }
@@ -251,6 +252,7 @@ function resumeRoute({
 function rollbackRoute(sessions, expiry = {}) {
   const path = "src/app/api/cart/checkout/rollback/route.ts";
   const state = { expired: [], restored: [] };
+  const retrieved = [];
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
@@ -271,7 +273,10 @@ function rollbackRoute(sessions, expiry = {}) {
       stripe: {
         checkout: {
           sessions: {
-            retrieve: async (id) => ({ id, mode: "payment", ui_mode: "embedded", livemode: false, ...sessions[id] }),
+            retrieve: async (id) => {
+              retrieved.push(id);
+              return { id, mode: "payment", ui_mode: "embedded", livemode: false, ...sessions[id] };
+            },
             expire: async (id) => {
               state.expired.push(id);
               return { id, mode: "payment", ui_mode: "embedded", livemode: false, metadata: sessions[id].metadata, status: "expired", payment_status: "unpaid", ...expiry };
@@ -312,15 +317,36 @@ function rollbackRoute(sessions, expiry = {}) {
     { filename: path },
   );
   return {
-    state,
-    post: () =>
+    state, retrieved,
+    post: (headers) =>
       exports.POST(
         new Request("https://example.test/api/cart/checkout/rollback", {
-          method: "POST",
+          method: "POST", headers,
         }),
       ),
   };
 }
+
+test("a stale buyer cannot check holds, recover payments or cancel a different cart", async () => {
+  for (const previous of ["previous-buyer", null]) {
+    const stale = checkoutRequest.checkoutViewerHeaders(previous);
+    const cart = resumeRoute();
+    for (const query of ["", "?open=1"]) {
+      const response = await cart.get(query, stale);
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).code, "ACCOUNT_CHANGED");
+      assert.match(response.headers.get("cache-control"), /no-store/);
+    }
+    assert.deepEqual(cart.state.limiters, []);
+    assert.deepEqual(cart.state.retrieved, []);
+    assert.equal(cart.state.completedLookups, 0);
+    const rollback = rollbackRoute({ cs_one: { status: "open" } });
+    assert.equal((await rollback.post(stale)).status, 409);
+    assert.deepEqual(rollback.retrieved, []);
+    assert.deepEqual(rollback.state, { expired: [], restored: [] });
+  }
+  assert.equal((await resumeRoute().get("", checkoutRequest.checkoutViewerHeaders("clerk"))).status, 200);
+});
 
 test("the cart's question on load spends no checkout attempts and looks up no finished sessions", async () => {
   const subject = resumeRoute();
@@ -839,6 +865,8 @@ test("rollback chunks carts with more sessions than the bounded server request",
   const batches = [];
   const scope = {
     fetch: async (_url, init) => {
+      assert.deepEqual(init.headers["X-Checkout-Viewer"], "buyer");
+      assert.equal(init.redirect, "error");
       const { sessionIds } = JSON.parse(init.body);
       batches.push(sessionIds);
       return {
@@ -858,7 +886,7 @@ test("rollback chunks carts with more sessions than the bounded server request",
     `${compile(cartPageFunction("rollbackCheckoutSessions"))}; return rollbackCheckoutSessions;`,
   )(...names.map((name) => scope[name]));
   const sessionIds = Array.from({ length: 45 }, (_, index) => `cs_${index}`);
-  assert.deepEqual(await rollback(sessionIds), {
+  assert.deepEqual(await rollback(sessionIds, "buyer"), {
     ok: true,
     openSessionIds: [],
     retrySessionIds: [],

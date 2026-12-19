@@ -26,11 +26,10 @@ import {
   type AnonymousCartItem,
 } from "@/lib/anonymousCart";
 import {
-  CART_GIFTS_KEY,
   clearCartGiftNotes,
   clearCartSessionStorage,
-  readCartSessionJson,
-  writeCartSessionJson,
+  restoreCartGifts,
+  saveCartGifts,
 } from "@/lib/cartSessionStorage";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import {
@@ -38,7 +37,7 @@ import {
   mergeAnonymousCartItemsToAccount,
   remainingGuestLines,
 } from "@/lib/anonymousCartMerge";
-import { notifyCartUpdated } from "@/lib/cartEvents";
+import { notifyCartUpdated, subscribeCartUpdated } from "@/lib/cartEvents";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -361,7 +360,8 @@ type ResumeCheckoutResult =
   | "aborted";
 
 async function rollbackCheckoutSessions(
-  sessionIds: string[],
+  sessionIds: readonly string[],
+  viewerId: string | null,
 ): Promise<CheckoutRollbackResult> {
   const uniqueSessionIds = [...new Set(sessionIds.filter(Boolean))];
   if (uniqueSessionIds.length === 0) {
@@ -389,7 +389,8 @@ async function rollbackCheckoutSessions(
       const response = await fetch("/api/cart/checkout/rollback", {
         method: "POST",
         keepalive: true,
-        headers: { "content-type": "application/json" },
+        redirect: "error",
+        headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
         body: JSON.stringify({ sessionIds: batchSessionIds }),
       });
       if (response.ok) result = await response.json().catch(() => null);
@@ -499,6 +500,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   // Set when the cart itself could not be read, so an empty list means
   // "unknown" rather than "your cart is empty".
   const [cartLoadFailed, setCartLoadFailed] = React.useState(false);
+  const [accountChanged, setAccountChanged] = React.useState(false);
   const [needsSignIn, setNeedsSignIn] = React.useState(false);
   const [newCheckoutEnabled, setNewCheckoutEnabled] = React.useState<
     boolean | null
@@ -521,19 +523,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   const [giftBySeller, setGiftBySeller] = React.useState<
     Record<string, CartGiftSelection>
   >({});
-  const [giftStorageLoaded, setGiftStorageLoaded] = React.useState(false);
+  const giftDrafts = React.useRef(giftBySeller);
   React.useEffect(() => {
-    setGiftBySeller(
-      readCartSessionJson<Record<string, CartGiftSelection>>(
-        CART_GIFTS_KEY,
-        {},
-      ),
-    );
-    setGiftStorageLoaded(true);
-  }, []);
-  React.useEffect(() => {
-    if (giftStorageLoaded) writeCartSessionJson(CART_GIFTS_KEY, giftBySeller);
-  }, [giftBySeller, giftStorageLoaded]);
+    giftDrafts.current = restoreCartGifts(viewerId);
+    setGiftBySeller(giftDrafts.current);
+  }, [viewerId]);
 
   // Checkout step state
   const [step, setStep] = React.useState<CheckoutStep>("review");
@@ -741,10 +735,16 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     setError(null);
     try {
       const res = await fetch("/api/cart/checkout/resume", {
+        headers: checkoutViewerHeaders(viewerId),
+        redirect: "error",
         cache: "no-store",
         signal,
       });
       if (signal.aborted || generation !== resumeGenerationRef.current) return "aborted";
+      if (res.status === 401 && viewerId) {
+        setAccountChanged(true);
+        return "failed";
+      }
       if (res.status === 401) {
         setClientSecrets([]);
         setHeldCheckout(null);
@@ -755,6 +755,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       const data = await res.json();
       if (signal.aborted || generation !== resumeGenerationRef.current) return "aborted";
+      if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+        setAccountChanged(true);
+        return "failed";
+      }
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
       const group = cartResumeGroup(data);
       if (!group) throw new Error("Could not verify every payment. Check your orders before trying again.");
@@ -841,11 +845,19 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   async function findHeldCheckout(signal: AbortSignal) {
     try {
       const res = await fetch("/api/cart/checkout/resume?open=1", {
+        headers: checkoutViewerHeaders(viewerId),
+        redirect: "error",
         cache: "no-store",
         signal,
       });
+      const data = res.ok || res.status === 409 ? await res.json() : null;
+      if (signal.aborted || !routeActiveRef.current) return;
+      if ((res.status === 409 && data?.code === "ACCOUNT_CHANGED") || (res.status === 401 && viewerId)) {
+        setAccountChanged(true);
+        return;
+      }
       if (res.status === 401) return;
-      const group = res.ok ? cartResumeGroup(await res.json()) : null;
+      const group = res.ok ? cartResumeGroup(data) : null;
       const held = group
         ? heldCheckoutFromResume(group)
         : { sellerIds: [], sessionIds: [], unverified: true };
@@ -876,9 +888,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     setCancellingHeldCheckout(true);
     setError(null);
     try {
-      const rollback = await rollbackCheckoutSessions([
-        ...heldCheckout.sessionIds,
-      ]);
+      const rollback = await rollbackCheckoutSessions(heldCheckout.sessionIds, viewerId);
       // The buyer left while this was cancelling: don't navigate them back.
       if (!routeActiveRef.current) return;
       const finishedSessionIds = [
@@ -1028,7 +1038,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
-  async function load() {
+  async function load(mode: "restore" | "readOnly" = "restore") {
     if (!routeActiveRef.current) return;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
@@ -1037,12 +1047,16 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     const isStale = () =>
       !routeActiveRef.current || requestId !== loadRequestRef.current;
     setLoading(true);
-    setError(null);
+    if (mode === "restore") setError(null);
     setCartLoadFailed(false);
     try {
       const anonymousItems = readAnonymousCartItems();
-      const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
+      const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store", redirect: "error" });
       if (isStale()) return;
+      if (res.status === 401 && viewerId) {
+        setAccountChanged(true);
+        return;
+      }
       if (res.status === 401) {
         setNeedsSignIn(true);
         setNewCheckoutEnabled(null);
@@ -1055,12 +1069,17 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setNeedsSignIn(false);
       const data = await res.json().catch(() => ({}));
       if (isStale()) return;
+      if (res.status === 409 && data?.code === "ACCOUNT_CHANGED") {
+        setAccountChanged(true);
+        return;
+      }
       if (!res.ok) {
         throw new Error(data?.error || "Failed to load cart");
       }
+      if (!Array.isArray(data?.items)) throw new Error("Could not verify your cart. Please retry.");
       applyCheckoutAvailability(data);
 
-      if (anonymousItems.length > 0) {
+      if (mode === "restore" && anonymousItems.length > 0) {
         const mergeResult = await mergeAnonymousCartIntoAccount(viewerId, anonymousItems, isStale);
         // A restore already sent may have committed even after this load
         // became obsolete. Notify counts, but don't overwrite the new page.
@@ -1078,20 +1097,23 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         } else if (mergeResult.adjusted) {
           setError("Some quantities changed to match available stock or your account cart. Check them before paying.");
         }
-        const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
-        if (!refreshed.ok) {
-          const data = await refreshed.json().catch(() => ({}));
-          throw new Error(data?.error || "Failed to load cart");
-        }
-        const refreshedData = await refreshed.json();
+        const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store", redirect: "error" });
         if (isStale()) return;
+        const refreshedData = await refreshed.json().catch(() => null);
+        if (isStale()) return;
+        if (refreshed.status === 401 || (refreshed.status === 409 && refreshedData?.code === "ACCOUNT_CHANGED")) {
+          setAccountChanged(true);
+          return;
+        }
+        if (!refreshed.ok) throw new Error(refreshedData?.error || "Failed to load cart");
+        if (!Array.isArray(refreshedData?.items)) throw new Error("Could not verify your cart. Please retry.");
         applyCheckoutAvailability(refreshedData);
-        setItems(refreshedData.items || []);
+        setItems(refreshedData.items);
         return;
       }
 
       if (isStale()) return;
-      setItems(data.items || []);
+      setItems(data.items);
     } catch (e) {
       if (isStale()) return;
       setError((e as Error).message || "Failed to load cart");
@@ -1104,32 +1126,29 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
   }
 
-  // Another tab changed the cart (added, removed or changed a quantity):
-  // reload so this page shows the same cart that checkout will use. Only on
-  // the review step and when nothing here is mid-save; later steps check the
-  // cart again on the server before charging.
-  const crossTabStateRef = React.useRef({ step, busy: false, load });
+  // Coalesce other tabs' changes while editing. A remote refresh must never
+  // submit this tab's saved guest lines or echo another cart update.
+  const [remoteChange, setRemoteChange] = React.useState(false);
+  const loadRef = React.useRef(load);
   React.useEffect(() => {
-    crossTabStateRef.current = {
-      step,
-      busy: loading || removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0,
-      load,
-    };
+    loadRef.current = load;
   });
   React.useEffect(() => {
-    // Use the same current loader as cross-tab updates, once on mount.
-    void crossTabStateRef.current.load();
+    const stop = subscribeCartUpdated(() => setRemoteChange(true), { remoteOnly: true });
+    void loadRef.current();
+    return stop;
   }, []);
+  // While a reload, a quantity change or a removal is in flight, quantity
+  // and Remove controls wait, so two updates (and their reloads) cannot race.
+  const holdControlsBusy = resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
+    pendingQuantities.size > 0 || removingIds.size > 0 || stepDrafts.size > 0;
+  const canRefresh = step === "review" && !loading && !checkingHeldCheckout &&
+    !holdControlsBusy && !rollingBackCheckout && !cartLoadFailed && !accountChanged;
   React.useEffect(() => {
-    if (!("BroadcastChannel" in window)) return;
-    const channel = new BroadcastChannel("grainline-cart");
-    channel.onmessage = (event) => {
-      if (event.data?.type !== "cart:updated") return;
-      const current = crossTabStateRef.current;
-      if (current.step === "review" && !current.busy) void current.load();
-    };
-    return () => channel.close();
-  }, []);
+    if (!remoteChange || !canRefresh) return;
+    setRemoteChange(false);
+    void loadRef.current("readOnly");
+  }, [remoteChange, canRefresh]);
 
   async function setQuantity(cartItemId: string, quantity: number, expectedQuantity: number) {
     if (heldCheckout?.processing || heldCheckout?.unverified) return false;
@@ -1159,9 +1178,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       // Changing the cart ends the checkout built from it. Release its hold
       // first, or the update is judged against stock this buyer is holding.
       if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([
-          ...heldCheckout.sessionIds,
-        ]);
+        const rollback = await rollbackCheckoutSessions(heldCheckout.sessionIds, viewerId);
         if (rollback.processingSessionIds.length > 0) {
           setHeldCheckout({
             ...heldCheckout,
@@ -1288,9 +1305,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     try {
       // The open checkout has the old price, and it holds the stock this is judged against.
       if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([
-          ...heldCheckout.sessionIds,
-        ]);
+        const rollback = await rollbackCheckoutSessions(heldCheckout.sessionIds, viewerId);
         if (rollback.processingSessionIds.length > 0) {
           setHeldCheckout({
             ...heldCheckout,
@@ -1354,13 +1369,22 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
   }
 
+  if (accountChanged) {
+    return (
+      <CartEmptyState
+        title="Your sign-in changed"
+        description="Reload to see your current cart. If you started a payment, check your orders under the original account before paying again."
+      >
+        <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+          Reload cart
+        </button>
+      </CartEmptyState>
+    );
+  }
+
   if ((loading && !hasLoadedCart) || checkingHeldCheckout)
     return <CartLoadingSkeleton />;
 
-  // While a reload, a quantity change or a removal is in flight, quantity
-  // and Remove controls wait, so two updates (and their reloads) cannot race.
-  const holdControlsBusy = resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
-    pendingQuantities.size > 0 || removingIds.size > 0 || stepDrafts.size > 0;
   const cartBusy = loading || holdControlsBusy || Boolean(heldCheckout?.processing || heldCheckout?.unverified);
 
   const removeItem = (cartItemId: string) => {
@@ -1762,12 +1786,18 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           }
           currency={g.currency}
           disabled={heldCheckout !== null}
-          onChange={(note, wrapping) =>
-            setGiftBySeller((prev) => ({
-              ...prev,
-              [g.sellerId]: { giftNote: note, giftWrapping: wrapping },
-            }))
-          }
+          onChange={(note, wrapping) => {
+            if (!routeActiveRef.current) return;
+            const drafts = { ...giftDrafts.current };
+            if (note || wrapping) {
+              drafts[g.sellerId] = { giftNote: note, giftWrapping: wrapping };
+            } else {
+              delete drafts[g.sellerId];
+            }
+            giftDrafts.current = drafts;
+            setGiftBySeller(drafts);
+            saveCartGifts(viewerId, drafts);
+          }}
         />
         {heldCheckout && (
           <p className="mt-2 text-xs text-amber-700">
@@ -1891,7 +1921,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         // The buyer went back while this was being prepared.
         // Keep the creation lock until bounded server cleanup settles, so a
         // replacement checkout cannot race the old sessions' release.
-        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds, viewerId);
         return;
       }
       setClientSecrets(secrets);
@@ -1900,12 +1930,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
       if (attempt !== checkoutAttemptRef.current) {
-        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds, viewerId);
         return;
       }
       const message = (e as Error).message;
       if (openedSessionIds.length > 0) {
-        const rollback = await rollbackCheckoutSessions(openedSessionIds);
+        const rollback = await rollbackCheckoutSessions(openedSessionIds, viewerId);
         if (attempt !== checkoutAttemptRef.current) return;
         if (!rollback.ok) {
           const recovery = applyFailedRollbackRecovery(rollback, secrets);
@@ -1958,6 +1988,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         clientSecrets
           .map((entry) => entry.sessionId)
           .filter((sessionId) => !completedSessionIds.has(sessionId)),
+        viewerId,
       );
       if (!routeActiveRef.current) return;
       if (!rollback.ok) {
