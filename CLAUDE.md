@@ -4162,13 +4162,16 @@ Hero behavior:
   it is plain content with nothing pinned. Further down the browser does that
   movement: the header sticks inside a track that ends at its resting place,
   and script only moves that place while the header is hidden or at the edge.
-  Do not animate it or re-render React mid-scroll. iOS Safari paints a solid
-  strip behind the clock, which can't move, for anything full width pinned on
-  the line 4px below the top edge, even see-through. So the pinned box starts
-  10px down and the cream above it is ordinary page content that travels with
-  it, and the pinned box is half the header's width, which Safari skips while
-  it crosses that line; never pin a fade, an overlay or a header in those first pixels below
-  `lg`. Bars that stick under the header use `.under-site-header`. The dark fade at the top of the photo exists only
+  Do not animate it or re-render React mid-scroll. In iOS Safari the header and
+  the area behind the clock must be one piece. Safari paints a solid strip there,
+  which stays after the header has gone, for any pinned box that spans the
+  screen, and cuts off pinned boxes whose nearest layer is the page. So the
+  pinned box is half the header's width, its track is a layer of its own
+  (`will-change: opacity`), and the header itself carries the cream behind the
+  clock. Never place that cream separately: it is drawn late on a fast scroll,
+  which opens a gap. This was filmed in real Safari; Chrome's phone mode and
+  Playwright do not show any of it. Bars that stick under the header use
+  `.under-site-header`. The dark fade at the top of the photo exists only
   for the clear header and is `lg` only. `SearchBar` takes `tone="glass" | "solid"`; the box
   turns solid white while focused and has no "/" hint. Mobile search opens
   on demand from the header search button.

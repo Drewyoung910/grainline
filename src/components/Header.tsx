@@ -549,7 +549,7 @@ export default function Header() {
     <PhoneHeaderFrame enabled={pinned} pathname={pathname} controlsRef={phoneHeaderRef}>
     <header
       data-header-state={clear ? "clear" : "frosted"}
-      className={`relative ${isHome ? "lg:fixed" : pinned ? "lg:sticky" : ""} isolate inset-x-0 top-0 z-[50] bg-[#EFEAE0] shadow-[0_13px_18px_-10px_rgba(44,31,26,0.32)] lg:bg-transparent lg:pt-[env(safe-area-inset-top)] lg:shadow-none ${
+      className={`relative ${isHome ? "lg:fixed" : pinned ? "lg:sticky" : ""} isolate inset-x-0 top-0 z-[50] bg-[#EFEAE0] pt-[env(safe-area-inset-top)] shadow-[0_13px_18px_-10px_rgba(44,31,26,0.32)] lg:bg-transparent lg:shadow-none ${
         isHome && headerAnimates ? "transition-colors duration-200 ease-out" : ""
       } ${
         clear
@@ -575,7 +575,7 @@ export default function Header() {
       />
       <nav
         aria-label="Main navigation"
-        className="mx-auto flex max-w-[1600px] items-center gap-2 px-3 pb-2.5 sm:px-6 lg:gap-5 lg:px-8 lg:py-3 xl:gap-6"
+        className="mx-auto flex max-w-[1600px] items-center gap-2 px-3 py-2.5 sm:px-6 lg:gap-5 lg:px-8 lg:py-3 xl:gap-6"
       >
         {/* Logo: one mask so its color can follow the header from cream over
             the photo (lg up) to espresso on paper. */}

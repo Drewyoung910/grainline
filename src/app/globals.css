@@ -386,9 +386,6 @@
 .phone-header-pin {
   display: contents;
 }
-.phone-header-bleed {
-  display: none;
-}
 @media (max-width: 1023.98px) {
   .under-site-header {
     top: env(safe-area-inset-top);
@@ -398,17 +395,12 @@
     top: var(--site-header-offset);
   }
   .phone-header-frame {
-    /* The pinned box stays below the line Safari checks for pinned bars. The
-       header gives up its own top padding in exchange. */
-    --phone-header-gap: calc(0.625rem + env(safe-area-inset-top));
     display: block;
     flex-shrink: 0;
     height: var(--site-header-offset);
   }
-  /* In its place at the top of the page: ordinary content, nothing pinned. */
-  .phone-header-pin > * {
-    padding-top: var(--phone-header-gap);
-  }
+  /* A layer of its own, so Safari doesn't cut the pinned header off under the
+     clock. Opacity rather than transform: the menu's fixed card lives inside. */
   [data-track] > .phone-header-track,
   [data-held] > .phone-header-track {
     display: block;
@@ -416,66 +408,42 @@
     inset: 0 0 auto;
     z-index: 50;
     pointer-events: none;
+    will-change: opacity;
   }
-  /* Half the width of the header it carries: Safari ignores pinned boxes that
-     are not nearly as wide as the screen, even while they move. */
+  /* Half the width of the header it carries: Safari paints a solid strip
+     behind the clock for pinned boxes that span the screen. */
   [data-track] > .phone-header-track > .phone-header-pin {
     display: block;
     position: sticky;
-    top: var(--phone-header-gap);
-    margin: var(--phone-header-gap) 25% 0;
+    top: 0;
+    margin-inline: 25%;
   }
   [data-held] > .phone-header-track > .phone-header-pin {
     display: block;
     position: fixed;
-    top: var(--phone-header-gap);
+    top: 0;
     inset-inline: 25%;
     margin: 0;
   }
   [data-track] > .phone-header-track > .phone-header-pin > *,
   [data-held] > .phone-header-track > .phone-header-pin > * {
     margin-inline: -50%;
-    padding-top: 0;
     pointer-events: auto;
   }
-  /* Cream fixed to the header's own top edge, so nothing can open between the
-     two at any speed. It leaves out 3px around the line Safari checks, 4px
-     below the top of the screen; the cream below shows through there. */
-  [data-track] > .phone-header-track > .phone-header-pin > *::before,
+  /* The area behind the clock is part of the header, so the two can't come
+     apart. Half a pixel of overlap keeps a line from showing between them. */
   [data-track] > .phone-header-track > .phone-header-pin > *::after,
-  [data-held] > .phone-header-track > .phone-header-pin > *::before,
   [data-held] > .phone-header-track > .phone-header-pin > *::after {
     content: "";
     position: absolute;
     inset-inline: 0;
-    background: #EFEAE0;
-    pointer-events: none;
-  }
-  [data-track] > .phone-header-track > .phone-header-pin > *::before,
-  [data-held] > .phone-header-track > .phone-header-pin > *::before {
-    top: calc(5.5px - var(--phone-header-gap));
-    height: calc(var(--phone-header-gap) - 5px);
-  }
-  [data-track] > .phone-header-track > .phone-header-pin > *::after,
-  [data-held] > .phone-header-track > .phone-header-pin > *::after {
-    top: calc(-77.5px - var(--phone-header-gap));
-    height: 80px;
-  }
-  /* The cream in the gap and behind the clock: ordinary page content. */
-  [data-track] > .phone-header-bleed,
-  [data-held] > .phone-header-bleed {
-    display: block;
-    position: absolute;
-    inset-inline: 0;
-    top: -240px;
-    z-index: 49;
-    height: calc(240px + var(--phone-header-gap));
+    bottom: calc(100% - 0.5px);
+    height: 120px;
     background: #EFEAE0;
     pointer-events: none;
   }
   /* `backwards`, so no transform is left behind to trap the menu's fixed card
      inside the header. */
-  [data-slide] > .phone-header-bleed,
   [data-slide] > .phone-header-track > .phone-header-pin {
     animation: header-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   }
@@ -819,7 +787,6 @@ html[data-sorting] * {
     animation: none !important;
   }
   .animate-pulse,
-  .phone-header-bleed,
   .phone-header-pin,
   .under-site-header,
   .animate-menu-in,

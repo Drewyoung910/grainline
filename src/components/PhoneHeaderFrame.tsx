@@ -4,18 +4,9 @@ import * as React from "react";
 
 /** Scrolling up less than this does not bring the header back. */
 const TURN_PX = 8;
-/** Room above the screen for the clock, so a returning header starts unseen. */
-const CLOCK_PX = 60;
-/** Cream kept above the header. Matches .phone-header-bleed in globals.css. */
-const BLEED_PX = 240;
-/** A change is drawn a little after the scroll it answers: about one more step
- *  of the current speed, plus what it gains while speeding up. The header itself
- *  hides the first 40px of that, so ordinary scrolling needs no lead. Too much
- *  is worse than too little: it shows the page behind the clock. */
-const leadFor = (step: number, previousStep: number) =>
-  Math.max(0, 1.3 * step + Math.max(0, step - previousStep) - 40);
-/** No scroll event for this long means the page has come to rest. */
-const REST_MS = 80;
+/** The clock's height and a little more: further up than this, nothing of the
+ *  header can be seen. */
+const CLOCK_PX = 70;
 
 export type PhoneHeaderControls = {
   /** Keep the header on screen while a menu or search is open. */
@@ -29,33 +20,29 @@ export type PhoneHeaderControls = {
  * the visitor scrolls up, from anywhere. From lg up every box here is
  * `display: contents` and the header positions itself.
  *
- * At the top of the page the header is plain page content with nothing pinned
- * anywhere, which is the only arrangement that also looks right there in iOS
- * Safari. The rest applies once it has come back further down (`data-track`).
- *
  * The browser does all the moving. The header has one resting place in the
  * page, `y`, and sticks to the top of the screen above it (a sticky box in a
  * track that ends at `y`). So scrolling down carries it away natively and
  * scrolling up stops it at the edge natively. Script only moves `y`: just
  * above the screen when the visitor turns upward, along with the scroll while
  * the header is at the edge, and back to the top once it is out of sight. None
- * of those updates moves a visible pixel, so a late one can't make it jump.
+ * of those updates moves a visible pixel, so a late one can't make it jump. At
+ * the top of the page the header is plain page content.
  *
- * iOS Safari must never notice that something is pinned. It looks at one line,
- * 4px below the top of the screen (WebKit, LocalFrameView::fixedContainerEdges
- * and PageColorSampler::fixedContainerSampleRectMargin). Anything full width
- * that is pinned there gets a solid strip painted behind the clock, which
- * stays put while the header scrolls away under it. So the pinned box starts
- * 10px down (--phone-header-gap), and the cream in that gap and behind the
- * clock is ordinary page content that travels with it. The header still crosses
- * that line on its way out, so the pinned box is also half as wide as the
- * header it carries: Safari skips pinned boxes well short of full width.
+ * In iOS Safari the page also shows behind the clock, and the header has to be
+ * one piece with that area at any speed. Three things in globals.css make it
+ * so. They follow WebKit's source and were filmed in Safari 26.5 and 27.2:
  *
- * That cream can't be pinned, so on a fast scroll up it is drawn where the
- * screen was a moment ago, which would show it below the header. It is placed
- * ahead by the distance the page is about to cover (`lead`), and put exactly in
- * line again at rest. The header also carries a little cream of its own, so no
- * gap can open next to it whatever the timing.
+ * - The header carries its own cream for the area behind the clock. Anything
+ *   placed there separately is drawn a frame or two late on a fast scroll,
+ *   which opens a gap above the header or shows cream below it.
+ * - The track is a layer of its own (`will-change: opacity`). Safari cuts
+ *   pinned boxes off under the clock, but only those whose nearest layer is the
+ *   page itself (RenderLayerCompositor::viewportConstrainedSublayers).
+ * - The pinned box is half as wide as the header it carries. Safari paints a
+ *   solid strip behind the clock for a pinned bar that spans the screen, and
+ *   the strip stays there after the bar has scrolled away
+ *   (LocalFrameView::fixedContainerEdges). It skips narrower boxes.
  *
  * Positions are written to the DOM, not React state: re-rendering the header
  * in the middle of a scroll is what a hitch is made of.
@@ -68,13 +55,11 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
 }) {
   const frameRef = React.useRef<HTMLDivElement>(null);
   const trackRef = React.useRef<HTMLDivElement>(null);
-  const bleedRef = React.useRef<HTMLDivElement>(null);
 
   React.useLayoutEffect(() => {
     const frame = frameRef.current;
     const track = trackRef.current;
-    const bleed = bleedRef.current;
-    if (!enabled || !frame || !track || !bleed) return;
+    if (!enabled || !frame || !track) return;
 
     const desktop = window.matchMedia("(min-width: 1024px)");
     const root = document.documentElement;
@@ -87,25 +72,14 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
     let holding = false;
     let last = position();
     let turnedAt = last;
-    let step = 0;
-    let stepAt = 0;
     // Constant in practice, but the frame has no box from lg up.
     let height = 0;
 
-    let restTimer = 0;
-
-    const setLead = (lead: number) => {
-      window.clearTimeout(restTimer);
-      bleed.style.top = `${y - BLEED_PX - Math.round(lead)}px`;
-      if (lead > 0) restTimer = window.setTimeout(() => setLead(0), REST_MS);
-    };
-    const setY = (next: number, lead = 0) => {
-      if (next !== y) {
-        y = next;
-        track.style.height = `${y + height}px`;
-        frame.toggleAttribute("data-track", y > 0);
-      }
-      setLead(lead);
+    const setY = (next: number) => {
+      if (next === y) return;
+      y = next;
+      track.style.height = `${y + height}px`;
+      frame.toggleAttribute("data-track", y > 0);
     };
     const setHeld = (next: boolean) => {
       held = next;
@@ -125,11 +99,6 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
         return;
       }
       height = frame.offsetHeight;
-      // A new gesture speeds up from nothing, not from the last one's speed.
-      const time = performance.now();
-      const previousStep = time - stepAt > REST_MS ? 0 : step;
-      step = Math.max(0, last - now);
-      stepAt = time;
       // Any menu in the header, not only the ones that call hold().
       const open = holding || !!frame.querySelector('[aria-expanded="true"]');
       if (open && (held || now <= y + height)) {
@@ -142,14 +111,16 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
         }
         if (now > last) {
           // Out of sight, so its place can't stretch a page that gets shorter.
-          if (now > y + height + BLEED_PX) setY(0);
+          if (now > y + height + CLOCK_PX) setY(0);
         } else if (now < last) {
           if (now < y) {
-            // Never past the top of the page, where the scroll stops dead.
-            setY(now, Math.min(now, leadFor(step, previousStep)));
-          } else if (now > y + height + CLOCK_PX && turnedAt - now >= TURN_PX) {
-            // Hidden: put it just out of view, so it scrolls in from here.
-            setY(Math.max(0, now - height - CLOCK_PX));
+            setY(now);
+          } else if (turnedAt - now >= TURN_PX) {
+            // Hidden: put it just out of view, so it scrolls in from there. The
+            // screen has already moved on by the time this is drawn, so leave
+            // more room the faster the page is moving.
+            const spot = now - height - CLOCK_PX - Math.min(200, 2 * (last - now));
+            if (spot > y) setY(spot);
           }
         }
       }
@@ -186,7 +157,6 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
       window.removeEventListener("scroll", update);
       desktop.removeEventListener("change", update);
       controlsRef.current = null;
-      window.clearTimeout(restTimer);
       // The next page starts with the header in its place at the top.
       setHeld(false);
       setY(0);
@@ -196,7 +166,6 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
 
   return (
     <div ref={frameRef} className="phone-header-frame">
-      <div ref={bleedRef} aria-hidden="true" className="phone-header-bleed" />
       <div ref={trackRef} className="phone-header-track">
         <div className="phone-header-pin">{children}</div>
       </div>
