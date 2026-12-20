@@ -11,6 +11,7 @@ import {
 import { Check, ChevronDown, Filter, X } from "@/components/icons";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { normalizeTags } from "@/lib/tags";
+import PhoneHeaderBar from "@/components/PhoneHeaderBar";
 import SegmentedControl from "@/components/SegmentedControl";
 import { browsePriceRangeError, cleanBrowsePriceInput } from "@/lib/browsePriceInput";
 import { isPlainClick } from "@/lib/photoMotion";
@@ -694,9 +695,10 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
 
   return (
     <>
-      {/* Sticky bar — only on mobile, sits above the listings flex container */}
-      {/* Sticks just under the site header while the listings scroll */}
-      <div className="md:hidden sticky under-site-header z-30 -mx-4 -mt-4 flex items-center gap-3 border-b border-neutral-200 bg-[#F7F5F0] px-4 py-3 sm:-mx-6 sm:-mt-6 sm:px-6">
+      {/* Only on mobile, above the listings flex container. Leaves and comes
+          back with the site header. */}
+      <PhoneHeaderBar className="relative z-30 -mx-4 -mt-4 sm:-mx-6 sm:-mt-6 md:m-0">
+      <div className="flex items-center gap-3 border-b border-neutral-200 bg-[#F7F5F0] px-4 py-3 sm:px-6 md:hidden">
           <button
             onPointerUp={(event) => event.currentTarget.blur()}
             onClick={openFilters}
@@ -719,6 +721,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
             Sort: {sortLabel}
           </button>
       </div>
+      </PhoneHeaderBar>
 
       {/* Portal sheets — rendered at document.body to escape all stacking contexts */}
       {mounted && sheet ? createPortal(sheet, document.body) : null}

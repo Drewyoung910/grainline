@@ -1,13 +1,15 @@
 "use client";
 
 import * as React from "react";
+import PhoneHeaderBar from "@/components/PhoneHeaderBar";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
+import { phoneHeader } from "@/lib/phoneHeader";
 
 export type SectionTab = { id: string; label: string };
 
-// Sticky in-page section bar (Etsy-style shop navigation): every section stays
-// on one page, the bar sits under the pinned header, its underline slides to
-// the section being read, and tapping a tab glides to that section.
+// In-page section bar (Etsy-style shop navigation): every section stays on one
+// page, the bar sits under the header, its underline slides to the section
+// being read, and tapping a tab glides to that section.
 export default function SectionTabs({
   sections,
   label,
@@ -21,7 +23,8 @@ export default function SectionTabs({
   const listRef = React.useRef<HTMLDivElement>(null);
   const tabRefs = React.useRef(new Map<string, HTMLAnchorElement>());
   const [indicator, setIndicator] = React.useState<{ left: number; width: number } | null>(null);
-  // Pin the bar only once it has reached the upper half of the screen. A
+  // From lg up, pin the bar only once it has reached the upper half of the
+  // screen (below lg it travels with the header instead, PhoneHeaderBar). A
   // sticky bar counts as pinned even while it is still scrolling in from below,
   // and iOS Safari remembers the last pinned bar it saw at the bottom edge and
   // paints a solid strip behind its toolbar from then on.
@@ -147,6 +150,8 @@ export default function SectionTabs({
     setActiveId(id);
     const hash = `#${encodeURIComponent(id)}`;
     if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+    // On phones the header and these tabs stay in view until the page stops.
+    phoneHeader.glide();
     target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
     // Move keyboard and screen-reader position into the section too. Native
     // history records the fragment without a second navigation/scroll.
@@ -156,10 +161,11 @@ export default function SectionTabs({
   if (sections.length < 2) return null;
 
   return (
+    <PhoneHeaderBar className="relative z-30">
     <nav
       ref={navRef}
       aria-label={label}
-      className={pinned ? "sticky under-site-header z-30" : "relative z-30"}
+      className={`relative z-30 ${pinned ? "lg:sticky lg:top-[var(--site-header-offset)]" : ""}`}
     >
       <div className="w-full border-b border-stone-200/70 bg-[#F7F5F0]/90 backdrop-blur-xl">
       <ScrollFadeRow
@@ -194,5 +200,6 @@ export default function SectionTabs({
       </ScrollFadeRow>
       </div>
     </nav>
+    </PhoneHeaderBar>
   );
 }
