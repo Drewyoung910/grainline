@@ -143,6 +143,8 @@ const commissionDomainPreparationMigration =
   "20261113010000_prepare_commission_domain_authorities";
 const commissionDomainActivationMigration =
   "20261113020000_activate_commission_domain_rls";
+const privateCommissionSourceInvariantMigration =
+  "20261220010000_enforce_private_commission_source_limit";
 const serviceReferenceLeastPrivilegeMigration =
   "20261101020000_narrow_service_reference_runtime_privileges";
 const emailServiceLeastPrivilegeMigration =
@@ -514,6 +516,24 @@ function commissionDomainPreparationMigrationSourcePath() {
   return path.basename(stagedPath) === "migration.sql"
     ? path.dirname(stagedPath)
     : stagedPath;
+}
+
+function privateCommissionSourceInvariantMigrationSourcePath() {
+  const livePath = path.join(
+    "prisma",
+    "migrations",
+    privateCommissionSourceInvariantMigration,
+  );
+  if (existsSync(livePath)) return livePath;
+  const stagedPath = path.join(
+    process.env.RUNNER_TEMP ?? "",
+    "private-commission-source-invariant",
+  );
+  assert.ok(
+    path.isAbsolute(stagedPath) && existsSync(stagedPath),
+    "missing isolated private Commission source-invariant migration",
+  );
+  return stagedPath;
 }
 
 function privateTableCandidateMigrationSourcePath(migration, envName) {
@@ -1330,6 +1350,19 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     }
     cpSync(".env.example", path.join(root, ".env.example"));
     cpSync("package.json", path.join(root, "package.json"));
+    const privateCommissionSourceInvariantTarget = path.join(
+      root,
+      "prisma",
+      "migrations",
+      privateCommissionSourceInvariantMigration,
+    );
+    if (!existsSync(privateCommissionSourceInvariantTarget)) {
+      cpSync(
+        privateCommissionSourceInvariantMigrationSourcePath(),
+        privateCommissionSourceInvariantTarget,
+        { recursive: true },
+      );
+    }
     for (const migration of accountDeletionSuccessorMigrations) {
       const target = path.join(root, "prisma", "migrations", migration);
       if (!existsSync(target)) {
@@ -1810,7 +1843,10 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const privateMessageAttachmentPath =
       "prisma/migrations/20261208010000_prepare_private_message_attachments/migration.sql";
     const privateMessageAttachmentsPresent = existsSync(path.join(root, privateMessageAttachmentPath));
+    const privateCommissionSourceInvariantPath =
+      `prisma/migrations/${privateCommissionSourceInvariantMigration}/migration.sql`;
     const trackedPaths = [
+      privateCommissionSourceInvariantPath,
       ...(privateMessageAttachmentsPresent ? [privateMessageAttachmentPath] : []),
       ...heldPaths,
       ...sellerProfilePrivateBoundaryPaths,
@@ -1903,6 +1939,10 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Isolate accumulated User access until its predecessors pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate SellerProfile private-boundary migration from historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate blocked-checkout refund witness until immutable refund repair passes")], { cwd: root, env: scriptEnv });
+    assert.equal(
+      existsSync(path.join(root, privateCommissionSourceInvariantPath)),
+      false,
+    );
     assert.ok(heldPaths.every((relative) => !existsSync(path.join(root, relative))));
     assert.ok(sellerProfilePrivateBoundaryPaths.every((relative) => !existsSync(path.join(root, relative))));
     assert.equal(existsSync(path.join(root, postRetirementRepairPath)), false);
