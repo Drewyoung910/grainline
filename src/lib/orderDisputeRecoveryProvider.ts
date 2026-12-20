@@ -6,6 +6,8 @@ import {
 } from "@/lib/orderDisputeRecoveryAuthority";
 
 const PROVIDER_TIMEOUT_MS = 5_000;
+const AUTOMATIC_RESTORATION_PAUSE_REASON =
+  "Automatic dispute seller restoration is paused for manual reconciliation";
 
 type StripeId = string | { id?: string | null } | null | undefined;
 type Transfer = {
@@ -272,6 +274,22 @@ export async function settleOrderDisputeRecovery(
   client: OrderDisputeRecoveryStripeClient = defaultStripe,
   finalize: Finalize = finalizeOrderDisputeRecovery,
 ) {
+  // A seller transfer can back more than one Stripe dispute. The current
+  // database state machine allocates reversals per dispute, so restoring one
+  // dispute can repay funds still needed for another dispute on the payment.
+  // Fail closed before any provider read or write until restoration authority
+  // is based on an aggregate payment-level liability ledger.
+  if (claim.action === "RESTORE") {
+    const providerError = new Error(AUTOMATIC_RESTORATION_PAUSE_REASON);
+    const finalized = await finalize({
+      recoveryId: claim.recoveryId,
+      claimGeneration: claim.claimGeneration,
+      outcome: "FAILED",
+      errorSummary: providerError.message,
+    });
+    return { finalized, providerFailed: true, providerError };
+  }
+
   let evidence:
     | Awaited<ReturnType<typeof reverseSellerTransfer>>
     | Awaited<ReturnType<typeof restoreSellerTransfer>>;

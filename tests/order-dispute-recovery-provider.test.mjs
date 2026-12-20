@@ -209,7 +209,7 @@ test("ambiguous duplicate provider evidence fails closed into durable retry stat
   assert.match(finalized[0].errorSummary, /multiple matching reversals/);
 });
 
-test("funds reinstatement restores exactly the amount Grainline reversed", async () => {
+test("funds reinstatement is paused before any provider access", async () => {
   const claim = {
     ...reverseClaim,
     action: "RESTORE",
@@ -220,13 +220,16 @@ test("funds reinstatement restores exactly the amount Grainline reversed", async
     sellerStripeAccountId: "acct_seller",
   };
   const client = stripeClient();
-  const { finalized } = await settle(claim, client);
-  const create = client.calls.find(([kind]) => kind === "create");
-  assert.equal(create[1].amount, 1_500);
-  assert.equal(create[1].destination, "acct_seller");
-  assert.deepEqual(create[1].metadata, expectedMetadata("restoration"));
-  assert.equal(finalized[0].amountCents, 1_500);
-  assert.equal(finalized[0].providerObjectId, "tr_restore");
+  const { result, finalized } = await settle(claim, client);
+  assert.equal(result.providerFailed, true);
+  assert.match(result.providerError.message, /paused for manual reconciliation/);
+  assert.deepEqual(client.calls, []);
+  assert.deepEqual(finalized, [{
+    recoveryId: reverseClaim.recoveryId,
+    claimGeneration: 2,
+    outcome: "FAILED",
+    errorSummary: "Automatic dispute seller restoration is paused for manual reconciliation",
+  }]);
 });
 
 test("provider failure is recorded, but local acknowledgement failure remains retryable", async () => {
