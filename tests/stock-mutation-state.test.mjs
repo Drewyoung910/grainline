@@ -7,6 +7,7 @@ const {
   LOW_STOCK_DEDUP_WINDOW_MS,
   MAX_MANUAL_STOCK_QUANTITY,
   cartItemExceedsLiveStock,
+  exceedsPrivateCommissionLimit,
   lowStockNotificationLink,
   nextManualStockQuantity,
   normalizeManualStockQuantity,
@@ -121,6 +122,23 @@ describe("stock mutation state", () => {
     assert.equal(cartItemExceedsLiveStock({ listingType: "IN_STOCK", quantity: 3, stockQuantity: 2 }), true);
     assert.equal(cartItemExceedsLiveStock({ listingType: "IN_STOCK", quantity: 2, stockQuantity: 2 }), false);
     assert.equal(cartItemExceedsLiveStock({ listingType: "MADE_TO_ORDER", quantity: 3, stockQuantity: 0 }), false);
+  });
+
+  it("limits only private made-to-order commissions to one option line", () => {
+    for (const [listingType, isPrivate, total, expected] of [
+      ["MADE_TO_ORDER", true, 0, false],
+      ["MADE_TO_ORDER", true, 1, false],
+      ["MADE_TO_ORDER", true, 2, true],
+      ["MADE_TO_ORDER", false, 2, false],
+      ["IN_STOCK", true, 2, false],
+      ["IN_STOCK", false, 2, false],
+    ]) {
+      assert.equal(
+        exceedsPrivateCommissionLimit({ listingType, isPrivate }, total),
+        expected,
+        JSON.stringify({ listingType, isPrivate, total }),
+      );
+    }
   });
 
   it("includes current stock in back-in-stock notifications", () => {

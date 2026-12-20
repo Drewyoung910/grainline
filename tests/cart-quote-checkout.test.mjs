@@ -133,6 +133,37 @@ test("seller checkout refuses shared overstock before the private read or paymen
   assert.equal(f.state.reservations + f.state.createCalls, 0);
 });
 
+test("private commission options cannot reach a quote or payment while public made-to-order options remain valid", async () => {
+  const privateItems = ["oak", "maple"].map(option => line(option, 1, {
+    isPrivate: true,
+    listingType: "MADE_TO_ORDER",
+    reservedForUserId: "buyer",
+    stockQuantity: 0,
+  }));
+  const quoteResult = await quote(privateItems);
+  assert.equal(quoteResult.status, 409);
+  assert.deepEqual(quoteResult.calls, []);
+  assert.deepEqual(quoteResult.rates, []);
+  assert.match(quoteResult.error, /only one option/i);
+
+  const f = checkout(privateItems);
+  const response = await f.post();
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, "CART_CHANGED");
+  assert.equal(f.state.sellerReads ?? 0, 0);
+  assert.equal(f.state.lockReads, 0);
+  assert.equal(f.state.reservations, 0);
+  assert.equal(f.state.createCalls, 0);
+
+  const publicItems = privateItems.map(item => ({
+    ...item,
+    listing: { ...item.listing, isPrivate: false, reservedForUserId: null },
+  }));
+  const publicQuote = await quote(publicItems);
+  assert.equal(publicQuote.status, 200, publicQuote.error);
+  assert.equal(publicQuote.rates.length, 1);
+});
+
 test("the legacy cart quote without seller ID never prices another maker’s items in the same box", async () => {
   const second = line("maple", 1, { id: "desk", sellerId: "second" });
   const result = await quote([line("oak", 1), second], { sellerId: null });

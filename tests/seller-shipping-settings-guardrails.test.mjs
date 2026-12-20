@@ -52,6 +52,7 @@ describe("seller shipping settings guardrails", () => {
       "@/lib/sellerOwnerPrivateAccess": {
         sellerOwnerShopSettingsState: () => row,
         updateSellerOwnerShopSettings: (tx, data) => writes.push({ ...data, actor: tx.actor }),
+        updateSellerOwnerMetroAssignment: () => undefined,
       },
       "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
     }).default;

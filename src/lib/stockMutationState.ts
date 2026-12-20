@@ -59,6 +59,18 @@ export function cartQuantitiesByListing(
   return totals;
 }
 
+// A private made-to-order listing represents one reserved commission. Its
+// options customize that one piece; they must not create multiple order lines.
+// Public made-to-order listings can still sell one unit of more than one option.
+export function exceedsPrivateCommissionLimit(
+  listing: { listingType?: string | null; isPrivate?: boolean | null },
+  totalQuantity: number,
+) {
+  return listing.isPrivate === true
+    && listing.listingType === "MADE_TO_ORDER"
+    && totalQuantity > 1;
+}
+
 export function cartItemExceedsLiveStock({
   listingType,
   quantity,
