@@ -1,13 +1,14 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import PublicPageHeader from "@/components/PublicPageHeader";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: "Shipping & Returns",
   description:
     "How shipping, delivery timelines, refunds, and returns work for buyers on Grainline.",
   alternates: { canonical: "https://thegrainline.com/help/shipping-and-returns" },
-};
+});
 
 export default function ShippingAndReturnsHelpPage() {
   return (

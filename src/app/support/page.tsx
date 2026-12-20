@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SupportRequestForm from "@/components/SupportRequestForm";
 import PublicPageHeader from "@/components/PublicPageHeader";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: "Support",
   description: "Contact Grainline support about orders, accounts, seller issues, payments, or site problems.",
   alternates: { canonical: "https://thegrainline.com/support" },
-};
+});
 
 const SUPPORT_TOPICS = [
   { value: "order", label: "Order" },

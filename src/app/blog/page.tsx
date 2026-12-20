@@ -28,6 +28,7 @@ import { Suspense } from "react";
 import { BlogIndexSkeleton } from "@/components/RouteSkeletons";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import { ChevronRight } from "@/components/icons";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
 const BLOG_TITLE = "Stories from the Workshop";
 const BLOG_DESCRIPTION = "Spotlights, gift guides, build stories, and woodworking education from the Grainline community.";
@@ -37,11 +38,11 @@ const BLOG_TAG_MAX_CHARS = 50;
 const BLOG_TAG_FILTER_MAX_COUNT = 10;
 const BLOG_AUTHOR_FILTER_MAX_CHARS = 50;
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: BLOG_TITLE,
   description: BLOG_DESCRIPTION,
   alternates: { canonical: BLOG_URL },
-};
+});
 
 const TYPE_TABS: Array<{ label: string; value: string }> = [
   { label: "All", value: "" },

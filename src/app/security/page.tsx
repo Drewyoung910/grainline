@@ -1,12 +1,13 @@
 import PublicPageHeader from "@/components/PublicPageHeader";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: "Security",
   description: "How to report a security vulnerability to Grainline.",
   alternates: { canonical: "https://thegrainline.com/security" },
-};
+});
 
 export default function SecurityPage() {
   return (
