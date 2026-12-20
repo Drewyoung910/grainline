@@ -465,6 +465,7 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@/lib/messageInboxNavigation": {
       messageInboxReturnPath: (returnTo) => returnTo || "/messages",
       messageInboxActionPath: (returnTo, archived) => `${returnTo}${archived ? "&tab=archived" : ""}`,
+      messageThreadInboxPath: navigation.messageThreadInboxPath,
     },
     "@/components/ConversationArchiveButton": { default: "archive-button" },
   }).default;
