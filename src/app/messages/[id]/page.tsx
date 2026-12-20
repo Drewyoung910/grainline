@@ -2,6 +2,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { messageInboxReturnPath, messageInboxActionPath } from "@/lib/messageInboxNavigation";
 import { firstSearchParams } from "@/lib/queryParams";
+import { after } from "next/server";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect, notFound } from "next/navigation";
@@ -380,13 +381,15 @@ export default async function ThreadPage({
       sourceId: committedNotificationMessageId,
     });
 
-    // The durable row committed with the Message. This prompt attempt may fail
-    // or the process may exit; the scheduled outbox worker will retry it.
-    if (committedEmailOutbox) {
-      await processNewlyEnqueuedEmailOutboxJob(
-        committedEmailOutbox,
-        processEmailOutboxJobById,
-      );
+    // The message and its email job are durable. A slow provider should not
+    // leave the sender waiting to learn whether to resend the message.
+    if (committedEmailOutbox?.created && committedEmailOutbox.job) {
+      after(async () => {
+        await processNewlyEnqueuedEmailOutboxJob(
+          committedEmailOutbox,
+          processEmailOutboxJobById,
+        );
+      });
     }
 
     return { ok: true };

@@ -380,7 +380,16 @@ test("the thread custom-order trigger carries its current workspace through the 
 
 async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }) {
   const actor = { id: "actor", name: "Person", banned: false, deletedAt: null };
-  const state = { allowed: true, writable: true, writes: [], refreshes: [], sends: [], signedIn: true };
+  const state = {
+    allowed: true,
+    deferred: [],
+    deliveries: [],
+    refreshes: [],
+    sends: [],
+    signedIn: true,
+    writable: true,
+    writes: [],
+  };
   const Page = loadWithStubs(source("src/app/messages/[id]/page.tsx"), {
     "@/lib/queryParams": { firstSearchParams },
     "@/lib/messageInputState": { messageRouteId },
@@ -396,7 +405,35 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
         return { messageId: "image", recipientId: "other" };
       },
     },
-    "@/lib/db": { prisma: { $transaction: async (fn) => fn({}) } },
+    "@/lib/db": { prisma: { $transaction: async (fn) => {
+      const result = await fn({});
+      if (state.rejectCommit) throw new Error("commit failed");
+      state.committed = true;
+      return result;
+    } } },
+    "next/server": { after: callback => {
+      assert.equal(state.committed, true);
+      state.deferred.push(callback);
+    } },
+    "@/lib/userEmailDeliveryAccess": {
+      userEmailDeliveryRecipient: async () => state.emailJob
+        ? { email: "test@example.invalid", name: "Recipient" }
+        : null,
+    },
+    "@/lib/emailBaseUrl": { EMAIL_APP_URL: "https://example.invalid" },
+    "@/lib/email": {
+      renderNewMessageEmail: () => ({
+        to: "test@example.invalid",
+        subject: "Message",
+        html: "Message",
+      }),
+    },
+    "@/lib/emailOutboxImmediate": loadWithStubs(
+      source("src/lib/emailOutboxImmediate.ts"),
+    ),
+    "@/lib/emailOutbox": {
+      processEmailOutboxJobById: id => state.deliveries.push(id),
+    },
     "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { MESSAGE: "MESSAGE" } },
     "@/components/ActionForm": { default: "send-form" },
     "@/lib/sellerProfilePublicAccess": {
@@ -408,6 +445,10 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "next/cache": { revalidatePath: (...args) => state.refreshes.push(args) },
     "@/lib/userIdentityAccess": { userClerkGate: async () => actor, userClerkActor: async () => state.signedIn ? actor : null },
     "@/lib/conversationMessageAuthority": {
+      enqueueActorConversationMessageEmail: (_actor, messageId) => {
+        state.emailSource = messageId;
+        return state.emailJob;
+      },
       sendActorOrdinaryMessage: async (_actor, _thread, { body }) => {
         state.sends.push(body);
         return { messageId: "sent", recipientId: "other" };
@@ -449,6 +490,59 @@ test("ordinary messages save visible plain text and keep the original ampersand"
   data.set("body", " <b>Oak</b> & Iron ");
   assert.equal((await f.send(null, data)).ok, true);
   assert.deepEqual(f.sends, ["Oak & Iron"]);
+});
+
+test("message sends acknowledge before a newly queued email delivery attempt", async () => {
+  for (const imageOnly of [false, true]) {
+    const f = await serverArchiveFixture();
+    const data = new FormData();
+    if (imageOnly) {
+      data.set(
+        "attachments",
+        JSON.stringify([{ key: "messagePrivateImage/clerk/thread/photo.jpg" }]),
+      );
+    } else {
+      data.set("body", "Hello");
+    }
+    f.state.emailJob = { created: true, job: { id: "job" } };
+
+    assert.equal((await f.send(null, data)).ok, true);
+    assert.equal(f.state.emailSource, imageOnly ? "image" : "sent");
+    assert.deepEqual(f.deliveries, []);
+    assert.equal(f.deferred.length, 1);
+
+    await f.deferred.shift()();
+    assert.deepEqual(f.deliveries, ["job"]);
+  }
+});
+
+test("message send does not reschedule an existing email job", async () => {
+  for (const emailJob of [
+    null,
+    { created: false, job: { id: "existing" } },
+  ]) {
+    const f = await serverArchiveFixture();
+    f.state.emailJob = emailJob;
+    const data = new FormData();
+    data.set("body", "Follow up");
+
+    assert.equal((await f.send(null, data)).ok, true);
+    assert.deepEqual(f.deferred, []);
+    assert.deepEqual(f.deliveries, []);
+  }
+});
+
+test("a rejected message commit cannot start an email delivery attempt", async () => {
+  const f = await serverArchiveFixture();
+  f.state.rejectCommit = true;
+  f.state.emailJob = { created: true, job: { id: "uncommitted" } };
+  const data = new FormData();
+  data.set("body", "Uncommitted reply");
+
+  await assert.rejects(f.send(null, data), /commit failed/);
+  assert.equal(f.state.emailSource, "sent");
+  assert.deepEqual(f.deferred, []);
+  assert.deepEqual(f.deliveries, []);
 });
 
 test("no clipped or missing message leaves the composer with an image", async () => {
