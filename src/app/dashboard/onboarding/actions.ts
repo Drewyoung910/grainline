@@ -17,12 +17,12 @@ import {
   advanceSellerOwnerOnboardingStep,
   completeSellerOwnerOnboarding,
   sellerOwnerOnboardingMutationState,
-  sellerOwnerShopSettingsState,
+  sellerOwnerShopSettingsStateInContext,
   updateSellerOwnerOnboardingStepOne,
   updateSellerOwnerOnboardingStepTwo,
 } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
-import { withDbUserContext } from "@/lib/dbUserContext";
+import { withDbUserContext, withSerializableDbUserContext } from "@/lib/dbUserContext";
 
 type ActionResult = { ok: true } | { ok: false; error: string };
 
@@ -195,14 +195,28 @@ export async function completeOnboarding(expectedSellerId: string): Promise<Acti
     if (seller.listingCount < 1) {
       return { ok: false, error: "Create your first listing before completing onboarding." };
     }
-    const settings = await sellerOwnerShopSettingsState(seller.id, seller.userId);
-    if (!settings || !sellerDeliveryReady(settings)) {
+    const completion = await withSerializableDbUserContext(seller.userId, async (tx) => {
+      // Keep the readiness read and completion write in one serializable
+      // transaction. A concurrent settings writer then forces a retry instead
+      // of letting a stale delivery method authorize completion.
+      const settings = await sellerOwnerShopSettingsStateInContext(
+        tx,
+        seller.id,
+        seller.userId,
+      );
+      if (!settings || !sellerDeliveryReady(settings)) {
+        return { deliveryReady: false, completed: false };
+      }
+      const completed = await completeSellerOwnerOnboarding(tx, {
+        sellerProfileId: seller.id,
+        userId: seller.userId,
+      });
+      return { deliveryReady: true, completed };
+    });
+    if (!completion.deliveryReady) {
       return { ok: false, error: "Check your delivery settings before finishing setup." };
     }
-    const completed = await withDbUserContext(seller.userId, (tx) =>
-      completeSellerOwnerOnboarding(tx, { sellerProfileId: seller.id, userId: seller.userId }),
-    );
-    if (!completed) {
+    if (!completion.completed) {
       return {
         ok: false,
         error: "Refresh and check your payment connection, listing and delivery options before finishing setup.",

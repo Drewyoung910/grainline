@@ -24,11 +24,17 @@ function setup({ completed = true, step = 5, count = 1, chargesEnabled = true, b
         calls.push(id);
         return run(tx);
       },
+      async withSerializableDbUserContext(id, run) {
+        calls.push(`serializable:${id}`);
+        return run(tx);
+      },
     },
     "@/lib/sellerOwnerPrivateAccess": {
       ...owner,
-      sellerOwnerShopSettingsState: async (id, userId) => {
+      sellerOwnerShopSettingsStateInContext: async (client, id, userId) => {
+        assert.equal(client, tx);
         assert.deepEqual([id, userId], ["seller", "owner"]);
+        calls.push({ kind: "settings", id, userId });
         return settings;
       },
       sellerOwnerOnboardingMutationState: async () => ({
@@ -42,7 +48,11 @@ function setup({ completed = true, step = 5, count = 1, chargesEnabled = true, b
 test("the server derives the owner and writes only on the actor transaction", async () => {
   const { run, calls } = setup();
   await assert.rejects(run(), /redirect:\/dashboard/);
-  assert.deepEqual(calls, ["owner", ["owner", "seller"]]);
+  assert.deepEqual(calls, [
+    "serializable:owner",
+    { kind: "settings", id: "seller", userId: "owner" },
+    ["owner", "seller"],
+  ]);
 });
 
 test("a stale completion rejection keeps the seller on setup with recovery guidance", async () => {
@@ -50,7 +60,11 @@ test("a stale completion rejection keeps the seller on setup with recovery guida
   const result = await run();
   assert.equal(result.ok, false);
   assert.match(result.error, /delivery/i);
-  assert.deepEqual(calls, ["owner", ["owner", "seller"]]);
+  assert.deepEqual(calls, [
+    "serializable:owner",
+    { kind: "settings", id: "seller", userId: "owner" },
+    ["owner", "seller"],
+  ]);
 });
 
 test("an invalid completion result is not accepted as success", async () => {
@@ -70,7 +84,10 @@ test("a missing or removed delivery method blocks stale completions without a wr
   for (const settings of [null, { allowLocalPickup: false, shippingFlatRateCents: null }]) {
     const { run, calls } = setup({ settings });
     assert.match((await run()).error, /delivery settings/);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(calls, [
+      "serializable:owner",
+      { kind: "settings", id: "seller", userId: "owner" },
+    ]);
   }
   const { run } = setup({ settings: { shippingFlatRateCents: 0 } });
   await assert.rejects(run(), /redirect:\/dashboard/);

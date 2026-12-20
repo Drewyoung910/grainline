@@ -737,58 +737,73 @@ export async function recordSellerOwnerGuildMasterApplication(
   return { count: rows[0].applied ? 1 : 0 };
 }
 
+async function readSellerOwnerShopSettingsState(
+  client: DbUserContextTransactionClient,
+  sellerProfileId: string,
+  userId: string,
+) {
+  const rows = await client.$queryRaw<SellerOwnerShopSettingsStateRow[]>`
+    SELECT *
+      FROM public.grainline_seller_owner_shop_settings_state(
+        ${sellerProfileId}::text
+      )
+  `;
+  if (rows.length === 0) return null;
+  if (rows.length !== 1) {
+    throw new Error("Seller owner Shop Settings authority returned multiple results");
+  }
+  const row = rows[0];
+  if (
+    row.sellerProfileId !== sellerProfileId
+    || typeof row.chargesEnabled !== "boolean"
+    || typeof row.vacationMode !== "boolean"
+    || !nullableDate(row.vacationReturnDate)
+    || !nullableString(row.vacationMessage)
+    || !nullableString(row.city)
+    || !nullableString(row.state)
+    || !nullableNumber(row.lat)
+    || !nullableNumber(row.lng)
+    || !nullableNumber(row.radiusMeters)
+    || typeof row.publicMapOptIn !== "boolean"
+    || !nullableNumber(row.shippingFlatRateCents)
+    || !nullableNumber(row.freeShippingOverCents)
+    || typeof row.allowLocalPickup !== "boolean"
+  ) {
+    throw new Error("Seller owner Shop Settings authority returned an invalid result");
+  }
+  const privateState = await sellerOwnerPrivateState(userId, sellerProfileId, client);
+  return privateState ? {
+    chargesEnabled: row.chargesEnabled,
+    vacationMode: row.vacationMode,
+    vacationReturnDate: row.vacationReturnDate as Date | null,
+    vacationMessage: row.vacationMessage as string | null,
+    city: row.city as string | null,
+    state: row.state as string | null,
+    lat: row.lat as number | null,
+    lng: row.lng as number | null,
+    radiusMeters: row.radiusMeters as number | null,
+    publicMapOptIn: row.publicMapOptIn,
+    shippingFlatRateCents: row.shippingFlatRateCents as number | null,
+    freeShippingOverCents: row.freeShippingOverCents as number | null,
+    allowLocalPickup: row.allowLocalPickup,
+    ...privateState,
+  } : null;
+}
+
 export async function sellerOwnerShopSettingsState(
   sellerProfileId: string,
   userId: string,
 ) {
-  return withDbUserContext(userId, async (client) => {
-    const rows = await client.$queryRaw<SellerOwnerShopSettingsStateRow[]>`
-      SELECT *
-        FROM public.grainline_seller_owner_shop_settings_state(
-          ${sellerProfileId}::text
-        )
-    `;
-    if (rows.length === 0) return null;
-    if (rows.length !== 1) {
-      throw new Error("Seller owner Shop Settings authority returned multiple results");
-    }
-    const row = rows[0];
-    if (
-      row.sellerProfileId !== sellerProfileId
-      || typeof row.chargesEnabled !== "boolean"
-      || typeof row.vacationMode !== "boolean"
-      || !nullableDate(row.vacationReturnDate)
-      || !nullableString(row.vacationMessage)
-      || !nullableString(row.city)
-      || !nullableString(row.state)
-      || !nullableNumber(row.lat)
-      || !nullableNumber(row.lng)
-      || !nullableNumber(row.radiusMeters)
-      || typeof row.publicMapOptIn !== "boolean"
-      || !nullableNumber(row.shippingFlatRateCents)
-      || !nullableNumber(row.freeShippingOverCents)
-      || typeof row.allowLocalPickup !== "boolean"
-    ) {
-      throw new Error("Seller owner Shop Settings authority returned an invalid result");
-    }
-    const privateState = await sellerOwnerPrivateState(userId, sellerProfileId, client);
-    return privateState ? {
-      chargesEnabled: row.chargesEnabled,
-      vacationMode: row.vacationMode,
-      vacationReturnDate: row.vacationReturnDate as Date | null,
-      vacationMessage: row.vacationMessage as string | null,
-      city: row.city as string | null,
-      state: row.state as string | null,
-      lat: row.lat as number | null,
-      lng: row.lng as number | null,
-      radiusMeters: row.radiusMeters as number | null,
-      publicMapOptIn: row.publicMapOptIn,
-      shippingFlatRateCents: row.shippingFlatRateCents as number | null,
-      freeShippingOverCents: row.freeShippingOverCents as number | null,
-      allowLocalPickup: row.allowLocalPickup,
-      ...privateState,
-    } : null;
-  });
+  return withDbUserContext(userId, (client) =>
+    readSellerOwnerShopSettingsState(client, sellerProfileId, userId));
+}
+
+export function sellerOwnerShopSettingsStateInContext(
+  client: DbUserContextTransactionClient,
+  sellerProfileId: string,
+  userId: string,
+) {
+  return readSellerOwnerShopSettingsState(client, sellerProfileId, userId);
 }
 
 export async function updateSellerOwnerShopSettings(
