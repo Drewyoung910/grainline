@@ -454,12 +454,12 @@ export function renderOrderConfirmedBuyerEmail(opts: {
     .join(", ");
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order from <strong>${esc(sellerName)}</strong> is being prepared.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, we confirmed your order from <strong>${esc(sellerName)}</strong>.</p>
     ${itemTable(items, order.currency)}
     ${totalsTable(order)}
     <p style="font-size:13px;color:#6B6A66;margin:0 0 8px;"><strong>Order:</strong> #${esc(shortId(order.id))}</p>
     ${opts.isPickup
-      ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;"><strong>Local pickup:</strong> we'll email you when it's ready, and you can message ${esc(sellerName)} to arrange a time.</p>`
+      ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;"><strong>Local pickup:</strong> check your order for pickup status and message ${esc(sellerName)} to arrange a time.</p>`
       : `${address ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 8px;"><strong>Shipping to:</strong> ${esc(address)}</p>` : ""}
     ${order.estimatedDeliveryDate ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}`}
     ${opts.multiSellerCheckout ? `<p style="font-size:12px;color:#6B6A66;margin:0 0 16px;">If you checked out with pieces from more than one maker, each maker is handled as a separate order.</p>` : ""}
@@ -495,7 +495,7 @@ export function renderOrderConfirmedSellerEmail(opts: {
   const orderUrl = `${APP_URL}/dashboard/sales/${order.id}`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(sellerName)}, <strong>${esc(buyerName)}</strong> just purchased from your shop!</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(sellerName)}, <strong>${esc(buyerName)}</strong> placed an order with your shop.</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 8px;"><strong>Order:</strong> #${esc(shortId(order.id))}</p>
     ${itemTable(items, order.currency)}
     ${totalsTable(order)}
@@ -529,8 +529,9 @@ export function renderOrderShippedEmail(opts: {
       : "";
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order is on its way.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your maker marked your order as shipped.</p>
     ${trackingSection}
+    ${trackingNumber ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 8px;">Tracking updates may start after the first carrier scan.</p>` : ""}
     ${order.estimatedDeliveryDate && !deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? `<p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}
     <p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;">When it arrives, please confirm delivery on your order page.</p>
     ${btn("View order", orderUrl)}
@@ -538,8 +539,8 @@ export function renderOrderShippedEmail(opts: {
 
   return {
     to: buyer.email,
-    subject: `Your piece is on its way${orderSubjectSuffix(order.id)}`,
-    html: baseTemplate("Your order has shipped", body),
+    subject: `Order marked as shipped${orderSubjectSuffix(order.id)}`,
+    html: baseTemplate("Order marked as shipped", body),
   };
 }
 
@@ -554,14 +555,14 @@ export function renderReadyForPickupEmail(opts: {
   const orderUrl = `${APP_URL}/dashboard/orders/${order.id}`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order from <strong>${esc(sellerName)}</strong> is ready to pick up.</p>
-    <p style="font-size:14px;line-height:1.6;color:#6B6A66;margin:0 0 16px;">Message ${esc(sellerName)} to arrange a time. You can start from your order page.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, <strong>${esc(sellerName)}</strong> marked your order ready for pickup.</p>
+    <p style="font-size:14px;line-height:1.6;color:#6B6A66;margin:0 0 16px;">Check your order before traveling. Message ${esc(sellerName)} to arrange a time.</p>
     ${btn("View order details", orderUrl)}
   `;
 
   return {
     to: buyer.email,
-    subject: `Your order is ready for pickup${orderSubjectSuffix(order.id)}`,
+    subject: `Order marked ready for pickup${orderSubjectSuffix(order.id)}`,
     html: baseTemplate("Ready for Pickup", body),
   };
 }
