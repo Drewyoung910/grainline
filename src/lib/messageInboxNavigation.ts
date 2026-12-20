@@ -60,6 +60,17 @@ export function messageInboxPagePath(value: string, cursor: unknown): string | n
   return url.pathname + url.search;
 }
 
+// Thread controls follow the inbox state that opened the thread. Direct links
+// may carry only a workspace; nested return state wins when both are present.
+export function threadInboxPath(params: Pick<URLSearchParams, "get">) {
+  const returnTo = params.get("returnTo");
+  if (returnTo !== null) return messageInboxReturnPath(returnTo);
+  const workspace = params.get("workspace");
+  return workspace === "account" || workspace === "workshop"
+    ? `/messages?workspace=${workspace}`
+    : "/messages";
+}
+
 export function messageInboxActionPath(value: unknown, archived: boolean): string {
   const url = new URL(messageInboxReturnPath(value), "https://grainline.invalid");
   url.searchParams.delete("before");

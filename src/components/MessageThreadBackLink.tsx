@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ChevronLeft } from "@/components/icons";
-import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
+import { threadInboxPath } from "@/lib/messageInboxNavigation";
 
 // Phones show one pane at a time, so the thread needs a way back to the list.
 // On desktop the list is always beside the thread, so the link is hidden there
@@ -12,7 +12,7 @@ export default function MessageThreadBackLink({ staffReview }: { staffReview: bo
   const searchParams = useSearchParams();
   const href = staffReview
     ? "/admin/reports"
-    : messageInboxReturnPath(searchParams.get("returnTo"));
+    : threadInboxPath(searchParams);
 
   return (
     <Link

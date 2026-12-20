@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import MessageInboxControls, { messageInboxHref, type MessageInboxTab } from "@/components/MessageInboxControls";
 import ConversationListItem from "@/components/ConversationListItem";
-import { messageInboxPagePath, messageInboxReturnPath } from "@/lib/messageInboxNavigation";
+import { messageInboxPagePath, messageInboxReturnPath, threadInboxPath } from "@/lib/messageInboxNavigation";
 
 type RailConversation = {
   id: string;
@@ -62,7 +62,9 @@ export default function ConversationRail() {
 
   React.useLayoutEffect(() => {
     const params = new URLSearchParams(searchQuery);
-    const returnPath = messageInboxReturnPath(pathname === "/messages" ? "/messages?" + searchQuery : params.get("returnTo"));
+    const returnPath = pathname === "/messages"
+      ? messageInboxReturnPath(`/messages?${searchQuery}`)
+      : threadInboxPath(params);
     const returnUrl = new URL(returnPath, window.location.origin);
     const nextTab = returnUrl.searchParams.get("tab");
     setTab(nextTab === "unread" || nextTab === "sent" || nextTab === "archived" ? nextTab : "inbox");
