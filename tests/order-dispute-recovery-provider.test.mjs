@@ -66,7 +66,13 @@ function stripeClient(overrides = {}) {
     disputes: {
       async retrieve(id, options) {
         calls.push(["retrieveDispute", id, options]);
-        return { id: "du_one", charge: "ch_one", status: "won" };
+        return {
+          id: "du_one",
+          charge: "ch_one",
+          amount: 3_000,
+          currency: "usd",
+          status: "won",
+        };
       },
       async list(params, options) {
         calls.push(["listDisputes", params, options]);
@@ -297,8 +303,11 @@ test("restoration refuses mismatched or unavailable dispute evidence", async () 
     sellerStripeAccountId: "acct_seller",
   };
   for (const disputes of [
-    { async retrieve() { return { id: "du_other", charge: "ch_one", status: "won" }; } },
-    { async retrieve() { return { id: "du_one", charge: "pi_wrong", status: "won" }; } },
+    { async retrieve() { return { id: "du_other", charge: "ch_one", amount: 3_000, currency: "usd", status: "won" }; } },
+    { async retrieve() { return { id: "du_one", charge: "pi_wrong", amount: 3_000, currency: "usd", status: "won" }; } },
+    { async retrieve() { return { id: "du_one", charge: "ch_one", amount: 3_000, currency: "usd", status: "lost" }; } },
+    { async retrieve() { return { id: "du_one", charge: "ch_one", amount: 2_999, currency: "usd", status: "won" }; } },
+    { async retrieve() { return { id: "du_one", charge: "ch_one", amount: 3_000, currency: "eur", status: "won" }; } },
     { async retrieve() { throw new Error("provider unavailable"); } },
     { async list() { return { data: [{ id: "du_other", charge: "ch_one", status: "won" }], has_more: false }; } },
   ]) {

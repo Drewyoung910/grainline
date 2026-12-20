@@ -11,6 +11,9 @@ type StripeId = string | { id?: string | null } | null | undefined;
 type Dispute = {
   id: string;
   charge: StripeId;
+  amount: number;
+  currency: string;
+  status: string;
 };
 type Transfer = {
   id: string;
@@ -238,6 +241,10 @@ async function requireSoleDisputeOnCharge(
     dispute.id !== claim.disputeId
     || chargeId === null
     || !/^ch_[A-Za-z0-9]+$/.test(chargeId)
+    || !Number.isSafeInteger(dispute.amount)
+    || dispute.amount !== claim.amountCents
+    || dispute.currency !== claim.currency
+    || dispute.status !== "won"
   ) {
     throw new Error("Stripe dispute evidence does not match the restoration claim");
   }
