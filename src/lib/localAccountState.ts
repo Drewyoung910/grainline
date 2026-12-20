@@ -14,7 +14,11 @@ export function clearSignedOutLocalAccountState({
   cartSessionStorage?: CartSessionStorage | null;
   recentSearchStorage?: RecentSearchStorage | null;
 } = {}): void {
-  clearRecentlyViewed();
+  try {
+    clearRecentlyViewed();
+  } catch {
+    // A blocked cookie write must not prevent clearing storage-backed account data.
+  }
   clearRecentSearches(recentSearchStorage);
   clearAnonymousCart(anonymousCartStorage);
   clearCartSessionStorage({ includeAddress: true, storage: cartSessionStorage });
