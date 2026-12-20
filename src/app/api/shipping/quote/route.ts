@@ -47,7 +47,10 @@ import { checkoutShippingPackageSnapshot } from "@/lib/orderItemSnapshot";
 import { buildShippoCheckoutQuoteShipment } from "@/lib/shippingQuoteProvider";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { normalizeUsState } from "@/lib/usStates";
-import { cartQuantitiesByListing } from "@/lib/stockMutationState";
+import {
+  cartQuantitiesByListing,
+  exceedsPrivateCommissionLimit,
+} from "@/lib/stockMutationState";
 import { cartPriceReviewState } from "@/lib/cartPriceReviewState";
 import { sellerShippingQuoteState } from "@/lib/sellerShippingPrivateAccess";
 
@@ -407,9 +410,15 @@ export async function POST(req: Request) {
       const quantities = cartQuantitiesByListing(cart.items);
       for (const item of cart.items) {
         const { listing } = item;
+        const total = quantities.get(listing.id) ?? item.quantity;
+        if (exceedsPrivateCommissionLimit(listing, total)) {
+          return quoteBlockedResponse(
+            `Keep only one option for "${listing.title}" in your cart.`,
+            HTTP_STATUS.CONFLICT,
+          );
+        }
         if (listing.listingType === "IN_STOCK") {
           const available = listing.stockQuantity ?? 0;
-          const total = quantities.get(listing.id) ?? item.quantity;
           if (available <= 0) return quoteBlockedResponse(`"${listing.title}" is currently out of stock.`);
           if (total > available) {
             return quoteBlockedResponse(total > item.quantity

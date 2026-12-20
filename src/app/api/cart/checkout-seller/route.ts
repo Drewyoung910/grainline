@@ -40,7 +40,10 @@ import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrd
 import { DEFAULT_CURRENCY } from "@/lib/money";
 import { ownerCartForCheckoutSeller } from "@/lib/cartOwnerAccess";
 import { cartPriceReviewState } from "@/lib/cartPriceReviewState";
-import { cartQuantitiesByListing } from "@/lib/stockMutationState";
+import {
+  cartQuantitiesByListing,
+  exceedsPrivateCommissionLimit,
+} from "@/lib/stockMutationState";
 import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess";
 import { checkoutShippingOption } from "@/lib/checkoutShippingOption";
@@ -276,6 +279,16 @@ export async function POST(req: Request) {
           { status: HTTP_STATUS.BAD_REQUEST },
         );
       }
+      const total = quantities.get(item.listing.id) ?? item.quantity;
+      if (exceedsPrivateCommissionLimit(item.listing, total)) {
+        return privateJson(
+          {
+            code: "CART_CHANGED",
+            error: `Keep only one option for "${item.listing.title}" in your cart.`,
+          },
+          { status: HTTP_STATUS.CONFLICT },
+        );
+      }
       if (item.listing.listingType === "IN_STOCK") {
         const available = item.listing.stockQuantity ?? 0;
         if (available <= 0) {
@@ -284,7 +297,6 @@ export async function POST(req: Request) {
             { status: HTTP_STATUS.BAD_REQUEST },
           );
         }
-        const total = quantities.get(item.listing.id) ?? item.quantity;
         if (total > available) {
           return privateJson(
             { error: total > item.quantity ? `Only ${available} available across all options for "${item.listing.title}".` : `Only ${available} available for "${item.listing.title}".` },

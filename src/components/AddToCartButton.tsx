@@ -110,11 +110,17 @@ export default function AddToCartButton({
         return;
       }
       const text = await res.text();
-      let data: { ok?: boolean; error?: string; raw?: string } = {};
+      let data: { ok?: boolean; error?: string; code?: string; raw?: string } = {};
       try {
         data = text ? JSON.parse(text) : {};
       } catch {
         data = { raw: text };
+      }
+      if (res.status === 409 && data.code === "CUSTOM_OPTION_IN_CART") {
+        toast("Remove the other option from your cart before switching.", "info", {
+          action: { label: "View cart", onClick: () => router.push("/cart") },
+        });
+        return;
       }
       if (!res.ok || data?.ok !== true) throw new Error(data?.error || "Check your cart before trying again.");
       notifyCartUpdated();

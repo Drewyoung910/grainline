@@ -209,6 +209,23 @@ type CartItem = {
   };
 };
 
+function cartStockMessage({ listing, quantity, sharedStock }: CartItem) {
+  if (listing.listingType === "MADE_TO_ORDER") {
+    return quantity > 1
+      ? "Reduce the quantity to one for this made-to-order piece."
+      : "Remove the extra option to keep one selection for this custom piece.";
+  }
+  if ((sharedStock?.available ?? listing.maxQuantity) === 0) {
+    return "None available right now";
+  }
+  if (sharedStock) {
+    return `Only ${sharedStock.available} available across your options of this piece (${sharedStock.inCart} in your cart)`;
+  }
+  return listing.maxQuantity
+    ? `Only ${listing.maxQuantity} currently available`
+    : "Check the available quantity";
+}
+
 type Group = {
   sellerId: string;
   sellerName: string;
@@ -1600,11 +1617,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                       </div>
                     ) : (
                       <div className="text-xs text-red-600 mt-0.5">
-                        {i.sharedStock
-                          ? `Only ${i.sharedStock.available} available across your options of this piece (${i.sharedStock.inCart} in your cart)`
-                          : i.listing.maxQuantity && i.listing.maxQuantity > 0
-                            ? `Only ${i.listing.maxQuantity} currently available`
-                            : "This item is currently out of stock"}
+                        {cartStockMessage(i)}
                       </div>
                     ))}
 
