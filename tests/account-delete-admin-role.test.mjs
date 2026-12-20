@@ -11,8 +11,15 @@ const path = "src/app/api/account/delete/route.ts";
 const accountDeletionPath = "src/lib/accountDeletion.ts";
 const adminGuardPath = "src/lib/accountDeletionAdminGuard.ts";
 
-function fixture({ role, clerkId = "clerk" }) {
-  const state = { rateLimits: 0, blockerReads: 0, locks: 0, clerkDeletes: 0, anonymized: 0 };
+function fixture({ role, clerkId = "clerk", viewerId = "clerk" }) {
+  const state = {
+    userResolutions: 0,
+    rateLimits: 0,
+    blockerReads: 0,
+    locks: 0,
+    clerkDeletes: 0,
+    anonymized: 0,
+  };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     zod: require("zod"),
@@ -21,7 +28,13 @@ function fixture({ role, clerkId = "clerk" }) {
       clerkClient: async () => ({ users: { deleteUser: async () => { state.clerkDeletes += 1; } } }),
       reverificationErrorResponse: () => Response.json({}, { status: 403 }),
     },
-    "@/lib/ensureUser": { ensureUser: async () => ({ id: "me", clerkId, role }) },
+    "@/lib/ensureUser": {
+      ensureUser: async () => {
+        state.userResolutions += 1;
+        return { id: "me", clerkId, role };
+      },
+    },
+    "@/lib/accountDataViewer": { ACCOUNT_DATA_VIEWER_HEADER: "X-Grainline-Account-Viewer" },
     "@/lib/apiAccountAccess": { accountAccessErrorResponse: () => null },
     "@/lib/accountDeletion": {
       acquireAccountDeletionLock: async () => { state.locks += 1; return { key: "lock" }; },
@@ -67,11 +80,32 @@ function fixture({ role, clerkId = "clerk" }) {
   }, { filename: path });
   return {
     state,
-    remove: () => exports.POST(new Request("https://example.test/api/account/delete", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmText: "DELETE" }),
-    })),
+    remove: () => {
+      const headers = new Headers({ "content-type": "application/json" });
+      if (viewerId !== null) headers.set("X-Grainline-Account-Viewer", viewerId);
+      return exports.POST(new Request("https://example.test/api/account/delete", {
+        method: "POST", headers, body: JSON.stringify({ confirmText: "DELETE" }),
+      }));
+    },
   };
 }
+
+test("a stale or missing rendered-account identity cannot begin account deletion", async () => {
+  for (const viewerId of ["different-clerk-account", null]) {
+    const subject = fixture({ role: "USER", viewerId });
+    const response = await subject.remove();
+
+    assert.equal(response.status, HTTP_STATUS.CONFLICT);
+    assert.deepEqual(subject.state, {
+      userResolutions: 0,
+      rateLimits: 0,
+      blockerReads: 0,
+      locks: 0,
+      clerkDeletes: 0,
+      anonymized: 0,
+    });
+  }
+});
 
 test("an ADMIN cannot delete their own account from the settings page", async () => {
   const subject = fixture({ role: "ADMIN" });
@@ -89,6 +123,7 @@ test("an inconsistent account lookup cannot inspect or delete either account", a
 
   assert.equal(response.status, HTTP_STATUS.UNAUTHORIZED);
   assert.deepEqual(subject.state, {
+    userResolutions: 1,
     rateLimits: 0,
     blockerReads: 0,
     locks: 0,
@@ -101,6 +136,7 @@ test("an ordinary member can still delete their account", async () => {
   const subject = fixture({ role: "USER" });
   const response = await subject.remove();
   assert.equal(response.status, 200);
+  assert.equal(subject.state.userResolutions, 1);
   assert.equal(subject.state.rateLimits, 1);
   assert.equal(subject.state.blockerReads, 1);
   assert.equal(subject.state.locks, 1);

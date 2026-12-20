@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { useReverification } from "@clerk/nextjs";
+import { useClerk, useReverification } from "@clerk/nextjs";
 import { isReverificationCancelledError } from "@clerk/nextjs/errors";
 import { useToast } from "@/components/Toast";
 import { signInPathForCurrentPage } from "@/lib/signInHere";
+import { ACCOUNT_DATA_VIEWER_HEADER } from "@/lib/accountDataViewer";
 
 type AccountExportResult =
   | {
@@ -23,11 +24,14 @@ function filenameFromContentDisposition(value: string | null) {
   return match?.[1] ?? "grainline-account-export.json";
 }
 
-async function fetchAccountExport(): Promise<AccountExportResult | { clerk_error: unknown }> {
+async function fetchAccountExport(viewerId: string): Promise<AccountExportResult | { clerk_error: unknown }> {
   const response = await fetch("/api/account/export", {
     method: "POST",
     credentials: "same-origin",
-    headers: { Accept: "application/json" },
+    headers: {
+      Accept: "application/json",
+      [ACCOUNT_DATA_VIEWER_HEADER]: viewerId,
+    },
   });
 
   if (!response.ok) {
@@ -59,7 +63,8 @@ function downloadBlob(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function AccountExportButton() {
+export function AccountExportButton({ viewerId }: { viewerId: string }) {
+  const clerk = useClerk();
   const { toast } = useToast();
   const [pending, setPending] = useState(false);
   const downloadAccountExport = useReverification(fetchAccountExport);
@@ -67,13 +72,17 @@ export function AccountExportButton() {
   async function handleDownload() {
     setPending(true);
     try {
-      const result = await downloadAccountExport();
+      const result = await downloadAccountExport(viewerId);
       if (!result.ok) {
         if (result.signedOut) {
           window.location.assign(signInPathForCurrentPage());
           return;
         }
         toast(result.error, "error");
+        return;
+      }
+      if (clerk.user?.id !== viewerId) {
+        toast("Reload Settings to confirm your current account before downloading.", "error");
         return;
       }
       downloadBlob(result.blob, result.filename);

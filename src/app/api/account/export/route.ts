@@ -30,6 +30,7 @@ import { ownerSavedBlogPostExportRows } from "@/lib/savedBlogPostOwnerAccess";
 import { ownerCartExportRows } from "@/lib/cartOwnerAccess";
 import { ownerFavoriteExportRows } from "@/lib/favoriteAccess";
 import { HTTP_STATUS } from "@/lib/httpStatus";
+import { ACCOUNT_DATA_VIEWER_HEADER } from "@/lib/accountDataViewer";
 import { exportOwnedDirectUploads } from "@/lib/directUploadLifecycle";
 import { exportParticipantCases } from "@/lib/caseAccountExportAuthority";
 import { exportSellerPayoutEvents } from "@/lib/sellerPayoutEventAuthority";
@@ -279,6 +280,12 @@ async function handleExport(req: Request) {
 
     const session = await auth();
     if (!session.userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    if (req.headers.get(ACCOUNT_DATA_VIEWER_HEADER) !== session.userId) {
+      return privateJson(
+        { error: "Reload Settings to confirm your current account before continuing." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
     if (!hasFreshAccountExportSession(session.factorVerificationAge)) {
       return privateResponse(reverificationErrorResponse(ACCOUNT_EXPORT_REVERIFICATION));
     }
