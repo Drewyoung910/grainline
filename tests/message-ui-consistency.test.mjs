@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 
 const root = new URL("../", import.meta.url);
 const source = (path) => readFileSync(new URL(path, root), "utf8");
-const { messageInboxReturnPath } = await import("../src/lib/messageInboxNavigation.ts");
+const { messageInboxReturnPath, threadInboxPath } = await import("../src/lib/messageInboxNavigation.ts");
 
 describe("message UI consistency", () => {
   it("shares the inbox controls between the inbox and an open thread", () => {
@@ -67,10 +67,10 @@ describe("message UI consistency", () => {
     const navigation = source("src/lib/messageInboxNavigation.ts");
     assert.match(inbox, /inboxReturnPath=\{currentInboxPath\}/);
     assert.match(item, /returnTo=\$\{encodeURIComponent\(inboxReturnPath\)\}/);
-    assert.match(rail, /messageInboxReturnPath\(pathname === "\/messages" \? "\/messages\?" \+ searchQuery : params\.get\("returnTo"\)\)/);
+    assert.match(rail, /pathname === "\/messages"[\s\S]*?threadInboxPath\(params\)/);
     assert.match(thread, /<MessageThreadBackLink staffReview=\{isStaffReviewMode\}/);
     assert.match(backLink, /useSearchParams\(\)/);
-    assert.match(backLink, /messageInboxReturnPath\(searchParams\.get\("returnTo"\)\)/);
+    assert.match(backLink, /threadInboxPath\(searchParams\)/);
     assert.match(rail, /window\.history\.replaceState\(null/);
     assert.match(rail, /new URL\(inboxReturnPath, window\.location\.origin\)\.searchParams/);
     assert.match(rail, /params\.delete\("workspace"\)/);
@@ -90,6 +90,23 @@ describe("message UI consistency", () => {
     assert.equal(
       messageInboxReturnPath("/messages?tab=unknown&q=oak&before=bad&beforeId=bad%2Fid&extra=1"),
       "/messages?q=oak",
+    );
+  });
+
+  it("uses one allowlisted inbox context for direct and list-opened threads", () => {
+    assert.equal(threadInboxPath(new URLSearchParams("workspace=workshop")), "/messages?workspace=workshop");
+    assert.equal(threadInboxPath(new URLSearchParams("workspace=account")), "/messages?workspace=account");
+    assert.equal(threadInboxPath(new URLSearchParams("workspace=admin")), "/messages");
+    assert.equal(
+      threadInboxPath(new URLSearchParams({
+        workspace: "account",
+        returnTo: "/messages?workspace=workshop&tab=unread&q=oak&extra=drop",
+      })),
+      "/messages?workspace=workshop&tab=unread&q=oak",
+    );
+    assert.equal(
+      threadInboxPath(new URLSearchParams({ workspace: "workshop", returnTo: "//evil.example/messages" })),
+      "/messages",
     );
   });
 
