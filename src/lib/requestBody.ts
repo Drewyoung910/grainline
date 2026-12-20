@@ -122,7 +122,18 @@ export async function readBoundedWebhookText(request: Request, maxBytes: number)
 }
 
 export async function readBoundedJson(request: Request, maxBytes: number): Promise<unknown> {
-  const text = await readBoundedText(request, maxBytes);
+  return parseJsonBody(await readBoundedText(request, maxBytes));
+}
+
+// Some bulk-action endpoints deliberately use a zero-byte request as their
+// unfiltered action. Keep that compatibility without allowing malformed JSON
+// to become the same unfiltered action.
+export async function readBoundedJsonOrEmptyObject(request: Request, maxBytes: number): Promise<unknown> {
+  const bytes = await readBoundedBytes(request, maxBytes);
+  return bytes.length === 0 ? {} : parseJsonBody(new TextDecoder().decode(bytes));
+}
+
+function parseJsonBody(text: string): unknown {
   try {
     // PostgreSQL text cannot hold U+0000. Reject it instead of deleting it:
     // silently turning an invalid identifier into a different valid one would

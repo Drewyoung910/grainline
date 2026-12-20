@@ -8,6 +8,7 @@ import {
   assertContentLengthUnder,
   assertKnownContentLengthUnder,
   readBoundedJson,
+  readBoundedJsonOrEmptyObject,
   readBoundedText,
   readOptionalBoundedJson,
 } from "../src/lib/requestBody.ts";
@@ -89,5 +90,18 @@ describe("bounded request body helpers", () => {
       () => readOptionalBoundedJson(requestWithBody("abcdefghijklmnop"), 8, {}),
       (error) => error instanceof RequestBodyTooLargeError && error.status === 413,
     );
+  });
+
+  it("distinguishes an absent bulk-action body from malformed JSON", async () => {
+    assert.deepEqual(await readBoundedJsonOrEmptyObject(requestWithBody(""), 32), {});
+    assert.deepEqual(await readBoundedJsonOrEmptyObject(requestWithBody('{"ids":["one"]}'), 32), {
+      ids: ["one"],
+    });
+    for (const body of [" ", "\ufeff", '{"ids":']) {
+      await assert.rejects(
+        () => readBoundedJsonOrEmptyObject(requestWithBody(body), 32),
+        (error) => error instanceof InvalidJsonBodyError && error.status === 400,
+      );
+    }
   });
 });
