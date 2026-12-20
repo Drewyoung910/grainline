@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import ts from "typescript";
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 
 function loadRoute({
   authenticated = true,
@@ -33,6 +34,7 @@ function loadRoute({
         request.headers.get("x-cross-origin") === "1" ? {} : null
       ),
     },
+    "@/lib/renderedAccountPrecondition": renderedAccount,
     "@/lib/stockNotificationAccess": {
       subscribeOwnerStockNotification: async (userId, listingId) => {
         calls.subscribe.push({ userId, listingId });
@@ -108,4 +110,34 @@ test("stock notification DELETE is actor-bound and respects the mutation rate li
     userId: "stock_owner",
     listingId: "listing_1",
   }]);
+});
+
+test("a restock control rendered for another account cannot mutate the authenticated actor", async () => {
+  for (const method of ["POST", "DELETE"]) {
+    const stale = loadRoute();
+    const staleRequest = request(method);
+    staleRequest.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_previous_account");
+    const staleResponse = await stale.route[method](staleRequest, context);
+    assert.equal(staleResponse.status, 409);
+    assert.deepEqual(stale.calls, { subscribe: [], delete: [] });
+
+    const current = loadRoute();
+    const currentRequest = request(method);
+    currentRequest.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_stock_owner");
+    assert.equal((await current.route[method](currentRequest, context)).status, 200);
+    assert.equal(current.calls.subscribe.length + current.calls.delete.length, 1);
+  }
+});
+
+test("the rendered-account precondition is optional and can only refuse stale work", () => {
+  const missing = request("POST");
+  assert.equal(renderedAccount.renderedAccountChanged(missing, "clerk_stock_owner"), false);
+
+  const current = request("POST");
+  current.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_stock_owner");
+  assert.equal(renderedAccount.renderedAccountChanged(current, "clerk_stock_owner"), false);
+
+  const stale = request("POST");
+  stale.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_previous_account");
+  assert.equal(renderedAccount.renderedAccountChanged(stale, "clerk_stock_owner"), true);
 });
