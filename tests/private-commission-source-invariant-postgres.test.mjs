@@ -79,6 +79,10 @@ describe("private commission checkout source invariant PostgreSQL proof", () => 
     try {
       await db.exec(migration);
       await assert.rejects(
+        insertSource(db, "missing-mode", {}),
+        /CheckoutStockReservation_privateCommissionSource_check/,
+      );
+      await assert.rejects(
         insertSource(db, "hybrid", {
           seller: { id: "seller-1" },
           item: { listing: listing({ id: "single-private" }) },

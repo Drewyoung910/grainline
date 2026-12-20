@@ -54,6 +54,11 @@ BEGIN
     RETURN false;
   END IF;
 
+  IF NOT (p_source_snapshot ? 'item')
+     AND NOT (p_source_snapshot ? 'items') THEN
+    RETURN false;
+  END IF;
+
   -- Buy Now retains one `item`, so it cannot contain duplicate option lines.
   IF p_source_snapshot ? 'item' THEN
     RETURN pg_catalog.jsonb_typeof(p_source_snapshot->'item') = 'object';

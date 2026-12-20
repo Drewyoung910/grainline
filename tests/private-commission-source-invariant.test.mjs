@@ -37,5 +37,9 @@ describe("private commission checkout source invariant", () => {
     assert.match(migration, /pg_catalog\.array_append\(/);
     assert.match(migration, /p_source_snapshot \? 'item'/);
     assert.match(migration, /p_source_snapshot \? 'item' AND p_source_snapshot \? 'items'/);
+    assert.match(
+      migration,
+      /NOT \(p_source_snapshot \? 'item'\)[\s\S]*NOT \(p_source_snapshot \? 'items'\)/,
+    );
   });
 });
