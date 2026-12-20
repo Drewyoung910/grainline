@@ -975,7 +975,7 @@ All optional email sends are wrapped with `shouldSendEmail`. Order/new-sale, shi
 
 **Fix**: Extracted all mobile filter UI into a new `src/components/MobileFilterBar.tsx` component, positioned as a **sibling** of the listings flex container (not inside it), so listing card stacking contexts cannot interfere.
 
-- `sticky top-0 z-30 bg-[#F7F5F0] border-b` — always visible at top of viewport on mobile
+- The bar sits directly under the site header and leaves and comes back with it on phones (`PhoneHeaderBar`, 2026-12-19); it no longer stays pinned at the top of the screen
 - Bottom sheet uses `createPortal(sheet, document.body)` to escape all ancestor stacking contexts
 - `mounted` state guards `createPortal` against SSR/hydration mismatch
 - Accepts `popularTags: string[]` prop; duplicates all form state from `FilterSidebar`
@@ -2970,7 +2970,8 @@ first pass's rough edges. Behavior future agents must preserve:
   Etsy-style sticky section bar (`SectionTabs`): three combined tabs, Shop
   (featured work, every listing, customer photos), About (story, workshop,
   gallery, pickup map, blog posts) and Policies & FAQ, shown only when they
-  have content. The bar sits under the pinned header, its underline slides to
+  have content. From `lg` up the bar sits under the pinned header; on phones it travels with the
+  header (`PhoneHeaderBar`). Its underline slides to
   the section being read, and tapping glides there (sections carry
   `scroll-mt` for the two bars). Drew asked for combined tabs, not one per
   block. Browse shows applied filters as removable espresso chips that pop in
@@ -4165,13 +4166,18 @@ Hero behavior:
   Do not animate it or re-render React mid-scroll. In iOS Safari the header and
   the area behind the clock must be one piece. Safari paints a solid strip there,
   which stays after the header has gone, for any pinned box that spans the
-  screen, and cuts off pinned boxes whose nearest layer is the page. So the
+  screen, and cuts off `fixed` boxes, and sticky ones whose nearest layer is the page. So the
   pinned box is half the header's width, its track is a layer of its own
   (`will-change: opacity`), and the header itself carries the cream behind the
   clock. Never place that cream separately: it is drawn late on a fast scroll,
   which opens a gap. This was filmed in real Safari; Chrome's phone mode and
-  Playwright do not show any of it. Bars that stick under the header use
-  `.under-site-header`. The dark fade at the top of the photo exists only
+  Playwright do not show any of it. A bar that
+  belongs under the header (Browse's filters, shop tabs, workspace and admin
+  links) goes in `PhoneHeaderBar`, one per page: below `lg` it leaves and comes
+  back attached to the header. Never pin a bar at the top of a phone screen on
+  its own, or Safari paints that strip. A tap on a shop tab calls
+  `phoneHeader.glide()`, which keeps both in view until the page stops.
+  `.under-site-header` is only for the admin side column. The dark fade at the top of the photo exists only
   for the clear header and is `lg` only. `SearchBar` takes `tone="glass" | "solid"`; the box
   turns solid white while focused and has no "/" hint. Mobile search opens
   on demand from the header search button.

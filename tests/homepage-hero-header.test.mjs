@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, it } from "node:test";
 
 function source(path) {
@@ -132,12 +132,13 @@ describe("homepage hero and header contracts", () => {
     );
     assert.doesNotMatch(globals, /scroll-padding-top:/);
     assert.match(globals, /section\[id\],[\s\S]*\[data-scroll-anchor\][\s\S]*scroll-margin-top: calc\(var\(--site-header-offset\) \+ 0\.75rem\);/);
-    assert.match(source("src/components/SectionTabs.tsx"), /under-site-header/);
+    assert.match(source("src/components/SectionTabs.tsx"), /<PhoneHeaderBar className="relative z-30">\s*<nav/);
     assert.match(
       source("src/components/SectionTabs.tsx"),
       /event\.button !== 0[\s\S]*event\.metaKey[\s\S]*event\.ctrlKey[\s\S]*event\.shiftKey[\s\S]*event\.altKey/,
     );
-    assert.match(source("src/components/MobileFilterBar.tsx"), /under-site-header/);
+    assert.match(source("src/components/MobileFilterBar.tsx"), /<PhoneHeaderBar className="relative z-30 -mx-4 -mt-4 sm:-mx-6 sm:-mt-6 md:m-0">/);
+    assert.match(source("src/components/WorkspaceSidebar.tsx"), /<PhoneHeaderBar className="relative z-30 -mx-4 sm:-mx-6">\s*<nav/);
     const filters = source("src/components/FilterSidebar.tsx");
     assert.doesNotMatch(filters, /100dvh-var\(--site-header-offset\)-2rem|scrollbar-width:thin/);
     assert.match(filters, /aria-controls=\{categoryOpen \? `\$\{baseId\}-category-options` : undefined\}/);
@@ -182,27 +183,40 @@ describe("homepage hero and header contracts", () => {
     assert.match(header, /phoneHeaderRef\.current\?\.reveal\(\);/);
     assert.match(header, /className=\{`relative \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate/);
     // Movement belongs to the browser. No React render happens mid-scroll, and
-    // nothing has to keep up with it: no timer, no separately placed cream.
-    assert.doesNotMatch(frame, /useState|requestAnimationFrame|setTimeout|bleed/);
-    assert.match(globals, /\.phone-header-frame,\s*\.phone-header-track,\s*\.phone-header-pin \{\s*display: contents;/);
+    // nothing has to keep up with it: no separately placed cream. Where script
+    // rests the header and its bar is covered in phone-header-frame.test.mjs.
+    assert.doesNotMatch(frame, /useState|requestAnimationFrame|bleed/);
+    assert.match(
+      globals,
+      /\.phone-header-frame,\s*\.phone-header-track,\s*\.phone-header-pin,\s*\.phone-bar,\s*\.phone-bar-track,\s*\.phone-bar-pin \{\s*display: contents;/,
+    );
     // At the top of the page nothing is pinned at all: plain content.
-    assert.match(frame, /frame\.toggleAttribute\("data-track", y > 0\);/);
-    assert.equal((globals.match(/position: (?:sticky|fixed);/g) ?? []).length, 2, "only while tracking or held");
+    assert.match(frame, /const tracking = held \|\| y > 0;\s*frame\.toggleAttribute\("data-track", tracking\);/);
+    // Never `fixed`, not even while a menu is open: Safari cuts that off too.
+    assert.equal((globals.match(/position: (?:sticky|fixed);/g) ?? []).length, 2, "one for the header, one for its bar");
     // iOS Safari, filmed in 26.5 and 27.2. It cuts pinned boxes off under the
     // clock unless their nearest layer is something other than the page...
     assert.match(
       globals,
-      /\[data-track\] > \.phone-header-track,\s*\[data-held\] > \.phone-header-track \{[^}]*position: absolute;[^}]*will-change: opacity;/,
+      /\[data-track\] > \.phone-header-track \{[^}]*position: absolute;[^}]*will-change: opacity;/,
     );
     // ...and paints a fixed strip there for pinned boxes as wide as the screen.
     assert.match(globals, /\[data-track\] > \.phone-header-track > \.phone-header-pin \{[^}]*position: sticky;\s*top: 0;\s*margin-inline: 25%;/);
-    assert.match(globals, /\[data-held\] > \.phone-header-track > \.phone-header-pin \{[^}]*position: fixed;\s*top: 0;\s*inset-inline: 25%;/);
     assert.match(globals, /\.phone-header-pin > \* \{\s*margin-inline: -50%;/);
     // The cream behind the clock belongs to the header and covers the clock.
     const cream = globals.match(/\.phone-header-pin > \*::after \{[^}]*bottom: calc\(100% - 0\.5px\);\s*height: (\d+)px;\s*background: #EFEAE0;/)?.[1];
     assert.ok(Number(cream) > Number(frame.match(/const CLOCK_PX = (\d+);/)?.[1]), "cream reaches past the clock");
     assert.match(globals, /prefers-reduced-motion: reduce[\s\S]*\.phone-header-pin,\s*\.under-site-header,[\s\S]*animation: none !important/);
-    // Bars below the header follow it.
+    // The bar under the header follows the same three rules, and nothing else
+    // as wide as a phone may stick to the top of the screen on its own.
+    assert.match(globals, /\[data-track\] > \.phone-bar-track \{[^}]*position: absolute;[^}]*will-change: transform;/);
+    const tuck = Number(frame.match(/const TUCK_PX = (\d+);/)?.[1]);
+    assert.match(globals, new RegExp(`\\[data-track\\] > \\.phone-bar-track > \\.phone-bar-pin \\{[^}]*position: sticky;\\s*top: calc\\(var\\(--site-header-offset\\) - ${tuck}px\\);\\s*margin-inline: 25%;`));
+    assert.match(globals, /\.phone-bar-pin > \* \{\s*margin-inline: -50%;/);
+    const bars = readdirSync("src", { recursive: true }).filter((file) => file.endsWith(".tsx")).filter((file) =>
+      [...source(`src/${file}`).matchAll(/className=(?:"|\{`)([^"`]*)/g)].some(([, names]) =>
+        /(?:^|\s)(?:sm:|md:)?sticky\s/.test(names) && /(?:^|\s)(?:top-|under-site-header)/.test(names) && !/(?:^|\s)hidden\s/.test(names)));
+    assert.deepEqual(bars, ["app/messages/[id]/page.tsx"], "phone bars belong in PhoneHeaderBar");
     assert.match(globals, /:root\[data-phone-header-shown\] \.under-site-header \{\s*top: var\(--site-header-offset\);/);
   });
 

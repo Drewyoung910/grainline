@@ -373,17 +373,22 @@
   }
 }
 
-/* Bars that stick under the header. Below lg the header comes and goes, so
-   they rise to the top and drop back down with it. A plain rule rather than a
+/* A side column that sticks under the header. Below lg the header comes and
+   goes, so it rises to the top and drops back down with it. Never for a bar as
+   wide as the screen: those go in PhoneHeaderBar. A plain rule rather than a
    custom property on :root, which would restyle the whole page mid-scroll. */
 .under-site-header {
   top: var(--site-header-offset);
 }
 
-/* The phone header's boxes: see PhoneHeaderFrame. */
+/* The phone header's boxes: see PhoneHeaderFrame. The bar that travels under
+   it: see PhoneHeaderBar. */
 .phone-header-frame,
 .phone-header-track,
-.phone-header-pin {
+.phone-header-pin,
+.phone-bar,
+.phone-bar-track,
+.phone-bar-pin {
   display: contents;
 }
 @media (max-width: 1023.98px) {
@@ -401,8 +406,7 @@
   }
   /* A layer of its own, so Safari doesn't cut the pinned header off under the
      clock. Opacity rather than transform: the menu's fixed card lives inside. */
-  [data-track] > .phone-header-track,
-  [data-held] > .phone-header-track {
+  [data-track] > .phone-header-track {
     display: block;
     position: absolute;
     inset: 0 0 auto;
@@ -418,22 +422,13 @@
     top: 0;
     margin-inline: 25%;
   }
-  [data-held] > .phone-header-track > .phone-header-pin {
-    display: block;
-    position: fixed;
-    top: 0;
-    inset-inline: 25%;
-    margin: 0;
-  }
-  [data-track] > .phone-header-track > .phone-header-pin > *,
-  [data-held] > .phone-header-track > .phone-header-pin > * {
+  [data-track] > .phone-header-track > .phone-header-pin > * {
     margin-inline: -50%;
     pointer-events: auto;
   }
   /* The area behind the clock is part of the header, so the two can't come
      apart. Half a pixel of overlap keeps a line from showing between them. */
-  [data-track] > .phone-header-track > .phone-header-pin > *::after,
-  [data-held] > .phone-header-track > .phone-header-pin > *::after {
+  [data-track] > .phone-header-track > .phone-header-pin > *::after {
     content: "";
     position: absolute;
     inset-inline: 0;
@@ -441,6 +436,29 @@
     height: 120px;
     background: #EFEAE0;
     pointer-events: none;
+  }
+  /* The bar follows the same rules. It is ordinary content in its own place
+     until the header rests further down, then sits a pixel up under it so no
+     line can open between the two. */
+  .phone-bar {
+    display: block;
+  }
+  [data-track] > .phone-bar-track {
+    display: block;
+    position: absolute;
+    inset: 0 0 auto;
+    pointer-events: none;
+    will-change: transform;
+  }
+  [data-track] > .phone-bar-track > .phone-bar-pin {
+    display: block;
+    position: sticky;
+    top: calc(var(--site-header-offset) - 1px);
+    margin-inline: 25%;
+  }
+  [data-track] > .phone-bar-track > .phone-bar-pin > * {
+    margin-inline: -50%;
+    pointer-events: auto;
   }
   /* `backwards`, so no transform is left behind to trap the menu's fixed card
      inside the header. */
