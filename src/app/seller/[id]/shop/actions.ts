@@ -404,7 +404,7 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
           listing,
         });
       }
-      if (shouldNotifyFollowers) {
+      if (shouldNotifyFollowers && !listing.isPrivate) {
         queueFollowerFanoutForActiveListing(listing);
       }
       revalidateListingSurfaces(listingId, listing.sellerId);
