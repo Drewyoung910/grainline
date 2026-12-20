@@ -863,28 +863,26 @@ export async function updateSellerOwnerShopSettings(
   }
 }
 
-export function updateSellerOwnerMetroAssignment(
-  userId: string,
+export async function updateSellerOwnerMetroAssignment(
+  client: DbUserContextTransactionClient,
   input: {
     sellerProfileId: string;
     metroId: string | null;
     cityMetroId: string | null;
   },
 ) {
-  return withDbUserContext(userId, async (client) => {
-    const rows = await client.$queryRaw<Array<{ sellerProfileId: unknown }>>`
-      SELECT *
-        FROM public.grainline_seller_owner_metro_assignment_update(
-          ${input.sellerProfileId}::text,
-          ${input.metroId}::text,
-          ${input.cityMetroId}::text
-        )
-    `;
-    if (rows.length !== 1 || rows[0]?.sellerProfileId !== input.sellerProfileId) {
-      throw new Error("Seller owner metro-assignment authority returned an invalid result");
-    }
-    return Object.freeze({ sellerProfileId: rows[0].sellerProfileId });
-  });
+  const rows = await client.$queryRaw<Array<{ sellerProfileId: unknown }>>`
+    SELECT *
+      FROM public.grainline_seller_owner_metro_assignment_update(
+        ${input.sellerProfileId}::text,
+        ${input.metroId}::text,
+        ${input.cityMetroId}::text
+      )
+  `;
+  if (rows.length !== 1 || rows[0]?.sellerProfileId !== input.sellerProfileId) {
+    throw new Error("Seller owner metro-assignment authority returned an invalid result");
+  }
+  return Object.freeze({ sellerProfileId: rows[0].sellerProfileId });
 }
 
 export async function updateSellerOwnerProfile(
