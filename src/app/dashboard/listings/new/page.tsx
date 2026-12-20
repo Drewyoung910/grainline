@@ -17,13 +17,13 @@ import CharCounter, { InputCharCounter } from "@/components/CharCounter";
 import TagsInput from "@/components/TagsInput";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
-import { ListingStatus, type Category } from "@prisma/client";
+import { ListingStatus } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
-import { CATEGORY_VALUES } from "@/lib/categories";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingCreationPhotos } from "@/lib/listingPhotoInput";
 import {
   listingDimensions,
+  listingCategoryInput,
   listingInventoryInput,
   listingTagsInput,
   listingVariantInput,
@@ -136,9 +136,9 @@ async function createListing(_prevState: unknown, formData: FormData) {
     packagedWeightGrams,
   } = packageResult.value;
 
-  // Category
-  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
-  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
+  const categoryInput = listingCategoryInput(formData);
+  if (!categoryInput.ok) return categoryInput;
+  const category = categoryInput.value;
 
   // Listing type & inventory
   const inventory = listingInventoryInput(formData);

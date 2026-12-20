@@ -11,13 +11,13 @@ import EditPhotoGrid from "@/components/EditPhotoGrid";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
 import TagsInput from "@/components/TagsInput";
-import { ListingStatus, type Category, type ListingType } from "@prisma/client";
-import { CATEGORY_VALUES } from "@/lib/categories";
+import { ListingStatus, type ListingType } from "@prisma/client";
 import { sanitizeText, sanitizeRichText, truncateText } from "@/lib/sanitize";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingEditBlockReason } from "@/lib/listingEditState";
 import {
   listingDimensions,
+  listingCategoryInput,
   listingInventoryInput,
   listingTagsInput,
   listingVariantInput,
@@ -215,9 +215,9 @@ async function updateListing(
     packagedWeightGrams,
   } = packageResult.value;
 
-  // Category
-  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
-  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
+  const categoryInput = listingCategoryInput(formData);
+  if (!categoryInput.ok) return categoryInput;
+  const category = categoryInput.value;
 
   // Listing type & inventory
   const inventory = listingInventoryInput(formData, stockContext.listingType);

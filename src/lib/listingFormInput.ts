@@ -1,3 +1,5 @@
+import type { Category } from "@prisma/client";
+import { CATEGORY_VALUES } from "./categories.ts";
 import { parseJsonArrayField } from "./formJson.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { MAX_MANUAL_STOCK_QUANTITY } from "./stockMutationState.ts";
@@ -5,6 +7,22 @@ import { DEFAULT_MAX_TAGS, normalizeTags } from "./tags.ts";
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 type ListingType = "MADE_TO_ORDER" | "IN_STOCK";
+
+// The empty option deliberately clears this optional field. Missing,
+// duplicated or unknown values are damaged transport, not the same choice.
+export function listingCategoryInput(form: FormData): Result<Category | null> {
+  const entries = form.getAll("category");
+  const raw = entries[0];
+  if (entries.length !== 1 || typeof raw !== "string") {
+    return { ok: false, error: "Choose a listing category or select no category." };
+  }
+  const normalized = raw.trim().toUpperCase();
+  if (!normalized) return { ok: true, value: null };
+  if (!CATEGORY_VALUES.includes(normalized)) {
+    return { ok: false, error: "Choose a valid listing category." };
+  }
+  return { ok: true, value: normalized as Category };
+}
 
 // The tag editor always submits one JSON array, including [] when the maker
 // deliberately removes every tag. Missing or malformed transport must not be

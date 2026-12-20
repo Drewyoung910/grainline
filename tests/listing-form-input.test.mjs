@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  listingCategoryInput,
   listingDimensions,
   listingInventoryInput,
   listingTagsInput,
@@ -15,6 +16,21 @@ function form(entries = []) {
   for (const [name, value] of entries) data.append(name, value);
   return data;
 }
+
+test("listing category distinguishes a deliberate clear from damaged transport", () => {
+  assert.deepEqual(listingCategoryInput(form([["category", ""]])), { ok: true, value: null });
+  assert.deepEqual(listingCategoryInput(form([["category", " furniture "]])), {
+    ok: true,
+    value: "FURNITURE",
+  });
+  for (const entries of [
+    [],
+    [["category", "NOT_A_CATEGORY"]],
+    [["category", "FURNITURE"], ["category", "ART"]],
+  ]) {
+    assert.equal(listingCategoryInput(form(entries)).ok, false);
+  }
+});
 
 test("listing tags require one complete JSON array and only an explicit array clears them", () => {
   assert.deepEqual(listingTagsInput(form([["tagsJson", "[]"]])), { ok: true, value: [] });
@@ -139,6 +155,7 @@ test("ordinary listing create and edit use the same fail-closed form parsers", (
   ]) {
     const source = readFileSync(new URL(path, import.meta.url), "utf8");
     assert.match(source, /const tagInput = listingTagsInput\(formData\);[\s\S]*if \(!tagInput\.ok\) return tagInput;/u);
+    assert.match(source, /const categoryInput = listingCategoryInput\(formData\);[\s\S]*if \(!categoryInput\.ok\) return categoryInput;/u);
     assert.match(source, /const inventory = listingInventoryInput\(formData(?:, stockContext\.listingType)?\);[\s\S]*if \(!inventory\.ok\) return inventory;/u);
     assert.match(source, /const dimensions = listingDimensions\(formData\);[\s\S]*if \(!dimensions\.ok\) return dimensions;/u);
     assert.match(source, /const options = listingVariantInput\(formData\);[\s\S]*if \(!options\.ok\) return options;/u);
