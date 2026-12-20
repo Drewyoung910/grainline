@@ -76,7 +76,9 @@ export async function POST(req: Request) {
     if (accountResponse) return accountResponse;
     throw error;
   }
-  if (!me) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  if (!me || me.clerkId !== clerkId) {
+    return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  }
 
   const { success, reset } = await safeRateLimit(accountDeletionRatelimit, me.id);
   if (!success) return privateResponse(rateLimitResponse(reset, "Too many account deletion attempts."));

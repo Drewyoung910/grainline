@@ -284,7 +284,9 @@ async function handleExport(req: Request) {
     }
 
     const user = await ensureUser();
-    if (!user) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    if (!user || user.clerkId !== session.userId) {
+      return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    }
     exportUserId = user.id;
 
     const rate = await safeRateLimit(accountExportRatelimit, user.id);
