@@ -145,6 +145,10 @@ const commissionDomainActivationMigration =
   "20261113020000_activate_commission_domain_rls";
 const privateCommissionSourceInvariantMigration =
   "20261220010000_enforce_private_commission_source_limit";
+const sellerRefundQueueCorrectionMigration =
+  "20261212020000_correct_seller_refund_queue";
+const usabilityReadProjectionsMigration =
+  "20261212010000_prepare_usability_read_projections";
 const serviceReferenceLeastPrivilegeMigration =
   "20261101020000_narrow_service_reference_runtime_privileges";
 const emailServiceLeastPrivilegeMigration =
@@ -532,6 +536,17 @@ function privateCommissionSourceInvariantMigrationSourcePath() {
   assert.ok(
     path.isAbsolute(stagedPath) && existsSync(stagedPath),
     "missing isolated private Commission source-invariant migration",
+  );
+  return stagedPath;
+}
+
+function laterHeldMigrationSourcePath(migration, holdingName) {
+  const livePath = path.join("prisma", "migrations", migration);
+  if (existsSync(livePath)) return livePath;
+  const stagedPath = path.join(process.env.RUNNER_TEMP ?? "", holdingName);
+  assert.ok(
+    path.isAbsolute(stagedPath) && existsSync(stagedPath),
+    `missing isolated later migration ${migration}`,
   );
   return stagedPath;
 }
@@ -1363,6 +1378,19 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
         { recursive: true },
       );
     }
+    for (const [migration, holdingName] of [
+      [sellerRefundQueueCorrectionMigration, "seller-refund-queue"],
+      [usabilityReadProjectionsMigration, "usability-read-projections"],
+    ]) {
+      const target = path.join(root, "prisma", "migrations", migration);
+      if (!existsSync(target)) {
+        cpSync(
+          laterHeldMigrationSourcePath(migration, holdingName),
+          target,
+          { recursive: true },
+        );
+      }
+    }
     for (const migration of accountDeletionSuccessorMigrations) {
       const target = path.join(root, "prisma", "migrations", migration);
       if (!existsSync(target)) {
@@ -1845,8 +1873,13 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const privateMessageAttachmentsPresent = existsSync(path.join(root, privateMessageAttachmentPath));
     const privateCommissionSourceInvariantPath =
       `prisma/migrations/${privateCommissionSourceInvariantMigration}/migration.sql`;
+    const laterHeldMigrationPaths = [
+      sellerRefundQueueCorrectionMigration,
+      usabilityReadProjectionsMigration,
+    ].map((migration) => `prisma/migrations/${migration}/migration.sql`);
     const trackedPaths = [
       privateCommissionSourceInvariantPath,
+      ...laterHeldMigrationPaths,
       ...(privateMessageAttachmentsPresent ? [privateMessageAttachmentPath] : []),
       ...heldPaths,
       ...sellerProfilePrivateBoundaryPaths,
@@ -1943,6 +1976,9 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
       existsSync(path.join(root, privateCommissionSourceInvariantPath)),
       false,
     );
+    assert.ok(laterHeldMigrationPaths.every(
+      (relative) => !existsSync(path.join(root, relative)),
+    ));
     assert.ok(heldPaths.every((relative) => !existsSync(path.join(root, relative))));
     assert.ok(sellerProfilePrivateBoundaryPaths.every((relative) => !existsSync(path.join(root, relative))));
     assert.equal(existsSync(path.join(root, postRetirementRepairPath)), false);
