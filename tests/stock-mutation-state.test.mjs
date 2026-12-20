@@ -64,13 +64,15 @@ describe("stock mutation state", () => {
     const createListing = source("src/app/dashboard/listings/new/page.tsx");
     const editListing = source("src/app/dashboard/listings/[id]/edit/page.tsx");
     const customListing = source("src/app/dashboard/listings/custom/page.tsx");
+    const listingFormInput = source("src/lib/listingFormInput.ts");
 
     assert.match(stockRoute, /quantity: z\.number\(\)\.int\(\)\.min\(0\)\.max\(MAX_MANUAL_STOCK_QUANTITY\)/);
     assert.match(stockRoute, /expectedQuantity: z\.number\(\)\.int\(\)\.min\(0\)\.max\(MAX_MANUAL_STOCK_QUANTITY\)/);
     assert.match(listingTypeFields, /name="stockQuantity"[\s\S]*?max=\{MAX_MANUAL_STOCK_QUANTITY\}/);
-    for (const text of [createListing, editListing, customListing]) {
-      assert.match(text, /stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY/);
-    }
+    assert.match(listingFormInput, /stockQuantity > MAX_MANUAL_STOCK_QUANTITY/);
+    assert.match(createListing, /listingInventoryInput\(formData\)/);
+    assert.match(editListing, /listingInventoryInput\(formData, stockContext\.listingType\)/);
+    assert.match(customListing, /stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY/);
   });
 
   it("derives listing status from actual post-update stock and prior visibility", () => {
