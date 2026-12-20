@@ -163,7 +163,7 @@ test("signed dispute evidence commits a first claim before bounded provider sett
   );
 });
 
-test("database authority reverses then restores one dispute through runtime-only operations", async () => {
+test("database authority exposes why automatic restoration must stay source-gated", async () => {
   const database = new PGlite();
   try {
     await database.exec(`
@@ -239,6 +239,35 @@ test("database authority reverses then restores one dispute through runtime-only
     assert.equal(reversalFinalized.rows[0].result.status, "REVERSED");
     await database.exec("RESET ROLE");
 
+    // A second dispute shares the same finite seller-transfer balance. Stripe
+    // reports no remaining seller funds, so its independent recovery row is
+    // finalized without a reversal.
+    await database.exec(`
+      INSERT INTO public."OrderPaymentEvent" (
+        id, "orderId", "eventType", "stripeObjectType", "stripeObjectId",
+        "amountCents", currency, status, metadata,
+        "stripeEventCreatedSeconds"
+      ) VALUES (
+        'payment-other', 'order-one', 'DISPUTE', 'dispute', 'du_other',
+        3000, 'usd', 'needs_response',
+        '{"stripeEventType":"charge.dispute.funds_withdrawn","orderingAction":"applied"}',
+        150
+      );
+    `);
+    await database.exec("SET ROLE grainline_app_runtime");
+    const otherClaim = await database.query(
+      "SELECT public.grainline_order_dispute_recovery_event_claim('payment-other') AS result",
+    );
+    assert.equal(otherClaim.rows[0].result.action, "REVERSE");
+    const otherFinalized = await database.query(
+      `SELECT public.grainline_order_dispute_recovery_finalize(
+        '${otherClaim.rows[0].result.recoveryId}', 1, 'NOOP', NULL, NULL,
+        NULL, NULL
+      ) AS result`,
+    );
+    assert.equal(otherFinalized.rows[0].result.status, "NO_REVERSAL_REQUIRED");
+    await database.exec("RESET ROLE");
+
     await database.exec(`
       INSERT INTO public."OrderPaymentEvent" (
         id, "orderId", "eventType", "stripeObjectType", "stripeObjectId",
@@ -270,6 +299,26 @@ test("database authority reverses then restores one dispute through runtime-only
     assert.equal(Number(health.rows[0].manual_review_count), 0);
     assert.equal(Number(health.rows[0].overdue_retry_count), 0);
     await database.exec("RESET ROLE");
+
+    const recoveryRows = await database.query(`
+      SELECT "stripeDisputeId", status, "reversedAmountCents", "restoreTransferId"
+        FROM public."OrderDisputeRecovery"
+       ORDER BY "stripeDisputeId"
+    `);
+    assert.deepEqual(recoveryRows.rows, [
+      {
+        stripeDisputeId: "du_one",
+        status: "RESTORED",
+        reversedAmountCents: 1500,
+        restoreTransferId: "tr_restore",
+      },
+      {
+        stripeDisputeId: "du_other",
+        status: "NO_REVERSAL_REQUIRED",
+        reversedAmountCents: null,
+        restoreTransferId: null,
+      },
+    ]);
   } finally {
     await database.close();
   }
