@@ -505,7 +505,7 @@ describe("account export privacy coverage", () => {
     assert.doesNotMatch(settingsPage, /href="\/api\/account\/export"/);
     assert.match(exportButton, /useReverification\(fetchAccountExport\)/);
     assert.match(exportButton, /method: "POST"/);
-    assert.match(exportButton, /\[ACCOUNT_DATA_VIEWER_HEADER\]: viewerId/);
+    assert.match(exportButton, /\[RENDERED_ACCOUNT_HEADER\]: viewerId/);
     assert.match(exportButton, /response\.json\(\)\.catch/);
     assert.doesNotMatch(exportButton, /content-type/);
     assert.doesNotMatch(exportButton, /window\.location\.href\s*=\s*"\/api\/account\/export"/);

@@ -281,7 +281,7 @@ describe("account deletion timeout and terminal UX guardrails", () => {
 
     const guardIndex = route.indexOf("getExplicitCrossOriginPostRejection(req)");
     const authIndex = route.indexOf("await auth()");
-    const viewerIndex = route.indexOf("req.headers.get(ACCOUNT_DATA_VIEWER_HEADER)");
+    const viewerIndex = route.indexOf("req.headers.get(RENDERED_ACCOUNT_HEADER)");
     const freshnessIndex = route.indexOf("hasFreshAccountDeletionSession(session.factorVerificationAge)");
     const bodyIndex = route.indexOf("readBoundedJson(req, ACCOUNT_DELETION_BODY_MAX_BYTES)");
     const rateIndex = route.indexOf("safeRateLimit(accountDeletionRatelimit");
@@ -301,7 +301,7 @@ describe("account deletion timeout and terminal UX guardrails", () => {
 
     assert.match(button, /useReverification\(requestAccountDeletion\)/);
     assert.match(button, /credentials: "same-origin"/);
-    assert.match(button, /\[ACCOUNT_DATA_VIEWER_HEADER\]: viewerId/);
+    assert.match(button, /\[RENDERED_ACCOUNT_HEADER\]: viewerId/);
     assert.match(button, /"Content-Type": "application\/json"/);
     assert.match(button, /body: JSON\.stringify\(\{ confirmText \}\)/);
     assert.match(button, /isReverificationCancelledError\(error\)/);

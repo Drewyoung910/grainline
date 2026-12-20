@@ -27,7 +27,9 @@ function exportFixture({
       },
       isAccountAccessError: () => false,
     },
-    "@/lib/accountDataViewer": { ACCOUNT_DATA_VIEWER_HEADER: "X-Grainline-Account-Viewer" },
+    "@/lib/renderedAccountPrecondition": {
+      RENDERED_ACCOUNT_HEADER: "X-Grainline-Rendered-Account",
+    },
     "@/lib/ratelimit": {
       accountExportRatelimit: {},
       safeRateLimit: async () => {
@@ -75,7 +77,7 @@ function exportFixture({
     state,
     download: () => {
       const headers = new Headers();
-      if (viewerId !== null) headers.set("X-Grainline-Account-Viewer", viewerId);
+      if (viewerId !== null) headers.set("X-Grainline-Rendered-Account", viewerId);
       return exports.POST(new Request("https://example.test/api/account/export", {
         method: "POST",
         headers,
@@ -117,9 +119,9 @@ test("account settings clients bind actions and responses to the rendered accoun
 
   assert.match(settingsPage, /<AccountExportButton key=\{me\.clerkId\} viewerId=\{me\.clerkId\} \/>/);
   assert.match(settingsPage, /<AccountDeletionButton key=\{me\.clerkId\} viewerId=\{me\.clerkId\} \/>/);
-  assert.match(exportButton, /\[ACCOUNT_DATA_VIEWER_HEADER\]: viewerId/);
+  assert.match(exportButton, /\[RENDERED_ACCOUNT_HEADER\]: viewerId/);
   assert.match(exportButton, /clerk\.user\?\.id !== viewerId[\s\S]*downloadBlob\(result\.blob, result\.filename\)/);
-  assert.match(deletionButton, /\[ACCOUNT_DATA_VIEWER_HEADER\]: viewerId/);
+  assert.match(deletionButton, /\[RENDERED_ACCOUNT_HEADER\]: viewerId/);
   assert.match(deletionButton, /activeUserId !== viewerId[\s\S]*deleteAccountWithReverification\(confirmText, viewerId\)/);
   assert.match(deletionButton, /clerk\.user && clerk\.user\.id !== viewerId[\s\S]*await signOut/);
 });
