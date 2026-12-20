@@ -26,11 +26,10 @@ import {
   type AnonymousCartItem,
 } from "@/lib/anonymousCart";
 import {
-  CART_GIFTS_KEY,
   clearCartGiftNotes,
   clearCartSessionStorage,
-  readCartSessionJson,
-  writeCartSessionJson,
+  restoreCartGifts,
+  saveCartGifts,
 } from "@/lib/cartSessionStorage";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import {
@@ -538,19 +537,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   const [giftBySeller, setGiftBySeller] = React.useState<
     Record<string, CartGiftSelection>
   >({});
-  const [giftStorageLoaded, setGiftStorageLoaded] = React.useState(false);
+  const giftDrafts = React.useRef(giftBySeller);
   React.useEffect(() => {
-    setGiftBySeller(
-      readCartSessionJson<Record<string, CartGiftSelection>>(
-        CART_GIFTS_KEY,
-        {},
-      ),
-    );
-    setGiftStorageLoaded(true);
-  }, []);
-  React.useEffect(() => {
-    if (giftStorageLoaded) writeCartSessionJson(CART_GIFTS_KEY, giftBySeller);
-  }, [giftBySeller, giftStorageLoaded]);
+    const restored = restoreCartGifts(viewerId);
+    giftDrafts.current = restored;
+    setGiftBySeller(restored);
+  }, [viewerId]);
 
   // Checkout step state
   const [step, setStep] = React.useState<CheckoutStep>("review");
@@ -1785,12 +1777,18 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           }
           currency={g.currency}
           disabled={heldCheckout !== null}
-          onChange={(note, wrapping) =>
-            setGiftBySeller((prev) => ({
-              ...prev,
-              [g.sellerId]: { giftNote: note, giftWrapping: wrapping },
-            }))
-          }
+          onChange={(note, wrapping) => {
+            if (!routeActiveRef.current) return;
+            const drafts = { ...giftDrafts.current };
+            if (note || wrapping) {
+              drafts[g.sellerId] = { giftNote: note, giftWrapping: wrapping };
+            } else {
+              delete drafts[g.sellerId];
+            }
+            giftDrafts.current = drafts;
+            setGiftBySeller(drafts);
+            saveCartGifts(viewerId, drafts);
+          }}
         />
         {heldCheckout && (
           <p className="mt-2 text-xs text-amber-700">
