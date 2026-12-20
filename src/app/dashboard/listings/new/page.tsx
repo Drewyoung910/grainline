@@ -23,6 +23,7 @@ import { CATEGORY_VALUES } from "@/lib/categories";
 import { publicListingPath } from "@/lib/publicPaths";
 import { normalizeTag } from "@/lib/tags";
 import { parseJsonArrayField } from "@/lib/formJson";
+import { listingCreationPhotos } from "@/lib/listingPhotoInput";
 import { parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
 import {
@@ -86,35 +87,9 @@ async function createListing(_prevState: unknown, formData: FormData) {
   const priceCents = parseMoneyInputToCents(formData.get("price"));
 
   // Photos
-  let imageUrls: string[] = [];
-  const json = formData.get("imageUrlsJson");
-  const imageUrlsResult = parseJsonArrayField(json);
-  if (imageUrlsResult.ok) {
-    imageUrls = imageUrlsResult.value.map((value) =>
-      typeof value === "string" ? value.trim() : "",
-    );
-  } else {
-    console.warn("[listing-create] invalid imageUrlsJson:", imageUrlsResult.error);
-  }
-  if (imageUrls.length === 0) {
-    imageUrls = formData.getAll("imageUrls").map(String).filter(Boolean);
-  }
-  // Original (pre-crop) URLs from PhotoManager. Aligned by index with
-  // imageUrls. For new uploads these equal imageUrls (no crop applied
-  // before upload). They diverge once the seller re-crops on the edit
-  // page — re-crop writes a new cropped url and preserves the original
-  // here. We validate the same way as imageUrls (must be first-party
-  // media URLs) so a tampered hidden field can't inject foreign URLs.
-  let imageOriginalUrls: string[] = [];
-  const originalJson = formData.get("imageOriginalUrlsJson");
-  const imageOriginalUrlsResult = parseJsonArrayField(originalJson);
-  if (imageOriginalUrlsResult.ok) {
-    imageOriginalUrls = imageOriginalUrlsResult.value.map((value) =>
-      typeof value === "string" ? value.trim() : "",
-    );
-  } else {
-    console.warn("[listing-create] invalid imageOriginalUrlsJson:", imageOriginalUrlsResult.error);
-  }
+  const photos = listingCreationPhotos(formData);
+  if (!photos.ok) return photos;
+  const { imageUrls, imageOriginalUrls, imageAltTexts } = photos.value;
   const verifiedPhotoPairs = await verifyFirstPartyMediaUrlPairsForUser({
     urls: imageUrls,
     originalUrls: imageOriginalUrls,
@@ -127,19 +102,6 @@ async function createListing(_prevState: unknown, formData: FormData) {
     return { ok: false, error: verifiedPhotoPairs.error };
   }
   const photoPairs = verifiedPhotoPairs.pairs;
-  imageUrls = photoPairs.map((photo) => photo.url);
-
-  // Alt texts (from PhotoManager hidden input)
-  let imageAltTexts: string[] = [];
-  const altJson = formData.get("imageAltTextsJson");
-  const imageAltTextsResult = parseJsonArrayField(altJson);
-  if (imageAltTextsResult.ok) {
-    imageAltTexts = imageAltTextsResult.value.map((value) =>
-      typeof value === "string" ? value : "",
-    );
-  } else {
-    console.warn("[listing-create] invalid imageAltTextsJson:", imageAltTextsResult.error);
-  }
 
   // Meta description
   const metaDescription = truncateText(sanitizeText(String(formData.get("metaDescription") ?? "").trim()), 160) || null;
