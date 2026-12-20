@@ -13,6 +13,7 @@ import * as cartGiftSelection from "../../src/lib/cartGiftSelection.ts";
 import { HTTP_STATUS } from "../../src/lib/httpStatus.ts";
 
 import { stripeRefusedCheckoutSessionCreate } from "../../src/lib/checkoutLockState.ts";
+import * as checkoutStockReservationRepairState from "../../src/lib/checkoutStockReservationRepairState.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -27,6 +28,7 @@ export function checkoutRouteFixture(path, {
   existingLock = null,
   payloadHash = () => "hash",
   reserveError = null,
+  bindSession,
   transactionsEnabled = true,
 } = {}) {
   const state = {
@@ -37,6 +39,7 @@ export function checkoutRouteFixture(path, {
     lockReleases: 0,
     createCalls: 0,
     createOptions: null,
+    expireOptions: [],
   };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const seller = {
@@ -65,6 +68,7 @@ export function checkoutRouteFixture(path, {
   });
   const dependencies = {
     "@/lib/checkoutRequest": checkoutRequest,
+    "@/lib/checkoutStockReservationRepairState": checkoutStockReservationRepairState,
     "@/lib/sellerShippingPrivateAccess": shippingAccess,
     "@/lib/stockMutationState": stockMutationState,
     "@/lib/checkoutShippingOption": checkoutShippingOption,
@@ -152,7 +156,7 @@ export function checkoutRouteFixture(path, {
     "@/lib/checkoutStockReservationAuthority": {
       createSnapshotSingleCheckoutStockReservation: reserve,
       createSnapshotCartCheckoutStockReservation: reserve,
-      bindCheckoutStockReservationSession: async () => true,
+      bindCheckoutStockReservationSession: async (...args) => bindSession ? bindSession(...args) : true,
       abortCheckoutStockReservation: async () => {
         state.aborts += 1;
         return { result: "restored" };
@@ -175,6 +179,10 @@ export function checkoutRouteFixture(path, {
               state.createCalls += 1;
               state.createOptions = options;
               return createSession ? createSession() : session;
+            },
+            expire: async (id, params, options) => {
+              state.expireOptions.push(options);
+              return { id, mode: "payment", livemode: false, ui_mode: "embedded", status: "expired", payment_status: "unpaid", metadata: {} };
             },
           },
         },
