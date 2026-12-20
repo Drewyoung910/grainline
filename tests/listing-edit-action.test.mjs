@@ -7,6 +7,7 @@ import * as editState from "../src/lib/listingEditState.ts";
 import * as listingPrice from "../src/lib/listingPrice.ts";
 import * as listingMaterials from "../src/lib/listingMaterials.ts";
 import * as listingPackageInput from "../src/lib/listingPackageInput.ts";
+import * as listingInput from "../src/lib/listingFormInput.ts";
 import * as stockMutation from "../src/lib/listingStockMutation.ts";
 import * as listingVariants from "../src/lib/listingVariants.ts";
 import * as money from "../src/lib/money.ts";
@@ -122,6 +123,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     "@/lib/listingPrice": listingPrice,
     "@/lib/listingMaterials": listingMaterials,
     "@/lib/listingPackageInput": listingPackageInput,
+    "@/lib/listingFormInput": listingInput,
     "@/lib/listingStockMutation": { ...stockMutation, lockListingStock: async () => listing, ...stock },
     "@/lib/listingVariants": listingVariants,
     "@/lib/money": money,
@@ -160,7 +162,14 @@ const baseListing = {
   variantGroups: [],
 };
 
-const validForm = { title: "Walnut desk", description: "A desk", price: "100", listingType: "MADE_TO_ORDER" };
+const validForm = {
+  title: "Walnut desk",
+  description: "A desk",
+  price: "100",
+  listingType: "MADE_TO_ORDER",
+  tagsJson: "[]",
+  variantGroupsJson: "[]",
+};
 
 test("a private custom listing with no photos can be saved, because photos are optional for it", async () => {
   const { action } = await loadEditAction({ listing: { ...baseListing, isPrivate: true } });
