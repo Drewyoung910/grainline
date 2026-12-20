@@ -83,17 +83,18 @@ export function safeFallbackShippingCents(value: number | null | undefined) {
 export function safeProviderShippingCents(value: unknown) {
   // The provider must explicitly quote zero. Number(null), Number("") and
   // sub-cent values must never silently become a free rate or label.
-  if (typeof value !== "number" && (typeof value !== "string" || !/^\d+(?:\.\d+)?$/u.test(value.trim()))) {
-    return null;
-  }
-  const amount = Number(value);
-  if (!Number.isFinite(amount) || amount < 0) return null;
-  const cents = Math.round(amount * 100);
-  if (cents === 0 && (typeof value === "string" ? /[1-9]/u.test(value) : amount !== 0)) return null;
-  if (!Number.isSafeInteger(cents) || cents > MAX_PROVIDER_SHIPPING_CENTS) {
-    return null;
-  }
-  return cents;
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const text = String(value).trim();
+  if (!/^\d+(?:\.\d+)?$/u.test(text)) return null;
+
+  // Round the provider's decimal once, half-up. Multiplying a binary float
+  // (for example 1.005) before rounding can lose a cent on every package.
+  const [units, fraction = ""] = text.split(".");
+  const cents = Number(units) * 100
+    + Number(fraction.slice(0, 2).padEnd(2, "0"))
+    + (fraction.charAt(2) >= "5" ? 1 : 0);
+  if (cents === 0 && /[1-9]/u.test(text)) return null;
+  return Number.isSafeInteger(cents) && cents <= MAX_PROVIDER_SHIPPING_CENTS ? cents : null;
 }
 
 // Keep checkout and seller setup on the same origin requirements. Only a
