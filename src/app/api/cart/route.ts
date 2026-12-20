@@ -4,7 +4,11 @@ import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
-import { cartItemExceedsLiveStock } from "@/lib/stockMutationState";
+import {
+  cartItemExceedsLiveStock,
+  cartQuantitiesByListing,
+  exceedsPrivateCommissionLimit,
+} from "@/lib/stockMutationState";
 import { cartReadRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
@@ -37,10 +41,7 @@ export async function GET(request: Request) {
 
     // Stock is per piece, but each choice of options is its own cart line, so
     // check the combined quantity of a piece's lines against its stock.
-    const cartQuantityByListing = new Map<string, number>();
-    for (const ci of cart?.items ?? []) {
-      cartQuantityByListing.set(ci.listing.id, (cartQuantityByListing.get(ci.listing.id) ?? 0) + ci.quantity);
-    }
+    const cartQuantityByListing = cartQuantitiesByListing(cart?.items ?? []);
     const items = (cart?.items ?? []).map((ci) => {
       const seller = ci.listing.seller;
       const freeOverCents = seller?.freeShippingOverCents ?? null;
@@ -69,11 +70,13 @@ export async function GET(request: Request) {
       const maxQuantity = ci.listing.listingType === "MADE_TO_ORDER"
         ? 1
         : Math.min(99, Math.max(0, (ci.listing.stockQuantity ?? 0) - otherLinesQuantity));
-      const stockExceeded = cartItemExceedsLiveStock({
-        listingType: ci.listing.listingType,
-        quantity: listingCartQuantity,
-        stockQuantity: ci.listing.stockQuantity,
-      });
+      const stockExceeded = ci.listing.listingType === "MADE_TO_ORDER"
+        ? ci.quantity !== 1 || exceedsPrivateCommissionLimit(ci.listing, listingCartQuantity)
+        : cartItemExceedsLiveStock({
+            listingType: ci.listing.listingType,
+            quantity: listingCartQuantity,
+            stockQuantity: ci.listing.stockQuantity,
+          });
       return {
         id: ci.id,
         quantity: ci.quantity,
@@ -85,7 +88,7 @@ export async function GET(request: Request) {
         variantUnavailable,
         stockExceeded,
         // Set when other option lines of the same piece share its stock.
-        sharedStock: otherLinesQuantity > 0
+        sharedStock: ci.listing.listingType === "IN_STOCK" && otherLinesQuantity > 0
           ? { available: Math.max(0, ci.listing.stockQuantity ?? 0), inCart: listingCartQuantity }
           : null,
         variantLabels,
