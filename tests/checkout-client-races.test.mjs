@@ -426,6 +426,70 @@ test("a held-checkout response parsed after leaving cannot navigate back to the 
   assert.deepEqual(calls, []);
 });
 
+for (const [label, failure] of [
+  ["503", async () => ({ ok: false, status: 503 })],
+  ["network error", async () => { throw new TypeError("signal dropped"); }],
+  ["429", async () => ({ ok: false, status: 429 })],
+]) {
+  test(`a passive cart hold lookup ${label} does not disable a fresh checkout`, async () => {
+    const calls = [];
+    const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
+      fetch: failure,
+      cartResumeGroup,
+      heldCheckoutFromResume,
+      routeActiveRef: { current: true },
+      setHeldCheckout: (held) => calls.push(["held", held]),
+      setStep: (step) => calls.push(["step", step]),
+      router: { replace: (href) => calls.push(["navigate", href]) },
+      setCheckingHeldCheckout: (checking) => calls.push(["checking", checking]),
+    });
+    await find(new AbortController().signal);
+    assert.deepEqual(calls, [["checking", false]]);
+  });
+}
+
+test("a successful but contradictory cart hold reply still fails closed", async () => {
+  const calls = [];
+  const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ error: "contradictory" }) }),
+    cartResumeGroup,
+    heldCheckoutFromResume,
+    routeActiveRef: { current: true },
+    setHeldCheckout: (held) => calls.push(["held", held]),
+    setStep: (step) => calls.push(["step", step]),
+    router: { replace: (href) => calls.push(["navigate", href]) },
+    setCheckingHeldCheckout: (checking) => calls.push(["checking", checking]),
+  });
+  await find(new AbortController().signal);
+  assert.deepEqual(calls, [
+    ["held", { sellerIds: [], sessionIds: [], unverified: true }],
+    ["step", "review"],
+    ["navigate", "/cart"],
+    ["checking", false],
+  ]);
+});
+
+test("a lookup failure after checkout creation reports the server-confirmed hold", async () => {
+  const calls = [];
+  const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
+    fetch: async () => { throw new TypeError("signal dropped"); },
+    cartResumeGroup,
+    heldCheckoutFromResume,
+    routeActiveRef: { current: true },
+    setHeldCheckout: (held) => calls.push(["held", held]),
+    setStep: (step) => calls.push(["step", step]),
+    router: { replace: (href) => calls.push(["navigate", href]) },
+    setCheckingHeldCheckout: (checking) => calls.push(["checking", checking]),
+  });
+  await find(new AbortController().signal, { requireVerification: true });
+  assert.deepEqual(calls, [
+    ["held", { sellerIds: [], sessionIds: [], unverified: true }],
+    ["step", "review"],
+    ["navigate", "/cart"],
+    ["checking", false],
+  ]);
+});
+
 function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const file = "src/components/BuyNowCheckoutModal.tsx";
   const tree = ts.createSourceFile(file, readFileSync(source(file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -523,6 +587,46 @@ test("Buy Now still resumes an earlier checkout when no creation or payment is a
   assert.equal(f.requests.length, 1);
   f.cleanup();
   assert.equal(f.requests[0].signal.aborted, true);
+});
+
+for (const [label, response] of [
+  ["network error", async () => { throw new TypeError("signal dropped"); }],
+  ["503", async () => ({ ok: false, status: 503, json: async () => ({ error: "unavailable" }) })],
+  ["429", async () => ({ ok: false, status: 429, json: async () => ({ error: "limited" }) })],
+]) {
+  test(`a passive Buy Now lookup ${label} does not disable a fresh checkout`, async () => {
+    const failures = [];
+    const f = resumeFixture({
+      setResumeFailed: (failed) => failures.push(failed),
+    }, response);
+    await flush();
+    assert.deepEqual(failures, [false]);
+    f.cleanup();
+  });
+}
+
+test("a passive Buy Now lookup timeout does not disable a fresh checkout", () => {
+  const failures = [];
+  let expire;
+  const f = resumeFixture({
+    setResumeFailed: (failed) => failures.push(failed),
+    setTimeout: (callback) => { expire = callback; return 1; },
+    clearTimeout() {},
+  });
+  expire();
+  assert.deepEqual(failures, [false]);
+  f.cleanup();
+});
+
+test("a failed Buy Now lookup still blocks a server-known held checkout", async () => {
+  const failures = [];
+  const f = resumeFixture({
+    resumeOnlyRef: { current: true },
+    setResumeFailed: (failed) => failures.push(failed),
+  }, async () => { throw new TypeError("signal dropped"); });
+  await flush();
+  assert.deepEqual(failures, [false, true]);
+  f.cleanup();
 });
 
 test("a confirmed resumed payment clears the earlier failure, while an absent session does not claim recovery", async () => {
@@ -799,7 +903,7 @@ test("a stale resume failure cannot stop the new cart's status check or display 
   assert.deepEqual(events, [true, null]);
 });
 
-test("a temporarily unverifiable group offers a status check without cancellation IDs", async () => {
+test("a temporarily unavailable passive lookup does not invent a held checkout", async () => {
   const held = [];
   const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
     fetch: async () => ({ ok: false, status: 503 }),
@@ -807,8 +911,8 @@ test("a temporarily unverifiable group offers a status check without cancellatio
     setStep() {}, router: { replace() {} }, setCheckingHeldCheckout() {},
   });
   await find(new AbortController().signal);
-  assert.deepEqual(held, [{ sellerIds: [], sessionIds: [], unverified: true }]);
-  const f = creationFixture("cart", readySession, { heldCheckout: held[0] });
+  assert.deepEqual(held, []);
+  const f = creationFixture("cart", readySession, { heldCheckout: null });
   await f.proceed();
-  assert.equal(f.calls.some(([key]) => key === "fetch"), false);
+  assert.equal(f.calls.some(([key]) => key === "fetch"), true);
 });
