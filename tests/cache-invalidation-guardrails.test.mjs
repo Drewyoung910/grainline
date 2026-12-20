@@ -70,8 +70,10 @@ describe("public cache invalidation guardrails", () => {
     const memberCron = source("src/app/api/cron/guild-member-check/route.ts");
     const metricsCron = source("src/app/api/cron/guild-metrics/route.ts");
 
-    assert.match(sellerShop, /function revalidateListingSurfaces[\s\S]*revalidateListingSearchCaches\(\)/);
-    assert.match(sellerShop, /function revalidateListingSurfaces[\s\S]*revalidateFeaturedMakerCaches\(\)/);
+    assert.match(
+      sellerShop,
+      /function revalidateListingSurfaces[\s\S]*surface: "listing-search", refresh: revalidateListingSearchCaches[\s\S]*surface: "featured-maker", refresh: revalidateFeaturedMakerCaches/,
+    );
     assert.match(adminReview, /revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/);
     assert.match(
       adminRemove,
