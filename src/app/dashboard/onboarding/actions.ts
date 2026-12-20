@@ -27,6 +27,7 @@ import { withDbUserContext } from "@/lib/dbUserContext";
 type ActionResult = { ok: true } | { ok: false; error: string };
 
 const SELLER_PROFILE_RATE_LIMITED = "SELLER_PROFILE_RATE_LIMITED";
+const ONBOARDING_CHANGED = "ONBOARDING_CHANGED";
 
 function actionError(error: unknown): ActionResult {
   if (error instanceof Error && error.message === SELLER_PROFILE_RATE_LIMITED) {
@@ -34,6 +35,9 @@ function actionError(error: unknown): ActionResult {
   }
   if (error instanceof Error && error.message === "SHOP_CHANGED") {
     return { ok: false, error: "Your shop changed. Reload this page before continuing." };
+  }
+  if (error instanceof Error && error.message === ONBOARDING_CHANGED) {
+    return { ok: false, error: "Onboarding changed in another tab. Refresh and try again." };
   }
   logServerError(error, { source: "seller_onboarding_action" });
   return { ok: false, error: "We couldn't save that step. Please try again." };
@@ -97,6 +101,13 @@ export async function saveStep1(formData: FormData, expectedSellerId: string): P
     }
 
     await withDbUserContext(seller.userId, async (tx) => {
+      const locked = await advanceSellerOwnerOnboardingStep(tx, {
+        sellerProfileId: seller.id,
+        userId: seller.userId,
+        expectedStep: seller.onboardingStep,
+        nextStep: seller.onboardingStep,
+      });
+      if (locked.count === 0) throw new Error(ONBOARDING_CHANGED);
       await updateSellerOwnerOnboardingStepOne(tx, {
         sellerProfileId: seller.id,
         userId: seller.userId,
@@ -118,6 +129,15 @@ export async function saveStep1(formData: FormData, expectedSellerId: string): P
           requireAllTracked: true,
         });
       }
+      if (seller.onboardingStep > 2) {
+        const restored = await advanceSellerOwnerOnboardingStep(tx, {
+          sellerProfileId: seller.id,
+          userId: seller.userId,
+          expectedStep: 2,
+          nextStep: seller.onboardingStep,
+        });
+        if (restored.count === 0) throw new Error(ONBOARDING_CHANGED);
+      }
     });
     revalidatePath("/dashboard/onboarding");
     return { ok: true };
@@ -129,6 +149,9 @@ export async function saveStep1(formData: FormData, expectedSellerId: string): P
 export async function saveStep2(formData: FormData, expectedSellerId: string): Promise<ActionResult> {
   try {
     const seller = await getSeller(expectedSellerId);
+    if (seller.onboardingStep < 2) {
+      return { ok: false, error: "Complete the shop-profile step before continuing." };
+    }
     const yearsRaw = formData.get("yearsInBusiness");
     const yearsNum = yearsRaw ? parseInt(String(yearsRaw), 10) : NaN;
     const yearsInBusiness = !Number.isNaN(yearsNum) ? Math.max(0, Math.min(100, yearsNum)) : null;
@@ -142,6 +165,13 @@ export async function saveStep2(formData: FormData, expectedSellerId: string): P
     }
 
     await withDbUserContext(seller.userId, async (tx) => {
+      const locked = await advanceSellerOwnerOnboardingStep(tx, {
+        sellerProfileId: seller.id,
+        userId: seller.userId,
+        expectedStep: seller.onboardingStep,
+        nextStep: seller.onboardingStep,
+      });
+      if (locked.count === 0) throw new Error(ONBOARDING_CHANGED);
       await updateSellerOwnerOnboardingStepTwo(tx, {
         sellerProfileId: seller.id,
         userId: seller.userId,
@@ -152,6 +182,15 @@ export async function saveStep2(formData: FormData, expectedSellerId: string): P
         shippingPolicy,
         acceptsCustomOrders,
       });
+      if (seller.onboardingStep > 3) {
+        const restored = await advanceSellerOwnerOnboardingStep(tx, {
+          sellerProfileId: seller.id,
+          userId: seller.userId,
+          expectedStep: 3,
+          nextStep: seller.onboardingStep,
+        });
+        if (restored.count === 0) throw new Error(ONBOARDING_CHANGED);
+      }
     });
     revalidatePath("/dashboard/onboarding");
     return { ok: true };
@@ -163,15 +202,22 @@ export async function saveStep2(formData: FormData, expectedSellerId: string): P
 export async function advanceStep(targetStep: number, expectedSellerId: string): Promise<ActionResult> {
   try {
     const seller = await getSeller(expectedSellerId);
-    const normalizedStep = Math.max(0, Math.min(5, Math.floor(targetStep)));
-    if (normalizedStep > seller.onboardingStep + 1) {
+    if (
+      !Number.isInteger(targetStep)
+      || targetStep < 1
+      || targetStep > 5
+      || targetStep > seller.onboardingStep + 1
+    ) {
       return { ok: false, error: "Complete the current onboarding step first." };
     }
+    // Backward movement is local navigation. Persisting it would replace the
+    // seller's later resume point when an earlier step is revisited.
+    if (targetStep <= seller.onboardingStep) return { ok: true };
     const result = await advanceSellerOwnerOnboardingStep(prisma, {
       sellerProfileId: seller.id,
       userId: seller.userId,
       expectedStep: seller.onboardingStep,
-      nextStep: normalizedStep,
+      nextStep: targetStep,
     });
     if (result.count === 0) {
       return { ok: false, error: "Onboarding changed in another tab. Refresh and try again." };

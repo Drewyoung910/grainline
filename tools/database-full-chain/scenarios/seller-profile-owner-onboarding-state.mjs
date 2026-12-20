@@ -201,6 +201,65 @@ export async function proveSellerProfileOwnerOnboardingState({ database, seller 
     assert.equal(privateState.length, 1);
     assert.equal(privateState[0].state.onboardingStep, 3);
 
+    for (const [expectedStep, nextStep] of [[3, 4], [4, 5]]) {
+      assert.deepEqual(rowsOf(await database.query(`
+        SELECT public.grainline_seller_owner_onboarding_step_update(
+          $1, $2, $3, $4
+        ) AS updated
+      `, [seller.userId, seller.sellerProfileId, expectedStep, nextStep])), [{ updated: true }]);
+    }
+    await database.query("BEGIN");
+    try {
+      assert.deepEqual(rowsOf(await database.query(`
+        SELECT public.grainline_seller_owner_onboarding_step_update(
+          $1, $2, 5, 5
+        ) AS updated
+      `, [seller.userId, seller.sellerProfileId])), [{ updated: true }]);
+      assert.deepEqual(rowsOf(await database.query(`
+        SELECT public.grainline_seller_owner_onboarding_step_one_update(
+          $1, 'Revised Direct Workshop', 'revised direct workshop',
+          'Revised bio', 'Revised tagline', 'https://example.test/revised.jpg'
+        ) AS updated
+      `, [seller.sellerProfileId])), [{ updated: true }]);
+      assert.deepEqual(rowsOf(await database.query(`
+        SELECT public.grainline_seller_owner_onboarding_step_update(
+          $1, $2, 2, 5
+        ) AS updated
+      `, [seller.userId, seller.sellerProfileId])), [{ updated: true }]);
+      assert.deepEqual(rowsOf(await database.query(`
+        SELECT public.grainline_seller_owner_onboarding_step_update(
+          $1, $2, 5, 5
+        ) AS updated
+      `, [seller.userId, seller.sellerProfileId])), [{ updated: true }]);
+      assert.deepEqual(rowsOf(await database.query(`
+        SELECT public.grainline_seller_owner_onboarding_step_two_update(
+          $1, 13, 'Denver', 'CO', 'Revised returns', 'Revised shipping', false
+        ) AS updated
+      `, [seller.sellerProfileId])), [{ updated: true }]);
+      assert.deepEqual(rowsOf(await database.query(`
+        SELECT public.grainline_seller_owner_onboarding_step_update(
+          $1, $2, 3, 5
+        ) AS updated
+      `, [seller.userId, seller.sellerProfileId])), [{ updated: true }]);
+      await database.query("COMMIT");
+    } catch (error) {
+      await database.query("ROLLBACK");
+      throw error;
+    }
+    const revisitedState = rowsOf(await database.query(
+      `SELECT * FROM public.grainline_seller_owner_onboarding_state($1)`,
+      [seller.sellerProfileId],
+    ));
+    assert.equal(revisitedState.length, 1);
+    assert.equal(revisitedState[0].displayName, "Revised Direct Workshop");
+    assert.equal(revisitedState[0].city, "Denver");
+    const revisitedPrivateState = rowsOf(await database.query(
+      "SELECT * FROM public.grainline_seller_owner_private_state($1)",
+      [seller.userId],
+    ));
+    assert.equal(revisitedPrivateState.length, 1);
+    assert.equal(revisitedPrivateState[0].state.onboardingStep, 5);
+
     await database.query(
       `SELECT pg_catalog.set_config('app.user_id', $1, false)`,
       [`${seller.userId}_other`],
