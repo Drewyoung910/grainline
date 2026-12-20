@@ -4,6 +4,7 @@ import { notifyRatelimit, safeRateLimit, rateLimitResponse } from "@/lib/ratelim
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
+import { renderedAccountChanged } from "@/lib/renderedAccountPrecondition";
 import {
   deleteOwnerStockNotification,
   subscribeOwnerStockNotification,
@@ -20,6 +21,12 @@ export async function POST(
 
   const { userId: clerkId } = await auth();
   if (!clerkId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (renderedAccountChanged(req, clerkId)) {
+    return privateJson(
+      { error: "Your account changed. Reload before changing restock alerts." },
+      { status: 409 },
+    );
+  }
 
   const { id: listingId } = await params;
 
@@ -60,6 +67,12 @@ export async function DELETE(
 
   const { userId: clerkId } = await auth();
   if (!clerkId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (renderedAccountChanged(req, clerkId)) {
+    return privateJson(
+      { error: "Your account changed. Reload before changing restock alerts." },
+      { status: 409 },
+    );
+  }
 
   const { id: listingId } = await params;
 

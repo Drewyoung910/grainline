@@ -4,17 +4,18 @@ import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { publicListingPath } from "@/lib/publicPaths";
 import { stockNotificationSubscribedFromResponse } from "@/lib/stockNotificationState";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 
 export default function NotifyMeButton({
   listingId,
   listingTitle,
   initialSubscribed,
-  signedIn,
+  viewerId,
 }: {
   listingId: string;
   listingTitle: string;
   initialSubscribed: boolean;
-  signedIn: boolean;
+  viewerId: string | null;
 }) {
   const [subscribed, setSubscribed] = useState(initialSubscribed);
   const [loading, setLoading] = useState(false);
@@ -25,7 +26,7 @@ export default function NotifyMeButton({
   async function toggle() {
     if (requestPendingRef.current) return;
     if (loading) return;
-    if (!signedIn) {
+    if (!viewerId) {
       router.push(`/sign-in?redirect_url=${encodeURIComponent(publicListingPath(listingId, listingTitle))}`);
       return;
     }
@@ -33,7 +34,10 @@ export default function NotifyMeButton({
     setLoading(true);
     try {
       const method = subscribed ? "DELETE" : "POST";
-      const res = await fetch(`/api/listings/${listingId}/notify`, { method });
+      const res = await fetch(`/api/listings/${listingId}/notify`, {
+        method,
+        headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
+      });
       if (res.status === 401) {
         // Signed out since the page loaded: sign in and come back here.
         router.push(`/sign-in?redirect_url=${encodeURIComponent(publicListingPath(listingId, listingTitle))}`);
