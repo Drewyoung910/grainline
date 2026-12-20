@@ -696,7 +696,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     <>
       {/* Sticky bar — only on mobile, sits above the listings flex container */}
       {/* Sticks just under the site header while the listings scroll */}
-      <div className="md:hidden sticky top-[var(--site-header-pin)] transition-[top] duration-200 ease-out motion-reduce:transition-none z-30 -mx-4 -mt-4 flex items-center gap-3 border-b border-neutral-200 bg-[#F7F5F0] px-4 py-3 sm:-mx-6 sm:-mt-6 sm:px-6">
+      <div className="md:hidden sticky under-site-header z-30 -mx-4 -mt-4 flex items-center gap-3 border-b border-neutral-200 bg-[#F7F5F0] px-4 py-3 sm:-mx-6 sm:-mt-6 sm:px-6">
           <button
             onPointerUp={(event) => event.currentTarget.blur()}
             onClick={openFilters}

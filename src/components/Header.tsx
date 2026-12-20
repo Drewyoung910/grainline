@@ -11,6 +11,7 @@ import { useSharedUnreadMessageCount } from "@/components/UnreadBadge";
 import IconHoverTip from "@/components/IconHoverTip";
 import SearchBar from "@/components/SearchBar";
 import SearchParamsListener from "@/components/SearchParamsListener";
+import PhoneHeaderFrame, { type PhoneHeaderControls } from "@/components/PhoneHeaderFrame";
 import NotificationBell from "@/components/NotificationBell";
 import UserAvatarMenu from "@/components/UserAvatarMenu";
 import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, Commission, BookOpen, Package, MapPin } from "@/components/icons";
@@ -19,7 +20,6 @@ import { subscribeCartUpdated } from "@/lib/cartEvents";
 import { avatarInitial } from "@/lib/avatarInitials";
 import { signOutWithRetry } from "@/lib/signOutWithRetry";
 import { useOutsidePress } from "@/hooks/useOutsidePress";
-import { usePhoneHeaderReveal } from "@/hooks/usePhoneHeaderReveal";
 
 export default function Header() {
   const pathname = usePathname();
@@ -41,7 +41,7 @@ export default function Header() {
   // From lg up, the homepage opens clear over the photo, then settles into
   // frosted paper as soon as the visitor starts scrolling. Below lg every page
   // has one solid header in the footer's cream that scrolls away and returns
-  // on the way up; that split is CSS only (`lg:`), so nothing flashes.
+  // on the way up (PhoneHeaderFrame); that split is CSS only (`lg:`), so nothing flashes.
   // A tiny two-way buffer avoids elastic-scroll flicker without delaying the
   // transition until the hero is gone.
   const [scrolled, setScrolled] = React.useState(false);
@@ -85,8 +85,7 @@ export default function Header() {
   // Message threads keep their own pinned chat header and composer, so the
   // site header scrolls away there instead of eating a third of a phone.
   const pinned = !pathname.startsWith("/messages/");
-  const headerRef = React.useRef<HTMLElement>(null);
-  const { state: phoneHeader, reveal: revealPhoneHeader } = usePhoneHeaderReveal(headerRef, pathname);
+  const phoneHeaderRef = React.useRef<PhoneHeaderControls>(null);
   const { signOut } = useClerk();
   // Clerk auth state — used to re-fetch /api/me when the session appears or
   // disappears client-side. Without this, signing in could leave the header
@@ -255,6 +254,10 @@ export default function Header() {
     inside: [mobileSearchPopupRef, mobileSearchTriggerRef],
     onOutsidePress: closeMobileSearch,
   });
+  // An open menu or search keeps the header on screen with it.
+  React.useEffect(() => {
+    phoneHeaderRef.current?.hold(drawerOpen || searchOpen);
+  }, [drawerOpen, searchOpen]);
   const openMobileSearch = React.useCallback(() => {
     clearMobileSearchCloseTimer();
     setSearchClosing(false);
@@ -528,10 +531,10 @@ export default function Header() {
       if (isSignedIn) loadCartCount();
       else loadAnonymousCartCount();
       // Show the new count after an add. The cart page has its own totals.
-      if (pathname !== "/cart") revealPhoneHeader();
+      if (pathname !== "/cart") phoneHeaderRef.current?.reveal();
     };
     return subscribeCartUpdated(onUpdated);
-  }, [isSignedIn, loadAnonymousCartCount, loadCartCount, pathname, revealPhoneHeader]);
+  }, [isSignedIn, loadAnonymousCartCount, loadCartCount, pathname]);
 
   const iconButtonClass =
     "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";
@@ -545,15 +548,11 @@ export default function Header() {
   };
   const navLinkCurrent = (href: string) => (pathname === href ? ("page" as const) : undefined);
 
-  // An open menu or search keeps the header in place with it.
-  const phonePinned = pinned && (phoneHeader !== "flow" || drawerOpen || searchOpen);
-
   return (
+    <PhoneHeaderFrame enabled={pinned} pathname={pathname} controlsRef={phoneHeaderRef}>
     <header
-      ref={headerRef}
       data-header-state={clear ? "clear" : "frosted"}
-      data-phone-header={pinned ? phoneHeader : undefined}
-      className={`${phonePinned ? "sticky" : "relative"} ${isHome ? "lg:fixed" : pinned ? "lg:sticky" : ""} isolate inset-x-0 top-0 z-[50] bg-[#EFEAE0] pt-[env(safe-area-inset-top)] shadow-[0_8px_18px_-10px_rgba(44,31,26,0.38)] lg:bg-transparent lg:shadow-none ${
+      className={`relative ${isHome ? "lg:fixed" : pinned ? "lg:sticky" : ""} isolate inset-x-0 top-0 z-[50] bg-[#EFEAE0] pt-[env(safe-area-inset-top)] shadow-[0_13px_18px_-10px_rgba(44,31,26,0.32)] lg:bg-transparent lg:shadow-none ${
         isHome && headerAnimates ? "transition-colors duration-200 ease-out" : ""
       } ${
         clear
@@ -568,9 +567,8 @@ export default function Header() {
       {/* Frosted paper lives on its own layer: a backdrop-filter on the
           header itself would trap the menu's fixed card inside the
           header's box. On the homepage it fades in as soon as scrolling
-          starts. Below lg the header itself is solid instead: Safari reads
-          that plain color for the strip behind the clock, and would keep a
-          stale sample of a child's color. */}
+          starts. Below lg the header is solid instead, and its shadow
+          must not reach above it: the cream there would show a seam. */}
       <span
         aria-hidden="true"
         data-header-frost
@@ -992,6 +990,7 @@ export default function Header() {
         </>
       )}
     </header>
+    </PhoneHeaderFrame>
   );
 }
 

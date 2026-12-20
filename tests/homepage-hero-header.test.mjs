@@ -66,7 +66,7 @@ describe("homepage hero and header contracts", () => {
     // Message threads keep their own pinned chat header, so the site header
     // scrolls away there.
     assert.match(header, /const pinned = !pathname\.startsWith\("\/messages\/"\);/);
-    assert.match(header, /\$\{phonePinned \? "sticky" : "relative"\} \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate inset-x-0 top-0 z-\[50\]/);
+    assert.match(header, /`relative \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate inset-x-0 top-0 z-\[50\]/);
     assert.match(header, /data-header-state=\{clear \? "clear" : "frosted"\}/);
     // The frost is its own layer so the menu's fixed click-catcher is not
     // trapped inside a backdrop-filtered header box.
@@ -77,10 +77,9 @@ describe("homepage hero and header contracts", () => {
       frost,
       /clear \? "opacity-0" : "opacity-100 backdrop-blur-xl backdrop-saturate-150"/,
     );
-    // Below lg the header element itself is plain footer cream, scrolled or
-    // not, because Safari reads that for the strip behind the clock. The clear
+    // Below lg the header is plain footer cream, scrolled or not. The clear
     // and frosted states belong to lg and up only.
-    assert.match(header, /z-\[50\] bg-\[#EFEAE0\] pt-\[env\(safe-area-inset-top\)\][^`]*lg:bg-transparent lg:shadow-none/);
+    assert.match(header, /z-\[50\] bg-\[#EFEAE0\] [^`]*lg:bg-transparent [^`]*lg:shadow-none/);
     const headerTag = openingTagWith(header, "data-header-state");
     assert.doesNotMatch(headerTag, /backdrop-blur/);
     assert.match(headerTag, /\? "text-neutral-900 lg:text-\[#F5EFE6\] /);
@@ -133,12 +132,12 @@ describe("homepage hero and header contracts", () => {
     );
     assert.doesNotMatch(globals, /scroll-padding-top:/);
     assert.match(globals, /section\[id\],[\s\S]*\[data-scroll-anchor\][\s\S]*scroll-margin-top: calc\(var\(--site-header-offset\) \+ 0\.75rem\);/);
-    assert.match(source("src/components/SectionTabs.tsx"), /top-\[var\(--site-header-pin\)\]/);
+    assert.match(source("src/components/SectionTabs.tsx"), /under-site-header/);
     assert.match(
       source("src/components/SectionTabs.tsx"),
       /event\.button !== 0[\s\S]*event\.metaKey[\s\S]*event\.ctrlKey[\s\S]*event\.shiftKey[\s\S]*event\.altKey/,
     );
-    assert.match(source("src/components/MobileFilterBar.tsx"), /top-\[var\(--site-header-pin\)\]/);
+    assert.match(source("src/components/MobileFilterBar.tsx"), /under-site-header/);
     const filters = source("src/components/FilterSidebar.tsx");
     assert.doesNotMatch(filters, /100dvh-var\(--site-header-offset\)-2rem|scrollbar-width:thin/);
     assert.match(filters, /aria-controls=\{categoryOpen \? `\$\{baseId\}-category-options` : undefined\}/);
@@ -170,24 +169,41 @@ describe("homepage hero and header contracts", () => {
     assert.match(hero, /relative isolate/);
     assert.doesNotMatch(hero, /mt-|pt-|top-/);
     assert.match(header, /isHome \? "lg:fixed"/);
-    assert.match(header, /pt-\[env\(safe-area-inset-top\)\]/);
+    assert.match(header, /bg-\[#EFEAE0\] pt-\[env\(safe-area-inset-top\)\]/);
   });
 
-  it("lets the phone header scroll away unpinned and return on the way up", () => {
+  it("lets the browser scroll the phone header off and back in as part of the page", () => {
     const header = source("src/components/Header.tsx");
-    const hook = source("src/hooks/usePhoneHeaderReveal.ts");
+    const frame = source("src/components/PhoneHeaderFrame.tsx");
     const globals = source("src/app/globals.css");
 
-    // Anything pinned at the top edge, even invisible, makes iOS Safari paint
-    // a solid strip behind the clock, so hidden must mean unpinned.
-    assert.match(header, /const phonePinned = pinned && \(phoneHeader !== "flow" \|\| drawerOpen \|\| searchOpen\);/);
-    assert.match(hook, /next === "leaving"[\s\S]*stateRef\.current = "flow";/);
-    assert.match(hook, /aria-expanded="true"/);
-    assert.match(hook, /min-width: 1024px/);
-    assert.match(globals, /@media \(max-width: 1023\.98px\) \{[\s\S]*\[data-phone-header="shown"\][\s\S]*backwards;/);
-    assert.match(globals, /prefers-reduced-motion: reduce[\s\S]*\[data-phone-header\],[\s\S]*animation: none !important/);
+    assert.match(header, /<PhoneHeaderFrame enabled=\{pinned\} pathname=\{pathname\} controlsRef=\{phoneHeaderRef\}>\s*<header/);
+    assert.match(header, /phoneHeaderRef\.current\?\.hold\(drawerOpen \|\| searchOpen\);/);
+    assert.match(header, /phoneHeaderRef\.current\?\.reveal\(\);/);
+    assert.match(header, /className=\{`relative \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate/);
+    // Movement belongs to the browser. No React render happens mid-scroll, and
+    // nothing has to keep up with it: no timer, no separately placed cream.
+    assert.doesNotMatch(frame, /useState|requestAnimationFrame|setTimeout|bleed/);
+    assert.match(globals, /\.phone-header-frame,\s*\.phone-header-track,\s*\.phone-header-pin \{\s*display: contents;/);
+    // At the top of the page nothing is pinned at all: plain content.
+    assert.match(frame, /frame\.toggleAttribute\("data-track", y > 0\);/);
+    assert.equal((globals.match(/position: (?:sticky|fixed);/g) ?? []).length, 2, "only while tracking or held");
+    // iOS Safari, filmed in 26.5 and 27.2. It cuts pinned boxes off under the
+    // clock unless their nearest layer is something other than the page...
+    assert.match(
+      globals,
+      /\[data-track\] > \.phone-header-track,\s*\[data-held\] > \.phone-header-track \{[^}]*position: absolute;[^}]*will-change: opacity;/,
+    );
+    // ...and paints a fixed strip there for pinned boxes as wide as the screen.
+    assert.match(globals, /\[data-track\] > \.phone-header-track > \.phone-header-pin \{[^}]*position: sticky;\s*top: 0;\s*margin-inline: 25%;/);
+    assert.match(globals, /\[data-held\] > \.phone-header-track > \.phone-header-pin \{[^}]*position: fixed;\s*top: 0;\s*inset-inline: 25%;/);
+    assert.match(globals, /\.phone-header-pin > \* \{\s*margin-inline: -50%;/);
+    // The cream behind the clock belongs to the header and covers the clock.
+    const cream = globals.match(/\.phone-header-pin > \*::after \{[^}]*bottom: calc\(100% - 0\.5px\);\s*height: (\d+)px;\s*background: #EFEAE0;/)?.[1];
+    assert.ok(Number(cream) > Number(frame.match(/const CLOCK_PX = (\d+);/)?.[1]), "cream reaches past the clock");
+    assert.match(globals, /prefers-reduced-motion: reduce[\s\S]*\.phone-header-pin,\s*\.under-site-header,[\s\S]*animation: none !important/);
     // Bars below the header follow it.
-    assert.match(globals, /:root\[data-phone-header-shown\] \{\s*--site-header-pin: var\(--site-header-offset\);/);
+    assert.match(globals, /:root\[data-phone-header-shown\] \.under-site-header \{\s*top: var\(--site-header-offset\);/);
   });
 
   it("keeps the homepage photo and shade in one overscroll-safe plane", () => {
