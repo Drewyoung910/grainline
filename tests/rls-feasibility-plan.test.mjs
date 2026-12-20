@@ -681,7 +681,7 @@ describe("RLS feasibility plan guardrails", () => {
     assert.match(savedRoute, /async function getDbUser\(\)[\s\S]*const \{ userId \} = await auth\(\);[\s\S]*return ensureUser\(\)/);
     assert.match(savedRoute, /const me = userResult\.me;[\s\S]*listOwnerSavedSearches\(me\.id, prisma\)/);
     assert.match(savedRoute, /const me = userResult\.me;[\s\S]*deleteOwnerSavedSearch\(me\.id, id, prisma\)/);
-    assert.match(accountExport, /const session = await auth\(\);[\s\S]*if \(!session\.userId\)[\s\S]*const user = await ensureUser\(\);[\s\S]*if \(!user\)[\s\S]*const payload = await buildExport\(user\)/);
+    assert.match(accountExport, /const session = await auth\(\);[\s\S]*if \(!session\.userId\)[\s\S]*req\.headers\.get\(RENDERED_ACCOUNT_HEADER\) !== session\.userId[\s\S]*hasFreshAccountExportSession\(session\.factorVerificationAge\)[\s\S]*const user = await ensureUser\(\);[\s\S]*if \(!user \|\| user\.clerkId !== session\.userId\)[\s\S]*const payload = await buildExport\(user\)/);
     assert.match(accountExport, /async function buildExport\(user: NonNullable<ExportableUser>\)[\s\S]*listOwnerSavedSearches\(user\.id, prisma\)/);
     assert.match(savedSearchCanary, /return \{ searchId, userId \};[\s\S]*const configuration = parseSavedSearchRlsCanaryConfiguration\(env\);[\s\S]*await lookup\(configuration\)/);
     assert.match(opsHealth, /runSavedSearchRlsCanary\(process\.env, \(\{ userId, searchId \}\) =>[\s\S]*inspectOwnerSavedSearchCanary\(userId, searchId, prisma\)/);
