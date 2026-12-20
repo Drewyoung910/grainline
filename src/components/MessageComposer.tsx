@@ -143,9 +143,12 @@ export default function MessageComposer({
             setValue(e.target.value);
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            // Safari can report composition with keyCode 229 after
+            // isComposing has already changed. Neither event is a send.
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
+              if (e.repeat) return;
               if (canSend && !pending) e.currentTarget.form?.requestSubmit();
             }
           }}
