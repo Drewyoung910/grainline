@@ -26,9 +26,9 @@ export default function ConversationListItem({
   contextThumb?: string | null;
   inboxReturnPath?: string;
 }) {
-  // Opening a thread does not prove its unread receipt was saved. Keep the
-  // server count visible until a later inbox response confirms the read.
-  const unread = unreadCount > 0;
+  // The active thread is already in view; keep unread emphasis on the rows
+  // that still need the reader's attention.
+  const unread = unreadCount > 0 && !current;
   const threadHref = inboxReturnPath === "/messages"
     ? `/messages/${id}`
     : `/messages/${id}?returnTo=${encodeURIComponent(inboxReturnPath)}`;

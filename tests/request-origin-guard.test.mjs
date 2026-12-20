@@ -248,7 +248,7 @@ describe("request origin guard", () => {
     assertGuardBefore("src/app/api/notifications/read-all/route.ts", [
       "await auth()",
       "safeRateLimit(",
-      "readOptionalBoundedJson(req",
+      "readBoundedJsonOrEmptyObject(req",
       "await markOwnerNotificationsRead",
     ]);
     assertGuardBefore("src/app/api/messages/[id]/read/route.ts", [

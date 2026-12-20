@@ -3,13 +3,19 @@ import { z } from "zod";
 import { markReadRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import { markOwnerNotificationsRead } from "@/lib/notificationOwnerAccess";
-import { isRequestBodyTooLargeError, readOptionalBoundedJson } from "@/lib/requestBody";
+import {
+  isInvalidJsonBodyError,
+  isRequestBodyTooLargeError,
+  readBoundedJsonOrEmptyObject,
+} from "@/lib/requestBody";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 export const runtime = "nodejs";
 const NOTIFICATION_READ_ALL_BODY_MAX_BYTES = 16 * 1024;
-const ReadAllSchema = z.object({ ids: z.array(z.string().min(1).max(191)).optional() });
+const ReadAllSchema = z.strictObject({
+  ids: z.array(z.string().max(191).refine((id) => id.trim().length > 0)).min(1).optional(),
+});
 
 export async function POST(req: Request) {
   const crossOriginRejection = getExplicitCrossOriginPostRejection(req);
@@ -35,10 +41,13 @@ export async function POST(req: Request) {
 
   let body: unknown;
   try {
-    body = await readOptionalBoundedJson(req, NOTIFICATION_READ_ALL_BODY_MAX_BYTES, {});
+    body = await readBoundedJsonOrEmptyObject(req, NOTIFICATION_READ_ALL_BODY_MAX_BYTES);
   } catch (error) {
     if (isRequestBodyTooLargeError(error)) {
       return privateJson({ error: "Request body too large" }, { status: 413 });
+    }
+    if (isInvalidJsonBodyError(error)) {
+      return privateJson({ error: "Invalid input" }, { status: 400 });
     }
     throw error;
   }
