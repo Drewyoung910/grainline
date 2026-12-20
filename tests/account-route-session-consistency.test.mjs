@@ -7,8 +7,12 @@ import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 const exportRoutePath = "src/app/api/account/export/route.ts";
 
-function exportFixture({ sessionClerkId = "clerk", resolvedClerkId = "clerk" } = {}) {
-  const state = { rateLimits: 0, downloads: 0, audits: 0 };
+function exportFixture({
+  sessionClerkId = "clerk",
+  resolvedClerkId = "clerk",
+  viewerId = "clerk",
+} = {}) {
+  const state = { userResolutions: 0, rateLimits: 0, downloads: 0, audits: 0 };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     "@sentry/nextjs": { captureMessage: () => undefined },
@@ -17,9 +21,13 @@ function exportFixture({ sessionClerkId = "clerk", resolvedClerkId = "clerk" } =
       reverificationErrorResponse: () => Response.json({}, { status: 403 }),
     },
     "@/lib/ensureUser": {
-      ensureUser: async () => ({ id: "db-user", clerkId: resolvedClerkId }),
+      ensureUser: async () => {
+        state.userResolutions += 1;
+        return { id: "db-user", clerkId: resolvedClerkId };
+      },
       isAccountAccessError: () => false,
     },
+    "@/lib/accountDataViewer": { ACCOUNT_DATA_VIEWER_HEADER: "X-Grainline-Account-Viewer" },
     "@/lib/ratelimit": {
       accountExportRatelimit: {},
       safeRateLimit: async () => {
@@ -65,18 +73,33 @@ function exportFixture({ sessionClerkId = "clerk", resolvedClerkId = "clerk" } =
   }, { filename: exportRoutePath });
   return {
     state,
-    download: () => exports.POST(new Request("https://example.test/api/account/export", {
-      method: "POST",
-    })),
+    download: () => {
+      const headers = new Headers();
+      if (viewerId !== null) headers.set("X-Grainline-Account-Viewer", viewerId);
+      return exports.POST(new Request("https://example.test/api/account/export", {
+        method: "POST",
+        headers,
+      }));
+    },
   };
 }
 
-test("account export refuses an inconsistent local user before any account work", async () => {
+test("account export refuses a stale or missing rendered-account identity before account lookup", async () => {
+  for (const viewerId of ["different-clerk-account", null]) {
+    const subject = exportFixture({ viewerId });
+    const response = await subject.download();
+
+    assert.equal(response.status, HTTP_STATUS.CONFLICT);
+    assert.deepEqual(subject.state, { userResolutions: 0, rateLimits: 0, downloads: 0, audits: 0 });
+  }
+});
+
+test("account export refuses an inconsistent local user before export work", async () => {
   const subject = exportFixture({ resolvedClerkId: "different-clerk-account" });
   const response = await subject.download();
 
   assert.equal(response.status, HTTP_STATUS.UNAUTHORIZED);
-  assert.deepEqual(subject.state, { rateLimits: 0, downloads: 0, audits: 0 });
+  assert.deepEqual(subject.state, { userResolutions: 1, rateLimits: 0, downloads: 0, audits: 0 });
 });
 
 test("account export reaches the existing rate limit for a consistent local user", async () => {
@@ -84,5 +107,19 @@ test("account export reaches the existing rate limit for a consistent local user
   const response = await subject.download();
 
   assert.equal(response.status, HTTP_STATUS.TOO_MANY_REQUESTS);
-  assert.deepEqual(subject.state, { rateLimits: 1, downloads: 0, audits: 0 });
+  assert.deepEqual(subject.state, { userResolutions: 1, rateLimits: 1, downloads: 0, audits: 0 });
+});
+
+test("account settings clients bind actions and responses to the rendered account", () => {
+  const settingsPage = readFileSync("src/app/account/settings/page.tsx", "utf8");
+  const exportButton = readFileSync("src/components/AccountExportButton.tsx", "utf8");
+  const deletionButton = readFileSync("src/components/AccountDeletionButton.tsx", "utf8");
+
+  assert.match(settingsPage, /<AccountExportButton key=\{me\.clerkId\} viewerId=\{me\.clerkId\} \/>/);
+  assert.match(settingsPage, /<AccountDeletionButton key=\{me\.clerkId\} viewerId=\{me\.clerkId\} \/>/);
+  assert.match(exportButton, /\[ACCOUNT_DATA_VIEWER_HEADER\]: viewerId/);
+  assert.match(exportButton, /clerk\.user\?\.id !== viewerId[\s\S]*downloadBlob\(result\.blob, result\.filename\)/);
+  assert.match(deletionButton, /\[ACCOUNT_DATA_VIEWER_HEADER\]: viewerId/);
+  assert.match(deletionButton, /activeUserId !== viewerId[\s\S]*deleteAccountWithReverification\(confirmText, viewerId\)/);
+  assert.match(deletionButton, /clerk\.user && clerk\.user\.id !== viewerId[\s\S]*await signOut/);
 });

@@ -270,7 +270,7 @@ export default async function AccountSettingsPage({
             <p className="mt-1 text-sm text-neutral-600">
               Download a JSON copy of your Grainline account, orders, messages, listings, reviews, and saved activity.
             </p>
-            <AccountExportButton />
+            <AccountExportButton key={me.clerkId} viewerId={me.clerkId} />
           </section>
 
           <section className="card-section border-red-200 bg-red-50/40 p-5">
@@ -281,7 +281,7 @@ export default async function AccountSettingsPage({
               retained where legally required.
             </p>
             <div className="mt-4">
-              <AccountDeletionButton />
+              <AccountDeletionButton key={me.clerkId} viewerId={me.clerkId} />
             </div>
           </section>
         </>
