@@ -2,13 +2,14 @@
 import PublicPageHeader from "@/components/PublicPageHeader";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: "Terms of Service",
   description: "Grainline Terms of Service — the rules and conditions governing your use of the Grainline handmade woodworking marketplace.",
   robots: { index: true, follow: true },
   alternates: { canonical: "https://thegrainline.com/terms" },
-};
+});
 
 export const revalidate = 86400;
 

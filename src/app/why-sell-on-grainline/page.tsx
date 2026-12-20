@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { sellerPublicMarketplaceCounts } from "@/lib/sellerProfilePublicAccess";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 import {
   Truck,
   BarChart,
@@ -13,12 +14,12 @@ import {
   Shield,
 } from "@/components/icons";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: { absolute: "Why Sell on Grainline | 5% fee, no mandatory ads, no shipping skim" },
   description:
     "A US marketplace for handmade woodworking. 5% platform fee on item price only, never on shipping. No listing fees, no mandatory advertising, no surprise rate changes. Founding Maker status for the first 250 sellers.",
   alternates: { canonical: "https://thegrainline.com/why-sell-on-grainline" },
-};
+});
 
 export default async function WhySellOnGrainlinePage() {
   const { userId } = await auth();

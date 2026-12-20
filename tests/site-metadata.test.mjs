@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-const { defaultOpenGraphImages } = await import("../src/lib/siteMetadata.ts");
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as siteMetadata from "../src/lib/siteMetadata.ts";
+
+const { defaultOpenGraphImages } = siteMetadata;
 
 describe("site metadata", () => {
   it("provides a complete public fallback image for nested Open Graph metadata", () => {
@@ -41,5 +44,53 @@ describe("site metadata", () => {
         `${page} must keep a public fallback social image`,
       );
     }
+  });
+
+  it("gives static public pages their own canonical social cards", () => {
+    const routes = [
+      "about",
+      "accessibility",
+      "blog",
+      "commission",
+      "help/shipping-and-returns",
+      "help/trust-and-safety",
+      "privacy",
+      "security",
+      "support",
+      "terms",
+      "why-grainline",
+      "why-sell-on-grainline",
+    ];
+
+    for (const route of routes) {
+      const { metadata } = loadWithStubs(`src/app/${route}/page.tsx`, {
+        "@/lib/siteMetadata": siteMetadata,
+      });
+      const expectedTitle = typeof metadata.title === "string"
+        ? `${metadata.title} | Grainline`
+        : metadata.title.absolute;
+
+      assert.equal(metadata.alternates.canonical, `https://thegrainline.com/${route}`);
+      assert.equal(metadata.openGraph.type, "website");
+      assert.equal(metadata.openGraph.siteName, "Grainline");
+      assert.equal(metadata.openGraph.url, metadata.alternates.canonical);
+      assert.equal(metadata.openGraph.title, expectedTitle);
+      assert.equal(metadata.openGraph.description, metadata.description);
+      assert.deepEqual(metadata.openGraph.images, defaultOpenGraphImages());
+      assert.equal(metadata.twitter.card, "summary_large_image");
+      assert.equal(metadata.twitter.title, expectedTitle);
+      assert.equal(metadata.twitter.description, metadata.description);
+      assert.deepEqual(metadata.twitter.images, ["/og-image.jpg"]);
+    }
+  });
+
+  it("preserves the Seller Handbook's deliberate article card copy", () => {
+    const { metadata } = loadWithStubs("src/app/seller-handbook/page.tsx", {
+      "@/lib/siteMetadata": siteMetadata,
+    });
+
+    assert.equal(metadata.openGraph.type, "article");
+    assert.notEqual(metadata.openGraph.description, metadata.description);
+    assert.deepEqual(metadata.openGraph.images, defaultOpenGraphImages());
   });
 });
