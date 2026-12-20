@@ -38,7 +38,18 @@ test("Order history cursors reject malformed, extended and out-of-range state", 
   })).toString("base64url")), null);
   assert.throws(() => buildOrderHistoryCursor({
     direction: "newer",
-    page: 1001,
+    page: Number.MAX_SAFE_INTEGER + 1,
     boundary: { createdAtEpochMillis: 1, orderId: "order-1" },
   }), /cursor is invalid/);
+});
+
+test("a page label beyond 1,000 still represents one fixed-size keyset read", () => {
+  const value = {
+    direction: "older",
+    page: 1001,
+    boundary: { createdAtEpochMillis: 1, orderId: "order-1" },
+  };
+  const cursor = buildOrderHistoryCursor(value);
+  assert.deepEqual(parseOrderHistoryCursor(cursor), value);
+  assert.equal(parseOrderHistoryCursor(`${cursor}!`), null);
 });
