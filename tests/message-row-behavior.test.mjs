@@ -26,19 +26,22 @@ const row = (current) => ConversationListItem({
   inboxReturnPath: "/messages?tab=unread",
 });
 
-test("the already-open conversation is not a self-navigation and keeps an unconfirmed unread count", () => {
+test("the already-open conversation is not a self-navigation or its own unread prompt", () => {
   const tree = elements(row(true));
   assert.equal(tree.filter(node => node.type === "a").length, 0);
   assert.equal(tree.find(node => node.props?.["aria-current"] === "page")?.type, "div");
   const badge = tree.find(node => String(node.props?.className).includes("bg-red-600"));
-  assert.ok(badge);
-  assert.ok(React.Children.toArray(badge.props.children).includes(2));
+  assert.equal(badge, undefined);
 });
 
 test("another conversation remains a link to the preserved inbox view", () => {
-  const link = elements(row(false)).find(node => node.type === "a");
+  const tree = elements(row(false));
+  const link = tree.find(node => node.type === "a");
   assert.equal(link?.props.href, "/messages/conversation-1?returnTo=%2Fmessages%3Ftab%3Dunread");
   assert.equal(link?.props["aria-current"], undefined);
+  const badge = tree.find(node => String(node.props?.className).includes("bg-red-600"));
+  assert.ok(badge);
+  assert.ok(React.Children.toArray(badge.props.children).includes(2));
 });
 
 test("composition and repeated Enter events cannot send a message", () => {

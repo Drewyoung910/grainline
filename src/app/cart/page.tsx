@@ -838,13 +838,20 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
   }
 
-  async function findHeldCheckout(signal: AbortSignal) {
+  async function findHeldCheckout(
+    signal: AbortSignal,
+    { requireVerification = false }: { requireVerification?: boolean } = {},
+  ) {
     try {
       const res = await fetch("/api/cart/checkout/resume?open=1", {
         cache: "no-store",
         signal,
       });
       if (res.status === 401) return;
+      // This is a passive convenience check on page load. A transient read
+      // failure must not create a client-side payment hold; checkout creation
+      // remains the authority that refuses an actual duplicate.
+      if (!res.ok && !requireVerification) return;
       const group = res.ok ? cartResumeGroup(await res.json()) : null;
       const held = group
         ? heldCheckoutFromResume(group)
@@ -857,8 +864,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       router.replace("/cart", { scroll: false });
     } catch {
       if (signal.aborted || !routeActiveRef.current) return;
-      setHeldCheckout({ sellerIds: [], sessionIds: [], unverified: true });
-      setStep("review");
+      if (requireVerification) {
+        setHeldCheckout({ sellerIds: [], sessionIds: [], unverified: true });
+        setStep("review");
+        router.replace("/cart", { scroll: false });
+      }
     } finally {
       if (!signal.aborted) setCheckingHeldCheckout(false);
     }
@@ -1936,7 +1946,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setError(message);
       // Look the held checkout up again so its Continue and Cancel controls
       // appear; starting a new checkout cannot reach it.
-      if (missedHeldCheckout) void findHeldCheckout(routeSignal());
+      if (missedHeldCheckout) {
+        void findHeldCheckout(routeSignal(), { requireVerification: true });
+      }
     } finally {
       creatingSessionRef.current = false;
       setCreatingSession(false);
