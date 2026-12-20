@@ -37,7 +37,16 @@ function normalizeTerm(value: unknown): string | null {
 function normalizeHref(value: unknown): string | null {
   if (typeof value !== "string") return null;
   if (value.length > MAX_RECENT_SEARCH_HREF_LENGTH) return null;
-  return /^\/browse(?:\?[^\s]*)?$/.test(value) ? value : null;
+  if (!/^\/browse(?:\?[^\s#]*)?$/.test(value)) return null;
+
+  // Only destinations the current header can generate belong in its history.
+  // Reject inherited Browse state such as location, paging, sorting or tags.
+  const params = new URL(value, "https://browse.invalid").searchParams;
+  const allowed = new Set(["q", "category", "max", "type"]);
+  for (const key of params.keys()) {
+    if (!allowed.delete(key)) return null;
+  }
+  return value;
 }
 
 function normalizeEntry(value: unknown): RecentSearch | null {

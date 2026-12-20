@@ -204,6 +204,29 @@ describe("recent searches", () => {
     }
   });
 
+  it("does not replay inherited location, paging, sorting, tag, or duplicate query state", () => {
+    const key = "grainline:recent-searches";
+    const stored = (href) => loadRecentSearches(memoryStorage({ [key]: JSON.stringify([{ term: "desk", href }]) }))[0];
+    for (const extra of [
+      "lat=10&lng=20&radius=25",
+      "%6Cat=10",
+      "page=3",
+      "sort=newest",
+      "tag=old",
+      "q=other",
+      "max=30#map",
+    ]) {
+      assert.deepEqual(stored(`/browse?q=desk&${extra}`), { term: "desk", href: null });
+    }
+  });
+
+  it("replays every destination shape the current header can generate", () => {
+    const key = "grainline:recent-searches";
+    const href = "/browse?q=kitchen+table&category=KITCHEN&max=500&type=IN_STOCK";
+    const storage = memoryStorage({ [key]: JSON.stringify([{ term: "kitchen table", href }]) });
+    assert.deepEqual(loadRecentSearches(storage), [{ term: "kitchen table", href }]);
+  });
+
   it("survives corrupt or hostile stored data", () => {
     const key = "grainline:recent-searches";
     assert.deepEqual(loadRecentSearches(memoryStorage({ [key]: "{not json" })), []);
