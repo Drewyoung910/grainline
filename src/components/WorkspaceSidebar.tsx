@@ -8,6 +8,7 @@ import {
   Settings, Shield, Star, Store, Tag, User,
 } from "@/components/icons";
 import MediaImage from "@/components/MediaImage";
+import PhoneHeaderBar from "@/components/PhoneHeaderBar";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 import { avatarInitial } from "@/lib/avatarInitials";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
@@ -163,9 +164,10 @@ export default function WorkspaceSidebar({
           {displayName && <p className="min-w-0 truncate text-sm font-medium text-neutral-900">{displayName}</p>}
         </div>
       </div>
+      <PhoneHeaderBar className="relative z-30 -mx-4 sm:-mx-6">
       <nav
         aria-label={navLabel}
-        className="sticky under-site-header z-30 -mx-4 border-y border-[#2C1F1A]/10 bg-[#F7F5F0]/95 py-2 shadow-[0_8px_18px_-18px_rgba(44,31,26,0.65)] backdrop-blur-md sm:-mx-6 lg:hidden"
+        className="border-y border-[#2C1F1A]/10 bg-[#F7F5F0]/95 py-2 shadow-[0_8px_18px_-18px_rgba(44,31,26,0.65)] backdrop-blur-md lg:hidden"
       >
         <ScrollFadeRow
           scrollRef={phoneRowRef}
@@ -177,6 +179,7 @@ export default function WorkspaceSidebar({
           ))}
         </ScrollFadeRow>
       </nav>
+      </PhoneHeaderBar>
 
       {/* Desktop: reserved space keeps the links still while the name loads. */}
       <aside

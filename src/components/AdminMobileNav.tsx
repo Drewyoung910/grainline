@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, User, Star, MessageCircle } from "@/components/icons";
 import { isAdminNavItemActive } from "@/lib/adminNavState";
+import PhoneHeaderBar from "@/components/PhoneHeaderBar";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 
 type NavItem = {
@@ -57,9 +58,10 @@ export default function AdminMobileNav(counts: Counts) {
   }, [pathname]);
 
   return (
+    <PhoneHeaderBar className="relative z-40 shrink-0">
     <nav
       aria-label="Admin sections"
-      className="sticky under-site-header z-40 shrink-0 border-b border-stone-200/60 bg-[#F7F5F0]/90 backdrop-blur md:hidden"
+      className="border-b border-stone-200/60 bg-[#F7F5F0]/90 backdrop-blur md:hidden"
     >
       <ScrollFadeRow
         scrollRef={rowRef}
@@ -92,5 +94,6 @@ export default function AdminMobileNav(counts: Counts) {
         })}
       </ScrollFadeRow>
     </nav>
+    </PhoneHeaderBar>
   );
 }

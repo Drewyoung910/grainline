@@ -57,6 +57,7 @@ function adminModules() {
     "next/link": { __esModule: true, default: Link },
     "next/navigation": navigation,
     "@/components/icons": icons,
+    "@/components/PhoneHeaderBar": { __esModule: true, default: ({ className, children }) => React.createElement("div", { className }, children) },
     "@/components/ScrollFadeRow": { __esModule: true, default: ScrollFadeRow },
     "@/lib/adminNavState": loadModule("src/lib/adminNavState.ts"),
   };
@@ -140,7 +141,8 @@ describe("admin navigation current-page state (#1296)", () => {
     const mobileNav = source("src/components/AdminMobileNav.tsx");
     assert.match(mobileNav, /scrollRef=\{rowRef\}/);
     assert.match(mobileNav, /querySelector<HTMLElement>\('\[aria-current="page"\]'\)/);
-    assert.match(mobileNav, /sticky under-site-header/);
+    assert.match(mobileNav, /<PhoneHeaderBar className="relative z-40 shrink-0">\s*<nav/);
+    assert.doesNotMatch(mobileNav, /sticky/);
     assert.match(layout, /under-site-header md:sticky/);
     assert.match(layout, /md:max-h-\[calc\(100dvh-var\(--site-header-offset\)\)\]/);
     assert.match(layout, /className="min-w-0 flex-1 overflow-auto p-4 md:p-8"/);

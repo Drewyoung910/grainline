@@ -17,7 +17,7 @@ function nodes(tree) {
 // painting need a separate browser run; this history port proves only calls.
 function fixture(t, { url = "https://fixture.local/seller/oak?sort=recent&city=Austin", reduce = false, entries = sections } = {}) {
   const original = { window: globalThis.window, document: globalThis.document, now: Date.now };
-  const slots = [], effects = [], listeners = new Map(), timers = new Map(), frames = new Map(), pushes = [], scrolls = [], focus = [], sideways = [];
+  const slots = [], effects = [], listeners = new Map(), timers = new Map(), frames = new Map(), pushes = [], scrolls = [], focus = [], sideways = [], glides = [];
   let cursor = 0, dirty = false, tree, now = 1000, serial = 0;
   const location = new URL(url);
   const targets = new Map(entries.map(({ id }, index) => [id, {
@@ -64,6 +64,9 @@ function fixture(t, { url = "https://fixture.local/seller/oak?sort=recent&city=A
   globalThis.document = { getElementById: id => targets.get(id) ?? null, documentElement: { scrollHeight: 5000 }, activeElement: null };
   const Component = loadWithStubs(resolve(root, "src/components/SectionTabs.tsx"), {
     react: hooks, "react/jsx-runtime": jsx, "@/components/ScrollFadeRow": { default: "fade-row" },
+    "@/components/PhoneHeaderBar": { default: "phone-bar" },
+    // On phones this keeps the header and tabs in view while the page glides.
+    "@/lib/phoneHeader": { phoneHeader: { glide: () => glides.push(scrolls.length) } },
   }).default;
   let retired = false;
   function cleanup() {
@@ -88,7 +91,7 @@ function fixture(t, { url = "https://fixture.local/seller/oak?sort=recent&city=A
   }
   render();
   return {
-    tree: () => tree, render, location, pushes, scrolls, focus, sideways, timers, frames, listeners, cleanup,
+    tree: () => tree, render, location, pushes, scrolls, focus, sideways, glides, timers, frames, listeners, cleanup,
     active: () => nodes(tree).find(node => node.type === "a" && node.props["aria-current"] === "location")?.props.href,
     click(id, overrides = {}) {
       const anchor = nodes(tree).find(node => node.type === "a" && node.props.href === `#${id}`); assert.ok(anchor);
@@ -118,6 +121,7 @@ test("ordinary shop section activation records its fragment without losing pathn
   assert.equal(f.active(), "#about");
   assert.deepEqual(f.scrolls, [{ id: "about", options: { behavior: "smooth", block: "start" } }]);
   assert.deepEqual(f.focus, [{ id: "about", options: { preventScroll: true } }]);
+  assert.deepEqual(f.glides, [0], "the header is told once, before the page moves");
 });
 test("keyboard-generated primary activation shares the fragment/focus behavior", t => {
   const f = fixture(t); f.click("policies", { detail: 0 });
