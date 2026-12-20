@@ -4477,6 +4477,13 @@ describe("database grant inventory guardrails", () => {
 
   it("derives the current runtime grant surface from schema and migrations", () => {
     const inventory = deriveGrantInventory();
+    const privateCommissionSourceInvariantMigrationPath =
+      "prisma/migrations/20261220010000_enforce_private_commission_source_limit/migration.sql";
+    const privateCommissionSourceInvariantPrepared = existsSync(
+      privateCommissionSourceInvariantMigrationPath,
+    ) && source(privateCommissionSourceInvariantMigrationPath).includes(
+      "CREATE FUNCTION public.grainline_checkout_reservation_private_commission_source_valid(",
+    );
     const privateMessageAttachmentsPrepared = existsSync(
       "prisma/migrations/20261208010000_prepare_private_message_attachments/migration.sql",
     );
@@ -5193,6 +5200,9 @@ describe("database grant inventory guardrails", () => {
       ...CHECKOUT_STOCK_RESERVATION_CANDIDATE_FUNCTIONS.map(
         (entry) => entry.name,
       ).filter((name) => name !== "grainline_stripe_webhook_begin"),
+      ...(privateCommissionSourceInvariantPrepared
+        ? ["grainline_checkout_reservation_private_commission_source_valid"]
+        : []),
       ...(conversationMessageAuthorityPrepared
         ? CONVERSATION_MESSAGE_AUTHORITY_FUNCTIONS.map((entry) => entry.name)
         : []),
@@ -5343,6 +5353,7 @@ describe("database grant inventory guardrails", () => {
         + (stripeWebhookEventRlsActivationExpected(inventory) ? 1 : 0)
         + (clerkWebhookEventRlsActivationExpected(inventory) ? 1 : 0)
         + CHECKOUT_STOCK_RESERVATION_CANDIDATE_FUNCTIONS.length
+        + Number(privateCommissionSourceInvariantPrepared)
         + SELLER_PAYOUT_EVENT_CANDIDATE_FUNCTION_NAMES.length
         + (sellerProfilePrivateCallerTransitionsPresent
           ? sellerProfilePrivateCallerTransitionFunctionNames.length
@@ -5413,6 +5424,15 @@ describe("database grant inventory guardrails", () => {
       1,
       "semantic duplicate revokes must collapse across SQL formatting changes",
     );
+    if (privateCommissionSourceInvariantPrepared) {
+      assert.equal(
+        inventory.publicRevokes.some((statement) => statement.includes(
+          "public.grainline_checkout_reservation_private_commission_source_valid(jsonb)",
+        )),
+        true,
+        "private commission source validator must revoke PUBLIC execution",
+      );
+    }
     assert.ok(inventory.publicRevokes.includes(
       "REVOKE ALL ON FUNCTION public.grainline_saved_search_delete_one(text, text) FROM PUBLIC",
     ));

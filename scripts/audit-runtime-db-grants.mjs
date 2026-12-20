@@ -906,6 +906,7 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   "grainline_order_item_seller_key_complete",
   "grainline_order_seller_key_assert",
   "grainline_order_seller_key_complete",
+  "grainline_checkout_reservation_private_commission_source_valid",
   "grainline_order_seller_payout_eligibility_project",
   "grainline_user_clerk_lifecycle_repair_enqueue",
   "grainline_user_clerk_lifecycle_claim",
