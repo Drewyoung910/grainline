@@ -132,6 +132,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
+      - name: Isolate private commission source invariant from historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv prisma/migrations/20261220010000_enforce_private_commission_source_limit \
+            "$RUNNER_TEMP/private-commission-source-invariant"
       - name: Isolate private message attachments from historical release guards
         shell: bash
         run: |
@@ -7388,6 +7394,12 @@ jobs:
           mv "$RUNNER_TEMP/private-message-attachments" \
             prisma/migrations/20261208010000_prepare_private_message_attachments
           echo "PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore private commission source invariant after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/private-commission-source-invariant" \
+            prisma/migrations/20261220010000_enforce_private_commission_source_limit
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |

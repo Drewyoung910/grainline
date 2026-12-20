@@ -1871,9 +1871,11 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
       path.join(sellerPublicTestHolding, "db-grant-inventory.test.mjs"),
     );
     rmSync(path.join(root, "tests", "db-grant-inventory.test.mjs"));
+    execFileSync("bash", ["-c", bashBody("Isolate private commission source invariant from historical release guards")], { cwd: root, env: scriptEnv });
     if (privateMessageAttachmentsPresent) {
       execFileSync("bash", ["-c", bashBody("Isolate private message attachments from historical release guards")], { cwd: root, env: scriptEnv });
     }
+    execFileSync("bash", ["-c", bashBody("Isolate usability read projections from historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate email eligibility lock-order correction until historical release guards pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate email outbox contract correction until historical release guards pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate email provider/eligibility fence until historical release guards pass")], { cwd: root, env: scriptEnv });
@@ -2049,9 +2051,11 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Restore email provider/eligibility fence after historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Restore email outbox contract correction after historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Restore email eligibility lock-order correction after historical release guards")], { cwd: root, env: scriptEnv });
+    execFileSync("bash", ["-c", bashBody("Restore usability read projections after historical release guards")], { cwd: root, env: scriptEnv });
     if (privateMessageAttachmentsPresent) {
       execFileSync("bash", ["-c", bashBody("Restore private message attachments after historical release guards")], { cwd: root, env: scriptEnv });
     }
+    execFileSync("bash", ["-c", bashBody("Restore private commission source invariant after historical release guards")], { cwd: root, env: scriptEnv });
     for (const [index, relative] of trackedPaths.entries()) {
       if (relative !== catalogPath) assert.equal(hash(relative), original[index], relative);
     }
