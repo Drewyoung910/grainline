@@ -4158,7 +4158,8 @@ Hero behavior:
   solid footer cream (`#EFEAE0`, as are `html`, `body` and the phone
   `themeColor`) with a soft shadow and espresso logo and icons; the homepage
   photo starts under it. It scrolls off with the page and scrolls back in as
-  soon as the visitor scrolls up (`PhoneHeaderFrame`). The browser does that
+  soon as the visitor scrolls up (`PhoneHeaderFrame`). At the top of the page
+  it is plain content with nothing pinned. Further down the browser does that
   movement: the header sticks inside a track that ends at its resting place,
   and script only moves that place while the header is hidden or at the edge.
   Do not animate it or re-render React mid-scroll. iOS Safari paints a solid

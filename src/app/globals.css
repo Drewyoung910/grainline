@@ -380,8 +380,7 @@
   top: var(--site-header-offset);
 }
 
-/* The phone header's boxes: see PhoneHeaderFrame. These are also the right
-   positions at the top of the page, so nothing waits for script. */
+/* The phone header's boxes: see PhoneHeaderFrame. */
 .phone-header-frame,
 .phone-header-track,
 .phone-header-pin {
@@ -406,33 +405,42 @@
     flex-shrink: 0;
     height: var(--site-header-offset);
   }
-  .phone-header-track {
+  /* In its place at the top of the page: ordinary content, nothing pinned. */
+  .phone-header-pin > * {
+    padding-top: var(--phone-header-gap);
+  }
+  [data-track] > .phone-header-track,
+  [data-held] > .phone-header-track {
     display: block;
     position: absolute;
     inset: 0 0 auto;
     z-index: 50;
-    height: var(--site-header-offset);
     pointer-events: none;
   }
-  .phone-header-pin {
+  /* Half the width of the header it carries: Safari ignores pinned boxes that
+     are not nearly as wide as the screen, even while they move. */
+  [data-track] > .phone-header-track > .phone-header-pin {
     display: block;
     position: sticky;
     top: var(--phone-header-gap);
-    /* Half the width of the header it carries: Safari ignores pinned boxes
-       that are not nearly as wide as the screen, even while they move. */
     margin: var(--phone-header-gap) 25% 0;
   }
-  .phone-header-pin > * {
-    margin-inline: -50%;
-    pointer-events: auto;
-  }
   [data-held] > .phone-header-track > .phone-header-pin {
+    display: block;
     position: fixed;
+    top: var(--phone-header-gap);
     inset-inline: 25%;
     margin: 0;
   }
+  [data-track] > .phone-header-track > .phone-header-pin > *,
+  [data-held] > .phone-header-track > .phone-header-pin > * {
+    margin-inline: -50%;
+    padding-top: 0;
+    pointer-events: auto;
+  }
   /* The cream in the gap and behind the clock: ordinary page content. */
-  .phone-header-bleed {
+  [data-track] > .phone-header-bleed,
+  [data-held] > .phone-header-bleed {
     display: block;
     position: absolute;
     inset-inline: 0;

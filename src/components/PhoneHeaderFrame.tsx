@@ -8,6 +8,13 @@ const TURN_PX = 8;
 const CLOCK_PX = 60;
 /** Cream kept above the header. Matches .phone-header-bleed in globals.css. */
 const BLEED_PX = 240;
+/** Phones draw a change about two frames after the scroll it answers: two more
+ *  steps of the current speed, plus what it gains while speeding up. The header
+ *  itself hides the first 40px of that, so ordinary scrolling needs no lead. */
+const leadFor = (step: number, previousStep: number) =>
+  Math.max(0, 2 * step + 3 * Math.max(0, step - previousStep) - 40);
+/** No scroll event for this long means the page has come to rest. */
+const REST_MS = 80;
 
 export type PhoneHeaderControls = {
   /** Keep the header on screen while a menu or search is open. */
@@ -20,6 +27,10 @@ export type PhoneHeaderControls = {
  * Below lg the header scrolls off with the page and scrolls back in as soon as
  * the visitor scrolls up, from anywhere. From lg up every box here is
  * `display: contents` and the header positions itself.
+ *
+ * At the top of the page the header is plain page content with nothing pinned
+ * anywhere, which is the only arrangement that also looks right there in iOS
+ * Safari. The rest applies once it has come back further down (`data-track`).
  *
  * The browser does all the moving. The header has one resting place in the
  * page, `y`, and sticks to the top of the screen above it (a sticky box in a
@@ -38,6 +49,11 @@ export type PhoneHeaderControls = {
  * clock is ordinary page content that travels with it. The header still crosses
  * that line on its way out, so the pinned box is also half as wide as the
  * header it carries: Safari skips pinned boxes well short of full width.
+ *
+ * That cream can't be pinned, so on a fast scroll up it is drawn where the
+ * screen was a moment ago, which would show it below the header. It is placed
+ * ahead by the distance the page is about to cover (`lead`), and put exactly in
+ * line again at rest.
  *
  * Positions are written to the DOM, not React state: re-rendering the header
  * in the middle of a scroll is what a hitch is made of.
@@ -69,15 +85,25 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
     let holding = false;
     let last = position();
     let turnedAt = last;
+    let step = 0;
+    let stepAt = 0;
     // Constant in practice, but the frame has no box from lg up.
     let height = 0;
 
-    const setY = (next: number) => {
-      if (next === y) return;
-      y = next;
-      // At the top the stylesheet's own values are the right ones.
-      track.style.height = y === 0 ? "" : `${y + height}px`;
-      bleed.style.top = y === 0 ? "" : `${y - BLEED_PX}px`;
+    let restTimer = 0;
+
+    const setLead = (lead: number) => {
+      window.clearTimeout(restTimer);
+      bleed.style.top = `${y - BLEED_PX - Math.round(lead)}px`;
+      if (lead > 0) restTimer = window.setTimeout(() => setLead(0), REST_MS);
+    };
+    const setY = (next: number, lead = 0) => {
+      if (next !== y) {
+        y = next;
+        track.style.height = `${y + height}px`;
+        frame.toggleAttribute("data-track", y > 0);
+      }
+      setLead(lead);
     };
     const setHeld = (next: boolean) => {
       held = next;
@@ -97,6 +123,11 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
         return;
       }
       height = frame.offsetHeight;
+      // A new gesture speeds up from nothing, not from the last one's speed.
+      const time = performance.now();
+      const previousStep = time - stepAt > REST_MS ? 0 : step;
+      step = Math.max(0, last - now);
+      stepAt = time;
       // Any menu in the header, not only the ones that call hold().
       const open = holding || !!frame.querySelector('[aria-expanded="true"]');
       if (open && (held || now <= y + height)) {
@@ -112,7 +143,8 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
           if (now > y + height + BLEED_PX) setY(0);
         } else if (now < last) {
           if (now < y) {
-            setY(now);
+            // Never past the top of the page, where the scroll stops dead.
+            setY(now, Math.min(now, leadFor(step, previousStep)));
           } else if (now > y + height + CLOCK_PX && turnedAt - now >= TURN_PX) {
             // Hidden: put it just out of view, so it scrolls in from here.
             setY(Math.max(0, now - height - CLOCK_PX));
@@ -152,6 +184,7 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
       window.removeEventListener("scroll", update);
       desktop.removeEventListener("change", update);
       controlsRef.current = null;
+      window.clearTimeout(restTimer);
       // The next page starts with the header in its place at the top.
       setHeld(false);
       setY(0);

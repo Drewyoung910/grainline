@@ -186,12 +186,15 @@ describe("homepage hero and header contracts", () => {
     assert.match(globals, /\.phone-header-frame,\s*\.phone-header-track,\s*\.phone-header-pin \{\s*display: contents;/);
     // iOS Safari paints a fixed strip behind the clock for anything full width
     // pinned 4px below the top edge, so the pinned box must start lower.
-    assert.match(globals, /\.phone-header-pin \{[^}]*position: sticky;[^}]*top: var\(--phone-header-gap\);/);
+    assert.match(globals, /\[data-track\] > \.phone-header-track > \.phone-header-pin \{[^}]*position: sticky;[^}]*top: var\(--phone-header-gap\);/);
+    // At the top of the page nothing may be pinned at all: plain content.
+    assert.match(frame, /frame\.toggleAttribute\("data-track", y > 0\);/);
+    assert.equal((globals.match(/position: (?:sticky|fixed);/g) ?? []).length, 2, "only while tracking or held");
     const gap = Number(globals.match(/--phone-header-gap: calc\(([\d.]+)rem \+ env\(safe-area-inset-top\)\);/)?.[1]) * 16;
     assert.ok(gap >= 10, "keep clear of the line Safari checks");
     // It still crosses that line while leaving, so it is also too narrow to count.
-    assert.match(globals, /\.phone-header-pin \{[^}]*margin: var\(--phone-header-gap\) 25% 0;/);
-    assert.match(globals, /\.phone-header-pin > \* \{\s*margin-inline: -50%;/);
+    assert.match(globals, /\[data-track\] > \.phone-header-track > \.phone-header-pin \{[^}]*margin: var\(--phone-header-gap\) 25% 0;/);
+    assert.match(globals, /\.phone-header-pin > \* \{\s*margin-inline: -50%;\s*padding-top: 0;/);
     assert.match(globals, /prefers-reduced-motion: reduce[\s\S]*\.phone-header-bleed,\s*\.phone-header-pin,\s*\.under-site-header,[\s\S]*animation: none !important/);
     const bleed = Number(frame.match(/const BLEED_PX = (\d+);/)?.[1]);
     assert.match(globals, new RegExp(`\\.phone-header-bleed \\{[^}]*top: -${bleed}px;[^}]*height: calc\\(${bleed}px \\+ var\\(--phone-header-gap\\)\\);[^}]*background: #EFEAE0;`));
