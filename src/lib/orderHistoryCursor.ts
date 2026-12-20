@@ -2,7 +2,9 @@ import type { OrderListCursor } from "@/lib/orderParticipantReadState";
 
 const MAX_CURSOR_LENGTH = 512;
 const MAX_EPOCH_MILLIS = 253402300799999;
-const MAX_PAGE = 1000;
+// Page is a display hint. Reads remain fixed-size and use the encoded keyset
+// boundary, so a deep history page does not create a larger database offset.
+const MAX_PAGE = Number.MAX_SAFE_INTEGER;
 const ORDER_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
 
 export type OrderHistoryDirection = "older" | "newer";
@@ -38,7 +40,7 @@ export function buildOrderHistoryCursor(value: OrderHistoryCursor) {
 export function parseOrderHistoryCursor(
   raw: string | string[] | undefined,
 ): OrderHistoryCursor | null {
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_CURSOR_LENGTH) {
+  if (typeof raw !== "string" || raw.length > MAX_CURSOR_LENGTH || !/^[A-Za-z0-9_-]+$/.test(raw)) {
     return null;
   }
   try {
