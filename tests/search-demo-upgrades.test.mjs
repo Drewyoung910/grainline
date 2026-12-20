@@ -489,11 +489,14 @@ describe("conversation snippets", async () => {
   it("names structured messages instead of showing their JSON", () => {
     assert.equal(formatSnippet("", null), "No messages yet");
     assert.equal(formatSnippet(null, null), "No messages yet");
-    assert.equal(formatSnippet('{"x":1}', "custom_order_request"), "Custom order request");
-    assert.equal(formatSnippet('{"x":1}', "custom_order_link"), "Custom listing ready");
-    assert.equal(formatSnippet('{"x":1}', "commission_interest_card"), "Interested in your commission");
+    assert.equal(formatSnippet('{"description":"Desk"}', "custom_order_request"), "Custom order request");
+    assert.equal(formatSnippet('{"listingId":"desk"}', "custom_order_link"), "Custom listing ready");
+    assert.equal(formatSnippet('{"commissionId":"request"}', "commission_interest_card"), "Interested in your commission");
     assert.equal(formatSnippet("https://cdn.example/a.jpg", null), "Photo");
     assert.equal(formatSnippet("https://cdn.example/a.pdf", null), "PDF");
+    assert.equal(formatSnippet('{"listingId":".."}', "custom_order_link"), "Custom listing link unavailable");
+    assert.equal(formatSnippet('{"x":1}', "commission_interest_card"), "Request details unavailable");
+    assert.equal(formatSnippet("broken", "custom_order_request"), "Request details unavailable");
     assert.equal(formatSnippet("Hello there", null), "Hello there");
   });
 });

@@ -119,3 +119,29 @@ it("preserves the lines and tabs in streamed text without restoring markup or co
   assert.equal(stream(legacy, "file"), legacy);
   assert.equal(stream("broken", "custom_order_link"), "");
 });
+
+it("stream and inbox keep the deletion marker even when the original kind remains", async () => {
+  const { formatSnippet } = await import("../src/lib/messageSnippet.ts");
+  for (const kind of ["file", "commission_interest_card", "custom_order_request", "custom_order_link"]) {
+    const message = {
+      id: "m",
+      senderId: "a",
+      recipientId: "b",
+      createdAt: "2026-12-10T00:00:00Z",
+      body: "[Message deleted]",
+      kind,
+    };
+    const [parsed] = parseThreadMessagesEvent(JSON.stringify({ type: "messages", messages: [message] }));
+    assert.equal(parsed.body, message.body);
+    assert.equal(formatSnippet(message.body, kind), message.body);
+  }
+});
+
+it("structured action ids must satisfy the public route contract", () => {
+  assert.equal(parseCommissionInterestMessageBody('{"commissionId":"request_1"}').commissionId, "request_1");
+  assert.equal(parseCustomOrderLinkMessageBody('{"listingId":"listing-1"}').listingId, "listing-1");
+  for (const id of [".", "..", "bad/id", "bad.id", "bad:id", "--slug"]) {
+    assert.equal(parseCommissionInterestMessageBody(JSON.stringify({ commissionId: id })).commissionId, undefined);
+    assert.equal(parseCustomOrderLinkMessageBody(JSON.stringify({ listingId: id })).listingId, undefined);
+  }
+});

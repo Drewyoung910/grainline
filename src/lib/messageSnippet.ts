@@ -1,4 +1,12 @@
-import { parseFileMessageBody } from "./messageBodies.ts";
+import {
+  DELETED_MESSAGE_BODY,
+  hasCommissionContext,
+  hasCustomRequestContext,
+  parseCommissionInterestMessageBody,
+  parseCustomOrderLinkMessageBody,
+  parseCustomOrderRequestMessageBody,
+  parseFileMessageBody,
+} from "./messageBodies.ts";
 
 function isImageUrl(s: string) {
   return /^https?:\/\/.+\.(png|jpe?g|gif|webp|avif)$/i.test(s.trim());
@@ -9,6 +17,22 @@ function isPdfUrl(s: string) {
 
 export function formatSnippet(body?: string | null, kind?: string | null) {
   const txt = (body ?? "").toString();
+  if (txt === DELETED_MESSAGE_BODY) return txt;
+  if (kind === "commission_interest_card") {
+    return hasCommissionContext(parseCommissionInterestMessageBody(txt))
+      ? "Interested in your commission"
+      : "Request details unavailable";
+  }
+  if (kind === "custom_order_request") {
+    return hasCustomRequestContext(parseCustomOrderRequestMessageBody(txt))
+      ? "Custom order request"
+      : "Request details unavailable";
+  }
+  if (kind === "custom_order_link") {
+    return parseCustomOrderLinkMessageBody(txt).listingId
+      ? "Custom listing ready"
+      : "Custom listing link unavailable";
+  }
   if (!txt) return "No messages yet";
 
   const f = parseFileMessageBody(txt.trim());
@@ -19,9 +43,6 @@ export function formatSnippet(body?: string | null, kind?: string | null) {
     return f.name ?? "Attachment";
   }
 
-  if (kind === "commission_interest_card") return "Interested in your commission";
-  if (kind === "custom_order_request") return "Custom order request";
-  if (kind === "custom_order_link") return "Custom listing ready";
   // A file the parser refuses, such as one on a retired host, is stored JSON.
   if (kind === "file") return "Attachment";
 
