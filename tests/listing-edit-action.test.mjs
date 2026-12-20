@@ -166,9 +166,13 @@ const validForm = {
   title: "Walnut desk",
   description: "A desk",
   price: "100",
+  category: "",
   listingType: "MADE_TO_ORDER",
   tagsJson: "[]",
   variantGroupsJson: "[]",
+  productLengthIn: "",
+  productWidthIn: "",
+  productHeightIn: "",
 };
 
 test("a private custom listing with no photos can be saved, because photos are optional for it", async () => {

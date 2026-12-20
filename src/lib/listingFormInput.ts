@@ -169,7 +169,6 @@ export function listingDimensions(form: FormData): Result<Dimensions> {
     const key = `product${axis}In` as const;
     const entries = form.getAll(key);
     const raw = entries[0];
-    if (entries.length === 0) continue;
     if (entries.length !== 1 || typeof raw !== "string") {
       return { ok: false, error: `Enter the product ${axis.toLowerCase()} in inches or leave it blank.` };
     }

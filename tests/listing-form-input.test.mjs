@@ -89,7 +89,16 @@ test("listing inventory rejects ambiguous types and partial numeric strings", ()
 });
 
 test("listing dimensions accept blank or decimal inches and reject coercion or duplicates", () => {
-  assert.deepEqual(listingDimensions(form()), {
+  const emptyDimensions = [
+    ["productLengthIn", ""],
+    ["productWidthIn", ""],
+    ["productHeightIn", ""],
+  ];
+  const completeDimensions = (...entries) => {
+    const replaced = new Set(entries.map(([name]) => name));
+    return [...emptyDimensions.filter(([name]) => !replaced.has(name)), ...entries];
+  };
+  assert.deepEqual(listingDimensions(form(emptyDimensions)), {
     ok: true,
     value: { productLengthIn: null, productWidthIn: null, productHeightIn: null },
   });
@@ -103,11 +112,13 @@ test("listing dimensions accept blank or decimal inches and reject coercion or d
   });
 
   for (const entries of [
-    [["productLengthIn", "12in"]],
-    [["productLengthIn", "1e3"]],
-    [["productLengthIn", "-1"]],
-    [["productLengthIn", "Infinity"]],
-    [["productLengthIn", "12"], ["productLengthIn", "13"]],
+    [],
+    [["productLengthIn", ""], ["productWidthIn", ""]],
+    completeDimensions(["productLengthIn", "12in"]),
+    completeDimensions(["productLengthIn", "1e3"]),
+    completeDimensions(["productLengthIn", "-1"]),
+    completeDimensions(["productLengthIn", "Infinity"]),
+    completeDimensions(["productLengthIn", "12"], ["productLengthIn", "13"]),
   ]) {
     assert.equal(listingDimensions(form(entries)).ok, false);
   }
