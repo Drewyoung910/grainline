@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 const migrationPath =
+  process.env.PRIVATE_COMMISSION_SOURCE_INVARIANT_MIGRATION_PATH?.trim() ||
   "prisma/migrations/20261220010000_enforce_private_commission_source_limit/migration.sql";
 const migration = readFileSync(migrationPath, "utf8");
+const ciWorkflow = readFileSync(".github/workflows/ci.yml", "utf8");
 
 describe("private commission checkout source invariant", () => {
   it("adds one narrow immutable validator without rewriting checkout authorities", () => {
@@ -40,6 +42,17 @@ describe("private commission checkout source invariant", () => {
     assert.match(
       migration,
       /NOT \(p_source_snapshot \? 'item'\)[\s\S]*NOT \(p_source_snapshot \? 'items'\)/,
+    );
+  });
+
+  it("keeps the sealed source readable while historical guards isolate it", () => {
+    assert.match(
+      ciWorkflow,
+      /PRIVATE_COMMISSION_SOURCE_INVARIANT_MIGRATION_PATH=\$RUNNER_TEMP\/private-commission-source-invariant\/migration\.sql/,
+    );
+    assert.match(
+      ciWorkflow,
+      /PRIVATE_COMMISSION_SOURCE_INVARIANT_MIGRATION_PATH=" >> "\$GITHUB_ENV"/,
     );
   });
 });

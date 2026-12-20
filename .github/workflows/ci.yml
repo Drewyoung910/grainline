@@ -138,6 +138,7 @@ jobs:
           set -euo pipefail
           mv prisma/migrations/20261220010000_enforce_private_commission_source_limit \
             "$RUNNER_TEMP/private-commission-source-invariant"
+          echo "PRIVATE_COMMISSION_SOURCE_INVARIANT_MIGRATION_PATH=$RUNNER_TEMP/private-commission-source-invariant/migration.sql" >> "$GITHUB_ENV"
       - name: Isolate private message attachments from historical release guards
         shell: bash
         run: |
@@ -7400,6 +7401,7 @@ jobs:
           set -euo pipefail
           mv "$RUNNER_TEMP/private-commission-source-invariant" \
             prisma/migrations/20261220010000_enforce_private_commission_source_limit
+          echo "PRIVATE_COMMISSION_SOURCE_INVARIANT_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |

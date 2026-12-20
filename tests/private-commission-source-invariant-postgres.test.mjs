@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-const migration = readFileSync(
-  "prisma/migrations/20261220010000_enforce_private_commission_source_limit/migration.sql",
-  "utf8",
-);
+const migrationPath =
+  process.env.PRIVATE_COMMISSION_SOURCE_INVARIANT_MIGRATION_PATH?.trim() ||
+  "prisma/migrations/20261220010000_enforce_private_commission_source_limit/migration.sql";
+const migration = readFileSync(migrationPath, "utf8");
 
 function listing({
   id,
