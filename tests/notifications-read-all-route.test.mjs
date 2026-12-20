@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as requestBody from "../src/lib/requestBody.ts";
 
 const require = createRequire(import.meta.url);
 const path = "src/app/api/notifications/read-all/route.ts";
@@ -25,10 +26,7 @@ function fixture(body) {
         return { count: ids.length };
       },
     },
-    "@/lib/requestBody": {
-      readOptionalBoundedJson: async () => body,
-      isRequestBodyTooLargeError: () => false,
-    },
+    "@/lib/requestBody": requestBody,
     "@/lib/privateResponse": {
       privateJson: (json, init) => Response.json(json, init),
       privateResponse: (response) => response,
@@ -43,7 +41,13 @@ function fixture(body) {
     exports, Response, Array, Set,
     require: (name) => dependencies[name],
   }, { filename: path });
-  return { state, post: () => exports.POST(new Request("https://example.test/x", { method: "POST" })) };
+  return {
+    state,
+    post: (raw = JSON.stringify(body)) => exports.POST(new Request("https://example.test/x", {
+      method: "POST",
+      body: raw,
+    })),
+  };
 }
 
 test("a JSON null body is a 400, not a 500", async () => {
@@ -68,4 +72,20 @@ test("no list still means all, and a real list means those", async () => {
   const some = fixture({ ids: ["a", "a", "b"] });
   assert.equal((await some.post()).status, 200);
   assert.deepEqual([...some.state.marked[0].ids], ["a", "b"]);
+});
+
+test("malformed selections cannot expand to the whole inbox", async () => {
+  const subject = fixture();
+  for (const raw of ['{"ids":', " ", '{"id":"one"}', '{"ids":[]}', '{"ids":[" "]}', '{"ids":["a\\u0000b"]}', "\ufeff"]) {
+    assert.equal((await subject.post(raw)).status, 400, raw);
+  }
+  assert.equal((await subject.post("x".repeat(16_385))).status, 413);
+  assert.deepEqual(subject.state.marked, []);
+});
+
+test("zero-byte requests retain the explicit mark-all contract", async () => {
+  const subject = fixture();
+  assert.equal((await subject.post("")).status, 200);
+  assert.equal(subject.state.marked.length, 1);
+  assert.deepEqual([...subject.state.marked[0].ids], []);
 });

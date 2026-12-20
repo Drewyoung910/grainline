@@ -312,10 +312,14 @@ export default function BuyNowCheckoutModal({
     const timeout = setTimeout(() => {
       if (requestId !== resumeSessionRequestRef.current) return;
       controller.abort();
-      setResumeFailed(true);
+      if (resumeOnlyRef.current || processingId) setResumeFailed(true);
       setCheckingPayment(false);
       setResumingSession(false);
     }, 35_000);
+    // A failed passive lookup must not strand a fresh purchase. Once the
+    // server has identified a held/processing payment, or a successful reply
+    // is internally contradictory, keep the existing fail-closed recovery UI.
+    let receivedSuccessfulResponse = false;
 
     void fetch(
       `/api/cart/checkout/single/resume?listingId=${encodeURIComponent(listingId)}`,
@@ -326,6 +330,7 @@ export default function BuyNowCheckoutModal({
       },
     )
       .then(async (response) => {
+        receivedSuccessfulResponse = response.ok;
         const data = await response.json();
         if (!response.ok)
           throw new Error(data?.error || "Could not resume checkout.");
@@ -386,7 +391,10 @@ export default function BuyNowCheckoutModal({
       })
       .catch(() => {
         if (!controller.signal.aborted && mountedRef.current && isOpenRef.current &&
-            requestId === resumeSessionRequestRef.current) setResumeFailed(true);
+            requestId === resumeSessionRequestRef.current &&
+            (resumeOnlyRef.current || processingId || receivedSuccessfulResponse)) {
+          setResumeFailed(true);
+        }
       })
       .finally(() => {
         clearTimeout(timeout);

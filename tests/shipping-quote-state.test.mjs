@@ -44,6 +44,14 @@ describe("shipping quote state helpers", () => {
 
   it("drops malformed or extreme provider shipping amounts before signing", () => {
     assert.equal(safeProviderShippingCents("12.345"), 1235);
+    assert.equal(safeProviderShippingCents("1.005"), 101);
+    assert.equal(safeProviderShippingCents(1.005), 101);
+    assert.equal(safeProviderShippingCents(" 1.005 "), 101);
+    assert.equal(safeProviderShippingCents("1.004999999999999999"), 100);
+    assert.equal(safeProviderShippingCents("0.005"), 1);
+    assert.equal(safeProviderShippingCents("0.004"), null);
+    assert.equal(safeProviderShippingCents("4999.995"), 500000);
+    assert.equal(safeProviderShippingCents("5000.005"), null);
     assert.equal(safeProviderShippingCents(0), 0);
     assert.equal(safeProviderShippingCents("0"), 0);
     assert.equal(safeProviderShippingCents("-1"), null);
