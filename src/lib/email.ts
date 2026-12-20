@@ -135,6 +135,22 @@ function fmtDate(d: Date | string | null | undefined): string {
   return new Date(d).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }
 
+// The estimate is fixed at checkout. A structured outbox job may be retried
+// days later, so its display decision must use the durable enqueue time rather
+// than whichever worker happens to render the retry.
+function deliveryEstimateRow(estimate: Date | null | undefined, recordedAt: Date) {
+  if (!estimate || !Number.isFinite(estimate.getTime()) || deliveryEstimatePassed(estimate, recordedAt)) {
+    return "";
+  }
+  const day = estimate.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+  return `<p style="font-size:13px;color:#6B6A66;margin:8px 0 16px;"><strong>Delivery estimate at checkout:</strong> ${day} (UTC)</p>`;
+}
+
 function normalizeTrackingCarrier(carrier: string | null | undefined) {
   const normalized = normalizeUserText(carrier ?? "").trim().toUpperCase();
   if (normalized === "UPS") return "UPS";
@@ -157,8 +173,8 @@ function btn(label: string, url: string): string {
   return `<p style="margin:20px 0 0;"><a href="${escapeUrlAttribute(url)}" style="display:inline-block;background:#2C1F1A;color:#FBF8F3;text-decoration:none;padding:12px 28px;border-radius:999px;font-size:14px;font-weight:600;">${esc(label)}</a></p>`;
 }
 
-function baseTemplate(title: string, body: string): string {
-  const year = new Date().getFullYear();
+function baseTemplate(title: string, body: string, recordedAt = new Date()): string {
+  const year = recordedAt.getUTCFullYear();
   return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -442,7 +458,7 @@ export function renderOrderConfirmedBuyerEmail(opts: {
   items: { title: string; quantity: number; priceCents: number }[];
   multiSellerCheckout?: boolean;
   isPickup?: boolean;
-}) {
+}, recordedAt = new Date()) {
   const { order, buyer, seller, items } = opts;
   const name = buyer.name || "there";
   const sellerName = seller.displayName || "your maker";
@@ -454,14 +470,14 @@ export function renderOrderConfirmedBuyerEmail(opts: {
     .join(", ");
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order from <strong>${esc(sellerName)}</strong> is being prepared.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, we confirmed your order from <strong>${esc(sellerName)}</strong>.</p>
     ${itemTable(items, order.currency)}
     ${totalsTable(order)}
     <p style="font-size:13px;color:#6B6A66;margin:0 0 8px;"><strong>Order:</strong> #${esc(shortId(order.id))}</p>
     ${opts.isPickup
-      ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;"><strong>Local pickup:</strong> we'll email you when it's ready, and you can message ${esc(sellerName)} to arrange a time.</p>`
+      ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;"><strong>Local pickup:</strong> check your order for pickup status and message ${esc(sellerName)} to arrange a time.</p>`
       : `${address ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 8px;"><strong>Shipping to:</strong> ${esc(address)}</p>` : ""}
-    ${order.estimatedDeliveryDate ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}`}
+    ${deliveryEstimateRow(order.estimatedDeliveryDate, recordedAt)}`}
     ${opts.multiSellerCheckout ? `<p style="font-size:12px;color:#6B6A66;margin:0 0 16px;">If you checked out with pieces from more than one maker, each maker is handled as a separate order.</p>` : ""}
     ${btn("View your order", orderUrl)}
   `;
@@ -469,7 +485,7 @@ export function renderOrderConfirmedBuyerEmail(opts: {
   return {
     to: buyer.email,
     subject: `Your Grainline order is confirmed${orderSubjectSuffix(order.id)}`,
-    html: baseTemplate("Order Confirmed", body),
+    html: baseTemplate("Order Confirmed", body, recordedAt),
   };
 }
 
@@ -488,26 +504,28 @@ export function renderOrderConfirmedSellerEmail(opts: {
   seller: { displayName?: string | null; email: string };
   items: { title: string; quantity: number; priceCents: number }[];
   isPickup?: boolean;
-}) {
+}, recordedAt = new Date()) {
   const { order, buyer, seller, items } = opts;
   const buyerName = buyer.name || "A buyer";
   const sellerName = seller.displayName || "there";
   const orderUrl = `${APP_URL}/dashboard/sales/${order.id}`;
+  const deadlineLabel = opts.isPickup ? "Ready by" : "Ship by";
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(sellerName)}, <strong>${esc(buyerName)}</strong> just purchased from your shop!</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(sellerName)}, <strong>${esc(buyerName)}</strong> placed an order with your shop.</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 8px;"><strong>Order:</strong> #${esc(shortId(order.id))}</p>
     ${itemTable(items, order.currency)}
     ${totalsTable(order)}
     ${opts.isPickup ? `<p style="font-size:13px;color:#6B6A66;margin:8px 0;"><strong>Local pickup:</strong> the buyer will collect this order.</p>` : ""}
-    ${order.processingDeadline ? `<p style="font-size:13px;color:#6B6A66;margin:8px 0 16px;"><strong>${opts.isPickup ? "Ready by" : "Ship by"}:</strong> ${fmtDate(order.processingDeadline)}</p>` : ""}
+    ${order.processingDeadline ? `<p style="font-size:13px;color:#6B6A66;margin:8px 0 16px;"><strong>${order.processingDeadline < recordedAt ? "Original deadline" : deadlineLabel}:</strong> ${fmtDate(order.processingDeadline)}</p>` : ""}
+    <p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">Check the latest order status before shipping or arranging pickup.</p>
     ${btn("View order details", orderUrl)}
   `;
 
   return {
     to: seller.email,
     subject: `New sale on Grainline${orderSubjectSuffix(order.id)}`,
-    html: baseTemplate("You sold something", body),
+    html: baseTemplate("You sold something", body, recordedAt),
   };
 }
 
@@ -516,7 +534,7 @@ export function renderOrderShippedEmail(opts: {
   buyer: { name?: string | null; email: string };
   carrier?: string | null;
   trackingNumber?: string | null;
-}) {
+}, recordedAt = new Date()) {
   const { order, buyer, carrier, trackingNumber } = opts;
   const name = buyer.name || "there";
   const orderUrl = `${APP_URL}/dashboard/orders/${order.id}`;
@@ -529,17 +547,18 @@ export function renderOrderShippedEmail(opts: {
       : "";
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order is on its way.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your maker marked your order as shipped.</p>
     ${trackingSection}
-    ${order.estimatedDeliveryDate && !deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? `<p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}
+    <p style="font-size:13px;color:#6B6A66;margin:0 0 8px;">Tracking updates may start after the first carrier scan.</p>
+    ${deliveryEstimateRow(order.estimatedDeliveryDate, recordedAt)}
     <p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;">When it arrives, please confirm delivery on your order page.</p>
     ${btn("View order", orderUrl)}
   `;
 
   return {
     to: buyer.email,
-    subject: `Your piece is on its way${orderSubjectSuffix(order.id)}`,
-    html: baseTemplate("Your order has shipped", body),
+    subject: `Order marked as shipped${orderSubjectSuffix(order.id)}`,
+    html: baseTemplate("Order marked as shipped", body, recordedAt),
   };
 }
 
@@ -547,22 +566,22 @@ export function renderReadyForPickupEmail(opts: {
   order: { id: string };
   buyer: { name?: string | null; email: string };
   seller: { displayName?: string | null };
-}) {
+}, recordedAt = new Date()) {
   const { order, buyer, seller } = opts;
   const name = buyer.name || "there";
   const sellerName = seller.displayName || "your maker";
   const orderUrl = `${APP_URL}/dashboard/orders/${order.id}`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order from <strong>${esc(sellerName)}</strong> is ready to pick up.</p>
-    <p style="font-size:14px;line-height:1.6;color:#6B6A66;margin:0 0 16px;">Message ${esc(sellerName)} to arrange a time. You can start from your order page.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, <strong>${esc(sellerName)}</strong> marked your order ready for pickup.</p>
+    <p style="font-size:14px;line-height:1.6;color:#6B6A66;margin:0 0 16px;">Check your order before traveling. Message ${esc(sellerName)} to arrange a time.</p>
     ${btn("View order details", orderUrl)}
   `;
 
   return {
     to: buyer.email,
-    subject: `Your order is ready for pickup${orderSubjectSuffix(order.id)}`,
-    html: baseTemplate("Ready for Pickup", body),
+    subject: `Order marked ready for pickup${orderSubjectSuffix(order.id)}`,
+    html: baseTemplate("Ready for Pickup", body, recordedAt),
   };
 }
 

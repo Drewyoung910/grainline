@@ -269,7 +269,7 @@ export function renderStructuredEmailOutboxClaim(
         seller: { displayName: payload.sellerDisplayName },
         items: payload.items,
         multiSellerCheckout: payload.multiSellerCheckout,
-      });
+      }, claim.createdAt);
     }
     case "order_confirmed_seller": {
       const payload = schemas.order_confirmed_seller.parse(claim.payload);
@@ -287,7 +287,7 @@ export function renderStructuredEmailOutboxClaim(
         buyer: { name: payload.buyerName },
         seller: { displayName: payload.sellerDisplayName, email: to },
         items: payload.items,
-      });
+      }, claim.createdAt);
     }
     case "first_sale_congrats": {
       const payload = schemas.first_sale_congrats.parse(claim.payload);
@@ -382,7 +382,7 @@ export function renderStructuredEmailOutboxClaim(
         buyer: { name: payload.buyerName, email: to },
         carrier: payload.carrier,
         trackingNumber: payload.trackingNumber,
-      });
+      }, claim.createdAt);
     }
     case "ready_for_pickup": {
       const payload = schemas.ready_for_pickup.parse(claim.payload);
@@ -390,7 +390,7 @@ export function renderStructuredEmailOutboxClaim(
         order: { id: payload.orderId },
         buyer: { name: payload.buyerName, email: to },
         seller: { displayName: payload.sellerDisplayName },
-      });
+      }, claim.createdAt);
     }
   }
 }

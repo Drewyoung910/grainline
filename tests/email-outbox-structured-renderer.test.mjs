@@ -182,6 +182,41 @@ describe("structured email outbox renderer", () => {
     }
   });
 
+  it("anchors retry-sensitive order copy to the durable job time", () => {
+    const beforeEstimate = new Date("2025-10-25T12:00:00.000Z");
+    const afterDeadline = new Date("2026-11-03T12:00:00.000Z");
+    const historicalBuyerPayload = {
+      ...payloads.order_confirmed_buyer,
+      estimatedDeliveryDate: "2025-11-02T12:00:00.000Z",
+    };
+    const historicalShippedPayload = {
+      ...payloads.order_shipped,
+      estimatedDeliveryDate: "2025-11-02T12:00:00.000Z",
+    };
+
+    const buyer = renderStructuredEmailOutboxClaim(claim(
+      "order_confirmed_buyer",
+      historicalBuyerPayload,
+      { createdAt: beforeEstimate },
+    ));
+    const shipped = renderStructuredEmailOutboxClaim(claim(
+      "order_shipped",
+      historicalShippedPayload,
+      { createdAt: beforeEstimate },
+    ));
+    const seller = renderStructuredEmailOutboxClaim(claim(
+      "order_confirmed_seller",
+      payloads.order_confirmed_seller,
+      { createdAt: afterDeadline },
+    ));
+
+    for (const rendered of [buyer, shipped]) {
+      assert.match(rendered.html, /Delivery estimate at checkout:<\/strong> November 2, 2025 \(UTC\)/);
+      assert.match(rendered.html, /© 2025 Grainline LLC/);
+    }
+    assert.match(seller.html, /Original deadline:<\/strong> November 2, 2026/);
+  });
+
   it("derives the case-message destination from a closed recipient-side enum", () => {
     const buyer = renderStructuredEmailOutboxClaim(claim("case_message", payloads.case_message));
     assert.equal(viewConversationUrl(buyer.html).pathname, "/dashboard/orders/order-1");
