@@ -39,7 +39,13 @@ function stringArrayField(form: FormData, name: string): string[] | null {
 export function listingCreationPhotos(form: FormData): ListingCreationPhotosResult {
   const legacy = form.getAll("imageUrls");
   const hasJsonTransport = PHOTO_JSON_FIELDS.some((name) => form.has(name));
-  if (legacy.length > 0 && !hasJsonTransport) {
+  if (!hasJsonTransport) {
+    if (legacy.length === 0) {
+      return {
+        ok: true,
+        value: { imageUrls: [], imageOriginalUrls: [], imageAltTexts: [] },
+      };
+    }
     if (!legacy.every((value): value is string => typeof value === "string" && Boolean(value.trim()))) {
       return INVALID_PHOTO_FIELDS;
     }

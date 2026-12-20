@@ -51,7 +51,13 @@ test("listing creation distinguishes an explicit empty photo set from damaged fi
     assert.equal(listingCreationPhotos(form({ ...empty, ...patch })).ok, false);
   }
 
-  assert.equal(listingCreationPhotos(new FormData()).ok, false);
+  // A custom-listing form opened before this JSON transport shipped can submit
+  // no photo fields at all. Photos are optional there, so preserve the legacy
+  // empty set; the ordinary listing action still enforces at least one photo.
+  assert.deepEqual(listingCreationPhotos(new FormData()), {
+    ok: true,
+    value: { imageUrls: [], imageOriginalUrls: [], imageAltTexts: [] },
+  });
   assert.equal(listingCreationPhotos(form({ ...empty, imageUrls: "legacy" })).ok, false);
 
   const repeated = form(empty);
