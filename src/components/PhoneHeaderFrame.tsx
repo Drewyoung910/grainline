@@ -8,11 +8,12 @@ const TURN_PX = 8;
 const CLOCK_PX = 60;
 /** Cream kept above the header. Matches .phone-header-bleed in globals.css. */
 const BLEED_PX = 240;
-/** Phones draw a change about two frames after the scroll it answers: two more
- *  steps of the current speed, plus what it gains while speeding up. The header
- *  itself hides the first 40px of that, so ordinary scrolling needs no lead. */
+/** A change is drawn a little after the scroll it answers: about one more step
+ *  of the current speed, plus what it gains while speeding up. The header itself
+ *  hides the first 40px of that, so ordinary scrolling needs no lead. Too much
+ *  is worse than too little: it shows the page behind the clock. */
 const leadFor = (step: number, previousStep: number) =>
-  Math.max(0, 2 * step + 3 * Math.max(0, step - previousStep) - 40);
+  Math.max(0, 1.3 * step + Math.max(0, step - previousStep) - 40);
 /** No scroll event for this long means the page has come to rest. */
 const REST_MS = 80;
 
@@ -53,7 +54,8 @@ export type PhoneHeaderControls = {
  * That cream can't be pinned, so on a fast scroll up it is drawn where the
  * screen was a moment ago, which would show it below the header. It is placed
  * ahead by the distance the page is about to cover (`lead`), and put exactly in
- * line again at rest.
+ * line again at rest. The header also carries a little cream of its own, so no
+ * gap can open next to it whatever the timing.
  *
  * Positions are written to the DOM, not React state: re-rendering the header
  * in the middle of a scroll is what a hitch is made of.

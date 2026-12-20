@@ -438,6 +438,29 @@
     padding-top: 0;
     pointer-events: auto;
   }
+  /* Cream fixed to the header's own top edge, so nothing can open between the
+     two at any speed. It leaves out 3px around the line Safari checks, 4px
+     below the top of the screen; the cream below shows through there. */
+  [data-track] > .phone-header-track > .phone-header-pin > *::before,
+  [data-track] > .phone-header-track > .phone-header-pin > *::after,
+  [data-held] > .phone-header-track > .phone-header-pin > *::before,
+  [data-held] > .phone-header-track > .phone-header-pin > *::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    background: #EFEAE0;
+    pointer-events: none;
+  }
+  [data-track] > .phone-header-track > .phone-header-pin > *::before,
+  [data-held] > .phone-header-track > .phone-header-pin > *::before {
+    top: calc(5.5px - var(--phone-header-gap));
+    height: calc(var(--phone-header-gap) - 5px);
+  }
+  [data-track] > .phone-header-track > .phone-header-pin > *::after,
+  [data-held] > .phone-header-track > .phone-header-pin > *::after {
+    top: calc(-77.5px - var(--phone-header-gap));
+    height: 80px;
+  }
   /* The cream in the gap and behind the clock: ordinary page content. */
   [data-track] > .phone-header-bleed,
   [data-held] > .phone-header-bleed {

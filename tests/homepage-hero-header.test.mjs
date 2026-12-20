@@ -192,6 +192,9 @@ describe("homepage hero and header contracts", () => {
     assert.equal((globals.match(/position: (?:sticky|fixed);/g) ?? []).length, 2, "only while tracking or held");
     const gap = Number(globals.match(/--phone-header-gap: calc\(([\d.]+)rem \+ env\(safe-area-inset-top\)\);/)?.[1]) * 16;
     assert.ok(gap >= 10, "keep clear of the line Safari checks");
+    // The header's own cream closes the gap beside it but skips that line.
+    assert.match(globals, /\*::before \{\s*top: calc\(5\.5px - var\(--phone-header-gap\)\);\s*height: calc\(var\(--phone-header-gap\) - 5px\);/);
+    assert.match(globals, /\*::after \{\s*top: calc\(-77\.5px - var\(--phone-header-gap\)\);\s*height: 80px;/);
     // It still crosses that line while leaving, so it is also too narrow to count.
     assert.match(globals, /\[data-track\] > \.phone-header-track > \.phone-header-pin \{[^}]*margin: var\(--phone-header-gap\) 25% 0;/);
     assert.match(globals, /\.phone-header-pin > \* \{\s*margin-inline: -50%;\s*padding-top: 0;/);
