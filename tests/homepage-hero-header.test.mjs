@@ -62,7 +62,7 @@ describe("homepage hero and header contracts", () => {
     assert.match(header, /isHome && headerAnimates/);
     assert.match(header, /window\.addEventListener\("scroll", onScroll, \{ passive: true \}\)/);
     assert.doesNotMatch(header, /transition-\[padding\]/);
-    assert.match(header, /className="mx-auto flex max-w-\[1600px\][^"]*py-2\.5[^"]*lg:py-3/);
+    assert.match(header, /className="mx-auto flex max-w-\[1600px\][^"]*pb-2\.5[^"]*lg:py-3/);
     // Message threads keep their own pinned chat header, so the site header
     // scrolls away there.
     assert.match(header, /const pinned = !pathname\.startsWith\("\/messages\/"\);/);
@@ -77,10 +77,9 @@ describe("homepage hero and header contracts", () => {
       frost,
       /clear \? "opacity-0" : "opacity-100 backdrop-blur-xl backdrop-saturate-150"/,
     );
-    // Below lg the header element itself is plain footer cream, scrolled or
-    // not, because Safari reads that for the strip behind the clock. The clear
+    // Below lg the header is plain footer cream, scrolled or not. The clear
     // and frosted states belong to lg and up only.
-    assert.match(header, /z-\[50\] bg-\[#EFEAE0\] pt-\[env\(safe-area-inset-top\)\][^`]*lg:bg-transparent lg:shadow-none/);
+    assert.match(header, /z-\[50\] bg-\[#EFEAE0\] [^`]*lg:bg-transparent [^`]*lg:shadow-none/);
     const headerTag = openingTagWith(header, "data-header-state");
     assert.doesNotMatch(headerTag, /backdrop-blur/);
     assert.match(headerTag, /\? "text-neutral-900 lg:text-\[#F5EFE6\] /);
@@ -170,7 +169,7 @@ describe("homepage hero and header contracts", () => {
     assert.match(hero, /relative isolate/);
     assert.doesNotMatch(hero, /mt-|pt-|top-/);
     assert.match(header, /isHome \? "lg:fixed"/);
-    assert.match(header, /pt-\[env\(safe-area-inset-top\)\]/);
+    assert.match(header, /lg:pt-\[env\(safe-area-inset-top\)\]/);
   });
 
   it("lets the browser scroll the phone header off and back in as part of the page", () => {
@@ -181,16 +180,21 @@ describe("homepage hero and header contracts", () => {
     assert.match(header, /<PhoneHeaderFrame enabled=\{pinned\} pathname=\{pathname\} controlsRef=\{phoneHeaderRef\}>\s*<header/);
     assert.match(header, /phoneHeaderRef\.current\?\.hold\(drawerOpen \|\| searchOpen\);/);
     assert.match(header, /phoneHeaderRef\.current\?\.reveal\(\);/);
-    // Below lg the header element is never pinned itself: iOS Safari keeps
-    // its strip behind the clock while the pinned element still has a box.
     assert.match(header, /className=\{`relative \$\{isHome \? "lg:fixed" : pinned \? "lg:sticky" : ""\} isolate/);
     // Movement belongs to the browser. No React render happens mid-scroll.
     assert.doesNotMatch(frame, /useState|requestAnimationFrame/);
-    assert.match(globals, /\[data-phone-header="track"\] > \.phone-header-track > \.phone-header-pin \{[^}]*position: sticky;[^}]*top: 0;/);
-    assert.match(globals, /\.phone-header-frame,\s*\.phone-header-track,\s*\.phone-header-pin,\s*\.phone-header-place \{\s*display: contents;/);
-    assert.match(globals, /prefers-reduced-motion: reduce[\s\S]*\.phone-header-pin,\s*\.under-site-header,[\s\S]*animation: none !important/);
+    assert.match(globals, /\.phone-header-frame,\s*\.phone-header-track,\s*\.phone-header-pin \{\s*display: contents;/);
+    // iOS Safari paints a fixed strip behind the clock for anything full width
+    // pinned 4px below the top edge, so the pinned box must start lower.
+    assert.match(globals, /\.phone-header-pin \{[^}]*position: sticky;[^}]*top: var\(--phone-header-gap\);/);
+    const gap = Number(globals.match(/--phone-header-gap: calc\(([\d.]+)rem \+ env\(safe-area-inset-top\)\);/)?.[1]) * 16;
+    assert.ok(gap >= 10, "keep clear of the line Safari checks");
+    // It still crosses that line while leaving, so it is also too narrow to count.
+    assert.match(globals, /\.phone-header-pin \{[^}]*margin: var\(--phone-header-gap\) 25% 0;/);
+    assert.match(globals, /\.phone-header-pin > \* \{\s*margin-inline: -50%;/);
+    assert.match(globals, /prefers-reduced-motion: reduce[\s\S]*\.phone-header-bleed,\s*\.phone-header-pin,\s*\.under-site-header,[\s\S]*animation: none !important/);
     const bleed = Number(frame.match(/const BLEED_PX = (\d+);/)?.[1]);
-    assert.match(globals, new RegExp(`\\.phone-header-bleed \\{[^}]*height: ${bleed}px;[^}]*background: #EFEAE0;`));
+    assert.match(globals, new RegExp(`\\.phone-header-bleed \\{[^}]*top: -${bleed}px;[^}]*height: calc\\(${bleed}px \\+ var\\(--phone-header-gap\\)\\);[^}]*background: #EFEAE0;`));
     // Bars below the header follow it.
     assert.match(globals, /:root\[data-phone-header-shown\] \.under-site-header \{\s*top: var\(--site-header-offset\);/);
   });

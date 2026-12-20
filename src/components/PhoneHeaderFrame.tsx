@@ -4,14 +4,10 @@ import * as React from "react";
 
 /** Scrolling up less than this does not bring the header back. */
 const TURN_PX = 8;
-/** How far down the header has moved before Safari is told to look again. */
-const RELEASE_PX = 8;
 /** Room above the screen for the clock, so a returning header starts unseen. */
 const CLOCK_PX = 60;
 /** Cream kept above the header. Matches .phone-header-bleed in globals.css. */
 const BLEED_PX = 240;
-
-type Mode = "flow" | "track" | "released" | "held";
 
 export type PhoneHeaderControls = {
   /** Keep the header on screen while a menu or search is open. */
@@ -29,20 +25,22 @@ export type PhoneHeaderControls = {
  * page, `y`, and sticks to the top of the screen above it (a sticky box in a
  * track that ends at `y`). So scrolling down carries it away natively and
  * scrolling up stops it at the edge natively. Script only moves `y`: just
- * above the screen when the visitor turns upward, then along with the scroll
- * while the header is at the edge. None of those updates moves a visible
- * pixel, so a late one can't make the header jump.
+ * above the screen when the visitor turns upward, along with the scroll while
+ * the header is at the edge, and back to the top once it is out of sight. None
+ * of those updates moves a visible pixel, so a late one can't make it jump.
  *
- * iOS Safari shows the page behind the clock, with its own soft fade, unless
- * something full width is pinned at the top edge; then it paints a solid strip.
- * It keeps that strip while the pinned element still has a box and looks again
- * only when a pinned element is added or removed (WebKit,
- * Page::updateFixedContainerEdges). Hence "released": the same place in the
- * page without any pinned box, swapped in while the header and the cream above
- * it still cover the strip. Never pin the header element or a fade up there.
+ * iOS Safari must never notice that something is pinned. It looks at one line,
+ * 4px below the top of the screen (WebKit, LocalFrameView::fixedContainerEdges
+ * and PageColorSampler::fixedContainerSampleRectMargin). Anything full width
+ * that is pinned there gets a solid strip painted behind the clock, which
+ * stays put while the header scrolls away under it. So the pinned box starts
+ * 10px down (--phone-header-gap), and the cream in that gap and behind the
+ * clock is ordinary page content that travels with it. The header still crosses
+ * that line on its way out, so the pinned box is also half as wide as the
+ * header it carries: Safari skips pinned boxes well short of full width.
  *
- * Modes are written to the DOM, not React state: re-rendering the header in
- * the middle of a scroll is what a hitch is made of.
+ * Positions are written to the DOM, not React state: re-rendering the header
+ * in the middle of a scroll is what a hitch is made of.
  */
 export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, children }: {
   enabled: boolean;
@@ -52,23 +50,22 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
 }) {
   const frameRef = React.useRef<HTMLDivElement>(null);
   const trackRef = React.useRef<HTMLDivElement>(null);
-  const placeRef = React.useRef<HTMLDivElement>(null);
   const bleedRef = React.useRef<HTMLDivElement>(null);
 
   React.useLayoutEffect(() => {
     const frame = frameRef.current;
     const track = trackRef.current;
-    const place = placeRef.current;
     const bleed = bleedRef.current;
-    if (!enabled || !frame || !track || !place || !bleed) return;
+    if (!enabled || !frame || !track || !bleed) return;
 
     const desktop = window.matchMedia("(min-width: 1024px)");
     const root = document.documentElement;
     // Keep both elastic bounces from reading as a change of direction.
     const position = () =>
       Math.min(Math.max(0, window.scrollY), Math.max(0, root.scrollHeight - window.innerHeight));
-    let mode: Mode = "flow";
+
     let y = 0;
+    let held = false;
     let holding = false;
     let last = position();
     let turnedAt = last;
@@ -76,83 +73,75 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
     let height = 0;
 
     const setY = (next: number) => {
+      if (next === y) return;
       y = next;
-      track.style.height = `${y + height}px`;
-      place.style.top = `${y}px`;
-      bleed.style.top = `${y - BLEED_PX}px`;
+      // At the top the stylesheet's own values are the right ones.
+      track.style.height = y === 0 ? "" : `${y + height}px`;
+      bleed.style.top = y === 0 ? "" : `${y - BLEED_PX}px`;
     };
-    const setMode = (next: Mode) => {
-      if (next === mode) return;
-      mode = next;
-      if (next === "flow") y = 0;
-      frame.dataset.phoneHeader = next;
-      if (next !== "held") delete frame.dataset.phoneHeaderSlide;
+    const setHeld = (next: boolean) => {
+      held = next;
+      frame.toggleAttribute("data-held", next);
+      if (!next) frame.removeAttribute("data-slide");
     };
     // Bars that stick under the header follow it (globals.css).
-    const follow = (now: number) =>
-      root.toggleAttribute("data-phone-header-shown", mode === "held" || (mode === "track" && now <= y + height));
+    const follow = (now: number) => root.toggleAttribute("data-phone-header-shown", held || now <= y + height);
 
     const update = () => {
       const now = position();
       if (desktop.matches) {
         holding = false;
-        setMode("flow");
-        follow(now);
+        setHeld(false);
+        setY(0);
         last = turnedAt = now;
         return;
       }
       height = frame.offsetHeight;
-      const down = now > last;
       // Any menu in the header, not only the ones that call hold().
       const open = holding || !!frame.querySelector('[aria-expanded="true"]');
-      if (mode === "held" ? open : open && now <= y + height) {
-        setMode("held");
+      if (open && (held || now <= y + height)) {
+        setHeld(true);
+        setY(now);
       } else {
-        if (mode === "held") {
+        if (held) {
           setY(now);
-          setMode("track");
+          setHeld(false);
         }
-        if (down) {
-          if (mode === "track" && now >= y + RELEASE_PX) setMode(y === 0 ? "flow" : "released");
+        if (now > last) {
           // Out of sight, so its place can't stretch a page that gets shorter.
-          if (mode === "released" && now > y + height + BLEED_PX) setMode("flow");
+          if (now > y + height + BLEED_PX) setY(0);
         } else if (now < last) {
-          if (now > y + height + CLOCK_PX) {
-            // Hidden. Wait for a real turn, then put it just out of view.
-            const next = now - height - CLOCK_PX;
-            if (turnedAt - now >= TURN_PX && next > 0) {
-              setY(next);
-              setMode("track");
-            }
-          } else if (mode === "released") {
-            setMode("track");
+          if (now < y) {
+            setY(now);
+          } else if (now > y + height + CLOCK_PX && turnedAt - now >= TURN_PX) {
+            // Hidden: put it just out of view, so it scrolls in from here.
+            setY(Math.max(0, now - height - CLOCK_PX));
           }
-          if (mode === "track" && now < y) setY(now);
         }
       }
       // The lowest point reached since the visitor last scrolled down.
-      turnedAt = down ? now : Math.max(turnedAt, now);
+      turnedAt = now > last ? now : Math.max(turnedAt, now);
       last = now;
       follow(now);
     };
 
+    const place = (next: boolean) => {
+      height = frame.offsetHeight;
+      const now = position();
+      setY(now);
+      setHeld(next);
+      follow(now);
+    };
     controlsRef.current = {
       hold(open) {
-        height = frame.offsetHeight;
         holding = open && !desktop.matches;
-        if (holding) setMode("held");
-        else if (mode === "held") {
-          setY(position());
-          setMode("track");
-        }
-        follow(position());
+        if (holding !== held && !desktop.matches) place(holding);
       },
       reveal() {
         height = frame.offsetHeight;
-        if (desktop.matches || mode === "held" || position() <= y + height) return;
-        frame.dataset.phoneHeaderSlide = "";
-        setMode("held");
-        follow(position());
+        if (desktop.matches || held || position() <= y + height) return;
+        frame.setAttribute("data-slide", "");
+        place(true);
       },
     };
 
@@ -164,7 +153,8 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
       desktop.removeEventListener("change", update);
       controlsRef.current = null;
       // The next page starts with the header in its place at the top.
-      setMode("flow");
+      setHeld(false);
+      setY(0);
       root.removeAttribute("data-phone-header-shown");
     };
   }, [enabled, pathname, controlsRef]);
@@ -173,9 +163,7 @@ export default function PhoneHeaderFrame({ enabled, pathname, controlsRef, child
     <div ref={frameRef} className="phone-header-frame">
       <div ref={bleedRef} aria-hidden="true" className="phone-header-bleed" />
       <div ref={trackRef} className="phone-header-track">
-        <div className="phone-header-pin">
-          <div ref={placeRef} className="phone-header-place">{children}</div>
-        </div>
+        <div className="phone-header-pin">{children}</div>
       </div>
     </div>
   );

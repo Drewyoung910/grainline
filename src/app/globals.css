@@ -380,11 +380,11 @@
   top: var(--site-header-offset);
 }
 
-/* The phone header's boxes: see PhoneHeaderFrame for what each mode does. */
+/* The phone header's boxes: see PhoneHeaderFrame. These are also the right
+   positions at the top of the page, so nothing waits for script. */
 .phone-header-frame,
 .phone-header-track,
-.phone-header-pin,
-.phone-header-place {
+.phone-header-pin {
   display: contents;
 }
 .phone-header-bleed {
@@ -399,55 +399,58 @@
     top: var(--site-header-offset);
   }
   .phone-header-frame {
+    /* The pinned box stays below the line Safari checks for pinned bars. The
+       header gives up its own top padding in exchange. */
+    --phone-header-gap: calc(0.625rem + env(safe-area-inset-top));
     display: block;
     flex-shrink: 0;
     height: var(--site-header-offset);
   }
-  [data-phone-header="track"] > .phone-header-track {
+  .phone-header-track {
     display: block;
     position: absolute;
     inset: 0 0 auto;
     z-index: 50;
+    height: var(--site-header-offset);
     pointer-events: none;
   }
-  [data-phone-header="track"] > .phone-header-track > .phone-header-pin {
+  .phone-header-pin {
     display: block;
     position: sticky;
-    top: 0;
+    top: var(--phone-header-gap);
+    /* Half the width of the header it carries: Safari ignores pinned boxes
+       that are not nearly as wide as the screen, even while they move. */
+    margin: var(--phone-header-gap) 25% 0;
+  }
+  .phone-header-pin > * {
+    margin-inline: -50%;
     pointer-events: auto;
   }
-  [data-phone-header="held"] > .phone-header-track > .phone-header-pin {
-    display: block;
+  [data-held] > .phone-header-track > .phone-header-pin {
     position: fixed;
-    inset: 0 0 auto;
-    z-index: 50;
+    inset-inline: 25%;
+    margin: 0;
   }
-  [data-phone-header="released"] .phone-header-place {
+  /* The cream in the gap and behind the clock: ordinary page content. */
+  .phone-header-bleed {
     display: block;
     position: absolute;
     inset-inline: 0;
-    z-index: 50;
-  }
-  /* Cream above the header that passes behind the clock with it. Ordinary
-     page content on purpose: Safari does not draw pinned content there. */
-  [data-phone-header="track"] > .phone-header-bleed,
-  [data-phone-header="released"] > .phone-header-bleed {
-    display: block;
-    position: absolute;
-    inset-inline: 0;
+    top: -240px;
     z-index: 49;
-    height: 240px;
+    height: calc(240px + var(--phone-header-gap));
     background: #EFEAE0;
     pointer-events: none;
   }
   /* `backwards`, so no transform is left behind to trap the menu's fixed card
      inside the header. */
-  [data-phone-header-slide] > .phone-header-track > .phone-header-pin {
+  [data-slide] > .phone-header-bleed,
+  [data-slide] > .phone-header-track > .phone-header-pin {
     animation: header-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   }
 }
 @keyframes header-in {
-  from { transform: translateY(-110%); }
+  from { transform: translateY(calc(-1.25 * var(--site-header-offset))); }
 }
 html {
   /* Keep the scrollbar lane reserved while a dialog locks scrolling, so the
@@ -785,6 +788,7 @@ html[data-sorting] * {
     animation: none !important;
   }
   .animate-pulse,
+  .phone-header-bleed,
   .phone-header-pin,
   .under-site-header,
   .animate-menu-in,

@@ -549,7 +549,7 @@ export default function Header() {
     <PhoneHeaderFrame enabled={pinned} pathname={pathname} controlsRef={phoneHeaderRef}>
     <header
       data-header-state={clear ? "clear" : "frosted"}
-      className={`relative ${isHome ? "lg:fixed" : pinned ? "lg:sticky" : ""} isolate inset-x-0 top-0 z-[50] bg-[#EFEAE0] pt-[env(safe-area-inset-top)] shadow-[0_8px_18px_-10px_rgba(44,31,26,0.38)] lg:bg-transparent lg:shadow-none ${
+      className={`relative ${isHome ? "lg:fixed" : pinned ? "lg:sticky" : ""} isolate inset-x-0 top-0 z-[50] bg-[#EFEAE0] shadow-[0_13px_18px_-10px_rgba(44,31,26,0.32)] lg:bg-transparent lg:pt-[env(safe-area-inset-top)] lg:shadow-none ${
         isHome && headerAnimates ? "transition-colors duration-200 ease-out" : ""
       } ${
         clear
@@ -564,9 +564,8 @@ export default function Header() {
       {/* Frosted paper lives on its own layer: a backdrop-filter on the
           header itself would trap the menu's fixed card inside the
           header's box. On the homepage it fades in as soon as scrolling
-          starts. Below lg the header itself is solid instead: Safari reads
-          that plain color for the strip behind the clock, and would keep a
-          stale sample of a child's color. */}
+          starts. Below lg the header is solid instead, and its shadow
+          must not reach above it: the cream there would show a seam. */}
       <span
         aria-hidden="true"
         data-header-frost
@@ -576,7 +575,7 @@ export default function Header() {
       />
       <nav
         aria-label="Main navigation"
-        className="mx-auto flex max-w-[1600px] items-center gap-2 px-3 py-2.5 sm:px-6 lg:gap-5 lg:px-8 lg:py-3 xl:gap-6"
+        className="mx-auto flex max-w-[1600px] items-center gap-2 px-3 pb-2.5 sm:px-6 lg:gap-5 lg:px-8 lg:py-3 xl:gap-6"
       >
         {/* Logo: one mask so its color can follow the header from cream over
             the photo (lg up) to espresso on paper. */}
