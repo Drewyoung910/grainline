@@ -47,7 +47,10 @@ describe("checkout session expiry hardening", () => {
     const dashboard = source("src/app/dashboard/listings/actions.ts");
     const editPage = source("src/app/dashboard/listings/[id]/edit/page.tsx");
 
-    assert.match(shopActions, /source,\s*\}\),/);
+    assert.match(
+      shopActions,
+      /await expireOpenCheckoutSessionsForListing\(\{\s*listingId,\s*sellerId,\s*source,\s*\}\);/,
+    );
     assert.match(shopActions, /"listing_hide"/);
     assert.match(shopActions, /"listing_mark_sold"/);
     assert.match(shopActions, /"listing_delete_archive"/);
