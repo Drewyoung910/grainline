@@ -4,7 +4,11 @@ import { describe, it } from "node:test";
 
 const root = new URL("../", import.meta.url);
 const source = (path) => readFileSync(new URL(path, root), "utf8");
-const { messageInboxReturnPath, threadInboxPath } = await import("../src/lib/messageInboxNavigation.ts");
+const {
+  messageInboxReturnPath,
+  messageThreadInboxPath,
+  threadInboxPath,
+} = await import("../src/lib/messageInboxNavigation.ts");
 
 describe("message UI consistency", () => {
   it("shares the inbox controls between the inbox and an open thread", () => {
@@ -94,6 +98,14 @@ describe("message UI consistency", () => {
   });
 
   it("uses one allowlisted inbox context for direct and list-opened threads", () => {
+    assert.equal(messageThreadInboxPath(undefined, "workshop"), "/messages?workspace=workshop");
+    assert.equal(messageThreadInboxPath(undefined, "account"), "/messages?workspace=account");
+    assert.equal(messageThreadInboxPath(undefined, "admin"), "/messages");
+    assert.equal(
+      messageThreadInboxPath("/messages?workspace=workshop&tab=unread&q=oak&extra=drop", "account"),
+      "/messages?workspace=workshop&tab=unread&q=oak",
+    );
+    assert.equal(messageThreadInboxPath("//evil.example/messages", "workshop"), "/messages");
     assert.equal(threadInboxPath(new URLSearchParams("workspace=workshop")), "/messages?workspace=workshop");
     assert.equal(threadInboxPath(new URLSearchParams("workspace=account")), "/messages?workspace=account");
     assert.equal(threadInboxPath(new URLSearchParams("workspace=admin")), "/messages");
@@ -123,5 +135,11 @@ describe("message UI consistency", () => {
     ]) {
       assert.match(thread, contract);
     }
+    assert.match(thread, /workspace\?: string \| string\[\]/);
+    assert.match(thread, /messageThreadInboxPath\(\s*requestedReturnTo,\s*requestedWorkspace/);
+    assert.match(thread, /messageInboxActionPath\(threadInbox, true\)/);
+    assert.match(thread, /messageInboxActionPath\(threadInbox, false\)/);
+    assert.match(thread, /clearListingContextHref\(convo\.id, threadInbox\)/);
+    assert.match(thread, /new URLSearchParams\(\{ redirect_url: threadPath \}\)/);
   });
 });
