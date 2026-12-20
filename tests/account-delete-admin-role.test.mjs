@@ -34,7 +34,9 @@ function fixture({ role, clerkId = "clerk", viewerId = "clerk" }) {
         return { id: "me", clerkId, role };
       },
     },
-    "@/lib/accountDataViewer": { ACCOUNT_DATA_VIEWER_HEADER: "X-Grainline-Account-Viewer" },
+    "@/lib/renderedAccountPrecondition": {
+      RENDERED_ACCOUNT_HEADER: "X-Grainline-Rendered-Account",
+    },
     "@/lib/apiAccountAccess": { accountAccessErrorResponse: () => null },
     "@/lib/accountDeletion": {
       acquireAccountDeletionLock: async () => { state.locks += 1; return { key: "lock" }; },
@@ -82,7 +84,7 @@ function fixture({ role, clerkId = "clerk", viewerId = "clerk" }) {
     state,
     remove: () => {
       const headers = new Headers({ "content-type": "application/json" });
-      if (viewerId !== null) headers.set("X-Grainline-Account-Viewer", viewerId);
+      if (viewerId !== null) headers.set("X-Grainline-Rendered-Account", viewerId);
       return exports.POST(new Request("https://example.test/api/account/delete", {
         method: "POST", headers, body: JSON.stringify({ confirmText: "DELETE" }),
       }));

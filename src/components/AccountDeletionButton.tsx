@@ -6,7 +6,7 @@ import { isReverificationCancelledError } from "@clerk/nextjs/errors";
 import { useToast } from "@/components/Toast";
 import { signInPathForCurrentPage } from "@/lib/signInHere";
 import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
-import { ACCOUNT_DATA_VIEWER_HEADER } from "@/lib/accountDataViewer";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 
 type Blocker = {
   code: string;
@@ -38,7 +38,7 @@ async function requestAccountDeletion(confirmText: string, viewerId: string): Pr
     credentials: "same-origin",
     headers: {
       Accept: "application/json",
-      [ACCOUNT_DATA_VIEWER_HEADER]: viewerId,
+      [RENDERED_ACCOUNT_HEADER]: viewerId,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ confirmText }),

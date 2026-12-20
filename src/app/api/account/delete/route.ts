@@ -25,7 +25,7 @@ import {
   readBoundedJson,
 } from "@/lib/requestBody";
 import { z } from "zod";
-import { ACCOUNT_DATA_VIEWER_HEADER } from "@/lib/accountDataViewer";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 
 const AccountDeletionSchema = z.object({
   confirmText: z.literal("DELETE"),
@@ -44,7 +44,7 @@ export async function POST(req: Request) {
   const session = await auth();
   const clerkId = session.userId;
   if (!clerkId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
-  if (req.headers.get(ACCOUNT_DATA_VIEWER_HEADER) !== clerkId) {
+  if (req.headers.get(RENDERED_ACCOUNT_HEADER) !== clerkId) {
     return privateJson(
       { error: "Reload Settings to confirm your current account before continuing." },
       { status: HTTP_STATUS.CONFLICT },

@@ -5,7 +5,7 @@ import { useClerk, useReverification } from "@clerk/nextjs";
 import { isReverificationCancelledError } from "@clerk/nextjs/errors";
 import { useToast } from "@/components/Toast";
 import { signInPathForCurrentPage } from "@/lib/signInHere";
-import { ACCOUNT_DATA_VIEWER_HEADER } from "@/lib/accountDataViewer";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 
 type AccountExportResult =
   | {
@@ -30,7 +30,7 @@ async function fetchAccountExport(viewerId: string): Promise<AccountExportResult
     credentials: "same-origin",
     headers: {
       Accept: "application/json",
-      [ACCOUNT_DATA_VIEWER_HEADER]: viewerId,
+      [RENDERED_ACCOUNT_HEADER]: viewerId,
     },
   });
 
