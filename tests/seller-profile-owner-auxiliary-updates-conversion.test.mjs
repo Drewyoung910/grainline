@@ -32,7 +32,7 @@ test("owner auxiliary SellerProfile writes are actor-bound fixed operations", ()
   assert.doesNotMatch(metroHelper, /sellerProfile\.updateMany/u);
   assert.doesNotMatch(avatarHelper, /sellerProfile\.updateMany/u);
   assert.match(profilePage, /withDbUserContext\(seller\.userId, async \(tx\)/u);
-  assert.match(sellerPage, /updateSellerOwnerMetroAssignment\(seller\.userId/u);
+  assert.match(sellerPage, /updateSellerOwnerMetroAssignment\(client/u);
   assert.equal(
     [...provision.matchAll(/grainline_seller_owner_avatar_clear/g)].length,
     2,
@@ -40,5 +40,24 @@ test("owner auxiliary SellerProfile writes are actor-bound fixed operations", ()
   assert.equal(
     [...provision.matchAll(/grainline_seller_owner_metro_assignment_update/g)].length,
     2,
+  );
+});
+
+test("clearing shop coordinates also clears the derived public metro assignment", () => {
+  const settingsTransaction = sellerPage.slice(
+    sellerPage.indexOf("await withDbUserContext(seller.userId"),
+    sellerPage.indexOf("} catch (error)"),
+  );
+  assert.match(
+    settingsTransaction,
+    /updateSellerOwnerShopSettings\(client,[\s\S]*if \(location\.lat == null && location\.lng == null\)[\s\S]*updateSellerOwnerMetroAssignment\(client,[\s\S]*metroId: null,[\s\S]*cityMetroId: null/u,
+  );
+  const coordinateSection = sellerPage.slice(
+    sellerPage.indexOf("// Assign metro geography when coordinates are present"),
+    sellerPage.indexOf('revalidatePath(`/seller/${seller.id}`)'),
+  );
+  assert.match(
+    coordinateSection,
+    /if \(location\.lat != null && location\.lng != null\)[\s\S]*findOrCreateMetro[\s\S]*withDbUserContext\(seller\.userId,[\s\S]*updateSellerOwnerMetroAssignment\(client/u,
   );
 });
