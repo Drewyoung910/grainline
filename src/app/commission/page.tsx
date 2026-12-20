@@ -26,12 +26,13 @@ import { formatCommissionBudgetRange } from "@/lib/commissionBudget";
 import { Suspense } from "react";
 import { CommissionRoomSkeleton } from "@/components/RouteSkeletons";
 import { commissionDistanceBucket } from "@/lib/locationPrivacy";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: "Custom Woodworking Commissions: Find a Maker",
   description: "Post a custom woodworking commission request and get matched with skilled local and national makers. Describe your vision, set your budget, and let makers come to you.",
   alternates: { canonical: "https://thegrainline.com/commission" },
-};
+});
 
 function timeAgo(dateStr: Date | string): string {
   const diff = Date.now() - new Date(dateStr).getTime();

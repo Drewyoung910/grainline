@@ -34,6 +34,7 @@ import {
   sellerCheckoutPrivateState,
 } from "@/lib/sellerCheckoutPrivateAccess";
 import { sellerListingTransactionSource } from "@/lib/sellerTransactionAccess";
+import { exceedsPrivateCommissionLimit } from "@/lib/stockMutationState";
 
 const CartLineSchema = z.object({
   listingId: z.string().min(1),
@@ -230,6 +231,13 @@ export async function POST(req: Request) {
           throw new CartAddError("Cart quantity cannot exceed 99.");
         }
         const listingInCart = listingQuantityStats._sum.quantity ?? 0;
+        const otherOptionsQuantity = listingInCart - (existingCartItem?.quantity ?? 0);
+        if (exceedsPrivateCommissionLimit(
+          listingForCart,
+          otherOptionsQuantity + projectedItemQuantity,
+        )) {
+          return { customOptionConflict: true as const };
+        }
         const listingStock = projectCartListingStock(
           listingForCart.stockQuantity ?? 0,
           listingInCart,
@@ -336,6 +344,16 @@ export async function POST(req: Request) {
       } else {
         throw err;
       }
+    }
+
+    if (result.customOptionConflict) {
+      return privateJson(
+        {
+          code: "CUSTOM_OPTION_IN_CART",
+          error: "This custom piece is already in your cart. Remove it before switching options.",
+        },
+        { status: HTTP_STATUS.CONFLICT },
+      );
     }
 
     if (!result.item) {

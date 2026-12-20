@@ -4,13 +4,14 @@ import { Shield, Hammer, Eye, MessageCircle, MapPin, CheckCircle } from "@/compo
 import GuildBadge from "@/components/GuildBadge";
 import { listingPublicCatalogCount } from "@/lib/listingPublicCatalogAccess";
 import { sellerPublicMarketplaceCounts } from "@/lib/sellerProfilePublicAccess";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: { absolute: "Why Grainline | Handmade woodworking, not factory imports" },
   description:
     "Grainline is a marketplace exclusively for handmade woodworking. Makers connect Stripe accounts, every listing is reviewed before it goes live, and factory imports and resellers are prohibited.",
   alternates: { canonical: "https://thegrainline.com/why-grainline" },
-};
+});
 
 export const revalidate = 300;
 

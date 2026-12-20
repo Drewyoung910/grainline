@@ -13,6 +13,7 @@ import * as variants from "../src/lib/listingVariants.ts";
 import * as body from "../src/lib/requestBody.ts";
 import * as responses from "../src/lib/privateResponse.ts";
 import * as status from "../src/lib/httpStatus.ts";
+import * as stockState from "../src/lib/stockMutationState.ts";
 import * as stock from "../src/lib/cartAddMutation.ts";
 
 test("checkout preserves a changed cart price for explicit buyer review", () => {
@@ -205,6 +206,7 @@ function addFixture({ madeToOrder = false, stockQuantity = 8 } = {}) {
   };
   const { POST } = loadWithStubs("src/app/api/cart/add/route.ts", {
     zod, "@prisma/client": prisma, "@/lib/requestBody": body, "@/lib/privateResponse": responses, "@/lib/checkoutRequest": checkoutRequest,
+    "@/lib/stockMutationState": stockState,
     "@/lib/httpStatus": status, "@/lib/listingVariants": variants, "@/lib/cartAddMutation": stock,
     "@/lib/sellerOrderState": sellerState, "@/lib/serverErrorLogger": { logServerError: e => { throw e; } },
     "@clerk/nextjs/server": { auth: () => ({ userId: "buyer" }) },
@@ -226,6 +228,57 @@ function addFixture({ madeToOrder = false, stockQuantity = 8 } = {}) {
 
 const oak = { listingId: "piece", quantity: 1, selectedVariantOptionIds: ["oak"] };
 const ash = { ...oak, selectedVariantOptionIds: ["ash"] };
+
+test("competing options of one private commission cannot form two cart lines", async () => {
+  const { post, lines, listing } = addFixture({ madeToOrder: true });
+  Object.assign(listing, { isPrivate: true, reservedForUserId: "buyer" });
+
+  const responses = await Promise.all([post(oak), post(ash)]);
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
+  const accepted = responses[0].ok ? oak : ash;
+  const refused = responses[0].ok ? ash : oak;
+  const refusal = responses.find(response => !response.ok);
+  assert.equal((await refusal.json()).code, "CUSTOM_OPTION_IN_CART");
+  assert.equal((await post(accepted)).status, 200, "repeating the retained option stays idempotent");
+  assert.equal((await post({ restore: refused })).status, 409, "guest restore cannot add a second option");
+  assert.equal(lines.size, 1);
+  assert.equal([...lines.values()][0].quantity, 1);
+  assert.deepEqual([...lines.values()][0].selectedVariantOptionIds, accepted.selectedVariantOptionIds);
+});
+
+test("legacy duplicate private commission lines remain visible until only one option remains", async () => {
+  const { listing } = addFixture({ madeToOrder: true });
+  Object.assign(listing, { isPrivate: true, reservedForUserId: "buyer", photos: [] });
+  const items = [oak, ash].map((item, index) => ({
+    ...item,
+    id: String(index),
+    listing,
+    priceCents: 1050,
+    priceVersion: 1,
+  }));
+  const { GET } = loadWithStubs("src/app/api/cart/route.ts", {
+    "@clerk/nextjs/server": { auth: () => ({ userId: "buyer" }) },
+    "@/lib/cartGiftSelection": { canOfferGiftWrapping: () => false },
+    "@/lib/checkoutRequest": checkoutRequest,
+    "@/lib/ensureUser": { ensureUserByClerkId: () => ({ id: "buyer" }), isAccountAccessError: () => false },
+    "@/lib/listingVariants": variants,
+    "@/lib/stockMutationState": stockState,
+    "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+    "@/lib/money": {},
+    "@/lib/privateResponse": responses,
+    "@/lib/serverErrorLogger": { logServerError: error => { throw error; } },
+    "@/lib/httpStatus": status,
+    "@/lib/marketplaceTransactionGate": { marketplaceTransactionsEnabled: () => true },
+    "@/lib/cartOwnerAccess": { ownerCartForDisplay: () => ({ items }) },
+  });
+  const read = async () => (await (await GET(new Request("https://example.test/api/cart"))).json()).items;
+
+  assert.deepEqual((await read()).map(item => item.stockExceeded), [true, true]);
+  items.pop();
+  assert.deepEqual((await read()).map(item => item.stockExceeded), [false]);
+  items[0].quantity = 2;
+  assert.deepEqual((await read()).map(item => item.stockExceeded), [true]);
+});
 
 for (const madeToOrder of [false, true]) {
   test(`repeat Add preserves the reviewed price, made to order = ${madeToOrder}`, async () => {

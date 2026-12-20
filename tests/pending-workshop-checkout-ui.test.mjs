@@ -141,6 +141,37 @@ test("analytics read errors still expose retry rather than invented zero totals"
   assert.equal(nodes(f.render()).some((node) => node.props?.children === "Try again"), true);
 });
 
+test("a competing private-commission option points the buyer to the existing cart line", async (t) => {
+  const paths = [];
+  const notices = [];
+  const f = fixture(t, "src/components/AddToCartButton.tsx", {
+    listingId: "piece",
+    listingTitle: "Custom table",
+    viewerId: "buyer",
+    selectedVariantOptionIds: ["ash"],
+  }, async () => ({
+    ok: false,
+    status: 409,
+    text: async () => JSON.stringify({ code: "CUSTOM_OPTION_IN_CART" }),
+  }), {
+    "next/navigation": { useRouter: () => ({ push: path => paths.push(path) }) },
+    "@/components/Toast": { useToast: () => ({ toast: (...args) => notices.push(args) }) },
+    "@/lib/anonymousCart": {},
+    "@/lib/checkoutRequest": { checkoutViewerHeaders: () => ({}) },
+    "@/lib/cartEvents": {},
+    "@/lib/publicPaths": { publicListingPath: () => "/listing/piece" },
+    "@/lib/internalReturnUrl": {},
+    "@/lib/flyToCart": {},
+  });
+
+  await f.render().props.onClick();
+  assert.match(notices[0][0], /other option/i);
+  assert.equal(notices[0][1], "info");
+  notices[0][2].action.onClick();
+  assert.deepEqual(paths, ["/cart"]);
+  assert.equal(f.requests.length, 1);
+});
+
 // Respect native fieldset inheritance, not just a disabled submit button.
 function enabledFields(tree, inherited = false) {
   if (!tree || typeof tree !== "object") return [];

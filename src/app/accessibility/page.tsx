@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import PublicPageHeader from "@/components/PublicPageHeader";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: "Accessibility",
   description: "Grainline's commitment to digital accessibility and WCAG 2.1 AA conformance.",
   alternates: { canonical: "https://thegrainline.com/accessibility" },
-};
+});
 
 export const revalidate = 86400;
 

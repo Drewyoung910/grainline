@@ -166,8 +166,8 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   if (!parcel.ok) return parcel;
 
   try {
-    await withDbUserContext(seller.userId, (client) =>
-      updateSellerOwnerShopSettings(client, {
+    await withDbUserContext(seller.userId, async (client) => {
+      await updateSellerOwnerShopSettings(client, {
         sellerProfileId: seller.id,
         userId: seller.userId,
         city,
@@ -190,8 +190,15 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
         defaultPkgWidthCm: parcel.value.packagedWidthCm,
         defaultPkgHeightCm: parcel.value.packagedHeightCm,
         defaultPkgWeightGrams: parcel.value.packagedWeightGrams,
-      }),
-    );
+      });
+      if (location.lat == null && location.lng == null) {
+        await updateSellerOwnerMetroAssignment(client, {
+          sellerProfileId: seller.id,
+          metroId: null,
+          cityMetroId: null,
+        });
+      }
+    });
   } catch (error) {
     const publicError = sellerShopSettingsDatabaseErrorMessage(
       getPrismaRawSqlState(error),
@@ -200,7 +207,8 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
     throw error;
   }
 
-  // Assign metro geography when lat/lng is set — non-fatal
+  // Assign metro geography when coordinates are present. Lookup failures stay
+  // non-fatal because the saved pickup coordinates remain authoritative.
   if (location.lat != null && location.lng != null) {
     try {
       const { findOrCreateMetro } = await import("@/lib/geo-metro");
@@ -209,11 +217,13 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
         location.lng,
         city && state ? { city, state } : null,
       );
-      await updateSellerOwnerMetroAssignment(seller.userId, {
-        sellerProfileId: seller.id,
-        metroId,
-        cityMetroId,
-      });
+      await withDbUserContext(seller.userId, (client) =>
+        updateSellerOwnerMetroAssignment(client, {
+          sellerProfileId: seller.id,
+          metroId,
+          cityMetroId,
+        }),
+      );
       revalidateFooterMetrosCache();
     } catch (e) {
       logServerError(e, {
@@ -221,6 +231,9 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
         extra: { sellerId: seller.id },
       });
     }
+  } else {
+    // The clear happened atomically with the rest of the shop settings above.
+    revalidateFooterMetrosCache();
   }
 
   revalidatePath(`/seller/${seller.id}`);

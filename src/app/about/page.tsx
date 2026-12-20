@@ -6,12 +6,13 @@ import { listingPublicCatalogCount } from "@/lib/listingPublicCatalogAccess";
 import { sellerPublicMarketplaceCounts } from "@/lib/sellerProfilePublicAccess";
 import { getPublicActiveMemberCount } from "@/lib/userPublicIdentityAccess";
 import PublicPageHeader from "@/components/PublicPageHeader";
+import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticPublicPageMetadata({
   title: { absolute: "About Grainline" },
   description: "Grainline is a marketplace connecting buyers with independent woodworking makers across the country.",
   alternates: { canonical: "https://thegrainline.com/about" },
-};
+});
 
 export default async function AboutPage() {
   const { userId } = await auth();
