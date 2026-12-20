@@ -1,10 +1,213 @@
 import assert from "node:assert/strict";
+import pg from "pg";
 
 function rowsOf(result) {
   return Array.isArray(result) ? result : result?.rows ?? [];
 }
 
-export async function proveSellerProfileOwnerOnboardingState({ database, seller }) {
+async function beginRuntime(client, userId, isolation = "READ COMMITTED") {
+  assert.match(isolation, /^(?:READ COMMITTED|SERIALIZABLE)$/u);
+  await client.query(`BEGIN ISOLATION LEVEL ${isolation}`);
+  await client.query(
+    "SET LOCAL statement_timeout = '8s'; SET LOCAL lock_timeout = '5s'",
+  );
+  await client.query("SET LOCAL ROLE grainline_app_runtime");
+  await client.query(
+    "SELECT pg_catalog.set_config('app.user_id', $1, true)",
+    [userId],
+  );
+}
+
+async function proveCompletionReadinessSerialization({
+  connectionString,
+  database,
+  seller,
+}) {
+  const staleCompletion = new pg.Client({ connectionString });
+  const settingsWriter = new pg.Client({ connectionString });
+  const originalRows = rowsOf(await database.query(`
+    SELECT seller."chargesEnabled" AS "chargesEnabled",
+           seller."shippingFlatRateCents" AS "shippingFlatRateCents",
+           seller."allowLocalPickup" AS "allowLocalPickup",
+           private."onboardingStep" AS "onboardingStep",
+           private."onboardingComplete" AS "onboardingComplete",
+           private."shipFromLine1"::text AS "shipFromLine1",
+           private."shipFromCity"::text AS "shipFromCity",
+           private."shipFromState"::text AS "shipFromState",
+           private."shipFromPostal"::text AS "shipFromPostal",
+           private."shipFromCountry"::text AS "shipFromCountry",
+           private."defaultPkgWeightGrams" AS "defaultPkgWeightGrams",
+           private."defaultPkgLengthCm" AS "defaultPkgLengthCm",
+           private."defaultPkgWidthCm" AS "defaultPkgWidthCm",
+           private."defaultPkgHeightCm" AS "defaultPkgHeightCm",
+           (
+             SELECT pg_catalog.count(*)::integer
+               FROM public."Listing" AS listing
+              WHERE listing."sellerId" = seller.id
+           ) AS "listingCount"
+      FROM public."SellerProfile" AS seller
+      JOIN public."SellerProfilePrivate" AS private
+        ON private."sellerProfileId" = seller.id
+     WHERE seller.id = $1
+  `, [seller.sellerProfileId]));
+  assert.equal(originalRows.length, 1);
+  const original = originalRows[0];
+  assert.equal(original.chargesEnabled, true);
+  assert.equal(original.onboardingStep, 5);
+  assert.ok(original.listingCount > 0);
+  assert.equal(
+    original.allowLocalPickup
+      || original.shippingFlatRateCents !== null
+      || (
+        original.shipFromLine1
+        && original.shipFromCity
+        && original.shipFromState
+        && original.shipFromPostal
+        && original.shipFromCountry
+        && original.defaultPkgWeightGrams
+        && original.defaultPkgLengthCm
+        && original.defaultPkgWidthCm
+        && original.defaultPkgHeightCm
+      )
+      ? true
+      : false,
+    true,
+    "fixture must begin with a delivery method",
+  );
+
+  await database.query(
+    `UPDATE public."SellerProfilePrivate"
+        SET "onboardingComplete" = false
+      WHERE "sellerProfileId" = $1`,
+    [seller.sellerProfileId],
+  );
+  try {
+    await Promise.all([staleCompletion.connect(), settingsWriter.connect()]);
+    await beginRuntime(staleCompletion, seller.userId, "SERIALIZABLE");
+    const staleRead = (await staleCompletion.query(`
+      SELECT settings."allowLocalPickup",
+             settings."shippingFlatRateCents",
+             private.state AS "privateState"
+        FROM public.grainline_seller_owner_shop_settings_state($1) AS settings
+        CROSS JOIN public.grainline_seller_owner_private_state($2) AS private
+    `, [seller.sellerProfileId, seller.userId])).rows;
+    assert.equal(staleRead.length, 1);
+
+    // The exact runtime settings authority is exercised earlier in this
+    // scenario. This second connection deterministically commits its same two
+    // row writes after the completion transaction's readiness snapshot.
+    await settingsWriter.query("BEGIN");
+    await settingsWriter.query(
+      "SET LOCAL statement_timeout = '8s'; SET LOCAL lock_timeout = '5s'",
+    );
+    await settingsWriter.query(`
+      UPDATE public."SellerProfilePrivate"
+         SET "shipFromLine1" = NULL,
+             "shipFromCity" = NULL,
+             "shipFromState" = NULL,
+             "shipFromPostal" = NULL,
+             "defaultPkgLengthCm" = NULL,
+             "defaultPkgWidthCm" = NULL,
+             "defaultPkgHeightCm" = NULL,
+             "defaultPkgWeightGrams" = NULL
+       WHERE "sellerProfileId" = $1
+    `, [seller.sellerProfileId]);
+    await settingsWriter.query(`
+      UPDATE public."SellerProfile"
+         SET "shippingFlatRateCents" = NULL,
+             "allowLocalPickup" = false
+       WHERE id = $1 AND "userId" = $2
+    `, [seller.sellerProfileId, seller.userId]);
+    await settingsWriter.query("COMMIT");
+
+    const staleOutcome = await (async () => {
+      try {
+        const result = await staleCompletion.query(`
+          SELECT public.grainline_seller_owner_onboarding_complete($1, $2)
+            AS completed
+        `, [seller.userId, seller.sellerProfileId]);
+        await staleCompletion.query("COMMIT");
+        return { result, error: null };
+      } catch (error) {
+        await staleCompletion.query("ROLLBACK").catch(() => {});
+        return { result: null, error };
+      }
+    })();
+    assert.equal(staleOutcome.result, null);
+    assert.equal(
+      staleOutcome.error?.code,
+      "40001",
+      "stale readiness must fail with a serialization error",
+    );
+
+    await beginRuntime(staleCompletion, seller.userId, "SERIALIZABLE");
+    const retryRead = (await staleCompletion.query(`
+      SELECT settings."allowLocalPickup",
+             settings."shippingFlatRateCents",
+             private.state AS "privateState"
+        FROM public.grainline_seller_owner_shop_settings_state($1) AS settings
+        CROSS JOIN public.grainline_seller_owner_private_state($2) AS private
+    `, [seller.sellerProfileId, seller.userId])).rows;
+    assert.equal(retryRead.length, 1);
+    assert.equal(retryRead[0].allowLocalPickup, false);
+    assert.equal(retryRead[0].shippingFlatRateCents, null);
+    assert.equal(retryRead[0].privateState.shipFromLine1, null);
+    assert.equal(retryRead[0].privateState.defaultPkgWeightGrams, null);
+    await staleCompletion.query("COMMIT");
+
+    assert.deepEqual(rowsOf(await database.query(`
+      SELECT "onboardingComplete" AS complete
+        FROM public."SellerProfilePrivate"
+       WHERE "sellerProfileId" = $1
+    `, [seller.sellerProfileId])), [{ complete: false }]);
+  } finally {
+    await Promise.allSettled([
+      staleCompletion.query("ROLLBACK"),
+      settingsWriter.query("ROLLBACK"),
+    ]);
+    await Promise.allSettled([staleCompletion.end(), settingsWriter.end()]);
+    await database.query(`
+      UPDATE public."SellerProfile"
+         SET "shippingFlatRateCents" = $2,
+             "allowLocalPickup" = $3
+       WHERE id = $1
+    `, [
+      seller.sellerProfileId,
+      original.shippingFlatRateCents,
+      original.allowLocalPickup,
+    ]);
+    await database.query(`
+      UPDATE public."SellerProfilePrivate"
+         SET "shipFromLine1" = $2,
+             "shipFromCity" = $3,
+             "shipFromState" = $4,
+             "shipFromPostal" = $5,
+             "defaultPkgLengthCm" = $6,
+             "defaultPkgWidthCm" = $7,
+             "defaultPkgHeightCm" = $8,
+             "defaultPkgWeightGrams" = $9,
+             "onboardingComplete" = $10
+       WHERE "sellerProfileId" = $1
+    `, [
+      seller.sellerProfileId,
+      original.shipFromLine1,
+      original.shipFromCity,
+      original.shipFromState,
+      original.shipFromPostal,
+      original.defaultPkgLengthCm,
+      original.defaultPkgWidthCm,
+      original.defaultPkgHeightCm,
+      original.defaultPkgWeightGrams,
+      original.onboardingComplete,
+    ]);
+  }
+}
+
+export async function proveSellerProfileOwnerOnboardingState({
+  connectionString,
+  database,
+  seller,
+}) {
   assert.deepEqual(rowsOf(await database.query(`
     SELECT routine.oid::pg_catalog.regprocedure::text AS signature,
            routine.prosecdef AS "securityDefiner",
@@ -282,4 +485,9 @@ export async function proveSellerProfileOwnerOnboardingState({ database, seller 
     await database.query(`SELECT pg_catalog.set_config('app.user_id', '', false)`);
     await database.query("RESET ROLE");
   }
+  await proveCompletionReadinessSerialization({
+    connectionString,
+    database,
+    seller,
+  });
 }

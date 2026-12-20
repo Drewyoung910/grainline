@@ -1154,6 +1154,7 @@ test(
         seller: fixture,
       });
       await proveSellerProfileOwnerOnboardingState({
+        connectionString: proofDatabaseUrl,
         database: adapter,
         seller: fixture,
       });
