@@ -93,6 +93,33 @@ describe("local account state cleanup", () => {
     assert.equal(sessionStorage.getItem(CART_RATES_KEY), null);
   });
 
+  it("continues clearing storage-backed account data when cookie writes are blocked", t => {
+    const previousDocument = globalThis.document;
+    globalThis.document = {
+      set cookie(_) {
+        throw new Error("cookie writes blocked");
+      },
+    };
+    t.after(() => {
+      if (previousDocument === undefined) delete globalThis.document;
+      else globalThis.document = previousDocument;
+    });
+
+    const localStorage = memoryStorage();
+    const sessionStorage = memoryStorage();
+    addAnonymousCartItem({ listingId: "listing_1", snapshot }, localStorage);
+    writeCartSessionJson(CART_ADDRESS_KEY, { line1: "1 Main" }, sessionStorage);
+    writeCartSessionJson(CART_GIFTS_KEY, { seller_1: { giftNote: "Private", giftWrapping: false } }, sessionStorage);
+
+    assert.doesNotThrow(() => clearSignedOutLocalAccountState({
+      anonymousCartStorage: localStorage,
+      cartSessionStorage: sessionStorage,
+    }));
+    assert.equal(localStorage.getItem(ANONYMOUS_CART_KEY), null);
+    assert.equal(sessionStorage.getItem(CART_ADDRESS_KEY), null);
+    assert.equal(sessionStorage.getItem(CART_GIFTS_KEY), null);
+  });
+
   it("does not persist Stripe client secrets from the cart page", () => {
     const cartPage = readFileSync(new URL("../src/app/cart/page.tsx", import.meta.url), "utf8");
 
