@@ -4,7 +4,12 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import type { ReactNode } from "react";
 
-type InlineActionState = { ok: boolean; error?: string };
+type InlineActionState = {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  refreshRequired?: boolean;
+};
 
 type Props = {
   action: (prevState: unknown, formData: FormData) => Promise<InlineActionState>;
@@ -62,7 +67,7 @@ export default function InlineActionButton({
       <SubmitButton
         className={className}
         confirm={confirm}
-        disabled={disabled}
+        disabled={disabled || state?.refreshRequired === true}
         pendingLabel={pendingLabel}
         title={title}
       >
@@ -71,6 +76,11 @@ export default function InlineActionButton({
       {state?.error && (
         <span role="alert" className="max-w-72 text-[10px] leading-tight text-red-700">
           {state.error}
+        </span>
+      )}
+      {state?.message && (
+        <span aria-live="polite" className="max-w-72 text-[10px] leading-tight text-neutral-700">
+          {state.message}
         </span>
       )}
     </form>

@@ -11,7 +11,37 @@ import { transitionSupportRequest } from "@/lib/supportRequestAccess";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { adminPinExpiredActionState } from "@/lib/adminPinApi";
 
-export type SupportRequestActionState = { ok: boolean; error?: string };
+export type SupportRequestActionState = {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  refreshRequired?: boolean;
+};
+
+function committedSupportRequest(
+  requestId: string,
+  status: string,
+): SupportRequestActionState {
+  try {
+    revalidatePath("/admin/support");
+    return { ok: true };
+  } catch (error) {
+    try {
+      logServerError(error, {
+        source: "admin_support_cache_refresh",
+        level: "warning",
+        extra: { requestId, status },
+      });
+    } catch {
+      // Telemetry cannot turn a committed transition into a failed receipt.
+    }
+    return {
+      ok: true,
+      refreshRequired: true,
+      message: "Saved. Refresh the page to see the latest support status.",
+    };
+  }
+}
 
 async function requireAdmin() {
   const { userId } = await auth();
@@ -58,8 +88,7 @@ export async function setSupportRequestStatus(
       return { ok: false, error: "Add closure evidence before closing this data request." };
     }
 
-    revalidatePath("/admin/support");
-    return { ok: true };
+    return committedSupportRequest(requestId, status);
   } catch (error) {
     const pinExpired = adminPinExpiredActionState(error);
     if (pinExpired) return pinExpired;
