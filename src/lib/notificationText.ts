@@ -39,7 +39,9 @@ export function presentNotificationText(text: string, type?: string): string {
   // of the buyer's current plans or a carrier's latest state.
   if (type === "ORDER_SHIPPED") {
     if (text === "Ready for pickup!") return "Order marked ready for pickup";
-    if (text === "Your order is ready for pickup.") return "Check your order before traveling.";
+    if (text === "Your order is ready for pickup.") {
+      return "Message your maker to arrange a pickup time.";
+    }
     if (text === "Your piece is on its way!") return "Order marked as shipped";
     if (text === "Your order has been shipped") return "Check your order for shipping updates.";
     if (text === "View your order to track each package.") return "Check your order for package tracking.";

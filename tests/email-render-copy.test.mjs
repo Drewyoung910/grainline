@@ -152,8 +152,8 @@ describe("what buyers are asked to do next", () => {
       seller: { displayName: "Shop" },
     });
     assert.match(html, /marked your order ready for pickup/);
-    assert.match(html, /Check your order before traveling/);
-    assert.match(html, /Message Shop to arrange a time/);
+    assert.match(html, /Message Shop to arrange a pickup time/);
+    assert.doesNotMatch(html, /before traveling/);
     assert.doesNotMatch(html, /pickup location/);
   });
 });

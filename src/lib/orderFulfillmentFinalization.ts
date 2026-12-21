@@ -50,10 +50,10 @@ export async function finalizeSellerOrderFulfillment(input: {
       await createNotificationOrThrow({
         userId: result.buyerUserId,
         type: "ORDER_SHIPPED",
-        title: "Your piece is on its way!",
+        title: "Order marked as shipped",
         body: result.trackingCarrier
-          ? `Shipped via ${result.trackingCarrier}`
-          : "Your order has been shipped",
+          ? `Carrier: ${result.trackingCarrier}`
+          : "Check your order for shipping updates.",
         link: `/dashboard/orders/${result.orderId}`,
         sourceType: NOTIFICATION_SOURCE_TYPES.ORDER_FULFILLMENT,
         sourceId: result.auditLogId,
@@ -63,8 +63,8 @@ export async function finalizeSellerOrderFulfillment(input: {
       await createNotificationOrThrow({
         userId: result.buyerUserId,
         type: "ORDER_SHIPPED",
-        title: "Ready for pickup!",
-        body: "Your order is ready for pickup.",
+        title: "Order marked ready for pickup",
+        body: "Message your maker to arrange a pickup time.",
         link: `/dashboard/orders/${result.orderId}`,
         sourceType: NOTIFICATION_SOURCE_TYPES.ORDER_FULFILLMENT,
         sourceId: result.auditLogId,

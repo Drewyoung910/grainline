@@ -556,7 +556,7 @@ export function renderReadyForPickupEmail(opts: {
 
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, <strong>${esc(sellerName)}</strong> marked your order ready for pickup.</p>
-    <p style="font-size:14px;line-height:1.6;color:#6B6A66;margin:0 0 16px;">Check your order before traveling. Message ${esc(sellerName)} to arrange a time.</p>
+    <p style="font-size:14px;line-height:1.6;color:#6B6A66;margin:0 0 16px;">Message ${esc(sellerName)} to arrange a pickup time.</p>
     ${btn("View order details", orderUrl)}
   `;
 
