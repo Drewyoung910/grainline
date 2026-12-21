@@ -79,11 +79,11 @@ describe("dependency hygiene guardrails", () => {
     assert.equal(lock.packages?.["node_modules/effect"]?.version, "3.22.1");
     assert.equal(pkg.overrides?.browserslist, "4.28.8");
     assert.equal(lock.packages?.["node_modules/browserslist"]?.version, "4.28.8");
-    assert.equal(pkg.overrides?.mysql2, "3.24.2");
-    assert.equal(lock.packages?.["node_modules/mysql2"]?.version, "3.24.2");
+    assert.equal(pkg.overrides?.mysql2, "3.25.0");
+    assert.equal(lock.packages?.["node_modules/mysql2"]?.version, "3.25.0");
     assert.equal(lock.packages?.["node_modules/find-my-way"]?.version, "9.7.0");
-    assert.equal(pkg.overrides?.mysql2, "3.24.2");
-    assert.equal(lock.packages?.["node_modules/mysql2"]?.version, "3.24.2");
+    assert.equal(pkg.overrides?.mysql2, "3.25.0");
+    assert.equal(lock.packages?.["node_modules/mysql2"]?.version, "3.25.0");
     assert.equal(pkg.overrides?.valibot, "1.4.2");
     assert.equal(lock.packages?.["node_modules/valibot"]?.version, "1.4.2");
   });
