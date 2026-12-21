@@ -105,6 +105,7 @@ test("Stripe Connect creation uses authenticated owner email without a nested Us
     "@/lib/stripe": { stripe: { accountLinks: { create: async (input) => { operations.push(["link", input.account]); return { url: "https://test.example/onboarding" }; } } } },
     "@/lib/appBaseUrl": { APP_BASE_URL: "https://app.example" },
     "@/lib/privateResponse": { privateJson: (body) => body },
+    "@/lib/requestOriginGuard": { getExplicitCrossOriginPostRejection: () => null },
   });
   const result = await loaded.POST(new Request("https://app.example", { method: "POST", headers: { "X-Setup-Shop": "seller" } }));
   assert.equal(result.url, "https://test.example/onboarding");
@@ -169,6 +170,7 @@ test("Connect rechecks the owner binding before issuing an onboarding link", asy
       "@/lib/appBaseUrl": { APP_BASE_URL: "https://app.example" },
       "@/lib/privateResponse": { privateJson: (body, init) => ({ ...body, status: init?.status ?? 200 }) },
       "@/lib/httpStatus": { HTTP_STATUS: { CONFLICT: 409, SERVICE_UNAVAILABLE: 503 } },
+      "@/lib/requestOriginGuard": { getExplicitCrossOriginPostRejection: () => null },
     });
     const result = await loaded.POST(new Request("https://app.example", { method: "POST", headers: { "X-Setup-Shop": "seller" } }));
     const failedVerification = scenario === "different shop" || scenario === "changed during outage";

@@ -44,6 +44,7 @@ import { withSerializableRetry } from "@/lib/transactionRetry";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import { canDeliverSellerBroadcast } from "@/lib/sellerBroadcastDeliveryState";
 import { z } from "zod";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const BroadcastSchema = z.object({
   message: z.string().min(1).max(500),
@@ -66,6 +67,9 @@ function nextBroadcastAvailableAt(sentAt: Date) {
 }
 
 export async function POST(req: NextRequest) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: 403 });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
 

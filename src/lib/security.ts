@@ -1,11 +1,11 @@
 /**
  * CSRF Audit — Public POST/PATCH/DELETE routes (no auth() call)
  *
- * All Next.js API routes are implicitly CSRF-safe for browser-originated requests
- * because the Clerk middleware enforces SameSite cookie attributes and the App
- * Router does not set CORS headers by default, meaning cross-origin POSTs cannot
- * read the response. The routes below are intentionally unauthenticated and are
- * safe for the following reasons:
+ * A missing CORS response does not prevent a cross-origin request from causing
+ * a side effect. SameSite session cookies are one browser boundary, while
+ * sensitive authenticated mutations also reject explicit cross-origin browser
+ * headers in their route handlers. The routes below are intentionally
+ * unauthenticated and use route-specific protections:
  *
  * 1. POST /api/stripe/webhook, POST /api/stripe/webhook/connect, and
  *    POST /api/stripe/webhook/v2
@@ -45,8 +45,9 @@
  *      headers, and still allows absent origin headers for RFC 8058
  *      List-Unsubscribe one-click providers.
  *
- * All other POST/PATCH/DELETE routes call auth() from @clerk/nextjs/server and
- * return 401 before touching any data if no valid Clerk session is present.
+ * Authenticated routes still enforce account and object authority after the
+ * origin check. Webhooks rely on signatures rather than browser-origin headers;
+ * analytics-only counters do not mutate private account state.
  */
 import * as Sentry from "@sentry/nextjs";
 

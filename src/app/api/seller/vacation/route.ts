@@ -18,6 +18,7 @@ import { HTTP_STATUS } from "@/lib/httpStatus";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { sellerStripeOwnerState } from "@/lib/sellerStripePrivateAccess";
 import { sellerOwnerVacationUpdate } from "@/lib/sellerProfileOwnerAccess";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const VacationSchema = z.object({
   vacationMode: z.boolean(),
@@ -61,6 +62,9 @@ function isPastVacationReturnDate(date: Date, now = new Date()) {
 
 export async function POST(req: Request) {
   try {
+    if (getExplicitCrossOriginPostRejection(req)) {
+      return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+    }
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
 

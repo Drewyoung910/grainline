@@ -11,6 +11,7 @@ import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { acceptUserOwnerLegalTerms } from "@/lib/userOwnerPrivateAccess";
 import { withDbUserContext } from "@/lib/dbUserContext";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const AcceptTermsSchema = z.object({
   // Parse older tabs too so they receive an actionable refresh message.
@@ -29,6 +30,9 @@ function staleForm() {
 }
 
 export async function POST(req: Request) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
 
