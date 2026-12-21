@@ -285,9 +285,9 @@ export default async function ThreadPage({
 
     const verifiedUploads: Array<{ id: string; name: string | null }> = [];
     try {
-      for (const attachment of attachments) {
+      for (const [index, attachment] of attachments.entries()) {
         const uploadId = await verifyPrivateMessageUpload(me.id, userId, id, attachment.key);
-        if (!uploadId) return { ok: false, error: "An image expired or was already sent. Remove it and attach it again." };
+        if (!uploadId) return { ok: false, error: `Image ${index + 1} of ${attachments.length} expired or may already have been sent. Check the conversation before removing or reattaching it.` };
         verifiedUploads.push({ id: uploadId, name: attachment.name });
       }
     } catch {

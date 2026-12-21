@@ -27,7 +27,7 @@ function picker(fetchImpl) {
   const javascript=ts.transpileModule(readFileSync("src/components/PrivateMessageAttachments.tsx","utf8"),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
   }).outputText;
-  vm.runInNewContext(javascript,{exports,File,FormData,AbortController,
+  vm.runInNewContext(javascript,{exports,File,FormData,AbortController,setTimeout,clearTimeout,
     URL:{createObjectURL:()=>`blob:preview-${++serial}`,revokeObjectURL:url=>revoked.push(url)},
     fetch:async (...args)=>{fetches++;return fetchImpl(...args);},
     require:name=>{
@@ -69,6 +69,7 @@ test("unscanned PDFs and over-count picks never reach the upload endpoint",async
   const p=picker(async()=>{throw Error("must not fetch");});
   await p.choose([new File(["pdf"],"file.pdf",{type:"application/pdf"})]);
   assert.match(p.alert(),/PDFs are not supported/);assert.equal(p.fetches(),0);
+  p.click("Skip remaining");
   await p.choose(Array.from({length:7},image));assert.match(p.alert(),/up to 6 images/);assert.equal(p.fetches(),0);
 });
 test("unmount aborts pending work and revokes every completed local preview",async()=>{
@@ -139,4 +140,56 @@ test("a misleading success cannot attach a different thread or account's image",
     p.click("Skip remaining");
     assert.equal(p.flags.at(-1), false);
   }
+});
+
+test("skip a rejected image without losing the rest of the batch", async () => {
+  let calls = 0;
+  const p = picker(async () => ++calls === 2
+    ? Response.json({ error: "Invalid file" }, { status: 400 })
+    : Response.json({ key: "messagePrivateImage/clerk/thread/" + calls + ".jpg" }));
+  await p.choose([image(), image(), image()]);
+  assert.equal(p.flags.at(-1), true);
+  await p.click("Skip this image and continue");
+  assert.equal(calls, 3);
+  assert.deepEqual(Array.from(p.images(), img => img.key.split("/").pop()), ["1.jpg", "3.jpg"]);
+  assert.equal(p.flags.at(-1), false);
+});
+
+test("timeout during a response body keeps confirmed images and ignores a late result after retry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0, signal, finish;
+  const stalled = Promise.withResolvers();
+  const p = picker(async (_, opts) => {
+    if (++calls !== 2) return Response.json({ key: "messagePrivateImage/clerk/thread/" + calls + ".jpg" });
+    signal = opts.signal;
+    return { status: 200, json: () => new Promise(resolve => { finish = resolve; stalled.resolve(); }) };
+  });
+  const first = p.choose([image(), image()]);
+  await stalled.promise;
+  t.mock.timers.tick(90_000);
+  assert.equal(signal.aborted, true);
+  assert.match(p.alert(), /timed out/);
+  assert.equal(p.flags.at(-1), true);
+  await p.click("Retry remaining");
+  finish({ key: "messagePrivateImage/clerk/thread/late.jpg" });
+  await first;
+  assert.equal(calls, 3);
+  assert.deepEqual(Array.from(p.images(), img => img.key.split("/").pop()), ["1.jpg", "3.jpg"]);
+  assert.equal(p.flags.at(-1), false);
+});
+
+test("mixed selection pauses on unsupported files without uploading them or losing later images", async () => {
+  const uploaded = [];
+  const p = picker(async (_, init) => {
+    uploaded.push(init.body.get("file").name);
+    return Response.json({ key: "messagePrivateImage/clerk/thread/" + uploaded.length + ".jpg" });
+  });
+  await p.choose([image(), new File(["pdf"], "spec.pdf", { type: "application/pdf" }), image()]);
+  assert.match(p.alert(), /PDFs are not supported/);
+  assert.equal(p.flags.at(-1), true);
+  assert.deepEqual(uploaded, ["photo.jpg"]);
+  await p.click("Skip this image and continue");
+  assert.deepEqual(uploaded, ["photo.jpg", "photo.jpg"]);
+  assert.equal(p.images().length, 2);
+  assert.equal(p.flags.at(-1), false);
 });

@@ -8,6 +8,11 @@ import { privateMessageKeyMatches, PRIVATE_MESSAGE_IMAGE_TYPES, PRIVATE_MESSAGE_
 
 export type ComposerPrivateImage = PendingPrivateMessageAttachment & { previewUrl: string };
 
+function acceptsImage(file: File) {
+  return (PRIVATE_MESSAGE_IMAGE_TYPES as readonly string[]).includes(file.type)
+    && file.size > 0 && file.size <= PRIVATE_MESSAGE_INPUT_MAX_BYTES;
+}
+
 export default function PrivateMessageAttachments({ conversationId, viewerId, images, onChange, disabled, onBlocked }: {
   conversationId: string;
   viewerId: string;
@@ -47,27 +52,41 @@ export default function PrivateMessageAttachments({ conversationId, viewerId, im
       setError(`You can attach up to ${PRIVATE_MESSAGE_MAX_ATTACHMENTS} images. Choose fewer files.`);
       return;
     }
-    if (files.some(file => !(PRIVATE_MESSAGE_IMAGE_TYPES as readonly string[]).includes(file.type)
-      || file.size <= 0 || file.size > PRIVATE_MESSAGE_INPUT_MAX_BYTES)) {
-      setError("Choose JPEG, PNG or WebP images up to 4 MB each. PDFs are not supported yet.");
-      return;
-    }
     const controller = new AbortController();
     owner.current = controller;
     const next = [...images];
     let index = 0;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    controller.signal.addEventListener("abort", () => clearTimeout(deadline), { once: true });
     let failure = "Couldn’t attach this image. Check your connection and try again.";
     try {
       for (; index < files.length; index++) {
         const file = files[index];
+        if (!acceptsImage(file)) {
+          setRemaining(files.slice(index));
+          setError("Choose JPEG, PNG or WebP images up to 4 MB each. PDFs are not supported yet.");
+          return;
+        }
         setProgress(`Attaching ${index + 1} of ${files.length}…`);
         const form = new FormData();
         form.set("file", file);
+        // Give each image the route's 60s budget plus time for transfer.
+        // Release the picker even if a stalled body never settles on abort.
+        deadline = setTimeout(() => {
+          if (owner.current !== controller) return;
+          owner.current = null;
+          controller.abort();
+          setRemaining(files.slice(index));
+          setProgress("");
+          setError("This upload timed out. Retry or skip the remaining images.");
+        }, 90_000);
         const response = await fetch(`/api/messages/${encodeURIComponent(conversationId)}/attachments`, {
           method: "POST", body: form, signal: controller.signal, redirect: "error",
           headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
         });
+        if (controller.signal.aborted) return;
         const result = await response.json().catch(() => null);
+        clearTimeout(deadline);
         if (controller.signal.aborted) return;
         if (response.status !== 200 || response.redirected || result?.error != null
           || typeof result?.key !== "string"
@@ -88,6 +107,7 @@ export default function PrivateMessageAttachments({ conversationId, viewerId, im
       setRemaining(files.slice(index));
       setError(failure);
     } finally {
+      clearTimeout(deadline);
       if (owner.current === controller) {
         owner.current = null;
         setProgress("");
@@ -108,11 +128,12 @@ export default function PrivateMessageAttachments({ conversationId, viewerId, im
   };
   return <div className="mb-2 min-w-0">
     {images.length > 0 && <ul className="scrollbar-hidden mb-2 flex gap-2 overflow-x-auto p-1" aria-label="Images attached to your draft">
-      {images.map(image => <li key={image.key} className="relative shrink-0">
+      {images.map((image, index) => <li key={image.key} className="relative shrink-0">
+        <span aria-hidden="true" className="absolute bottom-1 left-1 rounded-full bg-black/70 px-1.5 text-xs text-white">{index + 1}</span>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={image.previewUrl} alt={image.name ?? "Image to send"} className="h-16 w-16 rounded-lg object-cover" />
         <button type="button" disabled={disabled || uploading} onClick={() => onChange(images.filter(item => item.key !== image.key))}
-          aria-label={`Remove ${image.name ?? "image"}`} className="absolute -right-1 -top-1 flex h-8 w-8 items-center justify-center rounded-full border border-stone-200 bg-white text-neutral-700 transition-colors hover:bg-[#F3EEE5]">×</button>
+          aria-label={`Remove image ${index + 1} ${image.name ?? ""}`} className="absolute -right-1 -top-1 flex h-8 w-8 items-center justify-center rounded-full border border-stone-200 bg-white text-neutral-700 transition-colors hover:bg-[#F3EEE5]">×</button>
       </li>)}
     </ul>}
     <input ref={input} type="file" multiple accept={PRIVATE_MESSAGE_IMAGE_TYPES.join(",")} onChange={upload}
@@ -133,8 +154,11 @@ export default function PrivateMessageAttachments({ conversationId, viewerId, im
         {remaining.length > 1 ? ` and ${remaining.length - 1} more` : ""}.
       </p>}
       <div className="flex flex-wrap gap-x-4">
-        {remaining.length > 0 && <button type="button" className="min-h-11 font-medium underline" onClick={() => attach(remaining)}>
+        {remaining.length > 0 && acceptsImage(remaining[0]) && <button type="button" className="min-h-11 font-medium underline" onClick={() => attach(remaining)}>
           Retry remaining
+        </button>}
+        {remaining.length > 1 && <button type="button" className="min-h-11 underline" onClick={() => attach(remaining.slice(1))}>
+          Skip this image and continue
         </button>}
         <button type="button" className="min-h-11 underline" onClick={dismiss}>
           {remaining.length ? "Skip remaining" : "Dismiss"}

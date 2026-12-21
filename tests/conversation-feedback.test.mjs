@@ -482,7 +482,8 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@/lib/privateMessageAttachmentInput": { parsePendingPrivateMessageAttachments },
     "@/lib/privateMessageAttachments": {
       privateMessageAttachmentsEnabled: () => true,
-      verifyPrivateMessageUpload: () => "upload",
+      verifyPrivateMessageUpload: (_actorId, _viewerId, _threadId, key) =>
+        key === state.expiredKey ? null : "upload",
       sendPrivateMessageAttachment: async () => {
         state.sends.push("image");
         return { messageId: "image", recipientId: "other" };
@@ -643,6 +644,23 @@ test("no clipped or missing message leaves the composer with an image", async ()
   data.set("body", "😀".repeat(2000));
   assert.equal((await f.send(null, data)).ok, true);
   assert.deepEqual(f.sends, [data.get("body"), "image"]);
+});
+
+test("an expired attachment identifies its position without exposing its storage key", async () => {
+  const f = await serverArchiveFixture();
+  f.state.expiredKey = "messagePrivateImage/clerk/thread/expired.jpg";
+  const data = new FormData();
+  data.set("body", "Two images");
+  data.set("attachments", JSON.stringify([
+    { key: "messagePrivateImage/clerk/thread/confirmed.jpg" },
+    { key: f.state.expiredKey },
+  ]));
+
+  const result = await f.send(null, data);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Image 2 of 2 expired or may already have been sent/i);
+  assert.doesNotMatch(result.error, /messagePrivateImage|expired\.jpg/);
+  assert.deepEqual(f.sends, []);
 });
 
 test("losing account access before submit produces visible feedback", async () => {
