@@ -207,8 +207,19 @@ export async function POST(req: NextRequest) {
   }
   revalidateFeaturedMakerCaches();
 
-  // Notify the seller
-  const listing = await sellerActorReviewListingTarget(me.id, listingId);
+  // The review is already committed. A failed recipient lookup must not turn
+  // that success into a retryable request that can only return "Already
+  // reviewed" on the next attempt.
+  const listing = await sellerActorReviewListingTarget(me.id, listingId).catch(
+    (error) => {
+      Sentry.captureException(error, {
+        level: "warning",
+        tags: { source: "review_notification_target" },
+        extra: { reviewId: created.id, listingId },
+      });
+      return null;
+    },
+  );
   if (listing?.seller.userId && listing.seller.ownerAccountActive === true) {
     const stars = (ratingX2 / 2).toFixed(1).replace(".0", "");
     const reviewerName = me.name ?? "A buyer";

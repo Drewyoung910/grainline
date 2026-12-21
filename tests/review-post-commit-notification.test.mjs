@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { z } from "zod";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as responses from "../src/lib/privateResponse.ts";
+
+test("a post-commit notification-target failure cannot turn a saved review into a failed request", async () => {
+  const events = [];
+  let targetReads = 0;
+  const { POST } = loadWithStubs("src/app/api/reviews/route.ts", {
+    zod: { z },
+    "@/lib/privateResponse": responses,
+    "@clerk/nextjs/server": {
+      auth: async () => ({ userId: "clerk-buyer" }),
+    },
+    "@/lib/requestBody": {
+      readBoundedJson: (request) => request.json(),
+    },
+    "@/lib/ratelimit": {
+      safeRateLimit: async () => ({ success: true }),
+    },
+    "@/lib/ensureUser": {
+      ensureUserByClerkId: async () => ({
+        id: "buyer",
+        role: "USER",
+        name: "Buyer",
+      }),
+    },
+    "@/lib/sellerProfilePublicAccess": {
+      sellerActorReviewListingTarget: async () => {
+        targetReads += 1;
+        if (targetReads > 1) throw new Error("recipient lookup unavailable");
+        return {
+          title: "Desk",
+          seller: { userId: "maker", ownerAccountActive: true },
+        };
+      },
+    },
+    "@/lib/db": {
+      prisma: {
+        review: { findFirst: async () => null },
+        $transaction: async (run) =>
+          run({
+            review: {
+              create: async () => {
+                events.push("created");
+                return { id: "review-1" };
+              },
+            },
+          }),
+      },
+    },
+    "@/lib/orderEligibilityAuthority": {
+      lockReviewEligibleOrderItem: async () => ({ sellerProfileId: "shop" }),
+    },
+    "@/lib/uploadPersistenceVerification": {
+      filterVerifiedFirstPartyMediaUrlsForUser: async () => [],
+    },
+    "@/lib/reviewPhotoState": {
+      reviewPhotoSelectionIsComplete: () => true,
+    },
+    "@/lib/notifications": {
+      createNotification: async () => events.push("notified"),
+    },
+    "@/lib/userEmailDeliveryAccess": {
+      userEmailDeliveryRecipient: async () => {
+        events.push("email");
+        return null;
+      },
+    },
+    "@sentry/nextjs": {
+      captureException: (_error, context) =>
+        events.push(context.tags.source),
+    },
+  });
+
+  const response = await POST(
+    new Request("https://thegrainline.com/api/reviews", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ listingId: "desk", ratingX2: 8 }),
+    }),
+  );
+
+  assert.deepEqual(await response.json(), { ok: true, id: "review-1" });
+  assert.deepEqual(events, ["created", "review_notification_target"]);
+});
