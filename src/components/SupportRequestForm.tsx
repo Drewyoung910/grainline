@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ChevronRight, CheckCircle } from "@/components/icons";
+import CopyReference from "@/components/CopyReference";
 import { readApiErrorMessage } from "@/lib/apiError";
 
 type TopicOption = {
@@ -126,6 +127,9 @@ export default function SupportRequestForm({
                   </div>
                 )}
               </dl>
+            )}
+            {receipt.requestId && (
+              <CopyReference value={receipt.requestId} label="request ID" />
             )}
           </div>
         </div>
