@@ -1,6 +1,9 @@
 import { canOfferGiftWrapping } from "@/lib/cartGiftSelection";
 import { auth } from "@clerk/nextjs/server";
-import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
+import {
+  checkoutRecoveryOptions,
+  requireUnpaidExpiry,
+} from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
@@ -107,9 +110,17 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 const CHECKOUT_BODY_MAX_BYTES = 64 * 1024;
 const CHECKOUT_SESSION_CREATE_TIMEOUT_MS = 20_000;
+const CHECKOUT_PROVIDER_DEADLINE_MARGIN_MS = 5_000;
 const CHECKOUT_NOT_STARTED_MESSAGE = "Your last checkout didn't start. Try again in a few minutes.";
 
+function expireCreatedCheckoutSession(sessionId: string, deadline: number) {
+  const options = checkoutRecoveryOptions(deadline);
+  if (!options) return Promise.reject(new Error("Checkout cleanup provider deadline exhausted"));
+  return stripe.checkout.sessions.expire(sessionId, {}, options);
+}
+
 export async function POST(req: Request) {
+  const providerDeadline = Date.now() + maxDuration * 1_000 - CHECKOUT_PROVIDER_DEADLINE_MARGIN_MS;
   let checkoutReservationId: string | null = null;
   let checkoutReservationItemCount = 0;
   let checkoutLockKeyValue: string | null = null;
@@ -693,7 +704,7 @@ export async function POST(req: Request) {
           extra: { checkoutReservationId, stripeSessionId: session.id },
         });
         let staleSessionExpired = false;
-        await stripe.checkout.sessions.expire(session.id).then((expired) => {
+        await expireCreatedCheckoutSession(session.id, providerDeadline).then((expired) => {
           requireUnpaidExpiry(session.id, expired);
           staleSessionExpired = true;
           createdCheckoutSessionExpired = true;
@@ -739,7 +750,7 @@ export async function POST(req: Request) {
           },
         });
         let staleSessionExpired = false;
-        await stripe.checkout.sessions.expire(session.id).then((expired) => {
+        await expireCreatedCheckoutSession(session.id, providerDeadline).then((expired) => {
           requireUnpaidExpiry(session.id, expired);
           staleSessionExpired = true;
           createdCheckoutSessionExpired = true;
@@ -771,7 +782,7 @@ export async function POST(req: Request) {
         },
       });
       let staleSessionExpired = false;
-      await stripe.checkout.sessions.expire(session.id).then((expired) => {
+      await expireCreatedCheckoutSession(session.id, providerDeadline).then((expired) => {
         requireUnpaidExpiry(session.id, expired);
         staleSessionExpired = true;
         createdCheckoutSessionExpired = true;
@@ -813,7 +824,7 @@ export async function POST(req: Request) {
 
     if (createdCheckoutSessionId && !createdCheckoutSessionExpired) {
       const expectedId = createdCheckoutSessionId;
-      await stripe.checkout.sessions.expire(createdCheckoutSessionId).then((expired) => {
+      await expireCreatedCheckoutSession(createdCheckoutSessionId, providerDeadline).then((expired) => {
         requireUnpaidExpiry(expectedId, expired);
         createdCheckoutSessionExpired = true;
       }).catch((expireError) => {
