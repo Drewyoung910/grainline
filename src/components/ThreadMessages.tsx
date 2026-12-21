@@ -114,6 +114,31 @@ const hasPdfExtension = (s: string) => /^https:\/\/.+\.pdf$/i.test(s.trim());
 const isTrustedImageUrl = (s: string) => isTrustedMediaUrl(s) && hasImageExtension(s);
 const isTrustedPdfUrl = (s: string) => isTrustedMediaUrl(s) && hasPdfExtension(s);
 
+// Keep private links on the authenticated route. A retry requests a fresh
+// preview without retaining the temporary storage URL or looping on denial.
+function ThreadImage({ url, name }: { url: string; name?: string | null }) {
+  const [failed, setFailed] = React.useState(false);
+  const label = name || "image attachment";
+  if (failed) {
+    return (
+      <div className="max-w-full text-sm">
+        <p role="status">Couldn’t load <bdi>{label}</bdi>.</p>
+        <button type="button" className="min-h-11 font-medium underline underline-offset-4"
+          onClick={() => setFailed(false)}>Retry image</button>
+      </div>
+    );
+  }
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+      className="block max-w-full" aria-label={`Open ${label} in a new tab`}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={url} alt={label} loading="lazy" referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="block h-auto max-h-80 max-w-[min(100%,260px)] rounded-lg object-contain" />
+    </a>
+  );
+}
+
 function PdfChip({ url, name }: { url: string; name?: string | null }) {
   return (
     <a
@@ -891,29 +916,10 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
               </span>
             );
           } else if (privateImage && privateImageUrl) {
-            bubble = <a href={privateImageUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
-              aria-label={`Open ${privateImage.originalName ?? "private image attachment"} in a new tab`}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={privateImageUrl} alt={privateImage.originalName ?? "Image attachment"} loading="lazy" referrerPolicy="no-referrer"
-                className="max-h-80 max-w-[260px] rounded-lg object-cover" />
-            </a>;
+            bubble = <ThreadImage key={privateImageUrl} url={privateImageUrl} name={privateImage.originalName} />;
           } else if (file) {
             if (isImage) {
-              bubble = (
-                <a
-                  href={file.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`Open ${file.name ?? "image attachment"} in a new tab`}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={file.url}
-                    alt={file.name ?? "image"}
-                    className="max-h-80 max-w-[260px] rounded-lg object-cover"
-                  />
-                </a>
-              );
+              bubble = <ThreadImage key={file.url} url={file.url} name={file.name} />;
             } else if (isPdf) {
               bubble = <PdfChip url={file.url} name={file.name ?? undefined} />;
             } else if (fileUrlTrusted) {
@@ -935,16 +941,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
               bubble = <div className="whitespace-pre-wrap break-words">{file.name ?? "Attachment unavailable"}</div>;
             }
           } else if (isImage) {
-            bubble = (
-              <a href={body} target="_blank" rel="noopener noreferrer" aria-label="Open image attachment in a new tab">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={body}
-                  alt="attachment"
-                  className="max-h-80 max-w-[260px] rounded-lg object-cover"
-                />
-              </a>
-            );
+            bubble = <ThreadImage key={body} url={body} />;
           } else if (isPdf) {
             bubble = <PdfChip url={body} name={"Document.pdf"} />;
           } else if (kind === "file") {

@@ -36,7 +36,7 @@ export default function ThreadLoading() {
         <div className="w-full min-w-0 max-w-full shrink-0 overflow-x-clip border-t border-dashed border-stone-200/70 bg-[#F7F5F0] px-3 pt-3 [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-4">
           <div className="flex w-full min-w-0 items-end gap-2 rounded-[1.4rem] border border-[#2C1F1A]/16 bg-white py-1.5 pl-4 pr-1.5 shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)]">
             <div className="h-9 flex-1" />
-            <div className="size-9 shrink-0 rounded-full bg-[#2C1F1A]/30" />
+            <div className="size-11 shrink-0 rounded-full bg-[#2C1F1A]/30" />
           </div>
         </div>
       </div>

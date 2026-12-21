@@ -668,11 +668,12 @@ export default async function ThreadPage({
               offline: "You’re offline. We couldn’t confirm the send. When you reconnect, check the conversation before sending again.",
               unconfirmed: "We couldn’t confirm the send. Check the conversation before sending again.",
             }}
-            className="w-full min-w-0 max-w-full shrink-0"
+            className="w-full min-w-0 max-w-full max-h-[60%] shrink-0 overflow-y-auto overscroll-contain scrollbar-hidden"
           >
             <MessageComposer
               conversationId={convo.id}
               attachmentsEnabled={privateMessageAttachmentsEnabled()}
+              viewerId={userId}
               successEventFormId={messageComposerFormId}
               contextListing={composerContextListing}
               // Drop only the listing: keep the way back to the inbox view.

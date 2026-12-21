@@ -127,7 +127,7 @@ describe("Conversation and Message pre-RLS audit guardrails", () => {
 
     assert.match(page, /overflow-x-clip bg-\[#F7F5F0\]/);
     assert.match(page, /min-h-0 min-w-0 flex-1 flex-col gap-3 pt-3/);
-    assert.match(page, /className="w-full min-w-0 max-w-full shrink-0"/);
+    assert.match(page, /className="w-full min-w-0 max-w-full max-h-\[60%\] shrink-0 overflow-y-auto/);
     assert.match(thread, /touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4/);
     assert.match(thread, /inline-block max-w-full \[overflow-wrap:anywhere\]/);
     assert.match(composer, /flex w-full min-w-0 items-end gap-2/);

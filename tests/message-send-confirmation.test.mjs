@@ -67,3 +67,62 @@ test("the thread marks only a saved message as sent, and every refusal has words
   assert.doesNotMatch(send, /return \{ ok: false \}/);
   assert.doesNotMatch(send, /error: "blocked"/);
 });
+
+test("confirmed sends clear only the submitted prefix and preserve replacement drafts", t => {
+  const original = globalThis.document;
+  globalThis.document = new EventTarget();
+  t.after(() => { globalThis.document = original; });
+  const form = new EventTarget(), field = { form, value: "" };
+  const effects = [], slots = [];
+  let cursor = 0;
+  const jsx = (type, props) => ({ type, props });
+  const Composer = loadWithStubs("src/components/MessageComposer.tsx", {
+    react: {
+      useRef(value) { return slots[cursor++] ??= { current: value }; },
+      useState(value) {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = value;
+        return [slots[index], next => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }];
+      },
+      useCallback(fn) { return fn; }, useLayoutEffect() {}, useEffect(fn) { effects.push(fn); },
+    },
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "@/components/ActionForm": { useActionFormPending: () => false },
+    "@/components/PrivateMessageAttachments": { default: "picker" },
+    "@/lib/textLength": { codePointLength: text => Array.from(text).length },
+  }).default;
+  const find = (node, type) => node?.type === type ? node : Array.isArray(node)
+    ? node.map(child => find(child, type)).find(Boolean) : node?.props && find(node.props.children, type);
+  function render() {
+    cursor = 0;
+    const tree = Composer({ successEventFormId: "chat", conversationId: "thread", viewerId: "me", attachmentsEnabled: true });
+    const input = find(tree, "textarea").props;
+    input.ref.current = field;
+    field.value = input.value;
+    return { input, picker: find(tree, "picker").props };
+  }
+  const { input, picker } = render();
+  for (const run of effects.splice(0)) run();
+  const type = value => { field.value = value; input.onChange({ target: field }); };
+  const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
+  const acknowledge = formId => document.dispatchEvent(new CustomEvent("actionform:ok", { detail: { formId } }));
+  type("Oak");
+  picker.onBlocked(true);
+  assert.equal(submit(), false);
+  picker.onBlocked(false);
+  assert.equal(submit(), true);
+  type("Oak\n  Next line");
+  acknowledge("unrelated");
+  assert.equal(render().input.value, "Oak\n  Next line");
+  acknowledge("chat");
+  assert.equal(render().input.value, "\n  Next line");
+  type("Oak");
+  submit();
+  type("");
+  type("Oak table");
+  acknowledge("chat");
+  assert.equal(render().input.value, "Oak table");
+  submit();
+  acknowledge("chat");
+  assert.equal(render().input.value, "");
+});

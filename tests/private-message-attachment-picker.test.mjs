@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as uploadKey from "../src/lib/uploadKey.ts";
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 import * as rules from "../src/lib/privateMessageAttachmentInput.ts";
 
 // Execute the actual picker's handlers with a tiny hook driver; this is a
@@ -30,12 +32,14 @@ function picker(fetchImpl) {
     fetch:async (...args)=>{fetches++;return fetchImpl(...args);},
     require:name=>{
       if(name==="react")return react;
+      if(name==="@/lib/uploadKey")return uploadKey;
+      if(name==="@/lib/renderedAccountPrecondition")return renderedAccount;
       if(name==="react/jsx-runtime")return {jsx,jsxs:jsx};
       if(name==="@/lib/privateMessageAttachmentInput")return rules;
       throw Error(`Unexpected import ${name}`);
     }});
-  function render(){cursor=0; tree=exports.default({conversationId:"thread",images,
-    onChange:next=>{images=next;},disabled:false,onUploading:flag=>flags.push(flag)});
+  function render(){cursor=0; tree=exports.default({conversationId:"thread",viewerId:"clerk",images,
+    onChange:next=>{images=next;},disabled:false,onBlocked:flag=>flags.push(flag)});
     for(const effect of effects.splice(0))effect(); return tree;}
   function nodes(node){if(!node || typeof node!=="object")return [];
     return [node,...(Array.isArray(node.props?.children)?node.props.children:[node.props?.children]).flatMap(child=>Array.isArray(child)?child.flatMap(nodes):nodes(child))];}
@@ -43,6 +47,7 @@ function picker(fetchImpl) {
   return {render,images:()=>images,flags,revoked,fetches:()=>fetches,
     async choose(files){const input=nodes(render()).find(node=>node.type==="input");
       return input.props.onChange({currentTarget:{files,value:"selected"}});},
+    click(label){return nodes(render()).find(node=>node.type==="button" && node.props.children===label).props.onClick();},
     unmount(){for(const hook of hooks)hook?.cleanup?.();},
     alert(){return nodes(render()).find(node=>node.props?.role==="alert")?.props.children;},
     remove(){nodes(render()).find(node=>node.type==="button"&&node.props["aria-label"]?.startsWith("Remove ")).props.onClick();render();},
@@ -55,6 +60,8 @@ test("failed upload preserves earlier draft images and releases only removed loc
   const p=picker(async()=>++call===1?Response.json({key:"messagePrivateImage/clerk/thread/one.jpg"}):Response.json({error:"Temporary upload failure"},{status:502}));
   await p.choose([image(),image()]);p.render();
   assert.equal(p.images().length,1);assert.equal(p.alert(),"Temporary upload failure");
+  assert.deepEqual(p.flags,[true]);
+  p.click("Skip remaining");
   assert.deepEqual(p.flags,[true,false]);assert.equal(p.revoked.length,0);
   p.remove();assert.equal(p.images().length,0);assert.deepEqual(p.revoked,["blob:preview-1"]);
 });
@@ -82,4 +89,54 @@ test("the picker does not split the final character in a long filename", async (
   await p.choose([new File(["photo"], name + ".jpg", { type: "image/jpeg" })]);
   assert.equal(p.images()[0].name, name);
   p.unmount();
+});
+
+test("retry resumes with the failed file and never uploads a confirmed photo twice", async () => {
+  const requested = [];
+  const p = picker(async (_, init) => {
+    assert.equal(init.headers[renderedAccount.RENDERED_ACCOUNT_HEADER], "clerk");
+    assert.equal(init.redirect, "error");
+    const name = init.body.get("file").name;
+    requested.push(name);
+    if (requested.length === 2) throw new Error("network");
+    return Response.json({ key: "messagePrivateImage/clerk/thread/" + name });
+  });
+  await p.choose(["a.jpg", "b.jpg", "c.jpg"].map(name => new File(["photo"], name, { type: "image/jpeg" })));
+  assert.equal(p.flags.at(-1), true);
+  assert.equal(p.images().length, 1);
+  await p.click("Retry remaining");
+  assert.deepEqual(requested, ["a.jpg", "b.jpg", "b.jpg", "c.jpg"]);
+  assert.deepEqual(Array.from(p.images(), i => i.name), ["a.jpg", "b.jpg", "c.jpg"]);
+  assert.equal(p.flags.at(-1), false);
+  assert.equal(p.alert(), undefined);
+  p.unmount();
+  assert.equal(p.revoked.length, 3);
+});
+
+test("stop releases Send immediately and ignores a late response from an abandoned upload", async () => {
+  let done;
+  const p = picker(() => new Promise(resolve => { done = resolve; }));
+  const pending = p.choose([image(), image()]);
+  p.click("Stop attaching");
+  assert.equal(p.flags.at(-1), false);
+  done(Response.json({ key: "messagePrivateImage/clerk/thread/late.jpg" }));
+  await pending;
+  assert.equal(p.images().length, 0);
+  assert.equal(p.fetches(), 1);
+  assert.equal(p.alert(), undefined);
+});
+
+test("a misleading success cannot attach a different thread or account's image", async () => {
+  for (const result of [
+    {key:"messagePrivateImage/clerk/other/photo.jpg"},
+    {key:"messagePrivateImage/other/thread/photo.jpg"},
+    {key:"messagePrivateImage/clerk/thread/photo.jpg",error:"Not saved"},
+  ]) {
+    const p = picker(async () => Response.json(result));
+    await p.choose([image()]);
+    assert.equal(p.images().length, 0);
+    assert.equal(p.flags.at(-1), true);
+    p.click("Skip remaining");
+    assert.equal(p.flags.at(-1), false);
+  }
 });
