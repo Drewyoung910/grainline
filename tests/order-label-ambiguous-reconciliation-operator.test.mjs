@@ -386,7 +386,7 @@ describe("Order label ambiguous reconciliation operator", () => {
           async createReversal(transfer, input, options) {
             assert.equal(options.idempotencyKey, "label-cost:order-1:shippo-transaction-1:475");
             assert.equal(input.metadata.reason, "label_cost_deduction");
-            return { id: "trr_one", amount: input.amount, currency: "usd", transfer,
+            return { object: "transfer_reversal", id: "trr_one", amount: input.amount, currency: "usd", transfer,
               metadata: input.metadata, created: Math.floor(Date.now() / 1000), source_refund: null };
           },
         },

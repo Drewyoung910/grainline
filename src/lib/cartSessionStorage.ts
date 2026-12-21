@@ -1,3 +1,5 @@
+import type { CartGiftSelection } from "./cartGiftSelection.ts";
+
 export const CART_ADDRESS_KEY = "grainline_cart_shipping_address";
 export const CART_RATES_KEY = "grainline_cart_selected_rates";
 export const CART_CHECKOUTS_KEY = "grainline_checkouts";
@@ -84,4 +86,85 @@ export function clearCartGiftNotes(
   } catch {
     return false;
   }
+}
+
+type GiftDrafts = Record<string, CartGiftSelection>;
+
+export function saveCartGifts(
+  owner: string | null,
+  drafts: GiftDrafts,
+  storage: CartSessionStorage | null = getBrowserSessionStorage(),
+): void {
+  if (
+    Object.keys(drafts).length === 0
+    || !writeCartSessionJson(CART_GIFTS_KEY, { owner, drafts }, storage)
+  ) {
+    clearCartGiftNotes(storage);
+  }
+}
+
+// Gift notes are private account-local drafts. A legacy or differently owned
+// value is not safe to display or submit. An explicitly anonymous draft may
+// follow the guest cart into the first account that signs in in this tab.
+export function restoreCartGifts(
+  owner: string | null,
+  storage: CartSessionStorage | null = getBrowserSessionStorage(),
+): GiftDrafts {
+  const saved = readCartSessionJson<{
+    owner?: unknown;
+    drafts?: unknown;
+  } | null>(CART_GIFTS_KEY, null, storage);
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+    clearCartGiftNotes(storage);
+    return {};
+  }
+
+  const savedOwner = saved.owner;
+  const ownerIsValid = savedOwner === null
+    || (typeof savedOwner === "string" && savedOwner.length > 0);
+  const drafts = saved.drafts;
+  if (
+    !ownerIsValid
+    || (savedOwner !== owner && savedOwner !== null)
+    || !drafts
+    || typeof drafts !== "object"
+    || Array.isArray(drafts)
+  ) {
+    clearCartGiftNotes(storage);
+    return {};
+  }
+
+  let changed = savedOwner !== owner;
+  const entries: Array<[string, CartGiftSelection]> = [];
+  for (const [sellerId, gift] of Object.entries(drafts)) {
+    if (!gift || typeof gift !== "object" || Array.isArray(gift)) {
+      changed = true;
+      continue;
+    }
+    const candidate = gift as Record<string, unknown>;
+    if (
+      typeof candidate.giftNote !== "string"
+      || candidate.giftNote.length > 200
+      || typeof candidate.giftWrapping !== "boolean"
+    ) {
+      changed = true;
+      continue;
+    }
+    if (
+      Object.keys(candidate).length !== 2
+      || !("giftNote" in candidate)
+      || !("giftWrapping" in candidate)
+    ) {
+      changed = true;
+    }
+    entries.push([sellerId, {
+      giftNote: candidate.giftNote,
+      giftWrapping: candidate.giftWrapping,
+    }]);
+  }
+  const valid = Object.fromEntries(entries) as GiftDrafts;
+  if (changed) {
+    saveCartGifts(owner, valid, storage);
+  }
+  return valid;
 }

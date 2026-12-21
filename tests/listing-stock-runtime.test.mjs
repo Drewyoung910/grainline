@@ -82,7 +82,7 @@ async function reset(quantity = 5, status = "DRAFT") {
     ["listing", "seller", "Test piece", quantity, status]);
 }
 async function quantity() { return (await db.query('SELECT "stockQuantity" FROM "Listing"')).rows[0].stockQuantity; }
-function route({ failGuild = false, authenticated = true, owned = true, sellerProfileId = "seller", rejectReceipt = false, beforeTransaction } = {}) {
+function route({ failGuild = false, authenticated = true, owned = true, sellerProfileId = "seller", rejectReceipt = false, beforeTransaction, crossOrigin = false } = {}) {
   const tx = port(db);
   const prisma = { ...tx,
     // Evaluate the route's where clause; ignoring it would hide an ownership regression.
@@ -125,11 +125,12 @@ function route({ failGuild = false, authenticated = true, owned = true, sellerPr
       const row = (await db.query('SELECT * FROM "Listing" WHERE id=$1 AND "sellerId"=$2', [listingId, sellerProfileId])).rows[0];
       return row ? { ...row, sellerId: row.sellerId } : null;
     } },
-    "@/lib/searchCache": { revalidateFeaturedMakerCaches() {}, revalidateListingSearchCaches() {} },
+    "@/lib/searchCache": { refreshCommittedInventoryCaches() {} },
     "@/lib/guildListingThreshold": { syncGuildMemberListingThreshold: async () => { if (failGuild) throw Error("post-commit guild failure"); } },
     "@/lib/requestBody": { readBoundedJson: (req) => req.json(), isInvalidJsonBodyError: () => false, isRequestBodyTooLargeError: () => false },
     "@/lib/serverErrorLogger": { logServerError() {} },
     "@/lib/systemAudit": { logSystemActionOrThrow: ({ client, ...data }) => client.systemAuditLog.create({ data }).then((row) => row.id) },
+    "@/lib/requestOriginGuard": { getExplicitCrossOriginPostRejection: () => crossOrigin ? {} : null },
     zod: { z },
   };
   const { outputText } = ts.transpileModule(readFileSync("src/app/api/listings/[id]/stock/route.ts", "utf8"),
@@ -182,6 +183,7 @@ test("the actual edit writer preserves newer inventory on an unrelated content s
 
 test("authentication, ownership, missing identity and payload drift cannot mutate stock", async () => {
   await reset(); const input = attempt();
+  assert.equal((await route({ crossOrigin: true })(input)).status, 403);
   assert.equal((await route({ authenticated: false })(input)).status, 401);
   assert.equal((await route({ owned: false })(input)).status, 404);
   // Another maker's request finds nothing and changes nothing, and must not
@@ -221,10 +223,16 @@ test("unknown expired requests are definitively unapplied; known receipts remain
 test("replay never reapplies an adjustment after a later checkout or independent stock change", async () => {
   await reset(); const input = attempt(); await route()(input);
   await db.exec('UPDATE "Listing" SET "stockQuantity"="stockQuantity"-3');
-  assert.equal((await route()(input)).status, 200);
+  const replay = await route()(input);
+  assert.equal(replay.status, 200);
+  const receipt = await replay.json();
+  assert.equal(receipt.stockQuantity, 10);
+  assert.equal(receipt.currentStockQuantity, 7);
   assert.equal(await quantity(), 7);
   await route()(attempt({ quantity: 12, expectedQuantity: 7 }));
-  await route()(input);
+  const later = await (await route()(input)).json();
+  assert.equal(later.stockQuantity, 10);
+  assert.equal(later.currentStockQuantity, 12);
   assert.equal(await quantity(), 12);
 });
 test("receipt corruption fails closed without applying another adjustment", async () => {

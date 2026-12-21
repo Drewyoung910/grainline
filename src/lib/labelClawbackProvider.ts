@@ -1,4 +1,4 @@
-import { labelClawbackErrorMessage, labelClawbackIdempotencyKey } from "./labelClawbackState.ts";
+import { labelClawbackIdempotencyKey } from "./labelClawbackState.ts";
 
 // Matches the existing refund recovery safety margin. A key is not a permanent ledger.
 export const LABEL_CLAWBACK_SAFE_REPLAY_MS = 23 * 60 * 60 * 1000;
@@ -13,9 +13,10 @@ export type LabelClawbackIntent = {
   labelPurchasedAt?: string | null;
 };
 type Reversal = {
+  object: "transfer_reversal";
   id: string; amount: number; currency: string; created: number;
   transfer: string | { id: string }; metadata: Record<string, string> | null;
-  source_refund?: string | { id: string } | null;
+  source_refund: string | { id: string } | null;
 };
 type RequestOptions = { timeout: number; maxNetworkRetries: number; idempotencyKey?: string };
 export type LabelClawbackStripeClient = { transfers: {
@@ -27,7 +28,7 @@ function purchasedMillis(value: string | null | undefined) {
   if (typeof value !== "string" || !value) return null;
   // The historical fixed record returns timestamp-without-time-zone stored in UTC.
   // The successor batch returns an explicit zone; never use the machine's local zone.
-  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)?$/.test(value)) return null;
+  if (!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)?$/.test(value)) return null;
   const day = Date.parse(`${value.slice(0, 10)}T00:00:00Z`);
   if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== value.slice(0, 10)) return null;
   const millis = Date.parse(/(?:Z|[+-]\d\d:\d\d)$/.test(value) ? value : `${value}Z`);
@@ -57,13 +58,23 @@ export function labelClawbackRequest(intent: LabelClawbackIntent) {
 function transferId(reversal: Reversal) {
   return typeof reversal.transfer === "string" ? reversal.transfer : reversal.transfer?.id;
 }
-function validateMatch(reversal: Reversal, intent: LabelClawbackIntent) {
-  const purchased = purchasedMillis(intent.labelPurchasedAt);
-  if (!/^trr_[A-Za-z0-9]+$/.test(reversal.id) || transferId(reversal) !== intent.stripeTransferId
+
+function hasExpectedPostageMetadata(metadata: Reversal["metadata"], orderId: string) {
+  return metadata?.orderId === orderId
+    && metadata.reason === "label_cost_deduction"
+    && metadata.grainline_dispute_action === undefined
+    && metadata.grainline_dispute_id === undefined
+    && metadata.grainline_order_id === undefined;
+}
+
+function validateMatch(reversal: Reversal, intent: LabelClawbackIntent, purchased: number, received: number) {
+  if (reversal.object !== "transfer_reversal" || typeof reversal.id !== "string"
+    || !/^trr_[A-Za-z0-9]+$/.test(reversal.id) || transferId(reversal) !== intent.stripeTransferId
     || reversal.amount !== intent.amountCents || reversal.currency !== intent.currency
     || !Number.isSafeInteger(reversal.created) || reversal.created <= 0
-    || (purchased !== null && reversal.created * 1000 < purchased - LABEL_CLAWBACK_CLOCK_SKEW_MS)
-    || reversal.source_refund != null) throw new Error("Label reversal provider evidence is ambiguous");
+    || !Number.isFinite(received) || reversal.created * 1000 > received + LABEL_CLAWBACK_CLOCK_SKEW_MS
+    || reversal.created * 1000 < purchased - LABEL_CLAWBACK_CLOCK_SKEW_MS
+    || reversal.source_refund !== null) throw new ReversalCheckError("Label reversal provider evidence is ambiguous");
 }
 
 export async function recoverOrCreateLabelClawback(intent: LabelClawbackIntent, client: LabelClawbackStripeClient,
@@ -71,7 +82,7 @@ export async function recoverOrCreateLabelClawback(intent: LabelClawbackIntent, 
   const request = labelClawbackRequest(intent);
   const options = () => {
     if (!Number.isFinite(deadline) || now() + LABEL_CLAWBACK_PROVIDER_TIMEOUT_MS > deadline) {
-      throw new Error("Label reversal provider budget exhausted; reconciliation retained");
+      throw new ReversalCheckError("Label reversal provider budget exhausted; reconciliation retained");
     }
     return { timeout: LABEL_CLAWBACK_PROVIDER_TIMEOUT_MS, maxNetworkRetries: 0 };
   };
@@ -79,22 +90,24 @@ export async function recoverOrCreateLabelClawback(intent: LabelClawbackIntent, 
   const age = purchased === null ? null : now() - purchased;
   // The purchase time comes from the database clock and "now" from this server,
   // so a label bought a moment ago can look slightly in the future.
-  if (age === null || !Number.isFinite(age) || age < -LABEL_CLAWBACK_CLOCK_SKEW_MS
+  if (purchased === null || age === null || !Number.isFinite(age) || age < -LABEL_CLAWBACK_CLOCK_SKEW_MS
     || age >= LABEL_CLAWBACK_SAFE_REPLAY_MS) {
-    throw new Error("Label reversal replay window is unproven or expired; manual reconciliation required");
+    throw new ReversalCheckError("Label reversal replay window is unproven or expired; manual reconciliation required");
   }
   // Within retention, this exact POST also recovers the original Stripe result.
   // Do not infer identity from an Order/amount/metadata search: a replacement
   // label on that same Order can have an indistinguishable historical reversal.
   const reversal = await client.transfers.createReversal(request.transferId, request.params,
     { ...options(), idempotencyKey: request.idempotencyKey });
-  validateMatch(reversal, intent);
-  if (reversal.metadata?.orderId !== intent.orderId
-    || reversal.metadata.reason !== request.params.metadata.reason) {
-    throw new Error("Label reversal result metadata is invalid");
+  validateMatch(reversal, intent, purchased, now());
+  if (!hasExpectedPostageMetadata(reversal.metadata, intent.orderId)) {
+    throw new ReversalCheckError("Label reversal result metadata is invalid");
   }
   return reversal;
 }
+
+// Only locally authored explanations may reach staff records or monitoring.
+class ReversalCheckError extends Error {}
 
 type Claim = LabelClawbackIntent & { claimId: string; claimGeneration: number; clawbackGeneration: number };
 type Finalize = (input: { orderId: string; claimId: string; claimGeneration: number;
@@ -109,13 +122,14 @@ export async function settleLabelClawback(claim: Claim, client: LabelClawbackStr
   try {
     reversal = await recoverOrCreateLabelClawback(claim, client, timing);
   } catch (error) {
-    const finalized = await finalize({ ...identity, outcome: "FAILED",
-      errorSummary: labelClawbackErrorMessage(error) });
-    return { finalized, providerFailed: true, providerError: error };
+    const errorSummary = error instanceof ReversalCheckError
+      ? error.message : "Could not confirm the postage deduction with Stripe";
+    const finalized = await finalize({ ...identity, outcome: "FAILED", errorSummary });
+    return { finalized, providerFailed: true, errorSummary } as const;
   }
   // Deliberately outside the provider catch: an accepted reversal must never be
   // downgraded to FAILED because its local acknowledgement was lost. A stale
   // claim will replay that same key within its safe window, or defer to staff.
   const finalized = await finalize({ ...identity, outcome: "SUCCESS", reversalId: reversal.id });
-  return { finalized, providerFailed: false, providerError: null };
+  return { finalized, providerFailed: false, errorSummary: null } as const;
 }

@@ -170,7 +170,7 @@ describe("public cache invalidation guardrails", () => {
     );
     assert.match(stockRestore, /transition\.stockVisibilityChanged > 0[\s\S]*refreshCommittedInventoryCaches\(\)/);
 
-    assert.match(stockRoute, /import \{ revalidateFeaturedMakerCaches, revalidateListingSearchCaches \}/);
-    assert.match(stockRoute, /updated\.previousStatus !== updated\.status[\s\S]*revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/);
+    assert.match(stockRoute, /import \{ refreshCommittedInventoryCaches \}/);
+    assert.match(stockRoute, /updated\.previousStatus !== updated\.status[\s\S]*refreshCommittedInventoryCaches\(\)/);
   });
 });

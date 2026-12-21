@@ -183,6 +183,9 @@ export type StripeEventEnvelope = {
   type?: string;
   created?: number;
   api_version?: string | null;
+  livemode?: boolean;
+  account?: string | null;
+  context?: string | null;
   data?: { object?: unknown };
 };
 
@@ -232,6 +235,9 @@ export type CheckoutPriceDriftState = {
   currentPriceVersion: number | null;
 };
 
+// Legacy webhook paths still receive a bounded refund list. Keep their exact
+// successful-only selection until the stricter charge-total path replaces the
+// caller as one reviewed provider batch.
 export function latestSuccessfulRefund(refunds: StripeRefundLike[]) {
   return refunds
     .filter((refund) => (refund.status ?? "").toLowerCase() === "succeeded")
@@ -406,7 +412,16 @@ export function retrievedStripeEventMatchesSignedEnvelope(
   signedEvent: StripeEventEnvelope,
   retrievedEvent: StripeEventEnvelope,
 ): boolean {
+  const source = signedEvent.data?.object as { id?: unknown; object?: unknown; livemode?: unknown } | undefined;
+  const retrieved = retrievedEvent.data?.object as typeof source;
   return (
+    signedEvent.livemode === retrievedEvent.livemode &&
+    (signedEvent.account ?? null) === (retrievedEvent.account ?? null) &&
+    (signedEvent.context ?? null) === (retrievedEvent.context ?? null) &&
+    typeof source?.id === "string" && source.id.length > 0 && source.id === retrieved?.id &&
+    typeof source.object === "string" && source.object.length > 0 && source.object === retrieved.object &&
+    (source.livemode === undefined || source.livemode === signedEvent.livemode) &&
+    (retrieved.livemode === undefined || retrieved.livemode === signedEvent.livemode) &&
     signedEvent.id === retrievedEvent.id &&
     signedEvent.type === retrievedEvent.type &&
     signedEvent.created === retrievedEvent.created &&

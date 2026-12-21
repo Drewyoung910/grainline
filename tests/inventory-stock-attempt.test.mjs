@@ -50,3 +50,18 @@ test("both screens share the explicit stock control; content save cannot submit 
   }
   assert.match(readFileSync("src/app/api/listings/[id]/stock/adjustments/route.ts", "utf8"), /export \{ PATCH \} from "\.\.\/route"/);
 });
+
+test("a stock retry keeps the receipt quantity separate from the next adjustment baseline", () => {
+  const store = storage();
+  const first = prepareInventoryStockAttempt(store, "k", 10, 5);
+  const receipt = { mutationId: first.mutationId, stockQuantity: 10 };
+  for (const currentStockQuantity of [null, -1, 3.5, "7", 1_000_001]) {
+    assert.throws(() => acknowledgeInventoryStockAttempt(store, "k", first.mutationId, { ...receipt, currentStockQuantity }));
+    assert.deepEqual(readInventoryStockAttempt(store, "k"), first);
+  }
+  const current = acknowledgeInventoryStockAttempt(store, "k", first.mutationId, { ...receipt, currentStockQuantity: 0 });
+  assert.equal(current, 0);
+  const next = prepareInventoryStockAttempt(store, "k", 2, current);
+  assert.equal(next.expectedQuantity, 0);
+  assert.notEqual(next.mutationId, first.mutationId);
+});

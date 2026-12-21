@@ -133,13 +133,25 @@ describe("Stripe webhook state helpers", () => {
 
   it("requires retrieved thin events to match the signed envelope", () => {
     const signed = { id: "evt_1", type: "checkout.session.completed", created: 100, api_version: "2026-04-30" };
-    assert.equal(retrievedStripeEventMatchesSignedEnvelope(signed, { ...signed, data: { object: {} } }), true);
+    const thin = { ...signed, livemode: false, data: { object: { id: "cs_a", object: "checkout.session" } } };
+    const full = { ...thin, data: { object: { ...thin.data.object, payment_status: "paid" } } };
+    assert.equal(retrievedStripeEventMatchesSignedEnvelope(thin, full), true);
+    for (const changed of [
+      { livemode: true }, { account: "acct_other" }, { context: "ctx_other" },
+      { data: { object: { ...full.data.object, livemode: true } } },
+      { data: { object: { ...full.data.object, id: "cs_b" } } },
+      { data: { object: { ...full.data.object, object: "refund" } } },
+      { data: {} },
+    ]) {
+      assert.equal(retrievedStripeEventMatchesSignedEnvelope(thin, { ...full, ...changed }), false);
+    }
+    assert.equal(retrievedStripeEventMatchesSignedEnvelope(signed, { ...signed, data: { object: {} } }), false);
     assert.equal(
-      retrievedStripeEventMatchesSignedEnvelope(signed, { ...signed, type: "charge.refunded" }),
+      retrievedStripeEventMatchesSignedEnvelope(thin, { ...full, type: "charge.refunded" }),
       false,
     );
     assert.equal(
-      retrievedStripeEventMatchesSignedEnvelope(signed, { ...signed, api_version: "2025-01-01" }),
+      retrievedStripeEventMatchesSignedEnvelope(thin, { ...full, api_version: "2025-01-01" }),
       false,
     );
   });

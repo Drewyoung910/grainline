@@ -41,6 +41,9 @@ export function checkoutStockReservationRepairAction(session: {
   status?: string | null;
   payment_status?: string | null;
 }) {
+  // Payment is terminal for stock recovery even when Checkout's status update
+  // is still racing behind it. Never downgrade decisive paid evidence to an
+  // ambiguous provider failure or attempt to expire/release its reservation.
   if (session.payment_status === "paid") return "paid";
   if (session.payment_status !== "unpaid") return "skip_unrecognized";
   if (session.status === "complete") return "completed_unpaid";
@@ -61,6 +64,28 @@ export function checkoutRecoveryOptions(deadline: number, now = Date.now()) {
 export function sameCheckoutIdentity(listed: SweepSession, current: SweepSession) {
   return matchesPaymentSession(current, listed.id) && current.livemode === listed.livemode &&
     sameCheckoutMetadata(listed.metadata, current.metadata);
+}
+
+// A failed expiry request may have reached the provider, or payment may
+// have won the race. Read once within the original budget. Never replay
+// the write or convert a stale/open response into a stock release.
+export async function resolveLostCheckoutExpiry(
+  original: Session,
+  deadline: number,
+  retrieve: (id: string, options: NonNullable<ReturnType<typeof checkoutRecoveryOptions>>) => Promise<Session>,
+  signal?: AbortSignal,
+) {
+  const options = checkoutRecoveryOptions(deadline);
+  if (!options || signal?.aborted) return null;
+  try {
+    const current = await retrieve(original.id, options);
+    if (!sameCheckoutIdentity(original, current) || current.ui_mode !== original.ui_mode) return null;
+    const action = checkoutStockReservationRepairAction(current);
+    if (action === "restore" || action === "paid" || action === "completed_unpaid") return action;
+  } catch {
+    // Keep the original failure. Do not include provider errors in responses.
+  }
+  return null;
 }
 
 // A resolved provider call alone is insufficient evidence to return stock.

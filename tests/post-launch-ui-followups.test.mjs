@@ -118,7 +118,7 @@ describe("post-launch UI follow-ups", () => {
     assert.match(source("src/app/dashboard/listings/[id]/edit/page.tsx"), /revalidateListingSearchCaches/);
     assert.match(source("src/app/dashboard/listings/actions.ts"), /revalidateListingSearchCaches/);
     assert.match(source("src/app/api/admin/listings/[id]/review/route.ts"), /revalidateListingSearchCaches/);
-    assert.match(source("src/app/api/listings/[id]/stock/route.ts"), /revalidateListingSearchCaches/);
+    assert.match(source("src/app/api/listings/[id]/stock/route.ts"), /refreshCommittedInventoryCaches/);
     assert.match(source("src/app/dashboard/blog/new/page.tsx"), /revalidateBlogSearchCaches/);
     assert.match(source("src/app/dashboard/blog/[id]/edit/page.tsx"), /revalidateBlogSearchCaches/);
   });

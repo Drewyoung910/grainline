@@ -19,7 +19,7 @@ import {
   lowStockNotificationLink,
   normalizeManualStockQuantity,
 } from "@/lib/stockMutationState";
-import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
+import { refreshCommittedInventoryCaches } from "@/lib/searchCache";
 import { syncGuildMemberListingThreshold } from "@/lib/guildListingThreshold";
 import {
   isInvalidJsonBodyError,
@@ -37,6 +37,7 @@ import { withDbUserContext } from "@/lib/dbUserContext";
 import { userEmailDeliveryRecipients } from "@/lib/userEmailDeliveryAccess";
 import { listingOwnerActionState } from "@/lib/listingOwnerAccess";
 import { stockNotificationRestockCandidates } from "@/lib/stockNotificationAccess";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const StockPatchSchema = z.object({
   quantity: z.number().int().min(0).max(MAX_MANUAL_STOCK_QUANTITY),
@@ -64,6 +65,9 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    if (getExplicitCrossOriginPostRejection(req)) {
+      return privateJson({ error: "Forbidden" }, { status: 403 });
+    }
     const { id } = await params;
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
@@ -104,19 +108,17 @@ export async function PATCH(
     // Only public ACTIVE listings can sell out automatically, and only public
     // SOLD_OUT listings can return to ACTIVE. Draft/rejected/review states
     // must keep using the publish flow so stock edits cannot bypass review.
-    const {
-      updated,
-      lowStockAuthoritySourceId,
-      backInStockAuthoritySourceId,
-    } = await withDbUserContext(me.id, async (tx) => {
+    const outcome = await withDbUserContext(me.id, async (tx) => {
       const mutation = await prepareListingStockMutation(tx, {
         listingId: id, sellerId: listing.sellerId, actorId: me.id,
       }, stockParsed, { kind: "inventory", quantity, expectedQuantity });
-      if (!mutation) return { updated: null, lowStockAuthoritySourceId: null, backInStockAuthoritySourceId: null };
+      if (!mutation) return null;
       if (mutation.replayed) {
         const saved = StockReceiptResult.parse(mutation.result);
         if (saved.updated.id !== id) throw new StockMutationConflict("Saved stock result does not match this listing.");
-        return saved;
+        // The receipt proves the original adjustment. The locked row is the
+        // baseline for the maker's next edit after any later sale or change.
+        return { ...saved, currentStockQuantity: mutation.listing.stockQuantity };
       }
       if (mutation.listing.listingType !== "IN_STOCK") {
         throw new StockMutationConflict("Listing type changed. Refresh inventory before adjusting stock.");
@@ -128,13 +130,7 @@ export async function PATCH(
         stockDelta,
         quantity,
       });
-      if (!committed) {
-        return {
-          updated: null,
-          lowStockAuthoritySourceId: null,
-          backInStockAuthoritySourceId: null,
-        };
-      }
+      if (!committed) return null;
       const lowStock = committed.stockQuantity !== null
         && committed.stockQuantity > 0
         && committed.stockQuantity <= 2;
@@ -183,15 +179,20 @@ export async function PATCH(
         backInStockAuthoritySourceId: restockAuthoritySourceId,
       };
       await recordListingStockMutation(tx, mutation, result);
-      return result;
+      return { ...result, currentStockQuantity: committed.stockQuantity };
     });
-    if (!updated) return privateJson({ error: "Not found" }, { status: 404 });
+    if (!outcome) return privateJson({ error: "Not found" }, { status: 404 });
+    const {
+      updated,
+      currentStockQuantity,
+      lowStockAuthoritySourceId,
+      backInStockAuthoritySourceId,
+    } = outcome;
 
     // Track listingsBelowThresholdSince for Guild Member revocation check
     await syncGuildMemberListingThreshold(listing.sellerId);
     if (updated.previousStatus !== updated.status) {
-      revalidateListingSearchCaches();
-      revalidateFeaturedMakerCaches();
+      refreshCommittedInventoryCaches();
     }
 
     // If stock is low (1–2), notify the seller
@@ -304,7 +305,7 @@ export async function PATCH(
       });
     }
 
-    return privateJson({ ...updated, mutationId: stockParsed.mutationId });
+    return privateJson({ ...updated, currentStockQuantity, mutationId: stockParsed.mutationId });
   } catch (err) {
     if (err instanceof StockMutationExpired) return privateJson({
       error: err.message, mutationNotApplied: true, mutationId: err.mutationId,

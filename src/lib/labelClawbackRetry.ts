@@ -38,7 +38,7 @@ export async function processLabelClawbackRetryBatch(opts: {
     if (!claim) break;
     result.scanned += 1;
     result.attempted += 1;
-    const { finalized, providerFailed, providerError } = await settleLabelClawback(
+    const { finalized, providerFailed, errorSummary } = await settleLabelClawback(
       claim, stripeClient, finalizeLabelClawback, { now, deadline },
     );
     if (!providerFailed) {
@@ -51,7 +51,7 @@ export async function processLabelClawbackRetryBatch(opts: {
       } else {
         result.skipped += 1;
       }
-      Sentry.captureException(providerError, {
+      Sentry.captureException(new Error(errorSummary), {
         tags: { source: "label_cost_clawback_retry" },
         extra: {
           orderId: claim.orderId,

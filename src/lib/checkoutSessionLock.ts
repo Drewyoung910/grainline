@@ -8,6 +8,7 @@ import {
   RELEASE_CHECKOUT_LOCK_SCRIPT,
   checkoutSessionCreateIdempotencyKey,
   stripeRefusedCheckoutSessionCreate,
+  readCheckoutLock,
   type CheckoutLock,
 } from "@/lib/checkoutLockState";
 
@@ -33,14 +34,7 @@ export function checkoutPayloadHash(value: unknown): string {
 }
 
 export async function getCheckoutLock(key: string): Promise<CheckoutLock | null> {
-  const raw = await redis.get<string | CheckoutLock>(key);
-  if (!raw) return null;
-  if (typeof raw === "object") return raw as CheckoutLock;
-  try {
-    return JSON.parse(raw) as CheckoutLock;
-  } catch {
-    return null;
-  }
+  return readCheckoutLock(await redis.get(key));
 }
 
 export async function acquireCheckoutLock(key: string, payloadHash: string): Promise<string | null> {
@@ -73,6 +67,9 @@ export async function markCheckoutLockReady(
     sessionId,
     clientSecret,
   };
+  // Refuse to publish an unusable form. Both callers already reconcile
+  // the bound reservation when this transition fails.
+  readCheckoutLock(lock);
   const result = await markCheckoutLockReadyScript.eval(
     [key],
     [payloadHash, ownerToken, JSON.stringify(lock), String(CHECKOUT_LOCK_TTL_SECONDS)],
