@@ -54,6 +54,22 @@ export function parseBoundedDecimalParam(
   return parsed;
 }
 
+export const NEARBY_MAP_ZOOM = 10;
+
+export function nearbyMapHref(
+  lat: string,
+  lng: string,
+  zoom = NEARBY_MAP_ZOOM,
+): string | null {
+  const latitude = parseBoundedDecimalParam(lat, -90, 90);
+  const longitude = parseBoundedDecimalParam(lng, -180, 180);
+  if (latitude === null || longitude === null) return null;
+  return `/map?${new URLSearchParams({
+    near: `${latitude.toFixed(2)},${longitude.toFixed(2)}`,
+    zoom: String(parseBoundedPositiveIntParam(String(zoom), NEARBY_MAP_ZOOM, 18)),
+  })}`;
+}
+
 export function parseTimestampMsParam(raw: RawParam): number | null {
   const value = firstParam(raw).trim();
   if (!value) return null;

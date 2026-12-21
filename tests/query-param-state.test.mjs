@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { listingDomainPreparationMigrationPath } from "./helpers/listing-domain-preparation-migration-path.mjs";
 
 const {
+  NEARBY_MAP_ZOOM,
   parseBoundedDecimalParam,
   parseBoundedPositiveIntParam,
   parseTimestampMsParam,
@@ -260,7 +261,8 @@ describe("query parameter parsing helpers", () => {
     assert.doesNotMatch(browse, /Number\(sp\.rating/);
     assert.match(map, /parseBoundedDecimalParam\(latStr, -90, 90\)/);
     assert.match(map, /parseBoundedDecimalParam\(lngStr, -180, 180\)/);
-    assert.match(map, /parseBoundedPositiveIntParam\(zoom, 3, 18\)/);
+    assert.equal(NEARBY_MAP_ZOOM, 10);
+    assert.match(map, /parseBoundedPositiveIntParam\(zoom, NEARBY_MAP_ZOOM, 18\)/);
     assert.doesNotMatch(map, /Number\(latStr\)/);
     assert.doesNotMatch(map, /Number\(lngStr\)/);
     assert.doesNotMatch(map, /parseInt\(zoom/);
