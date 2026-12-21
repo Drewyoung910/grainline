@@ -7,7 +7,11 @@ import * as sanitize from "../src/lib/sanitize.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as locationPrivacy from "../src/lib/locationPrivacy.ts";
 
-function loadRoute(sellerProfile = null, geocode = async () => null) {
+function loadRoute(
+  sellerProfile = null,
+  geocode = async () => null,
+  verifyImages = async ({ urls }) => urls,
+) {
   const limiterCalls = [];
   const created = [];
   const route = loadWithStubs("src/app/api/commission/route.ts", {
@@ -46,7 +50,9 @@ function loadRoute(sellerProfile = null, geocode = async () => null) {
       privateJson: (body, init) => ({ status: init?.status ?? 200, body }),
       privateResponse: (response) => response,
     },
-    "@/lib/uploadPersistenceVerification": { filterVerifiedFirstPartyMediaUrlsForUser: async () => [] },
+    "@/lib/uploadPersistenceVerification": {
+      filterVerifiedFirstPartyMediaUrlsForUser: verifyImages,
+    },
     "@/lib/profanity": { containsProfanity: () => ({ flagged: false, matches: [] }), containsSlur: () => false },
     "@/lib/httpStatus": { HTTP_STATUS: { BAD_REQUEST: 400, UNAUTHORIZED: 401, FORBIDDEN: 403, PAYLOAD_TOO_LARGE: 413 } },
     "@/lib/categories": { CATEGORY_VALUES: [] },
@@ -86,10 +92,26 @@ test("every refused commission post still passes the short attempt limiter", asy
   assert.equal(limiterCalls.includes("daily-quota"), false);
 });
 
-test("the daily quota is checked before the shared network image limit", async () => {
+test("reference-photo work is bounded before the daily creation quota is spent", async () => {
   const { route, limiterCalls } = loadRoute();
   await route.POST({ body: { ...valid, referenceImageUrls: ["https://cdn.thegrainline.com/a.jpg"] } });
-  assert.deepEqual(limiterCalls, ["attempt", "daily-quota", "image-ip"]);
+  assert.deepEqual(limiterCalls, ["attempt", "image-ip", "daily-quota"]);
+});
+
+test("an unverified reference photo is refused before spending the daily creation quota", async () => {
+  const { route, limiterCalls, created } = loadRoute(
+    null,
+    async () => null,
+    async () => [],
+  );
+  const response = await route.POST({
+    body: { ...valid, referenceImageUrls: ["https://cdn.thegrainline.com/a.jpg"] },
+  });
+
+  assert.equal(response.status, 400);
+  assert.match(response.body.error, /verify every reference photo/u);
+  assert.deepEqual(limiterCalls, ["attempt", "image-ip"]);
+  assert.equal(created.length, 0);
 });
 
 test("a valid commission post spends one quota token", async () => {

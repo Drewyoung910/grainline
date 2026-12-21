@@ -142,11 +142,14 @@ async function MetroCommissionsPage({ metroSlug }: { metroSlug: string }) {
   const commissionFilter = isMajorMetro
     ? { metroId: metro.id }
     : { cityMetroId: metro.id };
-  const rawCommissions = await publicCommissionRequestPage(meId, {
-    ...commissionFilter,
-    offset: 0,
-    limit: 20,
-  });
+  const [count, rawCommissions] = await Promise.all([
+    publicCommissionRequestCount(meId, commissionFilter),
+    publicCommissionRequestPage(meId, {
+      ...commissionFilter,
+      offset: 0,
+      limit: 20,
+    }),
+  ]);
   const interestCounts = rawCommissions.rows.length > 0
     ? await publicCommissionInterestCounts(rawCommissions.rows.map(({ id }) => id), meId)
     : new Map<string, number>();
@@ -155,7 +158,6 @@ async function MetroCommissionsPage({ metroSlug }: { metroSlug: string }) {
     interestedCount: interestCounts.get(commission.id) ?? 0,
   }));
 
-  const count = commissions.length;
   const cityName = formatCityState(metro.name, metro.state);
   const stateLabel = displayUsState(metro.state);
 

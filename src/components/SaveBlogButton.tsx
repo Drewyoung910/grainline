@@ -34,22 +34,32 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
   const [loading, setLoading] = React.useState(false);
   const { toast } = useToast();
   const reportManagementChange = React.useContext(BlogSaveManagementContext);
+  const pending = React.useRef(false);
 
   async function toggle() {
-    if (loading) return;
+    if (pending.current) return;
+    pending.current = true;
     const next = !saved;
     setSaved(next);
     setLoading(true);
     const method = next ? "POST" : "DELETE";
     try {
-      const res = await fetch(`/api/blog/${slug}/save`, { method });
+      const res = await fetch(`/api/blog/${encodeURIComponent(slug)}/save`, { method });
       if (res.status === 401) {
         setSaved(!next);
         router.push(signInPathForCurrentPage());
         return;
       }
+      const data = await res.json().catch(() => null) as {
+        saved?: unknown;
+        error?: unknown;
+      } | null;
       if (res.ok) {
-        const data = (await res.json()) as { saved: boolean; error?: string };
+        if (data?.saved !== next) {
+          setSaved(!next);
+          toast("Couldn’t confirm the change. Refresh to check your saved posts.", "error");
+          return;
+        }
         setSaved(data.saved);
         toast(data.saved ? "Post saved." : "Removed from saved posts.", "success");
         reportManagementChange?.(slug, data.saved);
@@ -57,23 +67,20 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
       }
       setSaved(!next);
       let message = "Couldn’t update saved post.";
-      try {
-        const data = (await res.json()) as { error?: string };
-        if (data.error) message = data.error;
-      } catch {
-        // keep generic message
-      }
+      if (typeof data?.error === "string" && data.error) message = data.error;
       toast(message, "error");
     } catch {
       setSaved(!next);
       toast("Network error. Please try again.", "error");
     } finally {
+      pending.current = false;
       setLoading(false);
     }
   }
 
   return (
     <button
+      type="button"
       onClick={toggle}
       aria-busy={loading || undefined}
       aria-pressed={saved}

@@ -255,11 +255,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Spend the daily quota only once the request is known to be acceptable, so
-  // rejected attempts cannot lock a buyer out for a day. Check it before the
-  // shared network image limit, so a user over quota cannot use that up.
-  const { success: rlOk, reset } = await safeRateLimit(commissionCreateRatelimit, userId);
-  if (!rlOk) return privateResponse(rateLimitResponse(reset, "You can post up to 5 commission requests per day."));
+  // Bound the object/lifecycle verification work independently. The daily
+  // creation quota is spent only after every requested photo is verified.
   if ((referenceImageUrls?.length ?? 0) > 0) {
     const { success: imageIpOk, reset: imageIpReset } = await safeRateLimit(
       commissionReferenceImageIpRatelimit,
@@ -277,6 +274,15 @@ export async function POST(req: NextRequest) {
     accountUserId: me.id,
     allowedEndpoints: ["messageImage"],
   });
+  if (images.length !== (referenceImageUrls?.length ?? 0)) {
+    return privateJson(
+      { error: "We couldn't verify every reference photo. Remove or re-upload the photos before posting." },
+      { status: HTTP_STATUS.BAD_REQUEST },
+    );
+  }
+
+  const { success: rlOk, reset } = await safeRateLimit(commissionCreateRatelimit, userId);
+  if (!rlOk) return privateResponse(rateLimitResponse(reset, "You can post up to 5 commission requests per day."));
 
   const request = await createOwnerCommissionRequest(me.id, {
     title: cleanedTitle,

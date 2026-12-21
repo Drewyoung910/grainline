@@ -4,20 +4,26 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
+type FinalCommissionStatus = "FULFILLED" | "CLOSED";
+
 export default function MarkStatusButtons({ requestId }: { requestId: string }) {
   const router = useRouter();
   const { toast } = useToast();
   const [loading, setLoading] = React.useState<string | null>(null);
+  const submitting = React.useRef(false);
+  const [outcome, setOutcome] = React.useState<string | null>(null);
 
-  const CONFIRM: Record<string, string> = {
-    FULFILLED: "Mark this request fulfilled? It closes for good, and interested makers are told it was fulfilled. This can't be undone.",
-    CLOSED: "Close this request? Makers can no longer respond, and anyone who expressed interest is told it closed. This can't be undone.",
+  const unconfirmed = "We couldn’t confirm the change. Check the current status before trying again.";
+  const CONFIRM: Record<FinalCommissionStatus, string> = {
+    FULFILLED: "Mark this request fulfilled? It closes for good. This does not place an order or transfer money. This can't be undone.",
+    CLOSED: "Close this request? Makers will no longer be able to express interest. This can't be undone.",
   };
 
-  async function updateStatus(status: string) {
-    if (loading) return;
+  async function updateStatus(status: FinalCommissionStatus) {
+    if (submitting.current || outcome) return;
     // Both are final and notify makers, so make an accidental tap harmless.
-    if (!window.confirm(CONFIRM[status] ?? "Update this request?")) return;
+    if (!window.confirm(CONFIRM[status])) return;
+    submitting.current = true;
     setLoading(status);
     try {
       const res = await fetch(`/api/commission/${requestId}`, {
@@ -25,23 +31,68 @@ export default function MarkStatusButtons({ requestId }: { requestId: string }) 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      const data = await res.json().catch(() => null) as { error?: string } | null;
-      if (!res.ok) {
-        toast(data?.error ?? "Could not update commission request.", "error");
+      const data = await res.json().catch(() => null) as {
+        id?: unknown;
+        status?: unknown;
+        error?: unknown;
+      } | null;
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 409) {
+        toast(
+          typeof data?.error === "string" && data.error
+            ? data.error
+            : "Could not update commission request.",
+          "error",
+        );
+        submitting.current = false;
+        setLoading(null);
         return;
       }
-      toast(status === "FULFILLED" ? "Request marked fulfilled." : "Request closed.", "success");
-      router.refresh();
+      if (
+        res.status === 409
+        && data?.error === "Commission request is no longer open"
+      ) {
+        setOutcome("This request is no longer open.");
+      } else if (
+        res.ok
+        && !res.redirected
+        && data?.id === requestId
+        && data.status === status
+      ) {
+        const message = status === "FULFILLED"
+          ? "Request marked fulfilled."
+          : "Request closed.";
+        setOutcome(message);
+        toast(message, "success");
+      } else {
+        setOutcome(unconfirmed);
+      }
     } catch {
-      toast("Network error. Please try again.", "error");
-    } finally {
-      setLoading(null);
+      setOutcome(unconfirmed);
     }
+    // The transition is irreversible and a response can be lost after commit.
+    // Keep both actions disabled until the buyer gets a fresh server view.
+    router.refresh();
+  }
+
+  if (outcome) {
+    return (
+      <p role="status" className="text-sm">
+        {outcome}{" "}
+        <button
+          type="button"
+          className="underline underline-offset-2"
+          onClick={() => window.location.reload()}
+        >
+          Reload this request
+        </button>
+      </p>
+    );
   }
 
   return (
     <>
       <button
+        type="button"
         onClick={() => updateStatus("FULFILLED")}
         disabled={!!loading}
         className="btn btn-success btn-sm"
@@ -49,6 +100,7 @@ export default function MarkStatusButtons({ requestId }: { requestId: string }) 
         {loading === "FULFILLED" ? "Updating…" : "Mark as Fulfilled"}
       </button>
       <button
+        type="button"
         onClick={() => updateStatus("CLOSED")}
         disabled={!!loading}
         className="btn btn-secondary btn-sm"

@@ -14,6 +14,8 @@ import { userRelationshipTargetState } from "../src/lib/userRelationshipAccess.t
 
 test("message route ids reject malformed values before an authority call", () => {
   assert.equal(messageRouteId("listing-ok_1"), "listing-ok_1");
+  assert.equal(messageRouteId("."), null);
+  assert.equal(messageRouteId(".."), null);
   assert.equal(messageRouteId("a b"), null);
   assert.equal(messageRouteId(""), null);
   assert.equal(messageRouteId("x".repeat(192)), null);
