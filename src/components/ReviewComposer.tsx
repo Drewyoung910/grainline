@@ -17,6 +17,8 @@ type Existing = {
   locked: boolean;                // already enforced server-side too
 };
 
+const REVIEW_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/u;
+
 function isNewerReviewVersion(value: unknown, previous: string | undefined) {
   if (typeof value !== "string" || !previous) return false;
   const parsed = new Date(value);
@@ -145,6 +147,7 @@ export default function ReviewComposer(props: {
         editing ? `/api/reviews/${existing!.id}` : "/api/reviews",
         {
           method: editing ? "PATCH" : "POST",
+          redirect: "error",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         }
@@ -156,17 +159,24 @@ export default function ReviewComposer(props: {
         : null;
       if (!mountedRef.current) return;
 
+      const resultKeys = result ? Object.keys(result) : [];
+      const confirmedJson = res.status === 200 &&
+        !res.redirected &&
+        /^application\/json(?:;|$)/i.test(res.headers.get("content-type") ?? "");
+
       const confirmedEdit = editing &&
-        res.status === 200 &&
+        confirmedJson &&
         result?.ok === true &&
-        result.error == null &&
+        resultKeys.length === 2 &&
+        resultKeys.every((key) => key === "ok" || key === "updatedAt") &&
         isNewerReviewVersion(result.updatedAt, baselineRef.current.version);
       const confirmedCreate = creating &&
-        res.status === 200 &&
+        confirmedJson &&
         result?.ok === true &&
-        result.error == null &&
+        resultKeys.length === 2 &&
+        resultKeys.every((key) => key === "ok" || key === "id") &&
         typeof result.id === "string" &&
-        result.id.trim().length > 0;
+        REVIEW_ID_PATTERN.test(result.id);
       if (!res.ok || (!confirmedEdit && !confirmedCreate)) {
         setError(
           res.status >= 400 && res.status < 500 && typeof result?.error === "string"

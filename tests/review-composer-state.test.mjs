@@ -11,6 +11,7 @@ const SAVED_VERSION = "2026-12-21T12:02:00.000Z";
 function editor(t, href = "https://example.org/dashboard/orders/1") {
   const slots = [];
   const requests = [];
+  const requestOptions = [];
   const navigation = [];
   const responses = [];
   let hookIndex;
@@ -46,6 +47,7 @@ function editor(t, href = "https://example.org/dashboard/orders/1") {
     else globalThis.window = originalWindow;
   });
   t.mock.method(globalThis, "fetch", async (_, options) => {
+    requestOptions.push(options);
     requests.push(JSON.parse(options.body));
     const response = responses.shift();
     if (response) return response();
@@ -96,6 +98,7 @@ function editor(t, href = "https://example.org/dashboard/orders/1") {
   return {
     render,
     requests,
+    requestOptions,
     navigation,
     respondOnce: (response) => responses.push(response),
     unmount: () => cleanup?.(),
@@ -154,7 +157,7 @@ test("listing edits remove only the exact edit flag and return to reviews", asyn
 });
 
 test("unconfirmed post keeps its draft and a confirmed post cannot submit again", async (t) => {
-  const { render, respondOnce, requests, navigation } = editor(t);
+  const { render, respondOnce, requests, requestOptions, navigation } = editor(t);
   render(null).rating().onChange({ target: { value: "8" } });
   render(null).textarea().onChange({ target: { value: "Keep this" } });
   respondOnce(async () => new Response("<html>Sign in</html>"));
@@ -166,6 +169,28 @@ test("unconfirmed post keeps its draft and a confirmed post cannot submit again"
   assert.equal(render(null).form.props.role, "status");
   await render(null).form.props?.onSubmit?.({ preventDefault() {} });
   assert.equal(requests.length, 2);
+  assert.equal(requestOptions[0].redirect, "error");
+  assert.deepEqual(navigation, ["refresh"]);
+});
+
+test("create confirmation requires the exact route receipt", async (t) => {
+  const { render, respondOnce, navigation } = editor(t);
+  render(null).rating().onChange({ target: { value: "8" } });
+
+  const redirected = Response.json({ ok: true, id: "review-1" });
+  Object.defineProperty(redirected, "redirected", { value: true });
+  for (const response of [
+    redirected,
+    Response.json({ ok: true, id: "review-1", source: "another handler" }),
+    Response.json({ ok: true, id: "not a valid id" }),
+  ]) {
+    respondOnce(async () => response);
+    await render(null).submit();
+    assert.match(render(null).error(), /confirm/);
+  }
+
+  respondOnce(async () => Response.json({ ok: true, id: "review-1" }));
+  await render(null).submit();
   assert.deepEqual(navigation, ["refresh"]);
 });
 
@@ -191,12 +216,14 @@ test("an edit advances only on a newer noncontradictory canonical version", asyn
     { ok: true, updatedAt: "2026-12-21T11:59:59.999Z" },
     { ok: true, updatedAt: "2026-12-21 12:02:00Z" },
     { ok: true, updatedAt: SAVED_VERSION, error: "conflict" },
+    { ok: true, updatedAt: SAVED_VERSION, source: "another handler" },
   ]) {
     respondOnce(async () => Response.json(receipt));
     await render().submit();
     assert.match(render().error(), /confirm/);
   }
   assert.deepEqual(requests.map((request) => request.expectedUpdatedAt), [
+    ORIGINAL_VERSION,
     ORIGINAL_VERSION,
     ORIGINAL_VERSION,
     ORIGINAL_VERSION,
