@@ -40,6 +40,7 @@ type BlogResult = {
 };
 type CategoryResult = { value: string; label: string };
 type SuggestionsResponse = {
+  partial?: boolean;
   items?: unknown;
   blogs?: BlogResult[];
   categories?: CategoryResult[];
@@ -603,7 +604,7 @@ export default function SearchBar({
         setItems(itemResults);
         setBlogs(blogResults);
         setCategories(cats);
-        setNoMatches(itemResults.length === 0 && blogResults.length === 0 && cats.length === 0);
+        setNoMatches(!data.partial && itemResults.length === 0 && blogResults.length === 0 && cats.length === 0);
         setResolvedQuery(q);
         openDropdown();
         setActiveIndex(-1);
