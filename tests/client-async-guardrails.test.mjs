@@ -335,7 +335,6 @@ describe("client async guardrails", () => {
   it("keeps review and staff actions recoverable after network failures", () => {
     const guardedActions = [
       "src/components/admin/DeleteReviewButton.tsx",
-      "src/components/DeleteOwnReviewButton.tsx",
       "src/components/ReviewListingButtons.tsx",
       "src/components/BanUserButton.tsx",
       "src/components/UndoActionButton.tsx",
@@ -345,6 +344,11 @@ describe("client async guardrails", () => {
       const action = source(path);
       assert.match(action, /catch \{\s*toast\("Network error\. Please try again\.", "error"\);\s*\} finally \{/);
     }
+
+    const ownReviewDelete = source("src/components/DeleteOwnReviewButton.tsx");
+    assert.match(ownReviewDelete, /catch \{\s*setError\("Could not confirm deletion\. Reload to check your reviews\."\);\s*\} finally \{/);
+    assert.match(ownReviewDelete, /if \(busyRef\.current \|\| confirmedRef\.current\) return/);
+    assert.match(ownReviewDelete, /if \(deleted\) \{[\s\S]*?role="status"[\s\S]*?Deleted/);
 
     const email = source("src/components/admin/AdminEmailForm.tsx");
     assert.match(email, /try \{[\s\S]*?await fetch\("\/api\/admin\/email"/);
