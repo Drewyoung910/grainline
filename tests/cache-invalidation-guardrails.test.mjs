@@ -101,12 +101,13 @@ describe("public cache invalidation guardrails", () => {
     assert.match(reviewCreate, /refreshSellerRatingSummary\(eligibleOrderItem\.sellerProfileId, tx\)[\s\S]*revalidateFeaturedMakerCaches\(\)/);
     assert.match(
       reviewUpdateDelete,
-      /listingActorReviewContexts\(me\.id, \[r\.id\]\)[\s\S]*refreshSellerRatingSummary\(listingContext\.sellerProfileId, tx\)[\s\S]*revalidateFeaturedMakerCaches\(\)[\s\S]*revalidatePath\(`\/listing\/\$\{r\.listingId\}`\)/,
+      /listingActorReviewContexts\(me\.id, \[r\.id\]\)[\s\S]*refreshSellerRatingSummary\(listingContext\.sellerProfileId, tx\)[\s\S]*action: "edit"[\s\S]*revalidateFeaturedMakerCaches[\s\S]*revalidatePath\(`\/listing\/\$\{r\.listingId\}`\)/,
     );
     assert.match(
       reviewUpdateDelete,
-      /listingActorReviewContexts\(me\.id, \[review\.id\]\)[\s\S]*refreshSellerRatingSummary\(listingContext\.sellerProfileId, tx\)[\s\S]*revalidateFeaturedMakerCaches\(\)[\s\S]*revalidatePath\(`\/listing\/\$\{review\.listingId\}`\)/,
+      /listingActorReviewContexts\(me\.id, \[review\.id\]\)[\s\S]*refreshSellerRatingSummary\(listingContext\.sellerProfileId, tx\)[\s\S]*action: "delete"[\s\S]*revalidateFeaturedMakerCaches[\s\S]*revalidatePath\(`\/listing\/\$\{review\.listingId\}`\)/,
     );
+    assert.match(reviewUpdateDelete, /for \(const target of targets\)[\s\S]*try \{[\s\S]*target\.refresh\(\)[\s\S]*source: "review_cache_refresh"/);
     assert.match(
       adminReviewDelete,
       /listingStaffReferenceTargets\([\s\S]*refreshSellerRatingSummary\(listing\.sellerProfileId, tx\)[\s\S]*revalidateFeaturedMakerCaches\(\)[\s\S]*revalidatePath\(`\/listing\/\$\{review\.listingId\}`\)/,

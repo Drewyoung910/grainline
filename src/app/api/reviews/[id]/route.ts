@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import * as Sentry from "@sentry/nextjs";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { revalidatePath } from "next/cache";
@@ -31,6 +32,34 @@ const ReviewPatchSchema = z.object({
   photoUrls: ReviewPhotoUrlsSchema,
 });
 const REVIEW_PATCH_BODY_MAX_BYTES = 24 * 1024;
+
+function refreshCommittedReviewCaches({
+  action,
+  reviewId,
+  listingId,
+  targets,
+}: {
+  action: "edit" | "delete";
+  reviewId: string;
+  listingId: string;
+  targets: Array<{ name: string; refresh: () => void }>;
+}) {
+  for (const target of targets) {
+    try {
+      target.refresh();
+    } catch (error) {
+      Sentry.captureException(error, {
+        level: "warning",
+        tags: {
+          source: "review_cache_refresh",
+          action,
+          target: target.name,
+        },
+        extra: { reviewId, listingId },
+      });
+    }
+  }
+}
 
 export async function PATCH(
   req: Request,
@@ -192,10 +221,16 @@ export async function PATCH(
   });
   if (!updatedAt) return conflict();
 
-  revalidatePath("/account/reviews");
-  // revalidate listing page
-  revalidateFeaturedMakerCaches();
-  revalidatePath(`/listing/${r.listingId}`);
+  refreshCommittedReviewCaches({
+    action: "edit",
+    reviewId: id,
+    listingId: r.listingId,
+    targets: [
+      { name: "account-reviews", refresh: () => revalidatePath("/account/reviews") },
+      { name: "featured-makers", refresh: revalidateFeaturedMakerCaches },
+      { name: "listing", refresh: () => revalidatePath(`/listing/${r.listingId}`) },
+    ],
+  });
   return privateJson({ ok: true, updatedAt: updatedAt.toISOString() });
 }
 
@@ -257,8 +292,15 @@ export async function DELETE(
   });
   if (!removed) return deleteConflict();
 
-  revalidateFeaturedMakerCaches();
-  revalidatePath(`/listing/${review.listingId}`);
-  revalidatePath("/account/reviews");
+  refreshCommittedReviewCaches({
+    action: "delete",
+    reviewId: id,
+    listingId: review.listingId,
+    targets: [
+      { name: "featured-makers", refresh: revalidateFeaturedMakerCaches },
+      { name: "listing", refresh: () => revalidatePath(`/listing/${review.listingId}`) },
+      { name: "account-reviews", refresh: () => revalidatePath("/account/reviews") },
+    ],
+  });
   return privateJson({ ok: true });
 }
