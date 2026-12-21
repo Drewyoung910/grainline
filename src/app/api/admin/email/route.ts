@@ -24,6 +24,7 @@ import { HTTP_STATUS } from "@/lib/httpStatus";
 import { userStaffEmailRecipient } from "@/lib/userStaffAccess";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { requireStaffAdminPinForApi } from "@/lib/adminPinApi";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const APP_URL = EMAIL_APP_URL;
 const ADMIN_EMAIL_BODY_MAX_BYTES = 64 * 1024;
@@ -45,6 +46,9 @@ function safeSubject(subject: string) {
 }
 
 export async function POST(request: Request) {
+  if (getExplicitCrossOriginPostRejection(request)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId: clerkId, sessionId } = await auth();
   if (!clerkId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
 

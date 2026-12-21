@@ -7,10 +7,14 @@ import { codePointLength } from "../src/lib/textLength.ts";
 import { parsePendingPrivateMessageAttachments } from "../src/lib/privateMessageAttachmentInput.ts";
 import { firstSearchParams } from "../src/lib/queryParams.ts";
 import { messageRouteId, messageSearchQuery } from "../src/lib/messageInputState.ts";
+import { readApiErrorMessage } from "../src/lib/apiError.ts";
 import { parseMessageCursor } from "../src/lib/messageCursor.ts";
 import * as navigation from "../src/lib/messageInboxNavigation.ts";
-import { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription } from "../src/lib/customOrderRequestInput.ts";
-import { readApiErrorMessage } from "../src/lib/apiError.ts";
+import {
+  CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
+  CUSTOM_ORDER_REQUEST_VIEWER_HEADER,
+  hasUsefulCustomOrderDescription,
+} from "../src/lib/customOrderRequestInput.ts";
 import { parseMoneyInputToCents } from "../src/lib/money.ts";
 
 const { messageInboxReturnPath } = navigation;
@@ -292,19 +296,25 @@ function customRequestFixture(t, response, inboxReturnPath) {
   const Form = loadWithStubs(source("src/components/CustomOrderRequestForm.tsx"), {
     react: h.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: (tree) => tree },
     "@/lib/dialogFocus": { useDialogFocus() {}, useBodyScrollLock() {} },
-    "@/lib/customOrderRequestInput": { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription },
+    "@/lib/customOrderRequestInput": {
+      CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
+      CUSTOM_ORDER_REQUEST_VIEWER_HEADER,
+      hasUsefulCustomOrderDescription,
+    },
     "@/lib/money": { parseMoneyInputToCents },
+    "@/lib/messageInputState": { messageRouteId },
+    "@/lib/apiError": { readApiErrorMessage },
     "@/lib/messageInboxNavigation": { messageInboxReturnPath },
     "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href) }) },
   }).default;
-  const props = { sellerUserId: "fixture-maker", sellerName: "Fixture maker", inboxReturnPath };
+  const props = { viewerId: "original-viewer", sellerUserId: "fixture-maker", sellerName: "Fixture maker", inboxReturnPath };
   const render = () => h.render(Form, props);
   render();
   nodes(render()).find((node) => node.type === "button").props.onClick();
   nodes(render()).find((node) => node.type === "textarea").props.onChange({ target: { value: fields.description } });
   const form = () => nodes(render()).find((node) => node.type === "form");
   const submit = () => form().props.onSubmit({ preventDefault() {}, currentTarget: {} });
-  return { render, requests, navigations, submit, description: fields.description };
+  return { render, requests, navigations, submit, submitHandler: () => form().props.onSubmit, description: fields.description };
 }
 
 test("custom requests reject duplicate submits before the pending render and retain their draft on failure", async (t) => {
@@ -317,7 +327,7 @@ test("custom requests reject duplicate submits before the pending render and ret
   const close = nodes(f.render()).find((node) => node.props?.["aria-label"] === "Sending request; close unavailable");
   close.props.onClick();
   assert.equal(nodes(f.render()).some((node) => node.props?.role === "dialog"), true);
-  resolve({ ok: false, json: async () => ({ error: "Temporarily unavailable" }) });
+  resolve(Response.json({ error: "Temporarily unavailable" }, { status: 400 }));
   await Promise.all([first, second]);
   assert.equal(nodes(f.render()).find((node) => node.type === "textarea").props.value, f.description);
   assert.match(nodes(f.render()).find((node) => node.props?.role === "alert").props.children, /Temporarily unavailable/);
@@ -333,7 +343,7 @@ test("a pending custom request locks fields without dropping its submitted form 
   const activeFields = enabledFields(tree).length;
   const submitted = JSON.parse(f.requests[0].body);
   const pendingStatus = nodes(tree).find((node) => node.props?.role === "status");
-  resolve({ ok: false, json: async () => ({ error: "Fixture refusal" }) });
+  resolve(Response.json({ error: "Fixture refusal" }, { status: 400 }));
   await sending;
   const restored = f.render();
   assert.equal(activeFields, 0, "success must not discard custom-request edits made during sending");
@@ -349,7 +359,7 @@ test("a pending custom request locks fields without dropping its submitted form 
 });
 
 test("custom requests require a confirmed conversation instead of displaying false success", async (t) => {
-  const f = customRequestFixture(t, () => ({ ok: true, json: async () => ({}) }));
+  const f = customRequestFixture(t, () => Response.json({}));
   await f.submit();
   const tree = f.render();
   assert.equal(nodes(tree).some((node) => node.props?.role === "status"), false);
@@ -358,7 +368,7 @@ test("custom requests require a confirmed conversation instead of displaying fal
 });
 
 test("opening the confirmed custom request keeps only bounded inbox context and closes its dialog", async (t) => {
-  const f = customRequestFixture(t, () => ({ ok: true, json: async () => ({ conversationId: "fixture-thread" }) }), "/messages?workspace=workshop&tab=unread&q=oak&extra=discard");
+  const f = customRequestFixture(t, () => Response.json({ conversationId: "fixture-thread" }), "/messages?workspace=workshop&tab=unread&q=oak&extra=discard");
   await f.submit();
   nodes(f.render()).find((node) => node.props?.children === "View conversation").props.onClick();
   assert.equal(nodes(f.render()).some((node) => node.props?.role === "dialog"), false);
@@ -373,9 +383,82 @@ test("the thread custom-order trigger carries its current workspace through the 
       "@/lib/messageInboxNavigation": { messageInboxReturnPath },
       "@/components/CustomOrderRequestForm": { default: "request-form" },
     }).default;
-    const tree = Button({ sellerUserId: "fixture-maker", sellerName: "Fixture maker" });
+    const tree = Button({ viewerId: "original-viewer", sellerUserId: "fixture-maker", sellerName: "Fixture maker" });
+    assert.equal(tree.props.viewerId, "original-viewer");
     assert.equal(tree.props.inboxReturnPath, query.startsWith("returnTo") ? "/messages?workspace=account&tab=sent" : "/messages?workspace=workshop");
   }
+});
+
+test("custom requests bind the rendered viewer and require an exact confirmed conversation", async (t) => {
+  const ambiguousResponses = [
+    ["lost response", () => { throw new TypeError("Failed to fetch"); }],
+    ["server failure", () => Response.json({ conversationId: "fixture-thread" }, { status: 500 })],
+    ["contradictory receipt", () => Response.json({ conversationId: "fixture-thread", error: "contradiction" })],
+    ["invalid conversation", () => Response.json({ conversationId: ".." })],
+    ["negative receipt", () => Response.json({ conversationId: "fixture-thread", ok: false })],
+  ];
+  for (const [name, response] of ambiguousResponses) {
+    await t.test(name, async (t) => {
+      const f = customRequestFixture(t, response);
+      const capturedSubmit = f.submitHandler();
+      await capturedSubmit({ preventDefault() {}, currentTarget: {} });
+      await capturedSubmit({ preventDefault() {}, currentTarget: {} });
+      const tree = nodes(f.render());
+      assert.match(tree.find((node) => node.props?.role === "alert").props.children, /Check Messages before sending again/);
+      assert.equal(tree.find((node) => node.type === "textarea").props.value, f.description);
+      assert.equal(tree.find((node) => node.props?.children === "Send request").props.disabled, true);
+      assert.equal(f.requests.length, 1, "an ambiguous create cannot be retried from the stale form");
+    });
+  }
+
+  await t.test("confirmed receipt", async (t) => {
+    const f = customRequestFixture(t, () => Response.json({ conversationId: "fixture-thread" }));
+    const confirmedSubmit = f.submitHandler();
+    await confirmedSubmit({ preventDefault() {}, currentTarget: {} });
+    await confirmedSubmit({ preventDefault() {}, currentTarget: {} });
+    assert.equal(f.requests.length, 1, "a captured handler cannot repeat a confirmed request");
+    assert.equal(f.requests.at(-1).headers[CUSTOM_ORDER_REQUEST_VIEWER_HEADER], "original-viewer");
+    assert.equal(f.requests.at(-1).redirect, "error");
+    assert.equal(nodes(f.render()).some((node) => node.props?.children === "Request sent"), true);
+  });
+});
+
+test("an account switch stops a custom request before it consumes quota", async () => {
+  let quotaChecks = 0;
+  const { POST } = loadWithStubs(source("src/app/api/messages/custom-order-request/route.ts"), {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "changed-viewer" }) },
+    "@/lib/customOrderRequestInput": {
+      CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
+      CUSTOM_ORDER_REQUEST_VIEWER_HEADER,
+    },
+    "@/lib/privateResponse": {
+      privateJson: (body, init) => Response.json(body, init),
+      privateResponse: (response) => response,
+    },
+    "@/lib/ratelimit": {
+      safeRateLimit: async () => {
+        quotaChecks += 1;
+        return { success: false, reset: Date.now() + 1_000 };
+      },
+      rateLimitResponse: () => new Response(null, { status: 429 }),
+    },
+    zod: await import("zod"),
+  });
+
+  const response = await POST(new Request("https://fixture.invalid/api/messages/custom-order-request", {
+    method: "POST",
+    headers: { [CUSTOM_ORDER_REQUEST_VIEWER_HEADER]: "original-viewer" },
+  }));
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /account changed/i);
+  assert.equal(quotaChecks, 0);
+
+  const stalePageResponse = await POST(new Request("https://fixture.invalid/api/messages/custom-order-request", {
+    method: "POST",
+  }));
+  assert.equal(stalePageResponse.status, 409);
+  assert.match((await stalePageResponse.json()).error, /page is out of date/i);
+  assert.equal(quotaChecks, 0, "an older page cannot bypass the rendered-viewer binding");
 });
 
 async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }) {
@@ -465,6 +548,7 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@/lib/messageInboxNavigation": {
       messageInboxReturnPath: (returnTo) => returnTo || "/messages",
       messageInboxActionPath: (returnTo, archived) => `${returnTo}${archived ? "&tab=archived" : ""}`,
+      messageThreadInboxPath: navigation.messageThreadInboxPath,
     },
     "@/components/ConversationArchiveButton": { default: "archive-button" },
   }).default;
@@ -658,8 +742,11 @@ test("admin order lists link known shops without inventing a profile for legacy 
 test("contextual Messages opts into a shared viewport frame instead of stacking a second full-height page", () => {
   const Shell = loadWithStubs(source("src/components/MessageWorkspaceShell.tsx"), {
     "react/jsx-runtime": jsx,
-    "next/navigation": { useSearchParams: () => new URLSearchParams("returnTo=%2Fmessages%3Fworkspace%3Daccount") },
-    "@/lib/messageInboxNavigation": { messageInboxReturnPath: (value) => value },
+    "next/navigation": {
+      usePathname: () => "/messages/thread",
+      useSearchParams: () => new URLSearchParams("returnTo=%2Fmessages%3Fworkspace%3Daccount"),
+    },
+    "@/lib/messageInboxNavigation": { threadInboxPath: (params) => params.get("returnTo") ?? "/messages" },
     "@/components/WorkspaceShell": { default: "workspace-shell" },
   }).default;
   const tree = Shell({ children: "thread", workshopSidebar: "workshop", accountSidebar: "account" });

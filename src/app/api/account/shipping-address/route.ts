@@ -13,6 +13,7 @@ import {
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { updateUserOwnerShippingAddress } from "@/lib/userOwnerPrivateAccess";
 import { z } from "zod";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const US_STATE_CODES = new Set([
   "AL","AK","AZ","AR","CA","CO","CT","DE","FL","GA",
@@ -81,6 +82,9 @@ export async function GET() {
 }
 
 export async function PUT(req: Request) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
   let user: Awaited<ReturnType<typeof ensureUserByClerkId>>;

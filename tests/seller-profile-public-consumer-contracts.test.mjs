@@ -30,13 +30,15 @@ test("every SellerProfile source consumer has a bounded authority contract", () 
   // Linked blog comments add three non-target visibleBlogCommentWhere reads.
   // Listing-wide cart stock adds one actor-bound ownerCartItemWhere aggregate.
   // Two CartItem writes now specify quantity directly.
-  assert.equal(result.reviewedOpaqueShapes, 81);
+  // Versioned review edits replace one bulk ReviewPhoto createMany input with
+  // exact per-photo writes inside the guarded transaction.
+  assert.equal(result.reviewedOpaqueShapes, 80);
   assert.equal(result.reviewedOpaqueFactoryShapes, 11);
   assert.equal(result.opaqueTargetPredicates, 0);
   // The public author count/slice share a memoized predicate; one existing
   // BlogPost factory use is now the returned `where`, not SellerProfile access.
   assert.equal(result.opaqueNonTargetFactoryCalls, 73);
-  assert.equal(result.opaqueNonTargetResiduals, 8);
+  assert.equal(result.opaqueNonTargetResiduals, 7);
   assert.deepEqual(result.contractCounts, {
     PUBLIC_PROFILE: 0,
     PUBLIC_ELIGIBILITY: 0,

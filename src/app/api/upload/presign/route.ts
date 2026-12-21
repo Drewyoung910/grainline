@@ -32,6 +32,7 @@ import {
 } from "@/lib/uploadRules";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const ALLOWED_TYPES = [
   "video/mp4", "video/quicktime",
@@ -56,6 +57,9 @@ const Schema = z.object({
 const UPLOAD_PRESIGN_BODY_MAX_BYTES = 16 * 1024;
 
 export async function POST(req: NextRequest) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: 403 });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
   let me: Awaited<ReturnType<typeof ensureUserByClerkId>>;

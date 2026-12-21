@@ -9,6 +9,7 @@ import { sendCustomOrderReadyLink } from '@/lib/customOrderReadyLink'
 import { maybeGrantFoundingMaker } from '@/lib/foundingMaker'
 import { sendFirstListingCongratsIfFirst } from '@/lib/firstListingEmail'
 import { requireStaffAdminPinForApi } from '@/lib/adminPinApi'
+import { getExplicitCrossOriginPostRejection } from '@/lib/requestOriginGuard'
 import { renderListingDecisionEmail, sendRenderedEmail } from '@/lib/email'
 import { EMAIL_APP_URL } from '@/lib/emailBaseUrl'
 import { userEmailDeliveryRecipient } from '@/lib/userEmailDeliveryAccess'
@@ -135,6 +136,9 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (getExplicitCrossOriginPostRejection(request)) {
+    return privateJson({ error: 'Forbidden' }, { status: HTTP_STATUS.FORBIDDEN })
+  }
   const { userId, sessionId } = await auth()
   if (!userId) return privateJson({ error: 'Unauthorized' }, { status: HTTP_STATUS.UNAUTHORIZED })
   const { success, reset } = await safeRateLimit(adminActionRatelimit, userId)

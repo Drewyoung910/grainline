@@ -28,6 +28,7 @@ import {
   isRequestBodyTooLargeError,
   readBoundedJson,
 } from "@/lib/requestBody";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { z } from "zod";
 import { userEmailDeliveryRecipient } from "@/lib/userEmailDeliveryAccess";
 import { sellerActorReviewListingTarget } from "@/lib/sellerProfilePublicAccess";
@@ -50,6 +51,9 @@ const REVIEW_WINDOW_DAYS = 90;
 const REVIEW_BODY_MAX_BYTES = 24 * 1024;
 
 export async function POST(req: NextRequest) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: 403 });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
 
@@ -203,8 +207,19 @@ export async function POST(req: NextRequest) {
   }
   revalidateFeaturedMakerCaches();
 
-  // Notify the seller
-  const listing = await sellerActorReviewListingTarget(me.id, listingId);
+  // The review is already committed. A failed recipient lookup must not turn
+  // that success into a retryable request that can only return "Already
+  // reviewed" on the next attempt.
+  const listing = await sellerActorReviewListingTarget(me.id, listingId).catch(
+    (error) => {
+      Sentry.captureException(error, {
+        level: "warning",
+        tags: { source: "review_notification_target" },
+        extra: { reviewId: created.id, listingId },
+      });
+      return null;
+    },
+  );
   if (listing?.seller.userId && listing.seller.ownerAccountActive === true) {
     const stars = (ratingX2 / 2).toFixed(1).replace(".0", "");
     const reviewerName = me.name ?? "A buyer";

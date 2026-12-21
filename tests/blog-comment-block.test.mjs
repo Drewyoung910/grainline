@@ -53,6 +53,7 @@ function loadPost({ blocked = [], parent = null } = {}) {
       privateResponse: (response) => response,
     },
     "@/lib/blocks": { getBlockedUserIdsFor: async () => new Set(blocked) },
+    "@/lib/requestOriginGuard": { getExplicitCrossOriginPostRejection: () => null },
     zod: { z },
   };
   const path = "src/app/api/blog/[slug]/comments/route.ts";

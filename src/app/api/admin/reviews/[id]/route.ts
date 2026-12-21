@@ -9,6 +9,7 @@ import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { revalidateFeaturedMakerCaches } from "@/lib/searchCache";
 import { requireStaffAdminPinForApi } from "@/lib/adminPinApi";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { listingStaffReferenceTargets } from "@/lib/listingStaffAccess";
 import { withDbUserContext } from "@/lib/dbUserContext";
@@ -17,6 +18,9 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (getExplicitCrossOriginPostRejection(request)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId, sessionId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
 

@@ -1,4 +1,5 @@
 export const CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH = 20;
+export const CUSTOM_ORDER_REQUEST_VIEWER_HEADER = "X-Custom-Order-Viewer";
 
 export function hasUsefulCustomOrderDescription(value: string): boolean {
   return value.trim().length >= CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH;

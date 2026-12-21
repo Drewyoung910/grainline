@@ -17,7 +17,10 @@ import { z } from "zod";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { createCustomOrderRequestMessage } from "@/lib/customOrderRequestAccess";
-import { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH } from "@/lib/customOrderRequestInput";
+import {
+  CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
+  CUSTOM_ORDER_REQUEST_VIEWER_HEADER,
+} from "@/lib/customOrderRequestInput";
 import { userClerkActor } from "@/lib/userIdentityAccess";
 import { userEmailDeliveryRecipient } from "@/lib/userEmailDeliveryAccess";
 import { userCustomOrderSellerState } from "@/lib/userRelationshipAccess";
@@ -45,6 +48,17 @@ export async function POST(req: Request) {
 
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  const renderedViewerId = req.headers.get(CUSTOM_ORDER_REQUEST_VIEWER_HEADER);
+  if (!renderedViewerId || renderedViewerId !== userId) {
+    return privateJson(
+      {
+        error: renderedViewerId
+          ? "Your account changed. Refresh before sending a request."
+          : "This page is out of date. Refresh before sending a request.",
+      },
+      { status: 409 },
+    );
+  }
   const { success: attemptOk, reset: attemptReset } = await safeRateLimit(commissionAttemptRatelimit, `custom-order:${userId}`);
   if (!attemptOk) {
     return privateResponse(rateLimitResponse(attemptReset, "Too many attempts."));

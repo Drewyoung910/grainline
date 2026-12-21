@@ -19,6 +19,7 @@ import { getSellerVerificationOrderSales } from "@/lib/orderEligibilityAuthority
 import { sellerOwnerGuildApplicationState } from "@/lib/sellerOwnerPrivateAccess";
 import { applyOwnerGuildMemberVerification } from "@/lib/makerVerificationAccess";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 export const runtime = "nodejs";
 
@@ -36,6 +37,9 @@ const VerificationApplySchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    if (getExplicitCrossOriginPostRejection(req)) {
+      return privateJson({ error: "Forbidden" }, { status: 403 });
+    }
     const { me, seller } = await ensureSeller();
     const { success: rlOk, reset } = await safeRateLimit(verificationApplyRatelimit, me.id);
     if (!rlOk) return privateResponse(rateLimitResponse(reset, "Too many verification applications."));

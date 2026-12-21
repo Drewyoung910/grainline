@@ -11,7 +11,10 @@ import { transitionSupportRequest } from "@/lib/supportRequestAccess";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { adminPinExpiredActionState } from "@/lib/adminPinApi";
 
-export type SupportRequestActionState = { ok: boolean; error?: string };
+export type SupportRequestActionState = {
+  ok: boolean;
+  error?: string;
+};
 
 async function requireAdmin() {
   const { userId } = await auth();

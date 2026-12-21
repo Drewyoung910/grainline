@@ -1,6 +1,10 @@
 // src/app/messages/[id]/page.tsx
 import { auth } from "@clerk/nextjs/server";
-import { messageInboxReturnPath, messageInboxActionPath } from "@/lib/messageInboxNavigation";
+import {
+  messageInboxReturnPath,
+  messageInboxActionPath,
+  messageThreadInboxPath,
+} from "@/lib/messageInboxNavigation";
 import { firstSearchParams } from "@/lib/queryParams";
 import { after } from "next/server";
 import { cookies } from "next/headers";
@@ -65,17 +69,37 @@ export default async function ThreadPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ listing?: string | string[]; returnTo?: string | string[] }>;
+  searchParams: Promise<{
+    listing?: string | string[];
+    returnTo?: string | string[];
+    workspace?: string | string[];
+  }>;
 }) {
   const [{ id }, queryParams] = await Promise.all([params, searchParams]);
-  const { listing: requestedListingParam, returnTo: requestedReturnTo } = firstSearchParams(queryParams);
+  const {
+    listing: requestedListingParam,
+    returnTo: requestedReturnTo,
+    workspace: requestedWorkspace,
+  } = firstSearchParams(queryParams);
   if (!messageRouteId(id)) return notFound();
 
+  const requestedListingId = messageRouteId(requestedListingParam?.trim());
+  const threadInbox = messageThreadInboxPath(
+    requestedReturnTo,
+    requestedWorkspace,
+  );
+  const threadQuery = new URLSearchParams();
+  if (requestedListingId) threadQuery.set("listing", requestedListingId);
+  if (threadInbox !== "/messages") threadQuery.set("returnTo", threadInbox);
+  const threadQueryString = threadQuery.toString();
+  const threadPath = `/messages/${id}${threadQueryString ? `?${threadQueryString}` : ""}`;
+  const signInPath = `/sign-in?${new URLSearchParams({ redirect_url: threadPath })}`;
+
   const { userId, sessionId } = await auth();
-  if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
+  if (!userId) redirect(signInPath);
 
   const me = await userClerkGate(prisma, userId);
-  if (!me) redirect(`/sign-in?redirect_url=/messages/${id}`);
+  if (!me) redirect(signInPath);
 
   const conversation = await getActorConversation(me.id, id);
   if (!conversation) return notFound();
@@ -114,7 +138,6 @@ export default async function ThreadPage({
   const isStaffReviewMode = canStaffReviewThread && !isParticipant;
   const other = isParticipant ? (convo.userAId === me.id ? convo.userB : convo.userA) : null;
 
-  const requestedListingId = messageRouteId(requestedListingParam?.trim());
   const composerContextListing = other && requestedListingId
     ? await sellerParticipantConversationListingTarget(
         me.id,
@@ -398,9 +421,9 @@ export default async function ThreadPage({
   async function archiveThread(_prev: unknown, _formData: FormData): Promise<ConversationArchiveResult> {
     "use server";
     const { userId } = await auth();
-    if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
+    if (!userId) redirect(signInPath);
     const me = await userClerkGate(prisma, userId);
-    if (!me) redirect(`/sign-in?redirect_url=/messages/${id}`);
+    if (!me) redirect(signInPath);
     if (me.banned || me.deletedAt) return { ok: false, error: "Your account can't change conversations right now." };
     const { conversationStateRatelimit, safeRateLimit } = await import("@/lib/ratelimit");
     const { success } = await safeRateLimit(conversationStateRatelimit, me.id);
@@ -419,15 +442,15 @@ export default async function ThreadPage({
     }
 
     revalidatePath("/messages", "layout");
-    return { ok: true, href: messageInboxActionPath(requestedReturnTo, true) };
+    return { ok: true, href: messageInboxActionPath(threadInbox, true) };
   }
 
   async function unarchiveThread(_prev: unknown, _formData: FormData): Promise<ConversationArchiveResult> {
     "use server";
     const { userId } = await auth();
-    if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
+    if (!userId) redirect(signInPath);
     const me = await userClerkGate(prisma, userId);
-    if (!me) redirect(`/sign-in?redirect_url=/messages/${id}`);
+    if (!me) redirect(signInPath);
     if (me.banned || me.deletedAt) return { ok: false, error: "Your account can't change conversations right now." };
     const { conversationStateRatelimit, safeRateLimit } = await import("@/lib/ratelimit");
     const { success } = await safeRateLimit(conversationStateRatelimit, me.id);
@@ -446,7 +469,7 @@ export default async function ThreadPage({
     }
 
     revalidatePath("/messages", "layout");
-    return { ok: true, href: messageInboxActionPath(requestedReturnTo, false) };
+    return { ok: true, href: messageInboxActionPath(threadInbox, false) };
   }
   // ---------------------------------------------------------------------------
 
@@ -519,6 +542,7 @@ export default async function ThreadPage({
             <div className="shrink-0 hidden sm:flex items-center gap-1.5">
               {showCustomOrderButton && other && (
                 <ThreadCustomOrderButton
+                  viewerId={userId}
                   sellerUserId={other.id}
                   sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
                 />
@@ -540,6 +564,7 @@ export default async function ThreadPage({
             <div className="flex shrink-0 items-center sm:hidden">
               {showCustomOrderButton && other && (
                 <ThreadCustomOrderButton
+                  viewerId={userId}
                   sellerUserId={other.id}
                   sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
                   compact
@@ -651,7 +676,7 @@ export default async function ThreadPage({
               successEventFormId={messageComposerFormId}
               contextListing={composerContextListing}
               // Drop only the listing: keep the way back to the inbox view.
-              clearContextHref={clearListingContextHref(convo.id, requestedReturnTo)}
+              clearContextHref={clearListingContextHref(convo.id, threadInbox)}
             />
           </ActionForm>
         ) : null}

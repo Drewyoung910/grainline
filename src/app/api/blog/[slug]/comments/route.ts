@@ -22,6 +22,7 @@ import { HTTP_STATUS } from "@/lib/httpStatus";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { getBlockedUserIdsFor } from "@/lib/blocks";
 import { z } from "zod";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const AUTHOR_SNAPSHOT_SELECT = {
   authorId: true,
@@ -156,6 +157,9 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { slug } = await params;
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });

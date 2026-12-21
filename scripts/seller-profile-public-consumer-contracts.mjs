@@ -193,7 +193,9 @@ export function verifySellerProfilePublicConsumerContracts(root) {
       // app-side residual shapes without adding SellerProfile access.
       // The cart count replaces the former item lookup as an owner-filtered
       // factory call. Increment and single-unit writes now use explicit fields.
-      || reviewedNonTargetResiduals.length !== 8) {
+      // Versioned review edits replace one bulk ReviewPhoto createMany input
+      // with exact per-photo writes inside the guarded transaction.
+      || reviewedNonTargetResiduals.length !== 7) {
     throw new Error(
       `SellerProfile opaque-shape review drifted: target=${targetOpaqueShapes.length}; `
       + `factoryCalls=${reviewedNonTargetFactoryCalls.length}; residuals=${reviewedNonTargetResiduals.length}`,

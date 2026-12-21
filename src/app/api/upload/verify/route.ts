@@ -30,6 +30,7 @@ import { logServerError } from "@/lib/serverErrorLogger";
 import { assertPublicMediaAvailable } from "@/lib/publicMediaAvailability";
 import { markDirectUploadVerified } from "@/lib/directUploadLifecycle";
 import { HTTP_STATUS } from "@/lib/httpStatus";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 export const maxDuration = 60;
 
@@ -67,6 +68,9 @@ function r2ObjectNotFound(error: unknown) {
 }
 
 export async function POST(req: Request) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
   let me: Awaited<ReturnType<typeof ensureUserByClerkId>>;

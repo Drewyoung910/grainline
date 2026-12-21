@@ -21,6 +21,7 @@ import { logServerError } from "@/lib/serverErrorLogger";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { bindSellerStripeAccount, sellerStripeOwnerState } from "@/lib/sellerStripePrivateAccess";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const ConnectCreateSchema = z.object({
   returnUrl: z.string().min(1).max(500).optional().nullable(),
@@ -30,6 +31,9 @@ const APP_URL = APP_BASE_URL;
 const STRIPE_CONNECT_CREATE_BODY_MAX_BYTES = 8 * 1024;
 
 export async function POST(req: Request) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
 

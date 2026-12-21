@@ -12,8 +12,8 @@ type TopicOption = {
 };
 
 type Receipt = {
-  requestId: string | null;
-  slaDueAt: string | null;
+  requestId: string;
+  slaDueAt: string;
 };
 
 type Props = {
@@ -36,6 +36,29 @@ function formatDate(value: string | null) {
   return date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }
 
+const DEFINITE_REJECTION_STATUSES = new Set([400, 401, 403, 413, 429]);
+const REQUEST_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,190}$/i;
+
+async function confirmedReceipt(response: Response): Promise<Receipt | null> {
+  if (response.status !== 202 || response.redirected) return null;
+
+  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+  if (
+    !body
+    || body.ok !== true
+    || body.error != null
+    || typeof body.requestId !== "string"
+    || !REQUEST_ID_PATTERN.test(body.requestId)
+    || typeof body.slaDueAt !== "string"
+  ) {
+    return null;
+  }
+
+  const dueAt = new Date(body.slaDueAt);
+  if (Number.isNaN(dueAt.getTime()) || dueAt.toISOString() !== body.slaDueAt) return null;
+  return { requestId: body.requestId, slaDueAt: body.slaDueAt };
+}
+
 export default function SupportRequestForm({
   endpoint,
   topics,
@@ -44,26 +67,40 @@ export default function SupportRequestForm({
   successMessage,
   includeOrderField = true,
 }: Props) {
-  const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "loading" | "success" | "error" | "uncertain">("idle");
   const [error, setError] = useState("");
-  const [receipt, setReceipt] = useState<Receipt>({ requestId: null, slaDueAt: null });
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const mounted = useRef(false);
+  const busy = useRef(false);
+  const errorRef = useRef<HTMLParagraphElement>(null);
   const receiptHeadingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (status === "success") receiptHeadingRef.current?.focus();
+    if (status === "error" || status === "uncertain") errorRef.current?.focus();
   }, [status]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
-    setStatus("loading");
+    if (busy.current) return;
 
     const form = event.currentTarget;
     const formData = new FormData(form);
+    busy.current = true;
+    setError("");
+    setStatus("loading");
 
     try {
       const response = await fetch(endpoint, {
         method: "POST",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: formData.get("name"),
@@ -75,29 +112,31 @@ export default function SupportRequestForm({
         }),
       });
 
-      if (!response.ok) {
-        throw new Error(await readApiErrorMessage(response, "Could not submit your request."));
+      if (DEFINITE_REJECTION_STATUSES.has(response.status)) {
+        const message = await readApiErrorMessage(response, "Could not submit your request.");
+        if (!mounted.current) return;
+        busy.current = false;
+        setError(message);
+        setStatus("error");
+        return;
       }
 
-      const body = (await response.json().catch(() => ({}))) as {
-        requestId?: unknown;
-        slaDueAt?: unknown;
-      };
-      setReceipt({
-        requestId: typeof body.requestId === "string" ? body.requestId : null,
-        slaDueAt: typeof body.slaDueAt === "string" ? body.slaDueAt : null,
-      });
+      const nextReceipt = await confirmedReceipt(response);
+      if (!nextReceipt) throw new Error("Unconfirmed support request intake");
+      if (!mounted.current) return;
+
+      setReceipt(nextReceipt);
       form.reset();
       setStatus("success");
-    } catch (err) {
-      setStatus("error");
-      setError(err instanceof Error ? err.message : "Could not submit your request.");
+    } catch {
+      if (!mounted.current) return;
+      setStatus("uncertain");
     }
   }
 
-  const dueDate = formatDate(receipt.slaDueAt);
+  const dueDate = formatDate(receipt?.slaDueAt ?? null);
 
-  if (status === "success") {
+  if (status === "success" && receipt) {
     return (
       <div
         role="status"
@@ -192,16 +231,35 @@ export default function SupportRequestForm({
       </label>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <button
-          type="submit"
-          disabled={status === "loading"}
-          className="group btn btn-primary inline-flex items-center gap-1"
-        >
-          {status === "loading" ? "Submitting..." : submitLabel}
-          <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-        </button>
+        {status === "uncertain" ? (
+          <>
+            <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-amber-900">
+              We couldn’t confirm your request. It may already be recorded. Before sending it again,
+              check with {endpoint === "/api/legal/data-request" ? "legal@thegrainline.com" : "support@thegrainline.com"}.
+            </p>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                busy.current = false;
+                setStatus("idle");
+              }}
+            >
+              Return to draft
+            </button>
+          </>
+        ) : (
+          <button
+            type="submit"
+            disabled={status === "loading"}
+            className="group btn btn-primary inline-flex items-center gap-1"
+          >
+            {status === "loading" ? "Submitting..." : submitLabel}
+            <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+          </button>
+        )}
         {status === "error" && error && (
-          <p role="alert" className="text-sm text-red-700">
+          <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-red-700">
             {error}
           </p>
         )}

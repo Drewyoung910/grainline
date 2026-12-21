@@ -500,8 +500,9 @@ async function SellerPublicContent({
                 {/* The request route refuses makers on vacation or not taking
                     orders, so don't invite one. The banners above say why. */}
                 {seller.acceptsCustomOrders && !seller.vacationMode && seller.acceptingNewOrders !== false && (
-                  meId ? (
+                  meId && userId ? (
                     <CustomOrderRequestForm
+                      viewerId={userId}
                       sellerUserId={sellerUserId}
                       sellerName={seller.displayName}
                       triggerLabel="Request a Custom Piece"

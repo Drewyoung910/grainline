@@ -23,6 +23,7 @@ import {
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { updateUserOwnerNotificationPreference } from "@/lib/userOwnerPrivateAccess";
 import { z } from "zod";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const PreferencesSchema = z.object({
   type: z.enum(VALID_PREFERENCE_KEYS),
@@ -31,6 +32,9 @@ const PreferencesSchema = z.object({
 const NOTIFICATION_PREFERENCE_BODY_MAX_BYTES = 8 * 1024;
 
 export async function POST(request: NextRequest) {
+  if (getExplicitCrossOriginPostRejection(request)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
   let me: Awaited<ReturnType<typeof ensureUserByClerkId>>;

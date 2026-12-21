@@ -6,6 +6,7 @@ import test from "node:test";
 import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import { privateJson, privateResponse } from "../src/lib/privateResponse.ts";
+import { getExplicitCrossOriginPostRejection } from "../src/lib/requestOriginGuard.ts";
 
 const require = createRequire(import.meta.url);
 const path = "src/app/api/reviews/[id]/reply/route.ts";
@@ -43,6 +44,7 @@ function fixture(options = {}) {
     "@/lib/requestBody": { readBoundedJson: async (req) => req.json() },
     "@/lib/privateResponse": { privateJson, privateResponse },
     "@/lib/httpStatus": { HTTP_STATUS },
+    "@/lib/requestOriginGuard": { getExplicitCrossOriginPostRejection },
     "@/lib/userIdentityAccess": { userClerkGate: async (client, clerkId) => {
       state.gateCalls++;
       assert.equal(client, prisma);
@@ -95,12 +97,23 @@ function fixture(options = {}) {
       return dependencies[name];
     },
   }, { filename: path });
-  return { state, post: (text = "Thanks for your review") => exports.POST(
+  return { state, post: (text = "Thanks for your review", headers = undefined) => exports.POST(
     new Request("https://example.test/api/reviews/review/reply", {
-      method: "POST", body: JSON.stringify({ text }),
+      method: "POST", body: JSON.stringify({ text }), headers,
     }), { params: Promise.resolve({ id: "review" }) },
   ) };
 }
+
+test("seller reply rejects explicit cross-origin requests before authentication or review reads", async () => {
+  const subject = fixture();
+  const response = await subject.post("Cross-origin reply", {
+    origin: "https://attacker.example",
+  });
+  assert.equal(response.status, 403);
+  assert.equal(subject.state.gateCalls, 0);
+  assert.equal(subject.state.reads, 0);
+  assert.equal(subject.state.writes, 0);
+});
 
 test("seller reply denies signed-out and unavailable actors before reading the review", async () => {
   for (const [options, status] of [
@@ -118,7 +131,7 @@ test("seller reply denies signed-out and unavailable actors before reading the r
 test("reply requires an existing review, current owner, active seller and no saved reply", async () => {
   for (const [options, status] of [
     [{ missingReview: true }, 404], [{ foreignOwner: true }, 403],
-    [{ inactiveSeller: true }, 403], [{ reply: "Existing reply" }, 400],
+    [{ inactiveSeller: true }, 403], [{ reply: "Existing reply" }, 409],
   ]) {
     const subject = fixture(options);
     assert.equal((await subject.post()).status, status);

@@ -387,6 +387,7 @@ export default async function ReviewsSection({
                   isEditing
                   existing={{
                     id: mine.id,
+                    updatedAt: mine.updatedAt.toISOString(),
                     ratingX2: mine.ratingX2,
                     comment: mine.comment ?? "",
                     photos: mine.photos.map((p) => ({ id: p.id, url: p.url })),

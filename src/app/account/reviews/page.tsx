@@ -96,7 +96,7 @@ export default async function MyReviewsPage({
                     {new Date(r.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}
                   </span>
                   <span className="text-xs text-neutral-300">·</span>
-                  <DeleteOwnReviewButton reviewId={r.id} />
+                  <DeleteOwnReviewButton reviewId={r.id} updatedAt={r.updatedAt.toISOString()} />
                 </div>
                 {r.comment && (
                   <p className="text-sm text-neutral-600 mt-1 line-clamp-3">{r.comment}</p>

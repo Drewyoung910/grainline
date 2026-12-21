@@ -4,7 +4,10 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import type { ReactNode } from "react";
 
-type InlineActionState = { ok: boolean; error?: string };
+type InlineActionState = {
+  ok: boolean;
+  error?: string;
+};
 
 type Props = {
   action: (prevState: unknown, formData: FormData) => Promise<InlineActionState>;

@@ -36,6 +36,7 @@ import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import { uploadTelemetryKeyHash } from "@/lib/uploadTelemetry";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { recordDirectUploadVerified } from "@/lib/directUploadLifecycle";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -68,6 +69,9 @@ async function deleteUploadedImageObject(key: string) {
 }
 
 export async function POST(req: Request) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
   let me: Awaited<ReturnType<typeof ensureUserByClerkId>>;

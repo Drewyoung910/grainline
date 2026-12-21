@@ -628,6 +628,7 @@ export default async function BuyerOrderDetailPage({
                         isEditing
                         existing={{
                           id: entry.mine.id,
+                          updatedAt: entry.mine.updatedAt.toISOString(),
                           ratingX2: entry.mine.ratingX2,
                           comment: entry.mine.comment ?? "",
                           photos: entry.mine.photos.map((p) => ({ id: p.id, url: p.url })),
