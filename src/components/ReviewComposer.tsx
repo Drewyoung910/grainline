@@ -112,9 +112,14 @@ export default function ReviewComposer(props: {
       if (editing) {
         toast("Review updated.", "success");
         const url = new URL(window.location.href);
-        url.searchParams.delete("redit");
-        url.hash = "reviews";
-        router.replace(url.pathname + url.search + url.hash);
+        // The listing editor is opened by ?redit=1 and should return to its
+        // review section. The order-detail editor has no such query state or
+        // review anchor, so keep that page in place and only refresh its data.
+        if (url.searchParams.get("redit") === "1") {
+          url.searchParams.delete("redit");
+          url.hash = "reviews";
+          router.replace(url.pathname + url.search + url.hash);
+        }
         router.refresh();
         return;
       }

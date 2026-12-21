@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { z } from "zod";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -180,4 +181,16 @@ test("two deletes refresh maker ratings exactly once", async () => {
   const results = await Promise.all([remove(), remove()]);
   assert.deepEqual(results.map((response) => response.status).sort(), [200, 409]);
   assert.deepEqual(writes, ["removed", "summary"]);
+});
+
+test("review edit success only rewrites listing editor URLs", () => {
+  const composer = readFileSync(new URL("../src/components/ReviewComposer.tsx", import.meta.url), "utf8");
+  assert.match(
+    composer,
+    /if \(url\.searchParams\.get\("redit"\) === "1"\) \{[\s\S]*?url\.searchParams\.delete\("redit"\);[\s\S]*?url\.hash = "reviews";[\s\S]*?router\.replace\(/,
+  );
+  assert.match(
+    composer,
+    /if \(url\.searchParams\.get\("redit"\) === "1"\) \{[\s\S]*?\}[\s\S]*?router\.refresh\(\);/,
+  );
 });
