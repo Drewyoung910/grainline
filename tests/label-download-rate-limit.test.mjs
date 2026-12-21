@@ -5,6 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
+import * as shippoRateEvidence from "../src/lib/shippoRateEvidence.ts";
 
 const require = createRequire(import.meta.url);
 const path = "src/app/api/orders/[id]/label/route.ts";
@@ -54,6 +55,7 @@ function fixture({ limited, recheck }) {
       normalizeShippoRateCurrency: (value) => value.toLowerCase(),
       shippoCredentialTestMode: () => true,
     },
+    "@/lib/shippoRateEvidence": shippoRateEvidence,
     "@/lib/shippingQuoteState": { safeProviderShippingCents: () => 500 },
   };
   const javascript = ts.transpileModule(readFileSync(path, "utf8"), {

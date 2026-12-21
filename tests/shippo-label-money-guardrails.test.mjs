@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { shippoJson } from "../src/lib/shippoHttp.ts";
+import {
+  consistentShippoRate,
+  isDefinitiveLabelRejection,
+  matchesShippoRateId,
+  providerTrackingNumber,
+} from "../src/lib/shippoRateEvidence.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const {
@@ -49,6 +55,54 @@ describe("Shippo label money guardrails", () => {
       () => shippoCredentialTestMode("legacy_example"),
       /does not declare a reviewed test\/live mode/,
     );
+  });
+
+  it("binds carrier transaction evidence to the claimed rate and claim id", () => {
+    const claim = { claimId: "claim_1", rateObjectId: "rate_1" };
+    const rejected = {
+      status: "ERROR",
+      metadata: claim.claimId,
+      object_id: "transaction_1",
+      rate: claim.rateObjectId,
+      label_url: null,
+      tracking_number: null,
+    };
+
+    assert.equal(isDefinitiveLabelRejection(rejected, claim), true);
+    for (const changed of [
+      { metadata: "other" },
+      { object_id: "bad id" },
+      { rate: "rate_2" },
+      { label_url: "https://example.test/label.pdf" },
+      { tracking_number: "tracking_1" },
+    ]) {
+      assert.equal(isDefinitiveLabelRejection({ ...rejected, ...changed }, claim), false);
+    }
+
+    assert.equal(matchesShippoRateId("rate_1", "rate_1"), true);
+    assert.equal(matchesShippoRateId("/rates/rate_1/", "rate_1"), true);
+    assert.equal(matchesShippoRateId("https://api.goshippo.com/rates/rate_1", "rate_1"), true);
+    assert.equal(matchesShippoRateId("https://example.test/rates/rate_1", "rate_1"), false);
+  });
+
+  it("rejects contradictory rate fields and malformed tracking before persistence", () => {
+    const expected = { rateObjectId: "rate_1", amountCents: 875, currency: "usd" };
+    const rate = {
+      object_id: expected.rateObjectId,
+      amount: "8.75",
+      currency: "USD",
+      provider: "UPS",
+      test: true,
+    };
+
+    assert.equal(consistentShippoRate(rate, expected, true), true);
+    assert.equal(consistentShippoRate({ ...rate, amount: "8.76" }, expected, true), false);
+    assert.equal(consistentShippoRate({ ...rate, currency: "cad" }, expected, true), false);
+    assert.equal(consistentShippoRate({ ...rate, test: false }, expected, true), false);
+    assert.equal(consistentShippoRate({ ...rate, provider: "FedEx" }, expected, true, "UPS"), false);
+    assert.equal(providerTrackingNumber(" tracking_1 "), "tracking_1");
+    assert.equal(providerTrackingNumber("   "), null);
+    assert.throws(() => providerTrackingNumber("bad\0tracking"), /tracking number is invalid/);
   });
 
   it("keeps a valid label quote without coercing neighboring provider fields", () => {
@@ -185,6 +239,13 @@ describe("Shippo label money guardrails", () => {
     assert.match(labelRoute, /transaction\.test !== shippoCredentialTestMode\(\)/);
     assert.match(labelRoute, /source: "shippo_label_mode_mismatch"/);
     assert.match(labelRoute, /source: "shippo_label_nonterminal_status"/);
+    assert.match(labelRoute, /isDefinitiveLabelRejection\(transaction, claim\)/);
+    assert.match(labelRoute, /transaction\.metadata !== claim\.claimId/);
+    assert.match(labelRoute, /providerTrackingNumber\(transaction\.tracking_number\)/);
+    assert.match(
+      labelRoute,
+      /providerOutcome === "REJECTED" && providerRecord\.outcome === "released"/,
+    );
     assert.match(authority, /p_amount_cents IS DISTINCT FROM locked_order\."labelClaimExpectedAmountCents"/);
     assert.match(authority, /pg_catalog\.lower\(COALESCE\(p_currency, ''\)\) IS DISTINCT FROM locked_order\."labelClaimCurrency"/);
     assert.doesNotMatch(labelRoute, /Math\.round\(Number\(.*rate.*amount/);
