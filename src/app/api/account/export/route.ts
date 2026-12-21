@@ -30,6 +30,7 @@ import { ownerSavedBlogPostExportRows } from "@/lib/savedBlogPostOwnerAccess";
 import { ownerCartExportRows } from "@/lib/cartOwnerAccess";
 import { ownerFavoriteExportRows } from "@/lib/favoriteAccess";
 import { HTTP_STATUS } from "@/lib/httpStatus";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import { exportOwnedDirectUploads } from "@/lib/directUploadLifecycle";
 import { exportParticipantCases } from "@/lib/caseAccountExportAuthority";
 import { exportSellerPayoutEvents } from "@/lib/sellerPayoutEventAuthority";
@@ -279,12 +280,20 @@ async function handleExport(req: Request) {
 
     const session = await auth();
     if (!session.userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    if (req.headers.get(RENDERED_ACCOUNT_HEADER) !== session.userId) {
+      return privateJson(
+        { error: "Reload Settings to confirm your current account before continuing." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
     if (!hasFreshAccountExportSession(session.factorVerificationAge)) {
       return privateResponse(reverificationErrorResponse(ACCOUNT_EXPORT_REVERIFICATION));
     }
 
     const user = await ensureUser();
-    if (!user) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    if (!user || user.clerkId !== session.userId) {
+      return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    }
     exportUserId = user.id;
 
     const rate = await safeRateLimit(accountExportRatelimit, user.id);

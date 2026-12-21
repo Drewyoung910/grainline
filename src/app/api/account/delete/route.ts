@@ -25,6 +25,7 @@ import {
   readBoundedJson,
 } from "@/lib/requestBody";
 import { z } from "zod";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 
 const AccountDeletionSchema = z.object({
   confirmText: z.literal("DELETE"),
@@ -43,6 +44,12 @@ export async function POST(req: Request) {
   const session = await auth();
   const clerkId = session.userId;
   if (!clerkId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  if (req.headers.get(RENDERED_ACCOUNT_HEADER) !== clerkId) {
+    return privateJson(
+      { error: "Reload Settings to confirm your current account before continuing." },
+      { status: HTTP_STATUS.CONFLICT },
+    );
+  }
   if (!hasFreshAccountDeletionSession(session.factorVerificationAge)) {
     return privateResponse(reverificationErrorResponse(ACCOUNT_DELETION_REVERIFICATION));
   }
@@ -76,7 +83,9 @@ export async function POST(req: Request) {
     if (accountResponse) return accountResponse;
     throw error;
   }
-  if (!me) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  if (!me || me.clerkId !== clerkId) {
+    return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  }
 
   const { success, reset } = await safeRateLimit(accountDeletionRatelimit, me.id);
   if (!success) return privateResponse(rateLimitResponse(reset, "Too many account deletion attempts."));

@@ -6,6 +6,7 @@ import { isReverificationCancelledError } from "@clerk/nextjs/errors";
 import { useToast } from "@/components/Toast";
 import { signInPathForCurrentPage } from "@/lib/signInHere";
 import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 
 type Blocker = {
   code: string;
@@ -31,12 +32,13 @@ type AccountDeletionResult =
       error: string;
     };
 
-async function requestAccountDeletion(confirmText: string): Promise<AccountDeletionResult> {
+async function requestAccountDeletion(confirmText: string, viewerId: string): Promise<AccountDeletionResult> {
   const res = await fetch("/api/account/delete", {
     method: "POST",
     credentials: "same-origin",
     headers: {
       Accept: "application/json",
+      [RENDERED_ACCOUNT_HEADER]: viewerId,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ confirmText }),
@@ -72,8 +74,9 @@ async function requestAccountDeletion(confirmText: string): Promise<AccountDelet
   return { ok: true, warning: data.warning };
 }
 
-export function AccountDeletionButton() {
-  const { signOut } = useClerk();
+export function AccountDeletionButton({ viewerId }: { viewerId: string }) {
+  const clerk = useClerk();
+  const { signOut } = clerk;
   const { toast } = useToast();
   // The typed confirmation belongs to the account that typed it: if another
   // account becomes active on this page, it starts empty again.
@@ -87,6 +90,10 @@ export function AccountDeletionButton() {
   const deleteAccountWithReverification = useReverification(requestAccountDeletion);
 
   async function finishDeletedAccount(redirectUrl: string) {
+    if (clerk.user && clerk.user.id !== viewerId) {
+      window.location.reload();
+      return;
+    }
     clearSignedOutLocalAccountState();
     try {
       await signOut({ redirectUrl });
@@ -98,6 +105,10 @@ export function AccountDeletionButton() {
   }
 
   async function deleteAccount() {
+    if (activeUserId !== viewerId) {
+      toast("Your account changed. Reload Settings before continuing.", "error");
+      return;
+    }
     if (confirmText !== "DELETE") {
       toast("Type DELETE to confirm account deletion.", "error");
       return;
@@ -106,7 +117,7 @@ export function AccountDeletionButton() {
     setPending(true);
     setBlockers([]);
     try {
-      const data = await deleteAccountWithReverification(confirmText);
+      const data = await deleteAccountWithReverification(confirmText, viewerId);
 
       if (!data.ok) {
         setBlockers(data.blockers ?? []);
@@ -144,12 +155,17 @@ export function AccountDeletionButton() {
         </label>
         <input
           id="delete-confirm"
+          disabled={pending || activeUserId !== viewerId}
           value={confirmText}
           onChange={(e) => setConfirmText(e.target.value)}
           className="mt-1 w-full rounded-md border border-neutral-200 px-3 py-2 text-sm"
           autoComplete="off"
         />
       </div>
+
+      {activeUserId && activeUserId !== viewerId && (
+        <p role="alert" className="text-sm">Your account changed. Reload Settings before continuing.</p>
+      )}
 
       {blockers.length > 0 && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
@@ -165,7 +181,7 @@ export function AccountDeletionButton() {
       <button
         type="button"
         onClick={deleteAccount}
-        disabled={pending || confirmText !== "DELETE"}
+        disabled={pending || activeUserId !== viewerId || confirmText !== "DELETE"}
         className="rounded-md bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {pending ? "Deleting..." : "Delete my account"}
