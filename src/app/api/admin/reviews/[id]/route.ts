@@ -1,5 +1,4 @@
 import { auth } from "@clerk/nextjs/server";
-import * as Sentry from "@sentry/nextjs";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
@@ -14,23 +13,6 @@ import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { listingStaffReferenceTargets } from "@/lib/listingStaffAccess";
 import { withDbUserContext } from "@/lib/dbUserContext";
-
-function refreshCommittedAdminReview(
-  target: "featured-makers" | "listing",
-  reviewId: string,
-  listingId: string,
-  refresh: () => void,
-) {
-  try {
-    refresh();
-  } catch (error) {
-    Sentry.captureException(error, {
-      level: "warning",
-      tags: { source: "admin_review_cache_refresh", target },
-      extra: { reviewId, listingId },
-    });
-  }
-}
 
 export async function DELETE(
   request: Request,
@@ -79,17 +61,7 @@ export async function DELETE(
       metadata: { listingId: review.listingId, reviewerId: review.reviewerId },
     });
   });
-  refreshCommittedAdminReview(
-    "featured-makers",
-    id,
-    review.listingId,
-    revalidateFeaturedMakerCaches,
-  );
-  refreshCommittedAdminReview(
-    "listing",
-    id,
-    review.listingId,
-    () => revalidatePath(`/listing/${review.listingId}`),
-  );
+  revalidateFeaturedMakerCaches();
+  revalidatePath(`/listing/${review.listingId}`);
   return privateJson({ ok: true });
 }

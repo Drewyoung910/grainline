@@ -205,17 +205,7 @@ export async function POST(req: NextRequest) {
       { status: 403 },
     );
   }
-  // Cache invalidation is also a post-commit side effect. A transient Next
-  // cache failure must not make the buyer retry a review that already exists.
-  try {
-    revalidateFeaturedMakerCaches();
-  } catch (error) {
-    Sentry.captureException(error, {
-      level: "warning",
-      tags: { source: "review_cache_refresh" },
-      extra: { reviewId: created.id, listingId },
-    });
-  }
+  revalidateFeaturedMakerCaches();
 
   // The review is already committed. A failed recipient lookup must not turn
   // that success into a retryable request that can only return "Already

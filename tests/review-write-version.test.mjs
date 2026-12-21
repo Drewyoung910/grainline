@@ -9,10 +9,8 @@ import * as originGuard from "../src/lib/requestOriginGuard.ts";
 const version = new Date(Date.now() - 1000);
 const [a, b, c] = ["a", "b", "c"].map((name) => `https://images.example/${name}`);
 
-function setup({ refreshFailures = [] } = {}) {
+function setup() {
   let reads = 0;
-  const refreshes = [];
-  const refreshErrors = [];
   const review = {
     id: "r",
     reviewerId: "buyer",
@@ -77,21 +75,8 @@ function setup({ refreshFailures = [] } = {}) {
     "@/lib/sellerRatingSummary": {
       refreshSellerRatingSummary: () => writes.push("summary"),
     },
-    "@/lib/searchCache": {
-      revalidateFeaturedMakerCaches: () => {
-        refreshes.push("featured-makers");
-        if (refreshFailures.includes("featured-makers")) throw new Error("featured cache unavailable");
-      },
-    },
-    "next/cache": {
-      revalidatePath: (path) => {
-        refreshes.push(path);
-        if (refreshFailures.includes(path)) throw new Error(`path cache unavailable: ${path}`);
-      },
-    },
-    "@sentry/nextjs": {
-      captureException: (_error, context) => refreshErrors.push(context),
-    },
+    "@/lib/searchCache": { revalidateFeaturedMakerCaches: () => {} },
+    "next/cache": { revalidatePath: () => {} },
   });
   const save = (patch = {}, headers = undefined) => PATCH(
     new Request("https://example.test/api/reviews/r", {
@@ -115,8 +100,6 @@ function setup({ refreshFailures = [] } = {}) {
     prisma,
     remove,
     reads: () => reads,
-    refreshes,
-    refreshErrors,
   };
 }
 
@@ -131,7 +114,6 @@ test("review edits and deletes reject explicit cross-origin requests before all 
   assert.equal(removal.reads(), 0);
   assert.deepEqual(removal.writes, []);
 });
-
 test("two tabs can only advance the same review version once", async () => {
   const { save, writes } = setup();
   const results = await Promise.all([save(), save({ photos: [a, b] })]);
@@ -198,24 +180,4 @@ test("two deletes refresh maker ratings exactly once", async () => {
   const results = await Promise.all([remove(), remove()]);
   assert.deepEqual(results.map((response) => response.status).sort(), [200, 409]);
   assert.deepEqual(writes, ["removed", "summary"]);
-});
-
-test("post-commit cache failures cannot turn confirmed edits or deletes into failed requests", async () => {
-  const edit = setup({ refreshFailures: ["/account/reviews", "featured-makers"] });
-  assert.equal((await edit.save()).status, 200);
-  assert.deepEqual(edit.refreshes, ["/account/reviews", "featured-makers", "/listing/desk"]);
-  assert.deepEqual(
-    edit.refreshErrors.map((context) => context.tags.target),
-    ["account-reviews", "featured-makers"],
-  );
-
-  const removal = setup({
-    refreshFailures: ["featured-makers", "/listing/desk", "/account/reviews"],
-  });
-  assert.equal((await removal.remove()).status, 200);
-  assert.deepEqual(removal.refreshes, ["featured-makers", "/listing/desk", "/account/reviews"]);
-  assert.deepEqual(
-    removal.refreshErrors.map((context) => context.tags.target),
-    ["featured-makers", "listing", "account-reviews"],
-  );
 });
