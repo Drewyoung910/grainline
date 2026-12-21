@@ -25,6 +25,34 @@ test("an unfinished group before a named one does not shift its prices", () => {
   }]);
 });
 
+test("partially completed groups survive serialization for server validation", () => {
+  const namedOnly = serializeVariantGroups([{
+    name: "Size",
+    options: [option("", "")],
+  }], true);
+  assert.deepEqual(namedOnly, [{
+    name: "Size",
+    options: [],
+  }]);
+
+  const optionOnly = serializeVariantGroups([{
+    name: "",
+    options: [option("Large", "25")],
+  }], true);
+  assert.deepEqual(optionOnly, [{
+    name: "",
+    options: [{ label: "Large", priceAdjustCents: 2500, inStock: true }],
+  }]);
+
+  return import("../src/lib/listingFormInput.ts").then(({ listingVariantInput }) => {
+    for (const partial of [namedOnly, optionOnly]) {
+      const form = new FormData();
+      form.set("variantGroupsJson", JSON.stringify(partial));
+      assert.equal(listingVariantInput(form).ok, false);
+    }
+  });
+});
+
 test("a saved price survives when nothing was typed", () => {
   const [group] = serializeVariantGroups([{
     name: "Size",
