@@ -4,7 +4,7 @@ import { z } from "zod";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as responses from "../src/lib/privateResponse.ts";
 
-test("a post-commit notification-target failure cannot turn a saved review into a failed request", async () => {
+async function submitReview({ cacheFails = false, targetFails = false } = {}) {
   const events = [];
   let targetReads = 0;
   const { POST } = loadWithStubs("src/app/api/reviews/route.ts", {
@@ -29,7 +29,7 @@ test("a post-commit notification-target failure cannot turn a saved review into 
     "@/lib/sellerProfilePublicAccess": {
       sellerActorReviewListingTarget: async () => {
         targetReads += 1;
-        if (targetReads > 1) throw new Error("recipient lookup unavailable");
+        if (targetFails && targetReads > 1) throw new Error("recipient lookup unavailable");
         return {
           title: "Desk",
           seller: { userId: "maker", ownerAccountActive: true },
@@ -59,6 +59,12 @@ test("a post-commit notification-target failure cannot turn a saved review into 
     "@/lib/reviewPhotoState": {
       reviewPhotoSelectionIsComplete: () => true,
     },
+    "@/lib/searchCache": {
+      revalidateFeaturedMakerCaches: () => {
+        events.push("cache");
+        if (cacheFails) throw new Error("cache unavailable");
+      },
+    },
     "@/lib/notifications": {
       createNotification: async () => events.push("notified"),
     },
@@ -82,6 +88,25 @@ test("a post-commit notification-target failure cannot turn a saved review into 
     }),
   );
 
+  return { response, events };
+}
+
+test("a post-commit notification-target failure cannot turn a saved review into a failed request", async () => {
+  const { response, events } = await submitReview({ targetFails: true });
+
   assert.deepEqual(await response.json(), { ok: true, id: "review-1" });
-  assert.deepEqual(events, ["created", "review_notification_target"]);
+  assert.deepEqual(events, ["created", "cache", "review_notification_target"]);
+});
+
+test("a post-commit cache failure cannot turn a saved review into a failed request", async () => {
+  const { response, events } = await submitReview({ cacheFails: true });
+
+  assert.deepEqual(await response.json(), { ok: true, id: "review-1" });
+  assert.deepEqual(events, [
+    "created",
+    "cache",
+    "review_cache_refresh",
+    "notified",
+    "email",
+  ]);
 });
