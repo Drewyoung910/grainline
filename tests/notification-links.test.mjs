@@ -12,6 +12,9 @@ describe("notification links", () => {
     assert.equal(safeNotificationPath("https://example.com/account"), null);
     assert.equal(safeNotificationPath("javascript:alert(1)"), null);
     assert.equal(safeNotificationPath("//example.com/account"), null);
+    // URL normalization can turn this same-origin-looking input into a
+    // protocol-relative path. Never return it to the client router.
+    assert.equal(safeNotificationPath("/account/..//example.com/account"), null);
     assert.equal(safeNotificationPath("/\\example.com"), null);
   });
 });

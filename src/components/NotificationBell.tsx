@@ -5,20 +5,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useUser } from "@clerk/nextjs";
 import type { NotificationType } from "@prisma/client";
-import {
-  Bell,
-  Package,
-  MessageCircle,
-  Heart,
-  BookOpen,
-  Commission,
-  CustomWork,
-  AlertTriangle,
-  CheckCircle,
-  XCircle,
-  Star,
-  User,
-} from "@/components/icons";
+import { Bell } from "@/components/icons";
+import { notificationIcon } from "@/components/notificationIcon";
 import { safeNotificationPath } from "@/lib/notificationLinks";
 import IconHoverTip from "@/components/IconHoverTip";
 import { truncateText } from "@/lib/sanitize";
@@ -62,58 +50,6 @@ function createNotificationSyncSourceId() {
   // other tabs still consume its BroadcastChannel event.
   return globalThis.crypto?.randomUUID?.()
     ?? `notification-bell-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-function typeIcon(type: NotificationType) {
-  switch (type) {
-    case "NEW_ORDER":
-    case "ORDER_SHIPPED":
-    case "ORDER_DELIVERED":
-      return { Icon: Package, color: "text-green-600" };
-    case "NEW_MESSAGE":
-    case "CASE_MESSAGE":
-      return { Icon: MessageCircle, color: "text-blue-600" };
-    case "NEW_FAVORITE":
-      return { Icon: Heart, color: "text-red-500" };
-    case "CUSTOM_ORDER_REQUEST":
-    case "CUSTOM_ORDER_LINK":
-      return { Icon: CustomWork, color: "text-neutral-600" };
-    case "CASE_RESOLVED":
-    case "REFUND_ISSUED":
-      return { Icon: CheckCircle, color: "text-green-700" };
-    case "CASE_OPENED":
-    case "ACCOUNT_WARNING":
-    case "LISTING_FLAGGED_BY_USER":
-    case "PAYMENT_DISPUTE":
-      return { Icon: AlertTriangle, color: "text-amber-500" };
-    case "VERIFICATION_APPROVED":
-      return { Icon: CheckCircle, color: "text-green-600" };
-    case "VERIFICATION_REJECTED":
-    case "PAYOUT_FAILED":
-      return { Icon: XCircle, color: "text-red-500" };
-    case "BACK_IN_STOCK":
-    case "LOW_STOCK":
-      return { Icon: Bell, color: "text-neutral-500" };
-    case "NEW_REVIEW":
-      return { Icon: Star, color: "text-amber-500" };
-    case "NEW_BLOG_COMMENT":
-    case "BLOG_COMMENT_REPLY":
-    case "FOLLOWED_MAKER_NEW_BLOG":
-      return { Icon: BookOpen, color: "text-neutral-500" };
-    case "NEW_FOLLOWER":
-      return { Icon: User, color: "text-neutral-500" };
-    case "FOLLOWED_MAKER_NEW_LISTING":
-    case "SELLER_BROADCAST":
-      return { Icon: Bell, color: "text-teal-600" };
-    case "COMMISSION_INTEREST":
-      return { Icon: Commission, color: "text-teal-600" };
-    case "LISTING_APPROVED":
-      return { Icon: CheckCircle, color: "text-green-600" };
-    case "LISTING_REJECTED":
-      return { Icon: XCircle, color: "text-red-500" };
-    default:
-      return { Icon: Bell, color: "text-neutral-500" };
-  }
 }
 
 function isNotificationItem(value: unknown): value is NotificationItem {
@@ -613,7 +549,7 @@ export default function NotificationBell({
               </li>
             ) : (
               notifications.map((n) => {
-                const { Icon, color } = typeIcon(n.type);
+                const { Icon, color } = notificationIcon(n.type);
                 return (
                   <li key={n.id}>
                     <button

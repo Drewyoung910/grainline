@@ -41,6 +41,16 @@ for (const [label, path, maxDurationMs] of [
     assert.ok(timeout * (maxNetworkRetries + 1) < maxDurationMs);
     assert.ok(idempotencyKey);
   });
+
+  test(`${label}: post-create cleanup bounds Stripe expiry inside the route deadline`, async () => {
+    const subject = fixture(path, { bindSession: async () => false });
+    const response = await subject.post();
+    assert.equal(response.status, 409);
+    assert.equal(subject.state.expireOptions.length, 1);
+    const options = subject.state.expireOptions[0];
+    assert.equal(options.maxNetworkRetries, 0);
+    assert.ok(options.timeout >= 250 && options.timeout <= 5_000);
+  });
 }
 
 for (const path of ["src/app/api/cart/checkout/single/route.ts", "src/app/api/cart/checkout-seller/route.ts"]) {

@@ -9,13 +9,13 @@ import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 const require = createRequire(import.meta.url);
 const path = "src/app/api/admin/listings/[id]/review/route.ts";
 
-async function decide(action, reason) {
-  const state = { rendered: [], sent: 0 };
+async function decide(action, reason, { privateListing = false } = {}) {
+  const state = { rendered: [], sent: 0, scheduled: 0, congratulations: 0 };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     zod: require("zod"),
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk", sessionId: "s" }) },
-    "next/server": { after: () => {}, NextRequest: Request },
+    "next/server": { after: () => { state.scheduled += 1; }, NextRequest: Request },
     "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: "admin", role: "ADMIN", banned: false, deletedAt: null }) },
     "@/lib/ratelimit": {
       safeRateLimit: async () => ({ success: true, reset: 0 }),
@@ -38,13 +38,18 @@ async function decide(action, reason) {
         blockReason: null,
         listing: {
           id: "listing", title: "Bench", sellerId: "seller", status: action === "approve" ? "ACTIVE" : "REJECTED",
-          priceCents: 100, currency: "usd", reservedForUserId: null, customOrderConversationId: null,
+          priceCents: 100,
+          currency: "usd",
+          reservedForUserId: privateListing ? "buyer" : null,
+          customOrderConversationId: privateListing ? "thread" : null,
           seller: { userId: "maker", displayName: "Shop", chargesEnabled: true, vacationMode: false, ownerAccountActive: true },
         },
       }),
     },
     "@/lib/notifications": { createNotification: async () => {} },
-    "@/lib/firstListingEmail": { sendFirstListingCongratsIfFirst: async () => {} },
+    "@/lib/firstListingEmail": {
+      sendFirstListingCongratsIfFirst: async () => { state.congratulations += 1; },
+    },
     "@/lib/userEmailDeliveryAccess": { userEmailDeliveryRecipient: async () => ({ email: "m@example.com", name: "Mara" }) },
     "@/lib/email": {
       renderListingDecisionEmail: (input) => {
@@ -84,8 +89,17 @@ test("an approval is emailed with a link to the live listing", async () => {
   const { state, response } = await decide("approve", null);
   assert.equal(response.status, 200);
   assert.equal(state.sent, 1);
+  assert.equal(state.scheduled, 1);
+  assert.equal(state.congratulations, 1);
   assert.equal(state.rendered[0].approved, true);
   assert.equal(state.rendered[0].listingUrl, "https://example.test/listing/listing");
+});
+
+test("a private custom-listing approval does not schedule public announcements", async () => {
+  const { state, response } = await decide("approve", null, { privateListing: true });
+  assert.equal(response.status, 200);
+  assert.equal(state.scheduled, 0);
+  assert.equal(state.congratulations, 0);
 });
 
 test("a rejection is emailed with the reason and a link to edit", async () => {

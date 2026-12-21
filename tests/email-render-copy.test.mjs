@@ -88,6 +88,8 @@ describe("order confirmation address and pickup", () => {
       items,
     });
     assert.match(html, /Bea Buyer, 1 Main St, Apt 4B, Round Rock, TX 78664/);
+    assert.match(html, /we confirmed your order/);
+    assert.doesNotMatch(html, /is being prepared/);
   });
 
   it("does not describe a pickup order as shipping, to the buyer or the maker", () => {
@@ -101,6 +103,7 @@ describe("order confirmation address and pickup", () => {
     assert.doesNotMatch(buyer, /Shipping to/);
     assert.doesNotMatch(buyer, /Estimated delivery/);
     assert.match(buyer, /Local pickup/);
+    assert.match(buyer, /check your order for pickup status/);
 
     const maker = email.renderOrderConfirmedSellerEmail({
       order: { ...order, processingDeadline: new Date("2026-12-01T12:00:00Z") },
@@ -112,6 +115,7 @@ describe("order confirmation address and pickup", () => {
     assert.doesNotMatch(maker, /Ship by/);
     assert.match(maker, /Ready by/);
     assert.match(maker, /Local pickup/);
+    assert.match(maker, /placed an order with your shop/);
   });
 });
 
@@ -128,10 +132,16 @@ describe("first sale amount", () => {
 
 describe("what buyers are asked to do next", () => {
   it("asks a buyer to confirm delivery, which starts their Case window", () => {
-    const { html } = email.renderOrderShippedEmail({
+    const { html, subject } = email.renderOrderShippedEmail({
       order: { id: "order-1" },
       buyer: { email: "a@example.com" },
+      carrier: "UPS",
+      trackingNumber: "1Z999AA10123456784",
     });
+    assert.match(subject, /Order marked as shipped/);
+    assert.match(html, /marked your order as shipped/);
+    assert.match(html, /Tracking updates may start after the first carrier scan/);
+    assert.doesNotMatch(html, /is on its way/);
     assert.match(html, /confirm delivery on your order page/);
   });
 
@@ -141,7 +151,9 @@ describe("what buyers are asked to do next", () => {
       buyer: { email: "a@example.com" },
       seller: { displayName: "Shop" },
     });
-    assert.match(html, /Message Shop to arrange a time/);
+    assert.match(html, /marked your order ready for pickup/);
+    assert.match(html, /Message Shop to arrange a pickup time/);
+    assert.doesNotMatch(html, /before traveling/);
     assert.doesNotMatch(html, /pickup location/);
   });
 });

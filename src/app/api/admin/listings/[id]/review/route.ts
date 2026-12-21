@@ -230,8 +230,10 @@ export async function PATCH(
           extra: { listingId: id, sellerId: listing.sellerId },
         })
       }
-      queueAdminApprovedListingFollowerFanout(listing)
-      if (!listing.reservedForUserId) {
+      // Private custom listings carry both identifiers. Keep their title and
+      // buyer-only link out of public follower announcements.
+      if (!listing.reservedForUserId && !listing.customOrderConversationId) {
+        queueAdminApprovedListingFollowerFanout(listing)
         await sendFirstListingCongratsIfFirst({
           sellerProfileId: listing.sellerId,
           sellerUserId: listing.seller.userId,

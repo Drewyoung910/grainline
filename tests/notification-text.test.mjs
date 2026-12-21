@@ -40,3 +40,45 @@ test("refund notifications describe the recorded event even on a delayed read", 
     assert.equal(presentNotificationText(stored, "CASE_MESSAGE"), presentNotificationText(stored));
   }
 });
+
+test("checkout and fulfillment notifications describe recorded events without guessing current state", () => {
+  const checkout = "Your order from Oak Works is being prepared";
+  assert.equal(
+    presentNotificationText(checkout, "NEW_ORDER"),
+    "Your order from Oak Works was confirmed.",
+  );
+  assert.equal(presentNotificationText(checkout, "NEW_MESSAGE"), checkout);
+  assert.equal(
+    presentNotificationText("Bea purchased Your order is being prepared", "NEW_ORDER"),
+    "Bea purchased Your order is being prepared",
+  );
+
+  assert.equal(
+    presentNotificationText("Ready for pickup!", "ORDER_SHIPPED"),
+    "Order marked ready for pickup",
+  );
+  assert.equal(
+    presentNotificationText("Your order is ready for pickup.", "ORDER_SHIPPED"),
+    "Message your maker to arrange a pickup time.",
+  );
+  assert.equal(
+    presentNotificationText("Your piece is on its way!", "ORDER_SHIPPED"),
+    "Order marked as shipped",
+  );
+  assert.equal(
+    presentNotificationText("Your order has been shipped", "ORDER_SHIPPED"),
+    "Check your order for shipping updates.",
+  );
+  assert.equal(
+    presentNotificationText("View your order to track each package.", "ORDER_SHIPPED"),
+    "Check your order for package tracking.",
+  );
+  assert.equal(
+    presentNotificationText("Shipped via UPS", "ORDER_SHIPPED"),
+    "Carrier: UPS",
+  );
+  assert.equal(
+    presentNotificationText("Ready for pickup!", "NEW_MESSAGE"),
+    "Ready for pickup!",
+  );
+});
