@@ -34,19 +34,22 @@ export function HelpfulButton({
    * sign-in instead of getting a silently-disabled button. */
   signedIn: boolean;
 }) {
+  const busyRef = React.useRef(false);
   const [count, setCount] = React.useState(initialCount);
   const [voted, setVoted] = React.useState(initiallyVoted);
   const [loading, setLoading] = React.useState(false);
+  const [uncertain, setUncertain] = React.useState(false);
   const { toast } = useToast();
   const router = useRouter();
 
   async function toggle() {
-    if (loading) return;
+    if (busyRef.current || loading || uncertain) return;
     if (!signedIn) {
       router.push(signInPathForCurrentPage());
       return;
     }
     if (!canVote) return;
+    busyRef.current = true;
     setLoading(true);
     try {
       const res = await fetch(`/api/reviews/${reviewId}/vote`, { method: "POST" });
@@ -55,22 +58,31 @@ export function HelpfulButton({
         router.push(signInPathForCurrentPage());
         return;
       }
-      const j = await res.json();
-      if (res.ok) {
+      const j = await res.json().catch(() => null);
+      if (res.status === 200 && j?.ok === true && j.error == null
+          && typeof j.voted === "boolean" && Number.isSafeInteger(j.helpfulCount)
+          && j.helpfulCount >= (j.voted ? 1 : 0)) {
         setCount(j.helpfulCount);
         setVoted(j.voted);
+      } else if (res.status >= 400 && res.status < 500 && typeof j?.error === "string" && j.error.trim()) {
+        toast(j.error, "error");
       } else {
-        toast(j?.error || "Failed", "error");
+        setUncertain(true);
+        toast("Couldn’t confirm your vote. Refresh before voting again.", "error");
       }
     } catch {
-      toast("Failed", "error");
+      setUncertain(true);
+      toast("Couldn’t confirm your vote. Refresh before voting again.", "error");
     } finally {
+      busyRef.current = false;
       setLoading(false);
     }
   }
 
-  const disabled = signedIn && !canVote;
-  const titleText = !signedIn
+  const disabled = signedIn && (!canVote || uncertain);
+  const titleText = uncertain
+    ? "Refresh to check your vote"
+    : !signedIn
     ? "Sign in to mark helpful"
     : !canVote
     ? "You can't vote on this review"
@@ -120,13 +132,20 @@ export function SellerReplyForm({
   const [open, setOpen] = React.useState(false);
   const [text, setText] = React.useState("");
   const [loading, setLoading] = React.useState(false);
-  const { toast } = useToast();
+  const [uncertain, setUncertain] = React.useState(false);
+  const [posted, setPosted] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const busyRef = React.useRef(false);
+  const router = useRouter();
   const replyId = React.useId();
 
   if (!canReply) return null;
+  if (posted) return <p role="status" className="text-sm text-neutral-700">Reply posted.</p>;
 
   async function submit() {
-    if (!text.trim() || loading) return;
+    if (!text.trim() || loading || busyRef.current || uncertain) return;
+    busyRef.current = true;
+    setError("");
     setLoading(true);
     try {
       const res = await fetch(`/api/reviews/${reviewId}/reply`, {
@@ -134,15 +153,22 @@ export function SellerReplyForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
       });
-      const j = await res.json();
-      if (!res.ok) {
-        toast(j?.error || "Failed to reply", "error");
+      const j = await res.json().catch(() => null);
+      if (res.status === 200 && j?.ok === true && j.error == null) {
+        setPosted(true);
+        router.refresh();
+      } else if (res.status >= 400 && res.status < 500 && res.status !== 409
+          && typeof j?.error === "string" && j.error.trim()) {
+        setError(j.error);
       } else {
-        window.location.reload();
+        setUncertain(true);
+        setError("Couldn’t confirm your reply. Check the review before posting again.");
       }
     } catch {
-      toast("Failed to reply", "error");
+      setUncertain(true);
+      setError("Couldn’t confirm your reply. Check the review before posting again.");
     } finally {
+      busyRef.current = false;
       setLoading(false);
     }
   }
@@ -155,18 +181,23 @@ export function SellerReplyForm({
       <textarea
         id={replyId}
         rows={3}
+        disabled={loading || uncertain}
         value={text}
         maxLength={2000}
         onChange={(e) => setText(e.target.value)}
-        aria-describedby={`${replyId}-count`}
-        className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm"
+        aria-describedby={`${replyId}-rules ${replyId}-count`}
+        className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-base sm:text-sm"
         placeholder="Thank the buyer or answer their comment…"
       />
-      <div className="flex items-center gap-2">
+      <p id={`${replyId}-rules`} className="text-xs text-neutral-600">
+        You can post one public reply. You can’t edit it afterward, and the buyer can no longer edit their review.
+      </p>
+      {error && <p role="alert" className="text-sm text-red-800 wrap-anywhere">{error}</p>}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={submit}
-          disabled={loading || !text.trim()}
+          disabled={loading || uncertain || !text.trim()}
           aria-busy={loading || undefined}
           className="btn btn-primary btn-sm"
         >
@@ -178,7 +209,7 @@ export function SellerReplyForm({
           disabled={loading}
           className="btn btn-secondary btn-sm"
         >
-          Cancel
+          Close
         </button>
         <span id={`${replyId}-count`} aria-live="polite" className="ml-auto text-xs text-neutral-500">
           {text.length}/2000
@@ -191,7 +222,7 @@ export function SellerReplyForm({
       onClick={() => setOpen(true)}
       className="inline-flex items-center rounded-full bg-[#EFEAE0] hover:bg-[#E3DCCB] px-3 py-1 text-xs font-medium text-neutral-800 transition-colors"
     >
-      Reply as maker
+      {text.trim() ? "Continue reply" : "Reply as maker"}
     </button>
   );
 }

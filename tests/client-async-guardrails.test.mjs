@@ -321,15 +321,17 @@ describe("client async guardrails", () => {
     assert.match(markRead, /if \(path\) \{[\s\S]*?closeDropdown\(\);[\s\S]*?router\.push\(path\)/);
   });
 
-  it("keeps public case and review form network failures recoverable", () => {
+  it("keeps public case recovery available and makes ambiguous review writes fail closed", () => {
     const openCase = source("src/components/OpenCaseForm.tsx");
     const reviews = source("src/components/ReviewItemClient.tsx");
 
     assert.match(openCase, /try \{[\s\S]*?await fetch\("\/api\/cases"/);
     assert.match(openCase, /catch \{[\s\S]*?setPhase\("check"\)/);
     assert.match(openCase, /Return to draft/);
-    assert.match(reviews, /catch \{[\s\S]*?toast\("Failed", "error"\)/);
-    assert.match(reviews, /catch \{[\s\S]*?toast\("Failed to reply", "error"\)/);
+    assert.match(reviews, /catch \{[\s\S]*?setUncertain\(true\);[\s\S]*?Refresh before voting again/);
+    assert.match(reviews, /catch \{[\s\S]*?setUncertain\(true\);[\s\S]*?Check the review before posting again/);
+    assert.match(reviews, /if \(busyRef\.current \|\| loading \|\| uncertain\) return/);
+    assert.match(reviews, /disabled=\{loading \|\| uncertain \|\| !text\.trim\(\)\}/);
   });
 
   it("keeps review and staff actions recoverable after network failures", () => {

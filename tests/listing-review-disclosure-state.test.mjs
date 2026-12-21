@@ -35,6 +35,7 @@ function fixture(t, path, exportName = "default") {
         if (!Object.is(next, owner.slots[index])) { owner.slots[index] = next; owner.dirty = true; }
       }];
     },
+    useRef(current) { return active.slots[active.cursor++] ??= { current }; },
     useId() { const index = active.cursor++; return active.slots[index] ??= `review-disclosure-${++ids}`; },
   };
   const Component = loadWithStubs(resolve(root, path), {
@@ -62,10 +63,10 @@ function fixture(t, path, exportName = "default") {
       owner.click = label => { owner.button(label).props.onClick(); owner.render(); };
       owner.render(); return owner;
     },
-    async answer(owner, { ok = true, data = {}, network = false } = {}) {
+    async answer(owner, { ok = true, status = ok ? 200 : 503, data = {}, network = false } = {}) {
       const request = requests.at(-1); assert.ok(request);
       if (network) request.reject(new Error("Controlled response failure"));
-      else request.resolve({ ok, status: ok ? 200 : 503, json: async () => data });
+      else request.resolve({ ok, status, json: async () => data });
       await new Promise(resolve => setImmediate(resolve)); owner.render();
     },
   };
@@ -121,10 +122,10 @@ test("Helpful exposes both initial selected and unselected states without changi
 });
 test("Helpful pressed state follows the authoritative response for add and removal", async t => {
   const f = fixture(t, "src/components/ReviewItemClient.tsx", "HelpfulButton"), owner = f.mount(helpfulProps);
-  void owner.tree.props.onClick(); await f.answer(owner, { data: { voted: true, helpfulCount: 7 } });
+  void owner.tree.props.onClick(); await f.answer(owner, { data: { ok: true, voted: true, helpfulCount: 7 } });
   assert.equal(owner.tree.props["aria-pressed"], true);
   assert.equal(nodes(owner.tree).find(node => node.type === "rolling-count").props.value, 7);
-  void owner.tree.props.onClick(); await f.answer(owner, { data: { voted: false, helpfulCount: 4 } });
+  void owner.tree.props.onClick(); await f.answer(owner, { data: { ok: true, voted: false, helpfulCount: 4 } });
   assert.equal(owner.tree.props["aria-pressed"], false);
   assert.equal(nodes(owner.tree).find(node => node.type === "rolling-count").props.value, 4);
 });
@@ -132,18 +133,17 @@ test("Helpful indicates pending work without changing selection before confirmat
   const f = fixture(t, "src/components/ReviewItemClient.tsx", "HelpfulButton"), owner = f.mount(helpfulProps);
   void owner.tree.props.onClick(); owner.render();
   const pending = { busy: owner.tree.props["aria-busy"], disabled: owner.tree.props.disabled, selected: owner.tree.props["aria-pressed"] };
-  await f.answer(owner, { data: { voted: true, helpfulCount: 3 } });
+  await f.answer(owner, { data: { ok: true, voted: true, helpfulCount: 3 } });
   assert.deepEqual(pending, { busy: true, disabled: true, selected: false });
   assert.equal(owner.tree.props["aria-busy"], undefined);
 });
-test("Helpful refusal and network failure retain the confirmed count and visible selection", async t => {
+test("a definite Helpful refusal retains the confirmed count and remains retryable", async t => {
   const f = fixture(t, "src/components/ReviewItemClient.tsx", "HelpfulButton"), owner = f.mount({ ...helpfulProps, initiallyVoted: true });
-  for (const response of [{ ok: false, data: { error: "Try again later" } }, { network: true }]) {
-    void owner.tree.props.onClick(); await f.answer(owner, response);
-    assert.equal(owner.tree.props.title, "Marked helpful"); assert.equal(owner.tree.props.disabled, false);
-    assert.equal(nodes(owner.tree).find(node => node.type === "rolling-count").props.value, 2);
-    assert.equal(f.toasts.at(-1)[1], "error");
-  }
+  void owner.tree.props.onClick();
+  await f.answer(owner, { ok: false, status: 400, data: { error: "Try again later" } });
+  assert.equal(owner.tree.props.title, "Marked helpful"); assert.equal(owner.tree.props.disabled, false);
+  assert.equal(nodes(owner.tree).find(node => node.type === "rolling-count").props.value, 2);
+  assert.deepEqual(f.toasts.at(-1), ["Try again later", "error"]);
 });
 test("Helpful eligibility and signed-out navigation remain unchanged", async t => {
   const f = fixture(t, "src/components/ReviewItemClient.tsx", "HelpfulButton");
@@ -152,6 +152,63 @@ test("Helpful eligibility and signed-out navigation remain unchanged", async t =
   const guest = f.mount({ ...helpfulProps, signedIn: false, canVote: false });
   await guest.tree.props.onClick(); assert.deepEqual(f.pushes, ["/sign-in?redirect_url=%2Flisting%2Fpiece%23reviews"]);
   assert.equal(f.requests.length, 0);
+});
+
+test("rapid Helpful taps send one toggle and malformed success locks until refresh", async t => {
+  const f = fixture(t, "src/components/ReviewItemClient.tsx", "HelpfulButton");
+  const owner = f.mount(helpfulProps);
+  const click = owner.tree.props.onClick;
+  void click(); void click();
+  assert.equal(f.requests.length, 1);
+  await f.answer(owner, { data: { ok: true, voted: "yes", helpfulCount: 5 } });
+  assert.equal(owner.tree.props["aria-pressed"], false);
+  assert.equal(owner.tree.props.disabled, true);
+  assert.match(owner.tree.props.title, /Refresh/);
+});
+
+test("an ambiguous Helpful failure keeps the confirmed count and blocks a reverse toggle", async t => {
+  const f = fixture(t, "src/components/ReviewItemClient.tsx", "HelpfulButton");
+  const owner = f.mount(helpfulProps);
+  void owner.tree.props.onClick();
+  await f.answer(owner, { network: true });
+  assert.equal(owner.tree.props["aria-pressed"], false);
+  assert.equal(nodes(owner.tree).find(node => node.type === "rolling-count").props.value, 2);
+  assert.equal(owner.tree.props.disabled, true);
+  await owner.tree.props.onClick();
+  assert.equal(f.requests.length, 1);
+});
+
+test("maker replies send once, preserve drafts on refusal, and refresh only after confirmation", async t => {
+  const f = fixture(t, "src/components/ReviewItemClient.tsx", "SellerReplyForm");
+  const owner = f.mount({ reviewId: "review", canReply: true });
+  owner.click("Reply as maker");
+  nodes(owner.tree).find(node => node.type === "textarea").props.onChange({ target: { value: "Thank you" } });
+  owner.render();
+  const post = owner.button("Post reply").props.onClick;
+  void post(); void post();
+  assert.equal(f.requests.length, 1);
+  await f.answer(owner, { ok: false, status: 400, data: { error: "Please revise" } });
+  assert.match(text(owner.tree), /Please revise/);
+  assert.equal(f.refreshes(), 0);
+  assert.equal(nodes(owner.tree).find(node => node.type === "textarea").props.value, "Thank you");
+  void owner.button("Post reply").props.onClick();
+  await f.answer(owner, { data: { ok: true } });
+  assert.equal(f.refreshes(), 1);
+  assert.match(text(owner.tree), /Reply posted/);
+});
+
+test("an ambiguous maker reply cannot be posted again from the stale form", async t => {
+  const f = fixture(t, "src/components/ReviewItemClient.tsx", "SellerReplyForm");
+  const owner = f.mount({ reviewId: "review", canReply: true });
+  owner.click("Reply as maker");
+  nodes(owner.tree).find(node => node.type === "textarea").props.onChange({ target: { value: "Thank you" } });
+  owner.render();
+  void owner.button("Post reply").props.onClick();
+  await f.answer(owner, { network: true });
+  assert.match(text(owner.tree), /Check the review before posting again/);
+  assert.equal(owner.button("Post reply").props.disabled, true);
+  await owner.button("Post reply").props.onClick();
+  assert.equal(f.requests.length, 1);
 });
 
 const cases = [
