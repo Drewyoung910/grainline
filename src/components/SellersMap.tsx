@@ -6,7 +6,8 @@ import { publicSellerPath } from "@/lib/publicPaths";
 import MapFallback from "@/components/MapFallback";
 import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { createMapPinElement } from "@/lib/mapPinElement";
-import MakerMapCard, { type MakerMapCardCache } from "@/components/MakerMapCard";
+import MakerMapCard from "@/components/MakerMapCard";
+import type { MakerMapCardCache } from "@/lib/makerMapCards";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
 
 type SellerPin = {

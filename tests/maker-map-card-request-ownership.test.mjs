@@ -5,6 +5,7 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const root = process.env.MAKER_CARD_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
+const mapCards = loadWithStubs(source("src/lib/makerMapCards.ts"));
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 function nodes(tree) {
   if (!tree || typeof tree !== "object") return [];
@@ -94,6 +95,7 @@ function fixture(t) {
       const card = componentFixture("src/components/MakerMapCard.tsx", {
         sellerId, fallbackName: "Oak fallback", cache, onClose() {},
       }, {
+        "@/lib/makerMapCards": mapCards,
         "@/components/MediaImage": { default: "media-image" },
         "@/lib/publicPaths": { publicSellerPath: id => `/seller/${id}` },
         "@/lib/locationDisplay": { formatCityState: () => "Austin, TX" },
@@ -113,12 +115,12 @@ for (const outcome of ["HTTP failure", "stale success", "network rejection"]) {
     const f = fixture(t), cache = new Map(), old = f.card(cache); old.close();
     const current = f.card(cache), latest = answer();
     f.requests[1].resolve(response(latest)); await flush(); current.render();
-    assert.equal(cache.get("oak"), latest);
+    assert.deepEqual(cache.get("oak"), latest);
     if (outcome === "HTTP failure") f.requests[0].resolve({ ok: false });
     else if (outcome === "network rejection") f.requests[0].reject(new Error("old request aborted"));
     else f.requests[0].resolve(response(answer("Retired Oak")));
     await flush(); current.render();
-    assert.equal(cache.get("oak"), latest);
+    assert.deepEqual(cache.get("oak"), latest);
     assert.ok(nodes(current.tree()).some(node => node.props?.children === "Current Oak"));
   });
 }
@@ -127,7 +129,7 @@ test("closing during a pending JSON body also retires its eventual cache write",
   const f = fixture(t), cache = new Map(), body = deferred(), old = f.card(cache);
   f.requests[0].resolve({ ok: true, json: () => body.promise }); await flush(); old.close();
   f.card(cache); const latest = answer(); f.requests[1].resolve(response(latest)); await flush();
-  body.resolve(answer("Retired body")); await flush(); assert.equal(cache.get("oak"), latest);
+  body.resolve(answer("Retired body")); await flush(); assert.deepEqual(cache.get("oak"), latest);
 });
 
 test("only an answer for the requested maker is accepted into that maker's card cache", async t => {
@@ -141,12 +143,12 @@ test("only an answer for the requested maker is accepted into that maker's card 
 test("successful mounted answers are cached and reopening avoids another request", async t => {
   const f = fixture(t), cache = new Map(), card = f.card(cache), latest = answer();
   f.requests[0].resolve(response(latest)); await flush(); card.render(); card.close();
-  const reopened = f.card(cache); assert.equal(f.requests.length, 1); assert.equal(cache.get("oak"), latest);
+  const reopened = f.card(cache); assert.equal(f.requests.length, 1); assert.deepEqual(cache.get("oak"), latest);
   assert.ok(nodes(reopened.tree()).some(node => node.props?.children === "Current Oak"));
 });
 
 test("failures are already retryable on reopening and preserve the ordinary Workshop alternative", async t => {
-  const f = fixture(t), cache = new Map([["oak", "error"]]), card = f.card(cache);
+  const f = fixture(t), cache = new Map(), card = f.card(cache);
   f.requests[0].resolve({ ok: false }); await flush(); card.render();
   assert.equal(cache.has("oak"), false);
   assert.ok(nodes(card.tree()).some(node => node.props?.href === "/seller/oak"));

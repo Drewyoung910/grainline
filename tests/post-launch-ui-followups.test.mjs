@@ -652,6 +652,7 @@ describe("post-launch UI follow-ups", () => {
     const allSellersMap = source("src/components/AllSellersMap.tsx");
     const sellersMap = source("src/components/SellersMap.tsx");
     const makerCard = source("src/components/MakerMapCard.tsx");
+    const makerCardReads = source("src/lib/makerMapCards.ts");
     const mapCardRoute = source("src/app/api/seller/[id]/map-card/route.ts");
 
     // The maker card is a React overlay pinned inside the map container —
@@ -660,7 +661,7 @@ describe("post-launch UI follow-ups", () => {
     // clicks clear it; markers are retained and removed on cleanup.
     for (const mapSource of [allSellersMap, sellersMap]) {
       assert.doesNotMatch(mapSource, /maplibregl\.Popup/);
-      assert.match(mapSource, /const cardCache = useMemo<MakerMapCardCache>\(\(\) => new Map\(\), \[\]\)/);
+      assert.match(mapSource, /const cardCache = useMemo<MakerMapCardCache>/);
       assert.match(mapSource, /setSelectedPin\(\{/);
       assert.match(mapSource, /map\.on\("click", \(\) => setSelectedPin\(null\)\)/);
       assert.match(mapSource, /markerEl\.setAttribute\("role", "button"\)/);
@@ -680,7 +681,7 @@ describe("post-launch UI follow-ups", () => {
     assert.match(sellersMap, /const markers: maplibregl\.Marker\[\] = \[\]/);
     assert.match(sellersMap, /markers\.push\(marker\)/);
 
-    assert.match(makerCard, /export type MakerMapCardCache = Map<string, MakerMapCardData \| "error">/);
+    assert.match(makerCard, /readMakerCard\(cache, sellerId,/);
     assert.match(makerCard, /cache: MakerMapCardCache/);
     assert.match(makerCard, /cardRef\.current\?\.focus\(\)/);
     assert.match(makerCard, /role="dialog"/);
@@ -688,7 +689,8 @@ describe("post-launch UI follow-ups", () => {
     assert.match(makerCard, /tabIndex=\{-1\}/);
     assert.match(makerCard, /safeHttpsUrl\(loaded\?\.photoUrl\)/);
     assert.match(makerCard, /safeHttpsUrl\(loaded\?\.avatarUrl\)/);
-    assert.match(makerCard, /fetch\(`\/api\/seller\/\$\{encodeURIComponent\(sellerId\)\}\/map-card`, \{ signal: controller\.signal \}\)/);
+    assert.match(makerCardReads, /fetch\(`\/api\/seller\/\$\{encodeURIComponent\(sellerId\)\}\/map-card`/);
+    assert.match(makerCardReads, /decodeMakerMapCard\(await response\.json\(\)\)/);
     assert.match(makerCard, /aria-label="Close maker details"/);
     assert.match(makerCard, /bg-\[#F7F5F0\]/);
     assert.match(makerCard, /border-\[#F7F5F0\]/);

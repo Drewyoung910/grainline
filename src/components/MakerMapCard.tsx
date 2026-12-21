@@ -12,23 +12,12 @@ import { X } from "@/components/icons";
 import GuildBadge, { type GuildLevelValue } from "@/components/GuildBadge";
 import FoundingMakerBadge from "@/components/FoundingMakerBadge";
 import MediaImage from "@/components/MediaImage";
-
-export type MakerMapCardData = {
-  id: string;
-  name: string;
-  path: string;
-  avatarUrl: string | null;
-  photoUrl: string | null;
-  guildLevel: string | null;
-  isFoundingMaker: boolean;
-  foundingMakerNumber: number | null;
-  city: string | null;
-  state: string | null;
-  tagline: string | null;
-  rating: { avg: number; count: number } | null;
-};
-
-export type MakerMapCardCache = Map<string, MakerMapCardData | "error">;
+import {
+  cachedMakerCard,
+  readMakerCard,
+  type MakerMapCardCache,
+  type MakerMapCardData,
+} from "@/lib/makerMapCards";
 
 function safeHttpsUrl(url: unknown): string | null {
   return typeof url === "string" && /^https:\/\//i.test(url) ? url : null;
@@ -51,42 +40,11 @@ export default function MakerMapCard({
 }) {
   const cardRef = React.useRef<HTMLDivElement>(null);
   const [data, setData] = React.useState<MakerMapCardData | "error" | null>(
-    () => {
-      const cached = cache.get(sellerId);
-      return cached && cached !== "error" ? cached : null;
-    }
+    () => cachedMakerCard(cache, sellerId)
   );
 
   React.useEffect(() => {
-    const cached = cache.get(sellerId);
-    // Only successful answers are reused; a failure retries the next time
-    // this maker's card opens.
-    if (cached && cached !== "error") {
-      setData(cached);
-      return;
-    }
-    const controller = new AbortController();
-    setData(null);
-    fetch(`/api/seller/${encodeURIComponent(sellerId)}/map-card`, { signal: controller.signal })
-      .then(async (res) =>
-        res.ok ? ((await res.json()) as MakerMapCardData) : ("error" as const)
-      )
-      .catch(() => "error" as const)
-      .then((result) => {
-        // Closing/reopening a pin can overlap reads. A retired answer must
-        // not erase or replace the newer mounted card's shared cache entry.
-        if (controller.signal.aborted) return;
-        const value =
-          result !== "error" && result && result.id === sellerId
-            ? result
-            : ("error" as const);
-        if (value === "error") cache.delete(sellerId);
-        else cache.set(sellerId, value);
-        setData(value);
-      });
-    return () => {
-      controller.abort();
-    };
+    return readMakerCard(cache, sellerId, card => setData(card ?? "error"));
   }, [cache, sellerId]);
 
   // Remember what had focus (usually the pin) and give focus back to it when

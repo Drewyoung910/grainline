@@ -6,7 +6,13 @@ import * as React from "react";
 import Link from "next/link";
 import AllSellersMap from "@/components/AllSellersMap";
 import MediaImage from "@/components/MediaImage";
-import type { MakerMapCardData } from "@/components/MakerMapCard";
+import {
+  cachedMakerCard,
+  readMakerCard,
+  type MakerMapCardCache,
+  type MakerMapCardData,
+} from "@/lib/makerMapCards";
+import { nearestMakerPoints } from "@/lib/makerMapPoints";
 import { avatarInitial } from "@/lib/avatarInitials";
 import { formatCityState } from "@/lib/locationDisplay";
 import { publicSellerPath } from "@/lib/publicPaths";
@@ -23,24 +29,6 @@ type Point = {
 // How many cards join the list at a time. Each loads its own photo and rating
 // only once it is on screen.
 const LIST_STEP = 24;
-
-type CardLoads = Map<string, Promise<MakerMapCardData | null>>;
-
-function loadCard(loads: CardLoads, id: string) {
-  const existing = loads.get(id);
-  if (existing) return existing;
-  const load = fetch(`/api/seller/${encodeURIComponent(id)}/map-card`)
-    .then(async (res) => (res.ok ? ((await res.json()) as MakerMapCardData) : null))
-    .catch(() => null)
-    .then((card) => {
-      if (card?.id === id) return card;
-      // The plain card (name and place) stands in; try again next time.
-      loads.delete(id);
-      return null;
-    });
-  loads.set(id, load);
-  return load;
-}
 
 export default function MakersMapExplorer({
   points,
@@ -59,7 +47,7 @@ export default function MakersMapExplorer({
     highlightedId: string | null;
   }>({ visibleIds: null, limit: LIST_STEP, highlightedId: null });
   const [showAllRequest, setShowAllRequest] = React.useState(0);
-  const [loads] = React.useState<CardLoads>(() => new Map());
+  const [cardCache] = React.useState<MakerMapCardCache>(() => new Map());
   const listRef = React.useRef<HTMLUListElement>(null);
 
   const onVisiblePointsChange = React.useCallback((ids: string[] | null) => {
@@ -109,10 +97,16 @@ export default function MakersMapExplorer({
     updateFade();
   }, [visibleIds, updateFade]);
 
+  // Before map tiles report their bounds, preserve all shops while putting
+  // the ones nearest an explicitly selected area first.
+  const orderedPoints = React.useMemo(
+    () => initialCenter ? nearestMakerPoints(points, initialCenter) : points,
+    [points, initialCenter],
+  );
   const byId = React.useMemo(() => new Map(points.map((point) => [point.id, point])), [points]);
   const inView = visibleIds
     ? visibleIds.map((id) => byId.get(id)).filter((point): point is Point => point !== undefined)
-    : points;
+    : orderedPoints;
   const shown = inView.slice(0, limit);
   const everyShop = inView.length === points.length;
 
@@ -121,7 +115,8 @@ export default function MakersMapExplorer({
       <section className="h-[min(52dvh,26rem)] min-w-0 overflow-hidden rounded-2xl border border-stone-200/60 lg:h-full">
         {/* Client map; no SSR */}
         <AllSellersMap
-          points={points}
+          points={orderedPoints}
+          cardCache={cardCache}
           initialCenter={initialCenter}
           initialZoom={initialZoom}
           height="100%"
@@ -167,7 +162,7 @@ export default function MakersMapExplorer({
                 <MakerListCard
                   key={point.id}
                   point={point}
-                  loads={loads}
+                  cache={cardCache}
                   onHighlight={setHighlightedId}
                 />
               ))}
@@ -192,43 +187,40 @@ export default function MakersMapExplorer({
 
 function MakerListCard({
   point,
-  loads,
+  cache,
   onHighlight,
 }: {
   point: Point;
-  loads: CardLoads;
+  cache: MakerMapCardCache;
   onHighlight: (id: string | null) => void;
 }) {
   const ref = React.useRef<HTMLLIElement>(null);
-  const [card, setCard] = React.useState<MakerMapCardData | null>(null);
-  const [settled, setSettled] = React.useState(false);
+  const [card, setCard] = React.useState<MakerMapCardData | null | undefined>(
+    () => cachedMakerCard(cache, point.id) ?? undefined
+  );
+  const settled = card !== undefined;
 
   React.useEffect(() => {
     const element = ref.current;
     if (!element) return;
-    let active = true;
-    const load = () => {
-      void loadCard(loads, point.id).then((result) => {
-        if (!active) return;
-        setCard(result);
-        setSettled(true);
-      });
-    };
     if (typeof IntersectionObserver === "undefined") {
-      load();
-      return () => { active = false; };
+      return readMakerCard(cache, point.id, setCard);
     }
+    let stop: (() => void) | undefined;
+    let observing = true;
     const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
+      if (!observing || !entries.some((entry) => entry.isIntersecting)) return;
+      observing = false;
       observer.disconnect();
-      load();
+      stop = readMakerCard(cache, point.id, setCard);
     });
     observer.observe(element);
     return () => {
-      active = false;
+      observing = false;
       observer.disconnect();
+      stop?.();
     };
-  }, [loads, point.id]);
+  }, [cache, point.id]);
 
   const name = card?.name ?? point.name;
   const place = formatCityState(card?.city ?? point.city, card?.state ?? point.state);

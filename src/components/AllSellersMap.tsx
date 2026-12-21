@@ -3,11 +3,13 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import * as maplibregl from "@/lib/maplibreClient";
+import { nearestMakerPoints } from "@/lib/makerMapPoints";
 import { publicSellerPath } from "@/lib/publicPaths";
 import MapFallback from "@/components/MapFallback";
 import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { createMapPinElement } from "@/lib/mapPinElement";
-import MakerMapCard, { type MakerMapCardCache } from "@/components/MakerMapCard";
+import MakerMapCard from "@/components/MakerMapCard";
+import type { MakerMapCardCache } from "@/lib/makerMapCards";
 import { formatCityState } from "@/lib/locationDisplay";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
 
@@ -22,6 +24,7 @@ type Point = {
 
 type Props = {
   points: Point[];
+  cardCache?: MakerMapCardCache;
   initialCenter?: { lat: number; lng: number } | null;
   initialZoom?: number;
   mobileInitialZoom?: number;
@@ -56,6 +59,7 @@ function setPinHighlighted(marker: maplibregl.Marker, highlighted: boolean) {
 
 export default function AllSellersMap({
   points,
+  cardCache: sharedCards,
   initialCenter,
   initialZoom = 3,
   mobileInitialZoom,
@@ -96,7 +100,7 @@ export default function AllSellersMap({
     observer.observe(element);
     return () => observer.disconnect();
   }, [mapFailure]);
-  const cardCache = useMemo<MakerMapCardCache>(() => new Map(), []);
+  const cardCache = useMemo<MakerMapCardCache>(() => sharedCards ?? new Map(), [sharedCards]);
   // Pin selected for the maker-card overlay (rendered OUTSIDE maplibre,
   // pinned to the map container corner, so it can never be clipped).
   const [selectedPin, setSelectedPin] = useState<{
@@ -257,17 +261,7 @@ export default function AllSellersMap({
     const reportVisiblePoints = () => {
       const report = visibleChangeRef.current;
       if (!report || disposed) return;
-      const bounds = map.getBounds();
-      const middle = map.getCenter();
-      const lngScale = Math.cos((middle.lat * Math.PI) / 180);
-      const distance = (point: Point) =>
-        (point.lat - middle.lat) ** 2 + ((point.lng - middle.lng) * lngScale) ** 2;
-      report(
-        points
-          .filter((point) => bounds.contains([point.lng, point.lat]))
-          .sort((a, b) => distance(a) - distance(b) || a.id.localeCompare(b.id))
-          .map((point) => point.id),
-      );
+      report(nearestMakerPoints(points, map.getCenter(), map.getBounds()).map(point => point.id));
     };
     // Resize can fire moveend even when the initial style will never load.
     // Keep the list independent of the viewport until the map is usable.

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import * as mapCards from "../src/lib/makerMapCards.ts";
+import * as mapPoints from "../src/lib/makerMapPoints.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const explorer = readFileSync("src/components/MakersMapExplorer.tsx", "utf8");
@@ -28,15 +30,19 @@ test("repeat bounds keep more shops and focus, while reordering shows the first 
     useRef: current => ({ current }),
   };
   const Explorer = loadWithStubs("src/components/MakersMapExplorer.tsx", {
+    "@/lib/makerMapCards": mapCards,
+    "@/lib/makerMapPoints": mapPoints,
     react, "@/components/AllSellersMap": { default: "map-fixture" },
   }).default;
-  const points = Array.from({ length: 52 }, (_, i) => ({ id: String(i), name: `Shop ${i}` }));
+  const points = Array.from({ length: 52 }, (_, i) => ({
+    id: String(i), name: `Shop ${i}`, lat: 30, lng: -120 + i,
+  }));
   const ids = points.map(p => p.id);
   const nodes = el => Array.isArray(el) ? el.flatMap(nodes)
     : el?.props ? [el, ...nodes(el.props.children)] : [];
-  function render() {
+  function render(initialCenter = null) {
     cursor = 0;
-    const tree = nodes(Explorer({ points, initialCenter: null, initialZoom: 4 }));
+    const tree = nodes(Explorer({ points, initialCenter, initialZoom: 4 }));
     return {
       map: tree.find(el => el.type === "map-fixture").props,
       label: tree.find(el => el.type === "h2").props.children,
@@ -45,10 +51,17 @@ test("repeat bounds keep more shops and focus, while reordering shows the first 
       cards: tree.filter(el => el.props.point),
     };
   }
+  const nearby = render({ lat: 30, lng: -70 });
+  assert.equal(nearby.cards[0].props.point.id, "50");
+  assert.equal(nearby.map.points[0].id, "50");
+  assert.equal(nearby.map.points.length, points.length);
+  assert.equal(points[0].id, "0");
   const report = render().map.onVisiblePointsChange;
   report(ids);
   render().more.props.onClick();
   const expanded = render();
+  assert.ok(expanded.map.cardCache instanceof Map);
+  assert.equal(expanded.cards[0].props.cache, expanded.map.cardCache);
   assert.equal(expanded.cards.length, 48);
   expanded.cards[26].props.onHighlight(ids[26]);
   report([...ids]);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
+import * as mapPoints from "../src/lib/makerMapPoints.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const sourceRoot = process.env.MAP_LIFECYCLE_SOURCE_ROOT ?? process.cwd();
@@ -98,6 +99,7 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
   };
   const actualSupport = loadWithStubs(source("src/lib/mapSupport.ts"));
   const Control = loadWithStubs(source(`src/components/${name}.tsx`), {
+    "@/lib/makerMapPoints": mapPoints,
     react: hooks, "react/jsx-runtime": jsx,
     "@/lib/maplibreClient": { Map: MapPort, Marker: MarkerPort, NavigationControl: class {}, LngLatBounds: class { extend() { return this; } } },
     "@/lib/mapSupport": { ...actualSupport, maplibreSupported: () => support },
@@ -176,6 +178,30 @@ test("an early resize or failed replacement cannot strand the list in an empty v
   assert.equal(reports.at(-1), null, "use the full list if the new map cannot open");
   map.emit("moveend");
   assert.equal(reports.at(-1), null);
+});
+
+test("a wrapped viewport reports each visible maker once in nearest-first order", t => {
+  const points = [
+    { id: "west", name: "West", lat: 52, lng: 178, city: null, state: null },
+    { id: "east", name: "East", lat: 52, lng: -179.8, city: null, state: null },
+    { id: "south", name: "South", lat: 49, lng: 179, city: null, state: null },
+    { id: "away", name: "Away", lat: 52, lng: -120, city: null, state: null },
+  ];
+  const reports = [];
+  const f = fixture(t, "AllSellersMap", {
+    points,
+    onVisiblePointsChange: ids => reports.push(ids),
+  });
+  const map = f.maps[0];
+  let center = 179.9;
+  map.getCenter = () => ({ lat: 52, lng: center });
+  map.getBounds = () => ({ contains: ([lng, lat]) => Math.abs(lng - center) < 4 && lat >= 50 });
+  map.emit("load");
+  assert.deepEqual(reports.at(-1), ["east", "west"]);
+  center -= 360;
+  map.emit("moveend");
+  assert.deepEqual(reports.at(-1), ["east", "west"]);
+  assert.equal(points[1].lng, -179.8);
 });
 
 for (const [name, props, move] of cases) {
