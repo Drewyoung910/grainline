@@ -96,7 +96,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   if (review.sellerReply) {
     // one reply; edit by seller could be added later
-    return privateJson({ error: "Reply already posted" }, { status: HTTP_STATUS.BAD_REQUEST });
+    return privateJson({ error: "Reply already posted" }, { status: HTTP_STATUS.CONFLICT });
   }
 
   // Recheck current ownership/activity and the one-reply condition in the

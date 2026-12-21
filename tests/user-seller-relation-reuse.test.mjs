@@ -118,7 +118,7 @@ test("seller reply denies signed-out and unavailable actors before reading the r
 test("reply requires an existing review, current owner, active seller and no saved reply", async () => {
   for (const [options, status] of [
     [{ missingReview: true }, 404], [{ foreignOwner: true }, 403],
-    [{ inactiveSeller: true }, 403], [{ reply: "Existing reply" }, 400],
+    [{ inactiveSeller: true }, 403], [{ reply: "Existing reply" }, 409],
   ]) {
     const subject = fixture(options);
     assert.equal((await subject.post()).status, status);
