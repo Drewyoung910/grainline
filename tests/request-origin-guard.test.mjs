@@ -276,6 +276,19 @@ describe("request origin guard", () => {
       "safeRateLimit(",
       "toggleOwnerReviewVote(me.id, id)",
     ]);
+    assertHandlerGuardBefore("src/app/api/reviews/[id]/route.ts", "export async function PATCH(", [
+      "await params",
+      "await auth()",
+      "safeRateLimit(",
+      "readBoundedJson(req",
+      "tx.review.updateMany(",
+    ]);
+    assertHandlerGuardBefore("src/app/api/reviews/[id]/route.ts", "export async function DELETE(", [
+      "await params",
+      "await auth()",
+      "safeRateLimit(",
+      "tx.review.deleteMany(",
+    ]);
     assertHandlerGuardBefore("src/app/api/listings/[id]/notify/route.ts", "export async function POST(", [
       "await auth()",
       "await params",

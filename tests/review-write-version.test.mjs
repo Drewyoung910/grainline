@@ -4,11 +4,13 @@ import { z } from "zod";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as http from "../src/lib/httpStatus.ts";
 import * as responses from "../src/lib/privateResponse.ts";
+import * as originGuard from "../src/lib/requestOriginGuard.ts";
 
 const version = new Date(Date.now() - 1000);
 const [a, b, c] = ["a", "b", "c"].map((name) => `https://images.example/${name}`);
 
 function setup() {
+  let reads = 0;
   const review = {
     id: "r",
     reviewerId: "buyer",
@@ -45,7 +47,7 @@ function setup() {
     ])),
   };
   const prisma = {
-    review: { findUnique: () => ({ ...review }) },
+    review: { findUnique: () => { reads += 1; return { ...review }; } },
     reviewPhoto: {
       findMany: () => [a, b].map((url, sortOrder) => ({ id: String(sortOrder), url, sortOrder })),
     },
@@ -55,6 +57,7 @@ function setup() {
     zod: { z },
     "@/lib/httpStatus": http,
     "@/lib/privateResponse": responses,
+    "@/lib/requestOriginGuard": originGuard,
     "@/lib/db": { prisma },
     "@clerk/nextjs/server": { auth: () => ({ userId: "clerk" }) },
     "@/lib/userIdentityAccess": { userClerkGate: () => ({ id: "buyer" }) },
@@ -73,16 +76,35 @@ function setup() {
       refreshSellerRatingSummary: () => writes.push("summary"),
     },
   });
-  const save = (patch = {}) => PATCH(
-    { json: () => ({ ratingX2: 7, expectedUpdatedAt: version.toISOString(), ...patch }) },
+  const save = (patch = {}, headers = undefined) => PATCH(
+    new Request("https://example.test/api/reviews/r", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify({ ratingX2: 7, expectedUpdatedAt: version.toISOString(), ...patch }),
+    }),
     { params: Promise.resolve({ id: "r" }) },
   );
-  const remove = (stamp = version.toISOString()) => DELETE(
-    { headers: new Headers(stamp ? { "X-Review-Version": stamp } : {}) },
+  const remove = (stamp = version.toISOString(), headers = undefined) => DELETE(
+    new Request("https://example.test/api/reviews/r", {
+      method: "DELETE",
+      headers: { ...(stamp ? { "X-Review-Version": stamp } : {}), ...headers },
+    }),
     { params: Promise.resolve({ id: "r" }) },
   );
-  return { review, writes, save, prisma, remove };
+  return { review, writes, save, prisma, remove, reads: () => reads };
 }
+
+test("review edits and deletes reject explicit cross-origin requests before all reads and writes", async () => {
+  const edit = setup();
+  assert.equal((await edit.save({}, { origin: "https://attacker.example" })).status, 403);
+  assert.equal(edit.reads(), 0);
+  assert.deepEqual(edit.writes, []);
+
+  const removal = setup();
+  assert.equal((await removal.remove(version.toISOString(), { origin: "https://attacker.example" })).status, 403);
+  assert.equal(removal.reads(), 0);
+  assert.deepEqual(removal.writes, []);
+});
 
 test("two tabs can only advance the same review version once", async () => {
   const { save, writes } = setup();
