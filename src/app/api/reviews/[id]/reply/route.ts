@@ -10,6 +10,7 @@ import {
   isRequestBodyTooLargeError,
   readBoundedJson,
 } from "@/lib/requestBody";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { userClerkGate } from "@/lib/userIdentityAccess";
@@ -25,6 +26,9 @@ const ReplySchema = z.object({
 const REVIEW_REPLY_BODY_MAX_BYTES = 24 * 1024;
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { id } = await ctx.params; // review id
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });

@@ -11,6 +11,7 @@ import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { requireStaffAdminPinForApi } from "@/lib/adminPinApi";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { resolveUserReport } from "@/lib/userReportAccess";
 import { codePointLength } from "@/lib/textLength";
@@ -29,6 +30,9 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId, sessionId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
 

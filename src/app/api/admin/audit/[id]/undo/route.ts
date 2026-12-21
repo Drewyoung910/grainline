@@ -13,6 +13,7 @@ import { logServerError } from '@/lib/serverErrorLogger'
 import { privateJson, privateResponse } from '@/lib/privateResponse'
 import { HTTP_STATUS } from '@/lib/httpStatus'
 import { requireStaffAdminPinForApi } from '@/lib/adminPinApi'
+import { getExplicitCrossOriginPostRejection } from '@/lib/requestOriginGuard'
 import { z } from 'zod'
 
 const UndoSchema = z.object({
@@ -24,6 +25,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (getExplicitCrossOriginPostRejection(request)) {
+    return privateJson({ error: 'Forbidden' }, { status: HTTP_STATUS.FORBIDDEN })
+  }
   const { userId, sessionId } = await auth()
   if (!userId) return privateJson({ error: 'Unauthorized' }, { status: HTTP_STATUS.UNAUTHORIZED })
   const admin = await userClerkGate(prisma, userId)

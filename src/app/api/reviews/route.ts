@@ -28,6 +28,7 @@ import {
   isRequestBodyTooLargeError,
   readBoundedJson,
 } from "@/lib/requestBody";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { z } from "zod";
 import { userEmailDeliveryRecipient } from "@/lib/userEmailDeliveryAccess";
 import { sellerActorReviewListingTarget } from "@/lib/sellerProfilePublicAccess";
@@ -50,6 +51,9 @@ const REVIEW_WINDOW_DAYS = 90;
 const REVIEW_BODY_MAX_BYTES = 24 * 1024;
 
 export async function POST(req: NextRequest) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: 403 });
+  }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
 

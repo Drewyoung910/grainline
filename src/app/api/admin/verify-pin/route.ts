@@ -23,6 +23,7 @@ import {
   adminPinDigestMatches,
   resolveAdminPinDigestForUser,
 } from "@/lib/adminPinChallenge";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 // 5 attempts per 15 minutes per user — fail closed for compromised sessions.
 const pinUserRatelimit = new Ratelimit({
@@ -69,6 +70,9 @@ async function logAdminPinAttempt({
 }
 
 export async function POST(req: Request) {
+  if (getExplicitCrossOriginPostRejection(req)) {
+    return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
+  }
   const { userId, sessionId } = await auth();
   if (!userId) return privateJson({}, { status: HTTP_STATUS.UNAUTHORIZED });
 

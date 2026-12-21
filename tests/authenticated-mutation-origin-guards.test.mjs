@@ -95,4 +95,84 @@ describe("authenticated mutation origin boundaries", () => {
       "stripe.accounts.createLoginLink(",
     ]);
   });
+
+  it("guards review and commission writes before identity, parsing, or mutation", () => {
+    assertGuardBefore("src/app/api/reviews/route.ts", [
+      "await auth()",
+      "readBoundedJson(req",
+      "prisma.$transaction(async (tx)",
+    ]);
+    assertGuardBefore("src/app/api/reviews/[id]/route.ts", [
+      "await auth()",
+      "readBoundedJson(req",
+      "prisma.$transaction(async (tx)",
+    ], "PATCH");
+    assertGuardBefore("src/app/api/reviews/[id]/route.ts", [
+      "await auth()",
+      "prisma.$transaction(async (tx)",
+    ], "DELETE");
+    assertGuardBefore("src/app/api/reviews/[id]/reply/route.ts", [
+      "await auth()",
+      "readBoundedJson(req",
+      "sellerOwnerReviewReply(",
+    ]);
+    assertGuardBefore("src/app/api/commission/route.ts", [
+      "await auth()",
+      "readBoundedJson(req",
+      "createOwnerCommissionRequest(",
+    ]);
+    assertGuardBefore("src/app/api/commission/[id]/route.ts", [
+      "await auth()",
+      "readBoundedJson(req",
+      "transitionOwnerCommissionRequest(",
+    ], "PATCH");
+  });
+
+  it("guards PIN and admin mutations before identity, PIN, parsing, or writes", () => {
+    assertGuardBefore("src/app/api/admin/verify-pin/route.ts", [
+      "await auth()",
+      "readOptionalBoundedJson(req",
+      "res.cookies.set(",
+    ]);
+    assertGuardBefore("src/app/api/admin/email/route.ts", [
+      "await auth()",
+      "requireStaffAdminPinForApi(",
+      "sendRenderedEmail(",
+    ]);
+    assertGuardBefore("src/app/api/admin/reviews/[id]/route.ts", [
+      "await auth()",
+      "requireStaffAdminPinForApi(",
+      "tx.review.delete(",
+    ], "DELETE");
+    assertGuardBefore("src/app/api/admin/audit/[id]/undo/route.ts", [
+      "await auth()",
+      "requireStaffAdminPinForApi(",
+      "undoAdminAction(",
+    ]);
+    assertGuardBefore("src/app/api/admin/listings/[id]/route.ts", [
+      "await auth()",
+      "requireStaffAdminPinForApi(",
+      "sellerProfileStaffListingRemovalTransition(",
+    ], "DELETE");
+    assertGuardBefore("src/app/api/admin/listings/[id]/review/route.ts", [
+      "await auth()",
+      "requireStaffAdminPinForApi(",
+      "sellerProfileStaffListingReviewTransition(",
+    ], "PATCH");
+    assertGuardBefore("src/app/api/admin/users/[id]/ban/route.ts", [
+      "await auth()",
+      "requireStaffAdminPinForApi(",
+      "banUser(",
+    ]);
+    assertGuardBefore("src/app/api/admin/users/[id]/ban/route.ts", [
+      "await auth()",
+      "requireStaffAdminPinForApi(",
+      "unbanUser(",
+    ], "DELETE");
+    assertGuardBefore("src/app/api/admin/reports/[id]/resolve/route.ts", [
+      "await auth()",
+      "requireStaffAdminPinForApi(",
+      "resolveUserReport(",
+    ]);
+  });
 });
