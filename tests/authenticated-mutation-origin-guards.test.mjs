@@ -11,7 +11,7 @@ function assertGuardBefore(path, snippets, handler = "POST") {
   const handlerIndex = source.indexOf(`export async function ${handler}(`);
   assert.ok(handlerIndex > -1, `${path} must contain ${handler}`);
   const handlerSource = source.slice(handlerIndex);
-  const guardIndex = handlerSource.indexOf("getExplicitCrossOriginPostRejection(");
+  const guardIndex = handlerSource.indexOf("if (getExplicitCrossOriginPostRejection(");
 
   assert.ok(guardIndex > -1, `${path} must reject explicit cross-origin requests`);
   for (const snippet of snippets) {
