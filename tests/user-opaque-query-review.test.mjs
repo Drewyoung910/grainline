@@ -66,10 +66,12 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // file name. With the old name put back the digest is the previous 8a1c491b.
   // Two opaque writes became explicit quantity updates. The locked
   // line read is now owner-scoped SQL and the badge uses an owner aggregate.
+  // Versioned review edits replace one bulk ReviewPhoto createMany input with
+  // exact per-photo writes inside the guarded transaction.
   const badgeShape = "src/lib/cartOwnerAccess.ts|CartItem|where||ownerCartItemWhere(userId)";
   const priorFactories = reviewedFactories.filter(shape => canonicalShape(shape) !== badgeShape);
   assert.equal(priorFactories.length, 64);
-  assert.equal(report.opaqueShapes.length, 81);
+  assert.equal(report.opaqueShapes.length, 80);
   // Author pagination shares its exact public predicate/cutoff across metadata
   // count and page slice. Only the author-page frontier changes: two copies of
   // publicBlogPostWhere({ sellerProfileId: author.id }) become one cached
@@ -77,15 +79,15 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // The actual author-page behavior proof pins shared object identity and all
   // published/account-active/seller-orderable restrictions. No User access.
   assert.equal(reviewedFactories.length, 65);
-  assert.equal(reviewedResidual.length, 16);
+  assert.equal(reviewedResidual.length, 15);
   assert.equal(report.opaqueFactoryShapes.length, 11);
   assert.deepEqual(digest(priorFactories), {
     unique: 50,
     sha256: "bf9c599f820955226e254185f9f60e804a3c1f132aae6906fd89de74b66d104f",
   });
   assert.deepEqual(digest(reviewedResidual), {
-    unique: 13,
-    sha256: "040a729744118ccff4403e0b377fd351199cd9a0e80a1a6cc1d277bd4281087e",
+    unique: 12,
+    sha256: "f14eb414f5c683e8a01e1ed44c4154625f7d49e3f3924f3b1696c7e2a2e42b10",
   });
   assert.deepEqual(digest(report.opaqueFactoryShapes), {
     unique: 11,
