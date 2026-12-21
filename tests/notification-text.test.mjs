@@ -59,7 +59,7 @@ test("checkout and fulfillment notifications describe recorded events without gu
   );
   assert.equal(
     presentNotificationText("Your order is ready for pickup.", "ORDER_SHIPPED"),
-    "Check your order before traveling.",
+    "Message your maker to arrange a pickup time.",
   );
   assert.equal(
     presentNotificationText("Your piece is on its way!", "ORDER_SHIPPED"),

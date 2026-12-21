@@ -146,7 +146,11 @@ describe("checkout lock state guards", () => {
       assert.notEqual(catchEnd, -1);
       const catchBlock = route.slice(catchStart, catchEnd);
 
-      assert.match(catchBlock, /stripe\.checkout\.sessions\.expire\(session\.id\)/);
+      assert.match(
+        route,
+        /function expireCreatedCheckoutSession\(sessionId: string, deadline: number\)[\s\S]*checkoutRecoveryOptions\(deadline\)[\s\S]*stripe\.checkout\.sessions\.expire\(sessionId, \{\}, options\)/,
+      );
+      assert.match(catchBlock, /expireCreatedCheckoutSession\(session\.id, providerDeadline\)/);
       assert.match(catchBlock, /restoreBuyerExpiredCheckoutStockOnce\(\{/);
       assert.match(catchBlock, /buyerId: me\.id/);
       assert.match(catchBlock, /await releaseCheckoutLock\(checkoutLockKeyValue, session\.id\);/);

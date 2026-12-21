@@ -243,6 +243,10 @@ describe("guards behind the browser checks", () => {
     const notify = source("src/components/NotifyMeButton.tsx");
     const search = source("src/components/SearchBar.tsx");
     const mobileFilters = source("src/components/MobileFilterBar.tsx");
+    assert.match(notify, /const requestPendingRef = useRef\(false\)/);
+    assert.match(notify, /if \(requestPendingRef\.current\) return;/);
+    assert.match(notify, /requestPendingRef\.current = true;[\s\S]*?setLoading\(true\)/);
+    assert.match(notify, /finally \{[\s\S]*?requestPendingRef\.current = false;[\s\S]*?setLoading\(false\)/);
     assert.match(notify, /if \(loading\) return;/);
     assert.match(notify, /aria-busy=\{loading \|\| undefined\}/);
     assert.doesNotMatch(notify, /\{loading \? "…"/);
