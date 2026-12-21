@@ -6,7 +6,12 @@ import MapNearMeButton from "@/components/MapNearMeButton";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import type { Metadata } from "next";
-import { firstSearchParams, parseBoundedDecimalParam, parseBoundedPositiveIntParam } from "@/lib/queryParams";
+import {
+  NEARBY_MAP_ZOOM,
+  firstSearchParams,
+  parseBoundedDecimalParam,
+  parseBoundedPositiveIntParam,
+} from "@/lib/queryParams";
 import { formatCityState } from "@/lib/locationDisplay";
 import {
   sellerPublicMapMetros,
@@ -40,7 +45,7 @@ const MAP_SELLER_POINT_LIMIT = 500;
 export default async function AllSellersMapPage({
   searchParams,
 }: {
-  searchParams: Promise<{ near?: string; zoom?: string }>;
+  searchParams: Promise<{ near?: string | string[]; zoom?: string | string[] }>;
 }) {
   const { near, zoom } = firstSearchParams(await searchParams);
 
@@ -51,19 +56,18 @@ export default async function AllSellersMapPage({
     meDbId = meRow?.id ?? null;
   }
   let initialCenter: { lat: number; lng: number } | null = null;
-  let initialZoom = 3;
 
   if (near) {
-    const [latStr, lngStr] = near.split(",");
+    const [latStr, lngStr, extra] = near.split(",", 3);
     const lat = parseBoundedDecimalParam(latStr, -90, 90);
     const lng = parseBoundedDecimalParam(lngStr, -180, 180);
-    if (lat !== null && lng !== null) {
+    if (extra === undefined && lat !== null && lng !== null) {
       initialCenter = { lat, lng };
     }
   }
-  if (zoom) {
-    initialZoom = parseBoundedPositiveIntParam(zoom, 3, 18);
-  }
+  const initialZoom = initialCenter
+    ? parseBoundedPositiveIntParam(zoom, NEARBY_MAP_ZOOM, 18)
+    : 3;
 
   const activeMetros = await sellerPublicMapMetros(meDbId);
 
@@ -94,6 +98,11 @@ export default async function AllSellersMapPage({
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold font-display">Makers near you</h1>
+          {near !== undefined && !initialCenter && points.length > 0 && (
+            <p role="status" className="mt-1 text-sm text-neutral-700">
+              This link has an invalid location. The map opened with all available pins in view.
+            </p>
+          )}
           <p className="text-sm text-neutral-500 mt-1">
             Move the map and the list follows.
           </p>

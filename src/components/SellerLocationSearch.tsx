@@ -1,7 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { SellerLocationSearchResult } from "@/lib/sellerLocationSearchState";
+import {
+  normalizeSellerLocationSearchQuery,
+  type SellerLocationSearchResult,
+} from "@/lib/sellerLocationSearchState";
 
 export default function SellerLocationSearch({
   onSelect,
@@ -18,12 +21,17 @@ export default function SellerLocationSearch({
 
   async function search() {
     const searchId = ++searchIdRef.current;
+    const locality = normalizeSellerLocationSearchQuery(query);
+    if (!locality) {
+      setMessage("Enter a US city and state, such as Austin, TX, or a ZIP code.");
+      return;
+    }
     setLoading(true);
     setMessage("");
     setResults([]);
     try {
       const response = await fetch(
-        `/api/seller/location/search?q=${encodeURIComponent(query.trim())}`,
+        `/api/seller/location/search?q=${encodeURIComponent(locality)}`,
         { cache: "no-store" },
       );
       const body = (await response.json()) as {
@@ -49,7 +57,7 @@ export default function SellerLocationSearch({
     <div className="space-y-2">
       <div role="search" className="flex gap-2">
         <label htmlFor="pickup-location-search" className="sr-only">
-          Find city, state, or ZIP
+          Find a US city and state or ZIP code
         </label>
         <input
           id="pickup-location-search"
@@ -57,13 +65,18 @@ export default function SellerLocationSearch({
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
+            setMessage("");
             // New text: clear results for the old text and ignore its answer.
             searchIdRef.current += 1;
             setResults([]);
             setLoading(false);
           }}
           onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
+            if (
+              event.key !== "Enter"
+              || event.nativeEvent.isComposing
+              || event.nativeEvent.keyCode === 229
+            ) return;
             event.preventDefault();
             if (loading || query.trim().length < 2) return;
             void search();
@@ -82,7 +95,7 @@ export default function SellerLocationSearch({
         </button>
       </div>
       <p className="text-xs text-neutral-500">
-        Search sends only a city and state or ZIP. It never sends your street address or dragged pin.
+        Enter a US city and state or ZIP code only. Leave out your street address.
       </p>
       {message && <p role="status" className="text-sm text-neutral-600">{message}</p>}
       {results.length > 0 && (

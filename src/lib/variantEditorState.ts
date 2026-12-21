@@ -47,7 +47,10 @@ export function optionPriceCents(option: VariantOptionData): number {
 
 export function serializeVariantGroups(groups: VariantGroupData[], isMadeToOrder: boolean) {
   return groups
-    .filter((group) => group.name.trim() && group.options.some((option) => option.label.trim()))
+    // Ignore only a completely untouched group. Preserve partially completed
+    // groups so the server can refuse them instead of silently saving a
+    // different set of options than the maker entered.
+    .filter((group) => group.name.trim() || group.options.some((option) => option.label.trim()))
     .map((group) => ({
       name: group.name.trim(),
       options: group.options

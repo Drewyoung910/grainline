@@ -7,8 +7,9 @@ import { ensureUser } from "@/lib/ensureUser";
 import { prisma } from "@/lib/db";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { rateLimitResponse, safeRateLimit, savedSearchRatelimit } from "@/lib/ratelimit";
-import { normalizeTags } from "@/lib/tags";
+import { DEFAULT_MAX_TAGS, normalizeTags } from "@/lib/tags";
 import { sanitizeText, truncateText } from "@/lib/sanitize";
+import { codePointLength } from "@/lib/textLength";
 import {
   isInvalidJsonBodyError,
   isRequestBodyTooLargeError,
@@ -28,7 +29,7 @@ import {
 import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 
 const SavedSearchSchema = z.object({
-  q: z.string().max(200).optional().nullable(),
+  q: z.string().refine((value) => codePointLength(value) <= 200).optional().nullable(),
   category: z.string().max(50).optional().nullable(),
   type: z.enum(["IN_STOCK", "MADE_TO_ORDER"]).optional().nullable(),
   shipsWithinDays: z.number().int().min(1).max(365).optional().nullable(),
@@ -37,8 +38,8 @@ const SavedSearchSchema = z.object({
   lng: z.number().min(-180).max(180).optional().nullable(),
   radiusMiles: z.number().int().min(1).max(500).optional().nullable(),
   sort: z.enum(["relevant", "newest", "price_asc", "price_desc", "popular"]).optional().nullable(),
-  minPrice: z.number().min(0).max(10_000_000).optional().nullable(),
-  maxPrice: z.number().min(0).max(10_000_000).optional().nullable(),
+  minPrice: z.number().int().min(0).max(10_000_000).optional().nullable(),
+  maxPrice: z.number().int().min(0).max(10_000_000).optional().nullable(),
   tags: z.array(z.string().min(1).max(100)).max(20).optional(),
 });
 const SAVED_SEARCH_BODY_MAX_BYTES = 24 * 1024;
@@ -60,7 +61,7 @@ async function getDbUserResult() {
 }
 
 function normalizeSavedSearchTags(tags: string[] | undefined) {
-  return normalizeTags(tags ?? [], 20).sort((a, b) => a.localeCompare(b));
+  return normalizeTags(tags ?? [], DEFAULT_MAX_TAGS + 1).sort((a, b) => a.localeCompare(b));
 }
 
 function savedSearchCoordinateForTransport(value: number | null) {
@@ -104,10 +105,16 @@ export async function POST(req: NextRequest) {
   const categoryVal: Category | null = CATEGORY_VALUES.includes(categoryRaw)
     ? (categoryRaw as Category)
     : null;
+  if (category && categoryVal === null) {
+    return privateJson({ error: "Choose a valid category before saving this search." }, { status: 400 });
+  }
 
   const normalizedQuery = q ? truncateText(sanitizeText(q).replace(/\s+/g, " "), 200) || null : null;
   const listingType = type === "IN_STOCK" || type === "MADE_TO_ORDER" ? (type as ListingType) : null;
   const normalizedTags = normalizeSavedSearchTags(tags);
+  if (normalizedTags.length > DEFAULT_MAX_TAGS) {
+    return privateJson({ error: `Choose up to ${DEFAULT_MAX_TAGS} tags.` }, { status: 400 });
+  }
   const normalizedMin = typeof minPrice === "number" && Number.isFinite(minPrice) ? minPrice : null;
   const normalizedMax = typeof maxPrice === "number" && Number.isFinite(maxPrice) ? maxPrice : null;
   const requestedShips = typeof shipsWithinDays === "number" && Number.isFinite(shipsWithinDays) ? shipsWithinDays : null;
@@ -117,12 +124,12 @@ export async function POST(req: NextRequest) {
   const normalizedLat = savedSearchCoordinateForTransport(lat ?? null);
   const normalizedLng = savedSearchCoordinateForTransport(lng ?? null);
   const normalizedRadius = typeof radiusMiles === "number" && Number.isFinite(radiusMiles) ? radiusMiles : null;
-  const normalizedSort = sort ?? null;
+  const normalizedSort = sort === "relevant" && !normalizedQuery ? null : sort ?? null;
 
   if (normalizedMin !== null && normalizedMax !== null && normalizedMin > normalizedMax) {
     return privateJson({ error: "Minimum price cannot exceed maximum price" }, { status: 400 });
   }
-  if ((normalizedLat === null) !== (normalizedLng === null) || ((normalizedLat !== null || normalizedLng !== null) && normalizedRadius === null)) {
+  if ((normalizedLat === null) !== (normalizedLng === null) || (normalizedLat === null) !== (normalizedRadius === null)) {
     return privateJson({ error: "Location searches require latitude, longitude, and radius" }, { status: 400 });
   }
   const hasMeaningfulCriteria =

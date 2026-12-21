@@ -38,7 +38,8 @@ describe("R62 performance guardrails", () => {
     assert.match(listingCard, /<CardMediaImage/);
     assert.match(listingCard, /sizes="\(max-width: 639px\) 50vw, \(max-width: 1023px\) 33vw, 25vw"/);
     assert.match(cardMedia, /<Image[\s\S]*fill[\s\S]*sizes=\{sizes\}/);
-    assert.match(cardMedia, /onError=\{\(\) => setBypassOptimizer\(true\)\}/);
+    assert.match(cardMedia, /onError=\{handleOptimizerError\}/);
+    assert.match(cardMedia, /bypassOptimizer: true/);
     assert.match(browse, /width=\{176\} height=\{220\} className="h-full w-full/);
   });
 });

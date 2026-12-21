@@ -3,7 +3,7 @@
 
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { auth } from "@clerk/nextjs/server";
@@ -23,6 +23,15 @@ import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 import LocationBrowseSortSelect from "@/components/LocationBrowseSortSelect";
 import { normalizeLocationBrowseSort } from "@/lib/browseSortOptions";
+import CatalogPager from "@/components/CatalogPager";
+import {
+  CATALOG_PAGE_SIZE,
+  type CatalogQuery,
+  catalogPageHref,
+  catalogPageNeedsRedirect,
+  catalogPageNumber,
+  readCatalogSlice,
+} from "@/lib/catalogPaging";
 
 const BASE_URL = "https://thegrainline.com";
 
@@ -31,10 +40,12 @@ const BASE_URL = "https://thegrainline.com";
 // ---------------------------------------------------------------------------
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
   params: Promise<{ metroSlug: string; category: string }>;
+  searchParams: Promise<CatalogQuery>;
 }): Promise<Metadata> {
-  const { metroSlug, category } = await params;
+  const [{ metroSlug, category }, query] = await Promise.all([params, searchParams]);
 
   const categoryKey = category.toUpperCase();
   if (!CATEGORY_VALUES.includes(categoryKey)) notFound();
@@ -59,18 +70,22 @@ export async function generateMetadata({
 
   const label = CATEGORY_LABELS[categoryKey] ?? categoryKey;
   const cityName = formatCityState(metro.name, metro.state);
-  const title = `Handmade ${label} in ${cityName} | Grainline`;
+  const page = catalogPageNumber(query.page, listingCount);
+  const basePath = `/browse/${metroSlug}/${category.toLowerCase()}`;
+  const canonical = `${BASE_URL}${catalogPageHref(basePath, page)}`;
+  const pageSuffix = page > 1 ? ` - Page ${page}` : "";
+  const title = `Handmade ${label} in ${cityName}${pageSuffix} | Grainline`;
   const description = `Shop handmade ${label.toLowerCase()} from local woodworking artisans in ${cityName}. Custom made to order or ready to ship.`;
 
   return {
     title: { absolute: title },
     description,
     robots: listingCount === 0 ? { index: false, follow: true } : undefined,
-    alternates: { canonical: `${BASE_URL}/browse/${metroSlug}/${category.toLowerCase()}` },
+    alternates: { canonical },
     openGraph: {
       title,
       description,
-      url: `${BASE_URL}/browse/${metroSlug}/${category.toLowerCase()}`,
+      url: canonical,
       images: defaultOpenGraphImages(),
     },
   };
@@ -84,7 +99,7 @@ export default async function BrowseMetroCategoryPage({
   searchParams,
 }: {
   params: Promise<{ metroSlug: string; category: string }>;
-  searchParams: Promise<{ sort?: string | string[] }>;
+  searchParams: Promise<CatalogQuery>;
 }) {
   const [{ metroSlug, category }, query] = await Promise.all([params, searchParams]);
   const sort = normalizeLocationBrowseSort(query.sort);
@@ -117,16 +132,25 @@ export default async function BrowseMetroCategoryPage({
   };
 
   const [catalogPage, locationFacets] = await Promise.all([
-    listingPublicCatalogPage(meDbId, catalogFilter, 0, 24),
+    readCatalogSlice(
+      query.page,
+      (offset, limit) => listingPublicCatalogPage(meDbId, catalogFilter, offset, limit),
+    ),
     listingPublicCatalogPage(meDbId, {
       ...locationFilter,
       sort: "newest",
       includeCategoryCounts: true,
     }, 0, 0),
   ]);
+  const basePath = `/browse/${metroSlug}/${category.toLowerCase()}`;
+  if (catalogPageNeedsRedirect(query.page, catalogPage.page)) {
+    redirect(catalogPageHref(basePath, catalogPage.page, sort));
+  }
   const { listings: listingRows, total: listingCount } = catalogPage;
   const { categoryCounts } = locationFacets;
-  const listingCards = await sellerPublicListingCards(meDbId, listingRows.map((listing) => listing.id));
+  const listingCards = listingRows.length > 0
+    ? await sellerPublicListingCards(meDbId, listingRows.map((listing) => listing.id))
+    : [];
   const listingCardById = new Map(listingCards.map((seller) => [seller.listingId, seller]));
   const listings = listingRows.flatMap((listing) => {
     const seller = listingCardById.get(listing.id);
@@ -145,11 +169,11 @@ export default async function BrowseMetroCategoryPage({
     "@context": "https://schema.org",
     "@type": "ItemList",
     "name": `Handmade ${categoryLabel} in ${cityName}`,
-    "url": `${BASE_URL}/browse/${metroSlug}/${category.toLowerCase()}`,
+    "url": `${BASE_URL}${catalogPageHref(basePath, catalogPage.page)}`,
     "numberOfItems": listingCount,
     "itemListElement": listings.slice(0, 10).map((l, i) => ({
       "@type": "ListItem",
-      "position": i + 1,
+      "position": (catalogPage.page - 1) * CATALOG_PAGE_SIZE + i + 1,
       "name": l.title,
       "url": `${BASE_URL}${publicListingPath(l.id, l.title)}`,
       "image": l.photos[0]?.url,
@@ -262,7 +286,15 @@ export default async function BrowseMetroCategoryPage({
         </ul>
       )}
 
-      {listingCount > 24 && (
+      <CatalogPager
+        path={basePath}
+        sort={sort}
+        page={catalogPage.page}
+        total={listingCount}
+        shown={listings.length}
+      />
+
+      {listingCount > CATALOG_PAGE_SIZE && (
         <div className="mb-10 text-center">
           <Link
             href={`/browse?category=${categoryKey}&lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`}
@@ -270,7 +302,7 @@ export default async function BrowseMetroCategoryPage({
           >
             {/* Browse searches a 50-mile circle, which can include pieces just
                 outside this city's own list, so say what the link opens. */}
-            Showing 24 of {listingCount} pieces. See everything within 50 miles of {metro.name} in Browse.
+            Explore pieces within 50 miles of {metro.name} in Browse
           </Link>
         </div>
       )}

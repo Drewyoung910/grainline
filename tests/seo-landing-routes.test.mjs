@@ -11,11 +11,12 @@ describe("SEO landing route guardrails", () => {
     const page = source("src/app/tag/[slug]/page.tsx");
 
     assert.match(page, /normalizeTag\(rawSlug\)/);
-    assert.match(page, /const requestedPage = parseBoundedPositiveIntParam\(sp\.page, 1, 500\)/);
-    assert.match(page, /permanentRedirect\(`\$\{publicTagPath\(tag\)\}\$\{requestedPage > 1 \? `\?page=\$\{requestedPage\}` : ""\}`\)/);
-    assert.match(page, /listingPublicCatalogCount\(meDbId, \{ tag \}\)/);
-    assert.match(page, /listingPublicCatalogPage\([\s\S]*\{ tag, sort: "quality" \}/);
-    assert.match(page, /sellerPublicListingCards\(meDbId, listingRows\.map/);
+    assert.match(page, /const requestedPage = catalogPageNumber\(sp\.page\)/);
+    assert.match(page, /permanentRedirect\(catalogPageHref\(publicTagPath\(tag\), requestedPage\)\)/);
+    assert.match(page, /listingPublicCatalogCount\(null, \{ tag \}\)/);
+    assert.match(page, /readCatalogSlice\([\s\S]*\{ tag, sort: "quality" \}/);
+    assert.match(page, /catalogPageNeedsRedirect\(sp\.page, catalogPage\.page\)/);
+    assert.match(page, /listingRows\.length > 0[\s\S]*sellerPublicListingCards\(meDbId, listingRows\.map/);
     assert.match(page, /getSellerRatingMap/);
     assert.match(page, /ListingCard/);
     assert.doesNotMatch(page, /status: "ACTIVE"/);

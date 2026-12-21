@@ -2,6 +2,8 @@
 // expects one string, so the first value wins.
 type RawParam = string | string[] | null | undefined;
 
+export const LISTING_REVIEW_MAX_PAGE = 1000;
+
 function firstParam(raw: RawParam): string {
   return (Array.isArray(raw) ? raw[0] : raw) ?? "";
 }
@@ -50,6 +52,22 @@ export function parseBoundedDecimalParam(
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed < min || parsed > max) return null;
   return parsed;
+}
+
+export const NEARBY_MAP_ZOOM = 10;
+
+export function nearbyMapHref(
+  lat: string,
+  lng: string,
+  zoom = NEARBY_MAP_ZOOM,
+): string | null {
+  const latitude = parseBoundedDecimalParam(lat, -90, 90);
+  const longitude = parseBoundedDecimalParam(lng, -180, 180);
+  if (latitude === null || longitude === null) return null;
+  return `/map?${new URLSearchParams({
+    near: `${latitude.toFixed(2)},${longitude.toFixed(2)}`,
+    zoom: String(parseBoundedPositiveIntParam(String(zoom), NEARBY_MAP_ZOOM, 18)),
+  })}`;
 }
 
 export function parseTimestampMsParam(raw: RawParam): number | null {

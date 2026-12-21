@@ -17,12 +17,17 @@ import CharCounter, { InputCharCounter } from "@/components/CharCounter";
 import TagsInput from "@/components/TagsInput";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
-import { ListingStatus, type Category, type ListingType } from "@prisma/client";
+import { ListingStatus } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
-import { CATEGORY_VALUES } from "@/lib/categories";
 import { publicListingPath } from "@/lib/publicPaths";
-import { normalizeTag } from "@/lib/tags";
-import { parseJsonArrayField } from "@/lib/formJson";
+import { listingCreationPhotos } from "@/lib/listingPhotoInput";
+import {
+  listingDimensions,
+  listingCategoryInput,
+  listingInventoryInput,
+  listingTagsInput,
+  listingVariantInput,
+} from "@/lib/listingFormInput";
 import { parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
 import {
@@ -30,14 +35,10 @@ import {
   MAX_LISTING_MATERIALS,
   parseListingMaterials,
 } from "@/lib/listingMaterials";
-import {
-  normalizeVariantPriceAdjustCents,
-  validateVariantGroupsForBasePrice,
-} from "@/lib/listingVariants";
+import { validateVariantGroupsForBasePrice } from "@/lib/listingVariants";
 import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import { revalidateFooterMetrosCache } from "@/lib/footerMetros";
 import { backfillEmptyAltTexts } from "@/lib/photoAltTextBackfill";
-import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import { syncGuildMemberListingThreshold } from "@/lib/guildListingThreshold";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
@@ -86,35 +87,9 @@ async function createListing(_prevState: unknown, formData: FormData) {
   const priceCents = parseMoneyInputToCents(formData.get("price"));
 
   // Photos
-  let imageUrls: string[] = [];
-  const json = formData.get("imageUrlsJson");
-  const imageUrlsResult = parseJsonArrayField(json);
-  if (imageUrlsResult.ok) {
-    imageUrls = imageUrlsResult.value.map((value) =>
-      typeof value === "string" ? value.trim() : "",
-    );
-  } else {
-    console.warn("[listing-create] invalid imageUrlsJson:", imageUrlsResult.error);
-  }
-  if (imageUrls.length === 0) {
-    imageUrls = formData.getAll("imageUrls").map(String).filter(Boolean);
-  }
-  // Original (pre-crop) URLs from PhotoManager. Aligned by index with
-  // imageUrls. For new uploads these equal imageUrls (no crop applied
-  // before upload). They diverge once the seller re-crops on the edit
-  // page — re-crop writes a new cropped url and preserves the original
-  // here. We validate the same way as imageUrls (must be first-party
-  // media URLs) so a tampered hidden field can't inject foreign URLs.
-  let imageOriginalUrls: string[] = [];
-  const originalJson = formData.get("imageOriginalUrlsJson");
-  const imageOriginalUrlsResult = parseJsonArrayField(originalJson);
-  if (imageOriginalUrlsResult.ok) {
-    imageOriginalUrls = imageOriginalUrlsResult.value.map((value) =>
-      typeof value === "string" ? value.trim() : "",
-    );
-  } else {
-    console.warn("[listing-create] invalid imageOriginalUrlsJson:", imageOriginalUrlsResult.error);
-  }
+  const photos = listingCreationPhotos(formData);
+  if (!photos.ok) return photos;
+  const { imageUrls, imageOriginalUrls, imageAltTexts } = photos.value;
   const verifiedPhotoPairs = await verifyFirstPartyMediaUrlPairsForUser({
     urls: imageUrls,
     originalUrls: imageOriginalUrls,
@@ -127,19 +102,6 @@ async function createListing(_prevState: unknown, formData: FormData) {
     return { ok: false, error: verifiedPhotoPairs.error };
   }
   const photoPairs = verifiedPhotoPairs.pairs;
-  imageUrls = photoPairs.map((photo) => photo.url);
-
-  // Alt texts (from PhotoManager hidden input)
-  let imageAltTexts: string[] = [];
-  const altJson = formData.get("imageAltTextsJson");
-  const imageAltTextsResult = parseJsonArrayField(altJson);
-  if (imageAltTextsResult.ok) {
-    imageAltTexts = imageAltTextsResult.value.map((value) =>
-      typeof value === "string" ? value : "",
-    );
-  } else {
-    console.warn("[listing-create] invalid imageAltTextsJson:", imageAltTextsResult.error);
-  }
 
   // Meta description
   const metaDescription = truncateText(sanitizeText(String(formData.get("metaDescription") ?? "").trim()), 160) || null;
@@ -150,27 +112,14 @@ async function createListing(_prevState: unknown, formData: FormData) {
   const materials = materialsResult.value;
 
   // Product dimensions (inches — stored directly, separate from packaged dims)
-  const productLengthIn = Number(String(formData.get("productLengthIn") ?? "").trim()) || null;
-  const productWidthIn = Number(String(formData.get("productWidthIn") ?? "").trim()) || null;
-  const productHeightIn = Number(String(formData.get("productHeightIn") ?? "").trim()) || null;
+  const dimensions = listingDimensions(formData);
+  if (!dimensions.ok) return dimensions;
+  const { productLengthIn, productWidthIn, productHeightIn } = dimensions.value;
 
   // Tags
-  let tags: string[] = [];
-  const tagsJson = formData.get("tagsJson");
-  const tagsResult = parseJsonArrayField(tagsJson);
-  if (tagsResult.ok) {
-    const set = new Set<string>();
-    for (const raw of tagsResult.value) {
-      if (typeof raw !== "string") continue;
-      const t = normalizeTag(raw);
-      if (!t) continue;
-      if (set.size >= 10) break;
-      set.add(t);
-    }
-    tags = Array.from(set);
-  } else {
-    console.warn("[listing-create] invalid tagsJson:", tagsResult.error);
-  }
+  const tagInput = listingTagsInput(formData);
+  if (!tagInput.ok) return tagInput;
+  const tags = tagInput.value;
 
   // Sellers use inches/pounds; the database and shipping providers use cm/grams.
   const packageResult = parseListingPackageInput({
@@ -187,16 +136,14 @@ async function createListing(_prevState: unknown, formData: FormData) {
     packagedWeightGrams,
   } = packageResult.value;
 
-  // Category
-  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
-  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
+  const categoryInput = listingCategoryInput(formData);
+  if (!categoryInput.ok) return categoryInput;
+  const category = categoryInput.value;
 
   // Listing type & inventory
-  const listingTypeRaw = String(formData.get("listingType") ?? "MADE_TO_ORDER");
-  const listingType: ListingType = listingTypeRaw === "IN_STOCK" ? "IN_STOCK" : "MADE_TO_ORDER";
-  const stockQuantityRaw = parseInt(String(formData.get("stockQuantity") ?? ""), 10);
-  const stockQuantity = listingType === "IN_STOCK" && Number.isFinite(stockQuantityRaw) && stockQuantityRaw > 0
-    ? stockQuantityRaw : null;
+  const inventory = listingInventoryInput(formData);
+  if (!inventory.ok) return inventory;
+  const { listingType, stockQuantity } = inventory.value;
   const shipsWithinDaysResult = listingType === "IN_STOCK"
     ? parseListingFulfillmentDays(formData.get("shipsWithinDays"), "Ships-within time")
     : { ok: true as const, value: null };
@@ -215,43 +162,17 @@ async function createListing(_prevState: unknown, formData: FormData) {
   const processingTimeMinDays = processingTimeMinDaysResult.value;
   const processingTimeMaxDays = processingTimeMaxDaysResult.value;
 
-  // Variants (up to 3 groups × 10 options)
-  let variantGroups: Array<{
-    name: string;
-    options: Array<{ label: string; priceAdjustCents: number; inStock: boolean }>;
-  }> = [];
-  const variantsJson = formData.get("variantGroupsJson");
-  if (typeof variantsJson === "string" && variantsJson.length > 2) {
-    try {
-      const parsed = JSON.parse(variantsJson);
-      if (Array.isArray(parsed)) {
-        variantGroups = parsed.slice(0, 3).map((g: Record<string, unknown>) => ({
-          name: truncateText(sanitizeText(String(g.name ?? "")), 50),
-          options: (Array.isArray(g.options) ? g.options : []).slice(0, 10).map((o: Record<string, unknown>) => ({
-            label: truncateText(sanitizeText(String(o.label ?? "")), 50),
-            priceAdjustCents: normalizeVariantPriceAdjustCents(o.priceAdjustCents),
-            inStock: Boolean(o.inStock ?? true),
-          })),
-        })).filter((g) => g.name && g.options.some((o) => o.label));
-      }
-    } catch { /* invalid JSON — skip variants */ }
-  }
+  const options = listingVariantInput(formData);
+  if (!options.ok) return options;
+  const variantGroups = options.value;
 
   if (!title || !imageUrls.length || priceCents === null || priceCents <= 0) {
     return { ok: false, error: "Please fill title, price, and upload at least one photo." };
   }
-  if (priceCents < 0) return { ok: false, error: "Price cannot be negative." };
   const priceMaxError = listingPriceMaxError(priceCents);
   if (priceMaxError) return { ok: false, error: priceMaxError };
   const variantPriceError = validateVariantGroupsForBasePrice(variantGroups, priceCents);
   if (variantPriceError) return { ok: false, error: variantPriceError };
-  if (listingType === "IN_STOCK" && stockQuantity === null) {
-    return { ok: false, error: "In-stock listings need a stock quantity greater than zero." };
-  }
-  if (stockQuantity !== null && stockQuantity < 0) return { ok: false, error: "Stock quantity cannot be negative." };
-  if (stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY) {
-    return { ok: false, error: `Stock quantity cannot exceed ${MAX_MANUAL_STOCK_QUANTITY}.` };
-  }
   const processingWindowError = listingProcessingWindowError(processingTimeMinDays, processingTimeMaxDays);
   if (processingWindowError) return { ok: false, error: processingWindowError };
 

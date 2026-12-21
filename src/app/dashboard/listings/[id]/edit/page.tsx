@@ -11,13 +11,17 @@ import EditPhotoGrid from "@/components/EditPhotoGrid";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
 import TagsInput from "@/components/TagsInput";
-import { ListingStatus, type Category, type ListingType } from "@prisma/client";
-import { CATEGORY_VALUES } from "@/lib/categories";
+import { ListingStatus, type ListingType } from "@prisma/client";
 import { sanitizeText, sanitizeRichText, truncateText } from "@/lib/sanitize";
 import { publicListingPath } from "@/lib/publicPaths";
-import { normalizeTag } from "@/lib/tags";
 import { listingEditBlockReason } from "@/lib/listingEditState";
-import { parseJsonArrayField } from "@/lib/formJson";
+import {
+  listingDimensions,
+  listingCategoryInput,
+  listingInventoryInput,
+  listingTagsInput,
+  listingVariantInput,
+} from "@/lib/listingFormInput";
 import { parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
 import {
@@ -25,17 +29,13 @@ import {
   MAX_LISTING_MATERIALS,
   parseListingMaterials,
 } from "@/lib/listingMaterials";
-import {
-  normalizeVariantPriceAdjustCents,
-  validateVariantGroupsForBasePrice,
-} from "@/lib/listingVariants";
+import { validateVariantGroupsForBasePrice } from "@/lib/listingVariants";
 import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import { isFirstPartyMediaUrlForUser } from "@/lib/urlValidation";
 import { filterVerifiedFirstPartyMediaUrlsForUser } from "@/lib/uploadPersistenceVerification";
 import { syncListingDirectUploadReferences } from "@/lib/directUploadLifecycle";
 import { expireOpenCheckoutSessionsForListing } from "@/lib/checkoutSessionExpiry";
 import { listingMutationRatelimit, safeRateLimit } from "@/lib/ratelimit";
-import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import { logServerError } from "@/lib/serverErrorLogger";
 import type { Metadata } from "next";
 import { randomUUID } from "node:crypto";
@@ -72,19 +72,6 @@ function queueCheckoutSessionExpiryForListing(listingId: string, sellerId: strin
     }),
   );
 }
-
-const toFloat = (v: unknown) => {
-  const s = typeof v === "string" ? v.trim() : v;
-  if (s === "" || s === undefined) return null;
-  const n = parseFloat(String(s));
-  return Number.isFinite(n) ? n : null;
-};
-const toInt = (v: unknown) => {
-  const s = typeof v === "string" ? v.trim() : v;
-  if (s === "" || s === undefined) return null;
-  const n = parseInt(String(s), 10);
-  return Number.isFinite(n) ? n : null;
-};
 
 function normalizeVariantGroupsForCompare(
   groups: ReadonlyArray<{
@@ -209,22 +196,9 @@ async function updateListing(
   const priceCents = parseMoneyInputToCents(formData.get("price"));
 
   // Tags
-  let tags: string[] = [];
-  const tagsJson = formData.get("tagsJson");
-  const tagsResult = parseJsonArrayField(tagsJson);
-  if (tagsResult.ok) {
-    const set = new Set<string>();
-    for (const raw of tagsResult.value) {
-      if (typeof raw !== "string") continue;
-      const t = normalizeTag(raw);
-      if (!t) continue;
-      if (set.size >= 10) break;
-      set.add(t);
-    }
-    tags = Array.from(set);
-  } else {
-    console.warn("[listing-edit] invalid tagsJson:", tagsResult.error);
-  }
+  const tagInput = listingTagsInput(formData);
+  if (!tagInput.ok) return tagInput;
+  const tags = tagInput.value;
 
   // Match create: sellers edit inches/pounds while storage remains cm/grams.
   const packageResult = parseListingPackageInput({
@@ -241,16 +215,14 @@ async function updateListing(
     packagedWeightGrams,
   } = packageResult.value;
 
-  // Category
-  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
-  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
+  const categoryInput = listingCategoryInput(formData);
+  if (!categoryInput.ok) return categoryInput;
+  const category = categoryInput.value;
 
   // Listing type & inventory
-  const listingTypeRaw = String(formData.get("listingType") ?? "MADE_TO_ORDER");
-  const listingType: ListingType = listingTypeRaw === "IN_STOCK" ? "IN_STOCK" : "MADE_TO_ORDER";
-  const stockQuantityRaw = toInt(formData.get("stockQuantity"));
-  const stockQuantity = listingType === "IN_STOCK" && stockQuantityRaw != null && stockQuantityRaw > 0
-    ? stockQuantityRaw : null;
+  const inventory = listingInventoryInput(formData, stockContext.listingType);
+  if (!inventory.ok) return inventory;
+  const { listingType, stockQuantity } = inventory.value;
   const shipsWithinDaysResult = listingType === "IN_STOCK"
     ? parseListingFulfillmentDays(formData.get("shipsWithinDays"), "Ships-within time")
     : { ok: true as const, value: null };
@@ -278,31 +250,14 @@ async function updateListing(
   const materials = materialsResult.value;
 
   // Product dimensions (inches)
-  const productLengthIn = toFloat(formData.get("productLengthIn"));
-  const productWidthIn = toFloat(formData.get("productWidthIn"));
-  const productHeightIn = toFloat(formData.get("productHeightIn"));
+  const dimensions = listingDimensions(formData);
+  if (!dimensions.ok) return dimensions;
+  const { productLengthIn, productWidthIn, productHeightIn } = dimensions.value;
 
   // Variants
-  let variantGroups: Array<{
-    name: string;
-    options: Array<{ label: string; priceAdjustCents: number; inStock: boolean }>;
-  }> = [];
-  const variantsJson = formData.get("variantGroupsJson");
-  if (typeof variantsJson === "string" && variantsJson.length > 2) {
-    try {
-      const parsed = JSON.parse(variantsJson);
-      if (Array.isArray(parsed)) {
-        variantGroups = parsed.slice(0, 3).map((g: Record<string, unknown>) => ({
-          name: truncateText(sanitizeText(String(g.name ?? "")), 50),
-          options: (Array.isArray(g.options) ? g.options : []).slice(0, 10).map((o: Record<string, unknown>) => ({
-            label: truncateText(sanitizeText(String(o.label ?? "")), 50),
-            priceAdjustCents: normalizeVariantPriceAdjustCents(o.priceAdjustCents),
-            inStock: Boolean(o.inStock ?? true),
-          })),
-        })).filter((g) => g.name && g.options.some((o) => o.label));
-      }
-    } catch { /* skip */ }
-  }
+  const options = listingVariantInput(formData);
+  if (!options.ok) return options;
+  const variantGroups = options.value;
 
   if (!title || priceCents === null || priceCents <= 0) {
     return { ok: false, error: "Please provide a valid title and price." };
@@ -311,13 +266,6 @@ async function updateListing(
   if (priceMaxError) return { ok: false, error: priceMaxError };
   const variantPriceError = validateVariantGroupsForBasePrice(variantGroups, priceCents);
   if (variantPriceError) return { ok: false, error: variantPriceError };
-  if (listingType === "IN_STOCK" && stockContext.listingType !== listingType && stockQuantity === null) {
-    return { ok: false, error: "In-stock listings need a stock quantity greater than zero." };
-  }
-  if (stockQuantity !== null && stockQuantity < 0) return { ok: false, error: "Stock quantity cannot be negative." };
-  if (stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY) {
-    return { ok: false, error: `Stock quantity cannot exceed ${MAX_MANUAL_STOCK_QUANTITY}.` };
-  }
   const processingWindowError = listingProcessingWindowError(processingTimeMinDays, processingTimeMaxDays);
   if (processingWindowError) return { ok: false, error: processingWindowError };
 

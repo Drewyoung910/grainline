@@ -12,7 +12,10 @@ import FavoriteButton from "@/components/FavoriteButton";
 import DynamicMapCard from "@/components/DynamicMapCard";
 import type { Metadata } from "next";
 import ReviewsSection from "@/components/ReviewsSection";
-import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
+import {
+  LISTING_REVIEW_MAX_PAGE,
+  parseBoundedPositiveIntParam,
+} from "@/lib/queryParams";
 import { getBlockedUserIdsFor } from "@/lib/blocks";
 import ListingPurchasePanel from "@/components/ListingPurchasePanel";
 import ListingViewTracker from "@/components/ListingViewTracker";
@@ -184,7 +187,11 @@ export default async function ListingPage({
 
   const sp = await searchParams;
   const sortKey = (["top", "new", "rating", "photos"] as const).find((key) => key === sp.rsort) ?? "top";
-  const reviewPage = parseBoundedPositiveIntParam(sp.rpage, 1, 1000);
+  const reviewPage = parseBoundedPositiveIntParam(
+    sp.rpage,
+    1,
+    LISTING_REVIEW_MAX_PAGE,
+  );
   const editingMine = sp.redit === "1";
 
   const { userId, sessionId } = await auth();
@@ -899,6 +906,7 @@ export default async function ListingPage({
         viewerIsSeller={viewerIsSeller}
         initialSort={sortKey}
         initialPage={reviewPage}
+        sellerPreview={isPreview && viewerIsSeller}
         edit={editingMine}
         blockedUserIds={blockedUserIds.size > 0 ? [...blockedUserIds] : undefined}
         staffPreview={staffPreview}

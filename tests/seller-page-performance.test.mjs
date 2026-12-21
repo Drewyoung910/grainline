@@ -58,8 +58,8 @@ describe("seller public page query guardrails", () => {
       customerPhotosPage,
       /const requestedPhotoPage = await listingPublicCustomerPhotoPage\(\s*meId,\s*seller\.id,\s*\(requestedPage - 1\) \* PAGE_SIZE,\s*PAGE_SIZE,\s*\)/,
     );
-    assert.match(customerPhotosPage, /const totalCount = requestedPhotoPage\.total/);
-    assert.match(customerPhotosPage, /\? requestedPhotoPage\.photos/);
+    assert.match(customerPhotosPage, /const result = page === requestedPage\s*\? requestedPhotoPage\s*: await listingPublicCustomerPhotoPage\(/);
+    assert.match(customerPhotosPage, /const \{ total: totalCount, photos \} = result/);
     assert.doesNotMatch(customerPhotosPage, /prisma\.reviewPhoto\.(?:count|findMany)\(/);
     assert.match(sellerPage, /href=\{\`\$\{publicSellerPath\(seller\.id, seller\.displayName\)\}\/customer-photos`\}/);
     assert.doesNotMatch(sellerPage, /href=\{`\/seller\/\$\{seller\.id\}\/customer-photos`\}/);
@@ -96,14 +96,14 @@ describe("seller public page query guardrails", () => {
     assert.match(sellerShopPage, /const tag = normalizeTag\(sp\.tag\)/);
     assert.match(sellerShopPage, /const tagFilter = tag \? \{ tags: \{ has: tag \} \} : \{\}/);
     assert.match(sellerShopPage, /publicListingWhere\(\{ sellerId, \.\.\.categoryFilter, \.\.\.tagFilter \}\)/);
-    assert.match(sellerShopPage, /if \(t\) params\.set\("tag", t\)/);
+    assert.match(sellerShopPage, /if \(next\.tag\) params\.set\("tag", next\.tag\)/);
     assert.match(sellerShopPage, /Tagged: \{tag\.replace/);
     assert.match(sellerShopPage, /Clear tag/);
     assert.match(sellerShopPage, /text-neutral-700 underline hover:text-neutral-900[\s\S]{0,120}Clear tag/);
     assert.doesNotMatch(sellerShopPage, /text-amber-700[\s\S]{0,120}Clear tag/);
     assert.doesNotMatch(sellerShopPage, /Clear tag[\s\S]{0,120}text-amber-700/);
-    assert.match(sortSelect, /tag: string \| null/);
-    assert.match(sortSelect, /if \(tag\) params\.set\("tag", tag\)/);
+    assert.match(sortSelect, /links: Record<LocationBrowseSort, string>/);
+    assert.doesNotMatch(sortSelect, /new URLSearchParams|publicSellerShopPath/);
   });
 
   it("keeps public sold and shipping-speed stats behind a cross-request cache", () => {

@@ -217,7 +217,7 @@ describe("R49 account-state route guardrails", () => {
     assert.match(savedSearchRoute, /function normalizeSavedSearchTags/);
     assert.match(
       savedSearchRoute,
-      /normalizeTags\(tags \?\? \[\], 20\)\.sort\(\(a, b\) => a\.localeCompare\(b\)\)/,
+      /normalizeTags\(tags \?\? \[\], DEFAULT_MAX_TAGS \+ 1\)\.sort\(\(a, b\) => a\.localeCompare\(b\)\)/,
     );
     assert.match(
       savedSearchRoute,
