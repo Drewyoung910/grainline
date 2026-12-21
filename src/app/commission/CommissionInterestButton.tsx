@@ -41,7 +41,11 @@ export default function CommissionInterestButton({ requestId, initialInterested 
         return;
       }
       const conversationId = messageRouteId(data?.conversationId);
-      if (!conversationId || typeof data?.alreadyInterested !== "boolean") {
+      if (
+        res.redirected
+        || !conversationId
+        || typeof data?.alreadyInterested !== "boolean"
+      ) {
         setError("We couldn’t confirm your interest. Check Messages or try again.");
         return;
       }

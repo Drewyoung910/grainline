@@ -75,6 +75,16 @@ test("commission interest navigates only with the exact durable receipt", async 
   await render().props.children[0].props.onClick();
   assert.deepEqual(navigation, ["/messages/thread"]);
   assert.equal(render().props.href, "/messages/thread");
+
+  state.reset();
+  globalThis.fetch = async () => {
+    const redirected = Response.json({ conversationId: "other", alreadyInterested: true });
+    Object.defineProperty(redirected, "redirected", { value: true });
+    return redirected;
+  };
+  await render().props.children[0].props.onClick();
+  assert.deepEqual(navigation, ["/messages/thread"]);
+  assert.equal(render().props.children[1].props.role, "alert");
 });
 
 test("final commission decisions stay disabled until an exact outcome is known", async (t) => {
@@ -149,6 +159,41 @@ test("a definite commission refusal reports the server error and remains retryab
     ["A maker must express interest first.", "error"],
     ["A maker must express interest first.", "error"],
   ]);
+});
+
+test("only the commission route's exact conflict is treated as a terminal state", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  });
+
+  globalThis.window = { confirm: () => true, location: { reload() {} } };
+  const state = stateHooks();
+  globalThis.fetch = async () => Response.json(
+    { error: "Temporary conflict" },
+    { status: 409 },
+  );
+  const Button = loadWithStubs("src/app/commission/[param]/MarkStatusButtons.tsx", {
+    react: state.hooks,
+    "react/jsx-runtime": { ...jsx, jsxs: jsx.jsx, Fragment: "fragment" },
+    "next/navigation": { useRouter: () => ({ refresh() {} }) },
+    "@/components/Toast": { useToast: () => ({ toast() {} }) },
+  }).default;
+  const render = () => state.rerender(() => Button({ requestId: "brief" }));
+
+  await render().props.children[1].props.onClick();
+  assert.match(render().props.children[0], /couldn’t confirm/i);
+
+  state.reset();
+  globalThis.fetch = async () => Response.json(
+    { error: "Commission request is no longer open" },
+    { status: 409 },
+  );
+  await render().props.children[1].props.onClick();
+  assert.match(render().props.children[0], /no longer open/i);
 });
 
 test("saved posts accept only the requested server-confirmed state", async (t) => {

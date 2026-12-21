@@ -47,7 +47,10 @@ export default function MarkStatusButtons({ requestId }: { requestId: string }) 
         setLoading(null);
         return;
       }
-      if (res.status === 409) {
+      if (
+        res.status === 409
+        && data?.error === "Commission request is no longer open"
+      ) {
         setOutcome("This request is no longer open.");
       } else if (
         res.ok
