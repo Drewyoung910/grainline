@@ -149,7 +149,9 @@ describe("durable checkout stock reservation guardrails", () => {
     ]) {
       const route = source(routePath);
       const outerCatch = route.slice(route.lastIndexOf("} catch (err: unknown)"));
-      const expireIndex = outerCatch.indexOf("stripe.checkout.sessions.expire(createdCheckoutSessionId)");
+      const expireIndex = outerCatch.indexOf(
+        "expireCreatedCheckoutSession(createdCheckoutSessionId, providerDeadline)",
+      );
       const safetyDecisionIndex = outerCatch.indexOf("const reservationCanBeRestored");
       const buyerRestoreIndex = outerCatch.indexOf("restoreBuyerExpiredCheckoutStockOnce({");
 
