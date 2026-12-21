@@ -346,8 +346,11 @@ describe("public query determinism", () => {
     assert.match(authorPage, /skip: \(page - 1\) \* AUTHOR_POST_PAGE_SIZE/);
     assert.doesNotMatch(authorPage, /if \(page > totalPages\) return notFound\(\)/);
 
-    assert.match(customerPhotosPage, /const requestedPage = parseBoundedPositiveIntParam\(sp\.page, 1, 500\)/);
-    assert.match(customerPhotosPage, /const page = Math\.min\(requestedPage, totalPages\)/);
+    assert.match(customerPhotosPage, /const MAX_PAGE = 500/);
+    assert.match(customerPhotosPage, /const requestedPage = parseBoundedPositiveIntParam\(sp\.page, 1, MAX_PAGE\)/);
+    assert.match(customerPhotosPage, /const lastPage = Math\.min\([\s\S]*MAX_PAGE,[\s\S]*Math\.ceil\(requestedPhotoPage\.total \/ PAGE_SIZE\),[\s\S]*\)/);
+    assert.match(customerPhotosPage, /const page = Math\.min\(requestedPage, lastPage\)/);
+    assert.match(customerPhotosPage, /const totalPages = Math\.min\(MAX_PAGE, Math\.ceil\(totalCount \/ PAGE_SIZE\)\)/);
     assert.match(customerPhotosPage, /listingPublicCustomerPhotoPage\(\s*meId,\s*seller\.id,\s*\(requestedPage - 1\) \* PAGE_SIZE,\s*PAGE_SIZE/);
     assert.match(customerPhotosPage, /listingPublicCustomerPhotoPage\(\s*meId,\s*seller\.id,\s*\(page - 1\) \* PAGE_SIZE,\s*PAGE_SIZE/);
     assert.match(listingPreparation, /ORDER BY eligible\."reviewCreatedAt" DESC, eligible\.id DESC/);

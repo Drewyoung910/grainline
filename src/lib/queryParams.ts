@@ -2,6 +2,8 @@
 // expects one string, so the first value wins.
 type RawParam = string | string[] | null | undefined;
 
+export const LISTING_REVIEW_MAX_PAGE = 1000;
+
 function firstParam(raw: RawParam): string {
   return (Array.isArray(raw) ? raw[0] : raw) ?? "";
 }

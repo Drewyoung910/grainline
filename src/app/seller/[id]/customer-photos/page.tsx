@@ -13,6 +13,7 @@ import CustomerPhotosGallery from "@/components/CustomerPhotosGallery";
 import { ChevronRight } from "@/components/icons";
 
 const PAGE_SIZE = 24;
+const MAX_PAGE = 500;
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -38,7 +39,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function CustomerPhotosPage({ params, searchParams }: Props) {
   const { id } = await params;
   const sp = await searchParams;
-  const requestedPage = parseBoundedPositiveIntParam(sp.page, 1, 500);
+  const requestedPage = parseBoundedPositiveIntParam(sp.page, 1, MAX_PAGE);
   const sellerId = extractRouteId(id);
 
   const { userId } = await auth();
@@ -63,39 +64,49 @@ export default async function CustomerPhotosPage({ params, searchParams }: Props
     (requestedPage - 1) * PAGE_SIZE,
     PAGE_SIZE,
   );
-  const totalCount = requestedPhotoPage.total;
+  if (requestedPhotoPage.total === 0) return notFound();
 
-  // Empty state: redirect back to seller profile if no photos exist
-  if (totalCount === 0) {
-    return notFound();
-  }
-
-  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
-  const page = Math.min(requestedPage, totalPages);
-  const photos = page === requestedPage
-    ? requestedPhotoPage.photos
-    : (await listingPublicCustomerPhotoPage(
+  // A shared link can outlive photos that were removed. Retry once at the
+  // last reachable page and then trust that read's own count, rather than
+  // pairing new rows with the stale first count.
+  const lastPage = Math.min(
+    MAX_PAGE,
+    Math.ceil(requestedPhotoPage.total / PAGE_SIZE),
+  );
+  const page = Math.min(requestedPage, lastPage);
+  const result = page === requestedPage
+    ? requestedPhotoPage
+    : await listingPublicCustomerPhotoPage(
         meId,
         seller.id,
         (page - 1) * PAGE_SIZE,
         PAGE_SIZE,
-      )).photos;
+      );
+  const { total: totalCount, photos } = result;
+  if (totalCount === 0) return notFound();
+  const totalPages = Math.min(MAX_PAGE, Math.ceil(totalCount / PAGE_SIZE));
   const currentSeller = await sellerPublicCustomerPhotoHeader(meId, sellerId);
   if (!currentSeller?.publicPhotosEligible) return notFound();
+  const currentShopPath = publicSellerPath(
+    currentSeller.id,
+    currentSeller.displayName,
+  );
+  const photoPageHref = (nextPage: number) =>
+    `${currentShopPath}/customer-photos${nextPage > 1 ? `?page=${nextPage}` : ""}`;
 
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
       <div className="mb-8">
         <Link
-          href={publicSellerPath(seller.id, seller.displayName)}
+          href={currentShopPath}
           className="text-sm font-semibold text-neutral-800 underline-offset-4 hover:underline inline-flex items-center gap-1"
         >
-          ← Back to {seller.displayName}
+          ← Back to {currentSeller.displayName}
         </Link>
         <h1 className="font-display text-3xl sm:text-4xl font-bold mt-3">Customer photos</h1>
         <p className="text-neutral-600 mt-1">
           {totalCount.toLocaleString("en-US")} {totalCount === 1 ? "photo" : "photos"} from buyers of{" "}
-          {seller.displayName}&apos;s pieces.
+          {currentSeller.displayName}&apos;s pieces.
         </p>
       </div>
 
@@ -109,11 +120,19 @@ export default async function CustomerPhotosPage({ params, searchParams }: Props
         }))}
       />
 
-      {totalPages > 1 && (
+      {photos.length === 0 || page > totalPages ? (
+        <p role="status" className="text-sm text-neutral-600">
+          The gallery changed while you were browsing.{" "}
+          <Link href={photoPageHref(1)} className="underline">
+            Return to the first page
+          </Link>
+        </p>
+      ) : totalPages > 1 ? (
         <nav className="mt-10 flex items-center justify-center gap-4 text-sm" aria-label="Pagination">
           {page > 1 ? (
             <Link
-              href={page === 2 ? `/seller/${id}/customer-photos` : `/seller/${id}/customer-photos?page=${page - 1}`}
+              href={photoPageHref(page - 1)}
+              rel="prev"
               className="rounded-md border border-neutral-300 px-4 py-2 hover:bg-neutral-50"
             >
               ← Previous
@@ -126,7 +145,8 @@ export default async function CustomerPhotosPage({ params, searchParams }: Props
           </span>
           {page < totalPages ? (
             <Link
-              href={`/seller/${id}/customer-photos?page=${page + 1}`}
+              href={photoPageHref(page + 1)}
+              rel="next"
               className="group inline-flex items-center gap-1 rounded-md border border-neutral-300 px-4 py-2 hover:bg-neutral-50"
             >
               Next
@@ -139,7 +159,7 @@ export default async function CustomerPhotosPage({ params, searchParams }: Props
             </span>
           )}
         </nav>
-      )}
+      ) : null}
     </main>
   );
 }

@@ -58,8 +58,8 @@ describe("seller public page query guardrails", () => {
       customerPhotosPage,
       /const requestedPhotoPage = await listingPublicCustomerPhotoPage\(\s*meId,\s*seller\.id,\s*\(requestedPage - 1\) \* PAGE_SIZE,\s*PAGE_SIZE,\s*\)/,
     );
-    assert.match(customerPhotosPage, /const totalCount = requestedPhotoPage\.total/);
-    assert.match(customerPhotosPage, /\? requestedPhotoPage\.photos/);
+    assert.match(customerPhotosPage, /const result = page === requestedPage\s*\? requestedPhotoPage\s*: await listingPublicCustomerPhotoPage\(/);
+    assert.match(customerPhotosPage, /const \{ total: totalCount, photos \} = result/);
     assert.doesNotMatch(customerPhotosPage, /prisma\.reviewPhoto\.(?:count|findMany)\(/);
     assert.match(sellerPage, /href=\{\`\$\{publicSellerPath\(seller\.id, seller\.displayName\)\}\/customer-photos`\}/);
     assert.doesNotMatch(sellerPage, /href=\{`\/seller\/\$\{seller\.id\}\/customer-photos`\}/);

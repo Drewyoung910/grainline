@@ -1,5 +1,6 @@
 // src/components/ReviewsSection.tsx
 import { prisma } from "@/lib/db";
+import { LISTING_REVIEW_MAX_PAGE } from "@/lib/queryParams";
 import ReviewComposer from "@/components/ReviewComposer";
 import { HelpfulButton, ReviewsAnchorScroll, SellerReplyForm } from "@/components/ReviewItemClient";
 import Link from "next/link";
@@ -163,6 +164,7 @@ export default async function ReviewsSection({
   edit = false, // ?redit=1 toggles edit UI
   blockedUserIds,
   staffPreview = false,
+  sellerPreview = false,
 }: {
   listingId: string;
   listingTitle?: string | null;
@@ -171,6 +173,7 @@ export default async function ReviewsSection({
   sellerAvatarUrl: string | null;
   viewerIsSeller: boolean;
   staffPreview?: boolean;
+  sellerPreview?: boolean;
   initialSort?: "top" | "new" | "rating" | "photos";
   // ?rpage=N. Reviews past the first page stay reachable, so the maker can
   // still find and answer an older review.
@@ -261,7 +264,10 @@ export default async function ReviewsSection({
     ...(mine ? { id: { not: mine.id } } : {}),
   };
   const othersCount = await prisma.review.count({ where: othersWhere });
-  const reviewPageCount = Math.max(1, Math.ceil(othersCount / LISTING_REVIEW_DISPLAY_LIMIT));
+  const reviewPageCount = Math.min(
+    LISTING_REVIEW_MAX_PAGE,
+    Math.max(1, Math.ceil(othersCount / LISTING_REVIEW_DISPLAY_LIMIT)),
+  );
   const reviewPage = Math.min(Math.max(1, Math.floor(initialPage) || 1), reviewPageCount);
   const others = await prisma.review.findMany({
     where: othersWhere,
@@ -285,10 +291,14 @@ export default async function ReviewsSection({
   }
 
   // Link builders (always target listing path + #reviews)
-  // Staff reviewing a hidden or held listing arrive with ?preview=admin; keep
-  // it on these links or the next page no longer uses the staff read and 404s.
-  // The server still re-checks role, account and PIN on every request.
-  const previewQuery = staffPreview ? "&preview=admin" : "";
+  // Keep the route-authorized staff or seller preview on navigation links or
+  // hidden listings 404 on the next review page. The listing route rechecks
+  // staff role/account/PIN or seller ownership on every request.
+  const previewQuery = staffPreview
+    ? "&preview=admin"
+    : sellerPreview && viewerIsSeller
+      ? "&preview=1"
+      : "";
   const sortHref = (k: "top" | "new" | "rating" | "photos", keepEdit = false) =>
     `${basePath}?rsort=${k}${keepEdit && edit ? `&redit=1` : ""}${previewQuery}#reviews`;
 
