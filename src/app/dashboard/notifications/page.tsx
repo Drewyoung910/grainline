@@ -22,21 +22,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
-import {
-  Bell,
-  Package,
-  MessageCircle,
-  Heart,
-  BookOpen,
-  Commission,
-  CustomWork,
-  AlertTriangle,
-  CheckCircle,
-  XCircle,
-  Star,
-  User,
-} from "@/components/icons";
-import type { NotificationType } from "@prisma/client";
+import { notificationIcon } from "@/components/notificationIcon";
 import LocalDate from "@/components/LocalDate";
 import NotificationPageLink from "@/components/NotificationPageLink";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
@@ -69,51 +55,6 @@ function notificationsHref(filter: string, page = 1) {
   if (page > 1) params.set("page", String(page));
   const query = params.toString();
   return query ? `/dashboard/notifications?${query}` : "/dashboard/notifications";
-}
-
-function typeIcon(type: NotificationType) {
-  switch (type) {
-    case "NEW_ORDER":
-    case "ORDER_SHIPPED":
-    case "ORDER_DELIVERED":
-      return { Icon: Package, color: "text-green-600" };
-    case "NEW_MESSAGE":
-    case "CASE_MESSAGE":
-      return { Icon: MessageCircle, color: "text-blue-600" };
-    case "NEW_FAVORITE":
-      return { Icon: Heart, color: "text-red-500" };
-    case "CUSTOM_ORDER_REQUEST":
-    case "CUSTOM_ORDER_LINK":
-      return { Icon: CustomWork, color: "text-amber-700" };
-    case "COMMISSION_INTEREST":
-      return { Icon: Commission, color: "text-teal-600" };
-    // Good news shouldn't wear a warning sign.
-    case "CASE_RESOLVED":
-    case "REFUND_ISSUED":
-      return { Icon: CheckCircle, color: "text-green-700" };
-    case "CASE_OPENED":
-    case "ACCOUNT_WARNING":
-    case "LISTING_FLAGGED_BY_USER":
-    case "PAYMENT_DISPUTE":
-      return { Icon: AlertTriangle, color: "text-amber-500" };
-    case "VERIFICATION_APPROVED":
-      return { Icon: CheckCircle, color: "text-green-600" };
-    case "VERIFICATION_REJECTED":
-    case "PAYOUT_FAILED":
-      return { Icon: XCircle, color: "text-red-500" };
-    case "BACK_IN_STOCK":
-    case "LOW_STOCK":
-      return { Icon: Bell, color: "text-neutral-500" };
-    case "NEW_REVIEW":
-      return { Icon: Star, color: "text-amber-500" };
-    case "NEW_BLOG_COMMENT":
-    case "BLOG_COMMENT_REPLY":
-      return { Icon: BookOpen, color: "text-neutral-500" };
-    case "NEW_FOLLOWER":
-      return { Icon: User, color: "text-neutral-500" };
-    default:
-      return { Icon: Bell, color: "text-neutral-500" };
-  }
 }
 
 // Says whether the write ran (it can touch zero rows when another tab already
@@ -200,7 +141,7 @@ export default async function NotificationsPage({
       ) : (
         <ul className="divide-y divide-neutral-100 card-section overflow-hidden">
           {notifications.map((n) => {
-            const { Icon, color } = typeIcon(n.type);
+            const { Icon, color } = notificationIcon(n.type);
             const path = safeNotificationPath(n.link);
             const rowContent = (
               <>
