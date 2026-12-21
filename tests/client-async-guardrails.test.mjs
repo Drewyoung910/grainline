@@ -407,14 +407,15 @@ describe("client async guardrails", () => {
     assert.doesNotMatch(toast, /<ToastContext\.Provider value=\{\{ toast \}\}>/);
   });
 
-  it("surfaces commission status update failures to the seller", () => {
+  it("surfaces definite commission refusals without inviting an ambiguous retry", () => {
     const markStatusButtons = source("src/app/commission/[param]/MarkStatusButtons.tsx");
 
     assert.match(markStatusButtons, /useToast/);
     assert.match(markStatusButtons, /await res\.json\(\)\.catch\(\(\) => null\)/);
-    assert.match(markStatusButtons, /if \(!res\.ok\) \{/);
-    assert.match(markStatusButtons, /toast\(data\?\.error \?\? "Could not update commission request\.", "error"\)/);
-    assert.match(markStatusButtons, /catch \{[\s\S]*?toast\("Network error\. Please try again\.", "error"\)/);
+    assert.match(markStatusButtons, /res\.status >= 400[\s\S]*?res\.status !== 408[\s\S]*?res\.status !== 409/);
+    assert.match(markStatusButtons, /typeof data\?\.error === "string"/);
+    assert.match(markStatusButtons, /catch \{[\s\S]*?setOutcome\(unconfirmed\)/);
+    assert.match(markStatusButtons, /Keep both actions disabled until the buyer gets a fresh server view/);
   });
 
   it("dismisses the custom-order success dialog before opening its conversation", () => {
