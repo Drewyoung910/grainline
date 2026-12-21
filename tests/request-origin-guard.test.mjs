@@ -289,6 +289,13 @@ describe("request origin guard", () => {
       "safeRateLimit(",
       "tx.review.deleteMany(",
     ]);
+    assertGuardBefore("src/app/api/reviews/route.ts", [
+      "await auth()",
+      "safeRateLimit(",
+      "readBoundedJson(req",
+      "lockReviewEligibleOrderItem(",
+      "tx.review.create(",
+    ]);
     assertHandlerGuardBefore("src/app/api/listings/[id]/notify/route.ts", "export async function POST(", [
       "await auth()",
       "await params",
