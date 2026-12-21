@@ -4,6 +4,8 @@ import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const root = process.env.REVIEW_DISCLOSURE_SOURCE_ROOT ?? process.cwd();
+const { graphemePreviewEnd } = loadWithStubs(resolve(root, "src/lib/textLength.ts"));
+const description = text => ({ text, previewEnd: graphemePreviewEnd(text, 300) });
 const jsx = { jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) };
 function nodes(tree) {
   if (!tree || typeof tree !== "object") return [];
@@ -71,7 +73,7 @@ function fixture(t, path, exportName = "default") {
 
 test("long mobile descriptions expose a stable controlled paragraph through expand/collapse", t => {
   const f = fixture(t, "src/components/DescriptionExpander.tsx"), full = "Oak grain. ".repeat(40);
-  const owner = f.mount({ text: full }), trigger = owner.button("Read more");
+  const owner = f.mount(description(full)), trigger = owner.button("Read more");
   assert.equal(trigger.props["aria-expanded"], false); assert.equal(trigger.props.type, "button");
   const id = trigger.props["aria-controls"]; assert.ok(id);
   assert.equal(text(nodes(owner.tree).find(node => node.props?.id === id)), `${full.slice(0, 300)}…`);
@@ -84,13 +86,25 @@ test("long mobile descriptions expose a stable controlled paragraph through expa
 });
 test("short and exact-limit descriptions still omit an unnecessary control", t => {
   const f = fixture(t, "src/components/DescriptionExpander.tsx");
-  for (const value of ["", "Short description", "x".repeat(300)]) {
-    const owner = f.mount({ text: value }); assert.equal(nodes(owner.tree).some(node => node.type === "button"), false);
+  for (const value of ["", "Short description", "x".repeat(300), "🪵".repeat(300)]) {
+    const owner = f.mount(description(value)); assert.equal(nodes(owner.tree).some(node => node.type === "button"), false);
     assert.ok(nodes(owner.tree).filter(node => node.type === "p").every(node => text(node) === value));
   }
 });
+test("mobile listing previews keep the last visible character intact", t => {
+  const f = fixture(t, "src/components/DescriptionExpander.tsx");
+  for (const glyph of ["🪵", "e\u0301", "👩🏽‍🎨"]) {
+    const start = "x".repeat(299) + glyph;
+    const owner = f.mount(description(start + " oak"));
+    const id = owner.button("Read more").props["aria-controls"];
+    const preview = () => text(nodes(owner.tree).find(node => node.props?.id === id));
+    assert.equal(preview(), start + "…");
+    owner.click("Read more");
+    assert.equal(preview(), start + " oak");
+  }
+});
 test("multiple description instances have distinct IDs that remain stable on rerender", t => {
-  const f = fixture(t, "src/components/DescriptionExpander.tsx"), props = { text: "x".repeat(301) };
+  const f = fixture(t, "src/components/DescriptionExpander.tsx"), props = description("x".repeat(301));
   const first = f.mount(props), second = f.mount(props), id = first.button("Read more").props["aria-controls"];
   assert.ok(id); assert.notEqual(id, second.button("Read more").props["aria-controls"]);
   first.render(); assert.equal(first.button("Read more").props["aria-controls"], id);

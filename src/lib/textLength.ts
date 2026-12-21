@@ -13,3 +13,14 @@ export function isTextWithinCodePointRange(
   const length = codePointLength(value);
   return length >= minimum && length <= maximum;
 }
+
+// Compute the cut point on the server so hydration cannot split the same
+// visible character differently in browsers with another Unicode data set.
+export function graphemePreviewEnd(text: string, limit: number): number {
+  if (text.length <= limit) return text.length;
+  let count = 0;
+  for (const { index } of new Intl.Segmenter("en", { granularity: "grapheme" }).segment(text)) {
+    if (count++ >= limit) return index;
+  }
+  return text.length;
+}
