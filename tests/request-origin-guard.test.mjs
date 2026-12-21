@@ -296,6 +296,13 @@ describe("request origin guard", () => {
       "lockReviewEligibleOrderItem(",
       "tx.review.create(",
     ]);
+    assertGuardBefore("src/app/api/reviews/[id]/reply/route.ts", [
+      "await ctx.params",
+      "await auth()",
+      "safeRateLimit(",
+      "readBoundedJson(req",
+      "sellerOwnerReviewReply(me.id",
+    ]);
     assertHandlerGuardBefore("src/app/api/listings/[id]/notify/route.ts", "export async function POST(", [
       "await auth()",
       "await params",

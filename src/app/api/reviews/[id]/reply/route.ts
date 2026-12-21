@@ -19,6 +19,7 @@ import {
   sellerOwnerReviewReply,
 } from "@/lib/sellerProfileOwnerAccess";
 import { listingActorReviewContexts } from "@/lib/listingReviewHistoryAccess";
+import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const ReplySchema = z.object({
   text: z.string().min(1).max(2000),
