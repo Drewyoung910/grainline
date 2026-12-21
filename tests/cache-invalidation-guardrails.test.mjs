@@ -110,8 +110,9 @@ describe("public cache invalidation guardrails", () => {
     assert.match(reviewUpdateDelete, /for \(const target of targets\)[\s\S]*try \{[\s\S]*target\.refresh\(\)[\s\S]*source: "review_cache_refresh"/);
     assert.match(
       adminReviewDelete,
-      /listingStaffReferenceTargets\([\s\S]*refreshSellerRatingSummary\(listing\.sellerProfileId, tx\)[\s\S]*revalidateFeaturedMakerCaches\(\)[\s\S]*revalidatePath\(`\/listing\/\$\{review\.listingId\}`\)/,
+      /listingStaffReferenceTargets\([\s\S]*refreshSellerRatingSummary\(listing\.sellerProfileId, tx\)[\s\S]*refreshCommittedAdminReview\([\s\S]*revalidateFeaturedMakerCaches[\s\S]*refreshCommittedAdminReview\([\s\S]*revalidatePath\(`\/listing\/\$\{review\.listingId\}`\)/,
     );
+    assert.match(adminReviewDelete, /try \{\s*refresh\(\);[\s\S]*source: "admin_review_cache_refresh"/);
   });
 
   it("avoids double caching public tag APIs and keeps why-grainline counts fresh", () => {
