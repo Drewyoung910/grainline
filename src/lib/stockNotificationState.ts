@@ -1,7 +1,7 @@
-export function stockNotificationSubscribedFromResponse(value: unknown, fallback: boolean): boolean {
-  if (!value || typeof value !== "object") return fallback;
+export function stockNotificationSubscribedFromResponse(value: unknown): boolean | null {
+  if (!value || typeof value !== "object") return null;
   const subscribed = (value as { subscribed?: unknown }).subscribed;
-  return typeof subscribed === "boolean" ? subscribed : fallback;
+  return typeof subscribed === "boolean" ? subscribed : null;
 }
 
 export function stockNotificationAvailable({

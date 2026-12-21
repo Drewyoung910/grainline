@@ -33,12 +33,12 @@ describe("stock notification response state", () => {
   });
 
   it("trusts the server subscription state when present", () => {
-    assert.equal(stockNotificationSubscribedFromResponse({ subscribed: true }, false), true);
-    assert.equal(stockNotificationSubscribedFromResponse({ subscribed: false }, true), false);
+    assert.equal(stockNotificationSubscribedFromResponse({ subscribed: true }), true);
+    assert.equal(stockNotificationSubscribedFromResponse({ subscribed: false }), false);
   });
 
-  it("falls back to the optimistic state for malformed legacy responses", () => {
-    assert.equal(stockNotificationSubscribedFromResponse({}, true), true);
-    assert.equal(stockNotificationSubscribedFromResponse(null, false), false);
+  it("refuses to invent a subscription state from a malformed response", () => {
+    assert.equal(stockNotificationSubscribedFromResponse({}), null);
+    assert.equal(stockNotificationSubscribedFromResponse(null), null);
   });
 });
