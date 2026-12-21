@@ -1,19 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
-export function DeleteOwnReviewButton({ reviewId }: { reviewId: string }) {
+export function DeleteOwnReviewButton({ reviewId, updatedAt }: { reviewId: string; updatedAt: string }) {
   const [loading, setLoading] = useState(false);
+  const busyRef = useRef(false);
   const router = useRouter();
   const { toast } = useToast();
 
   async function handleDelete() {
+    if (busyRef.current) return;
     if (!confirm("Delete this review? This cannot be undone.")) return;
+    busyRef.current = true;
     setLoading(true);
     try {
-      const res = await fetch(`/api/reviews/${reviewId}`, { method: "DELETE" });
+      const res = await fetch(`/api/reviews/${reviewId}`, {
+        method: "DELETE",
+        headers: { "X-Review-Version": updatedAt },
+      });
       if (!res.ok) {
         let message = "Failed to delete review.";
         try {
@@ -30,6 +36,7 @@ export function DeleteOwnReviewButton({ reviewId }: { reviewId: string }) {
     } catch {
       toast("Network error. Please try again.", "error");
     } finally {
+      busyRef.current = false;
       setLoading(false);
     }
   }

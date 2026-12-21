@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { z } from "zod";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as http from "../src/lib/httpStatus.ts";
+import * as responses from "../src/lib/privateResponse.ts";
+
+const version = new Date(Date.now() - 1000);
+const [a, b, c] = ["a", "b", "c"].map((name) => `https://images.example/${name}`);
+
+function setup() {
+  const review = {
+    id: "r",
+    reviewerId: "buyer",
+    listingId: "desk",
+    createdAt: version,
+    updatedAt: version,
+    reviewerAccountActive: true,
+    sellerReplyAt: null,
+  };
+  const writes = [];
+  const tx = {
+    review: {
+      deleteMany: ({ where }) => {
+        if (review.id !== where.id || where.reviewerId !== review.reviewerId || where.updatedAt !== review.updatedAt) {
+          return { count: 0 };
+        }
+        writes.push("removed");
+        review.id = null;
+        return { count: 1 };
+      },
+      updateMany: ({ where, data }) => {
+        const { createdAt, ...filters } = where;
+        if (review.createdAt < createdAt.gte || Object.entries(filters).some(([key, value]) => review[key] !== value)) {
+          return { count: 0 };
+        }
+        writes.push(data);
+        Object.assign(review, data);
+        return { count: 1 };
+      },
+    },
+    reviewPhoto: Object.fromEntries(["update", "create", "deleteMany"].map((method) => [
+      method,
+      (args) => writes.push({ [method]: args }),
+    ])),
+  };
+  const prisma = {
+    review: { findUnique: () => ({ ...review }) },
+    reviewPhoto: {
+      findMany: () => [a, b].map((url, sortOrder) => ({ id: String(sortOrder), url, sortOrder })),
+    },
+    $transaction: (run) => run(tx),
+  };
+  const { PATCH, DELETE } = loadWithStubs("src/app/api/reviews/[id]/route.ts", {
+    zod: { z },
+    "@/lib/httpStatus": http,
+    "@/lib/privateResponse": responses,
+    "@/lib/db": { prisma },
+    "@clerk/nextjs/server": { auth: () => ({ userId: "clerk" }) },
+    "@/lib/userIdentityAccess": { userClerkGate: () => ({ id: "buyer" }) },
+    "@/lib/requestBody": { readBoundedJson: (request) => request.json() },
+    "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+    "@/lib/listingReviewHistoryAccess": {
+      listingActorReviewContexts: () => [{ listingId: "desk", sellerProfileId: "maker" }],
+    },
+    "@/lib/uploadPersistenceVerification": {
+      filterVerifiedFirstPartyMediaUrlsForUser: ({ urls }) => urls,
+    },
+    "@/lib/directUploadLifecycle": {
+      syncReviewDirectUploadReferences: () => writes.push("sync"),
+    },
+    "@/lib/sellerRatingSummary": {
+      refreshSellerRatingSummary: () => writes.push("summary"),
+    },
+  });
+  const save = (patch = {}) => PATCH(
+    { json: () => ({ ratingX2: 7, expectedUpdatedAt: version.toISOString(), ...patch }) },
+    { params: Promise.resolve({ id: "r" }) },
+  );
+  const remove = (stamp = version.toISOString()) => DELETE(
+    { headers: new Headers(stamp ? { "X-Review-Version": stamp } : {}) },
+    { params: Promise.resolve({ id: "r" }) },
+  );
+  return { review, writes, save, prisma, remove };
+}
+
+test("two tabs can only advance the same review version once", async () => {
+  const { save, writes } = setup();
+  const results = await Promise.all([save(), save({ photos: [a, b] })]);
+  assert.deepEqual(results.map((response) => response.status).sort(), [200, 409]);
+  assert.equal(writes.filter((write) => write === "summary").length, 1);
+  const next = (await results.find((response) => response.ok).json()).updatedAt;
+  assert.ok(Date.parse(next) > +version);
+  assert.equal((await save({ expectedUpdatedAt: next, photos: [a, b] })).status, 200);
+});
+
+test("late replies, expired windows, and inactive reviewers stop all edit side effects", async () => {
+  for (const change of [
+    { sellerReplyAt: new Date() },
+    { createdAt: new Date(0) },
+    { reviewerAccountActive: false },
+  ]) {
+    const { review, writes, save, prisma } = setup();
+    const begin = prisma.$transaction;
+    prisma.$transaction = (run) => {
+      Object.assign(review, change);
+      return begin(run);
+    };
+    assert.equal((await save({ photos: [] })).status, 409);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test("outdated and ambiguous edits do not change reviews", async () => {
+  const { save, writes } = setup();
+  assert.equal((await save({ expectedUpdatedAt: undefined })).status, 428);
+  assert.equal((await save({ expectedUpdatedAt: new Date(0).toISOString() })).status, 409);
+  assert.equal((await save({ photos: [], photoUrls: [a] })).status, 400);
+  assert.equal((await save({ photos: [a, a] })).status, 400);
+  assert.deepEqual(writes, []);
+});
+
+test("photo edits preserve retained IDs and only delete explicitly removed photos", async () => {
+  const { save, writes } = setup();
+  assert.equal((await save({ photos: [b, c] })).status, 200);
+  assert.deepEqual(writes.slice(1), [
+    { update: { where: { id: "1" }, data: { sortOrder: 0 } } },
+    { create: { data: { reviewId: "r", url: c, sortOrder: 1 } } },
+    { deleteMany: { where: { reviewId: "r", id: { in: ["0"] } } } },
+    "sync",
+    "summary",
+  ]);
+});
+
+test("a stale delete cannot remove an edit or reply, even during the transaction", async () => {
+  const { remove, writes, review, prisma } = setup();
+  assert.equal((await remove(null)).status, 428);
+  assert.equal((await remove(new Date(0).toISOString())).status, 409);
+  const begin = prisma.$transaction;
+  prisma.$transaction = (run) => {
+    review.updatedAt = new Date(+version + 1);
+    return begin(run);
+  };
+  assert.equal((await remove()).status, 409);
+  assert.deepEqual(writes, []);
+});
+
+test("two deletes refresh maker ratings exactly once", async () => {
+  const { remove, writes } = setup();
+  const results = await Promise.all([remove(), remove()]);
+  assert.deepEqual(results.map((response) => response.status).sort(), [200, 409]);
+  assert.deepEqual(writes, ["removed", "summary"]);
+});

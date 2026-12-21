@@ -10,6 +10,7 @@ import { appendReviewPhotoUrl, MAX_REVIEW_PHOTOS, normalizeReviewPhotoUrls } fro
 
 type Existing = {
   id: string;
+  updatedAt: string;
   ratingX2: number;               // stored as 2..10
   comment: string | null;
   photos: { id: string; url: string }[];
@@ -79,6 +80,7 @@ export default function ReviewComposer(props: {
     setSubmitting(true);
 
     const payload = editing ? {
+      expectedUpdatedAt: existing!.updatedAt,
       ratingX2,
       comment: comment.trim(),
       photos: normalizeReviewPhotoUrls(photoUrls), // existing PATCH contract

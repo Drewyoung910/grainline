@@ -24,6 +24,7 @@ import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 const ReviewPhotoUrlsSchema = z.array(z.string().url()).max(6).optional();
 
 const ReviewPatchSchema = z.object({
+  expectedUpdatedAt: z.string().datetime().optional(),
   ratingX2: z.number().int().min(2).max(10),
   comment: z.string().max(2000).optional().nullable(),
   photos: ReviewPhotoUrlsSchema,
@@ -61,7 +62,7 @@ export async function PATCH(
     throw e;
   }
   const { ratingX2, comment } = reviewPatchParsed;
-  const photos = reviewPatchParsed.photos ?? reviewPatchParsed.photoUrls ?? [];
+  const photos = reviewPatchParsed.photos ?? reviewPatchParsed.photoUrls;
   const hasCommentUpdate = Object.prototype.hasOwnProperty.call(reviewPatchParsed, "comment");
   if (containsSlur(comment)) {
     return privateJson({ error: SHOP_TEXT_SLUR_MESSAGE }, { status: HTTP_STATUS.BAD_REQUEST });
@@ -88,6 +89,7 @@ export async function PATCH(
       id: true,
       reviewerId: true,
       createdAt: true,
+      updatedAt: true,
       listingId: true,
       sellerReplyAt: true,
     },
@@ -107,12 +109,29 @@ export async function PATCH(
     return privateJson({ error: "Edit window expired" }, { status: HTTP_STATUS.FORBIDDEN });
   }
 
-  const oldPhotos = await prisma.reviewPhoto.findMany({
+  const conflict = () => privateJson(
+    { error: "Your review changed or was locked. Copy your draft and reload to see the latest version." },
+    { status: HTTP_STATUS.CONFLICT },
+  );
+  if (!reviewPatchParsed.expectedUpdatedAt) {
+    return privateJson(
+      { error: "This editor is out of date. Copy your draft and reload before saving." },
+      { status: HTTP_STATUS.PRECONDITION_REQUIRED },
+    );
+  }
+  if (reviewPatchParsed.expectedUpdatedAt !== r.updatedAt.toISOString()) return conflict();
+  if ((reviewPatchParsed.photos && reviewPatchParsed.photoUrls)
+      || (photos && new Set(photos).size !== photos.length)) {
+    return privateJson({ error: "Send one list of distinct photos." }, { status: HTTP_STATUS.BAD_REQUEST });
+  }
+
+  const oldPhotos = !photos ? [] : await prisma.reviewPhoto.findMany({
     where: { reviewId: id },
-    select: { url: true },
+    select: { id: true, url: true, sortOrder: true },
+    orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
   });
   const oldPhotoUrls = new Set(oldPhotos.map((photo) => photo.url));
-  const verifiedPhotos = await filterVerifiedFirstPartyMediaUrlsForUser({
+  const verifiedPhotos = !photos ? [] : await filterVerifiedFirstPartyMediaUrlsForUser({
     urls: photos,
     max: 6,
     clerkUserId: userId,
@@ -120,41 +139,64 @@ export async function PATCH(
     allowedEndpoints: ["reviewPhoto"],
     existingUrls: [...oldPhotoUrls],
   });
-  if (verifiedPhotos.length !== photos.length) {
+  if (photos && (verifiedPhotos.length !== photos.length || new Set(verifiedPhotos).size !== photos.length)) {
     return privateJson({ error: "Use uploaded Grainline images only." }, { status: HTTP_STATUS.BAD_REQUEST });
   }
 
-  await prisma.$transaction(async (tx) => {
+  const updatedAt = await prisma.$transaction(async (tx) => {
+    const now = Date.now();
+    const nextVersion = new Date(Math.max(now, r.updatedAt.getTime() + 1));
     const commentUpdate = hasCommentUpdate
       ? { comment: comment == null || comment.trim() === "" ? null : sanitizeRichText(comment) }
       : {};
-    await tx.review.update({
-      where: { id },
-      data: { ratingX2, ...commentUpdate },
+    const write = await tx.review.updateMany({
+      where: {
+        id,
+        reviewerId: me.id,
+        reviewerAccountActive: true,
+        sellerReplyAt: null,
+        updatedAt: r.updatedAt,
+        createdAt: { gte: new Date(now - 90 * 24 * 60 * 60 * 1000) },
+      },
+      data: { ratingX2, ...commentUpdate, updatedAt: nextVersion },
     });
+    if (write.count !== 1) return null;
 
-    // Replace photos
-    await tx.reviewPhoto.deleteMany({ where: { reviewId: id } });
-    await tx.reviewPhoto.createMany({
-      data: verifiedPhotos.map((url, i) => ({
+    if (photos && (oldPhotos.length !== verifiedPhotos.length
+        || verifiedPhotos.some((url, index) => oldPhotos[index]?.url !== url))) {
+      const retained = new Set<string>();
+      for (const [sortOrder, url] of verifiedPhotos.entries()) {
+        const photo = oldPhotos.find((item) => item.url === url);
+        if (!photo) {
+          await tx.reviewPhoto.create({ data: { reviewId: id, url, sortOrder } });
+        } else {
+          retained.add(photo.id);
+          if (photo.sortOrder !== sortOrder) {
+            await tx.reviewPhoto.update({ where: { id: photo.id }, data: { sortOrder } });
+          }
+        }
+      }
+      const removed = oldPhotos.filter((item) => !retained.has(item.id)).map((item) => item.id);
+      if (removed.length > 0) {
+        await tx.reviewPhoto.deleteMany({ where: { reviewId: id, id: { in: removed } } });
+      }
+      await syncReviewDirectUploadReferences({
+        client: tx,
+        userId: r.reviewerId,
         reviewId: id,
-        url,
-        sortOrder: i,
-      })),
-    });
-    await syncReviewDirectUploadReferences({
-      client: tx,
-      userId: r.reviewerId,
-      reviewId: id,
-    });
+      });
+    }
 
     await refreshSellerRatingSummary(listingContext.sellerProfileId, tx);
+    return nextVersion;
   });
+  if (!updatedAt) return conflict();
 
+  revalidatePath("/account/reviews");
   // revalidate listing page
   revalidateFeaturedMakerCaches();
   revalidatePath(`/listing/${r.listingId}`);
-  return privateJson({ ok: true });
+  return privateJson({ ok: true, updatedAt: updatedAt.toISOString() });
 }
 
 export async function DELETE(
@@ -180,6 +222,7 @@ export async function DELETE(
     select: {
       id: true,
       reviewerId: true,
+      updatedAt: true,
       listingId: true,
     },
   });
@@ -191,10 +234,28 @@ export async function DELETE(
     return privateJson({ error: "Not found" }, { status: HTTP_STATUS.NOT_FOUND });
   }
 
-  await prisma.$transaction(async (tx) => {
-    await tx.review.delete({ where: { id } });
+  const expected = req.headers.get("X-Review-Version");
+  if (!expected) {
+    return privateJson(
+      { error: "Reload your reviews before deleting." },
+      { status: HTTP_STATUS.PRECONDITION_REQUIRED },
+    );
+  }
+  const deleteConflict = () => privateJson(
+    { error: "Your review changed. Reload and check the latest version before deleting." },
+    { status: HTTP_STATUS.CONFLICT },
+  );
+  if (expected !== review.updatedAt.toISOString()) return deleteConflict();
+
+  const removed = await prisma.$transaction(async (tx) => {
+    const result = await tx.review.deleteMany({
+      where: { id, reviewerId: me.id, updatedAt: review.updatedAt },
+    });
+    if (result.count !== 1) return false;
     await refreshSellerRatingSummary(listingContext.sellerProfileId, tx);
+    return true;
   });
+  if (!removed) return deleteConflict();
 
   revalidateFeaturedMakerCaches();
   revalidatePath(`/listing/${review.listingId}`);
