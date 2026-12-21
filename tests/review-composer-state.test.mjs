@@ -86,6 +86,7 @@ function editor(t, href = "https://example.org/dashboard/orders/1") {
       form,
       submit: () => form.props.onSubmit({ preventDefault() {} }),
       textarea: () => find((node) => node.type === "textarea").props,
+      rating: () => findDeep(form, (node) => node.type === "select")?.props,
       upload: () => find((node) => node.props?.endpoint === "reviewPhoto").props,
       removePhoto: () => findDeep(form, (node) => node.props?.["aria-label"] === "Remove photo")?.props,
       error: () => find((node) => node.props?.role === "alert")?.props.children,
@@ -154,6 +155,7 @@ test("listing edits remove only the exact edit flag and return to reviews", asyn
 
 test("unconfirmed post keeps its draft and a confirmed post cannot submit again", async (t) => {
   const { render, respondOnce, requests, navigation } = editor(t);
+  render(null).rating().onChange({ target: { value: "8" } });
   render(null).textarea().onChange({ target: { value: "Keep this" } });
   respondOnce(async () => new Response("<html>Sign in</html>"));
   await render(null).submit();
@@ -167,8 +169,45 @@ test("unconfirmed post keeps its draft and a confirmed post cannot submit again"
   assert.deepEqual(navigation, ["refresh"]);
 });
 
+test("a new review requires an intentional rating selection", async (t) => {
+  const { render, respondOnce, requests, navigation } = editor(t);
+  const initial = render(null);
+  assert.equal(initial.rating().value, "");
+  await initial.submit();
+  assert.equal(requests.length, 0);
+  assert.match(render(null).error(), /Choose a rating/);
+
+  render(null).rating().onChange({ target: { value: "9" } });
+  respondOnce(async () => Response.json({ ok: true, id: "review-1" }));
+  await render(null).submit();
+  assert.equal(requests[0].ratingX2, 9);
+  assert.deepEqual(navigation, ["refresh"]);
+});
+
+test("an edit advances only on a newer noncontradictory canonical version", async (t) => {
+  const { render, respondOnce, requests, navigation } = editor(t);
+  for (const receipt of [
+    { ok: true, updatedAt: ORIGINAL_VERSION },
+    { ok: true, updatedAt: "2026-12-21T11:59:59.999Z" },
+    { ok: true, updatedAt: "2026-12-21 12:02:00Z" },
+    { ok: true, updatedAt: SAVED_VERSION, error: "conflict" },
+  ]) {
+    respondOnce(async () => Response.json(receipt));
+    await render().submit();
+    assert.match(render().error(), /confirm/);
+  }
+  assert.deepEqual(requests.map((request) => request.expectedUpdatedAt), [
+    ORIGINAL_VERSION,
+    ORIGINAL_VERSION,
+    ORIGINAL_VERSION,
+    ORIGINAL_VERSION,
+  ]);
+  assert.deepEqual(navigation, []);
+});
+
 test("empty create receipt is not accepted as confirmation", async (t) => {
   const { render, respondOnce, navigation } = editor(t);
+  render(null).rating().onChange({ target: { value: "8" } });
   respondOnce(async () => Response.json({ ok: true, id: "" }));
   await render(null).submit();
   assert.match(render(null).error(), /confirm/);

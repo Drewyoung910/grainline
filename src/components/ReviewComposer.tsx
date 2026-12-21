@@ -17,6 +17,12 @@ type Existing = {
   locked: boolean;                // already enforced server-side too
 };
 
+function isNewerReviewVersion(value: unknown, previous: string | undefined) {
+  if (typeof value !== "string" || !previous) return false;
+  const parsed = new Date(value);
+  return parsed.getTime() > Date.parse(previous) && parsed.toISOString() === value;
+}
+
 export default function ReviewComposer(props: {
   listingId: string;
   /** Can the viewer create a *new* review (90d + verified purchase)? */
@@ -39,8 +45,9 @@ export default function ReviewComposer(props: {
 
   // Local form state
   const [comment, setComment] = React.useState<string>(existing?.comment ?? "");
-  // ratingX2 in half-star steps (2..10). default 8 = 4.0 stars
-  const [ratingX2, setRatingX2] = React.useState<number>(existing?.ratingX2 ?? 8);
+  // New reviews start unselected; zero is a local-only sentinel and is never
+  // sent to the API. Existing reviews retain their stored half-star value.
+  const [ratingX2, setRatingX2] = React.useState<number>(existing?.ratingX2 ?? 0);
 
   // Photos: treat as one merged list of URLs. For existing photos, we only care about URL.
   const [photoUrls, setPhotoUrls] = React.useState<string[]>(
@@ -92,7 +99,7 @@ export default function ReviewComposer(props: {
   }
 
   // Stars renderer (live preview while selecting)
-  const stars = ratingX2 / 2; // 1.0 .. 5.0 in 0.5 steps
+  const stars = ratingX2 / 2;
   const pct = (stars / 5) * 100;
 
   async function onSubmit(e: React.FormEvent) {
@@ -108,6 +115,10 @@ export default function ReviewComposer(props: {
       uploadPendingRef.current ||
       confirmedPostRef.current
     ) return;
+    if (!Number.isInteger(ratingX2) || ratingX2 < 2 || ratingX2 > 10) {
+      setError("Choose a rating before posting.");
+      return;
+    }
     submitPendingRef.current = true;
     setError("");
     setSubmitting(true);
@@ -146,16 +157,19 @@ export default function ReviewComposer(props: {
       if (!mountedRef.current) return;
 
       const confirmedEdit = editing &&
+        res.status === 200 &&
         result?.ok === true &&
-        typeof result.updatedAt === "string" &&
-        Number.isFinite(Date.parse(result.updatedAt));
+        result.error == null &&
+        isNewerReviewVersion(result.updatedAt, baselineRef.current.version);
       const confirmedCreate = creating &&
+        res.status === 200 &&
         result?.ok === true &&
+        result.error == null &&
         typeof result.id === "string" &&
         result.id.trim().length > 0;
       if (!res.ok || (!confirmedEdit && !confirmedCreate)) {
         setError(
-          typeof result?.error === "string"
+          res.status >= 400 && res.status < 500 && typeof result?.error === "string"
             ? result.error
             : "We couldn’t confirm your review was saved. Check your reviews before trying again."
         );
@@ -210,20 +224,25 @@ export default function ReviewComposer(props: {
         <h3 className="font-medium">{editing ? "Edit your review" : "Write a review"}</h3>
         {/* Star preview + numeric select */}
         <div className="flex items-center gap-3">
-          <div className="relative leading-none" title={`${stars.toFixed(1)} out of 5`} role="img" aria-label={`${stars.toFixed(1)} out of 5 stars`}>
+          {ratingX2 > 0 && <div className="relative leading-none" title={`${stars.toFixed(1)} out of 5`} role="img" aria-label={`${stars.toFixed(1)} out of 5 stars`}>
             <div className="text-neutral-300" aria-hidden="true">★★★★★</div>
             <div className="absolute inset-0 overflow-hidden" style={{ width: `${pct}%` }} aria-hidden="true">
               <div className="text-amber-500">★★★★★</div>
             </div>
-          </div>
+          </div>}
           <label htmlFor={ratingId} className="sr-only">Rating</label>
           <select
             id={ratingId}
             className="rounded-md border border-neutral-200 bg-white px-2 py-1 text-sm"
-            value={ratingX2}
-            onChange={(e) => setRatingX2(parseInt(e.target.value, 10))}
+            required
+            value={ratingX2 || ""}
+            onChange={(e) => {
+              if (ratingX2 === 0) setError("");
+              setRatingX2(Number(e.target.value));
+            }}
             disabled={locked || submitting}
           >
+            <option value="" disabled>Choose rating</option>
             {[2,3,4,5,6,7,8,9,10].map((x) => (
               <option key={x} value={x}>
                 {(x / 2).toFixed(1)} ★
