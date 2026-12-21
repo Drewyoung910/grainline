@@ -59,9 +59,30 @@ function expectedMetadata(action) {
 }
 
 function stripeClient(overrides = {}) {
+  const { disputes: disputeOverrides = {}, ...transferOverrides } = overrides;
   const calls = [];
   const client = {
     calls,
+    disputes: {
+      async retrieve(id, options) {
+        calls.push(["retrieveDispute", id, options]);
+        return {
+          id: "du_one",
+          charge: "ch_one",
+          amount: 3_000,
+          currency: "usd",
+          status: "won",
+        };
+      },
+      async list(params, options) {
+        calls.push(["listDisputes", params, options]);
+        return {
+          data: [{ id: "du_one", charge: "ch_one", status: "won" }],
+          has_more: false,
+        };
+      },
+      ...disputeOverrides,
+    },
     transfers: {
       async retrieve(id, options) {
         calls.push(["retrieve", id, options]);
@@ -96,7 +117,7 @@ function stripeClient(overrides = {}) {
         calls.push(["create", params, options]);
         return { id: "tr_restore", ...params };
       },
-      ...overrides,
+      ...transferOverrides,
     },
   };
   return client;
@@ -209,7 +230,7 @@ test("ambiguous duplicate provider evidence fails closed into durable retry stat
   assert.match(finalized[0].errorSummary, /multiple matching reversals/);
 });
 
-test("funds reinstatement is paused before any provider access", async () => {
+test("a sole won dispute restores exactly the amount Grainline reversed", async () => {
   const claim = {
     ...reverseClaim,
     action: "RESTORE",
@@ -221,15 +242,81 @@ test("funds reinstatement is paused before any provider access", async () => {
   };
   const client = stripeClient();
   const { result, finalized } = await settle(claim, client);
-  assert.equal(result.providerFailed, true);
-  assert.match(result.providerError.message, /paused for manual reconciliation/);
-  assert.deepEqual(client.calls, []);
-  assert.deepEqual(finalized, [{
-    recoveryId: reverseClaim.recoveryId,
+  assert.equal(result.providerFailed, false);
+  assert.deepEqual(client.calls.slice(0, 2).map(([kind]) => kind), [
+    "retrieveDispute",
+    "listDisputes",
+  ]);
+  assert.deepEqual(client.calls.find(([kind]) => kind === "listDisputes")[1], {
+    charge: "ch_one",
+    limit: 2,
+  });
+  const create = client.calls.find(([kind]) => kind === "create");
+  assert.equal(create[1].amount, 1_500);
+  assert.equal(create[1].destination, "acct_seller");
+  assert.deepEqual(create[1].metadata, expectedMetadata("restoration"));
+  assert.equal(finalized[0].amountCents, 1_500);
+  assert.equal(finalized[0].providerObjectId, "tr_restore");
+});
+
+test("more than one dispute on the charge pauses restoration before a transfer", async () => {
+  const claim = {
+    ...reverseClaim,
+    action: "RESTORE",
     claimGeneration: 2,
-    outcome: "FAILED",
-    errorSummary: "Automatic dispute seller restoration is paused for manual reconciliation",
-  }]);
+    attemptCount: 2,
+    reversalId: "trr_dispute",
+    reversedAmountCents: 1_500,
+    sellerStripeAccountId: "acct_seller",
+  };
+  for (const listResult of [
+    {
+      data: [
+        { id: "du_one", charge: "ch_one", status: "won" },
+        { id: "du_other", charge: "ch_one", status: "needs_response" },
+      ],
+      has_more: false,
+    },
+    {
+      data: [{ id: "du_one", charge: "ch_one", status: "won" }],
+      has_more: true,
+    },
+  ]) {
+    const client = stripeClient({
+      disputes: { async list() { return listResult; } },
+    });
+    const { result, finalized } = await settle(claim, client);
+    assert.equal(result.providerFailed, true);
+    assert.match(finalized[0].errorSummary, /exactly one dispute/i);
+    assert.equal(client.calls.some(([kind]) => kind === "create"), false);
+  }
+});
+
+test("restoration refuses mismatched or unavailable dispute evidence", async () => {
+  const claim = {
+    ...reverseClaim,
+    action: "RESTORE",
+    claimGeneration: 2,
+    attemptCount: 2,
+    reversalId: "trr_dispute",
+    reversedAmountCents: 1_500,
+    sellerStripeAccountId: "acct_seller",
+  };
+  for (const disputes of [
+    { async retrieve() { return { id: "du_other", charge: "ch_one", amount: 3_000, currency: "usd", status: "won" }; } },
+    { async retrieve() { return { id: "du_one", charge: "pi_wrong", amount: 3_000, currency: "usd", status: "won" }; } },
+    { async retrieve() { return { id: "du_one", charge: "ch_one", amount: 3_000, currency: "usd", status: "lost" }; } },
+    { async retrieve() { return { id: "du_one", charge: "ch_one", amount: 2_999, currency: "usd", status: "won" }; } },
+    { async retrieve() { return { id: "du_one", charge: "ch_one", amount: 3_000, currency: "eur", status: "won" }; } },
+    { async retrieve() { throw new Error("provider unavailable"); } },
+    { async list() { return { data: [{ id: "du_other", charge: "ch_one", status: "won" }], has_more: false }; } },
+  ]) {
+    const client = stripeClient({ disputes });
+    const { result, finalized } = await settle(claim, client);
+    assert.equal(result.providerFailed, true);
+    assert.equal(finalized[0].outcome, "FAILED");
+    assert.equal(client.calls.some(([kind]) => kind === "create"), false);
+  }
 });
 
 test("provider failure is recorded, but local acknowledgement failure remains retryable", async () => {

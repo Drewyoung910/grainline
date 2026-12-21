@@ -6,10 +6,15 @@ import {
 } from "@/lib/orderDisputeRecoveryAuthority";
 
 const PROVIDER_TIMEOUT_MS = 5_000;
-const AUTOMATIC_RESTORATION_PAUSE_REASON =
-  "Automatic dispute seller restoration is paused for manual reconciliation";
 
 type StripeId = string | { id?: string | null } | null | undefined;
+type Dispute = {
+  id: string;
+  charge: StripeId;
+  amount: number;
+  currency: string;
+  status: string;
+};
 type Transfer = {
   id: string;
   amount: number;
@@ -36,6 +41,13 @@ type RequestOptions = {
 };
 
 export type OrderDisputeRecoveryStripeClient = {
+  disputes: {
+    retrieve: (id: string, options?: RequestOptions) => Promise<Dispute>;
+    list: (
+      params: { charge: string; limit: number },
+      options?: RequestOptions,
+    ) => Promise<List<Dispute>>;
+  };
   transfers: {
     retrieve: (id: string, options?: RequestOptions) => Promise<Transfer>;
     listReversals: (
@@ -216,6 +228,48 @@ function validateRestoration(
   return transfer;
 }
 
+async function requireSoleDisputeOnCharge(
+  claim: OrderDisputeRecoveryClaim,
+  client: OrderDisputeRecoveryStripeClient,
+) {
+  const dispute = await client.disputes.retrieve(
+    claim.disputeId,
+    requestOptions(),
+  );
+  const chargeId = id(dispute.charge);
+  if (
+    dispute.id !== claim.disputeId
+    || chargeId === null
+    || !/^ch_[A-Za-z0-9]+$/.test(chargeId)
+    || !Number.isSafeInteger(dispute.amount)
+    || dispute.amount !== claim.amountCents
+    || dispute.currency !== claim.currency
+    || dispute.status !== "won"
+  ) {
+    throw new Error("Stripe dispute evidence does not match the restoration claim");
+  }
+
+  // Stripe documents that one payment can receive multiple disputes, including
+  // a later re-file by the issuer. Inspect two so a second current dispute is
+  // enough to stop before any seller transfer is created. This contains the
+  // known multi-dispute case; it is not a payment-level liability ledger and
+  // cannot prove that a future dispute will never be filed.
+  const disputes = await client.disputes.list(
+    { charge: chargeId, limit: 2 },
+    requestOptions(),
+  );
+  if (
+    disputes.has_more
+    || disputes.data.length !== 1
+    || disputes.data[0]?.id !== claim.disputeId
+    || id(disputes.data[0]?.charge) !== chargeId
+  ) {
+    throw new Error(
+      "Automatic seller restoration requires exactly one dispute on the charge",
+    );
+  }
+}
+
 async function restoreSellerTransfer(
   claim: OrderDisputeRecoveryClaim,
   client: OrderDisputeRecoveryStripeClient,
@@ -223,6 +277,7 @@ async function restoreSellerTransfer(
   if (claim.reversedAmountCents === null || claim.sellerStripeAccountId === null) {
     throw new Error("Stripe dispute restoration claim is incomplete");
   }
+  await requireSoleDisputeOnCharge(claim, client);
   const expectedMetadata = metadata(claim, "restoration");
   const transferGroup = `grainline_dispute_${scope(claim)}`;
   const listed = await client.transfers.list(
@@ -274,22 +329,6 @@ export async function settleOrderDisputeRecovery(
   client: OrderDisputeRecoveryStripeClient = defaultStripe,
   finalize: Finalize = finalizeOrderDisputeRecovery,
 ) {
-  // A seller transfer can back more than one Stripe dispute. The current
-  // database state machine allocates reversals per dispute, so restoring one
-  // dispute can repay funds still needed for another dispute on the payment.
-  // Fail closed before any provider read or write until restoration authority
-  // is based on an aggregate payment-level liability ledger.
-  if (claim.action === "RESTORE") {
-    const providerError = new Error(AUTOMATIC_RESTORATION_PAUSE_REASON);
-    const finalized = await finalize({
-      recoveryId: claim.recoveryId,
-      claimGeneration: claim.claimGeneration,
-      outcome: "FAILED",
-      errorSummary: providerError.message,
-    });
-    return { finalized, providerFailed: true, providerError };
-  }
-
   let evidence:
     | Awaited<ReturnType<typeof reverseSellerTransfer>>
     | Awaited<ReturnType<typeof restoreSellerTransfer>>;
