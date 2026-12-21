@@ -15,10 +15,6 @@ import { ownerReviewVoteIds } from "@/lib/reviewVoteAccess";
 
 const LISTING_REVIEW_DISPLAY_LIMIT = 100;
 
-function quarterRound(n: number) {
-  return Math.min(5, Math.max(0, Math.round(n * 4) / 4));
-}
-
 function Stars({ value }: { value: number }) {
   const pct = (value / 5) * 100;
   return (
@@ -216,7 +212,7 @@ export default async function ReviewsSection({
         totalReviewCount /
         2
       : null;
-  const avgQuarter = avg != null ? quarterRound(avg) : null;
+  const displayAverage = avg == null ? null : Math.round(avg * 10) / 10;
 
   // Breakdown rows 5 to 1; a half star counts toward the whole star below it,
   // so a row never overstates the rating.
@@ -324,14 +320,14 @@ export default async function ReviewsSection({
           <h2 className="font-display text-[clamp(1.9rem,3vw,2.5rem)] font-normal leading-tight text-neutral-900">
             Reviews
           </h2>
-          {avgQuarter != null ? (
+          {displayAverage != null ? (
             <div className="mt-3">
               <div className="flex items-end gap-3">
                 <span className="font-display text-5xl leading-none text-neutral-900">
-                  {(Math.round((avg ?? 0) * 10) / 10).toFixed(1)}
+                  {displayAverage.toFixed(1)}
                 </span>
                 <div className="pb-0.5 text-sm text-neutral-700">
-                  <Stars value={avgQuarter} />
+                  <Stars value={displayAverage} />
                   <span className="mt-1 block text-xs text-neutral-500">
                     {agg._count._all} review{agg._count._all === 1 ? "" : "s"}
                   </span>
@@ -347,10 +343,10 @@ export default async function ReviewsSection({
                 return (
                   <div
                     key={star}
-                    className="grid grid-cols-[3.25rem_minmax(0,1fr)_2rem] items-center gap-2.5 text-xs text-neutral-600 tabular-nums"
+                    className="grid grid-cols-[5rem_minmax(0,1fr)_2rem] items-center gap-2.5 text-xs text-neutral-600 tabular-nums"
                   >
                     <dt className="whitespace-nowrap">
-                      {star} star{star === 1 ? "" : "s"}
+                      {star === 5 ? "5 stars" : `${star}–${star}.5 stars`}
                     </dt>
                     <dd className="h-1.5 overflow-clip rounded-full bg-[#E7E0D5]">
                       <span
