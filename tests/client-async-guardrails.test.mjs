@@ -55,6 +55,17 @@ describe("client async guardrails", () => {
     assert.match(blogSearchBar, /maxLength=\{MAX_BLOG_SEARCH_QUERY_LENGTH\}/);
   });
 
+  it("retires viewer-filtered blog suggestions after account or block changes", () => {
+    const blogSearchBar = source("src/components/BlogSearchBar.tsx");
+    const reset = blogSearchBar.match(/function clearViewerResults\(\) \{([\s\S]*?)\n    \}/)?.[1] ?? "";
+
+    assert.match(reset, /dismissDropdown\(\)/);
+    assert.match(reset, /setSuggestions\(\[\]\)/);
+    assert.match(reset, /setResolvedQuery\(null\)/);
+    assert.match(blogSearchBar, /addEventListener\(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, clearViewerResults\)/);
+    assert.match(blogSearchBar, /addEventListener\("grainline:blocks-changed", clearViewerResults\)/);
+  });
+
   it("keeps blog search suggestions keyboard-accessible with instance-scoped ids", () => {
     const blogSearchBar = source("src/components/BlogSearchBar.tsx");
 

@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { BlogSuggestion } from "@/app/api/blog/search/suggestions/route";
 import { Search, X } from "@/components/icons";
+import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import { publicBlogAuthorPath } from "@/lib/publicPaths";
 
 const FALLBACK_BLOG_TOPICS = ["gift guides", "how to", "care guide", "maker story"];
@@ -115,6 +116,23 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
       setPopularLoading(false);
     }
   }
+
+  // Results are viewer- and block-filtered. Cancel an older viewer's request
+  // before it can repaint rows after an account or relationship change.
+  React.useEffect(() => {
+    function clearViewerResults() {
+      dismissDropdown();
+      setSuggestions([]);
+      setResolvedQuery(null);
+      setActiveIndex(-1);
+    }
+    window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, clearViewerResults);
+    window.addEventListener("grainline:blocks-changed", clearViewerResults);
+    return () => {
+      window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, clearViewerResults);
+      window.removeEventListener("grainline:blocks-changed", clearViewerResults);
+    };
+  }, [dismissDropdown]);
 
   // Click outside closes dropdown
   React.useEffect(() => {
