@@ -29,6 +29,7 @@ export function ownerSavedSearchWhere(
   userId: string,
   criteria: OwnerSavedSearchCriteria,
 ): Prisma.SavedSearchWhereInput {
+  const defaultSort = criteria.query ? "relevant" : "newest";
   return {
     userId,
     query: criteria.query,
@@ -39,7 +40,9 @@ export function ownerSavedSearchWhere(
     lat: criteria.lat,
     lng: criteria.lng,
     radiusMiles: criteria.radiusMiles,
-    sort: criteria.sort,
+    ...(criteria.sort === null || criteria.sort === defaultSort
+      ? { OR: [{ sort: null }, { sort: defaultSort }] }
+      : { sort: criteria.sort }),
     minPrice: criteria.minPrice,
     maxPrice: criteria.maxPrice,
     tags: { equals: criteria.tags },
