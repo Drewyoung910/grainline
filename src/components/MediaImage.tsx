@@ -10,6 +10,20 @@ type Props = Omit<React.ImgHTMLAttributes<HTMLImageElement>, "src"> & {
   ref?: React.Ref<HTMLImageElement | null>;
 };
 
+type MediaState = {
+  sourceKey: string;
+  currentSrc: string | null;
+  failed: boolean;
+};
+
+function initialMediaState(sourceKey: string, src?: string | null, fallbackSrc?: string | null): MediaState {
+  return {
+    sourceKey,
+    currentSrc: src ?? fallbackSrc ?? null,
+    failed: false,
+  };
+}
+
 export default function MediaImage({
   src,
   fallbackSrc,
@@ -23,23 +37,28 @@ export default function MediaImage({
 }: Props) {
   const imgRef = React.useRef<HTMLImageElement | null>(null);
   React.useImperativeHandle<HTMLImageElement | null, HTMLImageElement | null>(ref, () => imgRef.current);
-  const [failed, setFailed] = React.useState(false);
-  const [currentSrc, setCurrentSrc] = React.useState<string | null>(() => src ?? fallbackSrc ?? null);
+  const sourceKey = JSON.stringify([src ?? null, fallbackSrc ?? null]);
+  const [mediaState, setMediaState] = React.useState<MediaState>(() => initialMediaState(sourceKey, src, fallbackSrc));
+  let activeState = mediaState;
+  if (mediaState.sourceKey !== sourceKey) {
+    activeState = initialMediaState(sourceKey, src, fallbackSrc);
+    setMediaState(activeState);
+  }
+  const currentSrc = activeState.currentSrc;
+  const failed = activeState.failed;
   const usableFallbackSrc = fallbackSrc && fallbackSrc !== src ? fallbackSrc : null;
-
-  React.useEffect(() => {
-    setFailed(false);
-    setCurrentSrc(src ?? fallbackSrc ?? null);
-  }, [src, fallbackSrc]);
 
   const handleFailedImage = React.useCallback(() => {
     if (usableFallbackSrc && currentSrc !== usableFallbackSrc) {
-      setCurrentSrc(usableFallbackSrc);
-      setFailed(false);
+      setMediaState((current) => current.sourceKey === sourceKey
+        ? { ...current, currentSrc: usableFallbackSrc, failed: false }
+        : current);
       return;
     }
-    setFailed(true);
-  }, [currentSrc, usableFallbackSrc]);
+    setMediaState((current) => current.sourceKey === sourceKey
+      ? { ...current, failed: true }
+      : current);
+  }, [currentSrc, sourceKey, usableFallbackSrc]);
 
   React.useEffect(() => {
     const img = imgRef.current;
@@ -63,6 +82,7 @@ export default function MediaImage({
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
+      key={sourceKey}
       ref={imgRef}
       {...props}
       src={currentSrc}

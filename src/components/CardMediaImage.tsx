@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 type Props = {
   src?: string | null;
@@ -19,6 +19,26 @@ type Props = {
   onLoad?: () => void;
   onError?: () => void;
 };
+
+type CardMediaState = {
+  sourceKey: string;
+  currentSrc: string | null;
+  failed: boolean;
+  bypassOptimizer: boolean;
+};
+
+function initialCardMediaState(
+  sourceKey: string,
+  src?: string | null,
+  fallbackSrc?: string | null,
+): CardMediaState {
+  return {
+    sourceKey,
+    currentSrc: src ?? fallbackSrc ?? null,
+    failed: false,
+    bypassOptimizer: false,
+  };
+}
 
 const publicR2Origin = (() => {
   const value = process.env.NEXT_PUBLIC_R2_PUBLIC_URL
@@ -63,15 +83,16 @@ export default function CardMediaImage({
   onError,
 }: Props) {
   const usableFallback = fallbackSrc && fallbackSrc !== src ? fallbackSrc : null;
-  const [currentSrc, setCurrentSrc] = useState<string | null>(() => src ?? fallbackSrc ?? null);
-  const [failed, setFailed] = useState(false);
-  const [bypassOptimizer, setBypassOptimizer] = useState(false);
-
-  useEffect(() => {
-    setCurrentSrc(src ?? fallbackSrc ?? null);
-    setFailed(false);
-    setBypassOptimizer(false);
-  }, [src, fallbackSrc]);
+  const sourceKey = JSON.stringify([src ?? null, fallbackSrc ?? null]);
+  const [mediaState, setMediaState] = useState<CardMediaState>(
+    () => initialCardMediaState(sourceKey, src, fallbackSrc),
+  );
+  let activeState = mediaState;
+  if (mediaState.sourceKey !== sourceKey) {
+    activeState = initialCardMediaState(sourceKey, src, fallbackSrc);
+    setMediaState(activeState);
+  }
+  const { currentSrc, failed, bypassOptimizer } = activeState;
 
   const optimized = useMemo(
     () => (!bypassOptimizer && currentSrc ? canUseImageOptimizer(currentSrc) : false),
@@ -80,13 +101,26 @@ export default function CardMediaImage({
 
   const handleRawImageError = () => {
     if (usableFallback && currentSrc !== usableFallback) {
-      setCurrentSrc(usableFallback);
-      setFailed(false);
-      setBypassOptimizer(false);
+      setMediaState((current) => current.sourceKey === sourceKey
+        ? {
+            ...current,
+            currentSrc: usableFallback,
+            failed: false,
+            bypassOptimizer: false,
+          }
+        : current);
       return;
     }
-    setFailed(true);
+    setMediaState((current) => current.sourceKey === sourceKey
+      ? { ...current, failed: true }
+      : current);
     onError?.();
+  };
+
+  const handleOptimizerError = () => {
+    setMediaState((current) => current.sourceKey === sourceKey
+      ? { ...current, bypassOptimizer: true }
+      : current);
   };
 
   if (!currentSrc || failed) {
@@ -102,6 +136,7 @@ export default function CardMediaImage({
   if (optimized) {
     return (
       <Image
+        key={sourceKey}
         src={currentSrc}
         alt={alt}
         fill
@@ -110,7 +145,7 @@ export default function CardMediaImage({
         aria-hidden={ariaHidden || undefined}
         className={className}
         onLoad={onLoad}
-        onError={() => setBypassOptimizer(true)}
+        onError={handleOptimizerError}
         {...dataProps}
       />
     );
@@ -120,6 +155,7 @@ export default function CardMediaImage({
     // Legacy media is outside the current optimizer allowlist.
     // eslint-disable-next-line @next/next/no-img-element
     <img
+      key={sourceKey}
       ref={(image) => {
         // An image that failed before hydration will not emit another error.
         if (image?.complete && image.naturalWidth === 0) handleRawImageError();
