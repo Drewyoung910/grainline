@@ -3,13 +3,11 @@
 
 import { useId, useState } from "react";
 
-const MOBILE_LIMIT = 300;
-
-export default function DescriptionExpander({ text }: { text: string }) {
+export default function DescriptionExpander({ text, previewEnd }: { text: string; previewEnd: number }) {
   const [expanded, setExpanded] = useState(false);
   const textId = useId();
 
-  const needsTruncation = text.length > MOBILE_LIMIT;
+  const needsTruncation = text.length > previewEnd;
 
   return (
     <div>
@@ -24,7 +22,7 @@ export default function DescriptionExpander({ text }: { text: string }) {
           key={expanded ? "full" : "short"}
           className={`whitespace-pre-line${expanded ? " text-reveal-in" : ""}`}
         >
-          {needsTruncation && !expanded ? text.slice(0, MOBILE_LIMIT) + "…" : text}
+          {needsTruncation && !expanded ? text.slice(0, previewEnd) + "…" : text}
         </p>
         {needsTruncation && (
           <button

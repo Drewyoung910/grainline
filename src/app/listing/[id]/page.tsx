@@ -34,6 +34,7 @@ import { DeleteListingButton } from "@/components/admin/DeleteListingButton";
 import { STAFF_REMOVAL_REJECTION_REASON } from "@/lib/listingActionState";
 import { canViewListingDetail, isPublicListingDetail } from "@/lib/listingVisibility";
 import { extractRouteId, publicListingPath, publicSellerPath, publicTagPath, routeSegmentWithSlug } from "@/lib/publicPaths";
+import { graphemePreviewEnd } from "@/lib/textLength";
 import { truncateText } from "@/lib/sanitize";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
 import { publicReviewerName } from "@/lib/reviewAuthorPrivacy";
@@ -753,7 +754,10 @@ export default async function ListingPage({
                 About this piece
               </h2>
               <div className="max-w-[68ch] text-[15px] leading-7 text-neutral-700 sm:text-base">
-                <DescriptionExpander text={listing.description} />
+                <DescriptionExpander
+                  text={listing.description}
+                  previewEnd={graphemePreviewEnd(listing.description, 300)}
+                />
               </div>
             </div>
           )}

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { publicListingPath } from "@/lib/publicPaths";
@@ -18,15 +18,18 @@ export default function NotifyMeButton({
 }) {
   const [subscribed, setSubscribed] = useState(initialSubscribed);
   const [loading, setLoading] = useState(false);
+  const requestPendingRef = useRef(false);
   const { toast } = useToast();
   const router = useRouter();
 
   async function toggle() {
+    if (requestPendingRef.current) return;
     if (loading) return;
     if (!signedIn) {
       router.push(`/sign-in?redirect_url=${encodeURIComponent(publicListingPath(listingId, listingTitle))}`);
       return;
     }
+    requestPendingRef.current = true;
     setLoading(true);
     try {
       const method = subscribed ? "DELETE" : "POST";
@@ -38,7 +41,11 @@ export default function NotifyMeButton({
       }
       if (res.ok) {
         const data = await res.json().catch(() => null);
-        const nextSubscribed = stockNotificationSubscribedFromResponse(data, !subscribed);
+        const nextSubscribed = stockNotificationSubscribedFromResponse(data);
+        if (nextSubscribed === null) {
+          toast("Couldn’t confirm your stock alert. Refresh to check its status.", "error");
+          return;
+        }
         setSubscribed(nextSubscribed);
         toast(nextSubscribed ? "We’ll notify you when this is back in stock." : "Stock alert removed.", "success");
         return;
@@ -54,6 +61,7 @@ export default function NotifyMeButton({
     } catch {
       toast("Network error. Please try again.", "error");
     } finally {
+      requestPendingRef.current = false;
       setLoading(false);
     }
   }
@@ -65,6 +73,7 @@ export default function NotifyMeButton({
           You&apos;ll be notified when this is back in stock
         </span>
         <button
+          type="button"
           onClick={toggle}
           aria-busy={loading || undefined}
           className="text-xs text-neutral-500 underline hover:text-neutral-600"
@@ -77,6 +86,7 @@ export default function NotifyMeButton({
 
   return (
     <button
+      type="button"
       onClick={toggle}
       aria-busy={loading || undefined}
       className="btn btn-secondary"
