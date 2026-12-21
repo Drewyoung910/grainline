@@ -5,16 +5,18 @@ import { useSearchParams } from "next/navigation";
 import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
 
 type Props = {
+  viewerId: string;
   sellerUserId: string;
   sellerName: string;
   compact?: boolean;
 };
 
-export default function ThreadCustomOrderButton({ sellerUserId, sellerName, compact = false }: Props) {
+export default function ThreadCustomOrderButton({ viewerId, sellerUserId, sellerName, compact = false }: Props) {
   const params = useSearchParams();
   const inboxReturnPath = messageInboxReturnPath(params.get("returnTo") ?? `/messages?${params.toString()}`);
   return (
     <CustomOrderRequestForm
+      viewerId={viewerId}
       sellerUserId={sellerUserId}
       sellerName={sellerName}
       inboxReturnPath={inboxReturnPath}

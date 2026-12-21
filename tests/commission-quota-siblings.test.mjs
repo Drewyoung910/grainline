@@ -111,6 +111,15 @@ const validRequest = {
   description: "A walnut desk with drawers",
 };
 
+function customRequest(body) {
+  return {
+    body,
+    headers: new Headers({
+      [customOrderRequestInput.CUSTOM_ORDER_REQUEST_VIEWER_HEADER]: "clerk-1",
+    }),
+  };
+}
+
 test("a refused custom-order request does not spend the daily quota", async () => {
   const cases = [
     [{}, { description: "" }],
@@ -120,7 +129,7 @@ test("a refused custom-order request does not spend the daily quota", async () =
   ];
   for (const [options, body] of cases) {
     const { limiterCalls, route } = loadCustomOrderRoute(options);
-    const response = await route.POST({ body });
+    const response = await route.POST(customRequest(body));
     assert.equal(response.status, 400, JSON.stringify(body));
     assert.deepEqual(limiterCalls, ["attempt"], JSON.stringify(body));
   }
@@ -128,7 +137,7 @@ test("a refused custom-order request does not spend the daily quota", async () =
 
 test("200 refused custom-order requests each pass the attempt limiter", async () => {
   const { limiterCalls, route } = loadCustomOrderRoute({ acceptsCustomOrders: false });
-  for (let i = 0; i < 200; i += 1) await route.POST({ body: validRequest });
+  for (let i = 0; i < 200; i += 1) await route.POST(customRequest(validRequest));
   assert.equal(limiterCalls.length, 200);
   assert.ok(limiterCalls.every((limiter) => limiter === "attempt"));
 });
@@ -145,13 +154,13 @@ test("an over-limit attempt is refused before any account or seller lookup", asy
     },
     "@/lib/userIdentityAccess": { userClerkActor: async () => { lookups += 1; return null; } },
   });
-  assert.equal((await route.POST({ body: validRequest })).status, 429);
+  assert.equal((await route.POST(customRequest(validRequest))).status, 429);
   assert.equal(lookups, 0);
 });
 
 test("an accepted custom-order request spends one quota token", async () => {
   const { limiterCalls, route } = loadCustomOrderRoute();
-  const response = await route.POST({ body: validRequest });
+  const response = await route.POST(customRequest(validRequest));
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.deepEqual(limiterCalls, ["attempt", "custom-order-quota"]);
 });

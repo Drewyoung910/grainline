@@ -519,6 +519,7 @@ export default async function ThreadPage({
             <div className="shrink-0 hidden sm:flex items-center gap-1.5">
               {showCustomOrderButton && other && (
                 <ThreadCustomOrderButton
+                  viewerId={userId}
                   sellerUserId={other.id}
                   sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
                 />
@@ -540,6 +541,7 @@ export default async function ThreadPage({
             <div className="flex shrink-0 items-center sm:hidden">
               {showCustomOrderButton && other && (
                 <ThreadCustomOrderButton
+                  viewerId={userId}
                   sellerUserId={other.id}
                   sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
                   compact
