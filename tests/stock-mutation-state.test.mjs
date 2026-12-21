@@ -72,7 +72,7 @@ describe("stock mutation state", () => {
     assert.match(listingFormInput, /stockQuantity > MAX_MANUAL_STOCK_QUANTITY/);
     assert.match(createListing, /listingInventoryInput\(formData\)/);
     assert.match(editListing, /listingInventoryInput\(formData, stockContext\.listingType\)/);
-    assert.match(customListing, /stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY/);
+    assert.match(customListing, /listingInventoryInput\(formData\)/);
   });
 
   it("derives listing status from actual post-update stock and prior visibility", () => {

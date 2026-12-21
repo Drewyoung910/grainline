@@ -173,3 +173,14 @@ test("ordinary listing create and edit use the same fail-closed form parsers", (
     assert.doesNotMatch(source, /parse(?:Int|Float)\(String\(formData\.get\(/u);
   }
 });
+
+test("private custom listing creation shares category and inventory transport validation", () => {
+  const source = readFileSync(
+    new URL("../src/app/dashboard/listings/custom/page.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(source, /const categoryInput = listingCategoryInput\(formData\);[\s\S]*if \(!categoryInput\.ok\) return categoryInput;/u);
+  assert.match(source, /const inventory = listingInventoryInput\(formData\);[\s\S]*if \(!inventory\.ok\) return inventory;/u);
+  assert.doesNotMatch(source, /parseInt\(String\(formData\.get\("stockQuantity"\)/u);
+});

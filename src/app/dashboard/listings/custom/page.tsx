@@ -17,16 +17,15 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 import { Palette } from "@/components/icons";
-import { ListingStatus, type Category, type ListingType } from "@prisma/client";
-import { CATEGORY_VALUES } from "@/lib/categories";
+import { ListingStatus } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingCreationPhotos } from "@/lib/listingPhotoInput";
+import { listingCategoryInput, listingInventoryInput } from "@/lib/listingFormInput";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
 import { listingCreateRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { backfillEmptyAltTexts } from "@/lib/photoAltTextBackfill";
-import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import {
   findLatestActorCustomOrderRequest,
   getActorConversation,
@@ -150,23 +149,13 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
     packagedWeightGrams,
   } = packageResult.value;
 
-  // Listing type
-  const listingTypeRaw = String(formData.get("listingType") ?? "MADE_TO_ORDER");
-  const listingType: ListingType = listingTypeRaw === "IN_STOCK" ? "IN_STOCK" : "MADE_TO_ORDER";
-  // The form offers a category; keep what the maker picked.
-  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
-  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
-  const stockQuantityRaw = parseInt(String(formData.get("stockQuantity") ?? ""), 10);
-  const stockQuantity =
-    listingType === "IN_STOCK" && Number.isFinite(stockQuantityRaw) && stockQuantityRaw > 0
-      ? stockQuantityRaw
-      : null;
-  if (listingType === "IN_STOCK" && stockQuantity === null) {
-    return { ok: false, error: "In-stock custom listings need a stock quantity greater than zero." };
-  }
-  if (stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY) {
-    return { ok: false, error: `Stock quantity cannot exceed ${MAX_MANUAL_STOCK_QUANTITY}.` };
-  }
+  const categoryInput = listingCategoryInput(formData);
+  if (!categoryInput.ok) return categoryInput;
+  const category = categoryInput.value;
+
+  const inventory = listingInventoryInput(formData);
+  if (!inventory.ok) return inventory;
+  const { listingType, stockQuantity } = inventory.value;
   const shipsWithinDaysResult = listingType === "IN_STOCK"
     ? parseListingFulfillmentDays(formData.get("shipsWithinDays"), "Ships-within time")
     : { ok: true as const, value: null };
