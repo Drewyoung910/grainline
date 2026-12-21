@@ -53,9 +53,34 @@ export default function ReviewComposer(props: {
   const commentId = React.useId();
   const photoUrlsRef = React.useRef(photoUrls);
   const remainingPhotoSlots = Math.max(0, MAX_REVIEW_PHOTOS - photoUrls.length);
+  // A refresh can change props while this draft remains mounted. Keep the
+  // version and photos the buyer actually started editing until this
+  // component receives a confirmed receipt for its own save.
+  const baselineRef = React.useRef({
+    version: existing?.updatedAt,
+    photos: photoUrls,
+  });
+  const submitPendingRef = React.useRef(false);
+  const uploadPendingRef = React.useRef(false);
+  const confirmedPostRef = React.useRef(false);
+  const mountedRef = React.useRef(true);
+  const [error, setError] = React.useState("");
+  const [posted, setPosted] = React.useState(false);
   React.useEffect(() => {
-    photoUrlsRef.current = photoUrls;
-  }, [photoUrls]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  function replacePhotos(urls: string[]) {
+    photoUrlsRef.current = urls;
+    setPhotoUrls(urls);
+  }
+
+  if (posted) {
+    return <p role="status">Review posted.</p>;
+  }
 
   // If user cannot create AND not editing, just show the info box.
   if (creating && (!canReview || hasReview)) {
@@ -76,19 +101,32 @@ export default function ReviewComposer(props: {
       toast("This review is locked because the maker has replied.", "error");
       return;
     }
-    if (submitting || uploading) return;
+    if (
+      submitting ||
+      uploading ||
+      submitPendingRef.current ||
+      uploadPendingRef.current ||
+      confirmedPostRef.current
+    ) return;
+    submitPendingRef.current = true;
+    setError("");
     setSubmitting(true);
 
+    const selectedPhotos = photoUrlsRef.current;
+    const baselinePhotos = baselineRef.current.photos;
+    const photosChanged = selectedPhotos.length !== baselinePhotos.length ||
+      selectedPhotos.some((url, index) => baselinePhotos[index] !== url);
+
     const payload = editing ? {
-      expectedUpdatedAt: existing!.updatedAt,
+      expectedUpdatedAt: baselineRef.current.version,
       ratingX2,
       comment: comment.trim(),
-      photos: normalizeReviewPhotoUrls(photoUrls), // existing PATCH contract
+      ...(photosChanged ? { photos: normalizeReviewPhotoUrls(selectedPhotos) } : {}),
     } : {
       listingId,
       ratingX2,
       comment: comment.trim(),
-      photoUrls: normalizeReviewPhotoUrls(photoUrls), // existing POST contract
+      photoUrls: normalizeReviewPhotoUrls(selectedPhotos),
     };
 
     try {
@@ -101,15 +139,36 @@ export default function ReviewComposer(props: {
         }
       );
 
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        toast(j?.error || "Something went wrong.", "error");
+      const rawResult: unknown = await res.json().catch(() => null);
+      const result = rawResult && typeof rawResult === "object"
+        ? rawResult as { ok?: unknown; id?: unknown; updatedAt?: unknown; error?: unknown }
+        : null;
+      if (!mountedRef.current) return;
+
+      const confirmedEdit = editing &&
+        result?.ok === true &&
+        typeof result.updatedAt === "string" &&
+        Number.isFinite(Date.parse(result.updatedAt));
+      const confirmedCreate = creating &&
+        result?.ok === true &&
+        typeof result.id === "string" &&
+        result.id.trim().length > 0;
+      if (!res.ok || (!confirmedEdit && !confirmedCreate)) {
+        setError(
+          typeof result?.error === "string"
+            ? result.error
+            : "We couldn’t confirm your review was saved. Check your reviews before trying again."
+        );
         return;
       }
 
       // After editing: strip ?redit=1, keep other params (e.g., rsort),
       // and jump back to #reviews (same page view, updated content).
       if (editing) {
+        baselineRef.current = {
+          version: result!.updatedAt as string,
+          photos: selectedPhotos,
+        };
         toast("Review updated.", "success");
         const url = new URL(window.location.href);
         // The listing editor is opened by ?redit=1 and should return to its
@@ -124,17 +183,19 @@ export default function ReviewComposer(props: {
         return;
       }
 
-      // After creating: clear the form, refresh, confirm.
+      // A confirmed create becomes read-only immediately so an old rendered
+      // handler cannot post the same review again before the refresh lands.
+      confirmedPostRef.current = true;
+      setPosted(true);
       toast("Review posted. Thanks for taking the time.", "success");
-      setComment("");
-      setRatingX2(8);
-      setPhotoUrls([]);
-      photoUrlsRef.current = [];
       router.refresh();
     } catch {
-      toast("Could not submit your review. Check your connection and try again.", "error");
+      if (mountedRef.current) {
+        setError("Save interrupted. Check your reviews before trying again.");
+      }
     } finally {
-      setSubmitting(false);
+      submitPendingRef.current = false;
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 
@@ -201,7 +262,7 @@ export default function ReviewComposer(props: {
                   type="button"
                   title="Remove"
                   aria-label="Remove photo"
-                  onClick={() => setPhotoUrls(photoUrls.filter((u) => u !== url))}
+                  onClick={() => replacePhotos(photoUrlsRef.current.filter((u) => u !== url))}
                   className="absolute -top-3 -right-3 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#2C1F1A] text-white text-lg shadow-sm hover:bg-[#3A2A24] transition-colors"
                 >
                   ×
@@ -216,16 +277,20 @@ export default function ReviewComposer(props: {
       <UploadButton
         endpoint="reviewPhoto"
         maxFiles={remainingPhotoSlots}
-        onUploadBegin={() => setUploading(true)}
+        onUploadBegin={() => {
+          uploadPendingRef.current = true;
+          setUploading(true);
+        }}
         onClientUploadComplete={(res) => {
+          uploadPendingRef.current = false;
+          if (!mountedRef.current) return;
           setUploading(false);
           if (locked) return;
           // Keep every photo from a multi-file pick, not only the first.
           for (const file of res ?? []) {
             const url = uploadedFileUrl(file);
             const result = appendReviewPhotoUrl(photoUrlsRef.current, url);
-            photoUrlsRef.current = result.urls;
-            setPhotoUrls(result.urls);
+            replacePhotos(result.urls);
             if (result.status === "limit") {
               toast(`Reviews can include up to ${MAX_REVIEW_PHOTOS} photos.`, "error");
               break;
@@ -237,6 +302,8 @@ export default function ReviewComposer(props: {
           }
         }}
         onUploadError={(e: Error) => {
+          uploadPendingRef.current = false;
+          if (!mountedRef.current) return;
           setUploading(false);
           toast(e?.message || "Upload failed", "error");
         }}
@@ -259,6 +326,7 @@ export default function ReviewComposer(props: {
         Your review and photos will be public, with your first name and last initial. The maker can see your full account name.
       </div>
 
+      {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <div className="pt-1">
         <button
           type="submit"
