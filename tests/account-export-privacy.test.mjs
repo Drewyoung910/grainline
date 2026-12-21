@@ -505,9 +505,13 @@ describe("account export privacy coverage", () => {
     assert.doesNotMatch(settingsPage, /href="\/api\/account\/export"/);
     assert.match(exportButton, /useReverification\(fetchAccountExport\)/);
     assert.match(exportButton, /method: "POST"/);
+    assert.match(exportButton, /redirect: "error"/);
     assert.match(exportButton, /\[RENDERED_ACCOUNT_HEADER\]: viewerId/);
     assert.match(exportButton, /response\.json\(\)\.catch/);
-    assert.doesNotMatch(exportButton, /content-type/);
+    assert.match(exportButton, /content-disposition/);
+    assert.match(exportButton, /application\\\/json/);
+    assert.match(exportButton, /response\.redirected/);
+    assert.match(exportButton, /if \(!blob\.size\)/);
     assert.doesNotMatch(exportButton, /window\.location\.href\s*=\s*"\/api\/account\/export"/);
   });
 });

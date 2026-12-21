@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useClerk, useReverification } from "@clerk/nextjs";
 import { isReverificationCancelledError } from "@clerk/nextjs/errors";
 import { useToast } from "@/components/Toast";
@@ -19,14 +19,10 @@ type AccountExportResult =
       signedOut?: boolean;
     };
 
-function filenameFromContentDisposition(value: string | null) {
-  const match = value?.match(/filename="([^"]+)"/);
-  return match?.[1] ?? "grainline-account-export.json";
-}
-
 async function fetchAccountExport(viewerId: string): Promise<AccountExportResult | { clerk_error: unknown }> {
   const response = await fetch("/api/account/export", {
     method: "POST",
+    redirect: "error",
     credentials: "same-origin",
     headers: {
       Accept: "application/json",
@@ -39,17 +35,35 @@ async function fetchAccountExport(viewerId: string): Promise<AccountExportResult
       clerk_error?: unknown;
       error?: string;
     };
-    if (data.clerk_error) return { clerk_error: data.clerk_error };
+    if (data?.clerk_error) return { clerk_error: data.clerk_error };
     // A plain 401 (no reverification request) means the session ended.
     if (response.status === 401) return { ok: false, error: "Please sign in again.", signedOut: true };
-    return { ok: false, error: data.error ?? "Could not download account data." };
+    return {
+      ok: false,
+      error: typeof data?.error === "string"
+        ? data.error
+        : "Could not download account data.",
+    };
   }
 
-  return {
-    ok: true,
-    blob: await response.blob(),
-    filename: filenameFromContentDisposition(response.headers.get("content-disposition")),
-  };
+  const filename = response.headers.get("content-disposition")
+    ?.match(/^attachment;\s*filename="(grainline-account-export-[\w-]+-\d{4}-\d{2}-\d{2}\.json)"$/i)?.[1];
+  if (
+    response.status !== 200
+    || response.redirected
+    || !filename
+    || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? "")
+  ) {
+    return {
+      ok: false,
+      error: "Could not verify the export file. Reload Settings and try again.",
+    };
+  }
+  const blob = await response.blob();
+  if (!blob.size) {
+    return { ok: false, error: "The export was empty. Please try again." };
+  }
+  return { ok: true, blob, filename };
 }
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -58,18 +72,24 @@ function downloadBlob(blob: Blob, filename: string) {
   anchor.href = url;
   anchor.download = filename;
   document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  try {
+    anchor.click();
+  } finally {
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export function AccountExportButton({ viewerId }: { viewerId: string }) {
+  const busy = useRef(false);
   const clerk = useClerk();
   const { toast } = useToast();
   const [pending, setPending] = useState(false);
   const downloadAccountExport = useReverification(fetchAccountExport);
 
   async function handleDownload() {
+    if (busy.current) return;
+    busy.current = true;
     setPending(true);
     try {
       const result = await downloadAccountExport(viewerId);
@@ -94,6 +114,7 @@ export function AccountExportButton({ viewerId }: { viewerId: string }) {
       }
       toast("Could not download account data.", "error");
     } finally {
+      busy.current = false;
       setPending(false);
     }
   }
