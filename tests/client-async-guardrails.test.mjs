@@ -18,6 +18,20 @@ describe("client async guardrails", () => {
     assert.match(searchBar, /suggestionsAbortRef\.current\?\.abort\(\)/);
   });
 
+  it("invalidates typed search results when their viewer or block set changes", () => {
+    const searchBar = source("src/components/SearchBar.tsx");
+    const accountReset = searchBar.match(/function onCleared\(\) \{([\s\S]*?)\n    \}/)?.[1] ?? "";
+    const blockReset = searchBar.match(/function onBlocksChanged\(\) \{([\s\S]*?)\n    \}/)?.[1] ?? "";
+
+    for (const reset of [accountReset, blockReset]) {
+      assert.match(reset, /cancelSuggestions\(\)/);
+      assert.match(reset, /setItems\(\[\]\)/);
+      assert.match(reset, /setBlogs\(\[\]\)/);
+      assert.match(reset, /setCategories\(\[\]\)/);
+      assert.match(reset, /setResolvedQuery\(null\)/);
+    }
+  });
+
   it("keeps responsive search combobox ids instance-scoped", () => {
     const searchBar = source("src/components/SearchBar.tsx");
 

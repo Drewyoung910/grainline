@@ -503,34 +503,48 @@ export default function SearchBar({
   // or block-filtered recommendations on screen.
   React.useEffect(() => {
     function onCleared() {
+      cancelSuggestions();
       resetSharedSearchRecommendations();
       popularLoadIdRef.current += 1;
       popularLoadingRef.current = false;
       setRecentSearches([]);
       setRecentPieces([]);
       setPopularTags([]);
+      setItems([]);
+      setBlogs([]);
+      setCategories([]);
+      setResolvedQuery(null);
+      setNoMatches(false);
+      setActiveIndex(-1);
       popularLoadedRef.current = false;
       setPopularLoaded(false);
       void loadPopularTags();
     }
     window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
     return () => window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
-  }, [loadPopularTags]);
+  }, [cancelSuggestions, loadPopularTags]);
 
   // After a block or unblock, drop the cached "recently added" pieces so a
   // blocked maker's work isn't still suggested; the next open loads fresh.
   React.useEffect(() => {
     function onBlocksChanged() {
+      cancelSuggestions();
       resetSharedSearchRecommendations();
       popularLoadIdRef.current += 1;
       popularLoadingRef.current = false;
       setRecentPieces([]);
+      setItems([]);
+      setBlogs([]);
+      setCategories([]);
+      setResolvedQuery(null);
+      setNoMatches(false);
+      setActiveIndex(-1);
       popularLoadedRef.current = false;
       setPopularLoaded(false);
     }
     window.addEventListener("grainline:blocks-changed", onBlocksChanged);
     return () => window.removeEventListener("grainline:blocks-changed", onBlocksChanged);
-  }, []);
+  }, [cancelSuggestions]);
 
   React.useEffect(() => {
     return () => {
