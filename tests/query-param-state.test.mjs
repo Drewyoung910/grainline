@@ -54,7 +54,12 @@ describe("query parameter parsing helpers", () => {
       const source = readFileSync(routePath, "utf8");
 
       assert.match(source, /import \{[^}]*parseBoundedPositiveIntParam[^}]*\} from "@\/lib\/queryParams";/);
-      assert.match(source, /parseBoundedPositiveIntParam\(sp\.page, 1, 500\)/);
+      if (routePath.endsWith("/shop/page.tsx")) {
+        assert.match(source, /const BROWSE_MAX_PAGE = 500;/);
+        assert.match(source, /parseBoundedPositiveIntParam\(sp\.page, 1, BROWSE_MAX_PAGE\)/);
+      } else {
+        assert.match(source, /parseBoundedPositiveIntParam\(sp\.page, 1, 500\)/);
+      }
       assert.doesNotMatch(source, /Math\.max\(1,\s*Number\(sp\.page/);
       assert.doesNotMatch(source, /Number\(sp\.page/);
       assert.doesNotMatch(source, /Number\.parseInt\(sp\.page/);

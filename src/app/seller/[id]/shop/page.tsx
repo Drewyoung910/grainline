@@ -1,5 +1,5 @@
 // src/app/seller/[id]/shop/page.tsx
-import { notFound, permanentRedirect } from "next/navigation";
+import { notFound, permanentRedirect, redirect } from "next/navigation";
 import Link from "next/link";
 import { cache } from "react";
 import type { Metadata } from "next";
@@ -15,7 +15,8 @@ import FollowButton from "@/components/FollowButton";
 import LocalDate from "@/components/LocalDate";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 import ShopListingActions from "./ShopListingActions";
-import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
+import { LOCATION_BROWSE_SORT_OPTIONS, normalizeLocationBrowseSort, type LocationBrowseSort } from "@/lib/browseSortOptions";
+import { CATEGORY_LABELS, normalizeBrowseCategory } from "@/lib/categories";
 import SortSelect from "./SortSelect";
 import { publicListingWhere } from "@/lib/listingVisibility";
 import { extractRouteId, publicListingPath, publicSellerPath, publicSellerShopPath, routeSegmentWithSlug } from "@/lib/publicPaths";
@@ -25,14 +26,12 @@ import { normalizeTag } from "@/lib/tags";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { sellerPublicFollowState } from "@/lib/sellerFollowAccess";
 import { listingPublicCatalogCount, listingPublicCatalogPage } from "@/lib/listingPublicCatalogAccess";
-import {
-  listingOwnerCatalogPage,
-  type ListingOwnerCatalogSort,
-} from "@/lib/listingOwnerCatalogAccess";
+import { listingOwnerCatalogPage } from "@/lib/listingOwnerCatalogAccess";
 import { ChevronRight } from "@/components/icons";
 import { avatarInitials } from "@/lib/avatarInitials";
 
 const PAGE_SIZE = 20;
+const BROWSE_MAX_PAGE = 500;
 
 const STATUS_TABS = [
   { value: "", label: "All" },
@@ -51,6 +50,15 @@ type ShopSearch = {
   page?: string;
   status?: string;
   tag?: string;
+};
+
+type ShopStatus = typeof STATUS_TABS[number]["value"];
+type ShopUrlOverrides = {
+  category?: Category | null;
+  sort?: LocationBrowseSort;
+  page?: number;
+  status?: ShopStatus | null;
+  tag?: string | null;
 };
 
 const getSellerProfileForShopPage = cache(
@@ -86,15 +94,9 @@ export default async function SellerShopPage({
   const sellerId = extractRouteId(id);
   const sp = firstSearchParams(await searchParams);
 
-  const sort: ListingOwnerCatalogSort = sp.sort
-    && ["newest", "price_asc", "price_desc", "popular"].includes(sp.sort)
-    ? sp.sort as ListingOwnerCatalogSort
-    : "newest";
-  const page = parseBoundedPositiveIntParam(sp.page, 1, 500);
-  const categoryRaw = sp.category ?? "";
-  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw)
-    ? (categoryRaw as Category)
-    : null;
+  const sort = normalizeLocationBrowseSort(sp.sort);
+  const page = parseBoundedPositiveIntParam(sp.page, 1, BROWSE_MAX_PAGE);
+  const category = normalizeBrowseCategory(sp.category);
   const statusRaw = sp.status ?? "";
   const tag = normalizeTag(sp.tag);
 
@@ -112,20 +114,28 @@ export default async function SellerShopPage({
   const isOwner = seller.viewerIsOwner;
   if (isOwner && !meId) return notFound();
 
-  const validStatuses = STATUS_TABS.map((t) => t.value).filter(Boolean);
-  const statusFilter = isOwner && validStatuses.includes(statusRaw as typeof validStatuses[number])
-    ? statusRaw
+  const statusFilter: ShopStatus = isOwner
+    ? STATUS_TABS.find(tab => tab.value === statusRaw)?.value ?? ""
     : "";
 
+  // URLs are assembled only from values normalized for this viewer. Filter
+  // changes start at page one; explicit pagination is the sole exception.
+  function shopUrl(overrides: ShopUrlOverrides = {}) {
+    const next = { category, tag, sort, status: statusFilter, page: 1, ...overrides };
+    const params = new URLSearchParams();
+    if (next.category) params.set("category", next.category);
+    if (next.tag) params.set("tag", next.tag);
+    if (next.sort !== "newest") params.set("sort", next.sort);
+    if (next.page > 1) params.set("page", String(next.page));
+    if (next.status) params.set("status", next.status);
+    return params.size ? `${sellerShopHref}?${params}` : sellerShopHref;
+  }
+
   if (id !== routeSegmentWithSlug(seller.id, seller.displayName, "maker")) {
-    const canonicalParams = new URLSearchParams();
-    if (category) canonicalParams.set("category", category);
-    if (tag) canonicalParams.set("tag", tag);
-    if (sort !== "newest") canonicalParams.set("sort", sort);
-    if (page > 1) canonicalParams.set("page", String(page));
-    if (statusFilter) canonicalParams.set("status", statusFilter);
-    const canonicalQuery = canonicalParams.toString();
-    permanentRedirect(`${sellerShopHref}${canonicalQuery ? `?${canonicalQuery}` : ""}`);
+    // Status is viewer-specific. Do not permanently cache a URL that an owner
+    // retains and a visitor must lose.
+    if (statusRaw) redirect(shopUrl({ page }));
+    permanentRedirect(shopUrl({ page }));
   }
 
   // Owner-only states stay on the actor-bound owner catalog. Public cards keep
@@ -183,9 +193,13 @@ export default async function SellerShopPage({
   const followerCount = followState?.followerCount ?? 0;
   const isFollowing = followState?.following ?? false;
 
-  const availableCategories = [...availableCategoryRows].sort();
+  const categories = new Set(availableCategoryRows);
+  if (category) categories.add(category);
+  const availableCategories = [...categories].sort((a, b) =>
+    CATEGORY_LABELS[a].localeCompare(CATEGORY_LABELS[b], "en-US")
+  );
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const totalPages = Math.min(BROWSE_MAX_PAGE, Math.max(1, Math.ceil(total / PAGE_SIZE)));
   const clampedPage = Math.min(Math.max(page, 1), totalPages);
 
   const listings = isOwner
@@ -222,23 +236,6 @@ export default async function SellerShopPage({
   const savedSet = meId && listings.length > 0
     ? await ownerFavoriteListingIds(meId, listings.map((listing) => listing.id))
     : new Set<string>();
-
-  // URL helpers
-  function shopUrl(overrides: { category?: string | null; sort?: string; page?: number; status?: string | null; tag?: string | null }) {
-    const params = new URLSearchParams();
-    const c = "category" in overrides ? overrides.category : categoryRaw;
-    const t = "tag" in overrides ? overrides.tag : tag;
-    const s = overrides.sort ?? sort;
-    const p = overrides.page ?? 1;
-    const st = "status" in overrides ? overrides.status : statusFilter;
-    if (c) params.set("category", c);
-    if (t) params.set("tag", t);
-    if (s && s !== "newest") params.set("sort", s);
-    if (p > 1) params.set("page", String(p));
-    if (st) params.set("status", st);
-    const qs = params.toString();
-    return `${sellerShopHref}${qs ? `?${qs}` : ""}`;
-  }
 
   const avatarSrc = seller.avatarImageUrl ?? seller.ownerImageUrl ?? null;
 
@@ -322,7 +319,8 @@ export default async function SellerShopPage({
         {/* Tabs */}
         <ScrollFadeRow directChildren className="flex flex-1 min-w-0 gap-2 overflow-x-auto pb-1">
           <Link
-            href={shopUrl({ category: null, page: 1 })}
+            href={shopUrl({ category: null })}
+            aria-current={!category ? "true" : undefined}
             className={`inline-flex min-h-7 shrink-0 items-center rounded-full px-3 text-sm font-medium transition-colors pointer-coarse:min-h-11 ${
               !category
                 ? "bg-[#2C1F1A] text-white"
@@ -334,7 +332,8 @@ export default async function SellerShopPage({
           {availableCategories.map((cat) => (
             <Link
               key={cat}
-              href={shopUrl({ category: cat, page: 1 })}
+              href={shopUrl({ category: cat })}
+              aria-current={category === cat ? "true" : undefined}
               className={`inline-flex min-h-7 shrink-0 items-center rounded-full px-3 text-sm font-medium transition-colors pointer-coarse:min-h-11 ${
                 category === cat
                   ? "bg-[#2C1F1A] text-white"
@@ -349,11 +348,9 @@ export default async function SellerShopPage({
         {/* Sort */}
         <SortSelect
           currentSort={sort}
-          sellerId={seller.id}
-          sellerName={seller.displayName}
-          category={category}
-          tag={tag || null}
-          status={statusFilter || null}
+          links={Object.fromEntries(
+            LOCATION_BROWSE_SORT_OPTIONS.map(({ value }) => [value, shopUrl({ sort: value })])
+          ) as Record<LocationBrowseSort, string>}
         />
       </div>
 
@@ -362,7 +359,7 @@ export default async function SellerShopPage({
           <span className="rounded-full bg-[#EFEAE0] px-3 py-1">
             Tagged: {tag.replace(/[-_]/g, " ")}
           </span>
-          <Link href={shopUrl({ tag: null, page: 1 })} className="text-neutral-700 underline hover:text-neutral-900">
+          <Link href={shopUrl({ tag: null })} className="text-neutral-700 underline hover:text-neutral-900">
             Clear tag
           </Link>
         </div>
@@ -374,7 +371,8 @@ export default async function SellerShopPage({
           {STATUS_TABS.map((tab) => (
             <Link
               key={tab.value}
-              href={shopUrl({ status: tab.value || null, page: 1 })}
+              href={shopUrl({ status: tab.value || null })}
+              aria-current={statusFilter === tab.value ? "true" : undefined}
               className={`inline-flex min-h-7 shrink-0 items-center rounded-full px-3 text-xs font-medium transition-colors pointer-coarse:min-h-11 ${
                 statusFilter === tab.value
                   ? "bg-[#2C1F1A] text-white"
@@ -391,6 +389,12 @@ export default async function SellerShopPage({
       <p className="text-sm text-neutral-500 mb-4">
         {total === 0 ? "No pieces" : `${total} ${total === 1 ? "piece" : "pieces"}`}
       </p>
+
+      {total > BROWSE_MAX_PAGE * PAGE_SIZE && (
+        <p className="mb-4 text-sm text-neutral-600">
+          Showing the first {(BROWSE_MAX_PAGE * PAGE_SIZE).toLocaleString("en-US")} pieces. Choose a category to narrow the list.
+        </p>
+      )}
 
       {/* ── Grid ────────────────────────────────────────────────────── */}
       {listings.length === 0 ? (
