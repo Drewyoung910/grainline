@@ -37,6 +37,11 @@ describe("Order fulfillment durable finalization", () => {
       ["post-commit delivery", "await processEmailOutboxJobById(committed.emailOutboxId)"],
     ]);
     assert.match(seller, /dedupKey: `order-fulfillment:\$\{result\.auditLogId\}`/);
+    assert.match(seller, /title: "Order marked as shipped"/);
+    assert.match(seller, /`Carrier: \$\{result\.trackingCarrier\}`/);
+    assert.match(seller, /title: "Order marked ready for pickup"/);
+    assert.match(seller, /body: "Message your maker to arrange a pickup time\."/);
+    assert.doesNotMatch(seller, /Your piece is on its way|Ready for pickup!/);
     assert.match(emailOutbox, /"order_shipped"/);
     assert.match(emailOutbox, /"ready_for_pickup"/);
   });

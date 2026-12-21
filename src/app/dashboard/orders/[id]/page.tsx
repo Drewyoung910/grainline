@@ -11,6 +11,7 @@ import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav from "@/components/CaseMessageHistoryNav";
 import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
+import CopyReference from "@/components/CopyReference";
 import LocalDate from "@/components/LocalDate";
 import { ArrowLeft, Truck, Gift } from "@/components/icons";
 import OrderTimeline from "@/components/OrderTimeline";
@@ -308,6 +309,7 @@ export default async function BuyerOrderDetailPage({
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
         </h1>
+        <CopyReference value={order.id} label="full order ID" />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
             Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, conflict)}
