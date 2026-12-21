@@ -56,7 +56,8 @@ describe("pre-launch UI correctness guardrails", () => {
     assert.equal((form.match(/onClick=\{handleClose\}/g) ?? []).length, 3);
     const closeButtons = form.match(/<button\b[^>]*onClick=\{handleClose\}[^>]*>/g) ?? [];
     assert.equal(closeButtons.filter((button) => /disabled=\{submitting\}/.test(button)).length, 2);
-    assert.match(form, /disabled=\{submitting \|\| !hasUsefulCustomOrderDescription\(description\)\}/);
+    assert.match(form, /disabled=\{submitting \|\| uncertain \|\| !hasUsefulCustomOrderDescription\(description\)\}/);
+    assert.match(form, /if \(submittingRef\.current \|\| confirmedRef\.current \|\| uncertainRef\.current\) return/);
     assert.match(form, /aria-busy=\{submitting\}/);
     assert.match(form, /Sending your custom order request\. This dialog will remain open until it finishes\./);
     assert.match(form, /Sending request; close unavailable/);

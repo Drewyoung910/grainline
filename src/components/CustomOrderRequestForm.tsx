@@ -6,9 +6,12 @@ import { useRouter } from "next/navigation";
 import { ChevronDown, CustomWork, X } from "@/components/icons";
 import {
   CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
+  CUSTOM_ORDER_REQUEST_VIEWER_HEADER,
   hasUsefulCustomOrderDescription,
 } from "@/lib/customOrderRequestInput";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
+import { readApiErrorMessage } from "@/lib/apiError";
+import { messageRouteId } from "@/lib/messageInputState";
 import { parseMoneyInputToCents } from "@/lib/money";
 import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
 
@@ -20,6 +23,7 @@ const TIMELINE_OPTIONS = [
 ];
 
 type Props = {
+  viewerId: string;
   sellerUserId: string;
   sellerName: string;
   listingId?: string;
@@ -31,6 +35,7 @@ type Props = {
 };
 
 export default function CustomOrderRequestForm({
+  viewerId,
   sellerUserId,
   sellerName,
   listingId,
@@ -51,6 +56,9 @@ export default function CustomOrderRequestForm({
   const dialogRef = React.useRef<HTMLDivElement>(null);
   const successHeadingRef = React.useRef<HTMLHeadingElement>(null);
   const submittingRef = React.useRef(false);
+  const confirmedRef = React.useRef(false);
+  const uncertainRef = React.useRef(false);
+  const [uncertain, setUncertain] = React.useState(false);
   const dialogTitleId = React.useId();
   const descriptionId = React.useId();
   const descriptionHelpId = React.useId();
@@ -77,7 +85,7 @@ export default function CustomOrderRequestForm({
     e.preventDefault();
     // The disabled state renders after this handler. Two immediate submits
     // must not create two requests while that render is still pending.
-    if (submittingRef.current) return;
+    if (submittingRef.current || confirmedRef.current || uncertainRef.current) return;
     if (!hasUsefulCustomOrderDescription(description)) {
       setError(
         `Please add at least ${CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH} characters so the maker has enough detail to respond.`,
@@ -98,25 +106,43 @@ export default function CustomOrderRequestForm({
       listingId,
       listingTitle,
     };
+    const unconfirmed = "Couldn’t confirm your request. Check Messages before sending again, then reload this page.";
+    const markUncertain = () => {
+      uncertainRef.current = true;
+      setUncertain(true);
+      setError(unconfirmed);
+    };
     try {
       const res = await fetch("/api/messages/custom-order-request", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        redirect: "error",
+        headers: {
+          "Content-Type": "application/json",
+          [CUSTOM_ORDER_REQUEST_VIEWER_HEADER]: viewerId,
+        },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error((data as { error?: string }).error ?? "Something went wrong");
+      if (res.status >= 400 && res.status < 500) {
+        setError(await readApiErrorMessage(res, "Couldn't send this request. Check your details and try again."));
+        return;
       }
-      const data: { conversationId?: unknown } | null = await res.json().catch(() => null);
-      if (typeof data?.conversationId !== "string" || !data.conversationId.trim()) {
-        throw new Error("Couldn't confirm your request. Check Messages before sending again.");
+      const rawData: unknown = res.status === 200 && !res.redirected
+        ? await res.json().catch(() => null)
+        : null;
+      const data = rawData && typeof rawData === "object"
+        ? rawData as { conversationId?: unknown; error?: unknown; ok?: unknown }
+        : null;
+      const confirmedConversationId = messageRouteId(data?.conversationId);
+      if (!confirmedConversationId || data?.error != null || data?.ok === false) {
+        markUncertain();
+        return;
       }
-      setConversationId(data.conversationId);
+      confirmedRef.current = true;
+      setConversationId(confirmedConversationId);
       dirtyRef.current = false;
       setSuccess(true);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to send request");
+    } catch {
+      markUncertain();
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -125,15 +151,21 @@ export default function CustomOrderRequestForm({
 
   function handleClose() {
     if (submittingRef.current || submitting) return;
+    if (uncertainRef.current) {
+      setOpen(false);
+      return;
+    }
     // Escape, the backdrop, X and Cancel all land here. A typed but unsent
     // request is easy to lose by accident, so ask first (as the Commission
     // dialog does). Nothing is left to lose after a successful send.
     if (!success && dirtyRef.current && !window.confirm("Discard this request? What you typed won't be saved.")) return;
     dirtyRef.current = false;
+    confirmedRef.current = false;
     setOpen(false);
     setSuccess(false);
     setConversationId(null);
     setDescription("");
+    setUncertain(false);
     setError(null);
   }
 
@@ -342,7 +374,7 @@ export default function CustomOrderRequestForm({
                 <div className="flex shrink-0 flex-row-reverse gap-2 border-t border-stone-200/70 px-5 py-3.5">
                   <button
                     type="submit"
-                    disabled={submitting || !hasUsefulCustomOrderDescription(description)}
+                    disabled={submitting || uncertain || !hasUsefulCustomOrderDescription(description)}
                     aria-describedby={error ? errorId : undefined}
                     className="btn btn-primary flex-1"
                   >

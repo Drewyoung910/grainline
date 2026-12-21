@@ -614,8 +614,9 @@ export default async function ListingPage({
                 </Link>
                 .
               </p>
-              {meId ? (
+              {meId && userId ? (
                 <CustomOrderRequestForm
+                  viewerId={userId}
                   sellerUserId={sellerUserId!}
                   sellerName={sellerName}
                   // The request can only point at a piece that's on sale and
