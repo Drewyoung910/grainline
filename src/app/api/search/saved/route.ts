@@ -105,6 +105,9 @@ export async function POST(req: NextRequest) {
   const categoryVal: Category | null = CATEGORY_VALUES.includes(categoryRaw)
     ? (categoryRaw as Category)
     : null;
+  if (category && categoryVal === null) {
+    return privateJson({ error: "Choose a valid category before saving this search." }, { status: 400 });
+  }
 
   const normalizedQuery = q ? truncateText(sanitizeText(q).replace(/\s+/g, " "), 200) || null : null;
   const listingType = type === "IN_STOCK" || type === "MADE_TO_ORDER" ? (type as ListingType) : null;

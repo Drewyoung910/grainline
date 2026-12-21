@@ -98,6 +98,17 @@ test("saved search rejects fractional cents and an eleventh distinct visible tag
   assert.equal(fixture.captured[0].tags.length, 10);
 });
 
+test("saved search rejects an unknown category instead of silently dropping it", async () => {
+  const fixture = savedSearchRouteFixture();
+  const rejected = await fixture.post({ q: "desk", category: "not-a-category" });
+  assert.equal(rejected.status, 400);
+  assert.equal(fixture.captured.length, 0);
+
+  const accepted = await fixture.post({ category: "furniture" });
+  assert.equal(accepted.status, 200);
+  assert.equal(fixture.captured[0].category, "FURNITURE");
+});
+
 test("saved search requires latitude, longitude, and radius as one complete trio", async () => {
   for (const body of [
     { q: "desk", radiusMiles: 25 },
