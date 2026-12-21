@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useClerk, useReverification, useUser } from "@clerk/nextjs";
 import { isReverificationCancelledError } from "@clerk/nextjs/errors";
 import { useToast } from "@/components/Toast";
@@ -35,6 +35,7 @@ type AccountDeletionResult =
 async function requestAccountDeletion(confirmText: string, viewerId: string): Promise<AccountDeletionResult> {
   const res = await fetch("/api/account/delete", {
     method: "POST",
+    redirect: "error",
     credentials: "same-origin",
     headers: {
       Accept: "application/json",
@@ -43,7 +44,12 @@ async function requestAccountDeletion(confirmText: string, viewerId: string): Pr
     },
     body: JSON.stringify({ confirmText }),
   });
-  const data = (await res.json().catch(() => ({}))) as {
+  const parsed = await res.json().catch(() => ({}));
+  const data = (
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : {}
+  ) as {
     ok?: boolean;
     error?: string;
     warning?: string;
@@ -52,29 +58,55 @@ async function requestAccountDeletion(confirmText: string, viewerId: string): Pr
     blockers?: Blocker[];
   };
 
-  if (data.clerk_error) {
+  if (data?.clerk_error && !data.clerkSessionDeleted) {
     return {
       ok: false,
       clerk_error: data.clerk_error,
       error: "Account verification required.",
     };
   }
-  if (res.status === 401 && !data.clerkSessionDeleted) {
+  if (res.status === 401 && !data?.clerkSessionDeleted) {
     // The session ended before the request; nothing was deleted.
     return { ok: false, error: "Please sign in again.", signedOut: true };
   }
-  if (!res.ok) {
+  if (!res.ok && data?.clerkSessionDeleted === true) {
     return {
       ok: false,
-      error: data.error ?? "Account deletion failed.",
-      clerkSessionDeleted: data.clerkSessionDeleted,
-      blockers: data.blockers,
+      error: typeof data.error === "string"
+        ? data.error
+        : "Your sign-in was deleted. Contact support to check the remaining steps.",
+      clerkSessionDeleted: true,
     };
   }
-  return { ok: true, warning: data.warning };
+  if (
+    res.status === 200
+    && !res.redirected
+    && /^application\/json(?:;|$)/i.test(res.headers.get("content-type") ?? "")
+    && data?.ok === true
+    && data.error === undefined
+    && data.blockers === undefined
+    && data.clerkSessionDeleted === undefined
+    && (data.warning === undefined || typeof data.warning === "string")
+    && Object.keys(data).every((key) => key === "ok" || key === "warning")
+  ) {
+    return { ok: true, warning: data.warning };
+  }
+  if (res.status >= 400 && res.status < 500 && typeof data?.error === "string") {
+    const blockers = Array.isArray(data.blockers)
+      ? data.blockers.filter((blocker): blocker is Blocker => (
+          typeof blocker?.code === "string"
+          && Number.isSafeInteger(blocker.count)
+          && blocker.count >= 0
+          && typeof blocker.message === "string"
+        ))
+      : [];
+    return { ok: false, error: data.error, blockers };
+  }
+  throw new Error("Unconfirmed account deletion");
 }
 
 export function AccountDeletionButton({ viewerId }: { viewerId: string }) {
+  const busy = useRef(false);
   const clerk = useClerk();
   const { signOut } = clerk;
   const { toast } = useToast();
@@ -105,6 +137,7 @@ export function AccountDeletionButton({ viewerId }: { viewerId: string }) {
   }
 
   async function deleteAccount() {
+    if (busy.current) return;
     if (activeUserId !== viewerId) {
       toast("Your account changed. Reload Settings before continuing.", "error");
       return;
@@ -114,6 +147,7 @@ export function AccountDeletionButton({ viewerId }: { viewerId: string }) {
       return;
     }
 
+    busy.current = true;
     setPending(true);
     setBlockers([]);
     try {
@@ -141,8 +175,9 @@ export function AccountDeletionButton({ viewerId }: { viewerId: string }) {
         toast("Account verification was cancelled.", "info");
         return;
       }
-      toast("Network error. Please try again.", "error");
+      toast("We couldn't confirm account deletion. Reload Settings before trying again.", "error");
     } finally {
+      busy.current = false;
       setPending(false);
     }
   }
