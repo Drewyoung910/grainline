@@ -127,8 +127,8 @@ describe("public query determinism", () => {
     assert.match(listingPage, /listingPublicCatalogPage\(\s*meId,[\s\S]*sellerId: listing\.sellerId,[\s\S]*excludeListingId: listing\.id,[\s\S]*sort: "quality"/);
     assert.match(listingPage, /orderBy: \[\{ createdAt: "desc" \}, \{ id: "desc" \}\]/);
 
-    assert.match(tagPage, /listingPublicCatalogPage\(\s*meDbId,\s*\{ tag, sort: "quality" \}/);
-    assert.match(metroPage, /listingPublicCatalogPage\(meDbId, catalogFilter, 0, 24\)/);
+    assert.match(tagPage, /readCatalogSlice\([\s\S]*listingPublicCatalogPage\(meDbId, \{ tag, sort: "quality" \}, offset, limit\)/);
+    assert.match(metroPage, /readCatalogSlice\([\s\S]*listingPublicCatalogPage\(meDbId, catalogFilter, offset, limit\)/);
     assert.match(
       listingPublicCatalogAuthority,
       /ORDER BY category_count\.value DESC,\s*category_count\.category::text ASC/,
@@ -140,7 +140,7 @@ describe("public query determinism", () => {
     assert.match(metroPage, /sellerPublicMetroCount\(meDbId, metro\.id, isMajorMetro, false\)/);
     assert.match(metroPage, /listings: \{ some: publicListingWhere\(blockedSellerListingWhere\) \}/);
     assert.match(metroPage, /listingCityMetros: \{ some: publicListingWhere\(blockedSellerListingWhere\) \}/);
-    assert.match(metroCategoryPage, /listingPublicCatalogPage\(meDbId, catalogFilter, 0, 24\)/);
+    assert.match(metroCategoryPage, /readCatalogSlice\([\s\S]*listingPublicCatalogPage\(meDbId, catalogFilter, offset, limit\)/);
     for (const metroText of [metroPage, metroCategoryPage]) {
       assert.ok(
         metroText.indexOf("listingPublicCatalogPage") < metroText.indexOf("ownerFavoriteListingIds(meDbId, listingIds)"),
@@ -335,9 +335,9 @@ describe("public query determinism", () => {
       /grainline_follow_owner_target_ids[\s\S]*ORDER BY relationship\."createdAt" DESC, relationship\.id DESC[\s\S]*LIMIT p_limit/,
     );
 
-    assert.match(tagPage, /const requestedPage = parseBoundedPositiveIntParam\(sp\.page, 1, 500\)/);
-    assert.match(tagPage, /const page = Math\.min\(requestedPage, totalPages\)/);
-    assert.match(tagPage, /listingPublicCatalogPage\(\s*meDbId,\s*\{ tag, sort: "quality" \},\s*\(page - 1\) \* TAG_PAGE_SIZE,\s*TAG_PAGE_SIZE/);
+    assert.match(tagPage, /const requestedPage = catalogPageNumber\(sp\.page\)/);
+    assert.match(tagPage, /readCatalogSlice\(\s*sp\.page,[\s\S]*listingPublicCatalogPage\(meDbId, \{ tag, sort: "quality" \}, offset, limit\)/);
+    assert.match(tagPage, /catalogPageNeedsRedirect\(sp\.page, catalogPage\.page\)/);
     assert.doesNotMatch(tagPage, /if \(page > totalPages\) return notFound\(\)/);
 
     assert.match(authorPage, /const requestedPage = parseBoundedPositiveIntParam\(sp\.page, 1, 500\)/);

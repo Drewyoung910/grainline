@@ -1,7 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound, permanentRedirect } from "next/navigation";
+import { notFound, permanentRedirect, redirect } from "next/navigation";
 import ClickTracker from "@/components/ClickTracker";
 import ListingCard from "@/components/ListingCard";
 import { prisma } from "@/lib/db";
@@ -12,24 +12,28 @@ import {
   type ListingPublicCatalogItem,
 } from "@/lib/listingPublicCatalogAccess";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
-import { normalizeTag } from "@/lib/tags";
+import { logServerError } from "@/lib/serverErrorLogger";
+import { normalizeTag, normalizeTags } from "@/lib/tags";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { publicTagPath } from "@/lib/publicPaths";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
-import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import {
   sellerPublicListingCards,
   type SellerPublicListingCard,
 } from "@/lib/sellerProfilePublicAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
+import CatalogPager from "@/components/CatalogPager";
+import {
+  type CatalogQuery,
+  catalogPageHref,
+  catalogPageNeedsRedirect,
+  catalogPageNumber,
+  readCatalogSlice,
+} from "@/lib/catalogPaging";
 
 const BASE_URL = "https://thegrainline.com";
-const TAG_PAGE_SIZE = 24;
-
-type TagSearch = {
-  page?: string;
-};
+type TagSearch = Pick<CatalogQuery, "page">;
 
 type TagListing = ListingPublicCatalogItem & {
   seller: SellerPublicListingCard;
@@ -70,15 +74,12 @@ export async function generateMetadata({
   if (total === 0) return { robots: { index: false, follow: true } };
 
   // A page past the end shows the last page, so it must not claim its own URL.
-  const page = Math.min(
-    parseBoundedPositiveIntParam(sp.page, 1, 500),
-    Math.max(1, Math.ceil(total / TAG_PAGE_SIZE)),
-  );
+  const page = catalogPageNumber(sp.page, total);
   const label = tagLabel(tag);
   const pageSuffix = page > 1 ? ` - Page ${page}` : "";
   const title = `Handmade ${label}${pageSuffix} | Grainline`;
   const description = `Shop handmade ${label.toLowerCase()} woodworking from independent makers on Grainline.`;
-  const canonical = `${BASE_URL}${publicTagPath(tag)}${page > 1 ? `?page=${page}` : ""}`;
+  const canonical = `${BASE_URL}${catalogPageHref(publicTagPath(tag), page)}`;
 
   return {
     title: { absolute: title },
@@ -100,8 +101,8 @@ export default async function TagLandingPage({
   const tag = normalizeTag(rawSlug);
   if (!tag) return notFound();
 
-  const requestedPage = parseBoundedPositiveIntParam(sp.page, 1, 500);
-  if (rawSlug !== tag) permanentRedirect(`${publicTagPath(tag)}${requestedPage > 1 ? `?page=${requestedPage}` : ""}`);
+  const requestedPage = catalogPageNumber(sp.page);
+  if (rawSlug !== tag) permanentRedirect(catalogPageHref(publicTagPath(tag), requestedPage));
 
   const { userId } = await auth();
   let meDbId: string | null = null;
@@ -109,22 +110,26 @@ export default async function TagLandingPage({
     const me = await userIdByClerkId(prisma, userId);
     meDbId = me?.id ?? null;
   }
-  const [total, popularTags] = await Promise.all([
-    listingPublicCatalogCount(meDbId, { tag }),
-    getPopularListingTags(12),
+  const [catalogPage, popularTags] = await Promise.all([
+    readCatalogSlice(
+      sp.page,
+      (offset, limit) => listingPublicCatalogPage(meDbId, { tag, sort: "quality" }, offset, limit),
+    ),
+    getPopularListingTags(12).catch((error) => {
+      logServerError(error, { source: "tag_popular_tags" });
+      return [];
+    }),
   ]);
 
-  if (total === 0) return notFound();
-  const totalPages = Math.max(1, Math.ceil(total / TAG_PAGE_SIZE));
-  const page = Math.min(requestedPage, totalPages);
-
-  const { listings: listingRows } = await listingPublicCatalogPage(
-    meDbId,
-    { tag, sort: "quality" },
-    (page - 1) * TAG_PAGE_SIZE,
-    TAG_PAGE_SIZE,
-  );
-  const listingCards = await sellerPublicListingCards(meDbId, listingRows.map((listing) => listing.id));
+  if (catalogPage.total === 0) return notFound();
+  const basePath = publicTagPath(tag);
+  if (catalogPageNeedsRedirect(sp.page, catalogPage.page)) {
+    redirect(catalogPageHref(basePath, catalogPage.page));
+  }
+  const { listings: listingRows, total } = catalogPage;
+  const listingCards = listingRows.length > 0
+    ? await sellerPublicListingCards(meDbId, listingRows.map((listing) => listing.id))
+    : [];
   const listingCardById = new Map(listingCards.map((seller) => [seller.listingId, seller]));
   const listings = listingRows.flatMap((listing): TagListing[] => {
     const seller = listingCardById.get(listing.id);
@@ -142,11 +147,9 @@ export default async function TagLandingPage({
 
   const sellerRatings = await getSellerRatingMap(Array.from(new Set(listings.map((listing) => listing.sellerId))));
   const label = tagLabel(tag);
-  const relatedTags = popularTags.filter((popularTag) => popularTag !== tag).slice(0, 8);
-
-  function pageHref(n: number) {
-    return `${publicTagPath(tag)}${n > 1 ? `?page=${n}` : ""}`;
-  }
+  const relatedTags = normalizeTags(popularTags, 12)
+    .filter((popularTag) => popularTag !== tag)
+    .slice(0, 8);
 
   function GridCard({ listing }: { listing: TagListing }) {
     const rating = sellerRatings.get(listing.sellerId);
@@ -214,31 +217,12 @@ export default async function TagLandingPage({
           ))}
         </ul>
 
-        {totalPages > 1 && (
-          <nav className="mt-10 flex items-center justify-center gap-2 text-sm">
-            {page > 1 ? (
-              <Link href={pageHref(page - 1)} className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-neutral-700 hover:bg-neutral-50">
-                Prev
-              </Link>
-            ) : (
-              <span className="cursor-not-allowed rounded-md border border-neutral-200 bg-white/60 px-3 py-1.5 text-neutral-500">
-                Prev
-              </span>
-            )}
-            <span className="px-2 text-neutral-500">
-              Page <span className="font-medium">{page}</span> of {totalPages}
-            </span>
-            {page < totalPages ? (
-              <Link href={pageHref(page + 1)} className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-neutral-700 hover:bg-neutral-50">
-                Next
-              </Link>
-            ) : (
-              <span className="cursor-not-allowed rounded-md border border-neutral-200 bg-white/60 px-3 py-1.5 text-neutral-500">
-                Next
-              </span>
-            )}
-          </nav>
-        )}
+        <CatalogPager
+          path={basePath}
+          page={catalogPage.page}
+          total={total}
+          shown={listings.length}
+        />
 
         {relatedTags.length > 0 && (
           <section className="mt-12 border-t border-stone-200/70 pt-6">
