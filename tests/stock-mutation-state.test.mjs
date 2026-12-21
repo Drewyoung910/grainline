@@ -91,6 +91,7 @@ describe("stock mutation state", () => {
   it("keeps manual stock SQL status flips constrained to active and sold-out listings", () => {
     const stockRoute = source("src/app/api/listings/[id]/stock/route.ts");
     const stockAuthority = source("src/lib/listingStockMutation.ts");
+    const searchCache = source("src/lib/searchCache.ts");
     const preparation = readFileSync(listingDomainPreparationMigrationPath(), "utf8");
     const statusCase = preparation.slice(
       preparation.indexOf("CREATE FUNCTION public.grainline_listing_owner_stock_apply"),
@@ -102,7 +103,8 @@ describe("stock mutation state", () => {
     assert.match(statusCase, /WHEN target\.status = 'SOLD_OUT'::public\."ListingStatus"/);
     assert.match(statusCase, /> 0\s+THEN 'ACTIVE'::public\."ListingStatus"/);
     assert.match(stockAuthority, /grainline_listing_owner_stock_apply/);
-    assert.match(stockRoute, /revalidateListingSearchCaches\(\);[\s\S]*revalidateFeaturedMakerCaches\(\);/);
+    assert.match(stockRoute, /refreshCommittedInventoryCaches\(\)/);
+    assert.match(searchCache, /refreshCommittedInventoryCaches[\s\S]*POPULAR_LISTING_TAGS_CACHE_TAG[\s\S]*HOME_FEATURED_MAKER_CACHE_TAG/);
   });
 
   it("keeps sold-out listing edits in review before restock can reactivate them", () => {

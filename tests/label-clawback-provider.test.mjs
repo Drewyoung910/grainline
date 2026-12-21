@@ -1,3 +1,4 @@
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -10,7 +11,7 @@ const now = Date.parse("2026-09-07T12:00:00.000Z");
 const intent = { orderId: "order1", stripeTransferId: "tr_one", transactionId: "shippo1",
   rateObjectId: "rate1", amountCents: 475, currency: "usd", labelPurchasedAt: "2026-09-07T11:00:00.000Z" };
 const claim = { ...intent, claimId: "order-label-claim:test", claimGeneration: 1, clawbackGeneration: 2, attemptCount: 2 };
-const reversal = { id: "trr_one", amount: 475, currency: "usd", created: now / 1000,
+const reversal = { object: "transfer_reversal", id: "trr_one", amount: 475, currency: "usd", created: now / 1000,
   transfer: "tr_one", metadata: { orderId: "order1", reason: "label_cost_deduction" }, source_refund: null };
 const timing = { now: () => now };
 function provider() {
@@ -19,12 +20,12 @@ function provider() {
     async createReversal(...args) { calls.push(["create", ...args]); return reversal; },
   } };
 }
-function retrySubject(claims, client, finalize, clock = () => now, take = 1) {
+function retrySubject(claims, client, finalize, clock = () => now, take = 1, captureException = () => {}) {
   const { outputText } = ts.transpileModule(readFileSync("src/lib/labelClawbackRetry.ts", "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   const localModule = { exports: {} };
   const dependencies = {
-    "@sentry/nextjs": { captureException() {} }, "@/lib/stripe": { stripe: client },
+    "@sentry/nextjs": { captureException }, "@/lib/stripe": { stripe: client },
     "@/lib/labelClawbackState": { labelClawbackErrorMessage, labelClawbackIdempotencyKey },
     "@/lib/labelClawbackProvider": { settleLabelClawback },
     "@/lib/orderLabelAuthority": { claimLabelClawbackBatch: async () => claims.splice(0, 1), finalizeLabelClawback: finalize },
@@ -117,8 +118,11 @@ test("UTC naive clocks are interpreted explicitly and equivalent offsets keep th
 });
 
 test("returned money and identity must match the exact requested deduction", async () => {
-  for (const patch of [{ amount: 476 }, { currency: "eur" }, { transfer: "tr_wrong" },
-    { source_refund: "re_unrelated" }, { created: 1 }, { id: "bad" }]) {
+  for (const patch of [
+    { metadata: { ...reversal.metadata, grainline_dispute_action: "reversal" } },
+    { amount: 476 }, { currency: "eur" }, { transfer: "tr_wrong" },
+    { source_refund: "re_unrelated" }, { source_refund: undefined }, { object: "refund" },
+    { object: undefined }, { id: ["trr_one"] }, { created: now / 1000 + 301 }, { created: 1 }, { id: "bad" }]) {
     const bad = provider();
     bad.transfers.createReversal = async (...args) => {
       bad.calls.push(args); return { ...reversal, ...patch };
@@ -136,7 +140,7 @@ test("exhausted provider budgets cannot issue another POST", async () => {
 });
 
 test("invalid source inputs and wrong returned reversal identities never finalize success", async () => {
-  for (const patch of [{ orderId: " " }, { transactionId: null }, { amountCents: NaN },
+  for (const patch of [{ labelPurchasedAt: "2026-09-06T24:00:00Z" }, { orderId: " " }, { transactionId: null }, { amountCents: NaN },
     { amountCents: 0 }, { amountCents: 1.5 }, { currency: "USD" }]) {
     const client = provider();
     await assert.rejects(recoverOrCreateLabelClawback({ ...intent, ...patch }, client, timing));
@@ -207,4 +211,56 @@ test("provider retention expiry cannot turn a lost-response retry into a second 
   current += 25 * 60 * 60 * 1000;
   await assert.rejects(recoverOrCreateLabelClawback(intent, client, { now: () => current }), /window/);
   assert.equal(debits, 1);
+});
+
+test("postage retries retain only local diagnostics on provider failure", async () => {
+  const client = provider();
+  const messages = [];
+  const original = Object.assign(new Error("private seller or carrier text"), { raw: { detail: "private" } });
+  client.transfers.createReversal = async () => { throw original; };
+  const record = async input => {
+    messages.push(input.errorSummary);
+    return { outcome: "recorded_failure" };
+  };
+  const capture = error => {
+    assert.notEqual(error, original);
+    assert.equal(error.raw, undefined);
+    messages.push(error.message);
+  };
+  await retrySubject([claim], client, record, () => now, 1, capture);
+  assert.deepEqual(messages, Array(2).fill("Could not confirm the postage deduction with Stripe"));
+  messages.length = 0;
+  await retrySubject([{ ...claim, labelPurchasedAt: null }], client, record, () => now, 1, capture);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /manual reconciliation/);
+  assert.equal(messages[0], messages[1]);
+});
+
+test("an unverified deduction acknowledgement cannot count as settled or trigger another write", async () => {
+  const { finalizeLabelClawback } = loadWithStubs("src/lib/orderLabelAuthority.ts", {
+    "@prisma/client": { Prisma: { sql: () => ({}) } },
+    "@/lib/textLength": await import("../src/lib/textLength.ts"),
+  });
+  const success = { orderId: claim.orderId, outcome: "finalized", clawbackStatus: "REVERSED" };
+  const failure = { orderId: claim.orderId, outcome: "recorded_failure", clawbackStatus: "RETRY_PENDING" };
+  const stale = { outcome: "conflict", reason: "stale_claim" };
+  const receipt = result => ({ $queryRaw: async () => [{ result }] });
+  for (const result of [success, stale]) {
+    assert.deepEqual(await finalizeLabelClawback({ ...claim, outcome: "SUCCESS", reversalId: reversal.id }, receipt(result)), result);
+  }
+  for (const result of [failure, { ...failure, clawbackStatus: "MANUAL_REVIEW" }, stale]) {
+    assert.deepEqual(await finalizeLabelClawback({ ...claim, outcome: "FAILED" }, receipt(result)), result);
+  }
+  await assert.rejects(finalizeLabelClawback({ ...claim, outcome: "FAILED" }, receipt(success)), /acknowledgement/);
+  for (const result of [failure, { ...success, orderId: "other" }, { ...success, clawbackStatus: "RETRY_PENDING" },
+    { outcome: "finalized" }, { ...stale, reason: "other" }]) {
+    const writes = [];
+    const client = provider();
+    await assert.rejects(settleLabelClawback(claim, client, input => {
+      writes.push(input.outcome);
+      return finalizeLabelClawback(input, receipt(result));
+    }, timing), /acknowledgement/);
+    assert.deepEqual(writes, ["SUCCESS"]);
+    assert.equal(client.calls.length, 1);
+  }
 });

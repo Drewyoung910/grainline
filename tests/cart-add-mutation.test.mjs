@@ -81,25 +81,27 @@ describe("cart add mutation", () => {
     });
   });
 
-  it("refreshes an existing made-to-order line without inserting or incrementing", async () => {
-    let markCalls = 0;
-    const result = await applyCartAddMutation({
-      existingQuantity: 1,
-      madeToOrder: true,
-      create: forbidden("create"),
-      markMadeToOrder: async () => {
-        markCalls += 1;
-      },
-      increment: forbidden("increment"),
-      readUpdated: async () => ({ id: "existing-line", quantity: 1 }),
-    });
+  for (const quantity of [1, 3]) {
+    it("keeps an existing made-to-order line at one from a previous quantity of " + quantity, async () => {
+      let markCalls = 0;
+      const result = await applyCartAddMutation({
+        existingQuantity: quantity,
+        madeToOrder: true,
+        create: forbidden("create"),
+        markMadeToOrder: async () => {
+          markCalls += 1;
+        },
+        increment: forbidden("increment"),
+        readUpdated: async () => ({ id: "existing-line", quantity: 1 }),
+      });
 
-    assert.equal(markCalls, 1);
-    assert.deepEqual(result, {
-      ok: true,
-      item: { id: "existing-line", quantity: 1 },
+      assert.equal(markCalls, quantity === 1 ? 0 : 1);
+      assert.deepEqual(result, {
+        ok: true,
+        item: { id: "existing-line", quantity: 1 },
+      });
     });
-  });
+  }
 
   it("returns the quantity-limit result when the guarded increment updates no row", async () => {
     const result = await applyCartAddMutation({

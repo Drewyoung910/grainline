@@ -251,6 +251,7 @@ function resumeRoute({
 function rollbackRoute(sessions, expiry = {}) {
   const path = "src/app/api/cart/checkout/rollback/route.ts";
   const state = { expired: [], restored: [] };
+  const retrieveCounts = new Map();
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
@@ -271,9 +272,15 @@ function rollbackRoute(sessions, expiry = {}) {
       stripe: {
         checkout: {
           sessions: {
-            retrieve: async (id) => ({ id, mode: "payment", ui_mode: "embedded", livemode: false, ...sessions[id] }),
+            retrieve: async (id) => {
+              const reads = (retrieveCounts.get(id) ?? 0) + 1;
+              retrieveCounts.set(id, reads);
+              const observed = reads > 1 && expiry.after ? expiry.after : sessions[id];
+              return { id, mode: "payment", ui_mode: "embedded", livemode: false, ...observed };
+            },
             expire: async (id) => {
               state.expired.push(id);
+              if (expiry.throw) throw new Error("lost provider response");
               return { id, mode: "payment", ui_mode: "embedded", livemode: false, metadata: sessions[id].metadata, status: "expired", payment_status: "unpaid", ...expiry };
             },
           },
@@ -1849,6 +1856,21 @@ test("rollback requires the buyer's exact unpaid session and confirmed expiry be
   assert.deepEqual(restored.results.map(row => row.sessionId), ["cs_one", "cs_two"]);
   assert.deepEqual(subject.state.expired, ["cs_one"]);
   assert.deepEqual([...subject.state.restored].sort(), ["cs_one", "cs_two"]);
+});
+
+test("rollback resolves a lost expiry response from fresh provider state", async () => {
+  const open = { status: "open", payment_status: "unpaid", metadata: { buyerId: "buyer", checkoutReservationId: "reservation" } };
+  for (const [after, reason, restored] of [
+    [{ ...open, status: "expired" }, null, true],
+    [{ ...open, payment_status: "paid" }, "already_paid", false],
+    [open, "expire_failed", false],
+  ]) {
+    const subject = rollbackRoute({ cs_one: open }, { throw: true, after });
+    const reply = await (await subject.post()).json();
+    assert.equal(reply.results[0].reason ?? null, reason);
+    assert.deepEqual(subject.state.restored, restored ? ["cs_one"] : []);
+    assert.deepEqual(subject.state.expired, ["cs_one"]);
+  }
 });
 
 test("rollback rejects secret-shaped handles before touching the provider", async () => {

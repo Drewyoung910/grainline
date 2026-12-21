@@ -1,5 +1,5 @@
 "use client";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { truncateText } from "@/lib/sanitize";
 
@@ -23,6 +23,12 @@ export default function GiftNoteSection({
   const giftNoteId = useId();
   const giftNoteCounterId = `${giftNoteId}-counter`;
   const [isGift, setIsGift] = useState(giftNote !== "" || giftWrapping);
+
+  // Cart drafts are restored from session storage after the first render. Do
+  // not keep a restored note hidden while it is still part of checkout state.
+  useEffect(() => {
+    if (giftNote !== "" || giftWrapping) setIsGift(true);
+  }, [giftNote, giftWrapping]);
 
   function handleGiftToggle(checked: boolean) {
     setIsGift(checked);

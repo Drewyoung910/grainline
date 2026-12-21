@@ -1,4 +1,6 @@
 import { isDefinitiveStripeRefundRejection } from "./stripeRefundProviderErrors.ts";
+import { clientSecretMatchesSession } from "./checkoutSessionHandle.ts";
+
 export const CHECKOUT_LOCK_TTL_SECONDS = 32 * 60;
 
 export type CheckoutLock = {
@@ -9,6 +11,30 @@ export type CheckoutLock = {
   sessionId?: string;
   clientSecret?: string | null;
 };
+
+// Redis can return a decoded value or JSON text. A cache miss alone does
+// not rule out a reservation. Never include the raw value in a parse error.
+export function readCheckoutLock(raw: unknown): CheckoutLock | null {
+  if (raw === null) return null;
+  let value = raw;
+  if (typeof raw === "string") {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      throw new Error("Unreadable checkout lock");
+    }
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const lock = value as CheckoutLock;
+    if (typeof lock.payloadHash === "string" && /^[A-Za-z0-9_-]{32}$/.test(lock.payloadHash) &&
+        Number.isSafeInteger(lock.createdAt) && lock.createdAt > 0) {
+      if (lock.state === "preparing" && !lock.sessionId && !lock.clientSecret) return lock;
+      if (lock.state === "ready" && typeof lock.sessionId === "string" &&
+          clientSecretMatchesSession(lock.sessionId, lock.clientSecret)) return lock;
+    }
+  }
+  throw new Error("Invalid checkout lock");
+}
 
 export const MARK_CHECKOUT_LOCK_READY_SCRIPT = `
 local raw = redis.call("GET", KEYS[1])

@@ -6,7 +6,7 @@ import { stripe } from "@/lib/stripe";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import {
   checkoutRecoveryOptions, checkoutStockReservationRepairAction,
-  matchesReservedSession, sameCheckoutIdentity,
+  matchesReservedSession, resolveLostCheckoutExpiry, sameCheckoutIdentity,
 } from "@/lib/checkoutStockReservationRepairState";
 import {
   claimStaleCheckoutStockReservations,
@@ -117,10 +117,11 @@ async function inspectClaim(claim: CheckoutReservationRepairClaim, deadline: num
   try {
     reply = await stripe.checkout.sessions.expire(id, {}, expiry);
   } catch {
-    // A lost reply may mean either expiry or payment won the race.
-    return "expire_failed";
+    // A later read confirms state, not which caller caused expiry.
+    return (await resolveLostCheckoutExpiry(session, deadline,
+      (sessionId, options) => stripe.checkout.sessions.retrieve(sessionId, {}, options))) ?? "expire_failed";
   }
-  if (!sameCheckoutIdentity(session, reply)) {
+  if (!sameCheckoutIdentity(session, reply) || reply.ui_mode !== session.ui_mode) {
     return "skip_unrecognized";
   }
   const final = checkoutStockReservationRepairAction(reply);

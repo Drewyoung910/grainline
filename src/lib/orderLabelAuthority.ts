@@ -430,7 +430,16 @@ export async function finalizeLabelClawback(
       ${input.outcome}::text, ${input.reversalId ?? null}::text, ${input.errorSummary ?? null}::text
     ) AS result
   `, "Order label clawback finalize");
-  return record(value, "Order label clawback finalize");
+  const row = record(value, "Order label clawback finalize");
+  if (row.outcome === "conflict" && row.reason === "stale_claim") return row;
+  const matches = input.outcome === "SUCCESS"
+    ? row.outcome === "finalized" && row.clawbackStatus === "REVERSED"
+    : row.outcome === "recorded_failure" &&
+      (row.clawbackStatus === "RETRY_PENDING" || row.clawbackStatus === "MANUAL_REVIEW");
+  if (!matches || row.orderId !== input.orderId) {
+    throw new TypeError("Order label deduction acknowledgement did not match the submitted result");
+  }
+  return row;
 }
 
 export async function claimLabelClawbackBatch(

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 const {
+  readCheckoutLock,
   checkoutLockCanMarkReady,
   checkoutLockCanRelease,
   checkoutLockCanReleasePreparing,
@@ -14,6 +15,22 @@ function source(path) {
 }
 
 describe("checkout lock state guards", () => {
+  it("distinguishes absent locks from unreadable data without leaking credentials in parser errors", () => {
+    const preparing = { state: "preparing", payloadHash: "a".repeat(32), createdAt: 1 };
+    const ready = { ...preparing, state: "ready", sessionId: "cs_one", clientSecret: "cs_one_secret_abc" };
+    assert.equal(readCheckoutLock(null), null);
+    for (const lock of [preparing, ready]) {
+      assert.deepEqual(readCheckoutLock(lock), lock);
+      assert.deepEqual(readCheckoutLock(JSON.stringify(lock)), lock);
+    }
+    for (const bad of [
+      undefined, false, 0, [], "", "null", "false", "cs_one_secret_abc", '{"token":"cs_one_secret_abc"',
+      { ...preparing, state: "other" }, { ...ready, state: "preparing" },
+      { ...ready, payloadHash: "" }, { ...ready, createdAt: -1 }, { ...ready, sessionId: "cs_other" },
+      { ...ready, clientSecret: null }, { ...ready, clientSecret: "cs_one_secret_" },
+    ]) assert.throws(() => readCheckoutLock(bad), /^(?:Error: )?(?:Invalid|Unreadable) checkout lock$/);
+  });
+
   it("only marks preparing locks owned by the same acquisition as ready", () => {
     assert.equal(
       checkoutLockCanMarkReady(

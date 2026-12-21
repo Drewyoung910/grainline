@@ -359,11 +359,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }
 
       if (recorded.clawbackStatus === "RETRYING" && recorded.stripeTransferId) {
-        const { finalized, providerFailed, providerError } = await settleLabelClawback(
+        const { finalized, providerFailed, errorSummary } = await settleLabelClawback(
           { ...recorded, stripeTransferId: recorded.stripeTransferId }, stripe, finalizeLabelClawback,
         );
         if (providerFailed) {
-          Sentry.captureException(providerError, {
+          Sentry.captureException(new Error(errorSummary), {
             tags: { source: "label_cost_clawback" }, extra: { orderId, claimId: recorded.claimId },
           });
         }

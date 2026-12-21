@@ -4,7 +4,7 @@ export type InventoryStockAttempt = {
   mutationId: string; issuedAt: number; quantity: number; expectedQuantity: number;
 };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
-function validQuantity(value: unknown) {
+function validQuantity(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_MANUAL_STOCK_QUANTITY;
 }
 export function readInventoryStockAttempt(storage: Storage, key: string): InventoryStockAttempt | null {
@@ -39,13 +39,15 @@ export function prepareInventoryStockAttempt(
 }
 export function acknowledgeInventoryStockAttempt(storage: Storage, key: string, mutationId: string, response: unknown) {
   const saved = readInventoryStockAttempt(storage, key);
-  const result = response as { mutationId?: unknown; stockQuantity?: unknown } | null;
+  const result = response as { mutationId?: unknown; stockQuantity?: unknown; currentStockQuantity?: unknown } | null;
   if (!saved || saved.mutationId !== mutationId || result?.mutationId !== mutationId
-    || typeof result.stockQuantity !== "number" || !Number.isSafeInteger(result.stockQuantity) || result.stockQuantity < 0) {
+    || !validQuantity(result.stockQuantity)
+    || (result.currentStockQuantity !== undefined && !validQuantity(result.currentStockQuantity))) {
     throw new Error("Stock save acknowledgement is incomplete. Retry the same save.");
   }
   storage.removeItem(key);
-  return result.stockQuantity;
+  // Older servers and confirmed non-application responses have only stockQuantity.
+  return result.currentStockQuantity ?? result.stockQuantity;
 }
 // Another view (tab, or the Listings page after Inventory) can acknowledge and
 // clear the shared journal while this view still shows Retry for the attempt

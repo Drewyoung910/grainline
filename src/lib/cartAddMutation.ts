@@ -52,7 +52,10 @@ export async function applyCartAddMutation<T>(
   }
 
   if (input.madeToOrder) {
-    await input.markMadeToOrder();
+    // The cart lock protects this read. Repeated clicks on a custom piece
+    // are a no-op. A former stock line may still need its quantity corrected.
+    if (input.existingQuantity !== 1) await input.markMadeToOrder();
+    return { ok: true, item: await input.readUpdated() };
   } else {
     const updated = await input.increment();
     if (updated.count === 0) {

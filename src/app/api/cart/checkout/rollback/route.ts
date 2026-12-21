@@ -13,7 +13,7 @@ import { stripe } from "@/lib/stripe";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import {
   checkoutRecoveryOptions, checkoutStockReservationRepairAction,
-  isCheckoutSessionId, matchesPaymentSession, matchesReservedSession, sameCheckoutIdentity,
+  isCheckoutSessionId, matchesPaymentSession, matchesReservedSession, resolveLostCheckoutExpiry, sameCheckoutIdentity,
 } from "@/lib/checkoutStockReservationRepairState";
 import {
   restoreBuyerExpiredCheckoutStockOnce,
@@ -126,8 +126,13 @@ export async function POST(req: Request) {
           if (!sameCheckoutIdentity(session, reply) || reply.ui_mode !== "embedded") return failed("expire_failed");
           action = checkoutStockReservationRepairAction(reply);
         } catch {
-          warn({ source: "cart_checkout_rollback_expire" });
-          return failed("expire_failed");
+          const observed = await resolveLostCheckoutExpiry(session, deadline,
+            (id, config) => stripe.checkout.sessions.retrieve(id, {}, config), req.signal);
+          if (!observed) {
+            warn({ source: "cart_checkout_rollback_expire" });
+            return failed("expire_failed");
+          }
+          action = observed;
         }
       }
 

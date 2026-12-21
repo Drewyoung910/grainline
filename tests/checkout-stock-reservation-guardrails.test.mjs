@@ -294,7 +294,10 @@ describe("durable checkout stock reservation guardrails", () => {
     assert.equal(checkoutStockReservationRepairAction({ status: "expired", payment_status: "unpaid" }), "restore");
     assert.equal(checkoutStockReservationRepairAction({ status: "open", payment_status: "unpaid" }), "expire_and_restore");
     assert.equal(checkoutStockReservationRepairAction({ status: "complete", payment_status: "unpaid" }), "completed_unpaid");
-    assert.equal(checkoutStockReservationRepairAction({ status: "expired", payment_status: "paid" }), "paid");
+    assert.equal(checkoutStockReservationRepairAction({ status: "complete", payment_status: "paid" }), "paid");
+    for (const status of ["expired", "open", null]) {
+      assert.equal(checkoutStockReservationRepairAction({ status, payment_status: "paid" }), "paid");
+    }
     assert.equal(checkoutStockReservationRepairAction({ status: "unknown", payment_status: "unpaid" }), "skip_unrecognized");
 
     for (const outcome of [
