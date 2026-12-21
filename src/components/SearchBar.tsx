@@ -7,6 +7,7 @@ import { BookOpen, Clock, Grid, Package, Search, Sparkles, Store, Tag, X } from 
 import MediaImage from "@/components/MediaImage";
 import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
+import { readSuggestionJson } from "@/lib/searchSuggestionState";
 import { formatCurrencyCents } from "@/lib/money";
 import {
   clearRecentSearches,
@@ -187,16 +188,12 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
 
   const generation = searchRecommendationGeneration;
   const request = Promise.allSettled([
-    fetch("/api/search/popular-tags").then(async (response) => {
-      if (!response.ok) throw new Error(`Popular searches failed (${response.status})`);
-      const data = await response.json() as { tags?: unknown };
+    readSuggestionJson<{ tags?: unknown }>("/api/search/popular-tags").then((data) => {
       return Array.isArray(data.tags)
         ? data.tags.filter((tag: unknown): tag is string => typeof tag === "string" && tag.length > 0)
         : [];
     }),
-    fetch("/api/search/suggestions?recent=1", { cache: "no-store" }).then(async (response) => {
-      if (!response.ok) throw new Error(`Recent pieces failed (${response.status})`);
-      const data = await response.json() as { recent?: unknown };
+    readSuggestionJson<{ recent?: unknown }>("/api/search/suggestions?recent=1").then((data) => {
       return suggestionItems(data.recent);
     }),
   ])
@@ -595,13 +592,10 @@ export default function SearchBar({
       const controller = new AbortController();
       suggestionsAbortRef.current = controller;
       try {
-        const res = await fetch(`/api/search/suggestions?q=${encodeURIComponent(q)}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        // A failed request (rate limit, server error) is not "no matches".
-        if (!res.ok) throw new Error(`Search suggestions failed (${res.status})`);
-        const data: SuggestionsResponse = await res.json();
+        const data = await readSuggestionJson<SuggestionsResponse>(
+          `/api/search/suggestions?q=${encodeURIComponent(q)}`,
+          controller,
+        );
         if (controller.signal.aborted || requestId !== suggestionsRequestRef.current) return;
         const itemResults = suggestionItems(data.items);
         const blogResults = data.blogs ?? [];
@@ -613,9 +607,10 @@ export default function SearchBar({
         setResolvedQuery(q);
         openDropdown();
         setActiveIndex(-1);
-      } catch (error) {
-        if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
-        if (requestId !== suggestionsRequestRef.current) return;
+      } catch {
+        // A timeout on the current request is a recoverable local fallback.
+        // A superseded request owns neither the visible rows nor that fallback.
+        if (requestId !== suggestionsRequestRef.current || suggestionsAbortRef.current !== controller) return;
         // Fall back to the local "Search for" row instead of closing.
         setItems([]);
         setBlogs([]);

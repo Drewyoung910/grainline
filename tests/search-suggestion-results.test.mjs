@@ -143,6 +143,6 @@ describe("typed header search suggestions (UI-19)", () => {
     assert.doesNotMatch(searchBar, /data\.suggestions/);
     assert.match(searchBar, /router\.push\(safeInternalPath\(option\.item\.href, browseSearchUrl\(option\.item\.label\)\)\)/);
     assert.match(searchBar, /section: "No matches"/);
-    assert.match(searchBar, /if \(!res\.ok\) throw new Error/);
+    assert.match(searchBar, /readSuggestionJson<SuggestionsResponse>/);
   });
 });

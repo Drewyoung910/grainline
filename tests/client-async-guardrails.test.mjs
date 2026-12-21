@@ -12,8 +12,8 @@ describe("client async guardrails", () => {
 
     assert.match(searchBar, /suggestionsAbortRef/);
     assert.match(searchBar, /suggestionsRequestRef/);
-    assert.match(searchBar, /cache: "no-store",\s*signal: controller\.signal/);
-    assert.match(searchBar, /signal: controller\.signal/);
+    assert.match(searchBar, /readSuggestionJson<SuggestionsResponse>/);
+    assert.match(searchBar, /suggestionsAbortRef\.current !== controller/);
     assert.match(searchBar, /requestId !== suggestionsRequestRef\.current/);
     assert.match(searchBar, /suggestionsAbortRef\.current\?\.abort\(\)/);
   });
@@ -49,7 +49,8 @@ describe("client async guardrails", () => {
     assert.match(blogSearchBar, /MAX_BLOG_SEARCH_QUERY_LENGTH = 200/);
     assert.match(blogSearchBar, /suggestionsAbortRef/);
     assert.match(blogSearchBar, /suggestionsRequestRef/);
-    assert.match(blogSearchBar, /fetch\(`\/api\/blog\/search\/suggestions\?bq=\$\{encodeURIComponent\(q\)\}`, \{\s*cache: "no-store",\s*signal: controller\.signal,\s*\}\)/);
+    assert.match(blogSearchBar, /readSuggestionJson<\{ suggestions: BlogSuggestion\[\] \}>/);
+    assert.match(blogSearchBar, /suggestionsAbortRef\.current !== controller/);
     assert.match(blogSearchBar, /requestId !== suggestionsRequestRef\.current/);
     assert.match(blogSearchBar, /suggestionsAbortRef\.current\?\.abort\(\)/);
     assert.match(blogSearchBar, /maxLength=\{MAX_BLOG_SEARCH_QUERY_LENGTH\}/);

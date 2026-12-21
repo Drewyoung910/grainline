@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { BlogSuggestion } from "@/app/api/blog/search/suggestions/route";
 import { Search, X } from "@/components/icons";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
+import { readSuggestionJson } from "@/lib/searchSuggestionState";
 import { publicBlogAuthorPath } from "@/lib/publicPaths";
 
 const FALLBACK_BLOG_TOPICS = ["gift guides", "how to", "care guide", "maker story"];
@@ -103,10 +104,9 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     setPopularLoading(true);
     setPopularFailed(false);
     try {
-      const res = await fetch("/api/search/popular-blog-tags");
-      if (!res.ok) throw new Error(`Blog topics failed (${res.status})`);
-      const data = await res.json();
-      setPopularTags(data.tags ?? []);
+      const data = await readSuggestionJson<{ tags?: unknown }>("/api/search/popular-blog-tags");
+      if (!Array.isArray(data.tags)) throw new Error("Missing blog topics");
+      setPopularTags(data.tags.filter((tag): tag is string => typeof tag === "string" && tag.trim().length > 0));
       setPopularLoaded(true);
     } catch {
       // Fall back only after the owned request fails; the next opening retries.
@@ -177,12 +177,10 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
       const controller = new AbortController();
       suggestionsAbortRef.current = controller;
       try {
-        const res = await fetch(`/api/blog/search/suggestions?bq=${encodeURIComponent(q)}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!res.ok) throw new Error(`Blog suggestions failed (${res.status})`);
-        const data: { suggestions: BlogSuggestion[] } = await res.json();
+        const data = await readSuggestionJson<{ suggestions: BlogSuggestion[] }>(
+          `/api/blog/search/suggestions?bq=${encodeURIComponent(q)}`,
+          controller,
+        );
         if (controller.signal.aborted || requestId !== suggestionsRequestRef.current) return;
         const suggs = data.suggestions ?? [];
         setSuggestions(suggs);
@@ -193,9 +191,8 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
           closeDropdown();
         }
         setActiveIndex(-1);
-      } catch (error) {
-        if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
-        if (requestId !== suggestionsRequestRef.current) return;
+      } catch {
+        if (requestId !== suggestionsRequestRef.current || suggestionsAbortRef.current !== controller) return;
         setSuggestions([]);
         closeDropdown();
         setActiveIndex(-1);
