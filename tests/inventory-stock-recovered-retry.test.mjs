@@ -25,7 +25,10 @@ test("a view that recovered a pending save retries it with the same id after ano
   const recovered = readInventoryStockAttempt(storage, key);
   assert.equal(recovered.mutationId, original.mutationId);
   // The Inventory view's delayed success clears the shared journal.
-  acknowledgeInventoryStockAttempt(storage, key, original.mutationId, { mutationId: original.mutationId, stockQuantity: 12 });
+  acknowledgeInventoryStockAttempt(storage, key, original.mutationId, {
+    mutationId: original.mutationId,
+    currentStockState: { kind: "IN_STOCK", quantity: 12 },
+  });
   assert.equal(readInventoryStockAttempt(storage, key), null);
   // Listings view's Retry: without restoring, a new id (a new +2) would be sent.
   restoreRecoveredInventoryStockAttempt(storage, key, recovered);

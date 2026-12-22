@@ -233,7 +233,7 @@ test("an edit page left open too long says to reload, not to check the device cl
     listing: { ...baseListing, photos: soldOutInStock.photos },
     stock: {
       prepareListingStockMutation: async () => {
-        throw new stockMutation.StockMutationExpired("mutation-1", 0);
+        throw new stockMutation.StockMutationExpired("mutation-1", { kind: "IN_STOCK", quantity: 0 });
       },
     },
   });

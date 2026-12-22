@@ -1,17 +1,40 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import type { ConfirmedInventoryStockState } from "./stockMutationState.ts";
 
 // A receipt is co-committed user-workflow evidence, not an expiring cache lock.
 // Unknown requests older than this window cannot be applied after receipt retention.
 export const STOCK_MUTATION_WINDOW_MS = 24 * 60 * 60 * 1000;
 export class StockMutationConflict extends Error {}
-export class StockMutationExpired extends StockMutationConflict {
+export function currentInventoryStockState(listing: {
+  listingType: "IN_STOCK" | "MADE_TO_ORDER";
+  stockQuantity: number | null;
+}): ConfirmedInventoryStockState {
+  if (listing.listingType === "MADE_TO_ORDER" && listing.stockQuantity === null) {
+    return { kind: "NO_MANUAL_STOCK" };
+  }
+  if (listing.listingType === "IN_STOCK" && typeof listing.stockQuantity === "number"
+    && Number.isSafeInteger(listing.stockQuantity) && listing.stockQuantity >= 0 && listing.stockQuantity <= 1_000_000) {
+    return { kind: "IN_STOCK", quantity: listing.stockQuantity };
+  }
+  throw new StockMutationConflict("Listing stock state is inconsistent. Refresh inventory before saving again.");
+}
+export class StockMutationNotApplied extends StockMutationConflict {
   readonly mutationId: string;
-  readonly stockQuantity: number | null;
-  constructor(mutationId: string, stockQuantity: number | null) {
-    super("This stock save was not applied: its time window expired. Review current stock and check your device clock before saving again.");
+  readonly currentStockState: ConfirmedInventoryStockState;
+  constructor(message: string, mutationId: string, currentStockState: ConfirmedInventoryStockState) {
+    super(message);
     this.mutationId = mutationId;
-    this.stockQuantity = stockQuantity;
+    this.currentStockState = currentStockState;
+  }
+}
+export class StockMutationExpired extends StockMutationNotApplied {
+  constructor(mutationId: string, currentStockState: ConfirmedInventoryStockState) {
+    super(
+      "This stock save was not applied: its time window expired. Review current stock and check your device clock before saving again.",
+      mutationId,
+      currentStockState,
+    );
   }
 }
 export type StockMutationIdentity = { mutationId: string; issuedAt: number };
@@ -108,7 +131,7 @@ export async function prepareListingStockMutation(
   // Evaluate after the row lock and receipt lookup, not before waiting for them.
   const age = now() - identity.issuedAt;
   if (!Number.isFinite(age) || age < -60_000 || age >= STOCK_MUTATION_WINDOW_MS) {
-    throw new StockMutationExpired(identity.mutationId, listing.stockQuantity);
+    throw new StockMutationExpired(identity.mutationId, currentInventoryStockState(listing));
   }
   return { id, requestHash, scope, listing, replayed: false as const, result: undefined };
 }
