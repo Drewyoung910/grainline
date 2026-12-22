@@ -1901,6 +1901,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Isolate accumulated User access until its predecessors pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate SellerProfile private-boundary migration from historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate blocked-checkout refund witness until immutable refund repair passes")], { cwd: root, env: scriptEnv });
+    execFileSync("bash", ["-c", bashBody("Isolate usability read projections from historical release guards")], { cwd: root, env: scriptEnv });
     assert.ok(heldPaths.every((relative) => !existsSync(path.join(root, relative))));
     assert.ok(sellerProfilePrivateBoundaryPaths.every((relative) => !existsSync(path.join(root, relative))));
     assert.equal(existsSync(path.join(root, postRetirementRepairPath)), false);
@@ -2049,6 +2050,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Restore email provider/eligibility fence after historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Restore email outbox contract correction after historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Restore email eligibility lock-order correction after historical release guards")], { cwd: root, env: scriptEnv });
+    execFileSync("bash", ["-c", bashBody("Restore usability read projections after historical release guards")], { cwd: root, env: scriptEnv });
     if (privateMessageAttachmentsPresent) {
       execFileSync("bash", ["-c", bashBody("Restore private message attachments after historical release guards")], { cwd: root, env: scriptEnv });
     }
