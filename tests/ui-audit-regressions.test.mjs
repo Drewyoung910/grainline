@@ -250,6 +250,8 @@ describe("guards behind the browser checks", () => {
     assert.match(notify, /if \(loading\) return;/);
     assert.match(notify, /aria-busy=\{loading \|\| undefined\}/);
     assert.doesNotMatch(notify, /\{loading \? "…"/);
+    assert.match(notify, /headers: \{ \[RENDERED_ACCOUNT_HEADER\]: viewerId \}/);
+    assert.match(source("src/components/ListingPurchasePanel.tsx"), /viewerId=\{userId\}/);
     assert.match(search, /onBlurCapture=\{\(event\) =>/);
     assert.match(mobileFilters, /onSubmit=\{handleFilterSubmit\}/);
     assert.match(mobileFilters, /navigateQuery\(query, \{ scroll: false \}\)/);

@@ -277,7 +277,7 @@ export default function ListingPurchasePanel({
           listingId={listingId}
           listingTitle={listingTitle}
           initialSubscribed={isNotified}
-          signedIn={!!userId}
+          viewerId={userId}
         />
       )}
 
