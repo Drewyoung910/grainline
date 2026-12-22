@@ -440,7 +440,7 @@ function ActivitySignals({ activity }: { activity: MarketplaceActivity | null })
             {([
               ["Shop profile visits", activity.profileViews, "Retained daily shop-page views"],
               ["Listing opens", activity.listingViews, "Retained daily listing-page views"],
-              ["Listing card clicks", activity.listingClicks, "Clicks recorded from search and browse"],
+              ["Listing card clicks", activity.listingClicks, "Times a listing card was clicked across the site"],
               ["Seller payment attempts", activity.checkoutAttempts, `${activity.checkoutOpen} open · ${activity.checkoutCompleted} completed · ${activity.checkoutRestored} released`],
               ["Paid seller orders", activity.paidSellerOrders, `Across ${activity.paidShops} shop${activity.paidShops === 1 ? "" : "s"}`],
               ["Carts right now", activity.currentCarts, `${activity.currentCartLines} lines · ${activity.currentCartUnits} units · ${activity.currentCartLinesOlder24h} lines older than 24 hours`],

@@ -225,6 +225,7 @@ test("marketplace activity keeps independent windows and current cart state expl
   });
   assert.match(html, /Marketplace activity signals/u);
   assert.match(html, /independent aggregate signals, not one shopper cohort/u);
+  assert.match(html, /Times a listing card was clicked across the site/u);
   assert.match(html, /Seller payment attempts[\s\S]*5[\s\S]*1 open · 3 completed · 1 released/u);
   assert.match(html, /Carts right now[\s\S]*4[\s\S]*6 lines · 8 units · 3 lines older than 24 hours/u);
   assert.doesNotMatch(html, /conversion rate/u);
