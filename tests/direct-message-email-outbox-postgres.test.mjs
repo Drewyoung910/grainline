@@ -42,6 +42,25 @@ async function createDatabase() {
       "isSystemMessage" boolean NOT NULL DEFAULT false,
       "createdAt" timestamp(3) without time zone NOT NULL
     );
+    CREATE TABLE public."DirectUpload" (
+      id text PRIMARY KEY,
+      status text NOT NULL,
+      "storageClass" text NOT NULL,
+      "publicUrl" text,
+      endpoint text NOT NULL
+    );
+    CREATE TABLE public."MessageAttachment" (
+      id text PRIMARY KEY,
+      "messageId" text NOT NULL,
+      "uploaderId" text NOT NULL,
+      "directUploadId" text NOT NULL
+    );
+    CREATE TABLE public."DirectUploadReference" (
+      "directUploadId" text NOT NULL,
+      "sourceType" text NOT NULL,
+      "sourceId" text NOT NULL,
+      "releasedAt" timestamp(3) without time zone
+    );
     CREATE TABLE public."EmailOutbox" (
       id text PRIMARY KEY,
       "recipientEmail" text NOT NULL,
