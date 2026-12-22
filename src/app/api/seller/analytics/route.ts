@@ -12,7 +12,7 @@ import { rateLimitResponse, safeRateLimit, sellerAnalyticsRatelimit } from "@/li
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { formatCurrencyCents } from "@/lib/money";
-import { floorMetric } from "@/lib/metricsState";
+import { floorMetric, listingViewDailyRetentionCutoff } from "@/lib/metricsState";
 import {
   readSellerOrderAnalyticsBuckets,
   readSellerOrderAnalyticsSummary,
@@ -95,10 +95,9 @@ function getRangeDates(
   }
 }
 
-// Always generate all 24 hours — no break guard on endDate
-function generateHourBuckets(startDate: Date): { label: string; timestamp: string }[] {
+function generateHourBuckets(startDate: Date, lastHour: number): { label: string; timestamp: string }[] {
   const buckets: { label: string; timestamp: string }[] = [];
-  for (let h = 0; h < 24; h++) {
+  for (let h = 0; h <= lastHour; h++) {
     const d = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate(), h));
     const hour = h % 12 || 12;
     const ampm = h < 12 ? "am" : "pm";
@@ -107,10 +106,10 @@ function generateHourBuckets(startDate: Date): { label: string; timestamp: strin
   return buckets;
 }
 
-// For "week" range: always 7 days Mon-Sun with day-of-week labels
-function generateWeekBuckets(weekStart: Date): { label: string; timestamp: string }[] {
+function generateWeekBuckets(weekStart: Date, endDate: Date): { label: string; timestamp: string }[] {
   const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  return DAYS.map((label, i) => {
+  const completedDays = ((endDate.getUTCDay() + 6) % 7) + 1;
+  return DAYS.slice(0, completedDays).map((label, i) => {
     const d = new Date(weekStart);
     d.setUTCDate(d.getUTCDate() + i);
     return { label, timestamp: d.toISOString() };
@@ -210,7 +209,14 @@ export async function GET(req: Request) {
     const dailyRowStart = new Date(
       Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate()),
     );
-    const dailyRowDateRange = { gte: dailyRowStart, ...dateEndFilter };
+    // Daily traffic is retained for two years. Clip to the first UTC midnight
+    // that can still exist under that policy so older periods are not reported
+    // as zero merely because their source rows have been deleted.
+    const retentionCutoff = listingViewDailyRetentionCutoff();
+    const dayMs = 86_400_000;
+    const firstRetainedDay = new Date(Math.ceil(retentionCutoff.getTime() / dayMs) * dayMs);
+    const trafficStart = new Date(Math.max(dailyRowStart.getTime(), firstRetainedDay.getTime()));
+    const dailyRowDateRange = { gte: trafficStart, ...dateEndFilter };
 
     // ── Start independent reads before awaiting broad analytics work ───────────
 
@@ -352,7 +358,7 @@ export async function GET(req: Request) {
         byHour.set(r.bucket.getUTCHours(), { revenue: r.revenue, orders: r.orders });
       }
       // Only order events have an hour. Keep daily engagement in the overview.
-      chartData = generateHourBuckets(startDate).map((bucket) => {
+      chartData = generateHourBuckets(startDate, endExclusive ? 23 : endDate.getUTCHours()).map((bucket) => {
         const activity = byHour.get(new Date(bucket.timestamp).getUTCHours());
         return { ...bucket, revenue: activity?.revenue ?? 0, orders: activity?.orders ?? 0, views: null, clicks: null };
       });
@@ -365,7 +371,7 @@ export async function GET(req: Request) {
       }
       // "week" range always shows Mon-Sun; other day ranges show actual date range
       const buckets =
-        range === "week" ? generateWeekBuckets(startDate) : generateDayBuckets(startDate, endDate);
+        range === "week" ? generateWeekBuckets(startDate, endDate) : generateDayBuckets(startDate, endDate);
       chartData = buckets.map((b) => {
         const key = new Date(b.timestamp).toISOString().slice(0, 10);
         const d = byDay.get(key) ?? { revenue: 0, orders: 0 };
@@ -412,7 +418,14 @@ export async function GET(req: Request) {
         const key = new Date(b.timestamp).toISOString().slice(0, 4);
         const d = byYear.get(key) ?? { revenue: 0, orders: 0 };
         const vc = yearlyViewMap.get(key) ?? { views: 0, clicks: 0 };
-        return { ...b, revenue: d.revenue, orders: d.orders, views: vc.views, clicks: vc.clicks };
+        const incompleteTraffic = Math.max(Date.parse(b.timestamp), dailyRowStart.getTime()) < trafficStart.getTime();
+        return {
+          ...b,
+          revenue: d.revenue,
+          orders: d.orders,
+          views: incompleteTraffic ? null : vc.views,
+          clicks: incompleteTraffic ? null : vc.clicks,
+        };
       });
     }
 
@@ -477,6 +490,7 @@ export async function GET(req: Request) {
     return privateJson({
       sellerProfileId: sellerId,
       range,
+      trafficStart: trafficStart.toISOString(),
       startDate: startDate.toISOString(),
       endDate: endDate.toISOString(),
       chartGrouping,

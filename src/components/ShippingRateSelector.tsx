@@ -6,6 +6,10 @@ import { useState, useEffect, useRef } from "react";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { preferredAutomaticShippingRate } from "@/lib/shippingQuoteState";
+import {
+  SHIPPING_RATE_TOKEN_TTL_SECONDS,
+  shippingRateExpiresAtIsTooFarFuture,
+} from "@/lib/shippingRateBounds";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 
 type QuoteRate = {
@@ -103,6 +107,19 @@ export default function ShippingRateSelector({
     const ac = new AbortController();
     let requestTimer: ReturnType<typeof setTimeout> | undefined;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let refreshAt: number | undefined;
+    // A suspended tab can wake before its queued timer runs. Hidden tabs keep
+    // the refresh due until they are visible instead of spending a request the
+    // buyer cannot use.
+    const renew = () => {
+      if (ac.signal.aborted || refreshAt === undefined || globalThis.document?.hidden) return;
+      refreshAt = undefined;
+      if (disabledRef.current) refreshDueRef.current = true;
+      else setRequestRevision((revision) => revision + 1);
+    };
+    const onWake = () => {
+      if (refreshAt !== undefined && Date.now() >= refreshAt) renew();
+    };
     // While checkout is being prepared with the chosen rate, a quote that
     // arrives late must not swap that choice; look again once unlocked.
     const selectFromQuote = (rate: SelectedShippingRate | null) => {
@@ -128,16 +145,20 @@ export default function ShippingRateSelector({
       setWarningMessage("");
       setRates([]);
       // The route has a 30 second budget. Bound slow connections and body reads too.
-      requestTimer = setTimeout(() => {
+      const deadline = Date.now() + 35_000;
+      const timeOut = () => {
+        if (ac.signal.aborted) return;
         selectFromQuote(null);
         ac.abort();
         setErrorMessage("Shipping options took too long to load. Please try again.");
         setError(true);
         setLoading(false);
-      }, 35_000);
+      };
+      requestTimer = setTimeout(timeOut, 35_000);
       try {
         const res = await fetch("/api/shipping/quote", {
           method: "POST",
+          redirect: "error",
           headers: { ...checkoutViewerHeaders(viewerId), "Content-Type": "application/json" },
           signal: ac.signal,
           body: JSON.stringify({
@@ -162,10 +183,15 @@ export default function ShippingRateSelector({
           setError(true);
           return;
         }
+        const receivedAt = Date.now();
         const data = await res.json();
         if (ac.signal.aborted) return;
         if (disabledRef.current) {
           refreshDueRef.current = true;
+          return;
+        }
+        if (Date.now() >= deadline) {
+          timeOut();
           return;
         }
         const quoteRates: QuoteRate[] = data.rates ?? [];
@@ -180,13 +206,32 @@ export default function ShippingRateSelector({
           typeof rate.objectId === "string" && rate.objectId.trim() &&
           typeof rate.token === "string" && rate.token.trim() &&
           typeof rate.displayName === "string" && rate.displayName.trim());
+        const responseTime = Date.parse(res.headers?.get("date") ?? "");
+        const serverClock = Number.isFinite(responseTime);
         if (mapped.length !== quoteRates.length ||
           new Set(mapped.map(rate => rate.objectId)).size !== mapped.length ||
           mapped.some(rate => !Number.isSafeInteger(rate.amountCents) || rate.amountCents < 0 ||
             !Number.isSafeInteger(rate.expiresAt) || rate.expiresAt <= 0 ||
+            (serverClock && shippingRateExpiresAtIsTooFarFuture(
+              rate.expiresAt,
+              Math.floor(responseTime / 1000),
+            )) ||
             !/^[a-z]{3}$/.test(rate.currency) || rate.currency !== mapped[0].currency ||
             (rate.objectId === "pickup" && rate.amountCents !== 0))) {
           selectFromQuote(null);
+          setError(true);
+          return;
+        }
+        const earliestExpiry = Math.min(...mapped.map((rate) => rate.expiresAt));
+        const now = Date.now();
+        const remaining = serverClock
+          ? earliestExpiry - Math.floor(responseTime / 1000) - Math.floor(Math.max(0, now - receivedAt) / 1000)
+          : earliestExpiry - Math.floor(now / 1000);
+        if (remaining <= 60) {
+          selectFromQuote(null);
+          setErrorMessage(remaining <= 0
+            ? "These shipping options have expired. Refresh them before paying."
+            : "These shipping options expire soon. Refresh them before paying.");
           setError(true);
           return;
         }
@@ -207,16 +252,11 @@ export default function ShippingRateSelector({
         // legitimately spend longer than 30 minutes reviewing a cart; do not
         // leave a visibly selected but already-expired token waiting for the
         // checkout route to reject it.
-        const earliestExpiry = Math.min(...mapped.map((rate) => rate.expiresAt));
-        const refreshDelayMs = Math.max(
-          // A fast client clock must not produce a one-request-per-second loop.
-          60_000,
-          (earliestExpiry - Math.floor(Date.now() / 1000) - 60) * 1_000,
-        );
-        refreshTimer = setTimeout(() => {
-          if (disabledRef.current) refreshDueRef.current = true;
-          else setRequestRevision((revision) => revision + 1);
-        }, refreshDelayMs);
+        const refreshDelayMs = (Math.min(remaining, SHIPPING_RATE_TOKEN_TTL_SECONDS) - 60) * 1_000;
+        refreshAt = now + refreshDelayMs;
+        refreshTimer = setTimeout(renew, refreshDelayMs);
+        globalThis.document?.addEventListener?.("visibilitychange", onWake);
+        globalThis.window?.addEventListener?.("pageshow", onWake);
       } catch {
         if (ac.signal.aborted) return;
         setErrorMessage("We couldn’t refresh shipping options. Please try again.");
@@ -230,6 +270,8 @@ export default function ShippingRateSelector({
     fetchRates();
     return () => {
       ac.abort();
+      globalThis.document?.removeEventListener?.("visibilitychange", onWake);
+      globalThis.window?.removeEventListener?.("pageshow", onWake);
       clearTimeout(requestTimer);
       if (refreshTimer) clearTimeout(refreshTimer);
     };

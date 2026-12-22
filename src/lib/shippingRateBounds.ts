@@ -10,6 +10,15 @@ export const SHIPPING_ESTIMATED_DAYS_MAX = 60;
 // The paid-order writer bounds the complete ID, including the quote-only prefix.
 export const MAX_ORDER_RATE_ID_LENGTH = 255;
 
+export const SHIPPING_RATE_FUTURE_SKEW_SECONDS = 5 * 60;
+
+export function shippingRateExpiresAtIsTooFarFuture(
+  expiresAt: number,
+  nowSeconds = Math.floor(Date.now() / 1000),
+) {
+  return expiresAt > nowSeconds + SHIPPING_RATE_TOKEN_TTL_SECONDS + SHIPPING_RATE_FUTURE_SKEW_SECONDS;
+}
+
 // Keep the signed name intact for verification. Strip only our own matching
 // estimate suffix for display, never a service name that happens to end in digits.
 export function shippingServiceTitle(rate: { displayName: string; estDays: number | null }) {

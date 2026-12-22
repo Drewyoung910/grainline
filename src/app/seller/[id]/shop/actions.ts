@@ -79,23 +79,82 @@ async function getOwnedListing(listingId: string): Promise<OwnedListingResult> {
 }
 
 function revalidateListingSurfaces(listingId: string, sellerId: string) {
-  revalidateListingSearchCaches();
-  revalidateFeaturedMakerCaches();
-  revalidatePath(`/seller/${sellerId}/shop`);
-  revalidatePath(`/seller/${sellerId}`);
-  revalidatePath(`/listing/${listingId}`);
-  revalidatePath("/dashboard");
-  revalidatePath("/browse");
+  const refreshes: Array<{ surface: string; refresh: () => void }> = [
+    { surface: "listing-search", refresh: revalidateListingSearchCaches },
+    { surface: "featured-maker", refresh: revalidateFeaturedMakerCaches },
+    { surface: "seller-shop", refresh: () => revalidatePath(`/seller/${sellerId}/shop`) },
+    { surface: "seller-profile", refresh: () => revalidatePath(`/seller/${sellerId}`) },
+    { surface: "listing", refresh: () => revalidatePath(`/listing/${listingId}`) },
+    { surface: "dashboard", refresh: () => revalidatePath("/dashboard") },
+    { surface: "browse", refresh: () => revalidatePath("/browse") },
+  ];
+
+  for (const { surface, refresh } of refreshes) {
+    try {
+      refresh();
+    } catch (error) {
+      try {
+        logServerError(error, {
+          source: "listing_committed_cache_refresh",
+          level: "warning",
+          extra: { listingId, sellerId, surface },
+        });
+      } catch {
+        // Reporting must not replace an already-committed listing result.
+      }
+    }
+  }
 }
 
 function queueCheckoutSessionExpiryForListing(listingId: string, sellerId: string, source: string) {
-  after(() =>
-    expireOpenCheckoutSessionsForListing({
-      listingId,
-      sellerId,
-      source,
-    }),
-  );
+  try {
+    after(async () => {
+      try {
+        await expireOpenCheckoutSessionsForListing({
+          listingId,
+          sellerId,
+          source,
+        });
+      } catch (error) {
+        logServerError(error, {
+          source: "listing_checkout_expiry_followup",
+          level: "warning",
+          extra: { listingId, sellerId, trigger: source },
+        });
+      }
+    });
+  } catch (error) {
+    try {
+      logServerError(error, {
+        source: "listing_checkout_expiry_schedule",
+        level: "warning",
+        extra: { listingId, sellerId, trigger: source },
+      });
+    } catch {
+      // Reporting must not replace an already-committed listing result.
+    }
+  }
+}
+
+async function runListingPostCommitFollowup(
+  listingId: string,
+  sellerId: string,
+  source: string,
+  followup: () => Promise<unknown>,
+) {
+  try {
+    await followup();
+  } catch (error) {
+    try {
+      logServerError(error, {
+        source,
+        level: "warning",
+        extra: { listingId, sellerProfileId: sellerId },
+      });
+    } catch {
+      // Reporting must not replace an already-committed listing result.
+    }
+  }
 }
 
 // Only a live listing can be hidden, so a HIDDEN one was already announced. Unhiding
@@ -170,9 +229,7 @@ export async function unhideListingAction(listingId: string) {
   const listing = owned.listing;
   const blockReason = unhideListingBlockReason(listing);
   if (blockReason) return { error: blockReason };
-  const result = await publishListingAction(listingId);
-  revalidateListingSurfaces(listingId, listing.sellerId);
-  return result;
+  return publishListingAction(listingId);
 }
 
 export async function markSoldAction(listingId: string) {
@@ -251,9 +308,7 @@ export async function markAvailableAction(listingId: string) {
   if (blockReason) return { error: blockReason };
   // Seller-initiated reactivation must go through AI/admin review.
   if (listing.status === "REJECTED") return { error: "Rejected listings must be edited and resubmitted." };
-  const result = await publishListingAction(listingId);
-  revalidateListingSurfaces(listingId, listing.sellerId);
-  return result;
+  return publishListingAction(listingId);
 }
 
 export async function publishListingAction(listingId: string): Promise<PublishListingResult> {
@@ -275,6 +330,9 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
   if (sellerReview.vacationMode) {
     return { error: "Your shop is on vacation. Turn off vacation mode in Shop Settings to publish." };
   }
+
+  let committed: "ACTIVE" | "PENDING_REVIEW" | undefined;
+  let warning: string | undefined;
 
   try {
     const listingCount = sellerReview.publishReviewListingCount;
@@ -347,17 +405,28 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
       if (!updateResult) {
         return { error: "Listing state changed; refresh and try again." };
       }
-      await backfillEmptyAltTexts(listing.seller.userId, listing.id, aiResult.altTexts, reviewedImageUrls);
-      await logAdminAction({
-        adminId: listing.seller.userId,
-        action: "AI_HOLD_LISTING",
-        targetType: "LISTING",
-        targetId: listingId,
-        reason: aiResult.reason,
-        metadata: { flags: aiResult.flags, confidence: aiResult.confidence },
-      });
+      committed = "PENDING_REVIEW";
       queueCheckoutSessionExpiryForListing(listingId, listing.sellerId, "listing_ai_hold");
       revalidateListingSurfaces(listingId, listing.sellerId);
+      await runListingPostCommitFollowup(
+        listingId,
+        listing.sellerId,
+        "listing_publish_alt_text_backfill",
+        () => backfillEmptyAltTexts(listing.seller.userId, listing.id, aiResult.altTexts, reviewedImageUrls),
+      );
+      await runListingPostCommitFollowup(
+        listingId,
+        listing.sellerId,
+        "listing_publish_ai_hold_audit",
+        () => logAdminAction({
+          adminId: listing.seller.userId,
+          action: "AI_HOLD_LISTING",
+          targetType: "LISTING",
+          targetId: listingId,
+          reason: aiResult.reason,
+          metadata: { flags: aiResult.flags, confidence: aiResult.confidence },
+        }),
+      );
       return { status: "PENDING_REVIEW" };
     } else {
       const shouldNotifyFollowers = shouldNotifyFollowersOnActivation(listing);
@@ -375,8 +444,14 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
       if (!updateResult) {
         return { error: "Listing state changed; refresh and try again." };
       }
-      await backfillEmptyAltTexts(listing.seller.userId, listing.id, aiResult.altTexts, reviewedImageUrls);
-      let warning: string | undefined;
+      committed = "ACTIVE";
+      revalidateListingSurfaces(listingId, listing.sellerId);
+      await runListingPostCommitFollowup(
+        listingId,
+        listing.sellerId,
+        "listing_publish_alt_text_backfill",
+        () => backfillEmptyAltTexts(listing.seller.userId, listing.id, aiResult.altTexts, reviewedImageUrls),
+      );
       if (listing.isPrivate && listing.reservedForUserId && listing.customOrderConversationId) {
         try {
           const readyLink = await sendCustomOrderReadyLink({
@@ -407,7 +482,6 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
       if (shouldNotifyFollowers && !listing.isPrivate) {
         queueFollowerFanoutForActiveListing(listing);
       }
-      revalidateListingSurfaces(listingId, listing.sellerId);
       return { status: "ACTIVE", ...(warning ? { warning } : {}) };
     }
   } catch (error) {
@@ -416,6 +490,14 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
       level: "warning",
       extra: { listingId, sellerProfileId: listing.sellerId },
     });
+    if (committed) {
+      return {
+        status: committed,
+        warning: warning ?? (committed === "ACTIVE"
+          ? "Listing is live. Some follow-up steps could not be confirmed. Check the listing before taking further action."
+          : "Listing is awaiting staff review. No need to resubmit."),
+      };
+    }
     // Fail closed: AI review error → send to admin review (not ACTIVE)
     const updateResult = await applyVersionBoundListingAiReviewTransition(
       listing.seller.userId,
@@ -438,6 +520,7 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
     if (!updateResult) {
       return { error: "Listing state changed; refresh and try again." };
     }
+    queueCheckoutSessionExpiryForListing(listingId, listing.sellerId, "listing_ai_error_hold");
     revalidateListingSurfaces(listingId, listing.sellerId);
     return { status: "PENDING_REVIEW" as const };
   }

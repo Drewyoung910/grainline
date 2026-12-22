@@ -126,9 +126,11 @@ export default function MessageInboxControls({
             {...(controlled
               ? { value: query, onChange: (event: ChangeEvent<HTMLInputElement>) => onQueryChange?.(event.target.value) }
               : { defaultValue: query })}
+            enterKeyHint="search"
+            autoComplete="off"
             maxLength={200}
             placeholder="Search messages"
-            className="min-w-0 flex-1 bg-transparent py-2 pr-2 text-sm outline-none focus-visible:shadow-none focus-visible:outline-none"
+            className="min-w-0 flex-1 bg-transparent py-2 pr-2 text-base outline-none focus-visible:shadow-none focus-visible:outline-none lg:text-sm"
           />
           {query && controlled ? (
             <button

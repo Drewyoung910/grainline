@@ -69,6 +69,7 @@ type GuildMetrics = {
 type AnalyticsData = {
   sellerProfileId: string;
   range: RangeKey;
+  trafficStart: string;
   startDate: string;
   endDate: string;
   chartGrouping: "hour" | "day" | "month" | "year";
@@ -179,7 +180,8 @@ function LineChartSection({
   /** Views are only recorded per day, so an hourly chart cannot show them. */
   hourly?: boolean;
 }) {
-  const metric: ChartMetric = hourly && requestedMetric === "views" ? "revenue" : requestedMetric;
+  const missingTraffic = hourly || chartData.some((point) => point.views === null);
+  const metric: ChartMetric = missingTraffic && requestedMetric === "views" ? "revenue" : requestedMetric;
   const [tooltip, setTooltip] = useState<{
     label: string;
     value: string;
@@ -211,7 +213,7 @@ function LineChartSection({
   const metrics: { key: ChartMetric; label: string }[] = [
     { key: "revenue", label: "Sales" },
     { key: "orders", label: "Orders" },
-    ...(hourly ? [] : [{ key: "views" as ChartMetric, label: "Views" }]),
+    ...(missingTraffic ? [] : [{ key: "views" as ChartMetric, label: "Views" }]),
   ];
 
   const values = chartData.map((d) => d[metric] ?? 0);
@@ -361,6 +363,13 @@ function LineChartSection({
           onChange={(value) => onMetricChange(value as ChartMetric)}
         />
       </div>
+
+      {hourly && (
+        <p className="mb-3 text-sm text-neutral-600">Views are recorded by day, so hourly charts show sales and orders only.</p>
+      )}
+      {!hourly && missingTraffic && (
+        <p className="mb-3 text-sm text-neutral-600">Traffic history is incomplete. Choose a shorter range to chart listing views.</p>
+      )}
 
       <div className="card-section p-4 relative" ref={containerRef}>
         {!hasData && (

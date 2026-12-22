@@ -40,6 +40,7 @@ export default function MessageComposer({
   const submittedRef = React.useRef<{ text: string; replaced: boolean } | null>(null);
   const pending = useActionFormPending();
   const valueLength = codePointLength(value);
+  const overLimit = valueLength - MESSAGE_MAX_LENGTH;
   const canSend = (value.trim().length > 0 || images.length > 0) && valueLength <= MESSAGE_MAX_LENGTH && !(attachmentsEnabled && attachmentsBlocked);
   const nearLimit = valueLength > MESSAGE_MAX_LENGTH - 200;
 
@@ -166,7 +167,7 @@ export default function MessageComposer({
             }
           }}
           placeholder={placeholder}
-          className="message-composer-field max-h-40 min-w-0 flex-1 resize-none self-center overflow-y-auto border-0 bg-transparent py-1.5 text-[15px] leading-6 focus-visible:shadow-none focus-visible:outline-none"
+          className="message-composer-field max-h-40 min-w-0 flex-1 resize-none self-center overflow-y-auto border-0 bg-transparent py-1.5 text-base leading-6 lg:text-[15px] focus-visible:shadow-none focus-visible:outline-none"
         />
 
         {canSend ? (
@@ -194,7 +195,9 @@ export default function MessageComposer({
       </p>
       {nearLimit ? (
         <p id="message-length" aria-live="polite" className="mt-1.5 px-2 text-right text-xs tabular-nums text-neutral-500">
-          {valueLength.toLocaleString("en-US")} / {MESSAGE_MAX_LENGTH.toLocaleString("en-US")}
+          {overLimit > 0
+            ? `Remove ${overLimit.toLocaleString("en-US")} more character${overLimit === 1 ? "" : "s"} to send.`
+            : `${valueLength.toLocaleString("en-US")} / ${MESSAGE_MAX_LENGTH.toLocaleString("en-US")}`}
         </p>
       ) : null}
       <input

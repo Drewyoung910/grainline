@@ -7,6 +7,7 @@ import ts from "typescript";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
 import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
+import * as shippingRateBounds from "../src/lib/shippingRateBounds.ts";
 import { cartResumeGroup, heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_CHECKOUT_UI_BASELINE_ROOT || process.cwd(), file);
@@ -679,6 +680,7 @@ function shippingFixture(t, oldResponse, nextRates) {
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: () => "$12.34" },
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
+    "@/lib/shippingRateBounds": shippingRateBounds,
     "@/lib/checkoutRequest": { checkoutViewerHeaders },
   }).default;
   const render = (postalCode, selectedRate = null, disabled = false) => {
@@ -776,6 +778,94 @@ test("an overdue quote body cannot overwrite Retry with stale options", async t 
   await flush();
   assert.equal(f.selections.at(-1), null);
   assert.match(JSON.stringify(f.render("78701")), /Retry/);
+});
+
+function sleepingCheckoutTab(t) {
+  const original = {
+    window: globalThis.window,
+    document: globalThis.document,
+    now: Date.now,
+  };
+  let now = Date.now();
+  Date.now = () => now;
+  const document = Object.assign(new EventTarget(), { hidden: false });
+  const window = new EventTarget();
+  globalThis.document = document;
+  globalThis.window = window;
+  t.after(() => {
+    Date.now = original.now;
+    for (const key of ["window", "document"]) {
+      if (original[key] === undefined) delete globalThis[key];
+      else globalThis[key] = original[key];
+    }
+  });
+  return {
+    sleep(ms) {
+      document.hidden = true;
+      now += ms;
+    },
+    wake() {
+      document.hidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("pageshow"));
+    },
+  };
+}
+
+test("a quote already inside its renewal window never enables checkout", async t => {
+  const epoch = Math.floor(Date.now() / 1000);
+  const f = shippingFixture(t, Response.json({
+    rates: [{ ...chosen, expiresAt: epoch + 60 }],
+  }, { headers: { Date: new Date(epoch * 1000).toUTCString() } }));
+
+  f.render("78701");
+  await flush();
+
+  assert.equal(f.selections.at(-1), null);
+  assert.equal(f.timers.size, 0);
+  assert.match(JSON.stringify(f.render("78701")), /expire soon/i);
+});
+
+test("a sleeping checkout tab refreshes an expired quote once it becomes visible", async t => {
+  const tab = sleepingCheckoutTab(t);
+  const epoch = Math.floor(Date.now() / 1000);
+  const f = shippingFixture(t, Response.json({
+    rates: [{ ...chosen, expiresAt: epoch + 1800 }],
+  }, { headers: { Date: new Date(epoch * 1000).toUTCString() } }));
+
+  f.render("78701");
+  await flush();
+  const selected = f.selections.at(-1);
+  f.render("78701", selected);
+  tab.sleep(1_741_000);
+  [...f.timers.values()][0]();
+  f.render("78701", selected);
+  assert.equal(f.requests.length, 1, "a hidden tab must not spend its refresh request");
+
+  tab.wake();
+  f.render("78701", selected);
+  await flush();
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.selections.at(-1), null);
+});
+
+test("a quote body delivered after a suspended request deadline cannot enable checkout", async t => {
+  const tab = sleepingCheckoutTab(t);
+  const body = deferred();
+  const f = shippingFixture(t, {
+    ok: true,
+    headers: new Headers({ Date: new Date(Date.now()).toUTCString() }),
+    json: () => body.promise,
+  });
+
+  f.render("78701");
+  await flush();
+  tab.sleep(36_000);
+  body.resolve({ rates: [chosen] });
+  await flush();
+
+  assert.equal(f.selections.at(-1), null);
+  assert.match(JSON.stringify(f.render("78701")), /too long/i);
 });
 
 test("a quote received during payment preparation never swaps a maker's selection", async t => {
