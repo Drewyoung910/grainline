@@ -3,7 +3,7 @@
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import SearchParamsListener from "@/components/SearchParamsListener";
-import { BookOpen, Clock, Grid, Package, Search, Sparkles, Store, Tag, X } from "@/components/icons";
+import { BookOpen, Clock, Grid, Package, Search, Store, Tag, X } from "@/components/icons";
 import MediaImage from "@/components/MediaImage";
 import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
@@ -27,8 +27,6 @@ import {
 import {
   highlightParts,
   isSearchShortcut,
-  parseSmartSearch,
-  type SmartSearch,
 } from "@/lib/smartSearch";
 
 type BlogResult = {
@@ -47,7 +45,6 @@ type SuggestionSection = "Pieces" | "Suggestions" | "Makers" | "Tags" | "Recentl
 type SearchOption =
   | { kind: "recent"; key: string; section: "Recent"; label: string; href: string | null }
   | { kind: "clearRecent"; key: string; section: "Recent"; label: string }
-  | { kind: "smart"; key: string; section: "Search"; label: string; smart: SmartSearch }
   | { kind: "tag"; key: string; section: "Recommended searches"; label: string }
   | { kind: "category"; key: string; section: "Categories"; value: string; label: string }
   | { kind: "item"; key: string; section: SuggestionSection; item: SearchSuggestionItem; label: string }
@@ -226,22 +223,6 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
 
 function SearchOptionContent({ option, query }: { option: SearchOption; query: string }) {
   switch (option.kind) {
-    case "smart":
-      return (
-        <>
-          <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.06em] text-neutral-500">
-            <Sparkles size={14} className="text-[#2C1F1A]" />
-            Smart search
-          </span>
-          <span className="flex flex-wrap gap-1.5">
-            {option.smart.chips.map((chip) => (
-              <span key={chip} className="rounded-full bg-[#2C1F1A] px-3 py-1 text-[13px] text-[#FBF8F3]">
-                {chip}
-              </span>
-            ))}
-          </span>
-        </>
-      );
     case "recent":
       return (
         <>
@@ -627,7 +608,6 @@ export default function SearchBar({
     [popularLoaded, popularTags],
   );
   const query = normalizeSearchQuery(value);
-  const smartSearch = React.useMemo(() => parseSmartSearch(query), [query]);
   const suggestionPhase = searchSuggestionPhase({ query, resolvedQuery, hasItems, noMatches });
   const waitingForResults = suggestionPhase === "waiting";
   const hasCurrentItems = suggestionPhase === "results";
@@ -672,7 +652,7 @@ export default function SearchBar({
       ];
     }
     // Keep the typed search first in every state so a response cannot move
-    // the row under the pointer. Smart filters are an explicit second choice.
+    // the row under the pointer.
     const searchRows: SearchOption[] = [
       {
         kind: "query",
@@ -680,15 +660,6 @@ export default function SearchBar({
         section: suggestionPhase === "empty" ? "No matches" : "Search",
         label: query,
       },
-      ...(smartSearch
-        ? [{
-            kind: "smart" as const,
-            key: "smart",
-            section: "Search" as const,
-            label: smartSearch.chips.join(", "),
-            smart: smartSearch,
-          }]
-        : []),
     ];
     if (waitingForResults || suggestionPhase === "empty") return searchRows;
     if (!hasCurrentItems) {
@@ -730,7 +701,7 @@ export default function SearchBar({
         readingTimeMinutes: blog.readingTimeMinutes,
       })),
     ];
-  }, [blogs, categories, hasCurrentItems, items, open, query, recentPieces, recentSearches, smartSearch, suggestionPhase, visiblePopularTags, waitingForResults]);
+  }, [blogs, categories, hasCurrentItems, items, open, query, recentPieces, recentSearches, suggestionPhase, visiblePopularTags, waitingForResults]);
 
   React.useEffect(() => {
     setActiveIndex((index) => {
@@ -794,8 +765,7 @@ export default function SearchBar({
 
   function submitSearch(term: string) {
     const normalized = normalizeSearchQuery(term);
-    const smart = parseSmartSearch(normalized);
-    const href = smart?.explicitFilter ? smart.enterHref : browseSearchUrl(term);
+    const href = browseSearchUrl(term);
     if (normalized) rememberRecentSearch(normalized, href);
     closeDropdown();
     router.push(href);
@@ -832,12 +802,6 @@ export default function SearchBar({
     router.push(href);
   }
 
-  function chooseSmart(smart: SmartSearch) {
-    if (query) rememberRecentSearch(query, smart.href);
-    closeDropdown();
-    router.push(smart.href);
-  }
-
   function pickBlog(slug: string) {
     closeDropdown();
     router.push(blogPostPath(slug));
@@ -850,14 +814,10 @@ export default function SearchBar({
         setRecentSearches([]);
         setActiveIndex(-1);
         return;
-      case "smart":
-        chooseSmart(option.smart);
-        return;
       case "recent":
         setValue(option.label);
-        // Go where that search went the first time (plain, or the smart
-        // filters that were chosen). Older entries have no destination and
-        // run the term as Enter would.
+        // Go where that search went the first time. Older entries have no
+        // destination and run the term as Enter would.
         if (option.href) {
           rememberRecentSearch(option.label, option.href);
           closeDropdown();
@@ -1057,7 +1017,7 @@ export default function SearchBar({
                   }}
                   className={`min-h-11 w-full rounded-xl px-3.5 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-[#F0EBE2]/70 ${
                     activeIndex === index ? "bg-[#F0EBE2]/70" : ""
-                  } ${option.kind === "smart" ? "my-1 grid gap-2 bg-[#F7F5F0] hover:bg-[#F0EBE2]" : "flex items-center gap-3"}`}
+                  } flex items-center gap-3`}
                 >
                   <SearchOptionContent option={option} query={query} />
                 </button>

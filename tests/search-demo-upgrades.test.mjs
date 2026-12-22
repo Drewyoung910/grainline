@@ -26,6 +26,15 @@ function params(href) {
   return Object.fromEntries(url.searchParams.entries());
 }
 
+it("submits the shopper's literal query without inferred filters", () => {
+  const source = readFileSync(new URL("../src/components/SearchBar.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /parseSmartSearch|kind: "smart"|Smart search/);
+  assert.match(
+    source,
+    /function submitSearch\(term: string\) \{[\s\S]*?const href = browseSearchUrl\(term\);[\s\S]*?router\.push\(href\);/,
+  );
+});
+
 describe("smart search", () => {
   it("turns words into the real Browse parameters", () => {
     const smart = parseSmartSearch("walnut desk under 900");
