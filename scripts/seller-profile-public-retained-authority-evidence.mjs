@@ -9,7 +9,7 @@ import {
 const db = (file) => Object.freeze({ kind: "DIRECT_DATABASE_BEHAVIOR", files: Object.freeze([file]) });
 const composed = (...files) => Object.freeze({ kind: "COMPOSED_DATABASE_BEHAVIOR", files: Object.freeze(files) });
 
-// Exact Phase 0 evidence map for the 98 installed SellerProfile-reading
+// Exact Phase 0 evidence map for the 99 installed SellerProfile-reading
 // authorities executable by either the shared app runtime or staff-read role.
 // Every retained callable authority has PostgreSQL behavior evidence.
 export const SELLER_PROFILE_RETAINED_AUTHORITY_EVIDENCE = Object.freeze({

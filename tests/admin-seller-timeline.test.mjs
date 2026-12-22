@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-const migrationPath =
+const migrationPath = process.env.ADMIN_SELLER_TIMELINE_MIGRATION_PATH?.trim() ||
   "prisma/migrations/20261222010000_prepare_admin_seller_timeline/migration.sql";
 const migration = readFileSync(migrationPath, "utf8");
 
