@@ -87,34 +87,40 @@ test("local commission scope is capability-bound without making the homepage per
   assert.match(route, /if \(sellerLat != null && sellerLng != null\)/u);
 });
 
-test("featured-listing slots prune stale rows and accept only public orderable listings", () => {
+test("featured-listing slots retain temporarily unavailable choices and accept only public orderable additions", () => {
   const migration = featuredListingMigration;
   const profile = source("src/app/dashboard/profile/page.tsx");
 
   assert.ok(
-    migration.indexOf("source_is_featured :=") < migration.indexOf("INTO eligible_featured_ids"),
-    "stored membership must be captured before stale rows are pruned",
+    migration.indexOf("source_is_featured :=") < migration.indexOf("INTO retained_featured_ids"),
+    "stored membership must be captured before invalid rows are pruned",
   );
   assert.match(migration, /WITH ORDINALITY/u);
   assert.match(migration, /min\(stored\.ordinality\) AS first_ordinality/u);
   assert.match(migration, /array_agg\([\s\S]*ORDER BY eligible\.first_ordinality/u);
-  assert.equal((migration.match(/listing\.status::text = 'ACTIVE'/gu) ?? []).length, 2);
-  assert.equal((migration.match(/listing\."isPrivate" = false/gu) ?? []).length, 2);
+  assert.equal((migration.match(/listing\.status::text = 'ACTIVE'/gu) ?? []).length, 1);
+  assert.equal((migration.match(/listing\."isPrivate" = false/gu) ?? []).length, 1);
   assert.equal((migration.match(/listing\."archivedAt" IS NULL/gu) ?? []).length, 2);
-  assert.equal((migration.match(/listing\."sellerPubliclyOrderable" = true/gu) ?? []).length, 2);
-  assert.match(migration, /array_remove\([\s\S]*eligible_featured_ids,[\s\S]*p_listing_id/u);
-  assert.match(migration, /cardinality\(eligible_featured_ids\) >= 6/u);
-  assert.match(migration, /array_append\([\s\S]*eligible_featured_ids,[\s\S]*p_listing_id/u);
+  assert.equal((migration.match(/listing\."sellerPubliclyOrderable" = true/gu) ?? []).length, 1);
+  assert.match(migration, /array_remove\([\s\S]*retained_featured_ids,[\s\S]*p_listing_id/u);
+  assert.match(migration, /cardinality\(retained_featured_ids\) >= 6/u);
+  assert.match(migration, /array_append\([\s\S]*retained_featured_ids,[\s\S]*p_listing_id/u);
 
   assert.match(profile, /includeArchived: false/u);
+  assert.match(profile, /listingOwnerSummaryRows\(me\.id,[\s\S]*?status: ListingStatus\.ACTIVE/u);
+  assert.match(profile, /unavailableFeaturedIds[\s\S]*listingOwnerActionState\(me\.id, listingId\)/u);
+  assert.match(profile, /unavailableFeaturedStates\[index\]\?\.title \?\? "Unavailable listing"/u);
+  assert.match(profile, /canSelect: false/u);
+  assert.match(profile, /Currently unavailable — uncheck to remove/u);
+  assert.match(source("src/components/ListingPicker.tsx"), /!selected && \(full \|\| listing\.canSelect === false\)/u);
   assert.match(profile, /sellerPublicListingCards\(me\.id, listingIds\)/u);
   assert.match(profile, /const eligibleListings = activeListings\.filter/u);
-  assert.match(profile, /featuredListingIds[\s\S]*\.filter\(\(listingId\) => eligibleListingIds\.has\(listingId\)\)/u);
+  assert.match(profile, /storedFeaturedIds\.filter\(\(listingId\) => editableFeaturedIds\.has\(listingId\)\)/u);
   assert.match(source("src/components/FeaturedListingEditor.tsx"), /max=\{SELLER_FEATURED_LISTING_LIMIT\}/u);
-  assert.match(source("src/components/ListingPicker.tsx"), /!selected && full/u);
+  assert.match(source("src/components/ListingPicker.tsx"), /const blocked = disabled \|\| \(!selected/u);
 });
 
-test("featured-listing correction executes pruning, removal, and eligibility atomically", async () => {
+test("featured-listing correction preserves temporary choices while pruning invalid rows atomically", async () => {
   const database = new PGlite();
   try {
     await database.exec(`
@@ -144,14 +150,15 @@ test("featured-listing correction executes pruning, removal, and eligibility ato
       VALUES (
         'seller',
         'owner-user',
-        ARRAY['eligible-a', 'hidden', 'eligible-a', 'missing']::text[]
+        ARRAY['eligible-a', 'hidden', 'eligible-a', 'missing', 'archived']::text[]
       );
       INSERT INTO public."Listing"
         (id, "sellerId", status, "isPrivate", "archivedAt", "sellerPubliclyOrderable")
       VALUES
         ('eligible-a', 'seller', 'ACTIVE', false, NULL, true),
         ('eligible-b', 'seller', 'ACTIVE', false, NULL, true),
-        ('hidden', 'seller', 'HIDDEN', true, CURRENT_TIMESTAMP, false),
+        ('hidden', 'seller', 'HIDDEN', false, NULL, false),
+        ('archived', 'seller', 'ACTIVE', false, CURRENT_TIMESTAMP, true),
         ('sold', 'seller', 'SOLD', false, NULL, true),
         ('private', 'seller', 'ACTIVE', true, NULL, true),
         ('not-orderable', 'seller', 'ACTIVE', false, NULL, false);
@@ -166,7 +173,7 @@ test("featured-listing correction executes pruning, removal, and eligibility ato
     `)).rows, [{ applied: true, featured: false }]);
     assert.deepEqual((await database.query(`
       SELECT "featuredListingIds" AS ids FROM public."SellerProfile" WHERE id = 'seller'
-    `)).rows, [{ ids: ["eligible-a"] }]);
+    `)).rows, [{ ids: ["eligible-a", "hidden"] }]);
 
     assert.deepEqual((await database.query(`
       SELECT * FROM public.grainline_seller_owner_featured_listing_toggle(
@@ -175,9 +182,9 @@ test("featured-listing correction executes pruning, removal, and eligibility ato
     `)).rows, [{ applied: true, featured: true }]);
     assert.deepEqual((await database.query(`
       SELECT "featuredListingIds" AS ids FROM public."SellerProfile" WHERE id = 'seller'
-    `)).rows, [{ ids: ["eligible-a", "eligible-b"] }]);
+    `)).rows, [{ ids: ["eligible-a", "hidden", "eligible-b"] }]);
 
-    for (const ineligibleId of ["hidden", "sold", "private", "not-orderable"]) {
+    for (const ineligibleId of ["sold", "private", "not-orderable", "archived"]) {
       assert.deepEqual((await database.query(`
         SELECT * FROM public.grainline_seller_owner_featured_listing_toggle(
           'seller', $1
@@ -186,7 +193,7 @@ test("featured-listing correction executes pruning, removal, and eligibility ato
     }
     assert.deepEqual((await database.query(`
       SELECT "featuredListingIds" AS ids FROM public."SellerProfile" WHERE id = 'seller'
-    `)).rows, [{ ids: ["eligible-a", "eligible-b"] }]);
+    `)).rows, [{ ids: ["eligible-a", "hidden", "eligible-b"] }]);
   } finally {
     await database.close();
   }

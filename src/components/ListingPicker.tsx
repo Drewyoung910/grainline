@@ -3,7 +3,13 @@
 import { Check } from "@/components/icons";
 import MediaImage from "@/components/MediaImage";
 
-export type PickableListing = { id: string; title: string; photoUrl?: string | null };
+export type PickableListing = {
+  id: string;
+  title: string;
+  photoUrl?: string | null;
+  canSelect?: boolean;
+  note?: string;
+};
 
 /** Choose listings by their cover photo. Each tile is a real checkbox. */
 export default function ListingPicker({
@@ -29,7 +35,7 @@ export default function ListingPicker({
     <ul className={`grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 ${className}`}>
       {listings.map((listing) => {
         const selected = selectedIds.includes(listing.id);
-        const blocked = disabled || (!selected && full);
+        const blocked = disabled || (!selected && (full || listing.canSelect === false));
         return (
           <li key={listing.id}>
             <label
@@ -66,6 +72,9 @@ export default function ListingPicker({
                 <Check size={14} />
               </span>
               <span className="block truncate px-1 pb-0.5 pt-1.5 text-[13px] font-medium text-neutral-900">{listing.title}</span>
+              {listing.note ? (
+                <span className="block px-1 pb-1 text-xs text-neutral-500">{listing.note}</span>
+              ) : null}
             </label>
           </li>
         );

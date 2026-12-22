@@ -45,7 +45,7 @@ import {
   sellerOwnerProfileEditorState,
   updateSellerOwnerProfile,
 } from "@/lib/sellerOwnerPrivateAccess";
-import { listingOwnerSummaryRows } from "@/lib/listingOwnerAccess";
+import { listingOwnerActionState, listingOwnerSummaryRows } from "@/lib/listingOwnerAccess";
 import { expireOpenCheckoutSessionsForSeller } from "@/lib/checkoutSessionExpiry";
 import { sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
@@ -383,7 +383,29 @@ export default async function ProfilePage({
     publicListingCardPages.flat().map((listing) => listing.listingId),
   );
   const eligibleListings = activeListings.filter((listing) => eligibleListingIds.has(listing.id));
-  const featured = (fullSeller.featuredListingIds ?? []).filter((listingId) => eligibleListingIds.has(listingId));
+  const storedFeaturedIds = fullSeller.featuredListingIds ?? [];
+  const unavailableFeaturedIds = storedFeaturedIds.filter(
+    (listingId) => !eligibleListingIds.has(listingId),
+  );
+  const unavailableFeaturedStates = await Promise.all(
+    unavailableFeaturedIds.map((listingId) => listingOwnerActionState(me.id, listingId)),
+  );
+  const pickerListings = [
+    ...eligibleListings.map((listing) => ({
+      id: listing.id,
+      title: listing.title,
+      photoUrl: listing.photos[0]?.url ?? null,
+    })),
+    ...unavailableFeaturedIds.map((listingId, index) => ({
+      id: listingId,
+      title: unavailableFeaturedStates[index]?.title ?? "Unavailable listing",
+      photoUrl: null,
+      canSelect: false,
+      note: "Currently unavailable — uncheck to remove",
+    })),
+  ];
+  const editableFeaturedIds = new Set(pickerListings.map((listing) => listing.id));
+  const featured = storedFeaturedIds.filter((listingId) => editableFeaturedIds.has(listingId));
 
   return (
     <main className="mx-auto max-w-3xl space-y-8 px-4 py-8 sm:px-8">
@@ -747,12 +769,12 @@ export default async function ProfilePage({
               Choose up to {SELLER_FEATURED_LISTING_LIMIT} active listings for the top of your profile.
             </p>
           </div>
-          {eligibleListings.length === 0 ? (
-            <p className="text-sm text-neutral-500">No public, orderable listings are available to feature.</p>
+          {pickerListings.length === 0 ? (
+            <p className="text-sm text-neutral-500">No listings are available to feature.</p>
           ) : (
             <FeaturedListingEditor
               key={featured.join()}
-              listings={eligibleListings.map((listing) => ({ id: listing.id, title: listing.title, photoUrl: listing.photos[0]?.url ?? null }))}
+              listings={pickerListings}
               featuredIds={featured}
             />
           )}

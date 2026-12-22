@@ -613,7 +613,7 @@ test("inspector proves the four-table Listing catalog as one activation", async 
     assert.equal(active.state, "active");
     assert.equal(
       active.functions.find((entry) => entry.name === featuredToggleName)?.sourceSha256,
-      "e0cb4aaf6a8e4ae73d0b43c4e033f45387261a51489c00d2ca89e2079ea064d5",
+      "eaf645fa096f119924effdc7629775af1943cb41b10db099bb23c172568c7d10",
     );
     assert.equal(Object.keys(active.postures).length, 4);
     assert.equal(active.policies.length, 4);
@@ -948,7 +948,7 @@ test("activation function boundary permits reviewed preparation-function generat
   const successor = Object.freeze({
     ...predecessor,
     sourceSha256:
-      "e0cb4aaf6a8e4ae73d0b43c4e033f45387261a51489c00d2ca89e2079ea064d5",
+      "eaf645fa096f119924effdc7629775af1943cb41b10db099bb23c172568c7d10",
   });
 
   assert.doesNotThrow(() => {
