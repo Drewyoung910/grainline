@@ -68,7 +68,10 @@ BEGIN
         FROM public."EmailOutbox" AS outbox
        WHERE (
          outbox.status IN ('PENDING', 'FAILED')
-         AND outbox."nextAttemptAt" < p_stale_email_before
+         AND (
+           outbox."nextAttemptAt" IS NULL
+           OR outbox."nextAttemptAt" < p_stale_email_before
+         )
        ) OR (
          outbox.status = 'PROCESSING'
          AND COALESCE(outbox."processingStartedAt", outbox."updatedAt")
@@ -129,7 +132,7 @@ BEGIN
      OR routine.provolatile <> 's'
      OR routine.proparallel <> 'u'
      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']::text[]
-     OR pg_catalog.md5(routine.prosrc) <> '196e24462144c9dedc80784535e34b94'
+     OR pg_catalog.md5(routine.prosrc) <> 'd1c373efb7d81f534adf32526a4dd2c2'
      OR NOT pg_catalog.has_function_privilege(
        'grainline_app_runtime', routine.oid, 'EXECUTE'
      )

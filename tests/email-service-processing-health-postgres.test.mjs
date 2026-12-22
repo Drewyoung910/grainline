@@ -56,6 +56,7 @@ test("email health reports overdue queued retries and stale processing claims", 
         ('processing-stale', 'PROCESSING', NULL, timestamp '2026-12-22 09:00:00', timestamp '2026-12-22 09:00:00'),
         ('processing-recent', 'PROCESSING', NULL, timestamp '2026-12-22 09:50:00', timestamp '2026-12-22 09:50:00'),
         ('failed-future', 'FAILED', timestamp '2026-12-22 10:30:00', NULL, timestamp '2026-12-22 09:00:00'),
+        ('pending-missing-schedule', 'PENDING', NULL, NULL, timestamp '2026-12-22 09:50:00'),
         ('dead-unacknowledged', 'DEAD', NULL, NULL, timestamp '2026-12-22 09:00:00');
     `);
     await database.exec("SET ROLE grainline_app_runtime");
@@ -66,7 +67,7 @@ test("email health reports overdue queued retries and stale processing claims", 
       )
     `);
     assert.deepEqual(health.rows[0], {
-      staleEmailCount: 3,
+      staleEmailCount: 4,
       deadEmailCount: 1,
       stalledResendCount: 0,
     });
