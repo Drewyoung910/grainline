@@ -10,6 +10,13 @@ import { userStaffSellerTimeline } from "@/lib/userStaffAccess";
 
 export const metadata: Metadata = { title: "Shop timeline — Admin" };
 
+const retainedViewDay = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
 function DateFact({ label, value }: { label: string; value: Date | null }) {
   return (
     <div className="flex items-start justify-between gap-4 border-b border-neutral-100 py-2 last:border-b-0">
@@ -81,7 +88,7 @@ export default async function AdminSellerTimelinePage({
                 <StatusFact label="Accepting new orders" active={timeline.acceptingNewOrders} />
                 <StatusFact label="Vacation mode" active={timeline.vacationMode} />
                 <StatusFact label="Local pickup" active={timeline.allowLocalPickup} />
-                <StatusFact label="Flat-rate shipping" active={timeline.hasFlatRateShipping} />
+                <StatusFact label="Flat-rate fallback configured" active={timeline.hasFlatRateShipping} />
               </dl>
             </section>
 
@@ -112,8 +119,8 @@ export default async function AdminSellerTimelinePage({
                 Deduplicated daily shop views retained from
                 {timeline.firstRetainedViewDay && timeline.latestRetainedViewDay ? (
                   <>
-                    {" "}<LocalDate date={timeline.firstRetainedViewDay} dateOnly /> through{" "}
-                    <LocalDate date={timeline.latestRetainedViewDay} dateOnly />.
+                    {" "}{retainedViewDay.format(timeline.firstRetainedViewDay)} through{" "}
+                    {retainedViewDay.format(timeline.latestRetainedViewDay)}.
                   </>
                 ) : " no recorded days."}
               </p>

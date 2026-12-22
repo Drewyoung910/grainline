@@ -179,6 +179,9 @@ test("the timeline surface excludes buyer identity and private shop fields", () 
   assert.match(page, /userStaffSellerTimeline/u);
   assert.match(page, /requireAdminPageAccess\("ADMIN"\)/u);
   assert.match(page, /if \(!\/\^\[A-Za-z0-9\._:-\].*notFound\(\)/u);
+  assert.match(page, /Flat-rate fallback configured/u);
+  assert.match(page, /timeZone: "UTC"/u);
+  assert.doesNotMatch(page, /<LocalDate date=\{timeline\.(?:first|latest)RetainedViewDay\} dateOnly/u);
   assert.match(access, /grainline_user_staff_seller_timeline/u);
   assert.match(directory, /\/admin\/users\/\$\{encodeURIComponent\(u\.id\)\}/u);
 });
