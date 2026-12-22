@@ -561,6 +561,9 @@ it("draft reconciles participant reads, queue and fulfillment against the same r
     await db.exec(`UPDATE public."Order" SET "itemsSubtotalCents"=1000
       WHERE id='shipping-order'`);
     assert.equal(await group(), "DONE");
+    await db.exec(`UPDATE public."OrderPaymentEvent" SET status=NULL
+      WHERE id='3'`);
+    assert.equal(await group(), "TO_SHIP");
     await db.exec("ROLLBACK");
     await db.exec(readFileSync("docs/rls-drafts/order-refund-evidence.sql", "utf8"));
     await assert.rejects(asRuntime(db, "SELECT * FROM public.grainline_order_refund_evidence('shipping-order')"), /permission denied/i);

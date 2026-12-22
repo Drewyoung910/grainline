@@ -55,7 +55,7 @@ AS $grainline_order_seller_list_group$
       pg_catalog.count(*)::bigint AS event_count,
       COALESCE(pg_catalog.sum(latest."amountCents"), 0)::bigint AS "amountCents",
       COALESCE(pg_catalog.bool_and(
-        pg_catalog.lower(latest.status) = 'succeeded'
+        COALESCE(pg_catalog.lower(latest.status) = 'succeeded', false)
       ), false) AS all_succeeded
     FROM (
       SELECT DISTINCT ON (COALESCE(payment."stripeObjectId", payment.id))
