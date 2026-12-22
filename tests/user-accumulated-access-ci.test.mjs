@@ -139,6 +139,8 @@ const orderSellerPayoutLedgerMigration =
   "20261202010000_prepare_order_seller_payout_ledger";
 const userClerkLifecycleSyncMigration =
   "20261202020000_prepare_user_clerk_lifecycle_sync";
+const sellerListPrivacyMigration =
+  "20261222030000_prepare_seller_list_buyer_email_removal";
 const commissionDomainPreparationMigration =
   "20261113010000_prepare_commission_domain_authorities";
 const commissionDomainActivationMigration =
@@ -812,6 +814,17 @@ test("package-owned tests remain available for their later isolation steps", () 
     /USER_CLERK_IDENTITY_PLACEHOLDER_CORRECTION_MIGRATION_PATH: \$\{\{ runner\.temp \}\}\/user-accumulated-access\/20261007155000_correct_user_clerk_identity_placeholder\/migration\.sql/,
   );
   assert.match(emailAddress, /user-email-address-history\.test\.mjs/);
+});
+
+test("seller-list privacy is isolated from historical grant-source replay", () => {
+  const preserve = "Preserve full-chain sources for post-isolation tests";
+  const isolate = "Isolate seller-list privacy successor from historical release guards";
+  const restore = "Restore seller-list privacy successor after historical release guards";
+  assert.ok(workflow.indexOf(preserve) < workflow.indexOf(isolate));
+  assert.ok(workflow.indexOf(isolate) < workflow.indexOf("Isolate accumulated User access until its predecessors pass"));
+  assert.ok(workflow.indexOf(restore) > workflow.indexOf("Restore accumulated User access source package"));
+  assert.ok(step(isolate).includes(sellerListPrivacyMigration));
+  assert.ok(step(restore).includes(sellerListPrivacyMigration));
 });
 
 test("SupportRequest candidate is isolated before exact-latest historical release guards", () => {
@@ -1810,8 +1823,20 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const privateMessageAttachmentPath =
       "prisma/migrations/20261208010000_prepare_private_message_attachments/migration.sql";
     const privateMessageAttachmentsPresent = existsSync(path.join(root, privateMessageAttachmentPath));
+    const usabilityReadProjectionPaths = [
+      "prisma/migrations/20261212010000_prepare_usability_read_projections/migration.sql",
+      "prisma/migrations/20261212020000_correct_seller_refund_queue/migration.sql",
+    ];
+    const usabilityReadProjectionsPresent = usabilityReadProjectionPaths.every(
+      (relative) => existsSync(path.join(root, relative)),
+    );
+    const sellerListPrivacyPath =
+      `prisma/migrations/${sellerListPrivacyMigration}/migration.sql`;
+    const sellerListPrivacyPresent = existsSync(path.join(root, sellerListPrivacyPath));
     const trackedPaths = [
       ...(privateMessageAttachmentsPresent ? [privateMessageAttachmentPath] : []),
+      ...(usabilityReadProjectionsPresent ? usabilityReadProjectionPaths : []),
+      ...(sellerListPrivacyPresent ? [sellerListPrivacyPath] : []),
       ...heldPaths,
       ...sellerProfilePrivateBoundaryPaths,
       postRetirementRepairPath,
@@ -1874,6 +1899,12 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     if (privateMessageAttachmentsPresent) {
       execFileSync("bash", ["-c", bashBody("Isolate private message attachments from historical release guards")], { cwd: root, env: scriptEnv });
     }
+    if (usabilityReadProjectionsPresent) {
+      execFileSync("bash", ["-c", bashBody("Isolate usability read projections from historical release guards")], { cwd: root, env: scriptEnv });
+    }
+    if (sellerListPrivacyPresent) {
+      execFileSync("bash", ["-c", bashBody("Isolate seller-list privacy successor from historical release guards")], { cwd: root, env: scriptEnv });
+    }
     execFileSync("bash", ["-c", bashBody("Isolate email eligibility lock-order correction until historical release guards pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate email outbox contract correction until historical release guards pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate email provider/eligibility fence until historical release guards pass")], { cwd: root, env: scriptEnv });
@@ -1902,6 +1933,14 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Isolate SellerProfile private-boundary migration from historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate blocked-checkout refund witness until immutable refund repair passes")], { cwd: root, env: scriptEnv });
     assert.ok(heldPaths.every((relative) => !existsSync(path.join(root, relative))));
+    if (sellerListPrivacyPresent) {
+      assert.equal(existsSync(path.join(root, sellerListPrivacyPath)), false);
+    }
+    if (usabilityReadProjectionsPresent) {
+      assert.ok(usabilityReadProjectionPaths.every(
+        (relative) => !existsSync(path.join(root, relative)),
+      ));
+    }
     assert.ok(sellerProfilePrivateBoundaryPaths.every((relative) => !existsSync(path.join(root, relative))));
     assert.equal(existsSync(path.join(root, postRetirementRepairPath)), false);
     assert.equal(existsSync(path.join(root, blockedCheckoutRefundWitnessPath)), false);
@@ -2051,6 +2090,12 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Restore email eligibility lock-order correction after historical release guards")], { cwd: root, env: scriptEnv });
     if (privateMessageAttachmentsPresent) {
       execFileSync("bash", ["-c", bashBody("Restore private message attachments after historical release guards")], { cwd: root, env: scriptEnv });
+    }
+    if (usabilityReadProjectionsPresent) {
+      execFileSync("bash", ["-c", bashBody("Restore usability read projections after historical release guards")], { cwd: root, env: scriptEnv });
+    }
+    if (sellerListPrivacyPresent) {
+      execFileSync("bash", ["-c", bashBody("Restore seller-list privacy successor after historical release guards")], { cwd: root, env: scriptEnv });
     }
     for (const [index, relative] of trackedPaths.entries()) {
       if (relative !== catalogPath) assert.equal(hash(relative), original[index], relative);

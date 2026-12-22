@@ -4491,6 +4491,14 @@ describe("database grant inventory guardrails", () => {
       "grainline_order_seller_list_group", "grainline_order_seller_group_counts",
       "grainline_order_seller_group_page", "grainline_notification_filtered_page",
     ];
+    const sellerListPrivacyPrepared = existsSync(
+      "prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal/migration.sql",
+    );
+    const sellerListPrivacyFunctions = [
+      "grainline_order_seller_summary_page_v2",
+      "grainline_order_seller_summary_after_page_v2",
+      "grainline_order_seller_group_page_v2",
+    ];
     const supportRequestRlsEnabled =
       typeof supportRequestRlsActivationExpected === "function"
       && supportRequestRlsActivationExpected(inventory);
@@ -4962,6 +4970,7 @@ describe("database grant inventory guardrails", () => {
     assert.deepEqual(inventory.functions, [...new Set([
       ...(privateMessageAttachmentsPrepared ? privateMessageAttachmentFunctions : []),
       ...(usabilityReadProjectionsPrepared ? usabilityReadProjectionFunctions : []),
+      ...(sellerListPrivacyPrepared ? sellerListPrivacyFunctions : []),
       ...(accountDeletionClaimFencePrepared
         ? accountDeletionClaimFenceFunctionNames
         : []),
@@ -5218,6 +5227,7 @@ describe("database grant inventory guardrails", () => {
       157 // historical-prefix baseline before the currently staged successors
         + (privateMessageAttachmentsPrepared ? 2 : 0) // child plus grouped function PUBLIC revokes
         + (usabilityReadProjectionsPrepared ? 4 : 0) // one PUBLIC revoke per new function
+        + (sellerListPrivacyPrepared ? 3 : 0) // one PUBLIC revoke per successor
         + (orderItemQuoteRuntimeLockMigrationPresent ? 1 : 0)
         + (serviceReferenceLeastPrivilegeMigrationPresent ? 1 : 0)
         + (emailServiceLeastPrivilegePrepared

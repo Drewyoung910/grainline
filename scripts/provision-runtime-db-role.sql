@@ -7163,4 +7163,42 @@ REVOKE ALL ON FUNCTION
 \endif
 \unset grainline_commission_domain_rls_active
 
+-- Seller list privacy successors omit buyer email. Keep historical database
+-- prefixes and the compatible application overlap on their historical grants;
+-- grant the bounded successors only when the complete successor set exists.
+-- A later retirement release revokes the email-bearing predecessors after the
+-- deployed application no longer calls them.
+WITH seller_list_privacy_successors_ready AS (
+  SELECT
+    to_regprocedure(
+      'public.grainline_order_seller_summary_page_v2(text,integer,bigint,text)'
+    ) IS NOT NULL
+    AND to_regprocedure(
+      'public.grainline_order_seller_summary_after_page_v2(text,integer,bigint,text)'
+    ) IS NOT NULL
+    AND to_regprocedure(
+      'public.grainline_order_seller_group_page_v2(text,text,integer,bigint,text,boolean)'
+    ) IS NOT NULL AS ready
+), seller_list_privacy_authority(function_signature, callable) AS (
+  VALUES
+    ('public."grainline_order_seller_summary_page_v2"(text,integer,bigint,text)', true),
+    ('public."grainline_order_seller_summary_after_page_v2"(text,integer,bigint,text)', true),
+    ('public."grainline_order_seller_group_page_v2"(text,text,integer,bigint,text,boolean)', true)
+)
+SELECT format(
+  'REVOKE ALL ON FUNCTION %s FROM PUBLIC; REVOKE ALL ON FUNCTION %s FROM %I;%s',
+  function_signature,
+  function_signature,
+  :'runtime_role',
+  CASE WHEN callable
+    THEN format(' GRANT EXECUTE ON FUNCTION %s TO %I', function_signature, :'runtime_role')
+    ELSE ''
+  END
+)
+  FROM seller_list_privacy_authority
+  CROSS JOIN seller_list_privacy_successors_ready
+ WHERE ready
+   AND to_regprocedure(function_signature) IS NOT NULL;
+\gexec
+
 COMMIT;
