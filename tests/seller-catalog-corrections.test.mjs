@@ -107,11 +107,17 @@ test("featured-listing slots retain temporarily unavailable choices and accept o
   assert.match(migration, /array_append\([\s\S]*retained_featured_ids,[\s\S]*p_listing_id/u);
 
   assert.match(profile, /includeArchived: false/u);
+  assert.match(profile, /listingOwnerSummaryRows\(me\.id,[\s\S]*?status: ListingStatus\.ACTIVE/u);
+  assert.match(profile, /unavailableFeaturedIds[\s\S]*listingOwnerActionState\(me\.id, listingId\)/u);
+  assert.match(profile, /unavailableFeaturedStates\[index\]\?\.title \?\? "Unavailable listing"/u);
+  assert.match(profile, /canSelect: false/u);
+  assert.match(profile, /Currently unavailable — uncheck to remove/u);
+  assert.match(source("src/components/ListingPicker.tsx"), /!selected && \(full \|\| listing\.canSelect === false\)/u);
   assert.match(profile, /sellerPublicListingCards\(me\.id, listingIds\)/u);
   assert.match(profile, /const eligibleListings = activeListings\.filter/u);
-  assert.match(profile, /featuredListingIds[\s\S]*\.filter\(\(listingId\) => eligibleListingIds\.has\(listingId\)\)/u);
+  assert.match(profile, /storedFeaturedIds\.filter\(\(listingId\) => editableFeaturedIds\.has\(listingId\)\)/u);
   assert.match(source("src/components/FeaturedListingEditor.tsx"), /max=\{SELLER_FEATURED_LISTING_LIMIT\}/u);
-  assert.match(source("src/components/ListingPicker.tsx"), /!selected && full/u);
+  assert.match(source("src/components/ListingPicker.tsx"), /const blocked = disabled \|\| \(!selected/u);
 });
 
 test("featured-listing correction preserves temporary choices while pruning invalid rows atomically", async () => {
