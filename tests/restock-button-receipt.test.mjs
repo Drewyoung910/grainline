@@ -24,6 +24,9 @@ function fixture({ signedIn = true, initialSubscribed = false } = {}) {
     "next/navigation": { useRouter: () => ({ push: (href) => pushes.push(href) }) },
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
     "@/lib/publicPaths": { publicListingPath: () => "/listing/piece" },
+    "@/lib/renderedAccountPrecondition": {
+      RENDERED_ACCOUNT_HEADER: "X-Grainline-Rendered-Account",
+    },
     "@/lib/stockNotificationState": {
       stockNotificationSubscribedFromResponse: (value) =>
         typeof value?.subscribed === "boolean" ? value.subscribed : null,
@@ -34,7 +37,7 @@ function fixture({ signedIn = true, initialSubscribed = false } = {}) {
     listingId: "piece",
     listingTitle: "Chair",
     initialSubscribed,
-    signedIn,
+    viewerId: signedIn ? "clerk_current_account" : null,
   });
   return { control, stateWrites, toasts, pushes };
 }
@@ -44,8 +47,12 @@ describe("restock alert receipt handling", () => {
     let release;
     const pending = new Promise((resolve) => { release = resolve; });
     let requests = 0;
-    globalThis.fetch = async () => {
+    globalThis.fetch = async (_url, init) => {
       requests += 1;
+      assert.equal(
+        init.headers["X-Grainline-Rendered-Account"],
+        "clerk_current_account",
+      );
       await pending;
       return { ok: true, status: 200, json: async () => ({ subscribed: true }) };
     };
