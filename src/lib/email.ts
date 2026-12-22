@@ -576,7 +576,7 @@ export function renderCaseOpenedEmail(opts: {
   const { orderId, seller, buyer } = opts;
   const sellerName = seller.name || "there";
   const buyerName = buyer.name || "A buyer";
-  const orderUrl = `${APP_URL}/dashboard/sales/${orderId}`;
+  const orderUrl = `${APP_URL}/dashboard/sales/${orderId}#case-status`;
 
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(sellerName)}, <strong>${esc(buyerName)}</strong> has opened a case regarding order <strong>#${esc(shortId(orderId))}</strong>.</p>
@@ -608,7 +608,7 @@ export function renderCaseMessageEmail(opts: {
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, <strong>${esc(sender)}</strong> sent a message in your case.</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">${fromStaff ? "Open Grainline to read it in the case thread." : "Open Grainline to read and reply in the case thread."}</p>
-    ${btn("View conversation", caseLink)}
+    ${btn("View conversation", `${caseLink}#case-thread`)}
   `;
 
   return {
@@ -627,7 +627,7 @@ export function renderCaseUpdateEmail(opts: {
   message: string;
 }): RenderedEmail {
   const { to, recipientName, orderId, side, heading, message } = opts;
-  const orderUrl = `${APP_URL}/dashboard/${side === "BUYER" ? "orders" : "sales"}/${orderId}`;
+  const orderUrl = `${APP_URL}/dashboard/${side === "BUYER" ? "orders" : "sales"}/${orderId}#case-thread`;
 
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(recipientName || "there")}, this is about your case on order <strong>#${esc(shortId(orderId))}</strong>.</p>
@@ -653,7 +653,7 @@ export function renderCaseResolvedEmail(opts: {
 }) {
   const { orderId, buyer, resolution, refundAmountCents, currency } = opts;
   const name = buyer.name || "there";
-  const orderUrl = `${APP_URL}/dashboard/orders/${orderId}`;
+  const orderUrl = `${APP_URL}/dashboard/orders/${orderId}#case-thread`;
   const resolutionCopy = caseResolutionCopy(resolution, refundAmountCents, currency);
 
   const refundNote =

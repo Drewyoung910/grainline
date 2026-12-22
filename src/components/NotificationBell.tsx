@@ -442,7 +442,7 @@ export default function NotificationBell({
 
   const markRead = (n: NotificationItem) => {
     const requestAccountId = activeUserId;
-    const path = safeNotificationPath(n.link);
+    const path = safeNotificationPath(n.link, n.type);
     if (!n.read) {
       setNotifications((prev) =>
         prev.map((x) => (x.id === n.id ? { ...x, read: true } : x))
