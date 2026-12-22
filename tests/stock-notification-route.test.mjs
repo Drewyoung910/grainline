@@ -59,9 +59,13 @@ function loadRoute({
 }
 
 function request(method, crossOrigin = false) {
+  const headers = new Headers({
+    [renderedAccount.RENDERED_ACCOUNT_HEADER]: "clerk_stock_owner",
+  });
+  if (crossOrigin) headers.set("x-cross-origin", "1");
   return new Request("http://localhost/api/listings/listing_1/notify", {
     method,
-    headers: crossOrigin ? { "x-cross-origin": "1" } : undefined,
+    headers,
   });
 }
 
@@ -129,15 +133,16 @@ test("a restock control rendered for another account cannot mutate the authentic
   }
 });
 
-test("the rendered-account precondition is optional and can only refuse stale work", () => {
+test("the rendered-account precondition requires the exact current account", () => {
   const missing = request("POST");
-  assert.equal(renderedAccount.renderedAccountChanged(missing, "clerk_stock_owner"), false);
+  missing.headers.delete(renderedAccount.RENDERED_ACCOUNT_HEADER);
+  assert.equal(renderedAccount.renderedAccountIsCurrent(missing, "clerk_stock_owner"), false);
 
   const current = request("POST");
   current.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_stock_owner");
-  assert.equal(renderedAccount.renderedAccountChanged(current, "clerk_stock_owner"), false);
+  assert.equal(renderedAccount.renderedAccountIsCurrent(current, "clerk_stock_owner"), true);
 
   const stale = request("POST");
   stale.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_previous_account");
-  assert.equal(renderedAccount.renderedAccountChanged(stale, "clerk_stock_owner"), true);
+  assert.equal(renderedAccount.renderedAccountIsCurrent(stale, "clerk_stock_owner"), false);
 });

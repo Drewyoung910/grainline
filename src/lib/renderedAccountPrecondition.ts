@@ -3,7 +3,6 @@
 // ownership remain the authority for every request.
 export const RENDERED_ACCOUNT_HEADER = "X-Grainline-Rendered-Account";
 
-export function renderedAccountChanged(request: Request, authenticatedClerkId: string) {
-  const renderedClerkId = request.headers.get(RENDERED_ACCOUNT_HEADER);
-  return renderedClerkId !== null && renderedClerkId !== authenticatedClerkId;
+export function renderedAccountIsCurrent(request: Request, authenticatedClerkId: string) {
+  return request.headers.get(RENDERED_ACCOUNT_HEADER) === authenticatedClerkId;
 }
