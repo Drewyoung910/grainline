@@ -430,9 +430,9 @@ function ActivitySignals({ activity }: { activity: MarketplaceActivity | null })
         Marketplace activity signals
       </h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-        These are independent aggregate signals, not one shopper cohort. Traffic and payment activity cover
-        the current UTC date plus the previous 29 dates. Cart figures are a current snapshot because removed
-        and purchased cart lines are not retained as event history.
+        These are independent aggregate signals, not one shopper cohort. Traffic, checkout-reservation and
+        paid-order activity cover the current UTC date plus the previous 29 dates. Cart figures are a current
+        snapshot because removed and purchased cart lines are not retained as event history.
       </p>
       {!activity ? <p className="mt-3" role="status">Marketplace activity is temporarily unavailable.</p> : (
         <>
@@ -441,7 +441,7 @@ function ActivitySignals({ activity }: { activity: MarketplaceActivity | null })
               ["Shop profile visits", activity.profileViews, "Retained daily shop-page views"],
               ["Listing opens", activity.listingViews, "Retained daily listing-page views"],
               ["Listing card clicks", activity.listingClicks, "Times a listing card was clicked across the site"],
-              ["Seller payment attempts", activity.checkoutAttempts, `${activity.checkoutOpen} open · ${activity.checkoutCompleted} completed · ${activity.checkoutRestored} released`],
+              ["Seller checkout reservations", activity.checkoutAttempts, `${activity.checkoutOpen} open · ${activity.checkoutCompleted} completed · ${activity.checkoutRestored} released`],
               ["Paid seller orders", activity.paidSellerOrders, `Across ${activity.paidShops} shop${activity.paidShops === 1 ? "" : "s"}`],
               ["Carts right now", activity.currentCarts, `${activity.currentCartLines} lines · ${activity.currentCartUnits} units · ${activity.currentCartLinesOlder24h} lines older than 24 hours`],
             ] as const).map(([label, value, hint]) => (
@@ -453,7 +453,7 @@ function ActivitySignals({ activity }: { activity: MarketplaceActivity | null })
             ))}
           </dl>
           <p className="mt-2 max-w-3xl text-xs text-neutral-600">
-            One multi-shop purchase can create several seller payment attempts and seller orders. Site sessions,
+            One multi-shop checkout can create several seller reservations and seller orders. Site sessions,
             referrers and page speed remain in Vercel Analytics; Grainline does not copy them into this report.
           </p>
         </>
