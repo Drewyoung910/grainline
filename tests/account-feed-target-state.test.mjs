@@ -48,7 +48,14 @@ function fixture(t, query = "broadcast=old-update") {
     },
   };
   const previousFetch = globalThis.fetch, previousObserver = globalThis.IntersectionObserver;
-  globalThis.fetch = (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }));
+  globalThis.fetch = (url, options) => new Promise((resolve, reject) => {
+    requests.push({ url, options, resolve, reject });
+    options.signal.addEventListener(
+      "abort",
+      () => reject(options.signal.reason ?? new DOMException("Aborted", "AbortError")),
+      { once: true },
+    );
+  });
   globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
   const Feed = loadWithStubs(resolve(root, "src/app/account/feed/FeedClient.tsx"), {
     react: hooks, "react/jsx-runtime": jsx, "next/navigation": { useSearchParams: () => params },
@@ -151,4 +158,40 @@ test("the bounded nonempty search still distinguishes more pages from an exhaust
   assert.equal(f.requests.length, 11);
   assert.match(f.text(), /isn't among the latest posts.*Scroll on to look further back/);
   assert.doesNotMatch(f.text(), /90 days old or no longer available|Finding that/);
+});
+
+test("same-tick Retry clicks own one request instead of replacing an in-flight page", async t => {
+  const f = fixture(t, "");
+  await f.respond(0, null, false);
+  const retry = nodes(f.tree()).find(node => node.type === "button" && text(node) === "Retry");
+  retry.props.onClick();
+  retry.props.onClick();
+  f.render();
+  assert.equal(f.requests.length, 2);
+  await f.respond(1, empty);
+  assert.match(f.text(), /Your feed is empty/);
+});
+
+test("a repeated cursor keeps confirmed cards and stops the automatic page loop", async t => {
+  const f = fixture(t);
+  const page = { items: [listing], hasMore: true, nextCursor: "same-page" };
+  await f.respond(0, page);
+  await f.respond(1, page);
+  assert.equal(f.requests.length, 2);
+  assert.equal(nodes(f.tree()).filter(node => node.props?.item?.id === "oak").length, 1);
+  assert.match(f.text(), /Failed to load feed.*Retry/);
+});
+
+test("a stalled initial request exits the skeleton and can be retried", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(t, "");
+  t.mock.timers.tick(15_000);
+  await new Promise(resolve => setImmediate(resolve));
+  f.render();
+  assert.match(f.text(), /Failed to load feed.*Retry/);
+  const retry = nodes(f.tree()).find(node => node.type === "button" && text(node) === "Retry");
+  retry.props.onClick();
+  f.render();
+  await f.respond(1, empty);
+  assert.match(f.text(), /Your feed is empty/);
 });

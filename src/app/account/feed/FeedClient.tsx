@@ -15,6 +15,47 @@ import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 // Pages fetched past the first while looking for a linked shop update. The
 // feed covers 90 days, so this only stops a very busy feed early.
 const MAX_TARGET_SEARCH_PAGES = 10;
+const FEED_REQUEST_TIMEOUT_MS = 15_000;
+
+type FeedPage = {
+  items: FeedItem[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  message?: string;
+};
+
+function parseFeedPage(value: unknown, previousCursor: string | null): FeedPage | null {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as Partial<FeedPage>;
+  if (!Array.isArray(candidate.items) || typeof candidate.hasMore !== "boolean") return null;
+  if (candidate.message !== undefined && typeof candidate.message !== "string") return null;
+
+  const identities = new Set<string>();
+  for (const item of candidate.items) {
+    if (
+      !item
+      || typeof item !== "object"
+      || typeof item.id !== "string"
+      || !item.id
+      || !["listing", "blog", "broadcast"].includes(item.kind)
+    ) return null;
+    const identity = `${item.kind}:${item.id}`;
+    if (identities.has(identity)) return null;
+    identities.add(identity);
+  }
+
+  if (candidate.hasMore) {
+    if (
+      typeof candidate.nextCursor !== "string"
+      || !candidate.nextCursor
+      || candidate.nextCursor === previousCursor
+    ) return null;
+  } else if (candidate.nextCursor !== null) {
+    return null;
+  }
+
+  return candidate as FeedPage;
+}
 
 export default function FeedClient() {
   const [items, setItems] = useState<FeedItem[]>([]);
@@ -47,39 +88,45 @@ export default function FeedClient() {
   const feedRequestRef = useRef(0);
 
   const loadMore = useCallback(async () => {
-    if (loading || !hasMore) return;
-    feedAbortRef.current?.abort();
+    // State updates paint later; the controller is the same-tick ownership
+    // fence for Retry, the observer and linked-update pagination.
+    if (!mountedRef.current || !hasMore || feedAbortRef.current) return;
     const controller = new AbortController();
     feedAbortRef.current = controller;
     const requestId = ++feedRequestRef.current;
+    const deadline = globalThis.setTimeout(() => controller.abort(), FEED_REQUEST_TIMEOUT_MS);
     setLoading(true);
     setError(null);
     try {
       const url = `/api/account/feed?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
       const res = await fetch(url, { cache: "no-store", signal: controller.signal });
       if (!res.ok) throw new Error("Failed to load feed");
-      const data = await res.json();
-      if (!mountedRef.current || controller.signal.aborted || requestId !== feedRequestRef.current) return;
+      const data = parseFeedPage(await res.json(), cursor);
+      if (!mountedRef.current || requestId !== feedRequestRef.current) return;
+      if (controller.signal.aborted || !data) throw new Error("Invalid or stalled feed page");
       if (!cursor) setEmptyMessage(typeof data.message === "string" ? data.message : null);
       setItems((prev) => [...prev, ...data.items]);
       setCursor(data.nextCursor);
       setHasMore(data.hasMore);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return;
+    } catch {
       if (!mountedRef.current || requestId !== feedRequestRef.current) return;
       setError("Failed to load feed. Please try again.");
     } finally {
-      if (!mountedRef.current || controller.signal.aborted || requestId !== feedRequestRef.current) return;
+      globalThis.clearTimeout(deadline);
+      if (feedAbortRef.current === controller) feedAbortRef.current = null;
+      if (!mountedRef.current || requestId !== feedRequestRef.current) return;
       setLoading(false);
       setInitialLoading(false);
     }
-  }, [loading, hasMore, cursor]);
+  }, [hasMore, cursor]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      feedRequestRef.current += 1;
       feedAbortRef.current?.abort();
+      feedAbortRef.current = null;
     };
   }, []);
 
