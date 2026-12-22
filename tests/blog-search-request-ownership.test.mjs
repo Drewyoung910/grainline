@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "../src/lib/localAccountState.ts";
+import { readSuggestionJson } from "../src/lib/searchSuggestionState.ts";
 
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 function nodes(tree) {
@@ -15,14 +17,21 @@ function fixture(t, initialSearch = "") {
   const previous = Object.fromEntries(["window", "document", "fetch", "setTimeout", "clearTimeout"]
     .map(key => [key, globalThis[key]]));
   t.after(() => { Object.assign(globalThis, previous); });
-  const timers = new Map(), listeners = new Map(), requests = [], navigations = [];
+  const timers = new Map(), listeners = new Map(), windowListeners = new Map(), requests = [], navigations = [];
   let timerId = 0, cursor = 0, tree, dirty = false, searchParams = new URLSearchParams(initialSearch);
   const slots = [], effects = [];
   const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
   const schedule = (callback, delay) => { const id = ++timerId; timers.set(id, { callback, delay }); return id; };
   globalThis.setTimeout = schedule;
   globalThis.clearTimeout = id => timers.delete(id);
-  globalThis.window = { setTimeout: schedule, clearTimeout: globalThis.clearTimeout };
+  globalThis.window = {
+    setTimeout: schedule,
+    clearTimeout: globalThis.clearTimeout,
+    addEventListener: (name, callback) => windowListeners.set(name, callback),
+    removeEventListener: (name, callback) => {
+      if (windowListeners.get(name) === callback) windowListeners.delete(name);
+    },
+  };
   globalThis.document = {
     addEventListener: (name, callback) => listeners.set(name, callback),
     removeEventListener: (name, callback) => { if (listeners.get(name) === callback) listeners.delete(name); },
@@ -60,7 +69,9 @@ function fixture(t, initialSearch = "") {
     react: hooks, "react/jsx-runtime": jsx,
     "next/navigation": { useRouter: () => ({ push: href => navigations.push(href) }), useSearchParams: () => searchParams },
     "@/components/icons": { Search: "Search", X: "X" },
+    "@/lib/localAccountState": { LOCAL_ACCOUNT_STATE_CLEARED_EVENT },
     "@/lib/publicPaths": { publicBlogAuthorPath: id => `/blog/author/${id}` },
+    "@/lib/searchSuggestionState": { readSuggestionJson },
   }).default;
   function render() {
     let turns = 0;
