@@ -19,6 +19,7 @@ import { orderOpsHealthSummary } from "@/lib/orderOpsHealth";
 import { orderDisputeRecoveryHealthSummary } from "@/lib/orderDisputeRecoveryAuthority";
 import { overdueSupportRequestCount as readOverdueSupportRequestCount } from "@/lib/supportRequestAccess";
 import { emailServiceOpsHealth } from "@/lib/emailServiceAccess";
+import { userClerkLifecycleHealthSummary } from "@/lib/userClerkLifecycleSync";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -27,6 +28,7 @@ const FAILED_CRON_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 const STALE_CRON_RUNNING_MS = 30 * 60 * 1000;
 const STALE_EMAIL_OUTBOX_MS = 30 * 60 * 1000;
 const STALE_SVIX_WEBHOOK_PROCESSING_MS = 5 * 60 * 1000;
+const STALE_USER_CLERK_LIFECYCLE_MS = 5 * 60 * 1000;
 const RECENT_COMPLETED_CRON_RUN_SCAN_LIMIT = 50;
 
 export async function GET(request: Request) {
@@ -44,6 +46,9 @@ export async function GET(request: Request) {
       const staleCronRunningBefore = new Date(now.getTime() - STALE_CRON_RUNNING_MS);
       const staleEmailBefore = new Date(now.getTime() - STALE_EMAIL_OUTBOX_MS);
       const staleSvixWebhookBefore = new Date(now.getTime() - STALE_SVIX_WEBHOOK_PROCESSING_MS);
+      const staleUserClerkLifecycleBefore = new Date(
+        now.getTime() - STALE_USER_CLERK_LIFECYCLE_MS,
+      );
       const staleAccountDeletionSideEffectBefore = new Date(now.getTime() - ACCOUNT_DELETION_SIDE_EFFECT_STALE_PROCESSING_MS);
 
       const [
@@ -57,6 +62,7 @@ export async function GET(request: Request) {
         accountDeletionSideEffectFailureCount,
         orderHealth,
         orderDisputeRecoveryHealth,
+        userClerkLifecycleHealth,
         savedSearchRlsCanary,
       ] = await Promise.all([
         prisma.cronRun.findMany({
@@ -117,6 +123,7 @@ export async function GET(request: Request) {
         }),
         orderOpsHealthSummary(),
         orderDisputeRecoveryHealthSummary(),
+        userClerkLifecycleHealthSummary(staleUserClerkLifecycleBefore),
         runSavedSearchRlsCanary(process.env, ({ userId, searchId }) =>
           inspectOwnerSavedSearchCanary(userId, searchId, prisma),
         ),
@@ -173,6 +180,10 @@ export async function GET(request: Request) {
           orderDisputeRecoveryHealth.manualReviewCount,
         orderDisputeRecoveryOverdueRetryCount:
           orderDisputeRecoveryHealth.overdueRetryCount,
+        userClerkLifecycleStaleClaimCount:
+          userClerkLifecycleHealth.staleClaimCount,
+        userClerkLifecycleOverdueRetryCount:
+          userClerkLifecycleHealth.overdueRetryCount,
         savedSearchRlsCanaryIssueCount: savedSearchRlsCanary.issueCount,
       };
 
@@ -190,6 +201,8 @@ export async function GET(request: Request) {
         issues.accountDeletionSideEffectFailureCount > 0 ||
         issues.orderOpsHealthIssueCount > 0 ||
         issues.orderDisputeRecoveryIssueCount > 0 ||
+        issues.userClerkLifecycleStaleClaimCount > 0 ||
+        issues.userClerkLifecycleOverdueRetryCount > 0 ||
         issues.savedSearchRlsCanaryIssueCount > 0
       ) {
         Sentry.captureMessage("Ops health check found actionable issues", {

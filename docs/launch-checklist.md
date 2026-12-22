@@ -115,7 +115,8 @@ Use distinct production secrets. Rotate any credential that appeared in terminal
 - Sentry: cron monitors configured for every remaining `vercel.json` cron;
   alert routing verified for `source=cron_ops_health` warnings, including
   completed-cron partial record failures, `AccountDeletionSideEffect` cleanup
-  issues, and webhook failure spike messages. After DirectUpload activation,
+  issues, stale or overdue Clerk lifecycle synchronization, and webhook failure spike
+  messages. After DirectUpload activation,
   cleanup failures are monitored by the separately verified GitHub workflow,
   not a Vercel/Sentry cron monitor.
 - Sentry: `npm run audit:sentry-crons` passes with live read-only Sentry credentials and a retained sanitized artifact for cron monitor coverage and alert-routing configuration. Keep separate dashboard screenshots or exported evidence for actual notification delivery tests.
@@ -329,7 +330,8 @@ Record links/screenshots/dates for:
   Sentry cron monitors for remaining Vercel crons,
   `source=cron_ops_health` warnings including
   completed-cron partial record failures, `AccountDeletionSideEffect` cleanup
-  issues and webhook failure spikes, including the read-only artifact from
+  issues, stale or overdue Clerk lifecycle synchronization, and webhook failure spikes,
+  including the read-only artifact from
   `npm run audit:sentry-crons` plus dashboard screenshots or exported
   notification-delivery evidence. DirectUpload activation evidence separately
   proves GitHub cleanup-workflow failure notification delivery.

@@ -27,6 +27,13 @@ function validId(value: unknown): value is string {
   return typeof value === "string" && USER_ID_PATTERN.test(value);
 }
 
+function nonnegativeInteger(value: unknown, label: string) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new TypeError(`${label} returned an invalid count`);
+  }
+  return value;
+}
+
 export async function enqueueUserClerkLifecycleSync(
   client: QueryClient,
   input: {
@@ -144,6 +151,37 @@ export async function failUserClerkLifecycleSync(
     throw new TypeError("User Clerk lifecycle failure returned an invalid result");
   }
   return String(result) as "failed" | "superseded" | "missing";
+}
+
+export async function userClerkLifecycleHealthSummary(
+  staleBefore: Date,
+  client: QueryClient = getOrderStaffReadClient(),
+) {
+  if (!(staleBefore instanceof Date) || !Number.isFinite(staleBefore.getTime())) {
+    throw new RangeError("User Clerk lifecycle health boundary is invalid");
+  }
+  const rows = await client.$queryRaw<Array<{
+    staleClaimCount: unknown;
+    overdueRetryCount: unknown;
+  }>>(Prisma.sql`
+    SELECT *
+      FROM public.grainline_user_clerk_lifecycle_health(
+        ${staleBefore}::timestamp
+      )
+  `);
+  if (rows.length !== 1) {
+    throw new TypeError("User Clerk lifecycle health returned invalid cardinality");
+  }
+  return Object.freeze({
+    staleClaimCount: nonnegativeInteger(
+      rows[0]?.staleClaimCount,
+      "User Clerk lifecycle stale-claim health",
+    ),
+    overdueRetryCount: nonnegativeInteger(
+      rows[0]?.overdueRetryCount,
+      "User Clerk lifecycle overdue-retry health",
+    ),
+  });
 }
 
 export async function processUserClerkLifecycleSyncBatch(

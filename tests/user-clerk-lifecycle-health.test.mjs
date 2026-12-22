@@ -14,6 +14,8 @@ const runtimeProvision = readFileSync("scripts/provision-runtime-db-role.sql", "
 // CI swaps in a historical staff script while older release guards run;
 // the current one is then at ORDER_STAFF_READ_ROLE_PROVISION_TEST_PATH.
 const staffProvision = readFileSync(orderStaffReadRoleProvisionTestPath(), "utf8");
+const lifecycleAccess = readFileSync("src/lib/userClerkLifecycleSync.ts", "utf8");
+const opsHealthRoute = readFileSync("src/app/api/cron/ops-health/route.ts", "utf8");
 
 test("lifecycle repair and health grants survive global grant convergence", () => {
   for (const functionIdentity of [
@@ -26,6 +28,19 @@ test("lifecycle repair and health grants survive global grant convergence", () =
     assert.match(source, /grainline_user_clerk_lifecycle_repair_enqueue"\(text, text\)/u);
     assert.match(source, /grainline_user_clerk_lifecycle_health"\(timestamp without time zone\)/u);
   }
+});
+
+test("ops health surfaces stale Clerk lifecycle claims without reclaiming them", () => {
+  assert.match(
+    lifecycleAccess,
+    /export async function userClerkLifecycleHealthSummary[\s\S]*grainline_user_clerk_lifecycle_health/u,
+  );
+  assert.match(lifecycleAccess, /getOrderStaffReadClient\(\)/u);
+  assert.match(lifecycleAccess, /staleClaimCount[\s\S]*overdueRetryCount/u);
+  assert.match(opsHealthRoute, /userClerkLifecycleHealthSummary\(staleUserClerkLifecycleBefore\)/u);
+  assert.match(opsHealthRoute, /userClerkLifecycleStaleClaimCount/u);
+  assert.match(opsHealthRoute, /userClerkLifecycleOverdueRetryCount/u);
+  assert.doesNotMatch(opsHealthRoute, /repairUserClerkLifecycle|reclaimUserClerkLifecycle/u);
 });
 
 test("lifecycle health reports stale claims without exposing the private table", async () => {

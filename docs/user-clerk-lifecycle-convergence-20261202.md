@@ -151,6 +151,21 @@ before the Clerk transaction. The independent hosted CI, release, provider
 testing and promotion gates remain open. Never enable the worker from a
 preparation-only release.
 
+## December 22 stacked health-alert candidate
+
+Branch `codex/clerk-lifecycle-health-alert-20261222` prepares the missing
+read-only operational connection after the migration source correction in
+draft PR #913. It reads the staff-only aggregate health function from the
+hourly ops-health cron and reports stale claims and overdue retries to the
+existing Sentry warning. It does not release, reclaim, retry or replace a claim.
+
+This branch is intentionally stacked and must not merge or deploy before the
+`20261202020000_prepare_user_clerk_lifecycle_sync` migration is applied and
+verified in Production. Doing so would make ops-health call a function that
+does not exist yet. The migration correction remains independently releasable
+and dormant; this later app commit supplies only the alert required before the
+worker can be activated.
+
 ## Remaining Activation Sequence
 
 1. Review and merge the dormant source preparation and protected release
