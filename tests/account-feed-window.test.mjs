@@ -8,19 +8,19 @@ const path = "src/app/api/account/feed/route.ts";
 const DAY = 24 * 60 * 60 * 1000;
 
 function fixture() {
-  const state = { wheres: [] };
+  const state = { wheres: [], listings: [], favoriteIds: [] };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
-  const capture = async ({ where }) => {
+  const capture = (rows) => async ({ where }) => {
     state.wheres.push(where);
-    return [];
+    return rows;
   };
   const dependencies = {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/db": {
       prisma: {
-        listing: { findMany: capture },
-        blogPost: { findMany: capture },
-        sellerBroadcast: { findMany: capture },
+        listing: { findMany: capture(state.listings) },
+        blogPost: { findMany: capture([]) },
+        sellerBroadcast: { findMany: capture([]) },
       },
     },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "me" }) },
@@ -36,9 +36,17 @@ function fixture() {
     "@/lib/accountFeedCursor": {
       parseAccountFeedCursor: (value) => (value ? { date: new Date(value), id: "x", kind: "listing", legacy: false } : null),
       accountFeedCursorTieMode: () => "all",
+      compareAccountFeedItemsDesc: (a, b) => b.date.localeCompare(a.date),
+      isAccountFeedItemAfterCursor: () => true,
+      buildAccountFeedCursor: (item) => item.id,
     },
     "@/lib/savedBlogPostOwnerAccess": { ownerSavedBlogPostIdRows: async () => [] },
-    "@/lib/favoriteAccess": { ownerFavoriteListingIds: async () => [] },
+    "@/lib/favoriteAccess": {
+      ownerFavoriteListingIds: async (_viewer, ids) => {
+        state.favoriteIds = Array.from(ids);
+        return new Set();
+      },
+    },
     "@/lib/blocks": { getBlockedSellerProfileIdsFor: async () => [] },
     "@/lib/sellerFollowAccess": { ownerFollowedSellerIds: async () => ["seller"] },
     "@/lib/sellerProfileParticipantAccess": {
@@ -69,4 +77,26 @@ test("scrolling stops at the 90 days the Terms promise", async () => {
     const age = Date.now() - cutoffs[0].gte.getTime();
     assert.ok(Math.abs(age - 90 * DAY) < 60_000);
   }
+});
+
+test("the lookahead row does not widen saved-state reads beyond displayed cards", async () => {
+  const subject = fixture();
+  subject.state.listings.push(...Array.from({ length: 21 }, (_, index) => ({
+    id: String(index),
+    title: `Piece ${index}`,
+    priceCents: 1000,
+    currency: "usd",
+    createdAt: new Date(Date.now() - index * 1000),
+    sellerId: "seller",
+    photos: [],
+  })));
+
+  const result = await (
+    await subject.exports.GET(new Request("https://example.test/api/account/feed"))
+  ).json();
+
+  assert.equal(result.hasMore, true);
+  assert.equal(result.nextCursor, "19");
+  assert.deepEqual(Array.from(result.items, (item) => item.id), subject.state.favoriteIds);
+  assert.deepEqual(subject.state.favoriteIds, Array.from({ length: 20 }, (_, index) => String(index)));
 });
