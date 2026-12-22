@@ -855,9 +855,14 @@ describe("payment and fulfillment side-effect observability", () => {
   it("keeps shipping-label orphan paths observable without full label URLs", () => {
     const route = source("src/app/api/orders/[id]/label/route.ts");
     const labelClawback = source("src/lib/labelClawbackRetry.ts");
+    const shippoHttp = source("src/lib/shippoHttp.ts");
 
     assert.match(route, /import \{ HTTP_STATUS \} from "@\/lib\/httpStatus"/);
-    assert.match(route, /sanitizeShippoProviderErrorBody/);
+    assert.match(route, /shippoRequest<ShippoTransaction>/);
+    assert.doesNotMatch(route, /sanitizeShippoProviderErrorBody/);
+    assert.match(route, /The carrier declined this label\. Request fresh rates to choose another service\./);
+    assert.match(shippoHttp, /void reader\?\.cancel\(\)\.catch\(\(\) => \{\}\)/);
+    assert.match(shippoHttp, /Shippo request failed with HTTP \$\{response\.status\}/);
     assert.match(route, /status: 202/);
     assert.match(route, /status: HTTP_STATUS\.BAD_GATEWAY/);
     assert.match(route, /source: "shippo_label_purchase_ambiguous"/);
