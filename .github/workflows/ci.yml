@@ -128,6 +128,8 @@ jobs:
         run: |
           dropdb --host=localhost --username=ci --force grainline_ci
           createdb --host=localhost --username=ci --owner=ci grainline_ci
+      - name: Prove email processing health correction source package
+        run: node --test tests/email-service-processing-health-postgres.test.mjs
       - name: Preserve full-chain sources for post-isolation tests
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
@@ -146,6 +148,12 @@ jobs:
           migration=20261222050000_correct_direct_message_email_recipient_throttle
           mv "prisma/migrations/$migration" "$RUNNER_TEMP/$migration"
           echo "DIRECT_MESSAGE_EMAIL_RECIPIENT_THROTTLE_MIGRATION_PATH=$RUNNER_TEMP/$migration/migration.sql" >> "$GITHUB_ENV"
+      - name: Isolate email processing health correction from historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration=20261222060000_correct_email_processing_health
+          mv "prisma/migrations/$migration" "$RUNNER_TEMP/$migration"
       - name: Isolate usability read projections from historical release guards
         shell: bash
         run: |
@@ -7402,6 +7410,12 @@ jobs:
           migration=20261222050000_correct_direct_message_email_recipient_throttle
           mv "$RUNNER_TEMP/$migration" "prisma/migrations/$migration"
           echo "DIRECT_MESSAGE_EMAIL_RECIPIENT_THROTTLE_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore email processing health correction after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration=20261222060000_correct_email_processing_health
+          mv "$RUNNER_TEMP/$migration" "prisma/migrations/$migration"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |
