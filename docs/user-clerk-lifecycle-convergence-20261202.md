@@ -105,7 +105,7 @@ checks from `6397952c0` and current ban evidence and lock ordering from
 `6c2983ec1` before application. It keeps main's existing ReviewVote fix.
 The worker must inherit this migration unchanged. No provider call was made.
 
-- The reviewed SHA-256 is `c996412d85aba4adfee64f9593caa9f0ce6766c8aff6be5cb6b3013934bb5932`.
+- The reviewed SHA-256 is `648d39f4c2921dd663f861eaa89cd293c3b6de9a1ef60c8383da5cfede978ea2`.
   Main's earlier bytes start with `d45136bca`. If any previous version was
   installed or recorded, stop and prepare a forward correction. Never rewrite a
   recorded checksum. If SQL succeeded without its ledger entry, the exact catalog
