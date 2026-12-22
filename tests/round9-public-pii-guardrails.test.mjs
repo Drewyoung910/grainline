@@ -11,7 +11,7 @@ describe("Round 9 public PII and notification-link guardrails", () => {
     const notificationsPage = source("src/app/dashboard/notifications/page.tsx");
 
     assert.match(notificationsPage, /import \{ safeNotificationPath \}/);
-    assert.match(notificationsPage, /const path = safeNotificationPath\(n\.link\)/);
+    assert.match(notificationsPage, /const path = safeNotificationPath\(n\.link, n\.type\)/);
     assert.match(notificationsPage, /href=\{path\}/);
     assert.doesNotMatch(notificationsPage, /href=\{n\.link\}/);
   });
