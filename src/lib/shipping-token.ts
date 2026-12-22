@@ -1,10 +1,15 @@
 import { packageStage } from "./packageStage.mjs";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
-import { MAX_ORDER_RATE_ID_LENGTH, SHIPPING_RATE_TOKEN_TTL_SECONDS, titleImpliesLocalPickup } from "./shippingRateBounds.ts";
+import {
+  MAX_ORDER_RATE_ID_LENGTH,
+  SHIPPING_RATE_TOKEN_TTL_SECONDS,
+  shippingRateExpiresAtIsTooFarFuture,
+  titleImpliesLocalPickup,
+} from "./shippingRateBounds.ts";
 import { isPickupRateObjectId } from "./shippingQuoteState.ts";
 
-export { SHIPPING_RATE_TOKEN_TTL_SECONDS };
-export const SHIPPING_RATE_FUTURE_SKEW_SECONDS = 5 * 60;
+export { SHIPPING_RATE_TOKEN_TTL_SECONDS, shippingRateExpiresAtIsTooFarFuture };
+export { SHIPPING_RATE_FUTURE_SKEW_SECONDS } from "./shippingRateBounds.ts";
 
 // Fail loudly if secret is missing.
 // Do NOT silently return unsigned rates or allow
@@ -122,13 +127,6 @@ export function signRate(
   const input = canonicalInput(fields, expiresAt);
   const token = createHmac("sha256", getCurrentSecret()).update(input).digest("hex");
   return { token, expiresAt };
-}
-
-export function shippingRateExpiresAtIsTooFarFuture(
-  expiresAt: number,
-  nowSeconds = Math.floor(Date.now() / 1000),
-) {
-  return expiresAt > nowSeconds + SHIPPING_RATE_TOKEN_TTL_SECONDS + SHIPPING_RATE_FUTURE_SKEW_SECONDS;
 }
 
 export type VerifyRateResult =

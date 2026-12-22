@@ -322,7 +322,10 @@ describe("shipping rate tokens", () => {
     const selector = readFileSync("src/components/ShippingRateSelector.tsx", "utf8");
 
     assert.match(selector, /const earliestExpiry = Math\.min/);
-    assert.match(selector, /earliestExpiry - Math\.floor\(Date\.now\(\) \/ 1000\) - 60/);
+    assert.match(selector, /const remaining = serverClock/);
+    assert.match(selector, /earliestExpiry - Math\.floor\(responseTime \/ 1000\)/);
+    assert.match(selector, /Math\.min\(remaining, SHIPPING_RATE_TOKEN_TTL_SECONDS\) - 60/);
+    assert.match(selector, /addEventListener\?\.\("visibilitychange", onWake\)/);
     assert.match(selector, /setRequestRevision\(\(revision\) => revision \+ 1\)/);
     assert.match(selector, /if \(refreshTimer\) clearTimeout\(refreshTimer\)/);
   });
