@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import AdminPinGate from "@/components/AdminPinGate";
 import LocalDate from "@/components/LocalDate";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
@@ -38,6 +39,7 @@ export default async function AdminSellerTimelinePage({
   if (!staff) return <AdminPinGate />;
 
   const { id } = await params;
+  if (!/^[A-Za-z0-9._:-]{1,191}$/u.test(id)) notFound();
   const timeline = await userStaffSellerTimeline(getOrderStaffReadClient(), {
     actorId: staff.id,
     targetUserId: id,

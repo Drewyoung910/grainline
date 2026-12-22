@@ -178,6 +178,7 @@ test("the timeline surface excludes buyer identity and private shop fields", () 
   const directory = readFileSync("src/app/admin/users/page.tsx", "utf8");
   assert.match(page, /userStaffSellerTimeline/u);
   assert.match(page, /requireAdminPageAccess\("ADMIN"\)/u);
+  assert.match(page, /if \(!\/\^\[A-Za-z0-9\._:-\].*notFound\(\)/u);
   assert.match(access, /grainline_user_staff_seller_timeline/u);
   assert.match(directory, /\/admin\/users\/\$\{encodeURIComponent\(u\.id\)\}/u);
 });
