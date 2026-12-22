@@ -5,8 +5,10 @@ import { LISTING_GALLERY_FRAME_HEIGHT, LISTING_PHOTO_TARGET_ATTRIBUTE } from "@/
 // so a photo traveling from a listing card has its landing spot right away.
 export default function ListingLoading() {
   return (
-    <main className="min-h-[100svh] max-w-[1600px] mx-auto overflow-x-clip px-4 sm:px-6 lg:px-8 pb-16 pt-6">
-      <div className="mb-4 h-5 w-56 max-w-full rounded bg-[#EFEAE0] animate-pulse" />
+    <main aria-busy="true" aria-label="Loading listing" className="min-h-[100svh] max-w-[1600px] mx-auto overflow-x-clip px-4 sm:px-6 lg:px-8 pb-16 pt-6">
+      <div className="mb-4 flex h-9 items-center" aria-hidden="true">
+        <div className="h-4 w-56 max-w-full rounded bg-[#EFEAE0] animate-pulse" />
+      </div>
       <div className="grid min-w-0 gap-8 mb-10 lg:grid-cols-2">
         <div className="min-w-0">
           <div

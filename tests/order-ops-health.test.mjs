@@ -105,8 +105,8 @@ test("staff navigation surfaces the existing review queue count on desktop and m
   const counts = readFileSync("src/lib/adminQueueCounts.ts", "utf8");
   assert.match(adminLayout, /reviewNeededForRequest\(user\.id\)/);
   assert.match(counts, /readStaffOrderPage\(actorId, "REVIEW_NEEDED", 1, 1, getOrderStaffReadClient\(\)\)/);
-  assert.match(adminLayout, /reviewNeededOrderCount = reviewNeededOrders\.totalCount/);
-  assert.match(adminLayout, /reviewNeededOrderCount > 99 \? "99\+" : reviewNeededOrderCount/);
+  assert.match(adminLayout, /reviewNeededOrderCount = reviewNeededOrders\?\.totalCount/);
+  assert.match(adminLayout, /<AdminQueueBadge count=\{reviewNeededOrderCount\} cap/);
   assert.match(adminMobileNav, /badgeKey: "reviewNeededOrderCount"/);
 });
 

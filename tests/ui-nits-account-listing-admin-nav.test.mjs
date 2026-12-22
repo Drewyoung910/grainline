@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import ts from "typescript";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 // Guards for the #1263, #1250 and #1296 UI nits: the notification bell's
 // unread label, duplicated account/following/settings copy, feed shop-update
@@ -51,9 +52,11 @@ const icons = new Proxy({}, {
 
 let currentPath = "/";
 const navigation = { usePathname: () => currentPath };
+const queueBadge = loadModule("src/components/AdminQueueBadge.tsx").default;
 
 function adminModules() {
   return {
+    "@/components/AdminQueueBadge": { __esModule: true, default: queueBadge },
     "next/link": { __esModule: true, default: Link },
     "next/navigation": navigation,
     "@/components/icons": icons,
@@ -78,6 +81,61 @@ describe("admin navigation current-page state (#1296)", () => {
     openSupportRequestCount: 0,
     openReportCount: 0,
   };
+
+  it("distinguishes unavailable counts from empty queues without hiding staff work", async () => {
+    const mobile = loadModule("src/components/AdminMobileNav.tsx", adminModules()).default;
+    let support = 0;
+    let cases = 2;
+    let orders = { totalCount: 104 };
+    let verified = true;
+    const layout = loadWithStubs("src/app/admin/layout.tsx", {
+      "@clerk/nextjs/server": { auth: async () => ({ userId: "staff", sessionId: "session" }) },
+      "next/headers": { cookies: async () => ({ get: () => undefined }) },
+      "next/navigation": { redirect: () => { throw Error("redirect"); } },
+      "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: "actor", role: "EMPLOYEE" }) },
+      "@/lib/adminPin": { verifyAdminPinCookieValue: async () => verified },
+      "@/components/AdminQueueBadge": { default: queueBadge },
+      "@/components/AdminSidebarLink": { default: Link },
+      "@/components/AdminMobileNav": { default: mobile },
+      "@/components/icons": icons,
+      "@/lib/db": { prisma: { blogComment: { count: async () => 0 } } },
+      "@/lib/adminQueueCounts": {
+        getStaffActiveCaseCountForRequest: async () => cases,
+        reviewNeededForRequest: async () => orders,
+        openSupportForRequest: async () => {
+          if (support === null) throw Error("internal fault");
+          return support;
+        },
+      },
+      "@/lib/makerVerificationAccess": { makerVerificationStaffPendingCount: async () => 0 },
+      "@/lib/sellerGuildStaffPrivateAccess": { sellerGuildStaffMasterPendingCount: async () => 0 },
+      "@/lib/userReportAccess": { userReportStaffOpenCount: async () => 0 },
+      "@/lib/sellerProfileStaffAccess": { sellerProfileStaffListingReviewQueue: async () => ({ totalPending: 0 }) },
+    }).default;
+    const show = async () => renderToStaticMarkup(await layout({ children: "Queue content" }));
+
+    const empty = await show();
+    assert.doesNotMatch(empty, /Count unavailable/);
+    assert.equal(empty.match(/99\+/g)?.length, 2);
+
+    support = null;
+    const failed = await show();
+    const links = [...failed.matchAll(/href="\/admin\/support"[^>]*>(.*?)<\/a>/g)];
+    assert.equal(links.length, 2);
+    for (const [, link] of links) assert.match(link, /Count unavailable/);
+    assert.match(failed, /Queue content/);
+    assert.doesNotMatch(failed, /internal fault|href="\/admin\/metrics"/);
+
+    support = 8;
+    assert.doesNotMatch(await show(), /Count unavailable/);
+    cases = null;
+    await assert.rejects(show, /redirect/);
+    cases = 1;
+    orders = null;
+    await assert.rejects(show, /redirect/);
+    verified = false;
+    assert.doesNotMatch(await show(), /Queue content|Count unavailable/);
+  });
 
   it("marks only the exact section current in the mobile tab strip", () => {
     const AdminMobileNav = loadModule("src/components/AdminMobileNav.tsx", adminModules()).default;
@@ -136,7 +194,7 @@ describe("admin navigation current-page state (#1296)", () => {
       mobileHrefs,
       "desktop and mobile admin navigation must keep the same task order",
     );
-    assert.match(layout, /reviewNeededOrderCount > 99 \? "99\+" : reviewNeededOrderCount/);
+    assert.match(layout, /<AdminQueueBadge count=\{reviewNeededOrderCount\} cap/);
 
     const mobileNav = source("src/components/AdminMobileNav.tsx");
     assert.match(mobileNav, /scrollRef=\{rowRef\}/);

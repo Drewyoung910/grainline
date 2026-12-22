@@ -8,6 +8,7 @@ import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, BarChart, User, Sta
 import { isAdminNavItemActive } from "@/lib/adminNavState";
 import PhoneHeaderBar from "@/components/PhoneHeaderBar";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
+import AdminQueueBadge from "@/components/AdminQueueBadge";
 
 type NavItem = {
   href: string;
@@ -35,13 +36,13 @@ const NAV_ITEMS: readonly NavItem[] = [
 
 type Counts = {
   staffRole: "EMPLOYEE" | "ADMIN";
-  openCaseCount: number;
-  reviewNeededOrderCount: number;
-  pendingVerificationCount: number;
-  pendingCommentCount: number;
-  pendingReviewCount: number;
-  openSupportRequestCount: number;
-  openReportCount: number;
+  openCaseCount: number | undefined;
+  reviewNeededOrderCount: number | undefined;
+  pendingVerificationCount: number | undefined;
+  pendingCommentCount: number | undefined;
+  pendingReviewCount: number | undefined;
+  openSupportRequestCount: number | undefined;
+  openReportCount: number | undefined;
 };
 
 export default function AdminMobileNav(counts: Counts) {
@@ -86,11 +87,7 @@ export default function AdminMobileNav(counts: Counts) {
           >
             <Icon size={18} />
             <span className="text-[10px] leading-none">{label}</span>
-            {badge > 0 && (
-              <span className="absolute right-1 top-1 min-w-[14px] rounded-full bg-amber-500 px-1 text-[9px] font-bold leading-4 text-white text-center">
-                {badge > 99 ? "99+" : badge}
-              </span>
-            )}
+            <AdminQueueBadge count={badge} mobile />
           </Link>
         );
         })}

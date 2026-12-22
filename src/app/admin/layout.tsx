@@ -15,13 +15,14 @@ import { userReportStaffOpenCount } from "@/lib/userReportAccess";
 import { sellerProfileStaffListingReviewQueue } from "@/lib/sellerProfileStaffAccess";
 import { sellerGuildStaffMasterPendingCount } from "@/lib/sellerGuildStaffPrivateAccess";
 import { logServerError } from "@/lib/serverErrorLogger";
+import AdminQueueBadge from "@/components/AdminQueueBadge";
 
-// Navigation badges are hints. One failed count omits its badge rather than
-// taking down every Admin page; each page still reads its own data strictly.
-function badgeCount<T>(source: string, read: Promise<T>, fallback: T): Promise<T> {
+// A rejected ancillary count is unavailable. A resolved null from the Cases
+// or Orders staff authorities still reaches the redirect below.
+function badgeCount<T>(source: string, read: Promise<T>): Promise<T | undefined> {
   return read.catch((error) => {
     logServerError(error, { source: "admin_nav_badge", tags: { badge: source } });
-    return fallback;
+    return undefined;
   });
 }
 
@@ -50,12 +51,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const staffClient = getOrderStaffReadClient();
   const [openCaseCountResult, reviewNeededOrders, pendingVerificationCount, pendingCommentCount, pendingReviewCount, openSupportRequestCount, openReportCount] = await Promise.all([
     // These two also come back null for a worker who is no longer staff.
-    badgeCount("cases", getStaffActiveCaseCountForRequest(user.id), 0 as number | null),
-    badgeCount(
-      "orders",
-      reviewNeededForRequest(user.id),
-      { totalCount: 0 } as { totalCount: number } | null,
-    ),
+    badgeCount("cases", getStaffActiveCaseCountForRequest(user.id)),
+    badgeCount("orders", reviewNeededForRequest(user.id)),
     // The Verification badge counts both queues: Guild Member and Guild
     // Master applications waiting for review.
     badgeCount(
@@ -64,23 +61,21 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         makerVerificationStaffPendingCount(staffClient, user.id),
         sellerGuildStaffMasterPendingCount(staffClient, user.id),
       ]).then(([member, master]) => member + master),
-      0,
     ),
-    badgeCount("blog_comments", prisma.blogComment.count({ where: { approved: false } }), 0),
+    badgeCount("blog_comments", prisma.blogComment.count({ where: { approved: false } })),
     badgeCount(
       "listing_review",
       sellerProfileStaffListingReviewQueue(staffClient, {
         actorId: user.id,
         limit: 1,
       }).then((queue) => queue.totalPending),
-      0,
     ),
-    badgeCount("support", openSupportForRequest(user.id), 0),
-    badgeCount("reports", userReportStaffOpenCount(staffClient, user.id), 0),
+    badgeCount("support", openSupportForRequest(user.id)),
+    badgeCount("reports", userReportStaffOpenCount(staffClient, user.id)),
   ]);
   if (openCaseCountResult === null || reviewNeededOrders === null) redirect("/");
   const openCaseCount = openCaseCountResult;
-  const reviewNeededOrderCount = reviewNeededOrders.totalCount;
+  const reviewNeededOrderCount = reviewNeededOrders?.totalCount;
 
   return (
     <div data-admin-shell className="flex flex-col md:flex-row min-h-[100svh] bg-[#F7F5F0]">
@@ -112,11 +107,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               <AlertTriangle size={16} className="shrink-0 text-amber-500" />
               Orders Needing Review
             </div>
-            {reviewNeededOrderCount > 0 && (
-              <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
-                {reviewNeededOrderCount > 99 ? "99+" : reviewNeededOrderCount}
-              </span>
-            )}
+            <AdminQueueBadge count={reviewNeededOrderCount} cap />
           </AdminSidebarLink>
           <AdminSidebarLink
             href="/admin/orders"
@@ -133,11 +124,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               <AlertTriangle size={16} className="shrink-0" />
               Cases
             </div>
-            {openCaseCount > 0 && (
-              <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
-                {openCaseCount}
-              </span>
-            )}
+            <AdminQueueBadge count={openCaseCount} />
           </AdminSidebarLink>
           <AdminSidebarLink
             href="/admin/verification"
@@ -147,11 +134,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               <Shield size={16} className="shrink-0" />
               Verification
             </div>
-            {pendingVerificationCount > 0 && (
-              <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
-                {pendingVerificationCount}
-              </span>
-            )}
+            <AdminQueueBadge count={pendingVerificationCount} />
           </AdminSidebarLink>
           <AdminSidebarLink
             href="/admin/blog"
@@ -161,11 +144,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               <BookOpen size={16} className="shrink-0" />
               Blog
             </div>
-            {pendingCommentCount > 0 && (
-              <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
-                {pendingCommentCount}
-              </span>
-            )}
+            <AdminQueueBadge count={pendingCommentCount} />
           </AdminSidebarLink>
           <AdminSidebarLink
             href="/admin/broadcasts"
@@ -182,11 +161,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               <Eye size={16} className="shrink-0" />
               Review Queue
             </div>
-            {pendingReviewCount > 0 && (
-              <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
-                {pendingReviewCount}
-              </span>
-            )}
+            <AdminQueueBadge count={pendingReviewCount} />
           </AdminSidebarLink>
           <AdminSidebarLink
             href="/admin/reviews"
@@ -203,11 +178,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               <AlertTriangle size={16} className="shrink-0" />
               Reports
             </div>
-            {openReportCount > 0 && (
-              <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
-                {openReportCount}
-              </span>
-            )}
+            <AdminQueueBadge count={openReportCount} />
           </AdminSidebarLink>
           <AdminSidebarLink
             href="/admin/support"
@@ -217,11 +188,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               <MessageCircle size={16} className="shrink-0" />
               Support
             </div>
-            {openSupportRequestCount > 0 && (
-              <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
-                {openSupportRequestCount}
-              </span>
-            )}
+            <AdminQueueBadge count={openSupportRequestCount} />
           </AdminSidebarLink>
           {user.role === "ADMIN" && (
             <>
