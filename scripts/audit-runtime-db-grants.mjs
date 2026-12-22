@@ -534,6 +534,7 @@ export const STAFF_READ_FUNCTION_IDENTITIES = Object.freeze([
   "grainline_user_staff_directory_count(text,text)",
   "grainline_user_staff_directory_page(text,text,integer)",
   "grainline_user_staff_seller_timeline(text,text)",
+  "grainline_staff_marketplace_activity(text)",
   "grainline_user_staff_exact_email_target(text,text)",
   "grainline_user_staff_report_labels(text,text[])",
   "grainline_user_staff_admin_labels(text,text[])",
@@ -580,6 +581,7 @@ export const MIGRATION_STAFF_READ_FUNCTION_IDENTITIES = Object.freeze(
     "grainline_user_staff_directory_count(text,text)",
     "grainline_user_staff_directory_page(text,text,integer)",
     "grainline_user_staff_seller_timeline(text,text)",
+    "grainline_staff_marketplace_activity(text)",
     "grainline_user_staff_exact_email_target(text,text)",
     "grainline_user_staff_report_labels(text,text[])",
     "grainline_user_staff_email_recipient(text,text,text)",
@@ -838,6 +840,7 @@ const NOTIFICATION_PRIVATE_RPC_FUNCTIONS = new Set([
 // a runtime RPC.
 export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   "grainline_user_staff_seller_timeline",
+  "grainline_staff_marketplace_activity",
   "grainline_seller_profile_deauthorize_compat",
   ...SELLER_PROFILE_PRIVATE_RETIREMENT_FUNCTION_NAMES,
   ...SELLER_PROFILE_PRIVATE_INVARIANT_FUNCTION_NAMES,

@@ -404,7 +404,8 @@ WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL;
 -- stages. Converge each one only when its compatible preparation is present.
 WITH optional_user_seller_timeline(function_signature) AS (
   VALUES
-    ('public."grainline_user_staff_seller_timeline"(text, text)')
+    ('public."grainline_user_staff_seller_timeline"(text, text)'),
+    ('public."grainline_staff_marketplace_activity"(text)')
 )
 SELECT pg_catalog.format(
   'GRANT EXECUTE ON FUNCTION %s TO %I', function_signature, :'staff_role'
@@ -557,7 +558,8 @@ WITH table_authority AS (
   SELECT function_signature
   FROM (
     VALUES
-      ('public."grainline_user_staff_seller_timeline"(text, text)')
+      ('public."grainline_user_staff_seller_timeline"(text, text)'),
+      ('public."grainline_staff_marketplace_activity"(text)')
   ) AS user_seller_timeline_candidate(function_signature)
   WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL
   UNION ALL

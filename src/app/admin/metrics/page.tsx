@@ -12,6 +12,7 @@ import { readOpsSnapshot, type OpsSnapshot } from "@/lib/adminOpsSnapshot";
 import { readMapCoverage } from "@/lib/adminMapCoverage";
 import { readCatalogCoverage } from "@/lib/adminCatalogCoverage";
 import { readShopCohorts } from "@/lib/adminMarketplaceSummary";
+import { readMarketplaceActivity, type MarketplaceActivity } from "@/lib/adminMarketplaceActivity";
 
 const measures = [
   ["members", "Accounts", "Excludes banned and deleted accounts. Includes staff."],
@@ -418,6 +419,45 @@ function Snapshot({ stats }: { stats: HomepageStats | null }) {
     <section aria-labelledby="snapshot">
       <h2 id="snapshot" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Marketplace totals</h2>
       {stats ? <HomepageCounts stats={stats} /> : <p role="status">Marketplace totals are temporarily unavailable.</p>}
+    </section>
+  );
+}
+
+function ActivitySignals({ activity }: { activity: MarketplaceActivity | null }) {
+  return (
+    <section aria-labelledby="activity-signals">
+      <h2 id="activity-signals" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">
+        Marketplace activity signals
+      </h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        These are independent aggregate signals, not one shopper cohort. Traffic and payment activity cover
+        the current UTC date plus the previous 29 dates. Cart figures are a current snapshot because removed
+        and purchased cart lines are not retained as event history.
+      </p>
+      {!activity ? <p className="mt-3" role="status">Marketplace activity is temporarily unavailable.</p> : (
+        <>
+          <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {([
+              ["Shop profile visits", activity.profileViews, "Retained daily shop-page views"],
+              ["Listing opens", activity.listingViews, "Retained daily listing-page views"],
+              ["Listing card clicks", activity.listingClicks, "Clicks recorded from search and browse"],
+              ["Seller payment attempts", activity.checkoutAttempts, `${activity.checkoutOpen} open · ${activity.checkoutCompleted} completed · ${activity.checkoutRestored} released`],
+              ["Paid seller orders", activity.paidSellerOrders, `Across ${activity.paidShops} shop${activity.paidShops === 1 ? "" : "s"}`],
+              ["Carts right now", activity.currentCarts, `${activity.currentCartLines} lines · ${activity.currentCartUnits} units · ${activity.currentCartLinesOlder24h} lines older than 24 hours`],
+            ] as const).map(([label, value, hint]) => (
+              <div key={label} className="rounded-2xl bg-white p-4 shadow-sm">
+                <dt className="text-sm text-neutral-600">{label}</dt>
+                <dd className="mt-1 text-2xl font-semibold tabular-nums">{number.format(value)}</dd>
+                <dd className="mt-1 text-xs text-neutral-600">{hint}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 max-w-3xl text-xs text-neutral-600">
+            One multi-shop purchase can create several seller payment attempts and seller orders. Site sessions,
+            referrers and page speed remain in Vercel Analytics; Grainline does not copy them into this report.
+          </p>
+        </>
+      )}
     </section>
   );
 }
@@ -1219,6 +1259,7 @@ function ReportIndex({ trends, quotes, searches }: {
   const sections = [
     ["follow-up", "Follow up"],
     ["snapshot", "Marketplace totals"],
+    ["activity-signals", "Activity signals"],
     ["coverage-title", "Category coverage"],
     ["map-coverage-title", "Map coverage"],
   ];
@@ -1256,8 +1297,9 @@ export default async function AdminMetricsPage({ searchParams }: {
   const showCoverage = request === "1";
   const showMap = request === "map";
   const coverageReadAt = showCoverage || showMap ? new Date() : null;
-  const [stats, cohorts, orders, cases, support, quotes, operations, scheduled, coverage, mapCoverage, workload, searches] = await Promise.all([
+  const [stats, activity, cohorts, orders, cases, support, quotes, operations, scheduled, coverage, mapCoverage, workload, searches] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
+    readMarketplaceActivity(staff.id),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
     getStaffActiveCaseCountForRequest(staff.id).catch(() => null),
@@ -1294,6 +1336,7 @@ export default async function AdminMetricsPage({ searchParams }: {
         <RecoveryChecks report={scheduled.disputes} dispute />
       </section>
       <Snapshot stats={stats} />
+      <ActivitySignals activity={activity.state === "available" ? activity.data : null} />
       <CategoryCoverage rows={coverage} readAt={coverageReadAt} />
       <MapCoverage report={mapCoverage} readAt={coverageReadAt} />
       <SearchResults week={searches} />

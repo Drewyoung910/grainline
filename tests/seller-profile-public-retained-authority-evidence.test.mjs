@@ -29,9 +29,9 @@ function fixture() {
 
 test('every retained SellerProfile authority maps to behavioral evidence or an explicit gap', () => {
   assert.deepEqual(verifySellerProfileRetainedAuthorityEvidence(root, fixture()), {
-    retainedAuthorities: 99,
+    retainedAuthorities: 100,
     evidenceCounts: {
-      DIRECT_DATABASE_BEHAVIOR: 97,
+      DIRECT_DATABASE_BEHAVIOR: 98,
       COMPOSED_DATABASE_BEHAVIOR: 2,
       SOURCE_ONLY_GAP: 0,
     },

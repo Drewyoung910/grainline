@@ -4494,6 +4494,9 @@ describe("database grant inventory guardrails", () => {
     const adminSellerTimelinePrepared = existsSync(
       "prisma/migrations/20261222010000_prepare_admin_seller_timeline/migration.sql",
     );
+    const adminMarketplaceActivityPrepared = existsSync(
+      "prisma/migrations/20261222020000_prepare_admin_marketplace_activity/migration.sql",
+    );
     const supportRequestRlsEnabled =
       typeof supportRequestRlsActivationExpected === "function"
       && supportRequestRlsActivationExpected(inventory);
@@ -4968,6 +4971,9 @@ describe("database grant inventory guardrails", () => {
       ...(adminSellerTimelinePrepared
         ? ["grainline_user_staff_seller_timeline"]
         : []),
+      ...(adminMarketplaceActivityPrepared
+        ? ["grainline_staff_marketplace_activity"]
+        : []),
       ...(accountDeletionClaimFencePrepared
         ? accountDeletionClaimFenceFunctionNames
         : []),
@@ -5225,6 +5231,7 @@ describe("database grant inventory guardrails", () => {
         + (privateMessageAttachmentsPrepared ? 2 : 0) // child plus grouped function PUBLIC revokes
         + (usabilityReadProjectionsPrepared ? 4 : 0) // one PUBLIC revoke per new function
         + (adminSellerTimelinePrepared ? 1 : 0)
+        + (adminMarketplaceActivityPrepared ? 1 : 0)
         + (orderItemQuoteRuntimeLockMigrationPresent ? 1 : 0)
         + (serviceReferenceLeastPrivilegeMigrationPresent ? 1 : 0)
         + (emailServiceLeastPrivilegePrepared

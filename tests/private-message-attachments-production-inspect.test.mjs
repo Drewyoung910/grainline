@@ -29,6 +29,7 @@ const LATER_SUCCESSOR_MIGRATIONS = new Set([
   "20261212010000_prepare_usability_read_projections",
   "20261212020000_correct_seller_refund_queue",
   "20261222010000_prepare_admin_seller_timeline",
+  "20261222020000_prepare_admin_marketplace_activity",
 ]);
 for (const entry of readdirSync(fullMigrationRoot, { withFileTypes: true })) {
   if (!entry.isDirectory() || LATER_SUCCESSOR_MIGRATIONS.has(entry.name)) continue;

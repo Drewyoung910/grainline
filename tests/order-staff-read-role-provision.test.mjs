@@ -41,7 +41,7 @@ test("staff-read role convergence requires the restricted login posture", () => 
 test("isolated staff role receives the reviewed operations and no tables", () => {
   assert.match(
     script,
-    /optional_user_seller_timeline[\s\S]*grainline_user_staff_seller_timeline"\(text, text\)[\s\S]*GRANT EXECUTE ON FUNCTION/u,
+    /optional_user_seller_timeline[\s\S]*grainline_user_staff_seller_timeline"\(text, text\)[\s\S]*grainline_staff_marketplace_activity"\(text\)[\s\S]*GRANT EXECUTE ON FUNCTION/u,
   );
   assert.match(
     script,
@@ -49,6 +49,10 @@ test("isolated staff role receives the reviewed operations and no tables", () =>
   );
   assert.equal(
     (script.match(/grainline_user_staff_seller_timeline"\(text, text\)/gu) ?? []).length,
+    2,
+  );
+  assert.equal(
+    (script.match(/grainline_staff_marketplace_activity"\(text\)/gu) ?? []).length,
     2,
   );
   for (const signature of [
