@@ -126,7 +126,7 @@ export default function GuildBadge({
         >
           {isMember
             ? "A complete shop in good standing, reviewed by Grainline staff. The badge is about the shop, not a guarantee of each piece."
-            : "Our highest tier: ratings of 4.5 or better, on-time shipping, and quick replies. It reflects past orders, not a promise about future ones."}
+            : "Our highest tier: ratings of 4.5 or better, on-time shipping, and a high reply rate. It reflects past orders, not a promise about future ones."}
         </BadgePopover>
       )}
     </>
