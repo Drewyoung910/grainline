@@ -7,6 +7,7 @@ import { BookOpen, Clock, Grid, Package, Search, Sparkles, Store, Tag, X } from 
 import MediaImage from "@/components/MediaImage";
 import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
+import { readSuggestionJson } from "@/lib/searchSuggestionState";
 import { formatCurrencyCents } from "@/lib/money";
 import {
   clearRecentSearches,
@@ -39,6 +40,7 @@ type BlogResult = {
 };
 type CategoryResult = { value: string; label: string };
 type SuggestionsResponse = {
+  partial?: boolean;
   items?: unknown;
   blogs?: BlogResult[];
   categories?: CategoryResult[];
@@ -187,16 +189,12 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
 
   const generation = searchRecommendationGeneration;
   const request = Promise.allSettled([
-    fetch("/api/search/popular-tags").then(async (response) => {
-      if (!response.ok) throw new Error(`Popular searches failed (${response.status})`);
-      const data = await response.json() as { tags?: unknown };
+    readSuggestionJson<{ tags?: unknown }>("/api/search/popular-tags").then((data) => {
       return Array.isArray(data.tags)
         ? data.tags.filter((tag: unknown): tag is string => typeof tag === "string" && tag.length > 0)
         : [];
     }),
-    fetch("/api/search/suggestions?recent=1", { cache: "no-store" }).then(async (response) => {
-      if (!response.ok) throw new Error(`Recent pieces failed (${response.status})`);
-      const data = await response.json() as { recent?: unknown };
+    readSuggestionJson<{ recent?: unknown }>("/api/search/suggestions?recent=1").then((data) => {
       return suggestionItems(data.recent);
     }),
   ])
@@ -503,34 +501,48 @@ export default function SearchBar({
   // or block-filtered recommendations on screen.
   React.useEffect(() => {
     function onCleared() {
+      cancelSuggestions();
       resetSharedSearchRecommendations();
       popularLoadIdRef.current += 1;
       popularLoadingRef.current = false;
       setRecentSearches([]);
       setRecentPieces([]);
       setPopularTags([]);
+      setItems([]);
+      setBlogs([]);
+      setCategories([]);
+      setResolvedQuery(null);
+      setNoMatches(false);
+      setActiveIndex(-1);
       popularLoadedRef.current = false;
       setPopularLoaded(false);
       void loadPopularTags();
     }
     window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
     return () => window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
-  }, [loadPopularTags]);
+  }, [cancelSuggestions, loadPopularTags]);
 
   // After a block or unblock, drop the cached "recently added" pieces so a
   // blocked maker's work isn't still suggested; the next open loads fresh.
   React.useEffect(() => {
     function onBlocksChanged() {
+      cancelSuggestions();
       resetSharedSearchRecommendations();
       popularLoadIdRef.current += 1;
       popularLoadingRef.current = false;
       setRecentPieces([]);
+      setItems([]);
+      setBlogs([]);
+      setCategories([]);
+      setResolvedQuery(null);
+      setNoMatches(false);
+      setActiveIndex(-1);
       popularLoadedRef.current = false;
       setPopularLoaded(false);
     }
     window.addEventListener("grainline:blocks-changed", onBlocksChanged);
     return () => window.removeEventListener("grainline:blocks-changed", onBlocksChanged);
-  }, []);
+  }, [cancelSuggestions]);
 
   React.useEffect(() => {
     return () => {
@@ -581,13 +593,10 @@ export default function SearchBar({
       const controller = new AbortController();
       suggestionsAbortRef.current = controller;
       try {
-        const res = await fetch(`/api/search/suggestions?q=${encodeURIComponent(q)}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        // A failed request (rate limit, server error) is not "no matches".
-        if (!res.ok) throw new Error(`Search suggestions failed (${res.status})`);
-        const data: SuggestionsResponse = await res.json();
+        const data = await readSuggestionJson<SuggestionsResponse>(
+          `/api/search/suggestions?q=${encodeURIComponent(q)}`,
+          controller,
+        );
         if (controller.signal.aborted || requestId !== suggestionsRequestRef.current) return;
         const itemResults = suggestionItems(data.items);
         const blogResults = data.blogs ?? [];
@@ -595,13 +604,14 @@ export default function SearchBar({
         setItems(itemResults);
         setBlogs(blogResults);
         setCategories(cats);
-        setNoMatches(itemResults.length === 0 && blogResults.length === 0 && cats.length === 0);
+        setNoMatches(!data.partial && itemResults.length === 0 && blogResults.length === 0 && cats.length === 0);
         setResolvedQuery(q);
         openDropdown();
         setActiveIndex(-1);
-      } catch (error) {
-        if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
-        if (requestId !== suggestionsRequestRef.current) return;
+      } catch {
+        // A timeout on the current request is a recoverable local fallback.
+        // A superseded request owns neither the visible rows nor that fallback.
+        if (requestId !== suggestionsRequestRef.current || suggestionsAbortRef.current !== controller) return;
         // Fall back to the local "Search for" row instead of closing.
         setItems([]);
         setBlogs([]);

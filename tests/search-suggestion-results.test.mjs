@@ -131,6 +131,8 @@ describe("typed header search suggestions (UI-19)", () => {
   it("returns typed items alongside the backward-compatible flat list", () => {
     const route = source("src/app/api/search/suggestions/route.ts");
     assert.match(route, /listingPublicTitleSuggestions\(meDbId, q\)/);
+    assert.match(route, /Promise\.allSettled/);
+    assert.match(route, /partial: partialSections\.length > 0/);
     assert.match(route, /const \{ exact: listings, fuzzy: fuzzyRows \} = listingTitles/);
     assert.match(route, /listingSuggestionDetails\(meDbId/);
     assert.match(route, /suggestions: suggestions\.slice\(0, 8\),\s*items,\s*blogs,/);
@@ -143,6 +145,7 @@ describe("typed header search suggestions (UI-19)", () => {
     assert.doesNotMatch(searchBar, /data\.suggestions/);
     assert.match(searchBar, /router\.push\(safeInternalPath\(option\.item\.href, browseSearchUrl\(option\.item\.label\)\)\)/);
     assert.match(searchBar, /section: "No matches"/);
-    assert.match(searchBar, /if \(!res\.ok\) throw new Error/);
+    assert.match(searchBar, /readSuggestionJson<SuggestionsResponse>/);
+    assert.match(searchBar, /!data\.partial && itemResults\.length === 0/);
   });
 });

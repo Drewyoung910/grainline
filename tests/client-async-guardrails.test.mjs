@@ -12,10 +12,24 @@ describe("client async guardrails", () => {
 
     assert.match(searchBar, /suggestionsAbortRef/);
     assert.match(searchBar, /suggestionsRequestRef/);
-    assert.match(searchBar, /cache: "no-store",\s*signal: controller\.signal/);
-    assert.match(searchBar, /signal: controller\.signal/);
+    assert.match(searchBar, /readSuggestionJson<SuggestionsResponse>/);
+    assert.match(searchBar, /suggestionsAbortRef\.current !== controller/);
     assert.match(searchBar, /requestId !== suggestionsRequestRef\.current/);
     assert.match(searchBar, /suggestionsAbortRef\.current\?\.abort\(\)/);
+  });
+
+  it("invalidates typed search results when their viewer or block set changes", () => {
+    const searchBar = source("src/components/SearchBar.tsx");
+    const accountReset = searchBar.match(/function onCleared\(\) \{([\s\S]*?)\n    \}/)?.[1] ?? "";
+    const blockReset = searchBar.match(/function onBlocksChanged\(\) \{([\s\S]*?)\n    \}/)?.[1] ?? "";
+
+    for (const reset of [accountReset, blockReset]) {
+      assert.match(reset, /cancelSuggestions\(\)/);
+      assert.match(reset, /setItems\(\[\]\)/);
+      assert.match(reset, /setBlogs\(\[\]\)/);
+      assert.match(reset, /setCategories\(\[\]\)/);
+      assert.match(reset, /setResolvedQuery\(null\)/);
+    }
   });
 
   it("keeps responsive search combobox ids instance-scoped", () => {
@@ -35,10 +49,22 @@ describe("client async guardrails", () => {
     assert.match(blogSearchBar, /MAX_BLOG_SEARCH_QUERY_LENGTH = 200/);
     assert.match(blogSearchBar, /suggestionsAbortRef/);
     assert.match(blogSearchBar, /suggestionsRequestRef/);
-    assert.match(blogSearchBar, /fetch\(`\/api\/blog\/search\/suggestions\?bq=\$\{encodeURIComponent\(q\)\}`, \{\s*cache: "no-store",\s*signal: controller\.signal,\s*\}\)/);
+    assert.match(blogSearchBar, /readSuggestionJson<\{ suggestions: BlogSuggestion\[\] \}>/);
+    assert.match(blogSearchBar, /suggestionsAbortRef\.current !== controller/);
     assert.match(blogSearchBar, /requestId !== suggestionsRequestRef\.current/);
     assert.match(blogSearchBar, /suggestionsAbortRef\.current\?\.abort\(\)/);
     assert.match(blogSearchBar, /maxLength=\{MAX_BLOG_SEARCH_QUERY_LENGTH\}/);
+  });
+
+  it("retires viewer-filtered blog suggestions after account or block changes", () => {
+    const blogSearchBar = source("src/components/BlogSearchBar.tsx");
+    const reset = blogSearchBar.match(/function clearViewerResults\(\) \{([\s\S]*?)\n    \}/)?.[1] ?? "";
+
+    assert.match(reset, /dismissDropdown\(\)/);
+    assert.match(reset, /setSuggestions\(\[\]\)/);
+    assert.match(reset, /setResolvedQuery\(null\)/);
+    assert.match(blogSearchBar, /addEventListener\(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, clearViewerResults\)/);
+    assert.match(blogSearchBar, /addEventListener\("grainline:blocks-changed", clearViewerResults\)/);
   });
 
   it("keeps blog search suggestions keyboard-accessible with instance-scoped ids", () => {

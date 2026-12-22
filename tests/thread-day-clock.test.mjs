@@ -374,8 +374,8 @@ test("file messages require parent-bound private metadata and never expose retir
   ]);
   assert.equal(text(h.tree).split("Attachment unavailable").length - 1, 2);
   assert.equal(text(h.tree).split("Sent an attachment").length - 1, 1);
-  const urls = nodes(h.tree).flatMap(node => [node.props?.href, node.props?.src]).filter(Boolean);
-  assert.equal(urls.filter(url => url === "/api/messages/conversation-fixture/attachments/image_1").length, 2);
+  const urls = nodes(h.tree).flatMap(node => [node.props?.url, node.props?.href, node.props?.src]).filter(Boolean);
+  assert.equal(urls.filter(url => url === "/api/messages/conversation-fixture/attachments/image_1").length, 1);
   assert.equal(urls.some(url => String(url).includes("retired.invalid")), false);
 });
 

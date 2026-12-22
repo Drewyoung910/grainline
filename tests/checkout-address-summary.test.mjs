@@ -65,6 +65,10 @@ for (const keys of [["address", "shipping", "payment"], ["review", "address", "s
     assert.equal(html.match(/<button/g)?.length, 1);
     assert.match(html, /motion-reduce:transition-none/);
     assert.match(html, /overflow-wrap:anywhere/);
+    if (keys.length === 4) {
+      assert.match(html, /@\[17rem\]:grid-cols-4/);
+      assert.match(html, /gap-y-2/);
+    }
     const entries = tree.props.children.props.children.flat();
     entries.find(entry => entry.key === "address").props.children.props.onClick();
     assert.deepEqual(visits, ["address"]);

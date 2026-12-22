@@ -158,20 +158,32 @@ export async function GET(req: NextRequest) {
 
   const qLower = q.toLowerCase();
   const normalizedDisplayNameQuery = normalizeDisplayNameForLookup(q);
-  const tagRows = (await getPopularListingTags(200))
-    .filter((tag) => tag.toLowerCase().includes(qLower))
-    .slice(0, 2)
-    .map((tag) => ({ tag }));
-
-  const [listingTitles, sellers] = await Promise.all([
+  // These sections are independent. Start them together and keep confirmed
+  // sections when one optional source is unavailable instead of turning a
+  // partial answer into an empty search.
+  const sectionResults = await Promise.allSettled([
+    getPopularListingTags(200),
     listingPublicTitleSuggestions(meDbId, q),
-    // Seller name matches. Input outside the lookup's supported range (an
-    // emoji-heavy query whose normalized form is too long) has no maker
-    // suggestions instead of failing the whole request.
     sellerNameSuggestionInputSupported(q, normalizedDisplayNameQuery)
       ? sellerPublicNameSuggestions(meDbId, q, normalizedDisplayNameQuery, true, 2)
       : Promise.resolve([]),
-  ]);
+    blogFuzzySuggestionRows(q, blockedUserIdList, blockedSellerIds),
+  ] as const);
+  const [tagResult, titleResult, sellerResult, blogResult] = sectionResults;
+  const partialSections: string[] = [];
+  for (const [index, result] of sectionResults.entries()) {
+    if (result.status === "fulfilled") continue;
+    const section = ["tags", "listing_titles", "makers", "blogs"][index];
+    partialSections.push(section);
+    logServerError(result.reason, { source: "search_suggestion_section", extra: { section } });
+  }
+  const tagRows = (tagResult.status === "fulfilled" ? tagResult.value : [])
+    .filter((tag) => tag.toLowerCase().includes(qLower))
+    .slice(0, 2)
+    .map((tag) => ({ tag }));
+  const listingTitles = titleResult.status === "fulfilled"
+    ? titleResult.value : { exact: [], fuzzy: [] };
+  const sellers = sellerResult.status === "fulfilled" ? sellerResult.value : [];
   const { exact: listings, fuzzy: fuzzyRows } = listingTitles;
 
   // Category suggestions: if query matches a category label, include the label
@@ -183,7 +195,7 @@ export async function GET(req: NextRequest) {
   // Blog post title suggestions. Keep this raw SQL predicate equivalent to
   // publicBlogPostWhere() so global search never suggests a slug that the
   // public blog page will hide.
-  const blogRows = await blogFuzzySuggestionRows(q, blockedUserIdList, blockedSellerIds);
+  const blogRows = blogResult.status === "fulfilled" ? blogResult.value : [];
 
   const seen = new Set<string>();
   const suggestions: string[] = [];
@@ -232,6 +244,7 @@ export async function GET(req: NextRequest) {
   });
 
   return privateJson({
+    partial: partialSections.length > 0,
     suggestions: suggestions.slice(0, 8),
     items,
     blogs,

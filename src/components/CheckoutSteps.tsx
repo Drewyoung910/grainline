@@ -17,9 +17,9 @@ export default function CheckoutSteps<Key extends string>({
   const index = Math.max(0, steps.findIndex((entry) => entry.key === current));
   // Keep labels legible when the modal or cart is narrow relative to the text.
   const cart = steps.length === 4;
-  const columns = cart ? "grid-cols-2 @[19rem]:grid-cols-4" : "grid-cols-1 @[15rem]:grid-cols-3";
-  const underline = cart ? "@[19rem]:block" : "@[15rem]:block";
-  const highlight = cart ? "@max-[19rem]:bg-white" : "@max-[15rem]:bg-white";
+  const columns = cart ? "grid-cols-2 gap-y-2 @[17rem]:grid-cols-4 @max-[19rem]:text-xs" : "grid-cols-1 gap-y-2 @[15rem]:grid-cols-3";
+  const underline = cart ? "@[17rem]:block" : "@[15rem]:block";
+  const highlight = cart ? "@max-[17rem]:bg-white" : "@max-[15rem]:bg-white";
   return (
     <div className={`@container w-full ${className}`}>
       <ol

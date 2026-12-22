@@ -15,6 +15,7 @@ export default function MessageComposer({
   contextListing,
   clearContextHref,
   conversationId,
+  viewerId,
   attachmentsEnabled = false,
 }: {
   placeholder?: string;
@@ -22,27 +23,40 @@ export default function MessageComposer({
   contextListing?: { id: string; title: string } | null;
   clearContextHref?: string;
   conversationId?: string;
+  viewerId: string;
   attachmentsEnabled?: boolean;
 }) {
   const [value, setValue] = React.useState("");
   const [images, setImages] = React.useState<ComposerPrivateImage[]>([]);
-  const [uploading, setUploading] = React.useState(false);
+  const [attachmentsBlocked, setAttachmentsBlocked] = React.useState(false);
+  const blockedRef = React.useRef(false);
+  const onAttachmentBlock = (blocked: boolean) => {
+    blockedRef.current = blocked;
+    setAttachmentsBlocked(blocked);
+  };
   const taRef = React.useRef<HTMLTextAreaElement | null>(null);
   // The text that was actually sent. After a successful send only that text is
   // cleared, so anything typed while it was sending stays in the box.
-  const submittedRef = React.useRef<string | null>(null);
+  const submittedRef = React.useRef<{ text: string; replaced: boolean } | null>(null);
   const pending = useActionFormPending();
   const valueLength = codePointLength(value);
-  const canSend = (value.trim().length > 0 || images.length > 0) && valueLength <= MESSAGE_MAX_LENGTH && !uploading;
+  const canSend = (value.trim().length > 0 || images.length > 0) && valueLength <= MESSAGE_MAX_LENGTH && !(attachmentsEnabled && attachmentsBlocked);
   const nearLimit = valueLength > MESSAGE_MAX_LENGTH - 200;
 
   React.useEffect(() => {
     const form = taRef.current?.form;
     if (!form) return;
-    const onSubmit = () => { submittedRef.current = taRef.current?.value ?? null; };
+    const onSubmit = (event: SubmitEvent) => {
+      // Also cover implicit submits before React has painted the disabled button.
+      if (attachmentsEnabled && blockedRef.current) {
+        event.preventDefault();
+        return;
+      }
+      submittedRef.current = { text: taRef.current?.value ?? "", replaced: false };
+    };
     form.addEventListener("submit", onSubmit);
     return () => form.removeEventListener("submit", onSubmit);
-  }, []);
+  }, [attachmentsEnabled]);
 
   // Keep fast sends quiet. A pending reply is not proof of delivery.
   const [sendingFor, setSendingFor] = React.useState<"moment" | "while" | null>(null);
@@ -93,15 +107,11 @@ export default function MessageComposer({
       if (sent === null) return;
       submittedRef.current = null;
       setImages([]);
-      const current = taRef.current?.value ?? "";
-      if (current !== sent) {
-        // Keep what was typed after sending, minus the part that went out.
-        const rest = current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, "") : current;
-        setValue(rest);
-        return;
+      // Only strip an uninterrupted submitted prefix. A replacement draft
+      // may start with the same word or even repeat the exact original text.
+      if (!sent.replaced && sent.text) {
+        setValue(current => current.startsWith(sent.text) ? current.slice(sent.text.length) : current);
       }
-      setValue("");
-      if (taRef.current) taRef.current.value = "";
     };
     document.addEventListener("actionform:ok", onOk);
     return () => document.removeEventListener("actionform:ok", onOk);
@@ -117,7 +127,7 @@ export default function MessageComposer({
   return (
     <div className="w-full min-w-0 max-w-full shrink-0 overflow-x-clip border-t border-dashed border-stone-200/70 bg-[#F7F5F0] px-3 pt-3 [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-4">
       {attachmentsEnabled && conversationId && <PrivateMessageAttachments conversationId={conversationId}
-        images={images} onChange={setImages} disabled={pending} onUploading={setUploading} />}
+        viewerId={viewerId} images={images} onChange={setImages} disabled={pending} onBlocked={onAttachmentBlock} />}
       <input type="hidden" name="attachments" value={JSON.stringify(images.map(({ key, name }) => ({ key, name })))} />
       {contextListing ? (
         <div className="mb-2 flex items-center gap-2 rounded-xl bg-[#F7F5F0] px-3 py-2 text-xs text-neutral-700 ring-1 ring-stone-200/70">
@@ -140,7 +150,10 @@ export default function MessageComposer({
           rows={1}
           value={value}
           onChange={(e) => {
-            setValue(e.target.value);
+            const draft = e.target.value;
+            const sent = submittedRef.current;
+            if (sent && !draft.startsWith(sent.text)) sent.replaced = true;
+            setValue(draft);
           }}
           onKeyDown={(e) => {
             // Safari can report composition with keyCode 229 after
@@ -159,7 +172,7 @@ export default function MessageComposer({
         {canSend ? (
           <SubmitButton
             pendingLabel={<span className="opacity-60">{sendIcon}</span>}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#2C1F1A] text-[#FBF8F3] transition-[background-color,scale] hover:bg-[#3A2A24] disabled:opacity-60 press"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#2C1F1A] text-[#FBF8F3] transition-[background-color,scale] hover:bg-[#3A2A24] disabled:opacity-60 press"
             aria-label="Send message"
           >
             {sendIcon}
@@ -169,7 +182,7 @@ export default function MessageComposer({
             type="button"
             disabled
             aria-label="Send message"
-            className="flex h-9 w-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full bg-[#2C1F1A]/25 text-white"
+            className="flex h-11 w-11 shrink-0 cursor-not-allowed items-center justify-center rounded-full bg-[#2C1F1A]/25 text-white"
           >
             {sendIcon}
           </button>

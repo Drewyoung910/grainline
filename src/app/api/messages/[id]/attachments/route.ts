@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import { messageRouteId } from "@/lib/messageInputState";
 import { auth } from "@clerk/nextjs/server";
 import sharp from "sharp";
@@ -33,6 +34,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return privateJson({ error: "Forbidden" }, { status: 403 });
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (req.headers.get(RENDERED_ACCOUNT_HEADER) !== userId)
+    return privateJson({ error: "Your account changed. Refresh before attaching images." }, { status: 409 });
   const { id } = await params;
   if (!messageRouteId(id)) return privateJson({ error: "Conversation not found" }, { status: 404 });
   let me;

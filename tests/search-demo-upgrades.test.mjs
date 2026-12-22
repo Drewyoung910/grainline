@@ -40,6 +40,18 @@ describe("smart search", () => {
     assert.equal(smart.explicitFilter, true);
   });
 
+  it("keeps an unsigned budget immediately before in stock", () => {
+    const smart = parseSmartSearch("walnut bowl under 50 in stock");
+    assert.deepEqual([...smart.chips], ["Walnut", "Kitchen", "Under $50", "Ready to ship"]);
+    assert.deepEqual(params(smart.href), {
+      category: "KITCHEN",
+      max: "50",
+      type: "IN_STOCK",
+      q: "walnut bowl",
+    });
+    assert.deepEqual(params(smart.enterHref), { max: "50", type: "IN_STOCK", q: "walnut bowl" });
+  });
+
   it("keeps a wood and a piece as an offer, not an automatic filter", () => {
     const smart = parseSmartSearch("walnut desk");
     assert.equal(smart.explicitFilter, false);

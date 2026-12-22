@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { messageRouteId } from "../src/lib/messageInputState.ts";
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 import * as rules from "../src/lib/privateMessageAttachmentInput.ts";
 import * as bodyLimits from "../src/lib/requestBody.ts";
 
@@ -36,6 +37,7 @@ function load({ read = false, ...overrides } = {}) {
       readPrivateMessageAttachment: async (...args) => { state.calls.push(["read", ...args]); return state.source; },
     },
     "@/lib/privateMessageAttachmentInput": rules,
+    "@/lib/renderedAccountPrecondition": renderedAccount,
     "@/lib/messageInputState": { messageRouteId },
     "@/lib/requestOriginGuard": { getExplicitCrossOriginPostRejection: req => req.headers.get("sec-fetch-site") === "cross-site" },
     "@/lib/requestBody": bodyLimits,
@@ -62,7 +64,8 @@ function load({ read = false, ...overrides } = {}) {
 function uploadRequest({ type = "image/jpeg", origin = "https://grainline.test", length = "300", fetchSite = "same-origin" } = {}) {
   const form = new FormData(); form.set("file", new File([new Uint8Array([255,216,255,0])], "photo.jpg", { type }));
   return new Request("https://grainline.test/api/messages/thread/attachments", { method: "POST", body: form,
-    headers: { origin, "content-length": length, "sec-fetch-site": fetchSite } });
+    headers: { origin, "content-length": length, "sec-fetch-site": fetchSite,
+      [renderedAccount.RENDERED_ACCOUNT_HEADER]: "clerk" } });
 }
 
 test("private upload refuses disabled, foreign-origin, signed-out and blocked requests before storage", async () => {
@@ -142,4 +145,12 @@ test("bad attachment and conversation ids never reach object lookup or upload", 
     { params: Promise.resolve({ id: "thread", attachmentId: "bad\u0000id" }) });
   assert.equal(response.status, 404);
   assert.equal(state.calls.some(([action]) => ["read", "sign"].includes(action)), false);
+});
+
+test("an account change stops the stale picker before processing or storage", async () => {
+  const {state,handler} = load();
+  const request = uploadRequest();
+  request.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "previous");
+  assert.equal((await handler(request, context)).status, 409);
+  assert.deepEqual(state.calls.map(([step]) => step), ["auth"]);
 });
