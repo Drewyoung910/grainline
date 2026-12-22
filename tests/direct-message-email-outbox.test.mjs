@@ -10,6 +10,9 @@ describe("direct-message email outbox", () => {
   const migrationPath =
     process.env.DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH
     ?? "prisma/migrations/20261201020000_enqueue_direct_message_email_outbox/migration.sql";
+  const recipientThrottleCorrectionPath =
+    process.env.DIRECT_MESSAGE_EMAIL_RECIPIENT_THROTTLE_MIGRATION_PATH
+    ?? "prisma/migrations/20261222050000_correct_direct_message_email_recipient_throttle/migration.sql";
 
   it("classifies new-message delivery as optional without changing existing lanes", () => {
     const migration = source(migrationPath);
@@ -29,12 +32,12 @@ describe("direct-message email outbox", () => {
     assert.match(source("src/lib/emailOutbox.ts"), /"new_message"/);
   });
 
-  it("binds the source Message and advances the throttle only for a durable job", () => {
-    const migration = source(migrationPath);
+  it("binds the source Message and throttles each recipient only for a durable job", () => {
+    const migration = source(recipientThrottleCorrectionPath);
     const start = migration.indexOf(
       "CREATE OR REPLACE FUNCTION public.grainline_conversation_enqueue_message_email",
     );
-    const end = migration.indexOf("REVOKE ALL ON FUNCTION", start);
+    const end = migration.indexOf("COMMIT;", start);
     const authority = migration.slice(start, end);
     const enqueue = authority.indexOf("grainline_email_outbox_enqueue_legacy");
     const durable = authority.indexOf('IF enqueue_result."jobId" IS NOT NULL THEN');
@@ -45,6 +48,10 @@ describe("direct-message email outbox", () => {
     assert.match(authority, /message\.kind IS NULL/);
     assert.match(authority, /message\."isSystemMessage" = false/);
     assert.match(authority, /source_message\."recipientId" <> p_actor_id/);
+    assert.match(authority, /previous_message\."recipientId" = source_message\."recipientId"/);
+    assert.match(authority, /previous_outbox\."userId" = source_message\."recipientId"/);
+    assert.match(authority, /previous_outbox\."preferenceKey" = 'EMAIL_NEW_MESSAGE'/);
+    assert.match(authority, /previous_outbox\."templateName" = 'new_message'/);
     assert.match(authority, /source_message\."createdAt" - interval '5 minutes'/);
     assert.match(authority, /'EMAIL_NEW_MESSAGE'[\s\S]*'new_message'[\s\S]*'new-message:' \|\| p_message_id/);
     assert.ok(enqueue >= 0 && enqueue < durable && durable < throttle);

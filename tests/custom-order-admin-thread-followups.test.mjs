@@ -6,9 +6,9 @@ function source(path) {
   return readFileSync(path, "utf8");
 }
 
-const directMessageEmailOutboxMigrationPath =
-  process.env.DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH
-  ?? "prisma/migrations/20261201020000_enqueue_direct_message_email_outbox/migration.sql";
+const directMessageEmailRecipientThrottleMigrationPath =
+  process.env.DIRECT_MESSAGE_EMAIL_RECIPIENT_THROTTLE_MIGRATION_PATH
+  ?? "prisma/migrations/20261222050000_correct_direct_message_email_recipient_throttle/migration.sql";
 
 describe("custom-order and staff-thread audit follow-ups", () => {
   it("sends custom-order ready links from every successful activation path", () => {
@@ -144,14 +144,14 @@ describe("custom-order and staff-thread audit follow-ups", () => {
     assert.doesNotMatch(threadPage, /await sendNewMessageEmail/);
   });
 
-  it("atomically throttles new-message email notifications per conversation", () => {
+  it("atomically throttles new-message email notifications per recipient and conversation", () => {
     const schema = source("prisma/schema.prisma");
     const threadPage = source("src/app/messages/[id]/page.tsx");
     const authority = source("src/lib/conversationMessageAuthority.ts");
-    const migration = source(directMessageEmailOutboxMigrationPath);
+    const migration = source(directMessageEmailRecipientThrottleMigrationPath);
     const emailFunction = migration.slice(
       migration.indexOf("CREATE OR REPLACE FUNCTION public.grainline_conversation_enqueue_message_email"),
-      migration.indexOf("REVOKE ALL ON FUNCTION", migration.indexOf("CREATE OR REPLACE FUNCTION public.grainline_conversation_enqueue_message_email")),
+      migration.indexOf("COMMIT;", migration.indexOf("CREATE OR REPLACE FUNCTION public.grainline_conversation_enqueue_message_email")),
     );
 
     assert.match(schema, /lastMessageEmailSentAt\s+DateTime\?/);
@@ -159,6 +159,7 @@ describe("custom-order and staff-thread audit follow-ups", () => {
     assert.match(threadPage, /enqueueActorConversationMessageEmail\(\s*me\.id,\s*notificationMessageId/s);
     assert.match(authority, /public\.grainline_conversation_enqueue_message_email/);
     assert.match(emailFunction, /message\."senderId" = p_actor_id/);
+    assert.match(emailFunction, /previous_message\."recipientId" = source_message\."recipientId"/);
     assert.match(emailFunction, /source_message\."createdAt" - interval '5 minutes'/);
     assert.match(emailFunction, /grainline_email_outbox_enqueue_legacy/);
     assert.match(emailFunction, /IF enqueue_result\."jobId" IS NOT NULL THEN[\s\S]*SET "lastMessageEmailSentAt" = source_message\."createdAt"/);
