@@ -516,7 +516,7 @@ export function renderOrderShippedEmail(opts: {
   buyer: { name?: string | null; email: string };
   carrier?: string | null;
   trackingNumber?: string | null;
-}) {
+}, recordedAt = new Date()) {
   const { order, buyer, carrier, trackingNumber } = opts;
   const name = buyer.name || "there";
   const orderUrl = `${APP_URL}/dashboard/orders/${order.id}`;
@@ -532,7 +532,7 @@ export function renderOrderShippedEmail(opts: {
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your maker marked your order as shipped.</p>
     ${trackingSection}
     ${trackingNumber ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 8px;">Tracking updates may start after the first carrier scan.</p>` : ""}
-    ${order.estimatedDeliveryDate && !deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? `<p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}
+    ${order.estimatedDeliveryDate && !deliveryEstimatePassed(order.estimatedDeliveryDate, recordedAt) ? `<p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}
     <p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;">When it arrives, please confirm delivery on your order page.</p>
     ${btn("View order", orderUrl)}
   `;
