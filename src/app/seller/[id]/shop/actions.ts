@@ -136,6 +136,27 @@ function queueCheckoutSessionExpiryForListing(listingId: string, sellerId: strin
   }
 }
 
+async function runListingPostCommitFollowup(
+  listingId: string,
+  sellerId: string,
+  source: string,
+  followup: () => Promise<unknown>,
+) {
+  try {
+    await followup();
+  } catch (error) {
+    try {
+      logServerError(error, {
+        source,
+        level: "warning",
+        extra: { listingId, sellerProfileId: sellerId },
+      });
+    } catch {
+      // Reporting must not replace an already-committed listing result.
+    }
+  }
+}
+
 // Only a live listing can be hidden, so a HIDDEN one was already announced. Unhiding
 // it is not news, however long it was away.
 function shouldNotifyFollowersOnActivation(listing: { status: ListingStatus }) {
@@ -387,21 +408,25 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
       committed = "PENDING_REVIEW";
       queueCheckoutSessionExpiryForListing(listingId, listing.sellerId, "listing_ai_hold");
       revalidateListingSurfaces(listingId, listing.sellerId);
-      await backfillEmptyAltTexts(listing.seller.userId, listing.id, aiResult.altTexts, reviewedImageUrls);
-      await logAdminAction({
-        adminId: listing.seller.userId,
-        action: "AI_HOLD_LISTING",
-        targetType: "LISTING",
-        targetId: listingId,
-        reason: aiResult.reason,
-        metadata: { flags: aiResult.flags, confidence: aiResult.confidence },
-      }).catch((error) => {
-        logServerError(error, {
-          source: "listing_publish_ai_hold_audit",
-          level: "warning",
-          extra: { listingId, sellerProfileId: listing.sellerId },
-        });
-      });
+      await runListingPostCommitFollowup(
+        listingId,
+        listing.sellerId,
+        "listing_publish_alt_text_backfill",
+        () => backfillEmptyAltTexts(listing.seller.userId, listing.id, aiResult.altTexts, reviewedImageUrls),
+      );
+      await runListingPostCommitFollowup(
+        listingId,
+        listing.sellerId,
+        "listing_publish_ai_hold_audit",
+        () => logAdminAction({
+          adminId: listing.seller.userId,
+          action: "AI_HOLD_LISTING",
+          targetType: "LISTING",
+          targetId: listingId,
+          reason: aiResult.reason,
+          metadata: { flags: aiResult.flags, confidence: aiResult.confidence },
+        }),
+      );
       return { status: "PENDING_REVIEW" };
     } else {
       const shouldNotifyFollowers = shouldNotifyFollowersOnActivation(listing);
@@ -421,7 +446,12 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
       }
       committed = "ACTIVE";
       revalidateListingSurfaces(listingId, listing.sellerId);
-      await backfillEmptyAltTexts(listing.seller.userId, listing.id, aiResult.altTexts, reviewedImageUrls);
+      await runListingPostCommitFollowup(
+        listingId,
+        listing.sellerId,
+        "listing_publish_alt_text_backfill",
+        () => backfillEmptyAltTexts(listing.seller.userId, listing.id, aiResult.altTexts, reviewedImageUrls),
+      );
       if (listing.isPrivate && listing.reservedForUserId && listing.customOrderConversationId) {
         try {
           const readyLink = await sendCustomOrderReadyLink({

@@ -42,7 +42,16 @@ test("message composer shares the server's Unicode character boundary", () => {
   assert.equal(codePointLength("😀".repeat(2000)), 2000);
   assert.match(composer, /const valueLength = codePointLength\(value\)/);
   assert.match(composer, /valueLength <= MESSAGE_MAX_LENGTH/);
+  assert.match(composer, /Remove \$\{overLimit\.toLocaleString\("en-US"\)\} more character/);
+  assert.match(composer, /text-base[\s\S]*lg:text-\[15px\]/);
   assert.doesNotMatch(composer, /maxLength=\{MESSAGE_MAX_LENGTH\}/);
+});
+
+test("message search avoids iPhone input zoom and exposes search keyboard semantics", () => {
+  const controls = readFileSync("src/components/MessageInboxControls.tsx", "utf8");
+  assert.match(controls, /enterKeyHint="search"/);
+  assert.match(controls, /autoComplete="off"/);
+  assert.match(controls, /text-base[\s\S]*lg:text-sm/);
 });
 
 test("relationship lookup rejects malformed and self targets without querying", async () => {

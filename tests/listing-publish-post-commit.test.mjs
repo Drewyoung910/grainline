@@ -170,7 +170,7 @@ test("a committed review hold schedules cleanup before a failed audit and is not
   assert.ok(harness.loggedSources.includes("listing_publish_ai_hold_audit"));
 });
 
-test("an unexpected active follow-up failure never replays the committed transition", async () => {
+test("an alt-text follow-up failure never replays the committed transition or suppresses later follow-ups", async () => {
   const harness = loadPublishAction({
     approved: true,
     backfillError: new Error("backfill unavailable"),
@@ -178,13 +178,30 @@ test("an unexpected active follow-up failure never replays the committed transit
 
   const result = await harness.publish();
 
-  assert.equal(result.status, "ACTIVE");
-  assert.match(result.warning ?? "", /Listing is live/u);
+  assert.deepEqual(result, { status: "ACTIVE" });
   assert.deepEqual(harness.transitions, [ListingStatus.ACTIVE]);
   assert.ok(
     harness.events.indexOf("search-cache") < harness.events.indexOf("alt-text"),
     "committed listing caches must refresh before optional follow-ups",
   );
+  assert.ok(harness.events.includes("guild-threshold"));
+  assert.ok(harness.events.includes("founding-maker"));
+  assert.ok(harness.events.includes("first-listing-email"));
+  assert.ok(harness.loggedSources.includes("listing_publish_alt_text_backfill"));
+});
+
+test("a review-hold alt-text failure does not suppress its audit trail", async () => {
+  const harness = loadPublishAction({
+    approved: false,
+    backfillError: new Error("backfill unavailable"),
+  });
+
+  const result = await harness.publish();
+
+  assert.deepEqual(result, { status: "PENDING_REVIEW" });
+  assert.deepEqual(harness.transitions, [ListingStatus.PENDING_REVIEW]);
+  assert.ok(harness.events.includes("audit"));
+  assert.ok(harness.loggedSources.includes("listing_publish_alt_text_backfill"));
 });
 
 test("one committed cache refresh failure does not suppress the other listing surfaces", async () => {
