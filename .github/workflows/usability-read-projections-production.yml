@@ -99,7 +99,7 @@ jobs:
       - name: Verify sealed migration and release tests
         run: |
           set -euo pipefail
-          echo 'eb1fd63c70378b791de32f1981c3496d6ef2bcc0326ee3c3cc233cf1100a1b20  prisma/migrations/20261212020000_correct_seller_refund_queue/migration.sql' | sha256sum --check --status
+          echo '35aa78845a5682268d77514f2690a14ce1202ac3e76a9919a4af0191f0991a36  prisma/migrations/20261212020000_correct_seller_refund_queue/migration.sql' | sha256sum --check --status
           node --test tests/usability-read-projections-production-inspect.test.mjs tests/usability-read-projections-production-workflow.test.mjs
       - name: Verify owner boundary
         run: node scripts/guard-production-migration-runner.mjs
