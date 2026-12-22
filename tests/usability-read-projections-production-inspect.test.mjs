@@ -23,8 +23,11 @@ const fullMigrationRoot = path.resolve(
 const sourceRoot = mkdtempSync(path.join(tmpdir(), "usability-inspect-sources-"));
 const stagedMigrationRoot = path.join(sourceRoot, "prisma/migrations");
 mkdirSync(stagedMigrationRoot, { recursive: true });
+const LATER_SUCCESSOR_MIGRATIONS = new Set([
+  "20261222050000_correct_direct_message_email_recipient_throttle",
+]);
 for (const entry of readdirSync(fullMigrationRoot, { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue;
+  if (!entry.isDirectory() || LATER_SUCCESSOR_MIGRATIONS.has(entry.name)) continue;
   mkdirSync(path.join(stagedMigrationRoot, entry.name));
   symlinkSync(path.join(fullMigrationRoot, entry.name, "migration.sql"),
     path.join(stagedMigrationRoot, entry.name, "migration.sql"), "file");
