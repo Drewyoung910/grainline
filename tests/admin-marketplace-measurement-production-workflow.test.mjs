@@ -20,7 +20,7 @@ describe("admin marketplace measurement Production workflow", () => {
     assert.match(workflow, /run\.conclusion !== 'success'/u);
   });
 
-  it("pins the ordered pair and refuses unapplied predecessors or later sources", () => {
+  it("pins the ordered pair and isolates only the exact reviewed held set", () => {
     assert.match(workflow,
       /e5edec9a33e13cbc1fb4b97db745defca28d19fa9b483d8a079c96f888fd451d\s+prisma\/migrations\/20261222010000_prepare_admin_seller_timeline\/migration\.sql/u);
     assert.match(workflow,
@@ -28,7 +28,15 @@ describe("admin marketplace measurement Production workflow", () => {
     assert.match(workflow,
       /latest.*20261222020000_prepare_admin_marketplace_activity/u);
     assert.match(workflow,
-      /Require every predecessor applied and no later migration[\s\S]*npx prisma migrate status[\s\S]*Apply only the reviewed staff measurement migrations/u);
+      /Require exact reviewed held and target pending set[\s\S]*assert-reviewed-pending-migrations\.mjs[\s\S]*Hold the four reviewed unrelated migrations[\s\S]*Apply only the reviewed staff measurement migrations/u);
+    assert.match(workflow,
+      /Restore held migration sources even on failure[\s\S]*Require only the four reviewed migrations remain pending/u);
+    for (const held of [
+      "20261130010000_correct_pending_order_case_eligibility",
+      "20261201010000_correct_seller_featured_listing_eligibility",
+      "20261202010000_prepare_order_seller_payout_ledger",
+      "20261202020000_prepare_user_clerk_lifecycle_sync",
+    ]) assert.match(workflow, new RegExp(held, "u"));
     assert.match(workflow, /marketplace activity cannot precede the seller timeline/u);
   });
 
