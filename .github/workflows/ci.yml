@@ -132,6 +132,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
+      - name: Isolate seller-list privacy successor from historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv prisma/migrations/20261222010000_prepare_seller_list_buyer_email_removal \
+            "$RUNNER_TEMP/seller-list-privacy-successor"
       - name: Isolate private message attachments from historical release guards
         shell: bash
         run: |
@@ -7374,6 +7380,12 @@ jobs:
           mv "$holding/migration" "prisma/migrations/$migration"
           rmdir "$holding"
           echo "USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore seller-list privacy successor after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/seller-list-privacy-successor" \
+            prisma/migrations/20261222010000_prepare_seller_list_buyer_email_removal
       - name: Restore usability read projections after historical release guards
         shell: bash
         run: |
