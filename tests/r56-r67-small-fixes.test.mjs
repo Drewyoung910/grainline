@@ -27,7 +27,10 @@ describe("R56-R67 small audit follow-up guardrails", () => {
     assert.match(text, /const locked = Boolean\(editing && existing\?\.locked\)/);
     assert.match(text, /if \(locked\) \{[\s\S]*?toast\("This review is locked because the maker has replied\.", "error"\);[\s\S]*?return;/);
     // Posting also waits for photo uploads still in flight.
-    assert.match(text, /if \(submitting \|\| uploading\) return/);
+    assert.match(
+      text,
+      /if \(\s*submitting \|\|\s*uploading \|\|\s*submitPendingRef\.current \|\|\s*uploadPendingRef\.current \|\|\s*confirmedPostRef\.current\s*\) return/,
+    );
     assert.match(text, /This review is locked because the maker has replied\. Existing review content is read-only\./);
     assert.match(text, /disabled=\{locked \|\| submitting\}/);
     assert.match(text, /readOnly=\{locked\}/);
