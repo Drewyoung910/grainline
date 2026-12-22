@@ -140,7 +140,7 @@ const orderSellerPayoutLedgerMigration =
 const userClerkLifecycleSyncMigration =
   "20261202020000_prepare_user_clerk_lifecycle_sync";
 const sellerListPrivacyMigration =
-  "20261222010000_prepare_seller_list_buyer_email_removal";
+  "20261222030000_prepare_seller_list_buyer_email_removal";
 const commissionDomainPreparationMigration =
   "20261113010000_prepare_commission_domain_authorities";
 const commissionDomainActivationMigration =

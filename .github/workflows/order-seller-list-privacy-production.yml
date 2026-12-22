@@ -85,8 +85,8 @@ jobs:
         run: |
           set -euo pipefail
           latest="$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d -print | LC_ALL=C sort | tail -n 1)"
-          test "$latest" = "prisma/migrations/20261222010000_prepare_seller_list_buyer_email_removal"
-          echo "ee9672fe64e46c95f30984b1e9146513647ee92b9723338bac57bc51a5b0b266  prisma/migrations/20261222010000_prepare_seller_list_buyer_email_removal/migration.sql" \
+          test "$latest" = "prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal"
+          echo "ee9672fe64e46c95f30984b1e9146513647ee92b9723338bac57bc51a5b0b266  prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal/migration.sql" \
             | sha256sum --check --status
           node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test \
             tests/order-participant-seller-summary-privacy-postgres.test.mjs
@@ -103,7 +103,7 @@ jobs:
           import assert from 'node:assert/strict';
           import {appendFileSync, writeFileSync} from 'node:fs';
           import pg from 'pg';
-          const migration = '20261222010000_prepare_seller_list_buyer_email_removal';
+          const migration = '20261222030000_prepare_seller_list_buyer_email_removal';
           const checksum = 'ee9672fe64e46c95f30984b1e9146513647ee92b9723338bac57bc51a5b0b266';
           const client = new pg.Client({connectionString: process.env.DIRECT_URL});
           const postureSql = `
@@ -160,7 +160,7 @@ jobs:
           MIGRATION_STATE: ${{ steps.preflight.outputs.state }}
         run: |
           set -euo pipefail
-          migration=20261222010000_prepare_seller_list_buyer_email_removal
+          migration=20261222030000_prepare_seller_list_buyer_email_removal
           if [[ "$MIGRATION_STATE" == "pending" ]]; then
             holding="$RUNNER_TEMP/$migration"
             mv "prisma/migrations/$migration" "$holding"
@@ -187,7 +187,7 @@ jobs:
           import assert from 'node:assert/strict';
           import {readFileSync} from 'node:fs';
           import pg from 'pg';
-          const migration = '20261222010000_prepare_seller_list_buyer_email_removal';
+          const migration = '20261222030000_prepare_seller_list_buyer_email_removal';
           const checksum = 'ee9672fe64e46c95f30984b1e9146513647ee92b9723338bac57bc51a5b0b266';
           const sql = readFileSync(`prisma/migrations/${migration}/migration.sql`, 'utf8');
           const identities = new Map([

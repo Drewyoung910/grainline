@@ -4492,7 +4492,7 @@ describe("database grant inventory guardrails", () => {
       "grainline_order_seller_group_page", "grainline_notification_filtered_page",
     ];
     const sellerListPrivacyPrepared = existsSync(
-      "prisma/migrations/20261222010000_prepare_seller_list_buyer_email_removal/migration.sql",
+      "prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal/migration.sql",
     );
     const sellerListPrivacyFunctions = [
       "grainline_order_seller_summary_page_v2",

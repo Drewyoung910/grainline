@@ -24,7 +24,7 @@ const sourceRoot = mkdtempSync(path.join(tmpdir(), "usability-inspect-sources-")
 const stagedMigrationRoot = path.join(sourceRoot, "prisma/migrations");
 mkdirSync(stagedMigrationRoot, { recursive: true });
 const LATER_SUCCESSOR_MIGRATIONS = new Set([
-  "20261222010000_prepare_seller_list_buyer_email_removal",
+  "20261222030000_prepare_seller_list_buyer_email_removal",
 ]);
 for (const entry of readdirSync(fullMigrationRoot, { withFileTypes: true })) {
   if (!entry.isDirectory() || LATER_SUCCESSOR_MIGRATIONS.has(entry.name)) continue;

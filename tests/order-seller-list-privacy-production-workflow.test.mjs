@@ -23,11 +23,11 @@ describe("seller list privacy Production workflow", () => {
   it("pins the sole migration and refuses unapplied predecessors", () => {
     assert.match(
       workflow,
-      /ee9672fe64e46c95f30984b1e9146513647ee92b9723338bac57bc51a5b0b266\s+prisma\/migrations\/20261222010000_prepare_seller_list_buyer_email_removal\/migration\.sql/,
+      /ee9672fe64e46c95f30984b1e9146513647ee92b9723338bac57bc51a5b0b266\s+prisma\/migrations\/20261222030000_prepare_seller_list_buyer_email_removal\/migration\.sql/,
     );
     assert.match(
       workflow,
-      /latest.*20261222010000_prepare_seller_list_buyer_email_removal/,
+      /latest.*20261222030000_prepare_seller_list_buyer_email_removal/,
     );
     assert.match(
       workflow,

@@ -3,10 +3,9 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-const migration = readFileSync(
-  "prisma/migrations/20261222010000_prepare_seller_list_buyer_email_removal/migration.sql",
-  "utf8",
-);
+const migrationPath = process.env.ORDER_SELLER_LIST_PRIVACY_MIGRATION_PATH?.trim()
+  || "prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal/migration.sql";
+const migration = readFileSync(migrationPath, "utf8");
 
 const SUMMARY_COLUMNS = `
   order_id text,
