@@ -30,7 +30,7 @@ export default function DescriptionExpander({ text, previewEnd }: { text: string
             onClick={() => setExpanded((v) => !v)}
             aria-expanded={expanded}
             aria-controls={textId}
-            className="mt-1 text-sm text-neutral-500 underline"
+            className="mt-1 inline-flex min-h-11 items-center text-sm text-neutral-700 underline underline-offset-4"
           >
             {expanded ? "Show less" : "Read more"}
           </button>
