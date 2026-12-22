@@ -59,27 +59,10 @@ BEGIN
     FROM public."Message" AS message
    WHERE message.id = p_message_id
      AND message."senderId" = p_actor_id
-     AND (message.kind IS NULL OR (
-       message.kind = 'file'
-       AND message.body = 'Sent an attachment'
-       AND EXISTS (
-         SELECT
-           FROM public."MessageAttachment" AS attachment
-           JOIN public."DirectUpload" AS upload
-             ON upload.id = attachment."directUploadId"
-           JOIN public."DirectUploadReference" AS reference
-             ON reference."directUploadId" = upload.id
-          WHERE attachment."messageId" = message.id
-            AND attachment."uploaderId" = p_actor_id
-            AND upload.status = 'CLAIMED'
-            AND upload."storageClass" = 'PRIVATE'
-            AND upload."publicUrl" IS NULL
-            AND upload.endpoint = 'messagePrivateImage'
-            AND reference."sourceType" = 'MESSAGE_ATTACHMENT'
-            AND reference."sourceId" = attachment.id
-            AND reference."releasedAt" IS NULL
-       )
-     ))
+     -- Private attachment tables are a separately held release. Keep this
+     -- correction compatible with the currently prepared text-message lane;
+     -- the attachment successor must carry this recipient throttle forward.
+     AND message.kind IS NULL
      AND message."isSystemMessage" = false;
   IF NOT FOUND THEN
     RETURN QUERY SELECT NULL::text, false, 'source_ineligible'::text;
