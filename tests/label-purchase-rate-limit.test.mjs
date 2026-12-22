@@ -5,6 +5,8 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
+import * as shippoRateEvidence from "../src/lib/shippoRateEvidence.ts";
+import { isShippoObjectId } from "../src/lib/shippingQuoteState.ts";
 
 const require = createRequire(import.meta.url);
 const path = "src/app/api/orders/[id]/label/route.ts";
@@ -13,9 +15,9 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready" } = {}) {
+function fixture({ blocked = [], preflight = "ready", claim, carrier, record } = {}) {
   const spent = [];
-  const state = { quotes: 0, claims: 0, preflights: 0 };
+  const state = { quotes: 0, claims: 0, preflights: 0, records: [] };
   const purchaseLimiter = { name: "purchase" };
   const requestLimiter = { name: "request" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -44,6 +46,12 @@ function fixture({ blocked = [], preflight = "ready" } = {}) {
       },
       rateLimitResponse: (_reset, message) => Response.json({ error: message }, { status: 429 }),
     },
+    "@/lib/orderLabelFinalization": {
+      finalizeSellerLabelProviderResult: async input => {
+        state.records.push(input);
+        return record ?? { outcome: "ambiguous", orderId: "order", claimId: "claim", claimGeneration: 1 };
+      },
+    },
     "@/lib/orderLabelAuthority": {
       sellerLabelPreflight: async () => (state.preflights += 1, preflight === "conflict"
         ? { outcome: "conflict", reason: "active_case" }
@@ -55,7 +63,7 @@ function fixture({ blocked = [], preflight = "ready" } = {}) {
       replaceSellerLabelQuote: async () => ({ outcome: "stored" }),
       claimSellerLabelPurchase: async () => {
         state.claims += 1;
-        return { outcome: "conflict", reason: "rate_expired" };
+        return claim ?? { outcome: "conflict", reason: "rate_expired" };
       },
       isValidProviderLabelUrl: () => true,
     },
@@ -67,9 +75,14 @@ function fixture({ blocked = [], preflight = "ready" } = {}) {
           rates: [{ objectId: "rate", amount: 900, currency: "USD", provider: "USPS", servicelevel_name: "Ground" }],
         };
       },
+      classifyShippoTransactionStatus: status => status === "ERROR" ? "REJECTED" : "AMBIGUOUS",
       normalizeShippoRateCurrency: (value) => value.toLowerCase(),
+      shippoCredentialTestMode: () => true,
+      shippoRequest: async () => carrier,
     },
+    "@/lib/shippoRateEvidence": shippoRateEvidence,
     "@/lib/shippingQuoteState": {
+      isShippoObjectId,
       isPickupRateObjectId: () => false,
       isQuoteOnlyRateObjectId: () => false,
       MAX_PROVIDER_SHIPPING_CENTS: 500_000,
@@ -129,4 +142,40 @@ test("a maker over the request limit makes no Shippo rate call", async () => {
   const response = await subject.post({});
   assert.equal(response.status, 429);
   assert.equal(subject.state.quotes, 0);
+});
+
+test("only a committed claim release invites another carrier-label attempt", async () => {
+  const claim = {
+    outcome: "claimed",
+    orderId: "order",
+    claimId: "claim",
+    claimGeneration: 1,
+    rateObjectId: "rate",
+    amountCents: 900,
+    currency: "usd",
+  };
+  const carrier = {
+    status: "ERROR",
+    test: true,
+    metadata: claim.claimId,
+    object_id: "transaction",
+    rate: claim.rateObjectId,
+    label_url: null,
+    tracking_number: null,
+  };
+  const released = fixture({ claim, carrier, record: { outcome: "released", orderId: "order" } });
+  const releasedResponse = await released.post({ rateObjectId: "rate" });
+  assert.equal(releasedResponse.status, 502);
+  assert.match((await releasedResponse.json()).error, /declined.*fresh rates/);
+  assert.equal(released.state.records[0].outcome, "REJECTED");
+
+  const held = fixture({
+    claim,
+    carrier,
+    record: { outcome: "conflict", reason: "stale_claim" },
+  });
+  const heldResponse = await held.post({ rateObjectId: "rate" });
+  assert.equal(heldResponse.status, 502);
+  assert.match((await heldResponse.json()).error, /unclear.*reconcile/);
+  assert.equal(held.state.records[0].outcome, "REJECTED");
 });

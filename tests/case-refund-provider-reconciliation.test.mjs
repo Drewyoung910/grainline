@@ -133,6 +133,34 @@ describe("Case refund provider reconciliation", () => {
     });
   });
 
+  it("does not create an unfinishable seller-wide reconciliation hold for a partial seller refund", async () => {
+    const partial = prepared({
+      resolution: "REFUND_PARTIAL",
+      refundAmountCents: 500,
+      idempotencyScope: `case-resolve:${claimId}:REFUND_PARTIAL:500`,
+    });
+    const partialRefund = refund({
+      amount: 500,
+      metadata: {
+        ...metadata(partial),
+        grainline_refund_component: "seller",
+      },
+      transfer_reversal: {
+        id: "trr_partial",
+        object: "transfer_reversal",
+        amount: 0,
+        currency: "usd",
+      },
+    });
+    const result = await inspectCaseRefundProviderEffect(partial, {
+      client: client([{ data: [partialRefund], has_more: false }], partialRefund),
+      providerAuthorizedAtSeconds: 1_777_046_000,
+    });
+    assert.equal(result.disposition, "USABLE_REFUND");
+    assert.equal(result.providerResult.requiresManualTransferReconciliation, false);
+    assert.equal(result.providerResult.accountingEvidence.transferReversalAmountCents, 0);
+  });
+
   it("fails closed on duplicate, drifted, or plausible untagged evidence", async () => {
     await rejectsReconciliationRequired(
       inspectCaseRefundProviderEffect(prepared(), {

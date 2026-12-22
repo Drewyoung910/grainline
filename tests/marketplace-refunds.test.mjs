@@ -324,6 +324,7 @@ describe("marketplace refunds", () => {
       buyerRefundAmountCents: 1_200,
       transferReversalId: "trr_partial",
     }));
+    assert.equal(result.requiresManualTransferReconciliation, false);
   });
 
   it("uses a single platform-funded refund without manual seller reconciliation for full tax-only refunds", async () => {
