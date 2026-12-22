@@ -164,7 +164,6 @@ function validateMatchedRefund(
 
 function providerResult(refund: Stripe.Refund): CaseRefundProviderResult {
   const reversal = refund.transfer_reversal;
-  const component = refund.metadata?.grainline_refund_component;
   return {
     primaryRefundId: refund.id,
     refundIds: [refund.id],
@@ -176,7 +175,7 @@ function providerResult(refund: Stripe.Refund): CaseRefundProviderResult {
         typeof reversal === "object" && reversal ? reversal.amount : null,
     },
     requiresManualTransferReconciliation:
-      component === "platform" || component === "seller",
+      refund.metadata?.grainline_refund_component === "platform",
     requiresManualFollowUp:
       refund.status === "pending" || refund.status === "requires_action",
   };

@@ -133,7 +133,7 @@ describe("Case refund provider reconciliation", () => {
     });
   });
 
-  it("keeps partial seller refunds in manual transfer reconciliation", async () => {
+  it("does not create an unfinishable seller-wide reconciliation hold for a partial seller refund", async () => {
     const partial = prepared({
       resolution: "REFUND_PARTIAL",
       refundAmountCents: 500,
@@ -157,7 +157,7 @@ describe("Case refund provider reconciliation", () => {
       providerAuthorizedAtSeconds: 1_777_046_000,
     });
     assert.equal(result.disposition, "USABLE_REFUND");
-    assert.equal(result.providerResult.requiresManualTransferReconciliation, true);
+    assert.equal(result.providerResult.requiresManualTransferReconciliation, false);
     assert.equal(result.providerResult.accountingEvidence.transferReversalAmountCents, 0);
   });
 

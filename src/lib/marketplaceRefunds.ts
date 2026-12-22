@@ -237,11 +237,7 @@ export async function createMarketplaceRefundWithCreator(
       chargeAmountCents: maxRefundCents,
       originalTransferAmountCents,
     }),
-    // A partial seller refund does not itself prove the exact transfer amount
-    // that should have been reversed. Keep it visible for reconciliation until
-    // the provider evidence is compared with an independently derived amount.
-    requiresManualTransferReconciliation:
-      component === "platform" || component === "seller",
+    requiresManualTransferReconciliation: component === "platform",
     usedPlatformOnly: !reverse,
   };
 }
