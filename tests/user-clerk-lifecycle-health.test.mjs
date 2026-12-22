@@ -95,6 +95,21 @@ test("lifecycle health reports stale claims without exposing the private table",
       staleClaimCount: 1,
       overdueRetryCount: 0,
     });
+
+    await database.exec(`
+      UPDATE public."User"
+         SET "deletedAt" = CURRENT_TIMESTAMP
+       WHERE id = 'target'
+    `);
+    const deletedHealth = await database.query(`
+      SELECT * FROM public.grainline_user_clerk_lifecycle_health(
+        (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '5 minutes'
+      )
+    `);
+    assert.deepEqual(deletedHealth.rows[0], {
+      staleClaimCount: 0,
+      overdueRetryCount: 0,
+    });
   } finally {
     await database.close();
   }
