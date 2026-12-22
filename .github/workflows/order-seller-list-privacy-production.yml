@@ -153,32 +153,57 @@ jobs:
             await client.end();
           }
           NODE
-      - name: Require every predecessor applied and no other pending migration
+      - name: Require exact reviewed held and target pending set
         shell: bash
         env:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
           MIGRATION_STATE: ${{ steps.preflight.outputs.state }}
         run: |
           set -euo pipefail
-          migration=20261222030000_prepare_seller_list_buyer_email_removal
+          expected="20261130010000_correct_pending_order_case_eligibility,20261201010000_correct_seller_featured_listing_eligibility,20261202010000_prepare_order_seller_payout_ledger,20261202020000_prepare_user_clerk_lifecycle_sync"
           if [[ "$MIGRATION_STATE" == "pending" ]]; then
-            holding="$RUNNER_TEMP/$migration"
-            mv "prisma/migrations/$migration" "$holding"
-            trap 'if [[ -d "$holding" ]]; then mv "$holding" "prisma/migrations/$migration"; fi' EXIT
-            npx prisma migrate status
-            mv "$holding" "prisma/migrations/$migration"
-            trap - EXIT
+            expected="$expected,20261222030000_prepare_seller_list_buyer_email_removal"
           elif [[ "$MIGRATION_STATE" == "applied" ]]; then
-            npx prisma migrate status
+            :
           else
             echo "Unexpected seller list privacy migration state" >&2
             exit 1
           fi
+          REVIEWED_PENDING_MIGRATIONS="$expected" \
+            node scripts/assert-reviewed-pending-migrations.mjs
+      - name: Hold the four reviewed unrelated migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/seller-list-privacy-held"
+          mkdir "$holding"
+          for migration in \
+            20261130010000_correct_pending_order_case_eligibility \
+            20261201010000_correct_seller_featured_listing_eligibility \
+            20261202010000_prepare_order_seller_payout_ledger \
+            20261202020000_prepare_user_clerk_lifecycle_sync; do
+            mv "prisma/migrations/$migration" "$holding/$migration"
+          done
       - name: Apply only the reviewed seller list privacy migration
         if: steps.preflight.outputs.state == 'pending'
         run: npx prisma migrate deploy
         env:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Restore held migration sources even on failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/seller-list-privacy-held"
+          for migration in \
+            20261130010000_correct_pending_order_case_eligibility \
+            20261201010000_correct_seller_featured_listing_eligibility \
+            20261202010000_prepare_order_seller_payout_ledger \
+            20261202020000_prepare_user_clerk_lifecycle_sync; do
+            if [[ -d "$holding/$migration" ]]; then
+              mv "$holding/$migration" "prisma/migrations/$migration"
+            fi
+          done
       - name: Read back exact ledger, projections, grants, and unchanged posture
         env:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
@@ -289,7 +314,12 @@ jobs:
             await client.end();
           }
           NODE
-      - name: Require no pending migration after exact application
+      - name: Require only the four reviewed migrations remain pending
         env:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
-        run: npx prisma migrate status
+          REVIEWED_PENDING_MIGRATIONS: >-
+            20261130010000_correct_pending_order_case_eligibility,
+            20261201010000_correct_seller_featured_listing_eligibility,
+            20261202010000_prepare_order_seller_payout_ledger,
+            20261202020000_prepare_user_clerk_lifecycle_sync
+        run: node scripts/assert-reviewed-pending-migrations.mjs
