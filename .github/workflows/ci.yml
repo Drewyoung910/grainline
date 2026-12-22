@@ -139,6 +139,13 @@ jobs:
           mv prisma/migrations/20261208010000_prepare_private_message_attachments \
             "$RUNNER_TEMP/private-message-attachments"
           echo "PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_PATH=$RUNNER_TEMP/private-message-attachments/migration.sql" >> "$GITHUB_ENV"
+      - name: Isolate direct-message recipient throttle from historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration=20261222050000_correct_direct_message_email_recipient_throttle
+          mv "prisma/migrations/$migration" "$RUNNER_TEMP/$migration"
+          echo "DIRECT_MESSAGE_EMAIL_RECIPIENT_THROTTLE_MIGRATION_PATH=$RUNNER_TEMP/$migration/migration.sql" >> "$GITHUB_ENV"
       - name: Isolate usability read projections from historical release guards
         shell: bash
         run: |
@@ -7388,6 +7395,13 @@ jobs:
           mv "$RUNNER_TEMP/private-message-attachments" \
             prisma/migrations/20261208010000_prepare_private_message_attachments
           echo "PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore direct-message recipient throttle after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration=20261222050000_correct_direct_message_email_recipient_throttle
+          mv "$RUNNER_TEMP/$migration" "prisma/migrations/$migration"
+          echo "DIRECT_MESSAGE_EMAIL_RECIPIENT_THROTTLE_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |

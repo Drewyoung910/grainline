@@ -7,6 +7,11 @@ const migrationPath =
   process.env.DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH
   ?? "prisma/migrations/20261201020000_enqueue_direct_message_email_outbox/migration.sql";
 const migration = readFileSync(migrationPath, "utf8");
+const recipientThrottleCorrection = readFileSync(
+  process.env.DIRECT_MESSAGE_EMAIL_RECIPIENT_THROTTLE_MIGRATION_PATH
+    ?? "prisma/migrations/20261222050000_correct_direct_message_email_recipient_throttle/migration.sql",
+  "utf8",
+);
 
 async function createDatabase() {
   const database = new PGlite();
@@ -33,8 +38,28 @@ async function createDatabase() {
       "senderId" text NOT NULL,
       "recipientId" text NOT NULL,
       kind text,
+      body text,
       "isSystemMessage" boolean NOT NULL DEFAULT false,
       "createdAt" timestamp(3) without time zone NOT NULL
+    );
+    CREATE TABLE public."DirectUpload" (
+      id text PRIMARY KEY,
+      status text NOT NULL,
+      "storageClass" text NOT NULL,
+      "publicUrl" text,
+      endpoint text NOT NULL
+    );
+    CREATE TABLE public."MessageAttachment" (
+      id text PRIMARY KEY,
+      "messageId" text NOT NULL,
+      "uploaderId" text NOT NULL,
+      "directUploadId" text NOT NULL
+    );
+    CREATE TABLE public."DirectUploadReference" (
+      "directUploadId" text NOT NULL,
+      "sourceType" text NOT NULL,
+      "sourceId" text NOT NULL,
+      "releasedAt" timestamp(3) without time zone
     );
     CREATE TABLE public."EmailOutbox" (
       id text PRIMARY KEY,
@@ -142,11 +167,14 @@ async function createDatabase() {
     ) VALUES
       ('11111111-1111-4111-8111-111111111111', 'conversation-1', 'actor', 'recipient', '2026-12-01 12:00:00'),
       ('22222222-2222-4222-8222-222222222222', 'conversation-1', 'actor', 'recipient', '2026-12-01 12:01:00'),
+      ('aaaaaaaa-1111-4111-8111-111111111111', 'conversation-1', 'recipient', 'actor', '2026-12-01 12:02:00'),
+      ('bbbbbbbb-1111-4111-8111-111111111111', 'conversation-1', 'actor', 'recipient', '2026-12-01 12:03:00'),
       ('33333333-3333-4333-8333-333333333333', 'conversation-1', 'actor', 'recipient', '2026-12-01 12:06:00'),
       ('44444444-4444-4444-8444-444444444444', 'conversation-2', 'actor', 'opted_out', '2026-12-01 12:12:00'),
       ('55555555-5555-4555-8555-555555555555', 'conversation-3', 'actor', 'recipient', '2026-12-01 12:20:00');
   `);
   await database.exec(migration);
+  await database.exec(recipientThrottleCorrection);
   return database;
 }
 
@@ -185,6 +213,28 @@ test("message email authority preserves throttle, eligibility and source binding
       outbox: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     }))).rows[0];
     assert.deepEqual(throttled, { jobId: null, created: false, outcome: "throttled" });
+
+    const reply = (await database.query(enqueueSql({
+      actor: "recipient",
+      message: "aaaaaaaa-1111-4111-8111-111111111111",
+      outbox: "abababab-abab-4bab-8bab-abababababab",
+      email: "actor@example.com",
+    }))).rows[0];
+    assert.deepEqual(reply, {
+      jobId: "abababab-abab-4bab-8bab-abababababab",
+      created: true,
+      outcome: "ready",
+    });
+
+    const sameRecipientStillThrottled = (await database.query(enqueueSql({
+      message: "bbbbbbbb-1111-4111-8111-111111111111",
+      outbox: "bcbcbcbc-bcbc-4cbc-8cbc-bcbcbcbcbcbc",
+    }))).rows[0];
+    assert.deepEqual(sameRecipientStillThrottled, {
+      jobId: null,
+      created: false,
+      outcome: "throttled",
+    });
 
     const later = (await database.query(enqueueSql({
       message: "33333333-3333-4333-8333-333333333333",
@@ -237,7 +287,7 @@ test("message email authority preserves throttle, eligibility and source binding
     );
     assert.equal(state[1].lastMessageEmailSentAt, null);
     assert.equal(state[2].lastMessageEmailSentAt, null);
-    assert.equal((await database.query('SELECT * FROM public."EmailOutbox"')).rows.length, 2);
+    assert.equal((await database.query('SELECT * FROM public."EmailOutbox"')).rows.length, 3);
   } finally {
     await database.close();
   }
