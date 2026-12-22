@@ -57,9 +57,11 @@ describe("Order label fixed-authority release", () => {
     assert.match(route, /claimSellerLabelPurchase/);
     assert.match(route, /finalizeSellerLabelProviderResult/);
     assert.match(route, /sellerLabelDownload/);
-    assert.ok(
-      (route.match(/transaction\.test !== shippoCredentialTestMode\(\)/g) ?? []).length >= 2,
+    assert.match(
+      route,
+      /const testMode = shippoCredentialTestMode\(\);[\s\S]{0,200}transaction\.test !== testMode/,
     );
+    assert.match(route, /transaction\.test !== shippoCredentialTestMode\(\)/);
     assert.match(route, /source: "shippo_label_mode_mismatch"/);
     assert.doesNotMatch(route, /return privateJson\(\{[\s\S]{0,200}labelUrl/);
     assert.match(component, /href=\{`\/api\/orders\/\$\{orderId\}\/label`\}/);
