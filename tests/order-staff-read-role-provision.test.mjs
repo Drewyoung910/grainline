@@ -39,6 +39,10 @@ test("staff-read role convergence requires the restricted login posture", () => 
 });
 
 test("isolated staff role receives the reviewed operations and no tables", () => {
+  assert.match(
+    script,
+    /optional_user_seller_timeline[\s\S]*grainline_user_staff_seller_timeline"\(text, text\)[\s\S]*GRANT EXECUTE ON FUNCTION/u,
+  );
   for (const signature of [
     "grainline_order_staff_page_v2\\(text, text, integer, integer\\)",
     "grainline_order_staff_detail_v2\\(text, text\\)",
@@ -102,7 +106,7 @@ test("isolated staff role receives the reviewed operations and no tables", () =>
   assert.match(script, /optional_user_report_staff/u);
   assert.equal(
     (script.match(/GRANT EXECUTE ON FUNCTION/gu) ?? []).length,
-    30 + Number(script.includes("WITH optional_admin_audit_staff")),
+    31 + Number(script.includes("WITH optional_admin_audit_staff")),
   );
   assert.doesNotMatch(script, /GRANT EXECUTE ON FUNCTION[\s\S]*grainline_order_staff_page\(text/u);
   assert.match(script, /REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public/u);

@@ -5658,6 +5658,7 @@ WITH user_isolated_staff_private(function_signature) AS (
   VALUES
     ('public."grainline_user_staff_directory_count"(text, text)'),
     ('public."grainline_user_staff_directory_page"(text, text, integer)'),
+    ('public."grainline_user_staff_seller_timeline"(text, text)'),
     ('public."grainline_user_staff_exact_email_target"(text, text)'),
     ('public."grainline_user_staff_report_labels"(text, text[])'),
     ('public."grainline_user_staff_admin_labels"(text, text[])'),

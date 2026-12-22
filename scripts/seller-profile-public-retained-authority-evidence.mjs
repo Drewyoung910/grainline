@@ -118,6 +118,7 @@ export const SELLER_PROFILE_RETAINED_AUTHORITY_EVIDENCE = Object.freeze({
   'grainline_user_owner_broadcast_follower_page(text,text,integer,boolean)': db('tests/user-follower-authorities-postgres.test.mjs'),
   'grainline_user_public_listing_favorite_counts(text[])': db('tests/user-follower-authorities-postgres.test.mjs'),
   'grainline_user_staff_directory_page(text,text,integer)': db('tests/user-staff-ban-authorities.test.mjs'),
+  'grainline_user_staff_seller_timeline(text,text)': db('tests/admin-seller-timeline.test.mjs'),
 });
 
 const DATABASE_MARKER = /PGlite|pg\.Client|client\.query\(|database\.query\(|db\.query\(|await client\.query\(migration\.sql\)/u;
