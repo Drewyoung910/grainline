@@ -53,7 +53,10 @@ async function getAnalytics(range, { topListings = [], archivedIds = [], viewGro
       meetsGuildMasterRequirements: () => ({ allMet: false }),
     },
     "@/lib/money": { formatCurrencyCents: (cents) => String(cents) },
-    "@/lib/metricsState": { floorMetric: (value, decimals = 1) => Math.floor(value * 10 ** decimals + 1e-9) / 10 ** decimals },
+    "@/lib/metricsState": {
+      floorMetric: (value, decimals = 1) => Math.floor(value * 10 ** decimals + 1e-9) / 10 ** decimals,
+      listingViewDailyRetentionCutoff: (now = new Date()) => new Date(now.getTime() - 730 * 86_400_000),
+    },
   });
   const response = await route.GET(new Request(`https://example.test/?range=${range}`));
   assert.equal(response.status, 200, JSON.stringify(response.body));
@@ -151,15 +154,33 @@ test("seller ratios keep observed counts, suppress missing denominators and avoi
   assert.equal(empty.engagement.clickThroughRate, null);
 });
 
-test("daily engagement stays in the overview without invented hourly chart values", async () => {
+test("daily engagement stays in the overview without invented hourly chart values", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-14T02:30:00Z") });
   const day = new Date();
   day.setUTCHours(0, 0, 0, 0);
   const result = await getAnalytics("today", { views: 17, clicks: 4,
     viewGroups: [{ date: day, _sum: { views: 17, clicks: 4 } }] });
   assert.equal(result.engagement.totalViews, 17);
   assert.equal(result.engagement.totalClicks, 4);
-  assert.equal(result.chartData.length, 24);
+  assert.equal(result.chartData.length, 3);
   assert.ok(result.chartData.every(hour => hour.views === null && hour.clicks === null && hour.orders === 0));
+});
+
+test("this week stops at the current UTC day instead of charting future empty days", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-16T12:00:00Z") });
+  const result = await getAnalytics("week");
+  assert.deepEqual(result.chartData.map((bucket) => bucket.label), ["Mon", "Tue", "Wed"]);
+});
+
+test("traffic before the retained daily history is unavailable rather than zero", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-15T12:00:00Z") });
+  const result = await getAnalytics("alltime", {
+    views: 30,
+    viewGroups: [{ date: new Date("2026-12-15T00:00:00Z"), _sum: { views: 30, clicks: 4 } }],
+  });
+  assert.equal(result.trafficStart, "2024-12-16T00:00:00.000Z");
+  assert.deepEqual(result.chartData.map((bucket) => bucket.views), [null, null, null, null, null, 0, 30]);
+  assert.equal(result.engagement.totalViews, 30);
 });
 
 test("repeat buyers show the shop's actual all-time numerator and denominator, even for one day", async () => {
