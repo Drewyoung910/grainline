@@ -44,10 +44,16 @@ describe("Order participant list authority contract", () => {
   });
 
   it("routes application calls through named projections and validates results", () => {
-    for (const name of identities) assert.match(authority, new RegExp(name), name);
+    for (const name of identities.slice(0, 3)) {
+      assert.match(authority, new RegExp(name), name);
+    }
+    assert.doesNotMatch(authority, /grainline_order_seller_page\(/);
+    assert.match(authority, /grainline_order_seller_summary_page_v2/);
+    assert.match(authority, /grainline_order_seller_summary_after_page_v2/);
+    assert.match(authority, /grainline_order_seller_group_page_v2/);
     assert.match(authority, /normalizeDbUserContextUserId/g);
     assert.match(authority, /buyerOrderListPageFromRows/);
-    assert.match(authority, /sellerOrderListPageFromRows/);
+    assert.match(authority, /sellerOrderSummaryPageFromRows/);
   });
 
   it("records honest release and threat boundaries", () => {
