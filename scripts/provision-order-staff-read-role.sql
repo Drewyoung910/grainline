@@ -557,6 +557,13 @@ WITH table_authority AS (
   SELECT function_signature
   FROM (
     VALUES
+      ('public."grainline_user_staff_seller_timeline"(text, text)')
+  ) AS user_seller_timeline_candidate(function_signature)
+  WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL
+  UNION ALL
+  SELECT function_signature
+  FROM (
+    VALUES
       ('public."grainline_user_report_staff_open_count"(text)'),
       ('public."grainline_user_report_staff_open_page"(text, timestamp without time zone, text, integer)'),
       ('public."grainline_user_report_staff_top_reporters"(text, timestamp without time zone, integer)'),

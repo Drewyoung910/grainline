@@ -43,6 +43,14 @@ test("isolated staff role receives the reviewed operations and no tables", () =>
     script,
     /optional_user_seller_timeline[\s\S]*grainline_user_staff_seller_timeline"\(text, text\)[\s\S]*GRANT EXECUTE ON FUNCTION/u,
   );
+  assert.match(
+    script,
+    /AS user_seller_timeline_candidate\(function_signature\)[\s\S]*unexpected_definer_authority/u,
+  );
+  assert.equal(
+    (script.match(/grainline_user_staff_seller_timeline"\(text, text\)/gu) ?? []).length,
+    2,
+  );
   for (const signature of [
     "grainline_order_staff_page_v2\\(text, text, integer, integer\\)",
     "grainline_order_staff_detail_v2\\(text, text\\)",
