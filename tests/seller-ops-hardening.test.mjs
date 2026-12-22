@@ -231,9 +231,10 @@ describe("seller operational route hardening", () => {
     assert.match(analytics, /case "last365":[\s\S]*?setUTCDate\(s\.getUTCDate\(\) - 364\)/);
     assert.match(analytics, /const endExclusive = range === "yesterday"/);
     assert.match(analytics, /const dateEndFilter = endExclusive \? \{ lt: endDate \} : \{ lte: endDate \}/);
-    // Daily rows are stored at UTC midnight, so their lower bound is the
-    // start of the range's first day (All time starts mid-day).
-    assert.match(analytics, /const dailyRowDateRange = \{ gte: dailyRowStart, \.\.\.dateEndFilter \}/);
+    // Daily rows are stored at UTC midnight, and retained traffic begins at
+    // the later of the requested range and the two-year retention boundary.
+    assert.match(analytics, /const trafficStart = new Date\(Math\.max\(dailyRowStart\.getTime\(\), firstRetainedDay\.getTime\(\)\)\)/);
+    assert.match(analytics, /const dailyRowDateRange = \{ gte: trafficStart, \.\.\.dateEndFilter \}/);
     assert.match(analytics, /Date\.UTC\(startDate\.getUTCFullYear\(\), startDate\.getUTCMonth\(\), startDate\.getUTCDate\(\)\)/);
     assert.match(analytics, /listingOwnerRatingBuckets\(me\.id, \{/);
     assert.match(analytics, /startDate,\s*endDate,\s*endExclusive,/s);
