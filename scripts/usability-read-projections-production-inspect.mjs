@@ -21,7 +21,7 @@ import {
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
 export const MIGRATION = "20261212020000_correct_seller_refund_queue";
-export const MIGRATION_SHA256 = "35aa78845a5682268d77514f2690a14ce1202ac3e76a9919a4af0191f0991a36";
+export const MIGRATION_SHA256 = "8d8bce5f1cecf902b24681fbd4ef03f2ccc176d8beb8be7c0a61e3bab345b078";
 export const EXPECTED_SOURCE_COUNT = 470;
 // Reviewed later releases that must stay pending and untouched here.
 export const HELD_MIGRATIONS = Object.freeze([
