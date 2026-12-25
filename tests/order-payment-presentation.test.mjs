@@ -52,6 +52,11 @@ describe("order payment presentation", () => {
       salesDetail,
       /refundProcessing[\s\S]*?Stripe is still processing this refund\. It is not final yet\.[\s\S]*?This amount has been deducted from your Stripe balance\./,
     );
+    // A dashboard refund may not come out of the maker's balance, so never say it did.
+    assert.match(
+      salesDetail,
+      /externalRefund\?\.status === "refunded"\s*\? "Stripe has recorded this refund\.[^"]*"\s*: "This amount has been deducted from your Stripe balance\."/,
+    );
     assert.match(
       salesDetail,
       /const providerRefundPending = refundProcessing && externalRefund != null/,
