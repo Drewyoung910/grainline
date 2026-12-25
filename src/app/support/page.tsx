@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SupportRequestForm from "@/components/SupportRequestForm";
 import PublicPageHeader from "@/components/PublicPageHeader";
+import { CASE_WINDOW_DAYS } from "@/lib/caseCreateState";
 import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
 export const metadata: Metadata = staticPublicPageMetadata({
@@ -34,7 +35,7 @@ export default function SupportPage() {
           topics={SUPPORT_TOPICS}
           submitLabel="Send request"
           successTitle="Support request received"
-          successMessage="The support queue has your request. Keep the request ID for follow-up."
+          successMessage={`The support queue has your request. Keep the request ID for follow-up. For a problem with an order, you can also open a Case from its order page, up to ${CASE_WINDOW_DAYS} days after delivery.`}
         />
 
         <section className="card-section p-6 text-base leading-relaxed text-neutral-700">
