@@ -9,6 +9,7 @@ import { isSellerMetricsFresh } from "@/lib/metricsFreshness";
 import { getSellerMessageResponseMetrics } from "@/lib/conversationMessageAuthority";
 import { getCaseSellerActiveCount } from "@/lib/caseSellerAggregateAuthority";
 import { readOrderSellerMetricsFacts } from "@/lib/orderSellerMetricsAuthority";
+import { refreshSellerRatingSummary, type SellerRating } from "@/lib/sellerRatingSummary";
 
 const SELLER_METRICS_LOCK_NAMESPACE = 913344;
 const SELLER_PROFILE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
@@ -52,8 +53,9 @@ export async function calculateSellerMetrics(
   sellerProfileId: string,
   periodMonths = 3
 ): Promise<SellerMetricsResult> {
+  const reviewRating = await readCurrentReviewRating(sellerProfileId);
   return prisma.$transaction(
-    (tx) => calculateSellerMetricsInTransaction(sellerProfileId, periodMonths, tx),
+    (tx) => calculateSellerMetricsInTransaction(sellerProfileId, periodMonths, tx, reviewRating),
     { maxWait: 10_000, timeout: 30_000 },
   );
 }
@@ -98,10 +100,20 @@ export async function getFreshSellerMetrics(
   return refreshSellerMetricsAfterCacheMiss(sellerProfileId, periodMonths);
 }
 
+// Never count reviews through the Listing relation here. Listing row security
+// hides sold, hidden, custom and vacation listings from this role, so their
+// reviews would vanish and cost makers their Guild badge.
+// Runs before the metrics transaction because it can update the shop's Listing
+// rows, and those locks must not be held while the other metrics are read.
+function readCurrentReviewRating(sellerProfileId: string) {
+  return refreshSellerRatingSummary(sellerProfileId);
+}
+
 async function refreshSellerMetricsAfterCacheMiss(
   sellerProfileId: string,
   periodMonths: number,
 ): Promise<SellerMetricsResult> {
+  const reviewRating = await readCurrentReviewRating(sellerProfileId);
   return prisma.$transaction(
     async (tx) => {
       await lockSellerMetricsRefresh(tx, sellerProfileId);
@@ -120,7 +132,7 @@ async function refreshSellerMetricsAfterCacheMiss(
         return cachedSellerMetricsToResult(metrics);
       }
 
-      return calculateSellerMetricsWithoutLock(sellerProfileId, periodMonths, tx);
+      return calculateSellerMetricsWithoutLock(sellerProfileId, periodMonths, tx, reviewRating);
     },
     { maxWait: 10_000, timeout: 30_000 },
   );
@@ -139,9 +151,10 @@ async function calculateSellerMetricsInTransaction(
   sellerProfileId: string,
   periodMonths: number,
   db: Prisma.TransactionClient,
+  reviewRating: SellerRating,
 ): Promise<SellerMetricsResult> {
   await lockSellerMetricsRefresh(db, sellerProfileId);
-  return calculateSellerMetricsWithoutLock(sellerProfileId, periodMonths, db);
+  return calculateSellerMetricsWithoutLock(sellerProfileId, periodMonths, db, reviewRating);
 }
 
 async function readSellerMetricsIdentity(
@@ -179,6 +192,7 @@ async function calculateSellerMetricsWithoutLock(
   sellerProfileId: string,
   periodMonths: number,
   db: Prisma.TransactionClient,
+  reviewRating: SellerRating,
 ): Promise<SellerMetricsResult> {
   const now = new Date();
   const periodStart = metricsPeriodStart(now, periodMonths);
@@ -192,14 +206,8 @@ async function calculateSellerMetricsWithoutLock(
   // Keep metrics aggregation in the database. Loading full order/review/message
   // histories works at launch size, but it falls over exactly when seller
   // metrics become most important.
-  const [reviewAgg, orderFacts, activeCaseCount, responseRows] =
+  const [orderFacts, activeCaseCount, responseRows] =
     await Promise.all([
-      db.review.aggregate({
-        where: { listing: { sellerId: sellerProfileId }, reviewerAccountActive: true },
-        _avg: { ratingX2: true },
-        _count: { _all: true },
-      }),
-
       readOrderSellerMetricsFacts(sellerProfileId, periodStart, db),
 
       getCaseSellerActiveCount(sellerProfileId, db),
@@ -208,11 +216,8 @@ async function calculateSellerMetricsWithoutLock(
     ]);
 
   // Average rating (all-time)
-  const reviewCount = reviewAgg._count._all;
-  const averageRating =
-    reviewCount > 0
-      ? (reviewAgg._avg.ratingX2 ?? 0) / 2
-      : 0;
+  const reviewCount = reviewRating.count;
+  const averageRating = reviewCount > 0 ? reviewRating.avg : 0;
 
   // Completed sales (all-time)
   if (!orderFacts || orderFacts.sellerProfileId !== sellerProfileId) {
