@@ -200,10 +200,10 @@ export default async function NewBlogPostPage() {
       } catch (error) {
         if (
           error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === "P2002" &&
-          Array.isArray(error.meta?.target) &&
-          error.meta.target.includes("slug")
+          error.code === "P2002"
         ) {
+          // slug is the only unique value sent here, and the PostgreSQL adapter
+          // does not fill in error.meta.target, so never require it.
           if (attempt > 100) return { ok: false, error: "Could not generate a unique blog slug." };
           slug = `${baseSlug}-${attempt++}`;
           continue;
