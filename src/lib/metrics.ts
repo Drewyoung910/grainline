@@ -9,6 +9,7 @@ import { isSellerMetricsFresh } from "@/lib/metricsFreshness";
 import { getSellerMessageResponseMetrics } from "@/lib/conversationMessageAuthority";
 import { getCaseSellerActiveCount } from "@/lib/caseSellerAggregateAuthority";
 import { readOrderSellerMetricsFacts } from "@/lib/orderSellerMetricsAuthority";
+import { refreshSellerRatingSummary } from "@/lib/sellerRatingSummary";
 
 const SELLER_METRICS_LOCK_NAMESPACE = 913344;
 const SELLER_PROFILE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
@@ -192,13 +193,12 @@ async function calculateSellerMetricsWithoutLock(
   // Keep metrics aggregation in the database. Loading full order/review/message
   // histories works at launch size, but it falls over exactly when seller
   // metrics become most important.
-  const [reviewAgg, orderFacts, activeCaseCount, responseRows] =
+  const [reviewRating, orderFacts, activeCaseCount, responseRows] =
     await Promise.all([
-      db.review.aggregate({
-        where: { listing: { sellerId: sellerProfileId }, reviewerAccountActive: true },
-        _avg: { ratingX2: true },
-        _count: { _all: true },
-      }),
+      // Never count reviews through the Listing relation here. Listing row
+      // security hides sold, hidden, custom and vacation listings from this
+      // role, so their reviews would vanish and cost makers their Guild badge.
+      refreshSellerRatingSummary(sellerProfileId, db),
 
       readOrderSellerMetricsFacts(sellerProfileId, periodStart, db),
 
@@ -208,11 +208,8 @@ async function calculateSellerMetricsWithoutLock(
     ]);
 
   // Average rating (all-time)
-  const reviewCount = reviewAgg._count._all;
-  const averageRating =
-    reviewCount > 0
-      ? (reviewAgg._avg.ratingX2 ?? 0) / 2
-      : 0;
+  const reviewCount = reviewRating.count;
+  const averageRating = reviewCount > 0 ? reviewRating.avg : 0;
 
   // Completed sales (all-time)
   if (!orderFacts || orderFacts.sellerProfileId !== sellerProfileId) {

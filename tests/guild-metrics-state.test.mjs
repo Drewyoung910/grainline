@@ -97,7 +97,10 @@ describe("Guild metrics state", () => {
     );
     const verificationPage = readFileSync(new URL("../src/app/admin/verification/page.tsx", import.meta.url), "utf8");
 
-    assert.match(metricsSource, /db\.review\.aggregate\(\{[\s\S]*where: \{ listing: \{ sellerId: sellerProfileId \}, reviewerAccountActive: true \}/);
+    // Row security hides non-public listings from the app role, so reviews must
+    // come from the fixed operation and never through the Listing relation.
+    assert.match(metricsSource, /refreshSellerRatingSummary\(sellerProfileId, db\)/);
+    assert.doesNotMatch(metricsSource, /db\.review\./);
     assert.match(metricsSource, /readOrderSellerMetricsFacts\(sellerProfileId, periodStart, db\)/);
     assert.match(orderAuthority, /source_order\."sellerProfileId" = p_seller_profile_id/);
     assert.match(orderAuthority, /source_item\."sellerProfileId" = p_seller_profile_id/);
