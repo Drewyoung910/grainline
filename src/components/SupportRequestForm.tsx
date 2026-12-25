@@ -23,6 +23,9 @@ type Props = {
   successTitle: string;
   successMessage: string;
   includeOrderField?: boolean;
+  /** Only legal data requests promise a date. The stored 45-day clock is far
+   * too long to quote to someone asking for help with an order. */
+  showDeadline?: boolean;
 };
 
 function fieldClass() {
@@ -66,6 +69,7 @@ export default function SupportRequestForm({
   successTitle,
   successMessage,
   includeOrderField = true,
+  showDeadline = false,
 }: Props) {
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error" | "uncertain">("idle");
   const [error, setError] = useState("");
@@ -134,7 +138,7 @@ export default function SupportRequestForm({
     }
   }
 
-  const dueDate = formatDate(receipt?.slaDueAt ?? null);
+  const dueDate = showDeadline ? formatDate(receipt?.slaDueAt ?? null) : null;
 
   if (status === "success" && receipt) {
     return (

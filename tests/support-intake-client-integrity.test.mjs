@@ -19,7 +19,7 @@ function findButton(tree, type) {
     .find(Boolean);
 }
 
-function fixture(t, respond) {
+function fixture(t, respond, props = {}) {
   const slots = [];
   const cleanups = new Map();
   const effectDeps = new Map();
@@ -92,6 +92,7 @@ function fixture(t, respond) {
       submitLabel: "Send request",
       successTitle: "Request received",
       successMessage: "Recorded.",
+      ...props,
     });
   };
   const event = { preventDefault() {}, currentTarget: form };
@@ -171,4 +172,18 @@ test("a late receipt performs no state write or form reset after unmount", async
 
   assert.equal(f.postUnmountWrites(), 0);
   assert.equal(f.resetCount(), 0);
+});
+
+test("only a legal data request shows the 45-day response deadline", async (t) => {
+  const support = fixture(t, () => Response.json(RECEIPT, { status: 202 }));
+  await support.send();
+  const supportReceipt = renderToStaticMarkup(support.render());
+  assert.match(supportReceipt, /request-123456/);
+  assert.doesNotMatch(supportReceipt, /deadline|January/i);
+});
+
+test("a legal data request still shows its response deadline", async (t) => {
+  const legal = fixture(t, () => Response.json(RECEIPT, { status: 202 }), { showDeadline: true });
+  await legal.send();
+  assert.match(renderToStaticMarkup(legal.render()), /Response deadline: .*January \d+, 2027/);
 });
