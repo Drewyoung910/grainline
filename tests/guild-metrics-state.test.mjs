@@ -99,7 +99,7 @@ describe("Guild metrics state", () => {
 
     // Row security hides non-public listings from the app role, so reviews must
     // come from the fixed operation and never through the Listing relation.
-    assert.match(metricsSource, /refreshSellerRatingSummary\(sellerProfileId, db\)/);
+    assert.match(metricsSource, /refreshSellerRatingSummary\(sellerProfileId\)/);
     assert.doesNotMatch(metricsSource, /db\.review\./);
     assert.match(metricsSource, /readOrderSellerMetricsFacts\(sellerProfileId, periodStart, db\)/);
     assert.match(orderAuthority, /source_order\."sellerProfileId" = p_seller_profile_id/);
