@@ -25,6 +25,7 @@ const stagedMigrationRoot = path.join(sourceRoot, "prisma/migrations");
 mkdirSync(stagedMigrationRoot, { recursive: true });
 const LATER_SUCCESSOR_MIGRATIONS = new Set([
   "20261222050000_correct_direct_message_email_recipient_throttle",
+  "20261222060000_correct_email_processing_health",
 ]);
 for (const entry of readdirSync(fullMigrationRoot, { withFileTypes: true })) {
   if (!entry.isDirectory() || LATER_SUCCESSOR_MIGRATIONS.has(entry.name)) continue;
