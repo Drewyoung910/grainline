@@ -330,13 +330,14 @@ export async function adminAuditLogAccountDeletionCandidates(
   },
 ) {
   const limit = input.limit ?? 500;
+  // targetIds holds every listing the maker owns, so it has no upper limit. The
+  // database compares it with the full set it derives; never cap or batch it.
   if (
     !validId(input.sideEffectId, 191)
     || input.claimGeneration < 1n
     || !UUID_PATTERN.test(input.claimToken)
     || !validId(input.userId, 191)
     || input.targetIds.length < 1
-    || input.targetIds.length > 16
     || !input.targetIds.includes(input.userId)
     || input.targetIds.some((value) => !isTextWithinCodePointRange(value, 1, 255))
     || input.referenceValues.length < 1
