@@ -602,6 +602,11 @@ export default async function SellerOrderDetailPage({
                   ? "Stripe is still processing this refund. It is not final yet."
                   : sellerPrivate.manualStripeReconciliationNeeded
                   ? "This refund is recorded; staff may need to reconcile the connected-account transfer manually."
+                  // "refunded" means Stripe sent no refund details, as with a refund
+                  // made in the Stripe dashboard, which may not come out of this
+                  // maker's balance.
+                  : externalRefund?.status === "refunded"
+                  ? "Stripe has recorded this refund. Check your Stripe balance to see whether it changed your payout."
                   : "This amount has been deducted from your Stripe balance."}
               </p>
             </>

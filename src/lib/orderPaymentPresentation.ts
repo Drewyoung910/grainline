@@ -5,7 +5,9 @@ export type OrderPaymentPresentationState =
   | "PARTIALLY_REFUNDED"
   | "FULLY_REFUNDED";
 
-const FINAL_REFUND_STATUSES = new Set(["succeeded"]);
+// "refunded" is what Grainline stores for a signed charge.refunded event that
+// carries no refund status, which is how dashboard refunds usually arrive.
+const FINAL_REFUND_STATUSES = new Set(["succeeded", "refunded"]);
 
 export function isFinalRefundStatus(status: string | null | undefined) {
   return FINAL_REFUND_STATUSES.has((status ?? "").toLowerCase());

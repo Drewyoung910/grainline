@@ -52,6 +52,11 @@ describe("order payment presentation", () => {
       salesDetail,
       /refundProcessing[\s\S]*?Stripe is still processing this refund\. It is not final yet\.[\s\S]*?This amount has been deducted from your Stripe balance\./,
     );
+    // A dashboard refund may not come out of the maker's balance, so never say it did.
+    assert.match(
+      salesDetail,
+      /externalRefund\?\.status === "refunded"\s*\? "Stripe has recorded this refund\.[^"]*"\s*: "This amount has been deducted from your Stripe balance\."/,
+    );
     assert.match(
       salesDetail,
       /const providerRefundPending = refundProcessing && externalRefund != null/,
@@ -141,4 +146,22 @@ it("checks refund evidence against the order without closing partial refunds or 
   });
   assert.equal(foreign.refundCents, null);
   assert.equal(foreign.refundHold, true);
+});
+
+it("shows a refund made in the Stripe dashboard as finished", async () => {
+  const { orderRefundPresentation } = await import("../src/lib/orderPaymentPresentation.ts");
+  const input = {
+    paid: true, orderTotalCents: 5000, currency: "usd",
+    fulfillmentStatus: "PENDING", refundRecorded: true,
+  };
+  const refund = (cents, status) => orderRefundPresentation({
+    ...input, recordedCents: cents, outcome: { status, amountCents: cents, currency: "usd" },
+  });
+  assert.equal(refund(5000, "refunded").paymentState, "FULLY_REFUNDED");
+  assert.equal(refund(1000, "refunded").paymentState, "PARTIALLY_REFUNDED");
+  assert.equal(refund(5000, "refunded").refundHold, false);
+  // Statuses Stripe has not settled must still read as processing.
+  for (const status of ["pending", "requires_action", "failed", null]) {
+    assert.equal(refund(5000, status).paymentState, "REFUND_PROCESSING");
+  }
 });
