@@ -147,7 +147,7 @@ describe("blog dashboard action guardrails", () => {
 
     assert.match(newPage, /Prisma\.PrismaClientKnownRequestError/);
     assert.match(newPage, /error\.code === "P2002"/);
-    assert.match(newPage, /error\.meta\?\.target[\s\S]*includes\("slug"\)/);
+    assert.doesNotMatch(newPage, /error\.meta\?/);
     assert.match(newPage, /slug = `\$\{baseSlug\}-\$\{attempt\+\+\}`/);
   });
 });

@@ -55,7 +55,11 @@ async function fixture({ role = "USER", missingSellerAtSubmit = false, writeFail
   const rates = limiterFixture(), writes = [], slugReads = [], mediaReads = [], featuredReads = [], scheduled = [];
   const session = { userId: "fixture-clerk" }, actor = { id: "actor", role, banned: false, deletedAt: null };
   let sellerReads = 0, createAttempts = 0;
-  class KnownRequestError extends Error { code = "P2002"; meta = { target: ["slug"] }; }
+  // The PostgreSQL adapter reports the constraint here and leaves meta.target unset.
+  class KnownRequestError extends Error {
+    code = "P2002";
+    meta = { modelName: "BlogPost", driverAdapterError: { cause: { kind: "UniqueConstraintViolation", constraint: { fields: ["slug"] } } } };
+  }
   const media = loadWithStubs(source("src/lib/blogInput.ts"), {
     "@/lib/blogVideo": loadWithStubs(source("src/lib/blogVideo.ts")),
     "@/lib/uploadRules": loadWithStubs(source("src/lib/uploadRules.ts")),

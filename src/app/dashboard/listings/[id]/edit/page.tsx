@@ -693,12 +693,12 @@ export default async function EditListingPage(props: {
             the same form. */}
         <div>
           <label htmlFor="listing-title" className="block text-sm font-medium text-neutral-700 mb-1">Title</label>
-          <InputCharCounter id="listing-title" name="title" maxLength={100} defaultValue={listing.title} required />
+          <InputCharCounter id="listing-title" name="title" maxLength={Math.max(100, listing.title.length)} defaultValue={listing.title} required />
         </div>
 
         <div>
           <label htmlFor="listing-description" className="block text-sm font-medium text-neutral-700 mb-1">Description</label>
-          <CharCounter id="listing-description" name="description" maxLength={2000} rows={4} defaultValue={listing.description ?? ""} />
+          <CharCounter id="listing-description" name="description" maxLength={Math.max(2000, listing.description?.length ?? 0)} rows={4} defaultValue={listing.description ?? ""} />
         </div>
 
         <div>
