@@ -324,6 +324,96 @@ test("shop history, older pages and posting all use the account that rendered th
   assert.equal(nodes(f.render()).find(node => node.type === "textarea").props.value, "My draft");
 });
 
+const historyRow = id => ({ id, message: "News " + id, sentAt: "2026-06-01", recipientCount: 1 });
+const firstHistory = () => response({ broadcasts: Array.from({ length: 10 }, (_, i) => historyRow(String(i))), total: 11 });
+const finalHistory = () => response({ broadcasts: [historyRow("last")], total: 11 });
+async function shopHistory(t, reply, disabledReason = null) {
+  const f = fixture(t, "src/components/BroadcastComposer.tsx", {
+    viewerId: "maker", followerCount: 3, disabledReason,
+  }, reply, { "@/lib/renderedAccountPrecondition": renderedAccount });
+  const tree = () => nodes(f.render());
+  const form = tag => tree().find(node => node.type === tag)?.props;
+  const click = async label => {
+    const button = tree().find(node => node.props?.children === label);
+    assert.ok(button, label);
+    button.props.onClick();
+    f.render();
+    await flush();
+  };
+  f.render();
+  await flush();
+  return {
+    ...f, form, click,
+    alerts: () => tree().filter(node => node.props?.role === "alert").map(node => node.props.children),
+    has: message => tree().some(node => node.props?.children === message),
+  };
+}
+
+test("older shop updates can fail visibly and recover when posting is paused", async t => {
+  const pages = [firstHistory(), response({}, 500), finalHistory()];
+  const f = await shopHistory(t, async () => pages.shift(), "Paused");
+  assert.equal(f.form("form"), undefined);
+  await f.click("Show older updates");
+  assert.match(f.alerts().join(" "), /Older updates could not be loaded/);
+  await f.click("Show older updates");
+  assert.deepEqual(f.alerts(), []);
+  assert.ok(f.has("News last"));
+  assert.equal(f.requests.filter(r => r.method === "POST").length, 0);
+});
+
+test("older shop updates cannot hide a weekly refusal or leave a stale warning after retry", async t => {
+  const pages = [firstHistory(), response({}, 503), finalHistory()];
+  const f = await shopHistory(t, async r => r.method === "POST"
+    ? response({ error: "Weekly limit" }, 429) : pages.shift());
+  f.form("textarea").onChange({ target: { value: "Preserved draft" } });
+  await f.form("form").onSubmit({ preventDefault() {} });
+  await f.click("Show older updates");
+  assert.ok(f.alerts().includes("Weekly limit"));
+  assert.match(f.alerts().join(" "), /Older updates could not be loaded/);
+  await f.click("Show older updates");
+  assert.deepEqual(f.alerts(), ["Weekly limit"]);
+  assert.equal(f.form("textarea").value, "Preserved draft");
+  assert.equal(f.requests.filter(r => r.method === "POST").length, 1);
+});
+
+test("unreadable older shop updates leave the same page available for retry", async t => {
+  const pages = [firstHistory(), response({}), response({ broadcasts: [null] }), finalHistory()];
+  const f = await shopHistory(t, async () => pages.shift());
+  for (let i = 0; i < 3; i++) await f.click("Show older updates");
+  assert.deepEqual(f.requests.slice(1).map(r => r.url), Array(3).fill("/api/seller/broadcast?page=2"));
+  assert.deepEqual(f.alerts(), []);
+  assert.ok(f.has("News last"));
+});
+
+test("shop history retry after an unreadable first page keeps a draft and only reloads history", async t => {
+  const pages = [response({}), response({}, 500), response({ broadcasts: [], total: 0 })];
+  const f = await shopHistory(t, async () => pages.shift());
+  f.form("textarea").onChange({ target: { value: "Draft during outage" } });
+  assert.equal(f.has("No updates sent yet."), false);
+  await f.click("Retry history");
+  await f.click("Retry history");
+  assert.ok(f.has("No updates sent yet."));
+  assert.equal(f.form("textarea").value, "Draft during outage");
+  assert.equal(f.requests.length, 3);
+  assert.ok(f.requests.every(r => r.method !== "POST" && r.headers[renderedAccount.RENDERED_ACCOUNT_HEADER] === "maker"));
+});
+
+test("a successful shop update supersedes an in-flight older page even if it later fails", async t => {
+  const pending = deferred();
+  const pages = [firstHistory(), pending.promise, response({ broadcasts: [historyRow("new")], total: 1 })];
+  const f = await shopHistory(t, async r => r.method === "POST"
+    ? response({ broadcastId: "new", recipientCount: 1 }) : pages.shift());
+  await f.click("Show older updates");
+  f.form("textarea").onChange({ target: { value: "New" } });
+  await f.form("form").onSubmit({ preventDefault() {} });
+  f.render();
+  pending.resolve(response({}, 500));
+  await flush();
+  assert.deepEqual(f.alerts(), []);
+  assert.ok(f.has("News new"));
+  assert.ok(!f.has("Show older updates"));
+});
+
 function accountControl(t, follow, viewerId = "displayed") {
   const h = hooks();
   const calls = [], changes = [], errors = [], visits = [];
@@ -446,6 +536,23 @@ test("an unconfirmed shop-update response preserves the draft and never announce
   assert.equal(nodes(tree).find((node) => node.props?.role === "status").props.children, null);
   assert.match(nodes(tree).find((node) => node.props?.role === "alert").props.children, /confirm|check your shop/i);
 });
+
+for (const [scenario, reply] of [
+  ["gateway failure", () => new Response("Gateway failed", { status: 502 })],
+  ["unavailable after sending", () => response({ error: "Server error" }, 503)],
+  ["unreadable refusal", () => response({ error: { reason: "Unavailable" } }, 400)],
+  ["contradictory reply", () => response({ broadcastId: "fixture", error: "Unexpected" })],
+]) {
+  test(`shop update ${scenario} preserves the draft and advises checking before resending`, async t => {
+    const f = broadcast(t, async () => reply());
+    await f.submit();
+    const tree = nodes(f.render());
+    assert.equal(tree.find(node => node.type === "textarea").props.value, "Fixture workshop news");
+    assert.equal(tree.find(node => node.props?.role === "status").props.children, null);
+    assert.match(tree.find(node => node.props?.role === "alert").props.children, /check your shop page before sending again/i);
+    assert.equal(f.requests.filter(r => r.method === "POST").length, 1);
+  });
+}
 
 test("a confirmed zero-recipient shop update is posted without promising delivery", async (t) => {
   const f = broadcast(t, async () => response({ broadcastId: "fixture-update", recipientCount: 0 }));
@@ -1640,4 +1747,77 @@ test("reload recovers the exact pending stock request even if the live count cha
   assert.equal(f.button().children, "Retry save");
   await f.button().onClick();
   assert.deepEqual(f.requests.map(request => JSON.parse(request.body)), [peer]);
+});
+
+function newsletter(t, reply) {
+  const f = fixture(t, "src/components/NewsletterSignup.tsx", {}, reply, {
+    "@/lib/apiError": loadWithStubs("src/lib/apiError.ts"),
+  });
+  const input = () => nodes(f.render()).find(node => node.type === "input")?.props;
+  const notice = role => nodes(f.render()).find(node => node.props?.role === role)?.props.children;
+  input().onChange({ target: { value: "first@example.test" } });
+  const submit = () => nodes(f.render()).find(node => node.type === "form").props.onSubmit({ preventDefault() {} });
+  return { ...f, input, notice, submit };
+}
+
+test("a newsletter reply only confirms the address that was submitted", async t => {
+  const pending = deferred();
+  const f = newsletter(t, () => pending.promise);
+  const sending = f.submit();
+  const field = f.input();
+  if (!field.disabled) field.onChange({ target: { value: "second@example.test" } });
+  const shown = f.input().value;
+  pending.resolve(Response.json({ subscribed: true, confirmationRequired: true }));
+  await sending;
+  assert.deepEqual(JSON.parse(f.requests[0].body), { email: "first@example.test" });
+  assert.equal(shown, "first@example.test");
+  assert.match(f.notice("status"), /Check your email to confirm your subscription/);
+  assert.equal(f.notice("alert"), undefined);
+});
+
+test("submitting a newsletter address twice before rerender starts only one request", async t => {
+  const pending = deferred();
+  const f = newsletter(t, () => pending.promise);
+  const submit = nodes(f.render()).find(node => node.type === "form").props.onSubmit;
+  const sends = [submit({ preventDefault() {} }), submit({ preventDefault() {} })];
+  pending.resolve(Response.json({ subscribed: true, confirmationRequired: true }));
+  await Promise.all(sends);
+  assert.equal(f.requests.length, 1);
+});
+
+test("unconfirmed newsletter responses retain the address without implying a subscription", async t => {
+  const replies = [
+    () => new Response("<html>Unavailable</html>"),
+    () => new Response(null, { status: 204 }),
+    () => Response.json({ subscribed: true }),
+    () => Response.json({ subscribed: false, confirmationRequired: true }),
+    () => Response.json({ subscribed: true, confirmationRequired: "true" }),
+    () => Response.json({ subscribed: true, confirmationRequired: true, error: "Conflict" }),
+    () => Promise.reject(new Error("unreadable transport")),
+  ];
+  const f = newsletter(t, () => replies.shift()());
+  while (replies.length) {
+    await f.submit();
+    assert.equal(f.notice("status"), undefined);
+    assert.match(f.notice("alert"), /couldn.t confirm/i);
+    assert.equal(f.input().value, "first@example.test");
+    assert.ok(!f.input().disabled);
+  }
+  assert.equal(f.requests.length, 7);
+});
+
+test("newsletter refusal keeps retry guidance and an explicit resubmit can succeed", async t => {
+  const replies = [
+    Response.json({ error: "Too many newsletter signup attempts." }, { status: 429, headers: { "Retry-After": "120" } }),
+    Response.json({ subscribed: true, confirmationRequired: true }),
+  ];
+  const f = newsletter(t, () => replies.shift());
+  await f.submit();
+  assert.match(f.notice("alert"), /Try again in 2 minutes/);
+  assert.ok(!f.input().disabled);
+  f.input().onChange({ target: { value: "second@example.test" } });
+  await f.submit();
+  assert.deepEqual(JSON.parse(f.requests[1].body), { email: "second@example.test" });
+  assert.match(f.notice("status"), /Check your email to confirm your subscription/);
+  assert.equal(f.notice("alert"), undefined);
 });

@@ -157,7 +157,7 @@ function btn(label: string, url: string): string {
   return `<p style="margin:20px 0 0;"><a href="${escapeUrlAttribute(url)}" style="display:inline-block;background:#2C1F1A;color:#FBF8F3;text-decoration:none;padding:12px 28px;border-radius:999px;font-size:14px;font-weight:600;">${esc(label)}</a></p>`;
 }
 
-function baseTemplate(title: string, body: string): string {
+function baseTemplate(title: string, body: string, footer: "standard" | "newsletter" = "standard"): string {
   const year = new Date().getFullYear();
   return `<!DOCTYPE html>
 <html lang="en">
@@ -186,7 +186,9 @@ function baseTemplate(title: string, body: string): string {
       © ${year} Grainline LLC &nbsp;·&nbsp;
       <a href="${APP_URL}" style="color:#6B6A66;text-decoration:none;">thegrainline.com</a>
       &nbsp;·&nbsp;
-      <a href="${UNSUBSCRIBE_HREF_PLACEHOLDER}" style="color:#6B6A66;text-decoration:none;">${EMAIL_PREFERENCE_LINK_TEXT_PLACEHOLDER}</a>
+      ${footer === "newsletter"
+        ? '<span>To opt out of the newsletter, email <a href="mailto:privacy@thegrainline.com" style="color:#6B6A66;text-decoration:none;">privacy@thegrainline.com</a>.</span>'
+        : `<a href="${UNSUBSCRIBE_HREF_PLACEHOLDER}" style="color:#6B6A66;text-decoration:none;">${EMAIL_PREFERENCE_LINK_TEXT_PLACEHOLDER}</a>`}
       &nbsp;·&nbsp;
       <a href="mailto:${SUPPORT_EMAIL}" style="color:#6B6A66;text-decoration:none;">${SUPPORT_EMAIL}</a>
       <br/>
@@ -403,6 +405,7 @@ export function renderNewsletterConfirmationEmail(opts: { email: string; confirm
     `<p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Please confirm that you want to receive Grainline newsletter emails at ${esc(opts.email)}.</p>
     ${btn("Confirm subscription", opts.confirmationUrl)}
     <p style="font-size:12px;line-height:1.6;color:#6B6A66;margin:18px 0 0;">If you did not request this, you can ignore this email and you will not be added to newsletter sends.</p>`,
+    "newsletter",
   );
   return {
     to: opts.email,

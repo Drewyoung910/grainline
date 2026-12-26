@@ -59,6 +59,7 @@ import {
   hasInvalidPublicCatalogPriceRange,
   isPublicCatalogTagCandidate,
 } from "@/lib/listingPublicCatalogFilter";
+import { listingReadinessLabel } from "@/lib/listingFulfillmentDays";
 import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 import { ChevronRight } from "@/components/icons";
 
@@ -641,6 +642,9 @@ async function BrowseContent({
     const displayedRating = shop ? Math.round(shop.avg * 10) / 10 : 0;
     const isInStock = l.listingType === "IN_STOCK";
     const outOfStock = l.status === "SOLD_OUT" || (isInStock && (l.stockQuantity ?? 0) <= 0);
+    const processingLabel = outOfStock || l.seller.acceptingNewOrders === false
+      ? null
+      : listingReadinessLabel(l);
 
     return (
       <div className="relative flex">
@@ -686,15 +690,13 @@ async function BrowseContent({
               ) : (
                 <span className="text-green-700">
                   In Stock{l.stockQuantity != null ? ` (${l.stockQuantity})` : ""}
-                  {l.shipsWithinDays != null ? ` · ships in ${l.shipsWithinDays}d` : ""}
+                  {processingLabel && ` · ${processingLabel}`}
                 </span>
               )
             ) : (
               <span>
                 Made to order
-                {l.processingTimeMaxDays != null
-                  ? ` · ${l.processingTimeMinDays ?? 1}–${l.processingTimeMaxDays}d`
-                  : ""}
+                {processingLabel && ` · ${processingLabel}`}
               </span>
             )}
           </div>

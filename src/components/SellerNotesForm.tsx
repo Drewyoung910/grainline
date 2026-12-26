@@ -16,6 +16,7 @@ export default function SellerNotesForm({
   const [isPending, startTransition] = useTransition();
 
   function handleSave() {
+    if (isPending) return;
     const nextDraft = draft.trim();
     if (!nextDraft) {
       setError("Write a note before saving.");
@@ -31,7 +32,7 @@ export default function SellerNotesForm({
     const entry = `[${timestamp}] ${nextDraft}`;
     const nextNotes = notes ? `${notes}\n\n${entry}` : entry;
     if (Array.from(nextNotes).length > 2000) {
-      setError("Seller notes can include up to 2,000 characters. Shorten or remove older notes first.");
+      setError("Seller notes can include up to 2,000 characters. Shorten your draft or clear saved notes first.");
       return;
     }
 
@@ -63,7 +64,7 @@ export default function SellerNotesForm({
 
   function handleClear() {
     if (!notes || isPending) return;
-    if (!window.confirm("Clear all seller notes for this order?")) return;
+    if (!window.confirm("Clear all saved seller notes for this order? Your unsaved draft will stay here.")) return;
     setSaved(false);
     setError(null);
     startTransition(async () => {
@@ -79,7 +80,6 @@ export default function SellerNotesForm({
           return;
         }
         setNotes("");
-        setDraft("");
         setSaved(true);
         setTimeout(() => setSaved(false), 3000);
       } catch {
@@ -102,6 +102,8 @@ export default function SellerNotesForm({
           setSaved(false);
           setError(null);
         }}
+        readOnly={isPending}
+        aria-label="Private seller note"
         maxLength={2000}
         placeholder="Add a private seller note..."
         className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm shadow-sm outline-none transition-colors"
@@ -127,7 +129,9 @@ export default function SellerNotesForm({
           </button>
         )}
         {saved && (
-          <span className="text-sm text-green-600 font-medium">Saved</span>
+          <span role="status" className="text-sm text-green-600 font-medium">
+            {notes ? "Note added" : "Saved notes cleared"}
+          </span>
         )}
         {error && (
           <span className="text-sm text-red-600">{error}</span>

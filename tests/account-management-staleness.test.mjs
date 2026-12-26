@@ -1,10 +1,59 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as queryParams from "../src/lib/queryParams.ts";
 import { managementCollectionState } from "../src/app/account/_components/managementCollectionState.ts";
 
 function source(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+}
+
+async function pagination(tab, count, page) {
+  const reads = [];
+  const rows = async (_id, limit, offset) => { reads.push([limit, offset]); return []; };
+  const section = ({ pagination }) => pagination;
+  const file = tab === "following" ? "following" : "saved";
+  const Page = loadWithStubs(`src/app/account/${file}/page.tsx`, {
+    "next/link": { default: props => createElement("a", props) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "buyer" }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
+    "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "buyer" }) },
+    "@/lib/queryParams": queryParams,
+    "@/lib/sellerSavedListingAccess": {
+      sellerOwnerSavedListingCount: async () => tab === "listings" ? count : 0,
+      sellerOwnerSavedListingPage: rows,
+    },
+    "@/lib/savedBlogPostOwnerAccess": {
+      countVisibleOwnerSavedBlogPosts: async () => tab === "posts" ? count : 0,
+      ownerSavedBlogPostPageRows: (id, { take, skip }) => rows(id, take, skip),
+    },
+    "@/lib/sellerFollowAccess": { sellerOwnerFollowingCount: async () => count, sellerOwnerFollowingPage: rows },
+    "@/app/account/saved/SavedManagementSection": { default: section },
+    "@/app/account/following/FollowingManagementSection": { default: section },
+  }).default;
+  const tree = await Page({ searchParams: Promise.resolve({ tab, page: String(page) }) });
+  return { reads, html: renderToStaticMarkup(tree) };
+}
+
+for (const tab of ["listings", "posts", "following"]) {
+  const size = tab === "following" ? 20 : 24;
+  const limit = size * 1000;
+  it(`the ${tab} list ends at the last accepted page and explains clipped results`, async () => {
+    const { reads, html } = await pagination(tab, limit + 1, 1001);
+    assert.deepEqual(reads, [[size, 999 * size]]);
+    assert.match(html, /Page 1000 of 1000/);
+    assert.match(html, /page=999"/);
+    assert.doesNotMatch(html, /page=1001|Next/);
+    assert.ok(html.includes(limit.toLocaleString("en-US") + " most recent"));
+  });
+  it(`the ${tab} list still links to the exact limit without a clipping message`, async () => {
+    const { html } = await pagination(tab, limit, 999);
+    assert.match(html, /page=1000"/);
+    assert.doesNotMatch(html, /most recent/);
+  });
 }
 
 describe("account management collection state", () => {

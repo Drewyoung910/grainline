@@ -3,7 +3,7 @@ import path from "node:path";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-function fixture(t, entries) {
+function fixture(t, entries, onClose = () => {}) {
   const original = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
   const timers = [];
   const cleanups = [];
@@ -50,14 +50,29 @@ function fixture(t, entries) {
   const { useDialogFocus: runDialogFocus } = loadWithStubs(source, {
     react: { useRef: (value) => ({ current: value }), useEffect: (effect) => cleanups.push(effect()) },
   });
-  runDialogFocus(true, { current: dialog }, () => {});
+  runDialogFocus(true, { current: dialog }, onClose);
   timers.forEach((fn) => fn());
-  return { dialog, fields, body, trigger, tab(shiftKey = false) {
+  return { dialog, fields, body, trigger, escape(init = {}) {
+    const event = { key: "Escape", defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...init };
+    handlers.get("keydown")(event);
+    return event.defaultPrevented;
+  }, tab(shiftKey = false) {
     let prevented = false;
     handlers.get("keydown")({ key: "Tab", shiftKey, preventDefault: () => { prevented = true; } });
     return prevented;
   } };
 }
+
+test("Escape can cancel text composition or close a nested popup without discarding the dialog draft", (t) => {
+  let closes = 0;
+  const f = fixture(t, [{}], () => { closes += 1; });
+  assert.equal(f.escape({ isComposing: true }), false);
+  assert.equal(f.escape({ isComposing: false, keyCode: 229 }), false);
+  f.escape({ defaultPrevented: true });
+  assert.equal(closes, 0);
+  assert.equal(f.escape(), true);
+  assert.equal(closes, 1);
+});
 
 test("opening a pending dialog focuses its available action, not a field disabled by its fieldset", (t) => {
   const f = fixture(t, [{ inheritedDisabled: true }, {}]);

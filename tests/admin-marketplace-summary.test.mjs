@@ -136,7 +136,7 @@ async function render({ access = true, activity = async () => ({ state: "unavail
         return support(id);
       },
     },
-    "@/lib/homepageStats": { getCachedHomepageStats: async () => {
+    "@/lib/homepageStats": { HOMEPAGE_STATS_REVALIDATE_SECONDS: 300, getCachedHomepageStats: async () => {
       calls.push("public");
       if (!stats) throw new Error("internal details");
       return stats;
@@ -1070,6 +1070,30 @@ test("scheduled email distinguishes missing batches, idle workers and partial ou
   assert.doesNotMatch(html, /delivery rate|24 emails sent/i);
 });
 
+test("scheduled email warns against inferring a safe resend from incomplete local results", async () => {
+  const start = Date.UTC(2026, 11, 12, 23, 30);
+  const idle = { picked: 0, sent: 0, failed: 0, skipped: 0, deferred: 0, capped: 0 };
+  const complete = { start, end: start + 3600000, completed: 12, failed: 0, unfinished: 0,
+    missing: 0, unusable: 0, runsWithDeferrals: 0, totals: idle };
+  const show = async overrides => (await render({
+    read: async () => ({ state: "disabled" }), batches: async () => ({ ...complete, ...overrides }),
+  })).html.split("Scheduled email batches")[1];
+  const warning = /Check the original job and provider records before resending/;
+  for (const key of ["failed", "skipped"]) {
+    const html = await show({ totals: { ...idle, picked: 1, [key]: 1 } });
+    assert.match(html, /Provider acceptance recorded<\/dt><dd[^>]*>0</);
+    assert.match(html, warning);
+  }
+  for (const key of ["failed", "unfinished", "unusable"]) {
+    const html = await show({ completed: 11, [key]: 1 });
+    assert.match(html, /No jobs claimed in validated runs/);
+    assert.match(html, warning);
+  }
+  assert.match(await show({ completed: 0, failed: 12, totals: null }), warning);
+  assert.doesNotMatch(await show({}), warning);
+  assert.doesNotMatch(await show({ totals: { ...idle, picked: 3, sent: 1, deferred: 1, capped: 1 } }), warning);
+});
+
 test("refund workload has its own switch and rejects inconsistent or identifying rows", async t => {
   const key = "ADMIN_REFUND_WORKLOAD_ENABLED";
   const saved = process.env[key];
@@ -1235,4 +1259,29 @@ test("Stripe status distinguishes failed checks, missing coverage and disabled c
   assert.match(html, /Could not verify<[^>]+><[^>]+>2</);
   assert.match(html, /remain unverified/);
   assert.match(html, /Payouts are separate/);
+});
+
+test("cached marketplace totals keep their measurement time and flag older readings", async t => {
+  const now = Date.UTC(2027, 0, 1, 0, 3);
+  t.mock.method(Date, "now", () => now);
+  const show = async age => {
+    const { html, calls } = await render({
+      read: async () => ({ state: "disabled" }),
+      stats: { measuredAt: new Date(now - age).toISOString(), pieces: 321, makers: 0, members: 99, fulfilledOrders: 1 },
+    });
+    assert.equal(calls.filter(value => value === "public").length, 1);
+    return html.split('aria-labelledby="snapshot"')[1].split("</section>")[0];
+  };
+  const fresh = await show(299999);
+  assert.match(fresh, /Dec 31, 2026.*23:58 UTC.*>321</);
+  assert.doesNotMatch(fresh, /Older snapshot/);
+  for (const age of [300000, 12 * 3600000]) {
+    const old = await show(age);
+    assert.match(old, /Older snapshot/);
+    assert.match(old, /Reload to check/);
+    assert.ok(old.includes(new Date(now - age).toISOString()));
+    assert.match(old, />321</);
+    assert.match(old, />0</);
+    assert.doesNotMatch(old, /refreshed about every five minutes/);
+  }
 });

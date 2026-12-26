@@ -158,7 +158,7 @@ async function validateUnsubscribeRequest(req: NextRequest, mode: "json" | "html
       tokenLength: token?.length ?? 0,
     });
     if (mode === "html") {
-      return { response: htmlResponse("Invalid unsubscribe link", "This unsubscribe link is invalid or has expired.", HTTP_STATUS.BAD_REQUEST) };
+      return { response: unavailableLinkPage("invalid") };
     }
     return { response: privateJson({ ok: false, error: "Invalid unsubscribe link" }, { status: HTTP_STATUS.BAD_REQUEST }) };
   }
@@ -180,14 +180,21 @@ async function validateUnsubscribeRequest(req: NextRequest, mode: "json" | "html
   return { email, token, issuedAt };
 }
 
+function unavailableLinkPage(reason: "invalid" | "superseded") {
+  const outdated = reason === "superseded";
+  const message = outdated
+    ? 'Newer email preferences were saved, so this link no longer applies. If you have an account, you can manage notifications in <a href="/account/settings">your settings</a>.'
+    : "This unsubscribe link is invalid or has expired.";
+  return htmlDocument(
+    outdated ? "This link is out of date" : "Invalid unsubscribe link",
+    `<p style="font-size:15px;line-height:1.6;color:#55514a;margin:0;">${message}</p>
+     <p>To stop the newsletter or other optional emails, contact <a href="mailto:privacy@thegrainline.com">privacy@thegrainline.com</a>. No sign-in is required.</p>`,
+    HTTP_STATUS.BAD_REQUEST,
+  );
+}
+
 function supersededLinkResponse(mode: "html" | "json") {
-  if (mode === "html") {
-    return htmlDocument(
-      "This link is out of date",
-      `<p style="font-size:15px;line-height:1.6;color:#55514a;margin:0;">You changed your email choices after this message was sent, so this link no longer applies. You can turn emails off in <a href="/account/settings" style="color:#1c1c1a;">your settings</a>.</p>`,
-      HTTP_STATUS.BAD_REQUEST,
-    );
-  }
+  if (mode === "html") return unavailableLinkPage("superseded");
   return privateJson({ ok: false, error: "Invalid unsubscribe link" }, { status: HTTP_STATUS.BAD_REQUEST });
 }
 

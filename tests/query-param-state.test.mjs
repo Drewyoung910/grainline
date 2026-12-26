@@ -75,7 +75,8 @@ describe("query parameter parsing helpers", () => {
     const ownerAccess = readFileSync("src/lib/savedBlogPostOwnerAccess.ts", "utf8");
 
     assert.match(source, /import \{[^}]*parseBoundedPositiveIntParam[^}]*\} from "@\/lib\/queryParams";/);
-    assert.match(source, /const page = parseBoundedPositiveIntParam\(sp\.page, 1, 1000\)/);
+    assert.match(source, /const MAX_PAGE = 1000;/);
+    assert.match(source, /const page = parseBoundedPositiveIntParam\(sp\.page, 1, MAX_PAGE\)/);
     assert.match(source, /const listingPage = Math\.min\(page, Math\.max\(1, totalPages\)\)/);
     assert.match(source, /sellerOwnerSavedListingPage\([\s\S]*\(listingPage - 1\) \* PAGE_SIZE/);
     assert.match(source, /<Pagination page=\{listingPage\} totalPages=\{totalPages\} baseHref=\{tabHref\("listings"\)\} \/>/);

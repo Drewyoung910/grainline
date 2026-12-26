@@ -26,6 +26,8 @@ function draftError(value: string, limit: number) {
 export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const questionRef = React.useRef<HTMLInputElement>(null);
+  const limitRef = React.useRef<HTMLParagraphElement>(null);
+  const focusAfterChange = React.useRef(false);
   const nextKey = React.useRef(0);
   const { pending } = useFormStatus();
   const [removed, setRemoved] = React.useState<string[]>([]);
@@ -44,14 +46,22 @@ export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
   // Send incomplete drafts too so whitespace cannot silently discard an answer.
   const toAdd = [...added, ...(started ? [{ question, answer }] : [])].map((faq) => ({ question: faq.question, answer: faq.answer }));
 
+  // Adding the last FAQ swaps the fields for a limit notice. Wait until
+  // that change commits before moving focus in either direction.
+  React.useLayoutEffect(() => {
+    if (!focusAfterChange.current) return;
+    focusAfterChange.current = false;
+    (questionRef.current ?? limitRef.current)?.focus();
+  }, [added]);
+
   function add() {
     // Too long stays in the fields, where it can still be shortened.
     if (!ready || full || pending) return;
+    focusAfterChange.current = true;
     setAdded((current) => [...current, { key: nextKey.current++, question: question.trim(), answer: answer.trim() }]);
     setQuestion("");
     setAnswer("");
     changed();
-    questionRef.current?.focus();
   }
 
   return (
@@ -99,7 +109,8 @@ export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
               <button
                 type="button"
                 disabled={pending}
-                onClick={() => {
+                onClick={(event) => {
+                  focusAfterChange.current = event.detail === 0;
                   setAdded((current) => current.filter((other) => other.key !== faq.key));
                   changed();
                 }}
@@ -114,7 +125,7 @@ export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
       )}
 
       {full ? (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <p ref={limitRef} role="status" tabIndex={-1} className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           You can add up to {SELLER_FAQ_LIMIT} FAQs.
         </p>
       ) : (

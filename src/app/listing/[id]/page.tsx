@@ -50,6 +50,7 @@ import {
 } from "@/lib/sellerProfileListingDetailAccess";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { stockNotificationAvailable } from "@/lib/stockNotificationState";
+import { listingReadinessLabel } from "@/lib/listingFulfillmentDays";
 import { hasSoldOutRequiredOption } from "@/lib/listingVariantSelection";
 import { findOwnerStockNotification } from "@/lib/stockNotificationAccess";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
@@ -405,17 +406,9 @@ export default async function ListingPage({
     listing.seller.acceptingNewOrders !== false;
   const newCheckoutEnabled = marketplaceTransactionsEnabled();
 
-  // Processing time label
-  let processingLabel: string | null = null;
-  if (listing.listingType === "IN_STOCK" && !isOutOfStock && listing.shipsWithinDays != null) {
-    processingLabel = `Ships within ${listing.shipsWithinDays} day${listing.shipsWithinDays !== 1 ? "s" : ""}`;
-  } else if (listing.listingType === "MADE_TO_ORDER") {
-    if (listing.processingTimeMinDays != null && listing.processingTimeMaxDays != null) {
-      processingLabel = `Ships in ${listing.processingTimeMinDays}–${listing.processingTimeMaxDays} days`;
-    } else if (listing.processingTimeMaxDays != null) {
-      processingLabel = `Ships in up to ${listing.processingTimeMaxDays} days`;
-    }
-  }
+  const processingLabel = isOutOfStock || listing.status === "SOLD" || listing.seller.acceptingNewOrders === false
+    ? null
+    : listingReadinessLabel(listing);
 
   const productLd: Record<string, unknown> = {
     "@context": "https://schema.org",

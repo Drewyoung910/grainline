@@ -130,3 +130,56 @@ test("successful commission post preserves ordinary history when no guard entry 
   f.form.props.onPosted();
   assert.deepEqual(f.navigation, [["push", "/commission"]]);
 });
+
+for (const choice of ["local", "city", "state"]) {
+  test(`commission Cancel protects an otherwise blank draft with a ${choice} choice`, t => {
+    const originalWindow = globalThis.window;
+    let prompted = 0;
+    globalThis.window = { confirm: () => { prompted += 1; return false; } };
+    t.after(() => {
+      if (originalWindow === undefined) delete globalThis.window;
+      else globalThis.window = originalWindow;
+    });
+    const slots = [];
+    let cursor;
+    const Form = loadWithStubs("src/components/CommissionRequestForm.tsx", {
+      react: {
+        useState(initial) {
+          const index = cursor++;
+          if (!(index in slots)) slots[index] = initial;
+          return [slots[index], value => { slots[index] = value; }];
+        },
+        useRef: current => ({ current }), useId: () => "entry", useEffect: effect => effect(),
+      },
+      "@/lib/categories": { CATEGORY_VALUES: [] }, "@/lib/usStates": { US_STATES: [] },
+    }).default;
+    const page = fixture(true);
+    const nodes = node => Array.isArray(node) ? node.flatMap(nodes)
+      : node?.props ? [node, ...nodes(node.props.children)] : [];
+    const pick = value => {
+      cursor = 0;
+      return nodes(Form({ ...page.form.props, canPostLocal: choice === "local" }))
+        .find(n => n.props.value === value || n.props.id === "entry-" + value).props;
+    };
+    pick("local").onChange();
+    if (choice !== "local") {
+      pick(choice).onChange({ target: { value: choice === "city" ? "Austin" : "TX" } });
+      pick("national").onChange();
+    }
+    pick("national");
+    page.form.props.onCancel();
+    assert.equal(prompted, 1);
+    assert.deepEqual(page.navigation, []);
+    assert.ok(page.armed() > 0);
+    pick("local").onChange();
+    if (choice !== "local") {
+      assert.equal(pick(choice).value, choice === "city" ? "Austin" : "TX");
+      pick(choice).onChange({ target: { value: "" } });
+    }
+    pick("national").onChange();
+    pick("national");
+    page.form.props.onCancel();
+    assert.equal(prompted, 1);
+    assert.deepEqual(page.navigation, [["push", "/commission"]]);
+  });
+}

@@ -68,7 +68,7 @@ describe("server-action rate-limit sweep", () => {
     assert.match(page, /safeRateLimit\(listingMutationRatelimit, userId\)/);
     assert.ok(
       page.indexOf("safeRateLimit(listingMutationRatelimit, userId)") <
-        page.indexOf("const title ="),
+        page.indexOf("listingTextInput(formData)"),
       "listing edit should rate-limit before high-cost form parsing",
     );
     assert.ok(

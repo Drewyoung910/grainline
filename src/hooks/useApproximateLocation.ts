@@ -23,8 +23,15 @@ export function useApproximateLocation(onPoint: (point: ApproximatePoint) => voi
   }, [invalidate]);
 
   useEffect(() => {
+    // Same-document Back and Forward can return to the original URL
+    // before a permission answer arrives, without a pagehide.
+    const onHistory = () => {
+      if (pending.current) resetLocation();
+    };
+    window.addEventListener("popstate", onHistory);
     window.addEventListener("pagehide", resetLocation);
     return () => {
+      window.removeEventListener("popstate", onHistory);
       window.removeEventListener("pagehide", resetLocation);
       invalidate();
     };

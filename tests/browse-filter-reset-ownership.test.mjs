@@ -297,6 +297,45 @@ test("mobile reopening retires the previous location-denial feedback", t => {
   assert.deepEqual(f.alerts(), []);
 });
 
+test("settling the last Apply leaves the reopened phone sheet and its newer choices intact", t => {
+  const f = fixture(t, { mobile: true, query: "q=desk" });
+  f.click("Filters"); f.click("3 days"); f.submitMobile("50");
+  const first = params(f.navigations[0][0]).toString();
+  f.click("Filters"); f.click("7 days"); f.click("oak");
+  f.route(first);
+  assert.equal(f.input("ships")?.props.value, "7");
+  f.submitMobile("50");
+  const second = params(f.navigations[1][0]);
+  assert.equal(second.get("ships"), "7");
+  assert.equal(second.get("tag"), "oak");
+  assert.equal(second.get("q"), "desk");
+});
+
+test("a phone location request belongs to the reopened sheet until its query changes", t => {
+  const f = fixture(t, { mobile: true, query: "q=desk&rating=4" });
+  f.removeChip(["rating"]);
+  f.click("Filters"); f.click("Use my location");
+  f.route("q=desk"); f.succeed();
+  assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from you"));
+  f.click("Clear location"); f.click("Use my location");
+  f.route("q=lamp"); f.succeed(1);
+  assert.equal(f.input("ships"), undefined);
+  f.click("Filters");
+  assert.equal(f.input("q").props.value, "lamp");
+  assert.equal(f.all().some(n => n.props?.["aria-label"] === "Distance from you"), false);
+});
+
+test("a late chip removal leaves the newly opened Sort sheet until another query replaces it", t => {
+  const f = fixture(t, { mobile: true, query: "q=desk&rating=4" });
+  const sorting = () => f.all().some(n => n.props?.["aria-label"] === "Sort listings");
+  f.removeChip(["rating"]); f.click("Sort: Relevant");
+  assert.equal(sorting(), true);
+  f.route("q=desk");
+  assert.equal(sorting(), true);
+  f.route("q=lamp");
+  assert.equal(sorting(), false);
+});
+
 test("mobile active-submit errors remain visible until the draft is corrected or discarded", t => {
   const f = fixture(t, { mobile: true }); f.click("Filters"); f.submitMobile("abc");
   f.click("3 days"); assert.equal(f.alerts().length, 1);

@@ -5,15 +5,17 @@ import { isPageZoomed, useBodyScrollLock, useDialogFocus } from "@/lib/dialogFoc
 import { usePhotoViewerMotion } from "@/lib/usePhotoViewerMotion";
 
 export function ImageLightbox({
-  images,
+  images: items,
   thumbnailSize = 96,
-  itemLabel = "reference image",
+  itemLabel,
 }: {
-  images: string[];
+  images: (string | { url: string; altText: string | null })[];
   thumbnailSize?: number;
-  /** What each picture is, for the thumbnail buttons' names. */
+  /** Name for thumbnails and fallback description for images without alt text. */
   itemLabel?: string;
 }) {
+  const images = items.map((item) => typeof item === "string" ? item : item.url);
+  const descriptions = items.map((item) => typeof item === "string" ? "" : item.altText?.trim() ?? "");
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   // Match the listing viewer: retain the URL or fall back within the new set.
@@ -81,7 +83,7 @@ export function ImageLightbox({
             onClick={() => { setActiveIndex(i); setOpen(true); }}
             className="relative overflow-hidden border border-neutral-200 hover:border-neutral-400 transition-colors"
             style={{ width: thumbnailSize, height: thumbnailSize }}
-            aria-label={`Open ${itemLabel} ${i + 1}`}
+            aria-label={`Open ${itemLabel ?? "reference image"} ${i + 1}${descriptions[i] ? `, ${descriptions[i]}` : ""}`}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={url} alt="" className="w-full h-full object-cover" />
@@ -138,7 +140,7 @@ export function ImageLightbox({
             <img
               ref={photoRef}
               src={images[activeIndex]}
-              alt={`Reference ${activeIndex + 1}`}
+              alt={descriptions[activeIndex] || `${itemLabel ?? "Reference"} ${activeIndex + 1}`}
               className="max-w-full max-h-[85dvh] object-contain"
             />
             {images.length > 1 && (

@@ -10,7 +10,7 @@ import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
 import InitialsAvatar from "@/components/InitialsAvatar";
 import ProfileWorkshopUploader from "@/components/ProfileWorkshopUploader";
 import GalleryUploader from "@/components/GalleryUploader";
-import ActionForm from "@/components/ActionForm";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import type { Metadata } from "next";
 import { ListingStatus } from "@prisma/client";
 
@@ -774,12 +774,9 @@ export default async function ProfilePage({
             edge makes iOS Safari paint its toolbar area a solid colour. */}
         <div className="fixed inset-x-[6vw] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] border border-[#2C1F1A]/10 bg-[#F7F5F0]/95 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] backdrop-blur-md sm:sticky sm:inset-x-auto sm:bottom-4 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:rounded-2xl sm:px-4 sm:py-3">
           <p className="hidden text-sm text-neutral-600 sm:block">Your changes save when you press Save profile.</p>
-          <button
-            type="submit"
-            className="btn btn-primary w-full sm:w-auto"
-          >
+          <SubmitButton className="btn btn-primary w-full sm:w-auto" pendingLabel="Saving…">
             Save profile
-          </button>
+          </SubmitButton>
         </div>
       </ActionForm>
     </main>

@@ -25,7 +25,7 @@ const limits = loadWithStubs(source("src/lib/sellerProfileLimits.ts"));
 // saver, not extracted copies. Auth, rate admission, owner reads/writes and
 // cache invalidation are explicit non-live ports; this is not database-policy
 // or native form proof.
-async function fixture({ avatar = false } = {}) {
+async function fixture({ avatar = false, SubmitButton } = {}) {
   const session = { userId: "clerk-fixture" }, admission = { success: true };
   const writes = [], profileWrites = [], profileInputs = [], invalidations = [], rates = [], ownerReads = [];
   const cleared = [], expired = [];
@@ -64,7 +64,7 @@ async function fixture({ avatar = false } = {}) {
     "@clerk/nextjs/server": clerk,
     "@/lib/ensureSeller": seller,
     "@prisma/client": { ListingStatus: { ACTIVE: "ACTIVE" } },
-    "@/components/ActionForm": { default: "action-form" },
+    "@/components/ActionForm": { default: "action-form", SubmitButton },
     "./RemoveAvatarButton": { default: "remove-avatar" },
     "next/server": { after: work => work() },
     "@/lib/checkoutSessionExpiry": { expireOpenCheckoutSessionsForSeller: async ({ sellerId }) => expired.push(sellerId) },
@@ -167,10 +167,12 @@ test("FAQ preserves the owner-authority cap refusal without announcing a save", 
 function faqEditor(count = 0) {
   const faqs = Array.from({ length: count }, (_, i) => ({ id: "faq" + i, question: "Q" + i, answer: "A" + i }));
   const slots = [];
-  let index, pending = false;
+  let index, pending = false, focused = null;
+  const effects = [], refs = new Set();
   const Editor = loadWithStubs(source("src/components/ShopFaqEditor.tsx"), {
     react: {
       useRef(initial) { return slots[index++] ??= { current: initial }; },
+      useLayoutEffect(run) { effects.push(run); },
       useState(initial) {
         const i = index++;
         if (!(i in slots)) slots[i] = initial;
@@ -184,16 +186,29 @@ function faqEditor(count = 0) {
   function view() {
     index = 0;
     const tree = nodes(Editor({ faqs }));
+    for (const ref of refs) ref.current = null;
+    refs.clear();
+    const target = node => node.props.id ?? node.props.role;
+    if (!tree.some(node => target(node) === focused)) focused = null;
+    for (const node of tree) {
+      if (!node.props.ref || !target(node)) continue;
+      refs.add(node.props.ref);
+      node.props.ref.current = { focus() {
+        if (node.type === "input" || node.props.tabIndex === -1) focused = target(node);
+      } };
+    }
+    for (const run of effects.splice(0)) run();
     const button = label => tree.find(n => n.type === "button" && n.props.children === label)?.props;
     return {
       question: tree.find(n => n.props.id === "profile-faq-question")?.props,
       answer: tree.find(n => n.props.id === "profile-faq-answer")?.props,
       changes: tree.find(n => n.props.name === "faqChangesJson").props.value,
-      add: button("Add FAQ"), button,
+      add: button("Add FAQ"), button, focused,
     };
   }
   return {
     view,
+    blur() { focused = null; },
     type(question, answer) {
       view().question.onChange({ target: { value: question } });
       view().answer.onChange({ target: { value: answer } });
@@ -212,6 +227,48 @@ function faqEditor(count = 0) {
     },
   };
 }
+
+test("adding the last FAQ focuses the limit notice and removing it restores Question", () => {
+  const editor = faqEditor(limits.SELLER_FAQ_LIMIT - 1);
+  assert.equal(editor.view().focused, null);
+  editor.type("Custom maple?", "Yes");
+  editor.enter();
+  const full = editor.view();
+  assert.equal(full.question, undefined);
+  assert.equal(full.focused, "status");
+  assert.deepEqual(JSON.parse(full.changes).add, [{ question: "Custom maple?", answer: "Yes" }]);
+  full.button("Remove").onClick({ detail: 0 });
+  const next = editor.view();
+  assert.equal(next.focused, "profile-faq-question");
+  assert.equal(next.question.value, "");
+  assert.deepEqual(JSON.parse(next.changes), { add: [], remove: [] });
+});
+
+test("keyboard removal of an unsaved FAQ focuses Question without replacing the next draft", () => {
+  const editor = faqEditor();
+  editor.type("Ash?", "Yes");
+  editor.view().add.onClick();
+  assert.equal(editor.view().focused, "profile-faq-question");
+  editor.type("Cherry?", "Sometimes");
+  editor.blur();
+  editor.view().button("Remove").onClick({ detail: 0 });
+  const next = editor.view();
+  assert.equal(next.focused, "profile-faq-question");
+  assert.equal(next.question.value, "Cherry?");
+  assert.equal(next.answer.value, "Sometimes");
+  assert.deepEqual(JSON.parse(next.changes).add, [{ question: "Cherry?", answer: "Sometimes" }]);
+});
+
+test("pointer removal and initially full FAQ lists do not take focus", () => {
+  assert.equal(faqEditor(limits.SELLER_FAQ_LIMIT).view().focused, null);
+  const editor = faqEditor();
+  editor.type("Ash?", "Yes");
+  editor.enter();
+  editor.view();
+  editor.blur();
+  editor.view().button("Remove").onClick({ detail: 1 });
+  assert.equal(editor.view().focused, null);
+});
 
 test("Undo never conceals the draft using the last FAQ slot", () => {
   const editor = faqEditor(limits.SELLER_FAQ_LIMIT);
@@ -415,4 +472,27 @@ test("the Profile form refuses a normalized tagline over 140 and accepts the exa
   form.set("tagline", "½".repeat(20) + "x".repeat(80));
   assert.equal((await f.form.props.action(null, form)).ok, true);
   assert.equal(f.profileInputs[0].tagline, "1⁄2".repeat(20) + "x".repeat(80));
+});
+
+test("Save profile indicates progress until both the form and the action have settled", async () => {
+  let actionPending = false, pending = false;
+  const { SubmitButton } = loadWithStubs(source("src/components/ActionForm.tsx"), {
+    react: { ...React, useContext: () => actionPending },
+    "react-dom": { useFormStatus: () => ({ pending }) },
+    "react/jsx-runtime": jsx,
+  });
+  const { form } = await fixture({ SubmitButton });
+  const save = nodes(form).find(node => node.props?.children === "Save profile");
+  const button = () => (save.type === SubmitButton ? SubmitButton(save.props) : save).props;
+  assert.equal(button().type, "submit");
+  assert.equal(Boolean(button().disabled), false);
+  for ([pending, actionPending] of [[true, true], [false, true], [true, false]]) {
+    assert.equal(button().children, "Saving…");
+    assert.equal(button().disabled, true);
+    assert.equal(button()["aria-busy"], true);
+  }
+  pending = actionPending = false;
+  assert.equal(button().children, "Save profile");
+  assert.equal(Boolean(button().disabled), false);
+  assert.equal(button()["aria-busy"], undefined);
 });

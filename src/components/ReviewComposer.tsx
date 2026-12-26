@@ -3,6 +3,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { codePointLength } from "@/lib/textLength";
 import UploadButton from "@/components/R2UploadButton";
 import { useToast } from "@/components/Toast";
 import { uploadedFileUrl } from "@/lib/uploadedFileUrl";
@@ -62,6 +63,14 @@ export default function ReviewComposer(props: {
   const commentId = React.useId();
   const photoUrlsRef = React.useRef(photoUrls);
   const remainingPhotoSlots = Math.max(0, MAX_REVIEW_PHOTOS - photoUrls.length);
+  const photoFocus = React.useRef<{ trigger: HTMLButtonElement; index: number } | null>(null);
+  React.useEffect(() => {
+    const pending = photoFocus.current;
+    photoFocus.current = null;
+    if (!pending || (document.activeElement !== pending.trigger && document.activeElement !== document.body)) return;
+    const index = Math.min(pending.index, photoUrls.length - 1);
+    document.getElementById(index < 0 ? commentId : `${commentId}-remove-${index}`)?.focus();
+  }, [photoUrls, commentId]);
   // A refresh can change props while this draft remains mounted. Keep the
   // version and photos the buyer actually started editing until this
   // component receives a confirmed receipt for its own save.
@@ -74,7 +83,7 @@ export default function ReviewComposer(props: {
   const confirmedPostRef = React.useRef(false);
   const mountedRef = React.useRef(true);
   const [error, setError] = React.useState("");
-  const [posted, setPosted] = React.useState(false);
+  const [finished, setFinished] = React.useState(false);
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -87,8 +96,8 @@ export default function ReviewComposer(props: {
     setPhotoUrls(urls);
   }
 
-  if (posted) {
-    return <p role="status">Review posted.</p>;
+  if (finished) {
+    return <p role="status">{editing ? "Review updated." : "Review posted."}</p>;
   }
 
   // If user cannot create AND not editing, just show the info box.
@@ -99,6 +108,11 @@ export default function ReviewComposer(props: {
       </p>
     );
   }
+
+  // The API counts code points. Native maxLength counts UTF-16 units and
+  // can clip a valid review while the buyer is typing or pasting it.
+  const commentLength = codePointLength(comment);
+  const commentTooLong = commentLength > 2000;
 
   // Stars renderer (live preview while selecting)
   const stars = ratingX2 / 2;
@@ -117,6 +131,7 @@ export default function ReviewComposer(props: {
       uploadPendingRef.current ||
       confirmedPostRef.current
     ) return;
+    if (commentTooLong) return;
     if (!Number.isInteger(ratingX2) || ratingX2 < 2 || ratingX2 > 10) {
       setError("Choose a rating before posting.");
       return;
@@ -199,6 +214,10 @@ export default function ReviewComposer(props: {
         // review section. The order-detail editor has no such query state or
         // review anchor, so keep that page in place and only refresh its data.
         if (url.searchParams.get("redit") === "1") {
+          // The route may still be replacing this editor after the save
+          // settles. Do not offer a fresh draft that navigation will remove.
+          confirmedPostRef.current = true;
+          setFinished(true);
           url.searchParams.delete("redit");
           url.hash = "reviews";
           router.replace(url.pathname + url.search + url.hash);
@@ -210,7 +229,7 @@ export default function ReviewComposer(props: {
       // A confirmed create becomes read-only immediately so an old rendered
       // handler cannot post the same review again before the refresh lands.
       confirmedPostRef.current = true;
-      setPosted(true);
+      setFinished(true);
       toast("Review posted. Thanks for taking the time.", "success");
       router.refresh();
     } catch {
@@ -268,7 +287,7 @@ export default function ReviewComposer(props: {
         value={comment}
         onChange={(e) => setComment(e.target.value)}
         rows={4}
-        maxLength={2000}
+        aria-invalid={commentTooLong || undefined}
         aria-describedby={`${commentId}-count`}
         placeholder="Share details about the item, quality, fit, etc."
         className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-sm"
@@ -276,7 +295,8 @@ export default function ReviewComposer(props: {
         disabled={submitting}
       />
       <p id={`${commentId}-count`} aria-live="polite" className="-mt-1 text-right text-xs tabular-nums text-neutral-500">
-        {comment.length.toLocaleString("en-US")} / 2,000
+        {commentLength.toLocaleString("en-US")} / 2,000
+        {commentTooLong && " · Shorten your comment before saving."}
       </p>
 
       {/* Thumbs */}
@@ -289,9 +309,13 @@ export default function ReviewComposer(props: {
               {!locked && !submitting && (
                 <button
                   type="button"
+                  id={`${commentId}-remove-${i}`}
                   title="Remove"
-                  aria-label="Remove photo"
-                  onClick={() => replacePhotos(photoUrlsRef.current.filter((u) => u !== url))}
+                  aria-label={`Remove photo ${i + 1} of ${photoUrls.length}`}
+                  onClick={event => {
+                    photoFocus.current = event.detail === 0 ? { trigger: event.currentTarget, index: i } : null;
+                    replacePhotos(photoUrlsRef.current.filter((u) => u !== url));
+                  }}
                   className="absolute -top-3 -right-3 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#2C1F1A] text-white text-lg shadow-sm hover:bg-[#3A2A24] transition-colors"
                 >
                   ×
@@ -360,7 +384,7 @@ export default function ReviewComposer(props: {
         <button
           type="submit"
           className="btn btn-primary disabled:pointer-events-auto"
-          disabled={submitting || uploading || locked}
+          disabled={submitting || uploading || locked || commentTooLong}
           title={locked ? "This review is locked" : undefined}
         >
           {submitting ? (editing ? "Saving..." : "Posting...") : uploading ? "Waiting for photos…" : editing ? "Save changes" : "Post review"}

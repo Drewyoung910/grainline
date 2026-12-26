@@ -3,6 +3,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { codePointLength } from "@/lib/textLength";
 import { useToast } from "@/components/Toast";
 import { signInPathForCurrentPage } from "@/lib/signInHere";
 import RollingNumber from "@/components/RollingNumber";
@@ -138,12 +139,34 @@ export function SellerReplyForm({
   const busyRef = React.useRef(false);
   const router = useRouter();
   const replyId = React.useId();
+  const field = React.useRef<HTMLTextAreaElement>(null);
+  const trigger = React.useRef<HTMLButtonElement>(null);
+  const focusOnToggle = React.useRef(false);
+
+  function showReply(next: boolean) {
+    if (loading || busyRef.current) return;
+    focusOnToggle.current = true;
+    setOpen(next);
+  }
+
+  React.useEffect(() => {
+    if (focusOnToggle.current) {
+      focusOnToggle.current = false;
+      (open ? field.current : trigger.current)?.focus();
+    } else if (open && error && !loading && document.activeElement === document.body) {
+      // Disabling Post can drop focus. Leave another field's focus alone.
+      field.current?.focus();
+    }
+  }, [open, loading, error]);
 
   if (!canReply) return null;
   if (posted) return <p role="status" className="text-sm text-neutral-700">Reply posted.</p>;
 
+  const replyLength = codePointLength(text);
+  const replyTooLong = replyLength > 2000;
+
   async function submit() {
-    if (!text.trim() || loading || busyRef.current || uncertain) return;
+    if (!text.trim() || loading || busyRef.current || uncertain || replyTooLong) return;
     busyRef.current = true;
     setError("");
     setLoading(true);
@@ -174,30 +197,41 @@ export function SellerReplyForm({
   }
 
   return open ? (
-    <div className="mt-2 w-full space-y-2">
+    <div
+      className="mt-2 w-full space-y-2"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (loading || busyRef.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+        showReply(false);
+      }}
+    >
       <label htmlFor={replyId} className="block text-sm font-medium text-neutral-700">
         Your public reply
       </label>
       <textarea
         id={replyId}
+        ref={field}
         rows={3}
-        disabled={loading || uncertain}
+        disabled={loading}
+        readOnly={uncertain}
         value={text}
-        maxLength={2000}
+        aria-invalid={replyTooLong || undefined}
         onChange={(e) => setText(e.target.value)}
-        aria-describedby={`${replyId}-rules ${replyId}-count`}
+        aria-describedby={`${replyId}-rules ${replyId}-count${error ? ` ${replyId}-error` : ""}`}
         className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-base sm:text-sm"
         placeholder="Thank the buyer or answer their comment…"
       />
       <p id={`${replyId}-rules`} className="text-xs text-neutral-600">
         You can post one public reply. You can’t edit it afterward, and the buyer can no longer edit their review.
       </p>
-      {error && <p role="alert" className="text-sm text-red-800 wrap-anywhere">{error}</p>}
+      {error && <p id={`${replyId}-error`} role="alert" className="text-sm text-red-800 wrap-anywhere">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={submit}
-          disabled={loading || uncertain || !text.trim()}
+          disabled={loading || uncertain || !text.trim() || replyTooLong}
           aria-busy={loading || undefined}
           className="btn btn-primary btn-sm"
         >
@@ -205,24 +239,26 @@ export function SellerReplyForm({
         </button>
         <button
           type="button"
-          onClick={() => setOpen(false)}
+          onClick={() => showReply(false)}
           disabled={loading}
           className="btn btn-secondary btn-sm"
         >
           Close
         </button>
         <span id={`${replyId}-count`} aria-live="polite" className="ml-auto text-xs text-neutral-500">
-          {text.length}/2000
+          {replyLength.toLocaleString("en-US")} / 2,000
+          {replyTooLong && " · Shorten your reply before posting."}
         </span>
       </div>
     </div>
   ) : (
     <button
       type="button"
-      onClick={() => setOpen(true)}
+      ref={trigger}
+      onClick={() => showReply(true)}
       className="inline-flex items-center rounded-full bg-[#EFEAE0] hover:bg-[#E3DCCB] px-3 py-1 text-xs font-medium text-neutral-800 transition-colors"
     >
-      {text.trim() ? "Continue reply" : "Reply as maker"}
+      {uncertain ? "View unconfirmed reply" : text.trim() ? "Continue reply" : "Reply as maker"}
     </button>
   );
 }

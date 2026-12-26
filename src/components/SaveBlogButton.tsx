@@ -46,7 +46,7 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
     setLoading(true);
     const method = next ? "POST" : "DELETE";
     try {
-      const res = await fetch(`/api/blog/${encodeURIComponent(slug)}/save`, { method });
+      const res = await fetch(`/api/blog/${encodeURIComponent(slug)}/save`, { method, redirect: "error" });
       if (res.status === 401) {
         setSaved(!next);
         if (trigger.isConnected && window.location.href === page) router.push(signInPathForCurrentPage());
@@ -57,7 +57,7 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
         error?: unknown;
       } | null;
       if (res.ok) {
-        if (data?.saved !== next) {
+        if (res.status !== 200 || res.redirected || data?.saved !== next || data.error != null) {
           setSaved(!next);
           toast("Couldn’t confirm the change. Refresh to check your saved posts.", "error");
           return;

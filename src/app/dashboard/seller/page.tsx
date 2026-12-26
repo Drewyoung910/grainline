@@ -114,7 +114,7 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   const shippingFlatRateCents = flatRateResult.value;
   const freeShippingResult = parseOptionalMoneyField(
     formData.get("freeShippingOver"),
-    "Free shipping over",
+    "Free shipping threshold",
     MAX_SELLER_SHIPPING_MONEY_CENTS,
   );
   if (!freeShippingResult.ok) return freeShippingResult;
@@ -494,18 +494,23 @@ export default async function SellerSettingsPage({
           </div>
 
           <div>
-            <label htmlFor="seller-free-shipping-over" className="block text-sm font-medium text-neutral-700 mb-1">Free shipping over ($)</label>
+            <label htmlFor="seller-free-shipping-over" className="block text-sm font-medium text-neutral-700 mb-1">Free shipping threshold ($)</label>
             <input
               id="seller-free-shipping-over"
               type="text"
               inputMode="decimal"
               pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
               name="freeShippingOver"
+              aria-describedby="seller-free-shipping-help"
               autoComplete="off"
               defaultValue={currentRow?.freeShippingOverCents != null ? (currentRow.freeShippingOverCents / 100).toFixed(2) : ""}
               className={inputClass}
               placeholder="e.g. 50.00"
             />
+            <p id="seller-free-shipping-help" className="mt-1 text-xs text-neutral-500">
+              Your flat rate drops to $0 when the item subtotal from your shop reaches this amount.
+              With live rates on, the threshold applies only to the backup flat rate.
+            </p>
           </div>
 
           <div className="flex items-center gap-2">
@@ -679,8 +684,8 @@ export default async function SellerSettingsPage({
             { type: "NEW_BLOG_COMMENT", label: "Blog comments", desc: "When someone comments on your blog post" },
             { type: "LISTING_APPROVED", label: "Listing approved", desc: "When a listing passes review and goes live" },
             { type: "LISTING_REJECTED", label: "Listing rejected", desc: "When a listing needs changes before it can go live" },
-            { type: "VERIFICATION_APPROVED", label: "Verification approved", desc: "When a Guild application is approved" },
-            { type: "VERIFICATION_REJECTED", label: "Verification rejected", desc: "When a Guild application or badge is rejected or revoked" },
+            { type: "VERIFICATION_APPROVED", label: "Guild approvals and reinstatements", desc: "When your application is approved or your Guild Member badge is reinstated" },
+            { type: "VERIFICATION_REJECTED", label: "Guild warnings, rejections and revocations", desc: "When your Guild Master badge is at risk, your application is rejected or your badge is revoked" },
             { type: "LOW_STOCK", label: "Low stock", desc: "When an in-stock listing is running low" },
             { type: "LISTING_FLAGGED_BY_USER", label: "Listing reports", desc: "When a report about one of your listings is received" },
             { type: "ACCOUNT_WARNING", label: "Account warnings", desc: "Important account notices from Grainline" },
@@ -705,8 +710,8 @@ export default async function SellerSettingsPage({
           {([
             { type: "EMAIL_CUSTOM_ORDER", label: "Custom order updates", desc: "Email for custom order requests and ready-to-purchase custom listings" },
             { type: "EMAIL_NEW_REVIEW", label: "New reviews", desc: "Email when a buyer leaves a review" },
-            { type: "EMAIL_VERIFICATION_APPROVED", label: "Verification approved", desc: "Email when a Guild application is approved" },
-            { type: "EMAIL_VERIFICATION_REJECTED", label: "Verification rejected", desc: "Email when a Guild application or badge is rejected or revoked" },
+            { type: "EMAIL_VERIFICATION_APPROVED", label: "Email about Guild approvals and reinstatements", desc: "When your application is approved or your Guild Member badge is reinstated" },
+            { type: "EMAIL_VERIFICATION_REJECTED", label: "Email about Guild warnings, rejections and revocations", desc: "When your Guild Master badge is at risk, your application is rejected or your badge is revoked" },
           ] satisfies Array<{ type: NotificationPreferenceKey; label: string; desc: string }>).map((r) => (
             <div key={r.type} className="flex items-center justify-between py-3 border-b border-neutral-100 last:border-0">
               <div>

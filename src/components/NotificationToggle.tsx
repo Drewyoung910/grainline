@@ -3,7 +3,7 @@ import { useRef, useState, type MouseEvent } from "react";
 import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import { useToast } from "@/components/Toast";
 import { signInPathForCurrentPage } from "@/lib/signInHere";
-import type { NotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
+import { isAlwaysOnInAppPreferenceKey, type NotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
 
 export function NotificationToggle({
   type,
@@ -20,15 +20,16 @@ export function NotificationToggle({
   const [loading, setLoading] = useState(false);
   const saving = useRef(false);
   const { toast } = useToast();
+  const required = isAlwaysOnInAppPreferenceKey(type);
 
   async function toggle(event: MouseEvent<HTMLButtonElement>) {
-    if (saving.current) return;
+    if (saving.current || (required && enabled)) return;
     const trigger = event.currentTarget;
     const page = window.location.href;
     saving.current = true;
     setLoading(true);
     const newValue = !enabled;
-    setEnabled(newValue); // optimistic
+    if (!required) setEnabled(newValue);
     try {
       const res = await fetch("/api/account/notifications/preferences", {
         method: "POST",
@@ -47,7 +48,9 @@ export function NotificationToggle({
         setEnabled(enabled);
         toast(!res.ok && typeof data?.error === "string" ? data.error
           : "Couldn’t confirm this change. Refresh to check your settings.", "error");
+        return;
       }
+      if (required) setEnabled(true);
     } catch {
       setEnabled(enabled);
       toast("Couldn’t confirm this change. Refresh to check your settings.", "error");
@@ -55,6 +58,22 @@ export function NotificationToggle({
       saving.current = false;
       setLoading(false);
     }
+  }
+
+  if (required) {
+    return enabled ? (
+      <span role="status" className="shrink-0 text-xs text-neutral-500">Always on</span>
+    ) : (
+      <button
+        type="button"
+        disabled={loading}
+        onClick={toggle}
+        aria-label={`Turn on permanently. ${label} in app cannot be turned off again.`}
+        className="btn btn-secondary btn-sm max-w-32 shrink-0"
+      >
+        {loading ? "Saving…" : "Turn on permanently"}
+      </button>
+    );
   }
 
   return (

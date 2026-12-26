@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TipTapLink from "@tiptap/extension-link";
 import TipTapImage from "@tiptap/extension-image";
 import { Markdown } from "tiptap-markdown";
+import { useActionFormPending } from "@/components/ActionForm";
+import { useFormUploadBusy } from "@/hooks/useFormUploadBusy";
 import { useToast } from "@/components/Toast";
 import { validateUploadFile, validateUploadSelection } from "@/lib/uploadRules";
 import { shrinkLargeImageForRouteUpload } from "@/hooks/useR2Upload";
@@ -58,8 +60,23 @@ export default function MarkdownToolbar({
   ariaLabel = "Rich text editor",
 }: Props) {
   const { toast } = useToast();
+  const saving = useActionFormPending();
+  const [uploading, setUploading] = useState(false);
+  const imageButton = useFormUploadBusy<HTMLButtonElement>(uploading);
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
+  const linkButton = useRef<HTMLButtonElement>(null);
+  const linkInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (showLinkInput) linkInput.current?.focus();
+  }, [showLinkInput]);
+
+  function cancelLink() {
+    setShowLinkInput(false);
+    setLinkUrl("");
+    linkButton.current?.focus();
+  }
+
   const editor = useEditor({
     extensions: [
       StarterKit,
@@ -219,6 +236,7 @@ export default function MarkdownToolbar({
         <button
           type="button"
           title="Link"
+          ref={linkButton}
           onClick={() => {
             setShowLinkInput((open) => !open);
             setLinkUrl(editor.getAttributes("link").href ?? "");
@@ -233,16 +251,27 @@ export default function MarkdownToolbar({
         {showLinkInput && (
           // Not a <form>: this sits inside the post's own form, and a nested
           // form's submit can reach the outer one instead of applying the link.
-          <div className="flex items-center gap-1" role="group" aria-label="Link">
+          <div
+            className="flex items-center gap-1"
+            role="group"
+            aria-label="Link"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              event.preventDefault();
+              event.stopPropagation();
+              cancelLink();
+            }}
+          >
             <label className="sr-only" htmlFor="markdown-link-url">
               Link URL
             </label>
             <input
               id="markdown-link-url"
+              ref={linkInput}
               value={linkUrl}
               onChange={(event) => setLinkUrl(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                 // Enter applies the link; it must not submit the post.
                 event.preventDefault();
                 if (linkUrl.trim()) applyLink();
@@ -274,10 +303,7 @@ export default function MarkdownToolbar({
             <button
               type="button"
               className="h-8 rounded-md border border-neutral-300 px-2 text-xs text-neutral-700 hover:bg-neutral-100"
-              onClick={() => {
-                setShowLinkInput(false);
-                setLinkUrl("");
-              }}
+              onClick={cancelLink}
             >
               Cancel
             </button>
@@ -286,16 +312,22 @@ export default function MarkdownToolbar({
         <button
           type="button"
           title="Image"
+          ref={imageButton}
+          disabled={saving || uploading}
+          aria-busy={uploading || undefined}
           onClick={() => {
             const input = document.createElement("input");
             input.type = "file";
             input.accept = "image/*";
             input.onchange = async () => {
               const file = input.files?.[0];
-              if (!file) return;
+              // The file picker can return after Save or after leaving the editor.
+              if (!file || !imageButton.current || imageButton.current.disabled) return;
+              setUploading(true);
               try {
                 validateUploadSelection("blogImage", file, 0);
                 const upload = await shrinkLargeImageForRouteUpload(file);
+                if (!imageButton.current) return;
                 validateUploadFile("blogImage", upload, 0);
 
                 const form = new FormData();
@@ -317,21 +349,25 @@ export default function MarkdownToolbar({
                 if (!publicUrl) {
                   throw new Error("Image upload returned an invalid URL.");
                 }
+                if (!imageButton.current) return;
                 editor.chain().focus().setImage({ src: publicUrl }).run();
               } catch (error) {
+                if (!imageButton.current) return;
                 toast(
                   error instanceof Error
                     ? error.message
                     : "Image upload failed. Check the file size and format, then try again.",
                   "error",
                 );
+              } finally {
+                setUploading(false);
               }
             };
             input.click();
           }}
           className={btnClass(false)}
         >
-          Image
+          {uploading ? "Uploading…" : "Image"}
         </button>
         <button
           type="button"

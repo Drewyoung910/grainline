@@ -43,3 +43,23 @@ export function listingProcessingWindowError(
     ? "Processing time minimum cannot exceed the maximum."
     : null;
 }
+
+// These estimates cover preparation. Checkout determines which delivery
+// options are available. Callers hide estimates for unavailable pieces.
+export function listingReadinessLabel(listing: {
+  listingType: string;
+  shipsWithinDays: number | null;
+  processingTimeMinDays: number | null;
+  processingTimeMaxDays: number | null;
+}) {
+  const made = listing.listingType === "MADE_TO_ORDER";
+  if (!made && listing.listingType !== "IN_STOCK") return null;
+  const min = made ? listing.processingTimeMinDays : null;
+  const max = made ? listing.processingTimeMaxDays : listing.shipsWithinDays;
+  if (max == null || !Number.isSafeInteger(max) || max < MIN_LISTING_FULFILLMENT_DAYS ||
+    max > MAX_LISTING_FULFILLMENT_DAYS) return null;
+  const duration = max === 1 ? "1 day" : `${max} days`;
+  if (min == null) return `Ready within ${duration}`;
+  if (!Number.isSafeInteger(min) || min < MIN_LISTING_FULFILLMENT_DAYS || min > max) return null;
+  return min === max ? `Ready in ${duration}` : `Ready in ${min}–${max} days`;
+}

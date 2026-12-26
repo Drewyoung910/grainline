@@ -388,6 +388,7 @@ export default async function ReviewsSection({
 
               {editing ? (
                 <ReviewComposer
+                  key={mine.id}
                   listingId={listingId}
                   canReview={true}
                   hasReview={true}
@@ -436,7 +437,7 @@ export default async function ReviewsSection({
                     )}
                     {mine.photos.length > 0 && (
                       <div className="mt-2">
-                        <ImageLightbox images={mine.photos.map((p) => p.url)} itemLabel="review photo" />
+                        <ImageLightbox images={mine.photos.map(({ url, altText }) => ({ url, altText }))} itemLabel="review photo" />
                       </div>
                     )}
                     {mine.sellerReply && (
@@ -456,6 +457,7 @@ export default async function ReviewsSection({
           ) : (
             // No review yet → show composer if eligible
             <ReviewComposer
+              key={JSON.stringify([listingId, meId])}
               listingId={listingId}
               canReview={canCreate}
               hasReview={false}
@@ -565,7 +567,7 @@ export default async function ReviewsSection({
                           <div className="mt-2">
                             <ImageLightbox
                               itemLabel="review photo"
-                              images={r.photos.map((p) => p.url)}
+                              images={r.photos.map(({ url, altText }) => ({ url, altText }))}
                             />
                           </div>
                         )}
@@ -573,6 +575,8 @@ export default async function ReviewsSection({
                         <div className="mt-3 space-y-2">
                           <div className="flex items-center gap-3">
                             <HelpfulButton
+                              // A changing public count must not unlock this viewer's pending vote.
+                              key={JSON.stringify(meId)}
                               reviewId={r.id}
                               initialCount={r.helpfulCount}
                               initiallyVoted={votedReviewIds.has(r.id)}

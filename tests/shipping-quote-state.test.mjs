@@ -101,6 +101,25 @@ describe("shipping quote state helpers", () => {
     assert.equal(legacyDefault.configuredRate, null);
   });
 
+  it("describes the exact item subtotal where a flat rate becomes free, including backup rates", () => {
+    for (const useCalculatedShipping of [false, true]) {
+      const quote = itemsSubtotalCents => resolveSellerCheckoutShippingPolicy({
+        useCalculatedShipping, flatRateCents: 700, freeShippingOverCents: 5000, itemsSubtotalCents,
+      });
+      assert.equal(quote(4999).configuredRate.amountCents, 700);
+      assert.equal(quote(5000).configuredRate.amountCents, 0);
+      assert.equal(quote(5001).configuredRate.amountCents, 0);
+      assert.equal(quote(5000).useCalculatedShipping, useCalculatedShipping);
+    }
+    const settings = readFileSync("src/app/dashboard/seller/page.tsx", "utf8");
+    assert.match(settings, />Free shipping threshold \(\$\)<\/label>/);
+    assert.match(settings, /name="freeShippingOver"[^>]*aria-describedby="seller-free-shipping-help"/);
+    assert.match(settings, /id="seller-free-shipping-help"[^>]*>[^<]*item subtotal from your shop reaches this amount/);
+    for (const text of [settings, readFileSync("src/app/seller-handbook/page.tsx", "utf8")]) {
+      assert.match(text.replace(/\s+/g, " "), /threshold applies only to the backup flat rate/i);
+    }
+  });
+
   it("does not treat a standalone free threshold or malformed seller money as a shipping mode", () => {
     const standaloneFree = resolveSellerCheckoutShippingPolicy({
       useCalculatedShipping: false,

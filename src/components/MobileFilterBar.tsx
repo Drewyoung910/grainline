@@ -1,7 +1,6 @@
 "use client";
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   CATEGORY_LABELS,
@@ -40,7 +39,6 @@ function choicePillClass(active: boolean) {
 }
 
 export default function MobileFilterBar({ popularTags }: { popularTags: string[] }) {
-  const routeQuery = useSearchParams().toString();
   const { query: pendingQuery, navigateQuery } = useBrowsePendingQuery();
   const searchParams = React.useMemo(() => new URLSearchParams(pendingQuery), [pendingQuery]);
   const baseId = React.useId();
@@ -81,14 +79,13 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   // (Back, Forward, another filter) voids it, so a late answer can't replace
   // the location now in the URL with coordinates from before.
   const geoRequestRef = React.useRef(0);
-  const geoSearchKey = routeQuery;
   React.useEffect(() => {
     geoRequestRef.current += 1;
     setLocating(false);
     return () => {
       geoRequestRef.current += 1;
     };
-  }, [geoSearchKey]);
+  }, [pendingQuery]);
   // Closing the sheet discards its draft, so a late answer must not fill the
   // next one.
   React.useEffect(() => {
@@ -156,14 +153,15 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     return () => media.removeEventListener("change", onChange);
   }, []);
 
-  // Re-sync geo state and close sheets when URL changes (e.g. after Apply or sort click)
+  // The sheet opens on the latest requested query. A matching URL commit
+  // must not discard a draft started after Apply or a chip removal.
   React.useEffect(() => {
-    const committed = new URLSearchParams(routeQuery);
-    setGeoLat(committed.get("lat") ?? "");
-    setGeoLng(committed.get("lng") ?? "");
+    const next = new URLSearchParams(pendingQuery);
+    setGeoLat(next.get("lat") ?? "");
+    setGeoLng(next.get("lng") ?? "");
     setMobileOpen(false);
     setSortOpen(false);
-  }, [routeQuery]);
+  }, [pendingQuery]);
 
   const currentCategory = normalizeBrowseCategory(searchParams.get("category")) ?? "";
   const requestedType = searchParams.get("type");

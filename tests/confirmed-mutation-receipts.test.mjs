@@ -251,7 +251,8 @@ async function bookmark(t, respond, initialSaved = false) {
   });
   const currentTarget = { isConnected: true };
   const state = stateHooks();
-  const feedback = [], visits = [];
+  const feedback = [], visits = [], changes = [];
+  state.hooks.useContext = () => (...args) => changes.push(args);
   const request = t.mock.method(globalThis, "fetch", respond);
   const Button = loadWithStubs("src/components/SaveBlogButton.tsx", {
     react: state.hooks,
@@ -266,7 +267,7 @@ async function bookmark(t, respond, initialSaved = false) {
   }).default;
   const render = () => state.rerender(() => Button({ slug: "maker/story", initialSaved }));
   const submit = render().props.onClick;
-  return { render, click: () => submit({ currentTarget }), request, visits, feedback, currentTarget, location };
+  return { render, click: () => submit({ currentTarget }), request, visits, feedback, changes, currentTarget, location };
 }
 
 test("saved posts accept only the requested server-confirmed state", async (t) => {
@@ -282,6 +283,26 @@ test("saved posts accept only the requested server-confirmed state", async (t) =
 });
 
 for (const initial of [false, true]) {
+  for (const [kind, response] of [
+    ["contradictory", saved => Response.json({ saved, error: "Rejected" })],
+    ["accepted", saved => Response.json({ saved }, { status: 202 })],
+    ["redirected", saved => ({ ok: true, status: 200, redirected: true, json: async () => ({ saved }) })],
+  ]) {
+    test(`post ${initial ? "removal" : "save"} with ${kind} response leaves Saved unchanged until confirmed`, async t => {
+      let first = true;
+      const f = await bookmark(t, async () => first ? response(!initial) : Response.json({ saved: !initial }), initial);
+      await f.click();
+      assert.equal(f.render().props["aria-pressed"], initial);
+      assert.deepEqual(f.changes, []);
+      assert.equal(f.feedback.at(-1)[1], "error");
+      assert.equal(f.request.mock.calls[0].arguments[1].redirect, "error");
+      first = false;
+      await f.click();
+      assert.equal(f.render().props["aria-pressed"], !initial);
+      assert.deepEqual(f.changes, [["maker/story", !initial]]);
+    });
+  }
+
   for (const next of ["left", "reopened", "stayed"]) {
     test(`late sign-in on post ${initial ? "removal" : "save"} respects the active page (${next})`, async t => {
       const pending = Promise.withResolvers();

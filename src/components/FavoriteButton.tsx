@@ -9,6 +9,7 @@ import {
   useState,
   useTransition,
   type CSSProperties,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -76,8 +77,12 @@ export default function FavoriteButton({
     return () => window.removeEventListener(FAVORITE_CHANGED_EVENT, onChange);
   }, [listingId]);
 
-  const toggle = () => {
+  const toggle = (event: MouseEvent<HTMLButtonElement>) => {
     if (isPending || pendingRef.current) return;
+    const trigger = event.currentTarget;
+    const page = new URL(window.location.href);
+    const returnPath = page.pathname + page.search + page.hash;
+    const stillHere = () => trigger.isConnected && window.location.href === page.href;
     pendingRef.current = true;
 
     const next = !saved;
@@ -89,15 +94,15 @@ export default function FavoriteButton({
         const res = next
           ? await fetch("/api/favorites", {
               method: "POST",
+              redirect: "error",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ listingId }),
             })
-          : await fetch(`/api/favorites/${listingId}`, { method: "DELETE" });
+          : await fetch(`/api/favorites/${listingId}`, { method: "DELETE", redirect: "error" });
 
         if (res.status === 401) {
           setSaved(confirmedSaved.current);
-          const url = new URL(window.location.href);
-          router.push(signInPathForRedirect(url.pathname + url.search));
+          if (stillHere()) router.push(signInPathForRedirect(returnPath));
           return;
         }
 
@@ -107,15 +112,19 @@ export default function FavoriteButton({
           const data = await res.json().catch(() => null) as { error?: string; code?: string } | null;
           console.error("Favorite failed:", data?.error ?? res.statusText);
           if (data?.code === "TERMS_NOT_ACCEPTED") {
-            router.push(acceptTermsPathForRedirect(
-              window.location.pathname + window.location.search,
-            ));
+            if (stillHere()) router.push(acceptTermsPathForRedirect(returnPath));
             return;
           }
           toast(favoriteErrorMessage(res.status, data?.code), "error");
           return;
         }
 
+        const receipt = await res.json().catch(() => null);
+        if (res.status !== 200 || res.redirected || receipt?.ok !== true || receipt.error != null) {
+          setSaved(confirmedSaved.current);
+          toast("Couldn’t confirm the change. Refresh to check your saved items.", "error");
+          return;
+        }
         confirmedSaved.current = next;
         toast(next ? "Saved to favorites." : "Removed from favorites.", "success");
         reportManagementChange?.(listingId, next);

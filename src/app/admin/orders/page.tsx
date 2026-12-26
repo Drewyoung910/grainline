@@ -61,9 +61,9 @@ export default async function AllOrdersPage({
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Buyer</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Seller</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Total</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Quoted Ship</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Actual Ship</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Status</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Shipping quote</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Buyer shipping</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Fulfillment</th>
                   <th scope="col" className="px-4 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>

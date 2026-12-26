@@ -531,6 +531,21 @@ describe("buyer order progress", async () => {
     assert.equal(orderIsPickup({ shippingTitle: "UPS Ground", fulfillmentStatus: "PENDING" }), false);
   });
 
+  for (const [fulfillmentStatus, current] of [["SHIPPED", "Shipped"], ["DELIVERED", "Delivered"]]) {
+    it(`keeps ${fulfillmentStatus} progress when a legacy rate title mentions pickup`, () => {
+      const steps = orderProgressSteps({ fulfillmentStatus, shippingTitle: "Parcel Pickup Point" });
+      assert.equal(steps.find(step => step.state === "current").label, current);
+      assert.deepEqual(steps.map(step => step.label), ["Ordered", "Preparing", "Shipped", "Delivered"]);
+    });
+  }
+
+  it("keeps recorded pickup milestones even if the rate sounds like shipping", () => {
+    for (const [fulfillmentStatus, current] of [["READY_FOR_PICKUP", "Ready for pickup"], ["PICKED_UP", "Picked up"]]) {
+      const steps = orderProgressSteps({ fulfillmentStatus, shippingTitle: "Ground" });
+      assert.equal(steps.find(step => step.state === "current").label, current);
+    }
+  });
+
   it("treats a missing or unknown status as still being made", () => {
     assert.equal(states({})[1], "Preparing:current");
     assert.equal(states({ fulfillmentStatus: "SOMETHING_NEW" })[1], "Preparing:current");

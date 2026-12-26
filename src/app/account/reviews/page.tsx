@@ -96,14 +96,14 @@ export default async function MyReviewsPage({
                     {new Date(r.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}
                   </span>
                   <span className="text-xs text-neutral-300">·</span>
-                  <DeleteOwnReviewButton reviewId={r.id} updatedAt={r.updatedAt.toISOString()} />
+                  <DeleteOwnReviewButton reviewId={r.id} updatedAt={r.updatedAt.toISOString()} listingTitle={r.listing.title} />
                 </div>
                 {r.comment && (
                   <p className="text-sm text-neutral-600 mt-1 line-clamp-3">{r.comment}</p>
                 )}
                 {r.photos.length > 0 && (
                   <div className="mt-2">
-                    <ImageLightbox images={r.photos.map((photo) => photo.url)} itemLabel="review photo" />
+                    <ImageLightbox images={r.photos.map(({ url, altText }) => ({ url, altText }))} itemLabel="review photo" />
                   </div>
                 )}
                 {r.sellerReply && (

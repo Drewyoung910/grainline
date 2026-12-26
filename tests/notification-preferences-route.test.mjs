@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import * as viewer from "../src/lib/renderedAccountPrecondition.ts";
 import * as origin from "../src/lib/requestOriginGuard.ts";
@@ -97,4 +98,84 @@ test("a stale or unidentified settings page cannot reactivate another account's 
   assert.equal((await post("EMAIL_SELLER_BROADCAST", true)).status, 200);
   assert.equal(state.updates.length, 1);
   assert.deepEqual(state.clears, ["a@example.com"]);
+});
+
+function preferenceButton(t, type, label, viewerId = "clerk") {
+  const subject = fixture();
+  const previous = { fetch: globalThis.fetch, window: globalThis.window };
+  const requests = [], errors = [], slots = [];
+  let i, nextResponse;
+  globalThis.window = { location: { href: "https://example.test/account/settings" } };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "/api/account/notifications/preferences");
+    const body = JSON.parse(init.body);
+    requests.push(body.enabled);
+    return nextResponse ?? subject.post(body.type, body.enabled, init.headers[viewer.RENDERED_ACCOUNT_HEADER]);
+  };
+  t.after(() => {
+    globalThis.fetch = previous.fetch;
+    if (previous.window === undefined) delete globalThis.window;
+    else globalThis.window = previous.window;
+  });
+  const { NotificationToggle } = loadWithStubs("src/components/NotificationToggle.tsx", {
+    react: {
+      useRef(initial) { return slots[i++] ??= { current: initial }; },
+      useState(initial) {
+        const j = i++;
+        if (!(j in slots)) slots[j] = initial;
+        return [slots[j], value => { slots[j] = value; }];
+      },
+    },
+    "@/lib/notificationPreferenceKeys": { isAlwaysOnInAppPreferenceKey },
+    "@/lib/renderedAccountPrecondition": viewer,
+    "@/components/Toast": { useToast: () => ({ toast: message => errors.push(message) }) },
+  });
+  function view() {
+    i = 0;
+    return NotificationToggle({ type, label, viewerId, enabled: false });
+  }
+  return {
+    view, requests, errors, writes: subject.state.updates,
+    click(response) { nextResponse = response; return view().props.onClick?.({ currentTarget: { isConnected: true } }); },
+  };
+}
+
+for (const [type, label] of [["ORDER_SHIPPED", "Shipped orders"], ["PAYOUT_FAILED", "Payouts"]]) {
+  test(type + " discloses a one-way restoration and becomes Always on after confirmation", async t => {
+    const f = preferenceButton(t, type, label);
+    const initial = f.view();
+    const saving = f.click();
+    const pending = f.view();
+    await saving;
+    await f.click();
+    assert.deepEqual(f.requests, [true], "the UI cannot offer a prohibited disable");
+    assert.deepEqual(f.writes.map(row => row.enabled), [true]);
+    assert.match(initial.props["aria-label"], /cannot be turned off/i);
+    assert.equal(pending.props.disabled, true);
+    assert.equal(pending.props.children, "Saving…");
+    assert.equal(f.view().props.role, "status");
+    assert.equal(f.view().props.children, "Always on");
+    assert.deepEqual(f.errors, []);
+  });
+}
+
+test("a missing receipt or changed account never confirms a required notice", async t => {
+  const f = preferenceButton(t, "ORDER_SHIPPED", "Shipped orders", "previous");
+  for (const response of [Response.json({}), Response.json({ ok: true, error: "Invalid" }), undefined]) {
+    await f.click(response);
+    assert.equal(f.view().props.children, "Turn on permanently");
+    assert.equal(f.view().props.disabled, false);
+  }
+  assert.equal(f.errors.length, 3);
+  assert.deepEqual(f.writes, []);
+});
+
+test("the ordinary optional switch keeps both directions", async t => {
+  const f = preferenceButton(t, "NEW_FAVORITE", "A saved listing");
+  await f.click();
+  assert.equal(f.view().props["aria-checked"], true);
+  await f.click();
+  assert.equal(f.view().props["aria-checked"], false);
+  assert.deepEqual(f.requests, [true, false]);
+  assert.deepEqual(f.writes.map(row => row.enabled), [true, false]);
 });

@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as jsonLd from "../src/lib/json-ld.ts";
 import * as choices from "../src/lib/listingVariantSelection.ts";
+import * as fulfillment from "../src/lib/listingFulfillmentDays.ts";
 import * as money from "../src/lib/money.ts";
 import * as urls from "../src/lib/publicPaths.ts";
 import * as pagination from "../src/lib/queryParams.ts";
@@ -14,7 +15,7 @@ function nodes(tree) {
   return tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 }
 
-async function renderRatings(piece, otherPieces = []) {
+async function renderRatings(piece, otherPieces = [], { listing, seller } = {}) {
   const shop = [...piece, ...otherPieces];
   const average = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const prisma = {
@@ -43,6 +44,7 @@ async function renderRatings(piece, otherPieces = []) {
     "@/lib/db": { prisma },
     "@/lib/json-ld": jsonLd,
     "@/lib/listingVariantSelection": choices,
+    "@/lib/listingFulfillmentDays": fulfillment,
     "@/lib/money": money,
     "@/lib/publicPaths": urls,
     "@/lib/queryParams": pagination,
@@ -50,10 +52,10 @@ async function renderRatings(piece, otherPieces = []) {
     "@/lib/listingVisibility": { canViewListingDetail: () => true, isPublicListingDetail: () => true },
     "@/lib/listingDetailAccess": { listingActorDetailSource: () => ({
       id: "desk", sellerId: "shop", title: "Desk", stockQuantity: 1, status: "ACTIVE",
-      listingType: "IN_STOCK", priceCents: 20000, currency: "usd", photos: [], variantGroups: [], tags: [],
+      listingType: "IN_STOCK", priceCents: 20000, currency: "usd", photos: [], variantGroups: [], tags: [], ...listing,
     }) },
     "@/lib/sellerProfileListingDetailAccess": { sellerListingDetailProfile: () => ({
-      id: "shop", displayName: "Fixture shop", userId: "maker", ownerAccountActive: true,
+      id: "shop", displayName: "Fixture shop", userId: "maker", ownerAccountActive: true, ...seller,
     }) },
     "@/lib/blocks": { getBlockedUserIdsFor: () => new Set() },
     "@/lib/marketplaceTransactionGate": {
@@ -81,6 +83,7 @@ async function renderRatings(piece, otherPieces = []) {
     purchase: renderToStaticMarkup(React.createElement(panel, tree.find((node) => node.type === "panel").props)),
     reviews: renderToStaticMarkup(await reviews(tree.find((node) => node.type === "reviews").props)),
     aggregate: product.aggregateRating,
+    details: tree.filter(node => node.type === "dd").map(node => node.props.children),
   };
 }
 
@@ -178,3 +181,32 @@ for (const page of ["home", "browse"]) {
     assert.deepEqual(stars(html), { label: "4.9", fill: 98 });
   });
 }
+
+test("listing details and purchase panel keep the maker's upper bound without promising shipping", async () => {
+  for (const [listing, label] of [
+    [{ shipsWithinDays: 5 }, "Ready within 5 days"],
+    [{ listingType: "MADE_TO_ORDER", processingTimeMaxDays: 1 }, "Ready within 1 day"],
+    [{ listingType: "MADE_TO_ORDER", processingTimeMinDays: 1, processingTimeMaxDays: 1 }, "Ready in 1 day"],
+    [{ listingType: "MADE_TO_ORDER", processingTimeMinDays: 2, processingTimeMaxDays: 6 }, "Ready in 2–6 days"],
+  ]) {
+    const { purchase, details } = await renderRatings([], [], { listing, seller: { allowLocalPickup: true } });
+    assert.ok(purchase.includes(label), purchase);
+    assert.ok(details.includes(label));
+  }
+});
+
+test("paused makers and unavailable pieces have no public processing estimate", async () => {
+  for (const [listing, acceptingNewOrders] of [
+    [{ shipsWithinDays: 7 }, false],
+    [{ listingType: "MADE_TO_ORDER", processingTimeMaxDays: 7 }, false],
+    [{ status: "SOLD_OUT", stockQuantity: 4, shipsWithinDays: 7 }, true],
+    [{ status: "SOLD_OUT", listingType: "MADE_TO_ORDER", processingTimeMaxDays: 7 }, true],
+    [{ status: "SOLD", isPrivate: true, listingType: "MADE_TO_ORDER", processingTimeMaxDays: 7 }, true],
+    [{ stockQuantity: 0, shipsWithinDays: 7 }, true],
+    [{ listingType: "MADE_TO_ORDER", processingTimeMaxDays: 7,
+      variantGroups: [{ id: "wood", options: [{ id: "oak", inStock: false }] }] }, true],
+  ]) {
+    const { purchase, details } = await renderRatings([], [], { listing, seller: { acceptingNewOrders } });
+    assert.doesNotMatch(purchase + details.join(" "), /Ready (within|in)|Ships (within|in)/);
+  }
+});

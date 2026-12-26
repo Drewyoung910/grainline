@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { ensureSeller } from "@/lib/ensureSeller";
 import { verifyFirstPartyMediaUrlPairsForUser } from "@/lib/uploadPersistenceVerification";
-import { sanitizeRichText, sanitizeText, truncateText } from "@/lib/sanitize";
+import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { sendCustomOrderReadyLink } from "@/lib/customOrderReadyLink";
 import { sellerFacingUserLabel } from "@/lib/sellerFacingUser";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
@@ -21,7 +21,7 @@ import { ListingStatus } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingCreationPhotos } from "@/lib/listingPhotoInput";
-import { listingCategoryInput, listingInventoryInput } from "@/lib/listingFormInput";
+import { listingCategoryInput, listingInventoryInput, listingTextInput } from "@/lib/listingFormInput";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
 import { listingCreateRatelimit, safeRateLimit } from "@/lib/ratelimit";
@@ -109,8 +109,9 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
     throw error;
   }
 
-  const title = truncateText(sanitizeText(String(formData.get("title") ?? "").trim()), 150);
-  const description = truncateText(sanitizeRichText(String(formData.get("description") ?? "").trim()), 5000);
+  const text = listingTextInput(formData, { includeMetaDescription: false });
+  if (!text.ok) return text;
+  const { title, description } = text.value;
   const priceCents = parseMoneyInputToCents(formData.get("price"));
 
   if (!title || priceCents === null || priceCents <= 0) {

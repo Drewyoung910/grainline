@@ -12,7 +12,7 @@ import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
 import TagsInput from "@/components/TagsInput";
 import { ListingStatus, type ListingType } from "@prisma/client";
-import { sanitizeText, sanitizeRichText, truncateText } from "@/lib/sanitize";
+import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingEditBlockReason } from "@/lib/listingEditState";
 import {
@@ -20,6 +20,7 @@ import {
   listingCategoryInput,
   listingInventoryInput,
   listingTagsInput,
+  listingTextInput,
   listingVariantInput,
 } from "@/lib/listingFormInput";
 import { parseMoneyInputToCents } from "@/lib/money";
@@ -191,8 +192,9 @@ async function updateListing(
   const sellerCore = await sellerOwnerCore(actor.id);
   if (!sellerCore) return { ok: false, error: "Not allowed" };
 
-  const title = truncateText(sanitizeText(String(formData.get("title") ?? "").trim()), 150);
-  const description = truncateText(sanitizeRichText(String(formData.get("description") ?? "").trim()), 5000);
+  const text = listingTextInput(formData);
+  if (!text.ok) return text;
+  const { title, description, metaDescription } = text.value;
   const priceCents = parseMoneyInputToCents(formData.get("price"));
 
   // Tags
@@ -240,9 +242,6 @@ async function updateListing(
   if (!processingTimeMaxDaysResult.ok) return processingTimeMaxDaysResult;
   const processingTimeMinDays = processingTimeMinDaysResult.value;
   const processingTimeMaxDays = processingTimeMaxDaysResult.value;
-
-  // Meta description
-  const metaDescription = truncateText(sanitizeText(String(formData.get("metaDescription") ?? "").trim()), 160) || null;
 
   // Materials (comma-separated string converted to an array)
   const materialsResult = parseListingMaterials(String(formData.get("materials") ?? ""));

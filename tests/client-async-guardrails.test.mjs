@@ -357,7 +357,7 @@ describe("client async guardrails", () => {
     assert.match(reviews, /catch \{[\s\S]*?setUncertain\(true\);[\s\S]*?Refresh before voting again/);
     assert.match(reviews, /catch \{[\s\S]*?setUncertain\(true\);[\s\S]*?Check the review before posting again/);
     assert.match(reviews, /if \(busyRef\.current \|\| loading \|\| uncertain\) return/);
-    assert.match(reviews, /disabled=\{loading \|\| uncertain \|\| !text\.trim\(\)\}/);
+    assert.match(reviews, /disabled=\{loading \|\| uncertain \|\| !text\.trim\(\) \|\| replyTooLong\}/);
   });
 
   it("keeps review and staff actions recoverable after network failures", () => {

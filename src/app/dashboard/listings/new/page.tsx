@@ -7,7 +7,7 @@ import { after } from "next/server";
 import { ensureSeller } from "@/lib/ensureSeller";
 import { sendFirstListingCongratsIfFirst } from "@/lib/firstListingEmail";
 import { listingCreateRatelimit, safeRateLimit } from "@/lib/ratelimit";
-import { sanitizeText, sanitizeRichText, truncateText } from "@/lib/sanitize";
+import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { verifyFirstPartyMediaUrlPairsForUser } from "@/lib/uploadPersistenceVerification";
 import { fanOutListingToFollowers } from "@/lib/followerListingNotifications";
 import { maybeGrantFoundingMaker } from "@/lib/foundingMaker";
@@ -26,6 +26,7 @@ import {
   listingCategoryInput,
   listingInventoryInput,
   listingTagsInput,
+  listingTextInput,
   listingVariantInput,
 } from "@/lib/listingFormInput";
 import { parseMoneyInputToCents } from "@/lib/money";
@@ -82,8 +83,9 @@ async function createListing(_prevState: unknown, formData: FormData) {
     return { ok: false, error: PUBLISH_REQUIRES_ACTIVE_SHOP_MESSAGE };
   }
 
-  const title = truncateText(sanitizeText(String(formData.get("title") ?? "").trim()), 150);
-  const description = truncateText(sanitizeRichText(String(formData.get("description") ?? "").trim()), 5000);
+  const text = listingTextInput(formData);
+  if (!text.ok) return text;
+  const { title, description, metaDescription } = text.value;
   const priceCents = parseMoneyInputToCents(formData.get("price"));
 
   // Photos
@@ -102,9 +104,6 @@ async function createListing(_prevState: unknown, formData: FormData) {
     return { ok: false, error: verifiedPhotoPairs.error };
   }
   const photoPairs = verifiedPhotoPairs.pairs;
-
-  // Meta description
-  const metaDescription = truncateText(sanitizeText(String(formData.get("metaDescription") ?? "").trim()), 160) || null;
 
   // Materials (comma-separated string converted to an array)
   const materialsResult = parseListingMaterials(String(formData.get("materials") ?? ""));

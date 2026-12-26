@@ -106,7 +106,8 @@ export default function CommissionRequestForm({
   }
 
   const dirty = Boolean(
-    title || description || category || budgetMin || budgetMax || timeline || referenceImageUrls.length > 0 || uploading,
+    title || description || category || budgetMin || budgetMax || timeline || referenceImageUrls.length > 0 || uploading ||
+    scope === "local" || localCity || localState,
   );
   React.useEffect(() => {
     onDirtyChange?.(dirty);

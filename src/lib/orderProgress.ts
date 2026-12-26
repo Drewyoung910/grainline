@@ -13,6 +13,7 @@ const STATUS_INDEX: Record<string, number> = {
 };
 
 export function orderIsPickup(input: { shippingTitle?: string | null; fulfillmentStatus?: string | null }): boolean {
+  if (input.fulfillmentStatus === "SHIPPED" || input.fulfillmentStatus === "DELIVERED") return false;
   return (
     input.fulfillmentStatus === "READY_FOR_PICKUP"
     || input.fulfillmentStatus === "PICKED_UP"

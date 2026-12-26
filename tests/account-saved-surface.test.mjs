@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const accountPage = readFileSync(
   new URL("../src/app/account/page.tsx", import.meta.url),
@@ -12,6 +15,37 @@ const routeSkeletons = readFileSync(
 );
 
 describe("account saved items surface", () => {
+  for (const [tab, destination] of [["listings", "/browse"], ["posts", "/blog"], ["following", "/map"]]) {
+    it(`the empty ${tab} view describes current visibility and offers a way back`, async () => {
+      const kind = tab === "following" ? "following" : "saved";
+      const provider = ({ children }) => children;
+      const section = kind === "saved" ? "SavedManagementSection" : "FollowingManagementSection";
+      const path = `src/app/account/${kind}/${section}`;
+      const management = loadWithStubs(path + ".tsx", {
+        "next/navigation": { useRouter: () => ({}) },
+        "@/components/FavoriteButton": { FavoriteManagementProvider: provider },
+        "@/components/SaveBlogButton": { BlogSaveManagementProvider: provider },
+        "@/components/FollowButton": { FollowManagementProvider: provider },
+        "@/app/account/_components/managementCollectionState": loadWithStubs("src/app/account/_components/managementCollectionState.ts"),
+      });
+      const Page = loadWithStubs(`src/app/account/${kind}/page.tsx`, {
+        "next/link": { default: props => createElement("a", props) },
+        "@clerk/nextjs/server": { auth: async () => ({ userId: "buyer" }) },
+        "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
+        "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "buyer" }) },
+        "@/lib/queryParams": { parseBoundedPositiveIntParam: () => 1 },
+        "@/lib/sellerSavedListingAccess": { sellerOwnerSavedListingCount: () => 0, sellerOwnerSavedListingPage: () => [] },
+        "@/lib/savedBlogPostOwnerAccess": { countVisibleOwnerSavedBlogPosts: () => 0, ownerSavedBlogPostPageRows: () => [] },
+        "@/lib/sellerFollowAccess": { sellerOwnerFollowingCount: () => 0, sellerOwnerFollowingPage: () => [] },
+        [`@/app/account/${kind}/${section}`]: management,
+      }).default;
+      const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ tab }) }));
+      assert.match(html, /to show right now/);
+      assert.doesNotMatch(html, /yet|Updating/);
+      assert.ok(html.includes(`href="${destination}"`));
+    });
+  }
+
   it("uses the shared scroll fade with compact floating listing details", () => {
     assert.match(accountPage, /import ScrollFadeRow from "@\/components\/ScrollFadeRow"/);
     assert.match(accountPage, /<ScrollFadeRow className="-mx-1 overflow-x-auto px-1">/);

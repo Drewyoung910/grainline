@@ -234,6 +234,82 @@ test("short and long private listings can both grow to the custom form limits an
   }
 });
 
+async function loadCreateAction(kind) {
+  const writes = [];
+  const Page = loadWithStubs(`src/app/dashboard/listings/${kind}/page.tsx`, {
+    "@prisma/client": { ListingStatus },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "@/lib/ensureSeller": { ensureSeller: () => ({
+      me: { id: "maker" }, seller: { id: "shop", userId: "maker", chargesEnabled: true, vacationMode: false },
+    }) },
+    "@/lib/userRelationshipAccess": { userConversationParticipants: () => [] },
+    "@/lib/conversationMessageAuthority": {
+      getActorConversation: () => ({ id: "thread", userAId: "maker", userBId: "buyer" }),
+      startActorConversation: () => ({ conversationId: "thread" }),
+      findLatestActorCustomOrderRequest: () => null,
+    },
+    "@/lib/listingOwnerAccess": {
+      // Stop at the write boundary before any review or notification.
+      createListingOwner: (_userId, input) => { writes.push(input); return null; },
+    },
+    "@/lib/uploadPersistenceVerification": { verifyFirstPartyMediaUrlPairsForUser: ({ urls }) =>
+      ({ ok: true, pairs: urls.map(url => ({ url, originalUrl: null })) }) },
+    "@/lib/listingPhotoInput": await import("../src/lib/listingPhotoInput.ts"),
+    "@/lib/listingFulfillmentDays": fulfillmentDays,
+    "@/lib/listingPrice": listingPrice,
+    "@/lib/listingMaterials": listingMaterials,
+    "@/lib/listingPackageInput": listingPackageInput,
+    "@/lib/listingFormInput": listingInput,
+    "@/lib/listingVariants": listingVariants,
+    "@/lib/money": money,
+    "@/lib/sanitize": sanitize,
+    "@/lib/categories": { CATEGORY_VALUES: [] },
+  }).default;
+  const tree = await Page({ searchParams: Promise.resolve({ conversationId: "thread", buyerId: "buyer" }) });
+  const { action } = findNode(tree, node => typeof node.props?.action === "function").props;
+  return { action, writes };
+}
+
+for (const [name, limit, label] of [
+  ["title", 150, /title/i],
+  ["description", 5000, /description/i],
+  ["metaDescription", 160, /meta description/i],
+]) {
+  // The form's counter accepts this length. Normalizing ½ adds two code points,
+  // so a silent cut would change the width from 120 to 1.
+  const suffix = " Width 120";
+  const full = "A ½-inch top ".padEnd(limit - suffix.length, "a") + suffix;
+  const corrected = full.slice(2);
+  test(`editing a private listing keeps the final dimension in ${name}`, async () => {
+    const { action, field, contentUpdates, reviewedTitles } = await loadEditAction({
+      listing: { ...baseListing, isPrivate: true },
+    });
+    assert.match(field(name), new RegExp(`maxLength="${limit}"`, "i"));
+    const result = await action(null, formWith({ ...validForm, [name]: full })).catch(error => error);
+    assert.deepEqual(contentUpdates.map(input => input[name].slice(-12)), []);
+    assert.deepEqual(reviewedTitles, []);
+    assert.equal(result.ok, false);
+    assert.match(result.error, label);
+    await assert.rejects(action(null, formWith({ ...validForm, [name]: corrected })), /edit\?saved=1/);
+    assert.equal(contentUpdates[0][name], corrected.normalize("NFKC"));
+  });
+
+  const kind = name === "metaDescription" ? "new" : "custom";
+  test(`the ${kind} form refuses a normalized ${name} that would lose its final dimension`, async () => {
+    const { action, writes } = await loadCreateAction(kind);
+    const fields = kind === "new"
+      ? { ...validForm, saveAsDraft: "true", imageUrls: "synthetic" }
+      : { ...validForm, conversationId: "thread", reservedForUserId: "buyer" };
+    const result = await action(null, formWith({ ...fields, [name]: full }));
+    assert.deepEqual(writes.map(input => input[name].slice(-12)), []);
+    assert.equal(result.ok, false);
+    assert.match(result.error, label);
+    await action(null, formWith({ ...fields, [name]: corrected }));
+    assert.equal(writes[0][name], corrected.normalize("NFKC"));
+  });
+}
+
 test("ordinary listing edits keep the standard limits", async () => {
   const { field } = await loadEditAction({ listing: baseListing });
   assert.match(field("title"), /<input [^>]*maxLength="100"/i);

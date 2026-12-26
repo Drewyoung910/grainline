@@ -54,7 +54,13 @@ describe("maker map source guard (#291)", () => {
     assert.match(map, /Boolean\(map\.getSource\("sellers"\)\) && map\.isSourceLoaded\("sellers"\)/);
     // Every isSourceLoaded call is the guarded one inside sellersSourceReady.
     assert.equal(map.match(/map\.isSourceLoaded\(/g)?.length, 1);
-    assert.match(map, /if \(!sellersSourceReady\(\)\) return;/);
+    // A resize may still update the keyboard stops for existing markers.
+    // No source query is allowed until the ready check has returned true.
+    assert.match(map, /function updateMarkers\(\) \{\s*if \(!sellersSourceReady\(\)\) return updatePinTabStops\(\);\s*const features = map\.querySourceFeatures\("sellers",/);
+    assert.equal(map.match(/map\.querySourceFeatures\(/g)?.length, 1);
+    const pinUpdates = map.slice(map.indexOf("function updatePinTabStops()"), map.indexOf("function updateMarkers()"));
+    assert.match(pinUpdates, /if \(!markers\.size\) return;/);
+    assert.doesNotMatch(pinUpdates, /map\.(?:getSource|querySourceFeatures|isSourceLoaded)\(/);
     assert.match(map, /e\.sourceId === "sellers" && sellersSourceReady\(\)/);
   });
 });

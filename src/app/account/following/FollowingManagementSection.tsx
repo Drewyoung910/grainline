@@ -32,6 +32,10 @@ export default function FollowingManagementSection({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const [refreshing, startRefresh] = React.useTransition();
+  const refresh = React.useCallback(() => {
+    startRefresh(() => router.refresh());
+  }, [router, startRefresh]);
   const [removedSellerIds, setRemovedSellerIds] = React.useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -66,8 +70,8 @@ export default function FollowingManagementSection({
       next.add(sellerProfileId);
       return next;
     });
-    router.refresh();
-  }, [router]);
+    refresh();
+  }, [refresh]);
 
   return (
     <FollowManagementProvider onFollowingChange={onFollowingChange}>
@@ -75,9 +79,19 @@ export default function FollowingManagementSection({
         {collection.showEmpty ? (
           <div aria-live="polite">{emptyState}</div>
         ) : collection.showRefreshing ? (
-          <div className="card-section p-10 text-center text-neutral-500" aria-live="polite">
-            Updating followed makers…
-          </div>
+          <>
+            <div className="card-section px-5 py-10 text-center text-neutral-600" aria-live="polite">
+              {refreshing ? "Updating followed makers…" : (
+                <>
+                  <p>There are no more followed makers on this page.</p>
+                  <button type="button" className="btn btn-secondary btn-sm mt-4" onClick={refresh}>
+                    Refresh followed makers
+                  </button>
+                </>
+              )}
+            </div>
+            {pagination}
+          </>
         ) : (
           <>
             <ul className="space-y-3">{children}</ul>

@@ -1,12 +1,36 @@
 import type { Category } from "@prisma/client";
 import { CATEGORY_VALUES } from "./categories.ts";
 import { parseJsonArrayField } from "./formJson.ts";
-import { sanitizeText } from "./sanitize.ts";
+import { sanitizeRichText, sanitizeText } from "./sanitize.ts";
+import { codePointLength } from "./textLength.ts";
 import { MAX_MANUAL_STOCK_QUANTITY } from "./stockMutationState.ts";
 import { DEFAULT_MAX_TAGS, normalizeTags } from "./tags.ts";
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 type ListingType = "MADE_TO_ORDER" | "IN_STOCK";
+
+// Apply the storage bounds after normalization. A fraction such as ½ can
+// expand and push a measurement off the end of an otherwise valid input.
+export function listingTextInput(
+  form: FormData,
+  { includeMetaDescription = true } = {},
+): Result<{ title: string; description: string; metaDescription: string | null }> {
+  const title = sanitizeText(String(form.get("title") ?? "").trim());
+  const description = sanitizeRichText(String(form.get("description") ?? "").trim());
+  const metaDescription = includeMetaDescription
+    ? sanitizeText(String(form.get("metaDescription") ?? "").trim()) || null
+    : null;
+  for (const [label, value, limit] of [
+    ["Title", title, 150],
+    ["Description", description, 5000],
+    ["Meta description", metaDescription, 160],
+  ] as const) {
+    if (value && codePointLength(value) > limit) {
+      return { ok: false, error: `${label} must fit within ${limit} characters. Some characters expand when saved.` };
+    }
+  }
+  return { ok: true, value: { title, description, metaDescription } };
+}
 
 // The empty option deliberately clears this optional field. Missing,
 // duplicated or unknown values are damaged transport, not the same choice.

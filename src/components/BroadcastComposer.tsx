@@ -11,9 +11,24 @@ type Broadcast = {
   recipientCount: number;
 };
 
-function broadcastErrorMessage(data: { error?: string; nextAvailableAt?: string } | null) {
-  const base = data?.error ?? "Failed to send";
-  if (!data?.nextAvailableAt) return base;
+async function readHistoryPage(response: Response): Promise<{ broadcasts: Broadcast[]; total: number }> {
+  if (!response.ok) throw new Error("Broadcast history request failed");
+  const data = await response.json();
+  if (!Array.isArray(data?.broadcasts) || !Number.isSafeInteger(data.total) || data.total < 0 ||
+      !data.broadcasts.every((row: Broadcast) => typeof row?.id === "string" && row.id.trim() &&
+        typeof row.message === "string" && typeof row.sentAt === "string" && Number.isFinite(Date.parse(row.sentAt)) &&
+        Number.isSafeInteger(row.recipientCount) && row.recipientCount >= 0)) {
+    throw new Error("Invalid broadcast history");
+  }
+  return data;
+}
+
+const UNCONFIRMED_UPDATE = "We couldn't confirm that update. Check your shop page before sending again.";
+
+function broadcastErrorMessage(data: { error?: unknown; nextAvailableAt?: unknown } | null) {
+  if (typeof data?.error !== "string" || !data.error.trim()) return UNCONFIRMED_UPDATE;
+  const base = data.error;
+  if (typeof data.nextAvailableAt !== "string") return base;
   const next = new Date(data.nextAvailableAt);
   if (Number.isNaN(next.getTime())) return base;
   return `${base} Next available: ${next.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
@@ -42,7 +57,7 @@ export default function BroadcastComposer({
   const [message, setMessage] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const sendingRef = React.useRef(false);
-  const [sent, setSent] = React.useState(false);
+  const [historyRevision, setHistoryRevision] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
   const [sentNotice, setSentNotice] = React.useState<string | null>(null);
   const [sellersOnly, setSellersOnly] = React.useState(false);
@@ -52,6 +67,7 @@ export default function BroadcastComposer({
   const [historyTotal, setHistoryTotal] = React.useState(0);
   const [historyPage, setHistoryPage] = React.useState(1);
   const [loadingOlder, setLoadingOlder] = React.useState(false);
+  const [olderFailed, setOlderFailed] = React.useState(false);
   // Pages are offsets into newest-first history. A send adds a row at the
   // top and reloads page 1; an older page requested before that would then
   // skip a row, so each reload cancels it.
@@ -63,20 +79,19 @@ export default function BroadcastComposer({
     historyGenerationRef.current += 1;
     olderAbortRef.current?.abort();
     setLoadingOlder(false);
+    setOlderFailed(false);
     setLoadingHistory(true);
     setHistoryPage(1);
     fetch("/api/seller/broadcast", {
       signal: controller.signal, headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
     })
-      .then((r) => {
-        if (!r.ok) throw new Error("Broadcast history request failed");
-        return r.json();
-      })
-      .then((data: { broadcasts: Broadcast[]; total?: number }) => {
+      .then(readHistoryPage)
+      .then(({ broadcasts, total }) => {
         if (controller.signal.aborted) return;
+        if (broadcasts.length === 0 && total > 0) throw new Error("Broadcast history changed");
         setHistoryFailed(false);
-        setBroadcasts(data.broadcasts ?? []);
-        setHistoryTotal(typeof data.total === "number" ? data.total : (data.broadcasts ?? []).length);
+        setBroadcasts(broadcasts);
+        setHistoryTotal(total);
       })
       .catch((error) => {
         if (!controller.signal.aborted && !(error instanceof DOMException && error.name === "AbortError")) {
@@ -87,7 +102,11 @@ export default function BroadcastComposer({
         if (!controller.signal.aborted) setLoadingHistory(false);
       });
     return () => controller.abort();
-  }, [sent, viewerId]);
+  }, [historyRevision, viewerId]);
+
+  function reloadHistory() {
+    setHistoryRevision((value) => value + 1);
+  }
 
   // History loads ten at a time; "Show older" appends the next page.
   async function loadOlder() {
@@ -101,17 +120,17 @@ export default function BroadcastComposer({
       const res = await fetch(`/api/seller/broadcast?page=${next}`, {
         signal: controller.signal, headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
       });
-      if (!res.ok) throw new Error("Older updates request failed");
-      const data: { broadcasts?: Broadcast[]; total?: number } = await res.json();
+      const data = await readHistoryPage(res);
       if (generation !== historyGenerationRef.current) return;
+      setOlderFailed(false);
       setBroadcasts((current) => {
         const seen = new Set((current ?? []).map((b) => b.id));
-        return [...(current ?? []), ...(data.broadcasts ?? []).filter((b) => !seen.has(b.id))];
+        return [...(current ?? []), ...data.broadcasts.filter((b) => !seen.has(b.id))];
       });
-      if (typeof data.total === "number") setHistoryTotal(data.total);
+      setHistoryTotal(data.total);
       setHistoryPage(next);
     } catch {
-      if (generation === historyGenerationRef.current) setError("Older updates could not be loaded. Try again.");
+      if (generation === historyGenerationRef.current) setOlderFailed(true);
     } finally {
       if (generation === historyGenerationRef.current) setLoadingOlder(false);
     }
@@ -131,21 +150,22 @@ export default function BroadcastComposer({
         headers: { "Content-Type": "application/json", [RENDERED_ACCOUNT_HEADER]: viewerId },
         body: JSON.stringify({ message, sellersOnly }),
       });
+      const data = await res.json().catch(() => null) as {
+        broadcastId?: unknown; recipientCount?: unknown; error?: unknown; nextAvailableAt?: unknown;
+      } | null;
       if (!res.ok) {
-        const data = await res.json().catch(() => null) as { error?: string; nextAvailableAt?: string } | null;
-        setError(broadcastErrorMessage(data));
+        setError(res.status >= 500 ? UNCONFIRMED_UPDATE : broadcastErrorMessage(data));
         return;
       }
-      const data = await res.json().catch(() => null) as { broadcastId?: unknown; recipientCount?: unknown } | null;
-      if (typeof data?.broadcastId !== "string" || !data.broadcastId.trim()) {
-        setError("We couldn't confirm that update. Check your shop page before sending again.");
+      if (typeof data?.broadcastId !== "string" || !data.broadcastId.trim() || data.error != null) {
+        setError(UNCONFIRMED_UPDATE);
         return;
       }
       setMessage("");
       setSentNotice(broadcastSentMessage(data));
-      setSent((v) => !v); // toggle to trigger useEffect reload
+      reloadHistory();
     } catch {
-      setError("We couldn't confirm that update. Check your shop page before sending again.");
+      setError(UNCONFIRMED_UPDATE);
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -225,7 +245,12 @@ export default function BroadcastComposer({
       {loadingHistory ? (
         <p className="text-sm text-neutral-500">Loading history…</p>
       ) : historyFailed ? (
-        <p className="text-sm text-neutral-500">Past updates could not be loaded. Refresh to try again.</p>
+        <div className="space-y-2">
+          <p role="alert" className="text-sm text-red-600">Past updates could not be loaded.</p>
+          <button type="button" onClick={reloadHistory} className="btn btn-secondary btn-sm">
+            Retry history
+          </button>
+        </div>
       ) : broadcasts && broadcasts.length > 0 ? (
         <div className="space-y-3">
           <h3 className="text-sm font-medium text-neutral-700">Past updates</h3>
@@ -241,6 +266,7 @@ export default function BroadcastComposer({
               </li>
             ))}
           </ul>
+          {olderFailed && <p role="alert" className="text-sm text-red-600">Older updates could not be loaded. Try again.</p>}
           {broadcasts.length < historyTotal && (
             <button
               type="button"

@@ -16,6 +16,7 @@ import {
 } from "@/lib/orderPaymentPresentation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
+import { titleImpliesLocalPickup } from "@/lib/shippingRateBounds";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
 import type { Metadata } from "next";
 import { Suspense } from "react";
@@ -82,7 +83,7 @@ function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
   return formatCurrencyCents(cents, currency);
 }
 
-function StatusBadge({ status }: { status: FulfillmentStatus }) {
+function StatusBadge({ status, preparationOnly }: { status: FulfillmentStatus; preparationOnly: boolean }) {
   const styles: Record<FulfillmentStatus, string> = {
     PENDING:          "bg-amber-100 text-amber-800",
     READY_FOR_PICKUP: "bg-blue-100 text-blue-800",
@@ -92,7 +93,7 @@ function StatusBadge({ status }: { status: FulfillmentStatus }) {
   };
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${styles[status]}`}>
-      {fulfillmentStatusLabel(status, { audience: "seller" })}
+      {fulfillmentStatusLabel(status, { audience: "seller", pickup: preparationOnly })}
     </span>
   );
 }
@@ -199,9 +200,10 @@ async function SalesContent({
   if (historyCursor && (page > totalPages || (groupTotal > 0 && orders.length === 0))) {
     redirect(salesHref(group));
   }
-  // An order can arrive or leave a tab between the counts and the page read.
-  // Trust the rows and omit stale counts when the first page contradicts them.
-  const showCounts = historyCursor !== null || orders.length === Math.min(groupTotal, PAGE_SIZE);
+  // Counts can change between reads. On a bookmark even a fresh count
+  // can disagree with the old page number because the boundary stays fixed.
+  const expectedRows = Math.min(groupTotal - (page - 1) * PAGE_SIZE, PAGE_SIZE);
+  const showCounts = orders.length === expectedRows;
   const nowMs = Date.now();
   const refundOutcomes = await sellerRefundOutcomes(
     me.id,
@@ -279,7 +281,10 @@ async function SalesContent({
                 paymentState,
                 status,
               );
-              // Only unshipped, still-payable orders carry a ship-by promise.
+              // The list has a rate title but no fulfillment method. Use neutral
+              // preparation wording for pickup and missing titles, never a handoff instruction.
+              const preparationOnly = status === "PENDING" &&
+                (!o.shippingTitle?.trim() || titleImpliesLocalPickup(o.shippingTitle));
               const shipBy: Date | null =
                 "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !suppressActiveFulfillment && !refundHold
                   ? o.shipBy
@@ -299,7 +304,7 @@ async function SalesContent({
                         </Link>
                         {refundHold ? (
                           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">On hold</span>
-                        ) : suppressActiveFulfillment ? <RefundedBadge /> : <StatusBadge status={status} />}
+                        ) : suppressActiveFulfillment ? <RefundedBadge /> : <StatusBadge status={status} preparationOnly={preparationOnly} />}
                         {o.sellerNotesPresent && (
                           <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
                             Notes
@@ -316,8 +321,10 @@ async function SalesContent({
                       </div>
                       {shipBy && (
                         <div className={`text-xs font-medium ${shipLate ? "text-red-700" : "text-neutral-700"}`}>
-                          {shipLate ? "Late: was due " : "Ship by "}
-                          <LocalDate date={shipBy} dateOnly />
+                          {preparationOnly
+                            ? (shipLate ? "Preparation was due " : "Ready by ")
+                            : (shipLate ? "Late: was due " : "Ship by ")}
+                          <LocalDate date={shipBy} />
                         </div>
                       )}
                     </div>
@@ -377,6 +384,12 @@ async function SalesContent({
           </ul>
 
           {/* Pagination */}
+          {historyCursor && !showCounts && (
+            <p className="text-sm text-neutral-600">
+              This page no longer matches the order count.{" "}
+              <Link href={salesHref(group)} className="underline">View the latest orders</Link>
+            </p>
+          )}
           {showCounts && <div className="flex items-center justify-between text-sm text-neutral-500">
             <span>
               {groupTotal} order{groupTotal !== 1 ? "s" : ""} · Page {page} of {totalPages}

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import {
   MAX_LISTING_FULFILLMENT_DAYS,
   MIN_LISTING_FULFILLMENT_DAYS,
   listingProcessingWindowError,
+  listingReadinessLabel,
   parseListingFulfillmentDays,
 } from "../src/lib/listingFulfillmentDays.ts";
 
@@ -67,3 +70,32 @@ test("database rejects new out-of-range ships-within values", () => {
   assert.match(migration, /NOT VALID/u);
   assert.match(migration, /VALIDATE CONSTRAINT "Listing_ships_within_days_valid_chk"/u);
 });
+
+test("public readiness keeps upper bounds distinct from exact times and ranges", () => {
+  const made = (min, max) => listingReadinessLabel({
+    listingType: "MADE_TO_ORDER", processingTimeMinDays: min, processingTimeMaxDays: max, shipsWithinDays: 12,
+  });
+  assert.equal(made(null, 7), "Ready within 7 days");
+  assert.equal(made(1, 1), "Ready in 1 day");
+  assert.equal(made(2, 7), "Ready in 2–7 days");
+  for (const [min, max] of [[1, null], [0, 7], [8, 7], [2, 366], [1.2, 3]]) {
+    assert.equal(made(min, max), null);
+  }
+  assert.equal(listingReadinessLabel({
+    listingType: "IN_STOCK", shipsWithinDays: 1, processingTimeMinDays: 2, processingTimeMaxDays: 5,
+  }), "Ready within 1 day");
+});
+
+for (const page of ["seller-handbook", "help/shipping-and-returns"]) {
+  test(`${page} describes both a preparation range and an upper bound using listing wording`, () => {
+    const Page = loadWithStubs(`src/app/${page}/page.tsx`, { "next/link": { default: "a" } }).default;
+    const text = renderToStaticMarkup(Page()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    for (const minimum of [14, null]) {
+      const example = listingReadinessLabel({
+        listingType: "MADE_TO_ORDER", shipsWithinDays: null,
+        processingTimeMinDays: minimum, processingTimeMaxDays: 21,
+      });
+      assert.ok(example && text.includes(example), example);
+    }
+  });
+}

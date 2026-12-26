@@ -996,7 +996,7 @@ function actionFixture() {
   }
   render();
   return {
-    city, title, revision, optedIn, events, toasts, render,
+    form, city, title, revision, optedIn, events, toasts, render,
     get dirty() { return guard.isDirty(); },
     pending(value) { pending = value; render(); },
     busy(busy) { form.dispatchEvent(new CustomEvent("grainline:upload-busy", { detail: { id: "photo", busy } })); },
@@ -1461,4 +1461,201 @@ test("newest order first and delayed orders both use their own verified payment"
   });
   assert.match(delayed.text, /couldn’t load/);
   assert.doesNotMatch(delayed.text, /CENTS/);
+});
+
+function inlineImageFixture() {
+  const f = actionFixture(), runtime = hooks(), errors = [];
+  const prepared = Promise.withResolvers(), response = Promise.withResolvers();
+  const input = { click() {}, files: [{}] };
+  const button = { closest: () => f.form };
+  let focused;
+  let update, image, tree, saving = false, uploads = 0, body = "Original";
+  const editor = {
+    on() {}, off() {}, isActive: () => false, view: { dom: f.form },
+    storage: { markdown: { getMarkdown: () => `Original ![](${image})` } },
+    getAttributes: () => ({}), extendMarkRange: () => editor,
+    setLink({ href }) { editor.storage.markdown.getMarkdown = () => `[Original](${href})`; return editor; },
+    chain: () => editor, focus: () => editor, setImage({ src }) { image = src; return editor; },
+    run() { update({ editor }); return true; },
+  };
+  const Toolbar = load("src/components/MarkdownToolbar.tsx", {
+    react: runtime.react,
+    "@tiptap/react": { useEditor: options => { update = options.onUpdate; return editor; } },
+    "@tiptap/starter-kit": {}, "@tiptap/extension-image": {}, "tiptap-markdown": {},
+    "@tiptap/extension-link": { configure() {} },
+    "@/components/ActionForm": { useActionFormPending: () => saving },
+    "@/components/Toast": { useToast: () => ({ toast: message => errors.push(message) }) },
+    "@/hooks/useFormUploadBusy": load("src/hooks/useFormUploadBusy.ts", { react: runtime.react }),
+    "@/hooks/useR2Upload": { shrinkLargeImageForRouteUpload: () => prepared.promise },
+    "@/lib/formDraftChange": draftState,
+    "@/lib/uploadRules": { validateUploadSelection() {}, validateUploadFile() {} },
+    "@/lib/urlValidation": { isFirstPartyMediaUrl: value => value === "https://media.test/image" },
+  }, {
+    document: { createElement: () => input }, FormData: Map,
+    fetch: () => { uploads++; return response.promise; },
+  }).default;
+  function render() {
+    runtime.begin();
+    tree = Toolbar({ value: body, name: "body", onChange: value => { body = value; } });
+    const props = nodes(tree).find(n => n.props?.title === "Image").props;
+    if (props.ref) props.ref.current = button;
+    button.disabled = props.disabled;
+    for (const { props } of nodes(tree).filter(n => n.props?.title === "Link" || n.props?.id === "markdown-link-url")) {
+      if (props.ref) props.ref.current = { focus() { focused = props.id ?? props.title; } };
+    }
+    runtime.commit();
+    return props;
+  }
+  return {
+    f, render, errors, prepared, response,
+    get focused() { return focused; },
+    links() {
+      render();
+      return {
+        trigger: nodes(tree).find(n => n.props?.title === "Link").props,
+        group: nodes(tree).find(n => n.props?.role === "group")?.props,
+        input: nodes(tree).find(n => n.props?.id === "markdown-link-url")?.props,
+        cancel: nodes(tree).find(n => n.props?.children === "Cancel")?.props,
+      };
+    },
+    get body() { return nodes(tree).find(n => n.props?.name === "body").props.value; },
+    get uploads() { return uploads; },
+    open() { render().onClick(); return input.onchange; },
+    saving() { saving = true; f.pending(true); return render(); },
+    unmount() {
+      const { ref } = render();
+      if (ref) ref.current = null;
+      runtime.unmount();
+    },
+  };
+}
+
+test("inline image preparation and upload block saving the old body until insertion", async () => {
+  const p = inlineImageFixture(), upload = p.open()();
+  const busy = p.render();
+  assert.equal(p.body, "Original");
+  assert.equal(p.f.trySave(), false);
+  assert.equal(busy.disabled, true);
+  assert.equal(busy["aria-busy"], true);
+  assert.match(text(busy.children), /Uploading/);
+  p.prepared.resolve({});
+  await Promise.resolve();
+  assert.equal(p.uploads, 1);
+  assert.equal(p.f.trySave(), false);
+  p.response.resolve({ ok: true, json: async () => ({ publicUrl: "https://media.test/image" }) });
+  await upload;
+  assert.equal(Boolean(p.render().disabled), false);
+  assert.equal(p.body, "Original ![](https://media.test/image)");
+  assert.equal(p.f.dirty, true);
+  assert.equal(p.f.trySave(), true);
+});
+
+test("inline image failure releases only its own form guard and leaves the draft intact", async () => {
+  const p = inlineImageFixture(), upload = p.open()();
+  p.render();
+  assert.equal(p.f.trySave(), false);
+  p.f.busy(true);
+  p.prepared.resolve({});
+  p.response.resolve({ ok: false, json: async () => ({ error: "Retry later" }) });
+  await upload;
+  assert.deepEqual(p.errors, ["Retry later"]);
+  assert.equal(Boolean(p.render().disabled), false);
+  assert.equal(p.body, "Original");
+  assert.equal(p.f.dirty, false);
+  assert.equal(p.f.trySave(), false);
+  p.f.busy(false);
+  assert.equal(p.f.trySave(), true);
+});
+
+test("inline image preparation failure allows a retry without sending a file", async () => {
+  const p = inlineImageFixture(), upload = p.open()();
+  p.render();
+  assert.equal(p.f.trySave(), false);
+  p.prepared.reject(new Error("Cannot resize"));
+  await upload;
+  assert.deepEqual(p.errors, ["Cannot resize"]);
+  assert.equal(p.uploads, 0);
+  assert.equal(Boolean(p.render().disabled), false);
+  assert.equal(p.body, "Original");
+  assert.equal(p.f.trySave(), true);
+});
+
+test("inline image preparation finishing after unmount never starts an upload", async () => {
+  const p = inlineImageFixture(), upload = p.open()();
+  p.unmount();
+  p.prepared.resolve({});
+  p.response.resolve({ ok: false, json: async () => ({ error: "Unexpected upload" }) });
+  await upload;
+  assert.equal(p.uploads, 0);
+  assert.equal(p.f.trySave(), true);
+  assert.deepEqual(p.errors, []);
+});
+
+test("inline image unmount releases the form and ignores a late successful upload", async () => {
+  const p = inlineImageFixture(), upload = p.open()();
+  p.render();
+  p.prepared.resolve({});
+  await Promise.resolve();
+  assert.equal(p.uploads, 1);
+  p.unmount();
+  assert.equal(p.f.trySave(), true);
+  p.response.resolve({ ok: true, json: async () => ({ publicUrl: "https://media.test/image" }) });
+  await upload;
+  assert.equal(p.f.dirty, false);
+  assert.deepEqual(p.errors, []);
+});
+
+test("inline image selection cannot start an upload while the post is saving", async () => {
+  const p = inlineImageFixture(), choose = p.open();
+  const pending = p.saving();
+  p.prepared.resolve({});
+  p.response.resolve({ ok: true, json: async () => ({ publicUrl: "https://media.test/image" }) });
+  await choose();
+  assert.equal(p.uploads, 0);
+  assert.equal(pending.disabled, true);
+  assert.equal(p.f.dirty, false);
+});
+
+test("blog link Enter waits for composition to finish and applies the final URL once", () => {
+  const p = inlineImageFixture();
+  p.links().trigger.onClick();
+  p.links().input.onChange({ target: { value: "shop.test/part" } });
+  let prevented = 0;
+  const enter = nativeEvent => p.links().input.onKeyDown({ key: "Enter", nativeEvent, preventDefault() { prevented++; } });
+  enter({ isComposing: true });
+  enter({ isComposing: false, keyCode: 229 });
+  p.render();
+  assert.equal(p.body, "Original");
+  assert.equal(prevented, 0);
+  assert.equal(p.links().input.value, "shop.test/part");
+  p.links().input.onChange({ target: { value: "shop.test/part-two" } });
+  enter({ isComposing: false, keyCode: 13 });
+  assert.equal(prevented, 1);
+  assert.equal(p.links().trigger["aria-expanded"], false);
+  assert.equal(p.body, "[Original](https://shop.test/part-two)");
+});
+
+test("blog link Escape and Cancel return focus to Link without applying a draft", () => {
+  const p = inlineImageFixture();
+  p.links().trigger.onClick();
+  p.links().input.onChange({ target: { value: "shop.test/part" } });
+  assert.equal(p.focused, "markdown-link-url");
+  let stopped = 0;
+  const escape = nativeEvent => p.links().group.onKeyDown({
+    key: "Escape", nativeEvent, preventDefault() {}, stopPropagation() { stopped++; },
+  });
+  escape({ isComposing: true });
+  escape({ isComposing: false, keyCode: 229 });
+  assert.equal(p.links().input.value, "shop.test/part");
+  escape({ keyCode: 27 });
+  assert.equal(stopped, 1);
+  assert.equal(p.links().trigger["aria-expanded"], false);
+  assert.equal(p.focused, "Link");
+  p.links().trigger.onClick();
+  assert.equal(p.links().input.value, "");
+  assert.equal(p.focused, "markdown-link-url");
+  p.links().cancel.onClick();
+  assert.equal(p.links().trigger["aria-expanded"], false);
+  assert.equal(p.focused, "Link");
+  assert.equal(p.body, "Original");
 });

@@ -7,6 +7,7 @@ import {
   listingDimensions,
   listingInventoryInput,
   listingTagsInput,
+  listingTextInput,
   listingVariantInput,
 } from "../src/lib/listingFormInput.ts";
 import { MAX_MANUAL_STOCK_QUANTITY } from "../src/lib/stockMutationState.ts";
@@ -183,4 +184,16 @@ test("private custom listing creation shares category and inventory transport va
   assert.match(source, /const categoryInput = listingCategoryInput\(formData\);[\s\S]*if \(!categoryInput\.ok\) return categoryInput;/u);
   assert.match(source, /const inventory = listingInventoryInput\(formData\);[\s\S]*if \(!inventory\.ok\) return inventory;/u);
   assert.doesNotMatch(source, /parseInt\(String\(formData\.get\("stockQuantity"\)/u);
+});
+
+test("listing text keeps full code points, optional clears and existing sanitization", () => {
+  const title = "🪵".repeat(150);
+  const fields = form([["title", title], ["description", " <b>Oak</b> "], ["metaDescription", " "]]);
+  assert.deepEqual(listingTextInput(fields), { ok: true, value: { title, description: "Oak", metaDescription: null } });
+  fields.set("description", "");
+  fields.set("metaDescription", "x".repeat(161));
+  assert.equal(listingTextInput(fields).ok, false);
+  assert.deepEqual(listingTextInput(fields, { includeMetaDescription: false }), {
+    ok: true, value: { title, description: "", metaDescription: null },
+  });
 });

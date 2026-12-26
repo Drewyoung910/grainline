@@ -22,9 +22,10 @@ export default function ShippingAndReturnsHelpPage() {
       <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-medium prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:font-medium prose-a:text-[#2C1F1A] prose-a:underline prose-a:decoration-[#2C1F1A]/30 prose-a:underline-offset-4 prose-a:hover:decoration-[#2C1F1A]">
         <h2>When will my order ship?</h2>
         <p>
-          Two clocks run: <strong>processing time</strong> (how long the shop takes to prepare or build
-          the piece) and <strong>shipping time</strong> (the carrier&apos;s part). The listing shows
-          processing time; checkout shows the shipping options and their estimated transit.
+          <strong>Processing time</strong> is how long the shop takes to prepare or build the
+          piece. When the maker provides an estimate, it appears on the listing. At checkout,
+          some shipping options also show <strong>transit time</strong>, which starts when
+          the carrier takes the package.
         </p>
         <ul>
           <li>
@@ -32,8 +33,8 @@ export default function ShippingAndReturnsHelpPage() {
             business days.
           </li>
           <li>
-            <strong>Made to order</strong> pieces show a window (for example, &ldquo;ships in
-            2–4 weeks&rdquo;). Your piece gets built during that window, then shipped.
+            <strong>Made to order</strong> pieces may show a range such as &ldquo;Ready in 14–21 days&rdquo;
+            or an upper limit such as &ldquo;Ready within 21 days&rdquo;.
           </li>
         </ul>
         <p>

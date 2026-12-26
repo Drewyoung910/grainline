@@ -34,12 +34,16 @@ export default function SavedManagementSection({
   listingTotal: number;
   postTotal: number;
   itemKeys: string[];
-  emptyMessage: string;
+  emptyMessage: React.ReactNode;
   listClassName: string;
   pagination: React.ReactNode;
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const [refreshing, startRefresh] = React.useTransition();
+  const refresh = React.useCallback(() => {
+    startRefresh(() => router.refresh());
+  }, [router, startRefresh]);
   const [removedItemKeys, setRemovedItemKeys] = React.useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -73,8 +77,8 @@ export default function SavedManagementSection({
       next.add(itemKey);
       return next;
     });
-    router.refresh();
-  }, [router]);
+    refresh();
+  }, [refresh]);
 
   const onFavoriteChange = React.useCallback((listingId: string, saved: boolean) => {
     if (!saved) removeItem(`listing:${listingId}`);
@@ -108,9 +112,19 @@ export default function SavedManagementSection({
               {emptyMessage}
             </div>
           ) : collection.showRefreshing ? (
-            <div className="card-section p-10 text-center text-neutral-500" aria-live="polite">
-              Updating saved items…
-            </div>
+            <>
+              <div className="card-section p-10 text-center text-neutral-500" aria-live="polite">
+                {refreshing ? "Updating saved items…" : (
+                  <>
+                    <p>There are no more saved items on this page.</p>
+                    <button type="button" className="btn btn-secondary btn-sm mt-4" onClick={refresh}>
+                      Refresh saved items
+                    </button>
+                  </>
+                )}
+              </div>
+              {pagination}
+            </>
           ) : (
             <>
               <ul className={listClassName}>{children}</ul>
