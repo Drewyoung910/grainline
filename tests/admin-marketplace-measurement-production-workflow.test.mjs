@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import yaml from "js-yaml";
 
 const workflow = readFileSync(
   ".github/workflows/admin-marketplace-measurement-production.yml",
@@ -38,6 +39,26 @@ describe("admin marketplace measurement Production workflow", () => {
       "20261202020000_prepare_user_clerk_lifecycle_sync",
     ]) assert.match(workflow, new RegExp(held, "u"));
     assert.match(workflow, /marketplace activity cannot precede the seller timeline/u);
+  });
+
+  it("checks the installed migration set and its grants before restoring the four held sources", () => {
+    const { steps } = yaml.load(workflow, { schema: yaml.JSON_SCHEMA }).jobs.apply;
+    const deploy = steps.findIndex(step => step.run === "npx prisma migrate deploy");
+    assert.ok(deploy > 0);
+    const [status, audit, restore, readback, pending] = steps.slice(deploy + 1);
+    assert.equal(status.run, "npx prisma migrate status");
+    assert.equal(audit.run, "node scripts/audit-runtime-db-grants.mjs --require-direct-url");
+    const owner = "${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}";
+    assert.deepEqual(status.env, { DIRECT_URL: owner });
+    assert.deepEqual(audit.env, { DIRECT_URL: owner, GRANT_AUDIT_DATABASE_URL: owner });
+    for (const step of [status, audit]) {
+      assert.equal(step.if, undefined);
+      assert.equal(step["continue-on-error"], undefined);
+    }
+    assert.equal(restore.name, "Restore held migration sources even on failure");
+    assert.equal(restore.if, "always()");
+    assert.equal(readback.name, "Read back exact ledgers, routines, grants, and unchanged posture");
+    assert.equal(pending.name, "Require only the four reviewed migrations remain pending");
   });
 
   it("proves the two staff-only routines and unchanged table posture", () => {
