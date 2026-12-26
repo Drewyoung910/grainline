@@ -69,9 +69,15 @@ function checkShipping(order: QueueOrder, payment: ReturnType<typeof workshopPay
     && !payment.refundHold && payment.paymentState !== "FULLY_REFUNDED");
 }
 
+// A shop count cannot identify the affected orders. If it failed or is
+// positive, let the order page confirm any hold before prompting fulfillment.
+function checkForCaseHolds(openCases: number | null = 0) {
+  return openCases !== 0;
+}
+
 // Show the original order amount separately from any later refund.
 // A payment update cannot undo a shipment, delivery or pickup.
-export function workshopOrderSummary(order: QueueOrder, outcome: RefundOutcome | null) {
+export function workshopOrderSummary(order: QueueOrder, outcome: RefundOutcome | null, openCases?: number | null) {
   const payment = workshopPayment(order, outcome);
   const { paymentState, conflict, total, hasRefund } = payment;
   const status = order.fulfillmentStatus ?? "PENDING";
@@ -82,6 +88,7 @@ export function workshopOrderSummary(order: QueueOrder, outcome: RefundOutcome |
     : pending && full ? "Fully refunded"
     : pending && payment.refundHold ? "On hold"
     : shippingReview ? "Check shipping"
+    : status === "PENDING" && checkForCaseHolds(openCases) ? "Pending"
     : fulfillmentStatusLabel(status, { audience: "seller", pickup: orderIsPickup(order) });
   const refundLabel = conflict ? "Refund needs review"
     : (full && !pending) || paymentState === "REFUND_PROCESSING" || paymentState === "PARTIALLY_REFUNDED"
@@ -211,12 +218,17 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
     });
   }
   if (input.ordersToShip > 0) {
-    const count = input.ordersToShipCapped ? `${input.ordersToShip}+ orders` : plural(input.ordersToShip, "order");
+    const checkHolds = checkForCaseHolds(input.openCases);
+    const noun = checkHolds ? "pending order" : "order";
+    const count = input.ordersToShipCapped ? `${input.ordersToShip}+ ${noun}s` : plural(input.ordersToShip, noun);
+    const names = [...new Set(input.orderNames)].slice(0, 3).join(" · ");
     rows.push({
       key: "orders",
       icon: "truck",
-      title: `${count} to fulfill`,
-      detail: [...new Set(input.orderNames)].slice(0, 3).join(" · ") || "Paid and waiting on you",
+      title: checkHolds ? count : `${count} to fulfill`,
+      detail: checkHolds
+        ? ["Check for holds before shipping or pickup", names].filter(Boolean).join(" · ")
+        : names || "Paid and waiting on you",
       ...orderTargets(input.awaiting ?? [], "/dashboard/sales", input.ordersToShipCapped),
       imageUrl: input.orderImageUrl ?? null,
     });
