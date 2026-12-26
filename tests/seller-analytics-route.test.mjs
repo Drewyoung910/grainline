@@ -190,3 +190,78 @@ test("repeat buyers show the shop's actual all-time numerator and denominator, e
   assert.equal(result.repeatBuyerRate, 41.7);
   assert.equal((await getAnalytics("last30")).totalBuyers, 0);
 });
+
+test("Guild Master approval rechecks eligibility even when the queue shows a passing score", async t => {
+  const staff = { id: "staff", role: "EMPLOYEE" };
+  const snapshot = {
+    sellerProfileId: "profile", periodMonths: 3, calculatedAt: new Date(),
+    averageRating: 4.5, reviewCount: 25, onTimeShippingRate: 0.95, responseRate: 0.9,
+    accountAgeDays: 180, totalSalesCents: 100000, completedOrderCount: 20, activeCaseCount: 0,
+  };
+  const sellerProfile = { id: "profile", userId: "owner", ownerAccountActive: true, sellerMetrics: snapshot };
+  const target = { id: "application", sellerProfileId: "profile", status: "GUILD_MASTER_PENDING", sellerProfile };
+  const calls = [];
+  let current;
+  const page = loadWithStubs("src/app/admin/verification/page.tsx", {
+    "@/lib/adminPageAccess": { requireAdminPageAccess: async () => staff },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "staff", sessionId: "session" }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "next/headers": { cookies: async () => new Map() },
+    "@/lib/adminPin": { verifyAdminPinCookieValue: async () => true },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => staff },
+    "@/lib/metricsFreshness": await import("../src/lib/metricsFreshness.ts"),
+    "@/lib/money": await import("../src/lib/money.ts"),
+    "@/lib/metrics": {
+      ...await import("../src/lib/metricsState.ts"),
+      getFreshSellerMetrics: async () => snapshot,
+      calculateSellerMetrics: async id => {
+        calls.push(id);
+        if (!current) throw new Error("offline");
+        return current;
+      },
+    },
+    "@/lib/audit": { logAdminAction: async entry => calls.push(entry.action) },
+    "@/lib/sellerProfileStaffAccess": {
+      sellerProfileStaffReportTargets: async () => [],
+      sellerProfileStaffVerificationTarget: async (_, input) => {
+        assert.deepEqual(input, { actorId: staff.id, verificationId: target.id });
+        return target;
+      },
+    },
+    "@/lib/makerVerificationAccess": {
+      makerVerificationStaffPendingPage: async () => [], makerVerificationStaffPendingCount: async () => 0,
+    },
+    "@/lib/sellerGuildStaffPrivateAccess": {
+      sellerGuildStaffMasterPendingPage: async () => [target], sellerGuildStaffMasterPendingCount: async () => 1,
+      sellerGuildStaffRosterPage: async () => [], sellerGuildStaffRosterCount: async () => 0,
+      // Simulate a concurrent state change at the existing conditional write.
+      applySellerGuildStaffTransition: async (_, input) => { calls.push(input.operation); return null; },
+    },
+  });
+  const tree = await page.default({ searchParams: Promise.resolve({}) });
+  const nodes = node => Array.isArray(node) ? node.flatMap(nodes)
+    : node?.props ? [node, ...nodes(node.props.children)] : [];
+  const approve = nodes(tree).find(node => node.props.action?.name === "approveGuildMaster").props.action;
+  assert.ok(nodes(tree).some(node => node.props.children === "✓ All requirements met"));
+  assert.deepEqual(calls, [], "the preview does not recompute");
+  const form = new FormData();
+  form.set("verificationId", target.id);
+  form.set("sellerProfileId", "untrusted");
+
+  for (const [name, changes, error, expected] of [
+    ["a new Case blocks approval", { activeCaseCount: 1 }, /1 active case/, ["APPROVE_GUILD_MASTER_BLOCKED"]],
+    ["sales after a refund fall short", { totalSalesCents: 99999 }, /completed sales/, ["APPROVE_GUILD_MASTER_BLOCKED"]],
+    ["the refreshed review count falls short", { reviewCount: 24 }, /24\/25 reviews/, ["APPROVE_GUILD_MASTER_BLOCKED"]],
+    ["a failed refresh stops the decision", null, /No approval was recorded/, []],
+    ["a passing score still requires a successful transition", {}, /Application changed/, ["APPROVE_GUILD_MASTER"]],
+  ]) {
+    await t.test(name, async () => {
+      calls.length = 0;
+      current = changes && { ...snapshot, ...changes };
+      const result = await approve(null, form);
+      assert.equal(result.ok, false);
+      assert.deepEqual(calls, ["profile", ...expected]);
+      assert.match(result.error, error);
+    });
+  }
+});
