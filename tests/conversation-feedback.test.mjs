@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
-import { sanitizeText } from "../src/lib/sanitize.ts";
+import { normalizeUserText, sanitizeText } from "../src/lib/sanitize.ts";
+import { htmlToText } from "../src/lib/emailText.ts";
 import { codePointLength } from "../src/lib/textLength.ts";
 import { parsePendingPrivateMessageAttachments } from "../src/lib/privateMessageAttachmentInput.ts";
 import { firstSearchParams } from "../src/lib/queryParams.ts";
@@ -606,6 +607,13 @@ test("an account switch stops a custom request before it consumes quota", async 
   assert.equal(quotaChecks, 0, "an older page cannot bypass the rendered-viewer binding");
 });
 
+const messageEmail = loadWithStubs(source("src/lib/email.ts"), {
+  "@/lib/sanitize": { normalizeUserText },
+  "@/lib/emailBaseUrl": { EMAIL_APP_URL: "https://example.invalid" },
+  "@/lib/env": { requiredProductionEnv: () => "" },
+  "@/lib/emailSuppression": { normalizeEmailAddress: value => value },
+});
+
 async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }, maker = null) {
   const actor = { id: "actor", name: "Person", banned: false, deletedAt: null };
   const state = {
@@ -650,12 +658,12 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
         : null,
     },
     "@/lib/emailBaseUrl": { EMAIL_APP_URL: "https://example.invalid" },
-    "@/lib/email": {
-      renderNewMessageEmail: () => ({
-        to: "test@example.invalid",
-        subject: "Message",
-        html: "Message",
-      }),
+    "@/lib/email": messageEmail,
+    "@/lib/sellerProfileOwnerAccess": {
+      sellerOwnerCore: async () => {
+        if (state.lookupFailed) throw new Error("shop unavailable");
+        return state.senderShop ?? null;
+      },
     },
     "@/lib/emailOutboxImmediate": loadWithStubs(
       source("src/lib/emailOutboxImmediate.ts"),
@@ -675,7 +683,8 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "next/cache": { revalidatePath: (...args) => state.refreshes.push(args) },
     "@/lib/userIdentityAccess": { userClerkGate: async () => actor, userClerkActor: async () => state.signedIn ? actor : null },
     "@/lib/conversationMessageAuthority": {
-      enqueueActorConversationMessageEmail: (_actor, messageId) => {
+      enqueueActorConversationMessageEmail: (_actor, messageId, email) => {
+        state.rendered = email;
         state.emailSource = messageId;
         return state.emailJob;
       },
@@ -724,6 +733,35 @@ test("ordinary messages save visible plain text and keep the original ampersand"
   assert.equal((await f.send(null, data)).ok, true);
   assert.deepEqual(f.sends, ["Oak & Iron"]);
 });
+
+for (const [description, shop, expected] of [
+  ["shop using a support name", "Grainline Support", "shop name “Grainline Support”"],
+  ["ordinary shop", "O'Brien &amp; Daughters", "shop name “O'Brien & Daughters”"],
+  ["member without a shop", null, "profile name “Person”"],
+  ["failed shop lookup", null, null],
+]) {
+  test(`new message email identifies the display name source (${description})`, async () => {
+    const f = await serverArchiveFixture();
+    f.state.senderShop = shop ? { displayName: shop } : null;
+    f.state.lookupFailed = expected === null;
+    f.state.emailJob = { created: false, job: null };
+    const data = new FormData();
+    data.set("body", "Private message fixture");
+    assert.equal((await f.send(null, data)).ok, true);
+    const { recipientEmail, subject, html } = f.state.rendered;
+    const text = htmlToText(html);
+    assert.equal(recipientEmail, "test@example.invalid");
+    assert.equal(subject, "New message on Grainline");
+    assert.match(text, /Hi Recipient, you have a new message on Grainline\./);
+    assert.match(html, /href="https:\/\/example\.invalid\/messages\/thread"/);
+    assert.match(text, /Open the conversation to read and reply/);
+    assert.doesNotMatch(html, /Private message fixture|&amp;amp;|sent you a message/);
+    if (expected) assert.ok(text.includes(expected), text);
+    else assert.doesNotMatch(text, /shop name|profile name/);
+    if (!expected || shop) assert.doesNotMatch(text, /Person/);
+    assert.deepEqual(f.deliveries, []);
+  });
+}
 
 test("message sends acknowledge before a newly queued email delivery attempt", async () => {
   for (const imageOnly of [false, true]) {

@@ -296,9 +296,11 @@ export default async function ThreadPage({
     }
 
     let senderEmailName = me.name ?? "Someone";
+    let senderNameKind: "shop" | "profile" | undefined;
     try {
       const senderShop = await sellerOwnerCore(me.id);
       senderEmailName = senderShop?.displayName ?? senderEmailName;
+      senderNameKind = senderShop?.displayName ? "shop" : me.name ? "profile" : undefined;
     } catch (error) {
       // A failed owner projection must not fall back to a maker's private
       // account name. Keep delivery recoverable with a neutral label.
@@ -349,6 +351,7 @@ export default async function ThreadPage({
             recipientEmail: recipientUser.email,
             recipientName: recipientUser.name ?? "there",
             senderName: senderEmailName,
+            senderNameKind,
             conversationUrl: new URL(`/messages/${id}`, EMAIL_APP_URL).toString(),
           });
           emailOutbox = await enqueueActorConversationMessageEmail(

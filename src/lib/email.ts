@@ -1177,21 +1177,24 @@ export function renderNewMessageEmail(opts: {
   recipientEmail: string;
   recipientName: string;
   senderName: string;
+  senderNameKind?: "shop" | "profile";
   conversationUrl: string;
 }) {
-  const { recipientEmail, recipientName, senderName, conversationUrl } = opts;
+  const { recipientEmail, recipientName, senderName, senderNameKind, conversationUrl } = opts;
   const name = recipientName || "there";
-  const sender = senderName || "Someone";
+  const sender = senderNameKind && senderName
+    ? ` The sender uses the ${senderNameKind === "shop" ? "shop" : "profile"} name “${esc(senderName)}”.`
+    : "";
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, <strong>${esc(sender)}</strong> sent you a message on Grainline.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, you have a new message on Grainline.${sender}</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">Open the conversation to read and reply.</p>
     ${btn("View Conversation", conversationUrl)}
   `;
 
   return {
     to: recipientEmail,
-    subject: `New message from ${safeSubject(sender)} on Grainline`,
+    subject: "New message on Grainline",
     html: baseTemplate("New Message", body),
   };
 }
