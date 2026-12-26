@@ -42,11 +42,12 @@ export default async function EditBlogPostPage({
         materialDisclosure: true,
         metaDescription: true, coverImageUrl: true, videoUrl: true,
       type: true, status: true, tags: true, featuredListingIds: true,
-      authorId: true,
+      authorId: true, updatedAt: true,
     },
   });
   if (!post || post.authorId !== me.id) return notFound();
 
+  const openedAt = post.updatedAt.getTime();
   const isStaff = me.role === "EMPLOYEE" || me.role === "ADMIN";
 
   const seller = await sellerOwnerBlogEditor(me.id);
@@ -72,6 +73,9 @@ export default async function EditBlogPostPage({
       },
     });
     if (!existing || existing.authorId !== author.id) return { ok: false, error: "Post not found." };
+    if (existing.updatedAt.getTime() !== openedAt) {
+      return { ok: false, error: "This post changed after you opened it. Copy your edits before reloading the latest version." };
+    }
 
     const isStaffUser = author.role === "EMPLOYEE" || author.role === "ADMIN";
 

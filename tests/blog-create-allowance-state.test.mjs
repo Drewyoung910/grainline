@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import test from "node:test";
+import { Prisma } from "@prisma/client";
 import sanitizeHtml from "sanitize-html";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
@@ -51,11 +52,28 @@ function limiterFixture() {
 // Actual nested create action, field/media normalizers, featured-ID authority
 // and limiter code; DB, media verification, auth, profanity verdicts, upload
 // sync, cache invalidation and after() scheduling are explicit non-live ports.
-async function fixture({ role = "USER", missingSellerAtSubmit = false, writeFailure = false, collisions = 0 } = {}) {
+function uniqueError(meta) {
+  return new Prisma.PrismaClientKnownRequestError("fixture unique conflict", {
+    code: "P2002", clientVersion: Prisma.prismaVersion.client, meta,
+  });
+}
+function adapterConflict(fields) {
+  return uniqueError({
+    modelName: "BlogPost",
+    driverAdapterError: {
+      name: "DriverAdapterError",
+      cause: { originalCode: "23505", kind: "UniqueConstraintViolation", constraint: { fields } },
+    },
+  });
+}
+async function fixture({
+  role = "USER", missingSellerAtSubmit = false, writeFailure = false, collisions = 0,
+  collision = uniqueError({ target: ["slug"] }), syncFailure, occupied = 0,
+} = {}) {
   const rates = limiterFixture(), writes = [], slugReads = [], mediaReads = [], featuredReads = [], scheduled = [];
   const session = { userId: "fixture-clerk" }, actor = { id: "actor", role, banned: false, deletedAt: null };
-  let sellerReads = 0, createAttempts = 0;
-  class KnownRequestError extends Error { code = "P2002"; meta = { target: ["slug"] }; }
+  let sellerReads = 0;
+  const attemptedSlugs = [];
   const media = loadWithStubs(source("src/lib/blogInput.ts"), {
     "@/lib/blogVideo": loadWithStubs(source("src/lib/blogVideo.ts")),
     "@/lib/uploadRules": loadWithStubs(source("src/lib/uploadRules.ts")),
@@ -66,12 +84,16 @@ async function fixture({ role = "USER", missingSellerAtSubmit = false, writeFail
     "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: async (...args) => { featuredReads.push(args); return ids.map(id => ({ id, photos: [] })); } },
     "@/lib/listingPublicCatalogAccess": { listingPublicCatalogPage: async (...args) => { featuredReads.push(args); return { listings: ids.map(id => ({ id })) }; } },
   });
-  const tx = { blogPost: { create: async ({ data }) => {
-    createAttempts += 1;
-    if (writeFailure) throw new Error("fixture storage offline");
-    if (createAttempts <= collisions) throw new KnownRequestError("fixture slug collision");
-    writes.push(data); return { id: `post-${writes.length}`, ...data };
-  } } };
+  async function transaction(callback) {
+    const post = await callback({ blogPost: { create: async ({ data }) => {
+      attemptedSlugs.push(data.slug);
+      if (writeFailure) throw new Error("fixture storage offline");
+      if (attemptedSlugs.length <= collisions) throw collision;
+      return { id: `post-${writes.length}`, ...data };
+    } } });
+    writes.push(post);
+    return post;
+  }
   const signal = href => { throw Object.assign(new Error("redirect"), { redirect: href }); };
   const loaded = loadWithStubs(source("src/app/dashboard/blog/new/page.tsx"), {
     "react/jsx-runtime": jsx, "next/navigation": { redirect: signal },
@@ -81,7 +103,7 @@ async function fixture({ role = "USER", missingSellerAtSubmit = false, writeFail
       sellerReads += 1;
       return missingSellerAtSubmit && sellerReads > 1 ? null : { sellerProfileId: "seller", listings: ids.map(id => ({ id, title: id })) };
     } },
-    "@prisma/client": { BlogPostType: types, BlogAuthorType: { MAKER: "MAKER", STAFF: "STAFF" }, Prisma: { PrismaClientKnownRequestError: KnownRequestError } },
+    "@prisma/client": { BlogPostType: types, BlogAuthorType: { MAKER: "MAKER", STAFF: "STAFF" }, Prisma },
     "@/lib/blog": blog, "@/lib/sanitize": sanitize, "@/lib/blogInput": media,
     "@/lib/tags": loadWithStubs(source("src/lib/tags.ts"), { "./textNormalization.ts": normalization }),
     "@/lib/blogStatusInput": loadWithStubs(source("src/lib/blogStatusInput.ts"), { "@prisma/client": { BlogPostStatus: statuses } }),
@@ -89,8 +111,14 @@ async function fixture({ role = "USER", missingSellerAtSubmit = false, writeFail
     "@/lib/profanity": { containsProfanity: value => ({ flagged: value.includes("fixture-flagged-content"), matches: [] }) },
     "@/lib/profanityTelemetry": { captureProfanityFlag: () => {} },
     "@/lib/blogFeaturedListingAccess": authority,
-    "@/lib/db": { prisma: { blogPost: { findUnique: async options => { slugReads.push(options); return null; } }, $transaction: async callback => callback(tx) } },
-    "@/lib/directUploadLifecycle": { syncBlogPostDirectUploadReferences: async () => {} },
+    "@/lib/db": { prisma: {
+      blogPost: { findUnique: async options => {
+        slugReads.push(options);
+        return slugReads.length <= occupied ? { id: "taken" } : null;
+      } },
+      $transaction: transaction,
+    } },
+    "@/lib/directUploadLifecycle": { syncBlogPostDirectUploadReferences: async () => { if (syncFailure) throw syncFailure; } },
     "@/lib/searchCache": { revalidateBlogSearchCaches: () => {} },
     "next/server": { after: callback => scheduled.push(callback) },
   });
@@ -98,7 +126,7 @@ async function fixture({ role = "USER", missingSellerAtSubmit = false, writeFail
   featuredReads.length = 0; // the editor's cover photos; only what saving reads is counted below
   return {
     rates, writes, slugReads, mediaReads, featuredReads, scheduled, session, actor,
-    createAttempts: () => createAttempts,
+    attemptedSlugs, createAttempts: () => attemptedSlugs.length,
     async submit(overrides = {}) {
       const data = new FormData(), values = { title: "Oak build", body: "An oak build story", type: "STANDARD", status: "PUBLISHED", ...overrides };
       for (const [key, value] of Object.entries(values)) {
@@ -174,6 +202,43 @@ test("blog allowance: one daily admission covers bounded slug collision retries"
   const f = await fixture({ collisions: 2 });
   assert.deepEqual(await f.submit(), { redirect: "/dashboard/blog" });
   assert.equal(f.createAttempts(), 3); assert.equal(f.writes.length, 1); assert.equal(f.rates.count(PUBLISH), 1);
+});
+test("blog allowance: adapter slug conflicts retry new transactions with one admission and one fanout", async () => {
+  const f = await fixture({ collisions: 2, collision: adapterConflict(["slug"]) });
+  assert.deepEqual(await f.submit(), { redirect: "/dashboard/blog" });
+  assert.deepEqual(f.attemptedSlugs, ["oak-build", "oak-build-2", "oak-build-3"]);
+  assert.equal(f.rates.count(PUBLISH), 1);
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.scheduled.length, 1);
+});
+test("blog allowance: only a slug conflict from creating the post can retry", async () => {
+  for (const collision of [
+    adapterConflict(["id"]), adapterConflict(["id", "slug"]), adapterConflict(undefined),
+    uniqueError({ target: ["id"] }), uniqueError({ modelName: "Other", target: ["slug"] }),
+  ]) {
+    const f = await fixture({ collisions: 1, collision });
+    await assert.rejects(f.submit(), error => error === collision);
+    assert.equal(f.createAttempts(), 1);
+    assert.equal(f.writes.length, 0);
+  }
+  const syncFailure = adapterConflict(["slug"]);
+  const f = await fixture({ syncFailure });
+  await assert.rejects(f.submit(), error => error === syncFailure);
+  assert.equal(f.createAttempts(), 1);
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.scheduled.length, 0);
+});
+test("blog allowance: retries stop at five creates or the last suffix, whichever comes first", async () => {
+  for (const [occupied, attempts] of [[0, 5], [99, 1], [100, 0]]) {
+    const f = await fixture({ occupied, collisions: 6, collision: adapterConflict(["slug"]) });
+    assert.match((await f.submit()).error, /unique blog slug/);
+    assert.equal(f.createAttempts(), attempts);
+    assert.equal(f.slugReads.length, Math.min(100, occupied + 1));
+    if (occupied === 99) assert.deepEqual(f.attemptedSlugs, ["oak-build-100"]);
+    assert.equal(f.rates.count(PUBLISH), 1);
+    assert.equal(f.writes.length, 0);
+    assert.equal(f.scheduled.length, 0);
+  }
 });
 test("blog allowance: a storage failure remains an admission, without a new quota refund/replay protocol", async () => {
   const f = await fixture({ writeFailure: true });
