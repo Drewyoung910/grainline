@@ -33,7 +33,8 @@ function bindSourceFunction(file, name, scope) {
   visit(tree);
   assert.ok(handler);
   const compiled = ts.transpileModule(handler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function(...Object.keys(scope), `${compiled}; return ${name};`)(...Object.values(scope));
+  const ports = { checkoutSignal, ...scope };
+  return new Function(...Object.keys(ports), `${compiled}; return ${name};`)(...Object.values(ports));
 }
 
 function bindSourceCallback(file, name, scope) {
@@ -195,7 +196,7 @@ for (const reason of ["not_restorable", "expire_failed", "already_completed", "a
   });
 }
 
-import { checkoutViewerHeaders } from "../src/lib/checkoutRequest.ts";
+import { checkoutSignal, checkoutViewerHeaders } from "../src/lib/checkoutRequest.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
 
 function cartLoadFixture(response, ports = {}) {
@@ -646,6 +647,72 @@ for (const ok of [true, false]) {
     await first;
     assert.equal(f.calls.some(([name]) => ["recovery", "navigate", "clearStorage", "secrets", "step"].includes(name)), false);
     assert.deepEqual(f.calls.filter(([name]) => name === "error"), [["error", null]]);
+  });
+}
+
+// Resolve only the request deadline. The cart remains mounted and can retry.
+function stalledCartCheck(t, { readingBody = false, processing = false } = {}) {
+  const lifetime = new AbortController();
+  const deadline = new AbortController();
+  const events = [];
+  const delays = [];
+  t.after(() => lifetime.abort());
+  t.mock.method(AbortSignal, "timeout", ms => { delays.push(ms); return deadline.signal; });
+  const capture = key => value => events.push([key, value]);
+  const scope = {
+    routeActiveRef: { current: true }, resumeGenerationRef: { current: 0 },
+    heldCheckout: processing ? { processing: ["cs_processing"] } : null,
+    setCheckingHeldCheckout: capture("checking"), setResumingCheckout: capture("resuming"),
+    setHeldCheckout: capture("held"), setClientSecrets: capture("forms"),
+    setCurrentPaymentIndex: capture("index"), setStep: capture("step"),
+    setError: capture("error"), router: { replace: capture("navigate") },
+    fetch: async (_url, { signal }) => {
+      const wait = () => new Promise((_, reject) => signal.addEventListener("abort", () => {
+        // A body read can report AbortError even if the deadline fired.
+        reject(readingBody ? new DOMException("Body stopped", "AbortError") : signal.reason);
+      }, { once: true }));
+      return readingBody ? { status: 200, ok: true, json: wait } : wait();
+    },
+  };
+  return {
+    events, delays,
+    run: (name, options) => bindSourceFunction("src/app/cart/page.tsx", name, scope)(lifetime.signal, options),
+    async expire() {
+      await flush();
+      deadline.abort(new DOMException("Deadline", "TimeoutError"));
+      await flush();
+      assert.equal(lifetime.signal.aborted, false);
+    },
+  };
+}
+
+for (const requireVerification of [false, true]) {
+  test(`a stalled cart hold lookup releases loading and preserves required verification (${requireVerification})`, async t => {
+    const f = stalledCartCheck(t);
+    const result = f.run("findHeldCheckout", { requireVerification });
+    await f.expire();
+    assert.deepEqual(f.events, requireVerification ? [
+      ["held", { sellerIds: [], sessionIds: [], unverified: true }],
+      ["step", "review"], ["navigate", "/cart"], ["checking", false],
+    ] : [["checking", false]]);
+    assert.deepEqual(f.delays, [45_000]);
+    await result;
+  });
+}
+
+for (const processing of [false, true]) {
+  test(`a stalled cart resume body leaves payment unconfirmed and retry available (processing=${processing})`, async t => {
+    const f = stalledCartCheck(t, { readingBody: true, processing });
+    const result = f.run("resumeOpenCartCheckout");
+    await f.expire();
+    assert.deepEqual(f.events.at(-1), ["resuming", false]);
+    assert.deepEqual(f.delays, [45_000]);
+    assert.equal(await result, "failed");
+    assert.match(f.events.at(-2)[1], /timed out/i);
+    assert.deepEqual(f.events.slice(2, -2), processing ? [] : [
+      ["forms", []], ["index", 0], ["held", { sellerIds: [], sessionIds: [], unverified: true }],
+      ["step", "review"], ["navigate", "/cart"],
+    ]);
   });
 }
 

@@ -11,7 +11,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import CheckoutAddressSummary, { PickupSummary } from "@/components/CheckoutAddressSummary";
 import CheckoutSteps from "@/components/CheckoutSteps";
 import { useUser } from "@clerk/nextjs";
-import { checkoutViewerHeaders } from "@/lib/checkoutRequest";
+import { checkoutSignal, checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import GiftNoteSection from "@/components/GiftNoteSection";
 import ShippingAddressForm from "@/components/ShippingAddressForm";
 import ShippingRateSelector from "@/components/ShippingRateSelector";
@@ -761,8 +761,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   }
 
   async function resumeOpenCartCheckout(
-    signal: AbortSignal,
+    lifetime: AbortSignal,
   ): Promise<ResumeCheckoutResult> {
+    // Leaving the cart is silent. A deadline while still here must unlock
+    // status retry without reopening a payment form.
+    const signal = checkoutSignal("standard", lifetime);
     const generation = ++resumeGenerationRef.current;
     setResumingCheckout(true);
     setError(null);
@@ -771,7 +774,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         cache: "no-store",
         signal,
       });
-      if (signal.aborted || generation !== resumeGenerationRef.current) return "aborted";
+      if (generation !== resumeGenerationRef.current) return "aborted";
+      if (signal?.aborted) throw signal.reason;
       if (res.status === 401) {
         setClientSecrets([]);
         setHeldCheckout(null);
@@ -781,7 +785,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         return "failed";
       }
       const data = await res.json();
-      if (signal.aborted || generation !== resumeGenerationRef.current) return "aborted";
+      if (generation !== resumeGenerationRef.current) return "aborted";
+      if (signal?.aborted) throw signal.reason;
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
       const group = cartResumeGroup(data);
       if (!group) throw new Error("Could not verify every payment. Check your orders before trying again.");
@@ -848,8 +853,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       router.replace("/cart?step=payment", { scroll: false });
       return "resumed";
     } catch (err) {
-      if (signal.aborted || generation !== resumeGenerationRef.current ||
-          (err instanceof DOMException && err.name === "AbortError")) return "aborted";
+      if (lifetime.aborted || generation !== resumeGenerationRef.current ||
+          (!signal?.aborted && err instanceof DOMException && err.name === "AbortError")) return "aborted";
       // A failed recheck must not leave an old form or cancel action active.
       if (!heldCheckout?.processing) {
         setClientSecrets([]);
@@ -858,46 +863,49 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         setStep("review");
         router.replace("/cart", { scroll: false });
       }
-      setError((err as Error).message);
+      setError(signal?.aborted ? "The payment status check timed out. Try again." : (err as Error).message);
       return "failed";
     } finally {
-      if (!signal.aborted && generation === resumeGenerationRef.current) setResumingCheckout(false);
+      if (!lifetime.aborted && generation === resumeGenerationRef.current) setResumingCheckout(false);
     }
   }
 
   async function findHeldCheckout(
-    signal: AbortSignal,
+    lifetime: AbortSignal,
     { requireVerification = false }: { requireVerification?: boolean } = {},
   ) {
     try {
+      const signal = checkoutSignal("standard", lifetime);
       const res = await fetch("/api/cart/checkout/resume?open=1", {
         cache: "no-store",
         signal,
       });
+      if (signal?.aborted) throw signal.reason;
       if (res.status === 401) return;
       // This is a passive convenience check on page load. A transient read
       // failure must not create a client-side payment hold; checkout creation
       // remains the authority that refuses an actual duplicate.
       if (!res.ok && !requireVerification) return;
       const group = res.ok ? cartResumeGroup(await res.json()) : null;
+      if (signal?.aborted) throw signal.reason;
       const held = group
         ? heldCheckoutFromResume(group)
         : { sellerIds: [], sessionIds: [], unverified: true };
-      if (signal.aborted || !routeActiveRef.current) return;
+      if (lifetime.aborted || !routeActiveRef.current) return;
       if (!held) return;
       if (group?.completedSessionIds.length) setCompletedSessionIds(new Set(group.completedSessionIds));
       setHeldCheckout(held);
       setStep("review");
       router.replace("/cart", { scroll: false });
     } catch {
-      if (signal.aborted || !routeActiveRef.current) return;
+      if (lifetime.aborted || !routeActiveRef.current) return;
       if (requireVerification) {
         setHeldCheckout({ sellerIds: [], sessionIds: [], unverified: true });
         setStep("review");
         router.replace("/cart", { scroll: false });
       }
     } finally {
-      if (!signal.aborted) setCheckingHeldCheckout(false);
+      if (!lifetime.aborted) setCheckingHeldCheckout(false);
     }
   }
 
