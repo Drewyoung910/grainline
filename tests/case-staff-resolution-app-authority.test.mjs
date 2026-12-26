@@ -43,12 +43,13 @@ describe("Case staff-resolution application authority", () => {
     assert.match(panel, /resolution === "REFUND_FULL"[\s\S]*Stripe refunds cannot be undone/);
     assert.match(panel, /resolution === "REFUND_PARTIAL"[\s\S]*formatCurrencyCents\(refundAmountCents, currency\)/);
     assert.match(panel, /Dismiss this case in the seller's favor without a refund/);
-    assert.match(panel, /if \(!window\.confirm\(confirmation\)\) return/);
-    assert.ok(
-      panel.indexOf("if (!window.confirm(confirmation)) return")
-        < panel.indexOf("setLoading(true)"),
-      "confirmation must precede the request state transition",
-    );
+    assert.match(panel, /if \(!window\.confirm\(confirmation\)\) \{\s*change\(\["decision"\], "idle"\);\s*return;\s*\}/);
+    assertOrdered(panel, [
+      ["decision lock", 'if (!change(["idle"], "decision")) return;'],
+      ["confirmation", "if (!window.confirm(confirmation))"],
+      ["request state", "setLoading(true)"],
+      ["request", "await fetch("],
+    ]);
   });
 
   it("keeps the PIN-gated route on the fixed prepare-provider-finalize protocol", () => {

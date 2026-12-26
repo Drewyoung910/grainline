@@ -216,3 +216,16 @@ test("if the attachment gate closes after picking an image, its owner can still 
   assert.ok(f.decisions().every(b=>!b.disabled));
   assert.deepEqual(f.requests,["attachments"]);
 });
+
+test("declining a staff refund sends nothing and releases the decision lock", async t => {
+  const f = fixture(t, "staff");
+  const confirm = t.mock.method(window, "confirm", () => false);
+  await f.decisions()[0].onClick();
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.match(confirm.mock.calls[0].arguments[0], /full refund/);
+  assert.deepEqual(f.requests, []);
+  assert.ok(f.decisions().every(button => !button.disabled));
+  assert.ok(!f.field().disabled);
+  f.draft("I can still ask a question.");
+  assert.ok(f.decisions().every(button => button.disabled));
+});
