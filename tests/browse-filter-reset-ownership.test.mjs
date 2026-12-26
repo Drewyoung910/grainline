@@ -25,7 +25,7 @@ function text(tree) {
 
 // Actual component/effect handlers with explicit DOM, geolocation, form-data
 // and navigation ports. No browser permission or external request is used.
-function fixture(t, { mobile = false, query = "", mount } = {}) {
+function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
   const originals = Object.fromEntries(["window", "document", "navigator", "FormData"]
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   t.after(() => {
@@ -121,7 +121,7 @@ function fixture(t, { mobile = false, query = "", mount } = {}) {
     do {
       assert.ok(turns++ < 15, "component effects must converge");
       cursor = 0; dirty = false;
-      tree = Component({ popularTags: ["oak", "walnut"] });
+      tree = Component({ popularTags: ["oak", "walnut"], areaName });
       mount?.(tree);
       while (effects.length) effects.shift()();
     } while (dirty);
@@ -487,6 +487,45 @@ test("a committed route change retires the old geolocation request independently
   assert.equal(params(f.navigations.at(-1)[0]).get("lng"), "-80");
 });
 
+test("Back to city results discards a detected point that never had a distance", t => {
+  const city = "category=FURNITURE&lat=0.12&lng=-0.24&radius=50&sort=price_asc";
+  const f = fixture(t, { query: city });
+  f.removeChip(["lat", "lng", "radius"]);
+  f.route(params(f.navigations.at(-1)[0]).toString());
+  f.click("Use my location"); f.succeed();
+  assert.equal(f.navigations.length, 1);
+  f.route(city);
+  f.click("10 mi");
+  assert.deepEqual(Object.fromEntries(params(f.navigations.at(-1)[0])), {
+    category: "FURNITURE", lat: "0.12", lng: "-0.24", radius: "10", sort: "price_asc",
+  });
+});
+
+for (const when of ["before", "after"]) {
+  test(`a point detected ${when} a new filter request cannot follow it or return with history`, t => {
+    const f = fixture(t);
+    f.click("Use my location");
+    if (when === "before") f.succeed();
+    f.click("oak");
+    if (when === "after") f.succeed();
+    const hasDistances = () => f.all().some(n => n.props?.["aria-label"] === "Distance from you");
+    assert.equal(hasDistances(), false);
+    f.route("tag=oak"); f.route("");
+    assert.equal(hasDistances(), false);
+  });
+}
+
+test("a matching filter commit keeps a new detection and rapid distance choices", t => {
+  const f = fixture(t);
+  f.click("oak"); f.click("Use my location");
+  f.route("tag=oak"); f.succeed();
+  f.click("10 mi"); f.click("25 mi");
+  const applied = params(f.navigations.at(-1)[0]);
+  assert.deepEqual(Object.fromEntries(applied), { tag: "oak", lat: "40.70", lng: "-74.00", radius: "25" });
+  f.removeChip(["lat", "lng", "radius"]);
+  assert.ok(f.all().some(node => node.type === "button" && text(node) === "Use my location"));
+});
+
 test("a valid mobile Apply preserves query/view and normalizes the price", t => {
   const f = fixture(t, { mobile: true, query: "q=desk&view=list" }); f.click("Filters");
   f.submitMobile("$1,250", "2,000");
@@ -659,6 +698,33 @@ test("shared owner: Browse's real server wrapper contains the owner above both r
   assert.equal(provider.props.children.type.name, "BrowseContent");
 });
 
+const cityQuery = "q=tray&lat=0.12&lng=-0.24&radius=50&area=austin-tx&tag=oak&page=3";
+for (const mobile of [true, false]) {
+  test((mobile ? "phone" : "desktop") + " distance follows the selected city without geolocation", t => {
+    const f = fixture(t, { mobile, query: cityQuery, areaName: "Austin, TX" });
+    if (mobile) f.click("Filters");
+    assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from Austin, TX"));
+    f.click("25 mi");
+    if (mobile) f.submitMobile("");
+    const next = params(f.navigations.at(-1)[0]);
+    assert.equal(next.get("area"), "austin-tx");
+    assert.equal(next.get("radius"), "25");
+    assert.equal(next.get("lat"), "0.12");
+    assert.equal(next.get("lng"), "-0.24");
+    assert.equal(next.has("page"), false);
+    assert.equal(f.positionRequests.length, 0);
+  });
+  test((mobile ? "phone" : "desktop") + " clearing a distance removes the entire city", t => {
+    const f = fixture(t, { mobile, query: cityQuery, areaName: "Austin, TX" });
+    if (mobile) { f.click("Filters"); f.click("Clear location"); f.submitMobile(""); }
+    else f.click("Any distance");
+    const next = params(f.navigations.at(-1)[0]);
+    for (const key of ["lat", "lng", "radius", "area", "page"]) assert.equal(next.has(key), false);
+    assert.equal(next.get("q"), "tray");
+    assert.equal(next.get("tag"), "oak");
+  });
+}
+
 test("mobile Escape dismisses categories before the sheet and keeps the draft", t => {
   const f = fixture(t, { mobile: true });
   f.click("Filters");
@@ -683,4 +749,40 @@ test("mobile surfaces the location control before price and shipping speed", t =
     assert.ok(labels.indexOf("Near location") < labels.indexOf(other));
   }
   assert.equal(f.positionRequests.length, 0);
+});
+
+test("switching layout keeps the current slice in native links and the latest requested slice on click", () => {
+  const query = "q=desk&lat=0.12&lng=-0.24&radius=50&tag=oak&tag=wood&sort=popular&page=3";
+  const pendingParamsRef = { current: query.replace("page=3", "page=4") };
+  const requests = [];
+  const View = loadWithStubs("src/components/BrowseViewControl.tsx", {
+    "react/jsx-runtime": jsx,
+    "@/lib/browsePendingQuery": pendingQueries,
+    "@/components/SegmentedControl": { default: "segmented" },
+    "@/components/BrowsePendingQuery": {
+      useBrowsePendingQuery: () => ({ query, pendingParamsRef, navigateQuery: next => requests.push(next) }),
+    },
+  }).default;
+  const control = View().props;
+  for (const { value, href } of control.options) {
+    assert.equal(href, "/browse?" + query + "&view=" + value);
+    control.navigateHref(href, { scroll: false });
+    assert.equal(requests.at(-1), pendingParamsRef.current + "&view=" + value);
+  }
+  assert.equal(requests.length, 2);
+  pendingParamsRef.current = pendingQueries.editBrowseQuery(query, { removeTag: "oak" });
+  control.navigateHref(control.options[1].href, { scroll: false });
+  const changed = new URLSearchParams(requests.at(-1));
+  assert.equal(changed.has("page"), false);
+  assert.deepEqual(changed.getAll("tag"), ["wood"]);
+});
+
+test("only a layout change keeps pagination when edits are combined", () => {
+  const query = "view=list&tag=walnut&sort=popular&page=3";
+  for (const edit of [
+    { changes: { view: "grid", sort: "newest" } },
+    { changes: { view: "grid" }, removeKeys: ["sort"] },
+    { changes: { view: "grid" }, removeTag: "walnut" },
+  ]) assert.equal(new URLSearchParams(pendingQueries.editBrowseQuery(query, edit)).has("page"), false);
+  assert.equal(pendingQueries.editBrowseQuery(query, { changes: { view: "grid" } }), "view=grid&tag=walnut&sort=popular&page=3");
 });

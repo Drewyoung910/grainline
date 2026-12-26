@@ -44,7 +44,7 @@ test("an existing city never answers page not found for having nothing listed", 
 
 test("a city with a shop but nothing listed is not linked anywhere", async () => {
   const metro = (id, name, latitude) => ({ id, slug: `${id}-mo`, name, state: "MO", parentMetroId: null, latitude, longitude: -90.6, radiusMiles: 45 });
-  const tagged = metro("union", "Union", 38.4);
+  const tagged = metro("union", "Union", 38.413);
   const shopsOnly = [metro("st-peters", "St. Peters", 38.7), metro("rolla", "Rolla", 37.9)];
   const { citiesWithPieces } = loadWithStubs("src/lib/cityCatalog.ts", {
     "next/cache": { unstable_cache: (read) => read },
@@ -55,7 +55,9 @@ test("a city with a shop but nothing listed is not linked anywhere", async () =>
     // St. Peters has one piece nearby that never got the city; Rolla has none.
     "@/lib/listingPublicCatalogAccess": { listingPublicCatalogCount: async (_viewer, filter) => (filter.locationLat === 38.7 ? 1 : 0) },
   });
-  assert.deepEqual((await citiesWithPieces()).map((city) => city.name), ["St. Peters", "Union"]);
+  const cities = await citiesWithPieces();
+  assert.deepEqual(cities.map((city) => city.name), ["St. Peters", "Union"]);
+  assert.deepEqual(cities.map(({ lat, lng }) => [lat, lng]), [[38.7, -90.6], [38.41, -90.6]]);
 });
 
 test("the footer and the browse page share that one list of cities", () => {

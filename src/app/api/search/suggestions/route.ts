@@ -20,6 +20,8 @@ import {
   sellerNameSuggestionInputSupported,
   type SearchSuggestionDetail,
 } from "@/lib/searchSuggestionResults";
+import { citiesWithPieces } from "@/lib/cityCatalog";
+import { areaChoices, areaRequest, publicAreas } from "@/lib/searchAreas";
 import { formatCityState } from "@/lib/locationDisplay";
 import { logServerError } from "@/lib/serverErrorLogger";
 import {
@@ -105,6 +107,14 @@ async function blogFuzzySuggestionRows(q: string, blockedUserIds: string[], bloc
   });
 }
 
+async function matchingAreas(raw: string) {
+  // Inspect the complete term. A truncated suffix can look like a city.
+  if (!areaRequest(raw)) return [];
+  const areas = publicAreas(await citiesWithPieces());
+  const matches = new Set(areaChoices(raw, areas).map(choice => choice.slug));
+  return areas.filter(area => matches.has(area.slug));
+}
+
 export async function GET(req: NextRequest) {
   const { success, reset } = await safeRateLimit(searchRatelimit, getIP(req));
   if (!success) {
@@ -168,12 +178,13 @@ export async function GET(req: NextRequest) {
       ? sellerPublicNameSuggestions(meDbId, q, normalizedDisplayNameQuery, true, 2)
       : Promise.resolve([]),
     blogFuzzySuggestionRows(q, blockedUserIdList, blockedSellerIds),
+    matchingAreas(req.nextUrl.searchParams.get("q") ?? ""),
   ] as const);
-  const [tagResult, titleResult, sellerResult, blogResult] = sectionResults;
+  const [tagResult, titleResult, sellerResult, blogResult, areaResult] = sectionResults;
   const partialSections: string[] = [];
   for (const [index, result] of sectionResults.entries()) {
     if (result.status === "fulfilled") continue;
-    const section = ["tags", "listing_titles", "makers", "blogs"][index];
+    const section = ["tags", "listing_titles", "makers", "blogs", "areas"][index];
     partialSections.push(section);
     logServerError(result.reason, { source: "search_suggestion_section", extra: { section } });
   }
@@ -248,6 +259,7 @@ export async function GET(req: NextRequest) {
     suggestions: suggestions.slice(0, 8),
     items,
     blogs,
+    areas: areaResult.status === "fulfilled" ? areaResult.value : [],
     categories: matchingCategoryValues.map((v) => ({
       value: v,
       label: CATEGORY_LABELS[v],

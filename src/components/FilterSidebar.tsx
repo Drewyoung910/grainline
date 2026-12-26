@@ -42,7 +42,7 @@ function chipClass(active: boolean) {
   }`;
 }
 
-export default function FilterSidebar({ popularTags }: { popularTags: string[] }) {
+export default function FilterSidebar({ popularTags, areaName }: { popularTags: string[]; areaName?: string }) {
   const searchParams = useSearchParams();
   const searchKey = searchParams.toString();
   const { query: pendingQuery, pendingParamsRef, resetFilterDraftsRef, navigateQuery } = useBrowsePendingQuery();
@@ -66,9 +66,6 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   const currentType = currentAvailability.listingType ?? "";
   const currentMin = searchParams.get("min") ?? "";
   const currentMax = searchParams.get("max") ?? "";
-  const currentRadius = searchParams.get("radius") ?? "";
-  const urlLat = searchParams.get("lat") ?? "";
-  const urlLng = searchParams.get("lng") ?? "";
 
   // Paint filter choices immediately while the server navigation catches up.
   // Availability already does this inside SegmentedControl; the compact
@@ -86,18 +83,15 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   const requestedMin = pendingParams.get("min") ?? "";
   const requestedMax = pendingParams.get("max") ?? "";
 
-  const [geo, setGeo] = React.useState<{ lat: string; lng: string } | null>(null);
+  const [point, setPoint] = React.useState<{ lat: string; lng: string; query: string } | null>(null);
   const [locating, setLocating] = React.useState(false);
   const [geoError, setGeoError] = React.useState<string | null>(null);
-  const lat = geo?.lat ?? urlLat;
-  const lng = geo?.lng ?? urlLng;
-
-  // Once a detected point has reached the URL, let the URL become the source
-  // of truth again. Otherwise removing the location filter leaves the stale
-  // detected point painted as active even though the results are unfiltered.
-  React.useEffect(() => {
-    if (geo?.lat === urlLat && geo?.lng === urlLng) setGeo(null);
-  }, [geo, urlLat, urlLng]);
+  // Until a distance is chosen, a detected point belongs only to the query
+  // where it was requested. Back can restore an entirely different city.
+  const geo = point?.query === pendingQuery ? point : null;
+  const lat = geo?.lat ?? pendingParams.get("lat") ?? "";
+  const lng = geo?.lng ?? pendingParams.get("lng") ?? "";
+  const currentRadius = pendingParams.get("radius") ?? "";
 
   // The price fields are controlled so a typed price survives the page
   // refreshing around it, and so every other filter link carries it along:
@@ -210,14 +204,15 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   // (Back, Forward, another filter) voids it, so a late answer can't replace
   // the location now in the URL with coordinates from before.
   const geoRequestRef = React.useRef(0);
-  const geoSearchKey = searchParams.toString();
   React.useEffect(() => {
     geoRequestRef.current += 1;
     setLocating(false);
+    setPoint(null);
+    setGeoError(null);
     return () => {
       geoRequestRef.current += 1;
     };
-  }, [geoSearchKey]);
+  }, [pendingQuery]);
 
   // Clear all and Reset filters both discard edits that haven't reached the
   // URL yet. Removing an individual chip keeps other edits intact.
@@ -232,7 +227,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     setMinInput("");
     setMaxInput("");
     setPriceError(null);
-    setGeo(null);
+    setPoint(null);
   }, []);
   React.useEffect(() => {
     resetFilterDraftsRef.current = resetFilterDrafts;
@@ -253,13 +248,13 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     const geoRequest = ++geoRequestRef.current;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        if (geoRequest !== geoRequestRef.current) return;
+        if (geoRequest !== geoRequestRef.current || pendingParamsRef.current !== pendingQuery) return;
         focusDistanceRef.current = document.activeElement === trigger;
-        setGeo({ lat: pos.coords.latitude.toFixed(2), lng: pos.coords.longitude.toFixed(2) });
+        setPoint({ lat: pos.coords.latitude.toFixed(2), lng: pos.coords.longitude.toFixed(2), query: pendingQuery });
         setLocating(false);
       },
       (error) => {
-        if (geoRequest !== geoRequestRef.current) return;
+        if (geoRequest !== geoRequestRef.current || pendingParamsRef.current !== pendingQuery) return;
         setLocating(false);
         setGeoError(
           error.code === error.PERMISSION_DENIED
@@ -299,6 +294,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     navigateWith({ min: pendingMin, max: pendingMax });
   };
   const hasLocation = Boolean(lat && lng);
+  const cityName = pendingParams.get("area") ? areaName : undefined;
 
   // The category list belongs to the desktop sidebar (md and up).
   useBreakpointChange("(min-width: 768px)", () => {
@@ -448,14 +444,14 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
             top instead of below every commercial refinement. */}
         <fieldset>
           <legend className={legendClass}>Near location</legend>
-          <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
+          <p className="mb-2 text-xs text-neutral-600">{cityName ? "Distances from " + cityName : "We round your location to about a mile."}</p>
           <div className="space-y-2.5">
             {!hasLocation ? (
               <button type="button" onClick={detectLocation} aria-disabled={locating} aria-busy={locating} className="btn btn-sm btn-secondary">
                 {locating ? "Finding you…" : "Use my location"}
               </button>
             ) : (
-              <div ref={distanceGroupRef} className="flex flex-wrap gap-2" role="group" aria-label="Distance from you">
+              <div ref={distanceGroupRef} className="flex flex-wrap gap-2" role="group" aria-label={cityName ? "Distance from " + cityName : "Distance from you"}>
                 {RADIUS_OPTIONS.map((miles) => (
                   <Link
                     key={miles}
@@ -479,7 +475,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
               <p className="text-xs text-neutral-600">Pick a distance from you.</p>
             )}
             {hasLocation && currentRadius && (
-              <Link href={hrefWith({ lat: null, lng: null, radius: null })} scroll={false} data-filter-changes={JSON.stringify({ lat: null, lng: null, radius: null })} onClick={handleFilterLinkClick} className="inline-block text-xs text-neutral-500 underline underline-offset-2 hover:text-neutral-800">
+              <Link href={hrefWith({ lat: null, lng: null, radius: null, area: null })} scroll={false} data-filter-changes={JSON.stringify({ lat: null, lng: null, radius: null, area: null })} onClick={handleFilterLinkClick} className="inline-block text-xs text-neutral-500 underline underline-offset-2 hover:text-neutral-800">
                 Any distance
               </Link>
             )}

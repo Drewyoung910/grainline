@@ -9,6 +9,7 @@ import MediaImage from "@/components/MediaImage";
 import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import { readSuggestionJson } from "@/lib/searchSuggestionState";
+import { areaChoices, publicAreas, selectedAreaHref, type Area } from "@/lib/searchAreas";
 import { formatCurrencyCents } from "@/lib/money";
 import {
   clearRecentSearches,
@@ -43,6 +44,7 @@ type CategoryResult = { value: string; label: string };
 type SuggestionsResponse = {
   partial?: boolean;
   items?: unknown;
+  areas?: unknown;
   blogs?: BlogResult[];
   categories?: CategoryResult[];
 };
@@ -50,6 +52,7 @@ type SuggestionSection = "Pieces" | "Suggestions" | "Makers" | "Tags" | "Recentl
 type SearchOption =
   | { kind: "recent"; key: string; section: "Recent"; label: string; href: string | null }
   | { kind: "clearRecent"; key: string; section: "Recent"; label: string }
+  | { kind: "area"; key: string; section: "Search"; label: string; href: string }
   | { kind: "smart"; key: string; section: "Search"; label: string; smart: SmartSearch }
   | { kind: "tag"; key: string; section: "Recommended searches"; label: string }
   | { kind: "category"; key: string; section: "Categories"; value: string; label: string }
@@ -225,6 +228,13 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
 
 function SearchOptionContent({ option, query }: { option: SearchOption; query: string }) {
   switch (option.kind) {
+    case "area":
+      return (
+        <>
+          <Store size={14} className="shrink-0 text-neutral-500" />
+          <span>{option.label}</span>
+        </>
+      );
     case "smart":
       return (
         <>
@@ -321,9 +331,11 @@ function SearchOptionContent({ option, query }: { option: SearchOption; query: s
 export default function SearchBar({
   autoFocus = false,
   tone = "solid",
+  onNavigate,
 }: {
   autoFocus?: boolean;
   tone?: SearchBarTone;
+  onNavigate?: () => void;
 }) {
   const glass = tone === "glass";
   const router = useRouter();
@@ -346,6 +358,7 @@ export default function SearchBar({
   const [value, setValue] = React.useState(
     pathname === "/browse" ? (searchParams.get("q") ?? "") : "",
   );
+  const [areas, setAreas] = React.useState<Area[]>([]);
   const [items, setItems] = React.useState<SearchSuggestionItem[]>([]);
   const [blogs, setBlogs] = React.useState<BlogResult[]>([]);
   const [categories, setCategories] = React.useState<CategoryResult[]>([]);
@@ -429,20 +442,24 @@ export default function SearchBar({
   // and those route-local values must never populate the header search.
   // A route change the search didn't make itself (Back, Forward, a link)
   // closes the panel and drops its pending answer and old rows, so they
-  // can't reappear over the new page. Clearing the box changes the URL too,
-  // and keeps the panel open; it marks its own navigation.
-  const ownNavigationRef = React.useRef<string | null>(null);
+  // can't reappear over the new page. On Browse, a shopper can already be
+  // typing the next search when the previous one reaches the address bar.
+  const ownNavigationRef = React.useRef<{ key: string; keepInput: boolean } | null>(null);
   const routeKey = `${pathname}?${searchParams.toString()}`;
   const lastRouteKeyRef = React.useRef(routeKey);
   React.useEffect(() => {
-    setValue(pathname === "/browse" ? (searchParams.get("q") ?? "") : "");
+    // Back or Forward can land on the exact URL we were waiting for.
+    function onPopState() { ownNavigationRef.current = null; }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+  React.useEffect(() => {
     if (lastRouteKeyRef.current === routeKey) return;
     lastRouteKeyRef.current = routeKey;
-    if (ownNavigationRef.current === routeKey) {
-      ownNavigationRef.current = null;
-      return;
-    }
+    const pending = ownNavigationRef.current;
     ownNavigationRef.current = null;
+    if (pending?.key === routeKey && pending.keepInput) return;
+    setValue(pathname === "/browse" ? (searchParams.get("q") ?? "") : "");
     setResolvedQuery(null);
     setActiveIndex(-1);
     closeDropdown();
@@ -510,6 +527,7 @@ export default function SearchBar({
   // or block-filtered recommendations on screen.
   React.useEffect(() => {
     function onCleared() {
+      ownNavigationRef.current = null;
       cancelSuggestions();
       resetSharedSearchRecommendations();
       popularLoadIdRef.current += 1;
@@ -563,6 +581,7 @@ export default function SearchBar({
   }, []);
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
+    if (ownNavigationRef.current) ownNavigationRef.current.keepInput = true;
     const v = e.target.value.slice(0, MAX_SEARCH_QUERY_LENGTH);
     const q = normalizeSearchQuery(v);
     setValue(v);
@@ -596,6 +615,7 @@ export default function SearchBar({
   // for the same query must preserve whichever one the shopper selected.
   function requestSuggestions(q: string) {
     setResolvedQuery(null);
+    setAreas([]);
     setNoMatches(false);
 
     debounceRef.current = setTimeout(async () => {
@@ -609,13 +629,15 @@ export default function SearchBar({
           controller,
         );
         if (controller.signal.aborted || requestId !== suggestionsRequestRef.current) return;
+        const areaResults = publicAreas(data.areas);
+        setAreas(areaResults);
         const itemResults = suggestionItems(data.items);
         const blogResults = data.blogs ?? [];
         const cats = data.categories ?? [];
         setItems(itemResults);
         setBlogs(blogResults);
         setCategories(cats);
-        setNoMatches(!data.partial && itemResults.length === 0 && blogResults.length === 0 && cats.length === 0);
+        setNoMatches(!data.partial && itemResults.length === 0 && blogResults.length === 0 && cats.length === 0 && areaResults.length === 0);
         setResolvedQuery(q);
         openDropdown();
       } catch {
@@ -636,7 +658,7 @@ export default function SearchBar({
     }, SUGGESTION_DEBOUNCE_MS);
   }
 
-  const hasItems = items.length > 0 || blogs.length > 0 || categories.length > 0;
+  const hasItems = areas.length > 0 || items.length > 0 || blogs.length > 0 || categories.length > 0;
   const visiblePopularTags = React.useMemo(
     () => popularSearchPresentation({
       loaded: popularLoaded,
@@ -723,6 +745,12 @@ export default function SearchBar({
     // Pieces and shops first, then categories, then stories.
     return [
       ...searchRows,
+      ...areaChoices(query, areas).flatMap((choice): SearchOption[] => {
+        const href = selectedAreaHref(query, choice, areas);
+        return href ? [{
+          kind: "area", key: "area:" + choice.slug, section: "Search", label: choice.label, href,
+        }] : [];
+      }),
       ...ITEM_SECTION_ORDER.flatMap((type) =>
         items
           .filter((item) => item.type === type)
@@ -751,7 +779,7 @@ export default function SearchBar({
         readingTimeMinutes: blog.readingTimeMinutes,
       })),
     ];
-  }, [blogs, categories, hasCurrentItems, items, open, query, recentPieces, recentSearches, smartSearch, suggestionPhase, visiblePopularTags, waitingForResults]);
+  }, [areas, blogs, categories, hasCurrentItems, items, open, query, recentPieces, recentSearches, smartSearch, suggestionPhase, visiblePopularTags, waitingForResults]);
 
   React.useEffect(() => {
     setActiveIndex((index) => {
@@ -813,16 +841,24 @@ export default function SearchBar({
     chooseOption(null);
   }
 
+  function pushBrowse(href: string, keepInput = false) {
+    const target = new URL(href, "https://browse.invalid");
+    const key = `${target.pathname}?${target.searchParams.toString()}`;
+    ownNavigationRef.current = pathname === "/browse" && key !== routeKey ? { key, keepInput } : null;
+    router.push(href);
+  }
+
   function submitSearch(term: string) {
     const normalized = normalizeSearchQuery(term);
     const smart = parseSmartSearch(normalized);
     const href = smart?.explicitFilter ? smart.enterHref : browseSearchUrl(term);
     if (normalized) rememberRecentSearch(normalized, href);
     closeDropdown();
-    router.push(href);
+    pushBrowse(href);
   }
 
   function handleClear() {
+    ownNavigationRef.current = null;
     cancelSuggestions();
     setValue("");
     setItems([]);
@@ -839,8 +875,7 @@ export default function SearchBar({
       params.delete("q");
       params.delete("page");
       const query = params.toString();
-      ownNavigationRef.current = `/browse?${query}`;
-      router.push(query ? `/browse?${query}` : "/browse");
+      pushBrowse(query ? `/browse?${query}` : "/browse", true);
     }
   }
 
@@ -850,13 +885,13 @@ export default function SearchBar({
     const href = browseSearchUrl(s);
     if (normalized) rememberRecentSearch(normalized, href);
     closeDropdown();
-    router.push(href);
+    pushBrowse(href);
   }
 
   function chooseSmart(smart: SmartSearch) {
     if (query) rememberRecentSearch(query, smart.href);
     closeDropdown();
-    router.push(smart.href);
+    pushBrowse(smart.href);
   }
 
   function pickBlog(slug: string) {
@@ -865,7 +900,11 @@ export default function SearchBar({
   }
 
   function chooseOption(option: SearchOption | null) {
-    if (option?.kind !== "clearRecent" && !confirmDraftNavigation()) return;
+    if (option?.kind !== "clearRecent") {
+      if (!confirmDraftNavigation()) return;
+      // The destination may have no q or already be the current URL.
+      onNavigate?.();
+    }
     if (!option) {
       submitSearch(value);
       return;
@@ -875,6 +914,10 @@ export default function SearchBar({
         clearRecentSearches();
         setRecentSearches([]);
         setActiveIndex(-1);
+        return;
+      case "area":
+        closeDropdown();
+        pushBrowse(option.href);
         return;
       case "smart":
         chooseSmart(option.smart);
@@ -887,7 +930,7 @@ export default function SearchBar({
         if (option.href) {
           rememberRecentSearch(option.label, option.href);
           closeDropdown();
-          router.push(option.href);
+          pushBrowse(option.href);
         } else {
           submitSearch(option.label);
         }
@@ -913,7 +956,7 @@ export default function SearchBar({
       case "category":
         setValue("");
         closeDropdown();
-        router.push(browseCategoryUrl(option.value));
+        pushBrowse(browseCategoryUrl(option.value));
         return;
       case "blog":
         pickBlog(option.slug);

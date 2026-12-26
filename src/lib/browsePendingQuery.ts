@@ -45,7 +45,10 @@ export function editBrowseQuery(query: string, {
   removeTag?: string;
 }) {
   const params = new URLSearchParams(query);
-  params.delete("page");
+  // Grid and List show the same pieces. Only keep the page for a layout-only edit.
+  const layoutOnly = Object.hasOwn(changes, "view") && Object.keys(changes).length === 1
+    && removeKeys.length === 0 && removeTag === undefined;
+  if (!layoutOnly) params.delete("page");
   for (const key of removeKeys) params.delete(key);
   if (removeTag !== undefined) {
     const remaining = params.getAll("tag").filter(tag => tag !== removeTag);

@@ -48,14 +48,14 @@ describe("query parameter parsing helpers", () => {
 
   it("keeps public browse and seller pagination bounded before Prisma skip", () => {
     for (const [routePath, maximum] of [
-      ["src/app/browse/page.tsx", "500"],
-      ["src/app/seller/[id]/shop/page.tsx", "500"],
+      ["src/app/browse/page.tsx", "BROWSE_MAX_PAGE"],
+      ["src/app/seller/[id]/shop/page.tsx", "BROWSE_MAX_PAGE"],
       ["src/app/seller/[id]/customer-photos/page.tsx", "MAX_PAGE"],
     ]) {
       const source = readFileSync(routePath, "utf8");
 
       assert.match(source, /import \{[^}]*parseBoundedPositiveIntParam[^}]*\} from "@\/lib\/queryParams";/);
-      if (routePath.endsWith("/shop/page.tsx")) {
+      if (maximum === "BROWSE_MAX_PAGE") {
         assert.match(source, /const BROWSE_MAX_PAGE = 500;/);
         assert.match(source, /parseBoundedPositiveIntParam\(sp\.page, 1, BROWSE_MAX_PAGE\)/);
       } else {
