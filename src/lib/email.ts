@@ -445,12 +445,17 @@ export function renderOrderConfirmedBuyerEmail(opts: {
   items: { title: string; quantity: number; priceCents: number }[];
   multiSellerCheckout?: boolean;
   isPickup?: boolean;
+  // Set only for a fresh confirmation. Preserve the label on structured v1 retries.
+  recordedAt?: Date;
 }) {
   const { order, buyer, seller, items } = opts;
   const name = buyer.name || "there";
   const sellerName = seller.displayName || "your maker";
   const orderUrl = `${APP_URL}/dashboard/orders/${order.id}`;
 
+  const estimateLabel = deliveryEstimatePassed(order.estimatedDeliveryDate, opts.recordedAt)
+    ? "Original estimate"
+    : "Estimated delivery";
   const stateAndZip = [order.shipToState, order.shipToPostalCode].filter(Boolean).join(" ");
   const address = [order.shipToName, order.shipToLine1, order.shipToLine2, order.shipToCity, stateAndZip]
     .filter(Boolean)
@@ -464,7 +469,7 @@ export function renderOrderConfirmedBuyerEmail(opts: {
     ${opts.isPickup
       ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;"><strong>Local pickup:</strong> check your order for pickup status and message ${esc(sellerName)} to arrange a time.</p>`
       : `${address ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 8px;"><strong>Shipping to:</strong> ${esc(address)}</p>` : ""}
-    ${order.estimatedDeliveryDate ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}`}
+    ${order.estimatedDeliveryDate ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;"><strong>${estimateLabel}:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}`}
     ${opts.multiSellerCheckout ? `<p style="font-size:12px;color:#6B6A66;margin:0 0 16px;">If you checked out with pieces from more than one maker, each maker is handled as a separate order.</p>` : ""}
     ${btn("View your order", orderUrl)}
   `;
@@ -599,6 +604,9 @@ export function renderCaseMessageEmail(opts: {
   recipientName?: string | null;
   recipientEmail: string;
   senderName?: string | null;
+  // Only fresh participant notifications have an authoritative role.
+  // Structured v1 retries must keep their original subject and body.
+  participantRole?: "buyer" | "maker";
   caseLink: string;
   messageSnippet: string;
   orderId?: string;
@@ -606,17 +614,22 @@ export function renderCaseMessageEmail(opts: {
 }): RenderedEmail {
   const { recipientName, recipientEmail, senderName, caseLink, orderId, fromStaff } = opts;
   const name = recipientName || "there";
-  const sender = senderName || "Someone";
+  const sender = opts.participantRole
+    ? `the ${esc(opts.participantRole)}${senderName ? ` <strong>${esc(senderName)}</strong>` : ""}`
+    : `<strong>${esc(senderName || "Someone")}</strong>`;
+  const subject = opts.participantRole
+    ? "New message in your case"
+    : `${safeSubject(senderName || "Someone")} sent a message in your case`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, <strong>${esc(sender)}</strong> sent a message in your case.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, ${sender} sent a message in your case.</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">${fromStaff ? "Open Grainline to read it in the case thread." : "Open Grainline to read and reply in the case thread."}</p>
     ${btn("View conversation", `${caseLink}#case-thread`)}
   `;
 
   return {
     to: recipientEmail,
-    subject: `${safeSubject(sender)} sent a message in your case${orderId ? orderSubjectSuffix(orderId) : ""}`,
+    subject: `${subject}${orderId ? orderSubjectSuffix(orderId) : ""}`,
     html: baseTemplate("New Case Message", body),
   };
 }
@@ -678,29 +691,32 @@ export function renderCaseResolvedEmail(opts: {
   };
 }
 
-export async function sendCustomOrderRequest(opts: {
+export function renderCustomOrderRequestEmail(opts: {
   seller: { displayName?: string | null; email: string };
   buyerName?: string | null;
   description: string;
   conversationId: string;
-}) {
+}): RenderedEmail {
   const { seller, buyerName, conversationId } = opts;
   const sellerName = seller.displayName || "there";
-  const buyer = buyerName || "A buyer";
+  const buyer = buyerName ? `the buyer <strong>${esc(buyerName)}</strong>` : "a buyer";
   const convoUrl = `${APP_URL}/messages/${conversationId}`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(sellerName)}, <strong>${esc(buyer)}</strong> wants something made.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(sellerName)}, ${buyer} wants something made.</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">The request details are available in Messages so replies and any private listing stay in one thread.</p>
     ${btn("View request", convoUrl)}
   `;
 
-  await send(
-    seller.email,
-    `${safeSubject(buyer)} wants something made`,
-    baseTemplate("New Custom Order Request", body),
-    { preferenceKey: "EMAIL_CUSTOM_ORDER" },
-  );
+  return {
+    to: seller.email,
+    subject: "New custom order request",
+    html: baseTemplate("New Custom Order Request", body),
+  };
+}
+
+export async function sendCustomOrderRequest(opts: Parameters<typeof renderCustomOrderRequestEmail>[0]) {
+  await sendRenderedEmail(renderCustomOrderRequestEmail(opts), { preferenceKey: "EMAIL_CUSTOM_ORDER" });
 }
 
 export function renderCustomOrderReadyEmail(opts: {
@@ -1109,15 +1125,25 @@ export function renderListingDecisionEmail(opts: {
 
 // ─── Following ────────────────────────────────────────────────────────────────
 
+// Only new notices from a named shop opt in. Structured v1 retries retain
+// their original subject and HTML, including the unnamed maker fallback.
+function followerEmailName(name: string, namedShop?: boolean) {
+  return namedShop
+    ? { makerName: `the shop ${name}`, opening: `The shop ${name}` }
+    : { makerName: name, opening: name };
+}
+
 export function renderNewListingFromFollowedMakerEmail(opts: {
   to: string;
   makerName: string;
+  namedShop?: boolean;
   listingTitle: string;
   listingPrice: string;
   listingUrl: string;
   listingImageUrl?: string;
 }): RenderedEmail {
-  const { to, makerName, listingTitle, listingPrice, listingUrl, listingImageUrl } = opts;
+  const { to, listingTitle, listingPrice, listingUrl, listingImageUrl } = opts;
+  const { makerName, opening } = followerEmailName(opts.makerName, opts.namedShop);
 
   const validImgUrl = safeImgUrl(listingImageUrl);
   const imageSection = validImgUrl
@@ -1125,7 +1151,7 @@ export function renderNewListingFromFollowedMakerEmail(opts: {
     : "";
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">${esc(makerName)} just posted a new piece on Grainline.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">${esc(opening)} just posted a new piece on Grainline.</p>
     <p style="font-size:12px;color:#6B6A66;margin:0 0 16px;">You're receiving this because you follow ${esc(makerName)} on Grainline.</p>
     ${imageSection}
     <p style="font-size:17px;font-weight:600;color:#2C1F1A;margin:0 0 4px;">${esc(listingTitle)}</p>
@@ -1135,7 +1161,9 @@ export function renderNewListingFromFollowedMakerEmail(opts: {
 
   return {
     to,
-    subject: `${safeSubject(makerName)} just posted a new listing on Grainline`,
+    subject: opts.namedShop
+      ? `New listing from ${safeSubject(makerName)} on Grainline`
+      : `${safeSubject(makerName)} just posted a new listing on Grainline`,
     html: baseTemplate("New Listing", body),
   };
 }
@@ -1147,10 +1175,12 @@ export function sellerBroadcastEmailSubject(makerName: string) {
 export function renderSellerBroadcastEmail(opts: {
   to: string;
   makerName: string;
+  namedShop?: boolean;
   message: string;
   imageUrl?: string | null;
 }): RenderedEmail {
-  const { to, makerName, message, imageUrl } = opts;
+  const { to, message, imageUrl } = opts;
+  const { makerName, opening } = followerEmailName(opts.makerName, opts.namedShop);
   const validImgUrl = safeImgUrl(imageUrl);
   const imageSection = validImgUrl
     ? `<p style="margin:0 0 16px;"><img src="${validImgUrl}" alt="Update from ${esc(makerName)}" style="max-width:100%;max-height:240px;display:block;" /></p>`
@@ -1159,7 +1189,7 @@ export function renderSellerBroadcastEmail(opts: {
   const messageHtml = esc(truncateTextWithEllipsis(message, 500)).replace(/\n/g, "<br>");
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">${esc(makerName)} shared an update with their followers on Grainline.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">${esc(opening)} shared an update with their followers on Grainline.</p>
     <p style="font-size:12px;color:#6B6A66;margin:0 0 16px;">You're receiving this because you follow ${esc(makerName)} on Grainline and opted into maker broadcast emails.</p>
     ${imageSection}
     <p style="font-size:15px;line-height:1.6;color:#3D3D3A;margin:0 0 20px;">${messageHtml}</p>
@@ -1209,7 +1239,7 @@ export async function sendNewMessageEmail(opts: Parameters<typeof renderNewMessa
 export async function sendNewReviewEmail(opts: {
   sellerEmail: string;
   sellerName: string;
-  buyerName: string;
+  buyerName: string | null;
   listingTitle: string;
   rating: number;
   reviewPreview: string;
@@ -1217,7 +1247,7 @@ export async function sendNewReviewEmail(opts: {
 }) {
   const { sellerEmail, sellerName, buyerName, listingTitle, rating, reviewUrl } = opts;
   const name = sellerName || "there";
-  const buyer = buyerName || "A buyer";
+  const buyer = buyerName ? `the buyer ${buyerName}` : "A buyer";
   const ratingDisplay = Number.isInteger(rating) ? `${rating}` : rating.toFixed(1);
 
   const body = `

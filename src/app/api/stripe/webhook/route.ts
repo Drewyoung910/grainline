@@ -439,6 +439,7 @@ export async function POST(req: Request) {
         items: emailItems,
         multiSellerCheckout: opts.multiSellerCheckout === true,
         isPickup,
+        recordedAt: new Date(),
       }),
       dedupKey: `order-confirmed-buyer:${order.orderId}`,
       userId: order.buyerId,

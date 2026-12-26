@@ -206,11 +206,15 @@ export default async function ThreadPage({
   const messages = messageRows.slice(-200);
 
   // --- Server actions --------------------------------------------------------
+  // A different account can also be a participant in this same thread.
+  const threadViewerId = userId;
+
   async function sendMessage(_prev: unknown, formData: FormData) {
     "use server";
 
     const { userId } = await auth();
     if (!userId) return { ok: false, error: "Sign in again to send your message." };
+    if (userId !== threadViewerId) return { ok: false, error: "Your account changed. Your message was not sent. Refresh before trying again." };
 
     const me = await userClerkActor(prisma, userId);
     if (!me) return { ok: false, error: "We couldn’t verify your account. Your message was not sent." };
@@ -425,6 +429,7 @@ export default async function ThreadPage({
     "use server";
     const { userId } = await auth();
     if (!userId) redirect(signInPath);
+    if (userId !== threadViewerId) return { ok: false, error: "Your account changed. Refresh before changing this conversation." };
     const me = await userClerkGate(prisma, userId);
     if (!me) redirect(signInPath);
     if (me.banned || me.deletedAt) return { ok: false, error: "Your account can't change conversations right now." };
@@ -452,6 +457,7 @@ export default async function ThreadPage({
     "use server";
     const { userId } = await auth();
     if (!userId) redirect(signInPath);
+    if (userId !== threadViewerId) return { ok: false, error: "Your account changed. Refresh before changing this conversation." };
     const me = await userClerkGate(prisma, userId);
     if (!me) redirect(signInPath);
     if (me.banned || me.deletedAt) return { ok: false, error: "Your account can't change conversations right now." };
@@ -488,7 +494,7 @@ export default async function ThreadPage({
   return (
     <main data-messages-app className="h-[calc(100svh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0] lg:h-full">
       <div className="flex h-full w-full min-w-0 flex-col">
-        {isParticipant && <MarkReadClient id={id} />}
+        {isParticipant && <MarkReadClient id={id} viewerId={userId} />}
 
         {/* Compact chat header — single row with all actions inline. Edge-to-edge
             on mobile, contained on desktop. */}
@@ -555,6 +561,8 @@ export default async function ThreadPage({
                 )}
                 {isParticipant && other && other.id !== me.id && (
                   <BlockReportButton
+                    key={JSON.stringify([userId, other.id, id])}
+                    viewerId={userId}
                     targetUserId={other.id}
                     targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
                     initialBlocked={viewerBlockedOther}
@@ -570,6 +578,8 @@ export default async function ThreadPage({
                 )}
                 {isParticipant && other && other.id !== me.id && (
                   <BlockReportButton
+                    key={JSON.stringify([userId, other.id, id])}
+                    viewerId={userId}
                     targetUserId={other.id}
                     targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
                     initialBlocked={viewerBlockedOther}
@@ -628,6 +638,7 @@ export default async function ThreadPage({
           <ThreadMessages
             key={JSON.stringify([me.id, convo.id])}
             convoId={convo.id}
+            viewerId={userId}
             meId={me.id}
             initial={messages}
             initialHasMoreBefore={hasMoreMessagesBefore}

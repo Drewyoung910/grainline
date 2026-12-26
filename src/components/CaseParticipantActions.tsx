@@ -1,5 +1,6 @@
 "use client";
 
+import { useCaseThread } from "@/components/CaseThreadActivity";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { readApiErrorMessage } from "@/lib/apiError";
@@ -32,17 +33,21 @@ function confirmed(data: unknown, action: Action, { caseId, actor }: Props) {
 export default function CaseParticipantActions(props: Props) {
   const { caseId, actor, marked, pendingClose, canMark, canEscalate } = props;
   const router = useRouter();
+  const { activity, change, hint } = useCaseThread();
   const locked = useRef(false);
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ message: string; confirmed: boolean } | null>(null);
 
   async function submit(action: Action) {
-    if (locked.current) return;
+    if (locked.current || !change(["idle"], "decision")) return;
     const escalating = action === "escalate";
     if (!window.confirm(escalating
       ? "Send this case to staff? You won’t be able to add messages or evidence during review. Send any unfinished reply first."
-      : "Mark this case resolved? This can close the case without issuing a refund. Send any unfinished reply first. Only confirm if the issue is settled.")) return;
+      : "Mark this case resolved? This can close the case without issuing a refund. Send any unfinished reply first. Only confirm if the issue is settled.")) {
+      change(["decision"], "idle");
+      return;
+    }
 
     locked.current = true;
     setBusy(action);
@@ -57,15 +62,16 @@ export default function CaseParticipantActions(props: Props) {
         return;
       }
       if (response.status === 409) {
-        setNotice("The case changed. Check its latest status before trying again.");
+        setNotice({ message: "Check whether the case changed before trying again.", confirmed: false });
       } else if (response.status === 200 && confirmed(await response.json(), action, props)) {
-        setNotice(escalating ? "Case sent to staff for review." : "Your resolution was recorded.");
+        setNotice({ message: escalating ? "Case sent to staff for review." : "Your resolution was recorded.", confirmed: true });
       } else {
-        setNotice("We couldn’t confirm the update. Check the case before trying again.");
+        setNotice({ message: "We couldn’t confirm the update. Check the case before trying again.", confirmed: false });
       }
     } catch {
-      setNotice("We couldn’t confirm the update. Check the case before trying again.");
+      setNotice({ message: "We couldn’t confirm the update. Check the case before trying again.", confirmed: false });
     } finally {
+      change(["decision"], "idle");
       setBusy(null);
     }
     // Keep both actions locked until the server supplies a changed case snapshot.
@@ -82,9 +88,10 @@ export default function CaseParticipantActions(props: Props) {
           After 7 days of inactivity the case can close without a refund.
         </p>
       )}
+      {hint && (canEscalate || (canMark && !marked)) && <p role="status">{hint}</p>}
       {error && <p role="alert" className="text-red-600">{error}</p>}
       {notice ? (
-        <p role="status">{notice}{" "}
+        <p role="status">{notice.message}{" "}
           <button type="button" className="underline" onClick={() => router.refresh()}>Refresh case</button>{" "}
           <a href={props.threadHref} target="_blank" rel="noopener noreferrer" className="underline">
             Check case in a new tab
@@ -93,16 +100,24 @@ export default function CaseParticipantActions(props: Props) {
       ) : (
         <div className="flex flex-wrap gap-2">
           {canMark && !marked && (
-            <button type="button" disabled={!!busy} onClick={() => submit("mark-resolved")} className="btn btn-success btn-sm">
+            <button type="button" disabled={!!busy || activity !== "idle"} onClick={() => submit("mark-resolved")} className="btn btn-success btn-sm">
               {busy === "mark-resolved" ? "Marking…" : "Mark Resolved"}
             </button>
           )}
           {canEscalate && (
-            <button type="button" disabled={!!busy} onClick={() => submit("escalate")} className="btn btn-secondary btn-sm">
+            <button type="button" disabled={!!busy || activity !== "idle"} onClick={() => submit("escalate")} className="btn btn-secondary btn-sm">
               {busy === "escalate" ? "Escalating…" : "Escalate to Staff"}
             </button>
           )}
         </div>
+      )}
+      {pendingClose && (error || (notice && !notice.confirmed)) && (
+        <p>
+          {notice && "If this case is still pending, it can close without a refund after 7 days of inactivity. "}
+          If you can’t reopen it or reach staff here,{" "}
+          <a href="/support" target="_blank" rel="noopener noreferrer" className="underline">contact support</a>.
+          A support request does not extend the deadline.
+        </p>
       )}
     </div>
   );

@@ -128,6 +128,7 @@ function resumeRoute({
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
+    "@/lib/checkoutRequest": checkoutRequest,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": {
       ensureUserByClerkId: async () => ({ id: "buyer" }),
@@ -242,9 +243,9 @@ function resumeRoute({
   );
   return {
     state,
-    get: (query = "") =>
+    get: (query = "", headers) =>
       exports.GET(
-        new Request(`https://example.test/api/cart/checkout/resume${query}`),
+        new Request(`https://example.test/api/cart/checkout/resume${query}`, { headers }),
       ),
   };
 }
@@ -328,6 +329,21 @@ function rollbackRoute(sessions, expiry = {}) {
         }),
       ),
   };
+}
+
+for (const query of ["", "?open=1"]) {
+  test(`cart resume rejects a different viewer before returning any payment details (${query})`, async () => {
+    const subject = resumeRoute();
+    const stale = await subject.get(query, checkoutRequest.checkoutViewerHeaders("previous"));
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, "ACCOUNT_CHANGED");
+    assert.deepEqual(subject.state.limiters, []);
+    assert.deepEqual(subject.state.retrieved, []);
+    assert.equal(subject.state.completedLookups, 0);
+    const current = await subject.get(query, checkoutRequest.checkoutViewerHeaders("clerk"));
+    assert.equal(current.status, 200);
+    assert.equal((await current.json()).clientSecrets[0].sessionId, "cs_1");
+  });
 }
 
 test("the cart's question on load spends no checkout attempts and looks up no finished sessions", async () => {

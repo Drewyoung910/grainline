@@ -1,3 +1,4 @@
+import { caseThreadActivity } from "./helpers/case-thread-activity.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
@@ -52,6 +53,7 @@ async function render(page, search, { visibleCase = record, staff = { id: "staff
     }) },
     "@/components/CaseMessageHistoryNav": history,
     "@/components/CaseReplyBox": { default: ({ threadHref }) => React.createElement("a", { href: threadHref }, "Reply") },
+    "@/components/CaseThreadActivity": loadWithStubs("src/components/CaseThreadActivity.tsx"),
     "@/components/CaseResolutionPanel": { default: props => { panel = props; return null; } },
   }).default;
   const html = renderToStaticMarkup(await Page({
@@ -119,6 +121,7 @@ test("successful resolution returns to the Case filter and a refused request sta
   const { panel } = await render("cases/[id]", { casePage: "2", status: "IN_DISCUSSION" });
   const visits = [];
   const Panel = loadWithStubs("src/components/CaseResolutionPanel.tsx", {
+    "@/components/CaseThreadActivity": caseThreadActivity(),
     "next/navigation": { useRouter: () => ({ push: href => visits.push(href) }) },
     react: { useState: value => [value, () => {}] },
   }).default;

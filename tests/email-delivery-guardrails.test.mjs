@@ -92,6 +92,7 @@ describe("email delivery guardrails", () => {
     for (const name of [
       "renderCaseOpenedEmail",
       "renderCaseMessageEmail",
+      "renderCustomOrderRequestEmail",
       "sendCustomOrderRequest",
       "renderNewMessageEmail",
       "sendNewReviewEmail",

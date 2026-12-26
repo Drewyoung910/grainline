@@ -83,7 +83,7 @@ describe("custom-order and staff-thread audit follow-ups", () => {
     assert.match(threadPage, /getActorConversation\(me\.id, id\)/);
     assert.match(recipientSql, /public\.grainline_conversation_staff_report_visible\(conversation\.id\)/);
     assert.match(threadPage, /const isStaffReviewMode = canStaffReviewThread && !isParticipant/);
-    assert.match(threadPage, /\{isParticipant && <MarkReadClient id=\{id\} \/>\}/);
+    assert.match(threadPage, /\{isParticipant && <MarkReadClient id=\{id\} viewerId=\{userId\} \/>\}/);
     assert.match(threadPage, /isParticipant && !otherUnavailableReason/);
     assert.match(threadPage, /Staff review/);
   });

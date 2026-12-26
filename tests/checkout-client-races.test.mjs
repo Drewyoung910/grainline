@@ -33,7 +33,7 @@ function bindSourceFunction(file, name, scope) {
   visit(tree);
   assert.ok(handler);
   const compiled = ts.transpileModule(handler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const ports = { checkoutSignal, ...scope };
+  const ports = { checkoutSignal, checkoutViewerHeaders, viewerId: "viewer", ...scope };
   return new Function(...Object.keys(ports), `${compiled}; return ${name};`)(...Object.values(ports));
 }
 
@@ -199,11 +199,15 @@ for (const reason of ["not_restorable", "expire_failed", "already_completed", "a
 import { checkoutSignal, checkoutViewerHeaders } from "../src/lib/checkoutRequest.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
 
+import * as guestMerge from "../src/lib/anonymousCartMerge.ts";
+import * as guest from "../src/lib/anonymousCart.ts";
+const { sameGuestChoice } = guestMerge;
+
 function cartLoadFixture(response, ports = {}) {
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args]);
   const scope = {
-    checkoutViewerHeaders, anonymousCartLineKey, viewerId: "viewer",
+    checkoutViewerHeaders, anonymousCartLineKey, sameGuestChoice, viewerId: "viewer",
     loadRequestRef: { current: 0 }, routeActiveRef: { current: true },
     pendingRestoreRef: { current: null },
     setLoading: record("loading"), setError: record("error"), setCartLoadFailed: record("failed"),
@@ -493,6 +497,91 @@ for (const delay of [false, true]) {
     assert.deepEqual(local, []);
   });
 }
+
+function interruptedCart(fault) {
+  const piece = (id) => ({
+    lineKey: id + ":", listingId: id, quantity: 2, addedAt: 8, selectedVariantOptionIds: [],
+    snapshot: { title: id, sellerId: "shop", sellerName: "Maker", priceCents: 800 },
+  });
+  let raw = JSON.stringify([piece("oak")]), blocked = false;
+  const storage = {
+    getItem: () => raw, setItem: (_, next) => { if (blocked) throw Error("Full"); raw = next; },
+    removeItem: () => { raw = null; },
+  };
+  const ports = {
+    readAnonymousCartItems: () => guest.readAnonymousCartItems(storage),
+    writeAnonymousCartItems: rows => guest.writeAnonymousCartItems(rows, storage),
+    clearAnonymousCart: () => guest.clearAnonymousCart(storage),
+  };
+  const posts = [], account = new Map();
+  const mount = (interrupt = false) => {
+    let page;
+    const fetch = async (url, init) => {
+      if (url === "/api/cart/add") {
+        const { listingId, quantity } = JSON.parse(init.body).restore;
+        posts.push(listingId);
+        if (listingId === "ash") return { ok: false, status: 400, json: async () => ({ error: "Ash is unavailable." }) };
+        if (!interrupt || fault !== "unsent") account.set(listingId, quantity);
+        if (interrupt && fault === "leave") page.scope.routeActiveRef.current = false;
+        else if (interrupt) throw Error("Lost reply");
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      assert.equal(url, "/api/cart");
+      if (interrupt && posts.length) throw Error("Lost verification");
+      const items = [...account].map(([id, quantity]) => ({ listing: { id }, quantity }));
+      return { ok: true, json: async () => ({ items }) };
+    };
+    const merge = bindSourceFunction("src/app/cart/page.tsx", "mergeAnonymousCartIntoAccount",
+      { ...guestMerge, ...ports, checkoutViewerHeaders, fetch });
+    page = cartLoadFixture(null, { ...ports, fetch, mergeAnonymousCartIntoAccount: merge });
+    return { ...page, alert: () => page.calls.filter(([k]) => k === "error").at(-1)?.[1] };
+  };
+  return { mount, posts, account, piece, ...ports, block: () => { blocked = true; } };
+}
+
+for (const fault of ["lost", "leave", "unsent"]) {
+  test("a remount asks before replaying an uncertain guest choice after " + fault, async () => {
+    const cart = interruptedCart(fault);
+    await cart.mount(true).load("restore");
+    assert.equal(cart.account.get("oak"), fault === "unsent" ? undefined : 2);
+    cart.account.delete("oak"); // Another signed-in browser removed it, or no write ever arrived.
+    const next = cart.mount();
+    await next.load("restore");
+    assert.deepEqual(cart.posts, ["oak"]);
+    assert.ok(next.alert().review);
+    assert.equal(cart.readAnonymousCartItems()[0].quantity, 2);
+    await next.load(fault === "unsent" ? "restore" : "discard", next.alert().retry);
+    assert.equal(cart.account.get("oak"), fault === "unsent" ? 2 : undefined);
+    assert.equal(cart.posts.length, fault === "unsent" ? 2 : 1);
+    assert.deepEqual(cart.readAnonymousCartItems(), []);
+    assert.equal(next.alert(), null);
+  });
+}
+
+test("an interrupted option cannot hide a rejection for another piece", async () => {
+  const cart = interruptedCart("unsent");
+  await cart.mount(true).load("restore");
+  const [saved] = cart.readAnonymousCartItems();
+  cart.writeAnonymousCartItems([saved, cart.piece("ash")]);
+  const next = cart.mount();
+  await next.load("restore");
+  assert.deepEqual(cart.posts, ["oak", "ash"]);
+  assert.match(next.alert().message, /Ash is unavailable/);
+  assert.deepEqual(next.alert().retry.map(row => row.listingId), ["oak"]);
+  cart.writeAnonymousCartItems([{ ...saved, quantity: 3 }, cart.piece("pine")]);
+  await next.load("discard", next.alert().retry);
+  assert.deepEqual(cart.readAnonymousCartItems().map(row => [row.listingId, row.quantity]), [["oak", 3], ["pine", 2]]);
+});
+
+test("a browser that cannot record a restore retains the only copy and offers a retry", async () => {
+  const cart = interruptedCart("unsent");
+  cart.block();
+  const next = cart.mount();
+  await next.load("restore");
+  assert.deepEqual(cart.posts, []);
+  assert.deepEqual(next.alert().retry, cart.readAnonymousCartItems());
+  assert.equal(next.alert().retry[0].listingId, "oak");
+});
 
 test("a confirming read retains changed, unrequested and unconfirmed browser choices", async () => {
   const guest = (id) => ({
@@ -940,6 +1029,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const requests = [];
   const errors = [];
   const scope = {
+    checkoutViewerHeaders, viewerId: "viewer",
     setResumeFailed() {}, isOpen: true, isSignedIn: true, creatingSession: false, rollingBackSession: false,
     clientSecret: null, processingId: null, checkingPayment: false, setCheckingPayment() {}, setRollbackNotice() {},
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
@@ -954,6 +1044,30 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const cleanup = new Function(...Object.keys(scope), `${compiled}; return effect();`)(...Object.values(scope));
   return { requests, cleanup, dependencies, errors };
 }
+
+for (const handler of ["findHeldCheckout", "resumeOpenCartCheckout"]) {
+  test(`cart resume requests include the viewer expected by ${handler}`, async () => {
+    const calls = [];
+    const read = bindSourceFunction("src/app/cart/page.tsx", handler, {
+      viewerId: "expected", heldCheckout: { processing: ["cs_processing"] },
+      routeActiveRef: { current: true }, resumeGenerationRef: { current: 0 },
+      setCheckingHeldCheckout() {}, setResumingCheckout() {}, setError() {},
+      fetch: async (_url, options) => {
+        calls.push(new Headers(options.headers).get("X-Checkout-Viewer"));
+        return Response.json({ error: "Try again" }, { status: 503 });
+      },
+    });
+    await read(new AbortController().signal);
+    assert.deepEqual(calls, ["expected"]);
+  });
+}
+
+test("Buy Now resume requests include the viewer of the listing", () => {
+  const f = resumeFixture({ viewerId: "expected" });
+  f.cleanup?.();
+  assert.equal(f.requests.length, 1);
+  assert.equal(new Headers(f.requests[0].headers).get("X-Checkout-Viewer"), "expected");
+});
 
 test("Buy Now cannot resume a session while its invalidated creation still owns cleanup", () => {
   const f = resumeFixture({ creatingSession: true });

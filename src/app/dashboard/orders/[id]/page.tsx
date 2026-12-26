@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import OpenCaseForm from "@/components/OpenCaseForm";
 import CaseChangedNotice from "@/components/CaseChangedNotice";
+import CaseThreadActivity from "@/components/CaseThreadActivity";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
@@ -750,36 +751,38 @@ export default async function BuyerOrderDetailPage({
             isHistoricalPage={caseMessageHistory.isHistoricalPage}
           />
 
-          {caseOpen && !caseMessageHistory.isHistoricalPage && (
-            <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-4">
-              {caseReplyUnavailableMessage ? (
-                <p className="text-sm text-neutral-600">{caseReplyUnavailableMessage}</p>
-              ) : (
-                <CaseReplyBox
-                  key={activeCase.id}
-                  threadHref={`/dashboard/orders/${order.id}`}
-                  caseId={activeCase.id}
-                  attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
-                />
-              )}
-            </div>
-          )}
+          <CaseThreadActivity key={`${activeCase.id}:${caseMessageHistory.isHistoricalPage}:${!!caseReplyUnavailableMessage}`}>
+            {caseOpen && !caseMessageHistory.isHistoricalPage && (
+              <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-4">
+                {caseReplyUnavailableMessage ? (
+                  <p className="text-sm text-neutral-600">{caseReplyUnavailableMessage}</p>
+                ) : (
+                  <CaseReplyBox
+                    key={activeCase.id}
+                    threadHref={`/dashboard/orders/${order.id}`}
+                    caseId={activeCase.id}
+                    attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
+                  />
+                )}
+              </div>
+            )}
 
-          {(activeCase.status === "IN_DISCUSSION" ||
-            activeCase.status === "PENDING_CLOSE" ||
-            (activeCase.status === "OPEN" && escalateAvailable)) &&
-            !caseMessageHistory.isHistoricalPage && (
-            <CaseParticipantActions
-              key={`${activeCase.id}:${activeCase.status}:${activeCase.buyerMarkedResolved}:${escalateAvailable}`}
-              caseId={activeCase.id}
-              threadHref={`/dashboard/orders/${order.id}`}
-              actor="buyer"
-              marked={activeCase.buyerMarkedResolved}
-              pendingClose={activeCase.status === "PENDING_CLOSE"}
-              canMark={activeCase.status !== "OPEN"}
-              canEscalate={escalateAvailable}
-            />
-          )}
+            {(activeCase.status === "IN_DISCUSSION" ||
+              activeCase.status === "PENDING_CLOSE" ||
+              (activeCase.status === "OPEN" && escalateAvailable)) &&
+              !caseMessageHistory.isHistoricalPage && (
+              <CaseParticipantActions
+                key={`${activeCase.id}:${activeCase.status}:${activeCase.buyerMarkedResolved}:${escalateAvailable}`}
+                caseId={activeCase.id}
+                threadHref={`/dashboard/orders/${order.id}`}
+                actor="buyer"
+                marked={activeCase.buyerMarkedResolved}
+                pendingClose={activeCase.status === "PENDING_CLOSE"}
+                canMark={activeCase.status !== "OPEN"}
+                canEscalate={escalateAvailable}
+              />
+            )}
+          </CaseThreadActivity>
 
           {activeCase.status === "UNDER_REVIEW" &&
             !caseMessageHistory.isHistoricalPage && (

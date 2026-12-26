@@ -22,6 +22,8 @@ export type AnonymousCartItem = {
   quantity: number;
   selectedVariantOptionIds: string[];
   addedAt: number;
+  // A restore started, but this browser still has its original copy.
+  restorePending?: true;
   snapshot: AnonymousCartSnapshot;
 };
 
@@ -124,6 +126,7 @@ export function readAnonymousCartItems(storage: CartStorage | null = getBrowserS
         listingId,
         quantity: normalizeQuantity(data.quantity),
         selectedVariantOptionIds,
+        ...(data.restorePending === true ? { restorePending: true as const } : {}),
         // Legacy rows need a stable identity across the two reads of a restore.
         addedAt: Number.isFinite(Number(data.addedAt)) ? Number(data.addedAt) : 0,
         snapshot,

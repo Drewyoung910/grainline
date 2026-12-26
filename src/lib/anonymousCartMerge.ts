@@ -117,12 +117,19 @@ export async function mergeAnonymousCartItemsToAccount(
   };
 }
 
+// A sibling variant can refresh the shared stock limit without changing this choice.
+export function sameGuestChoice(a: AnonymousCartItem, b: AnonymousCartItem) {
+  const selection = (row: AnonymousCartItem) => JSON.stringify({ ...row.snapshot, maxQuantity: undefined });
+  return a.lineKey === b.lineKey && a.addedAt === b.addedAt && a.quantity === b.quantity
+    && selection(a) === selection(b);
+}
+
 // Preserve changes from other tabs while the account restore was in flight.
 export function remainingGuestLines(started: AnonymousCartItem[], retry: AnonymousCartItem[], current: AnonymousCartItem[]) {
   const pending = new Set(retry.map(item => item.lineKey));
   const completed = new Map(started.filter(item => !pending.has(item.lineKey)).map(item => [item.lineKey, item]));
   return current.filter(item => {
     const original = completed.get(item.lineKey);
-    return !original || original.addedAt !== item.addedAt || original.quantity !== item.quantity;
+    return !original || !sameGuestChoice(original, item);
   });
 }

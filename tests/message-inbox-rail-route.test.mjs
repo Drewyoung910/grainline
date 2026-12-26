@@ -4,6 +4,7 @@ import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
 
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 import { parseMessageCursor } from "../src/lib/messageCursor.ts";
 import * as navigation from "../src/lib/messageInboxNavigation.ts";
 import { privateJson, privateResponse } from "../src/lib/privateResponse.ts";
@@ -27,12 +28,13 @@ function row(index, { unreadCount = 0, latestFromMe = false } = {}) {
   };
 }
 
-async function get(rows, totalUnread, search = "", optionsSeen = []) {
+async function request(rows, totalUnread, search = "", optionsSeen = [], viewerId = "clerk-me") {
   const javascript = ts.transpileModule(readFileSync(routePath, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   const dependencies = {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-me" }) },
+    "@/lib/renderedAccountPrecondition": renderedAccount,
     "@/lib/apiAccountAccess": { accountAccessErrorResponse: () => null },
     "@/lib/conversationMessageAuthority": {
       listActorConversationInbox: async (_userId, options) => {
@@ -70,8 +72,25 @@ async function get(rows, totalUnread, search = "", optionsSeen = []) {
       return dependencies[name];
     },
   }, { filename: routePath });
-  return (await exports.GET(new Request(`https://example.test/api/messages/inbox${search}`))).json();
+  return exports.GET(new Request(`https://example.test/api/messages/inbox${search}`, {
+    headers: viewerId ? { [renderedAccount.RENDERED_ACCOUNT_HEADER]: viewerId } : {},
+  }));
 }
+
+async function get(...args) {
+  return (await request(...args)).json();
+}
+
+test("stale or missing desktop viewers cannot read the active account's inbox", async () => {
+  for (const viewerId of ["previous", null]) {
+    const calls = [];
+    const response = await request([row(1)], 1, "?tab=unread", calls, viewerId);
+    assert.deepEqual(calls, []);
+    assert.equal(response.status, 409);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    assert.doesNotMatch(await response.text(), /conversation-1/);
+  }
+});
 
 test("the unread badge counts every conversation, not only the newest page", async () => {
   const rows = Array.from({ length: 51 }, (_, index) => row(index));

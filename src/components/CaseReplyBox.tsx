@@ -1,6 +1,7 @@
 // src/components/CaseReplyBox.tsx
 "use client";
 import { readApiErrorMessage } from "@/lib/apiError";
+import { useCaseThread } from "@/components/CaseThreadActivity";
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { CASE_MESSAGE_BODY_MAX_CODE_POINTS } from "@/lib/caseMessageBody";
@@ -32,6 +33,7 @@ export default function CaseReplyBox({
   attachmentsEnabled: boolean;
 }) {
   const router = useRouter();
+  const { activity, change } = useCaseThread();
   const submitting = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [body, setBody] = useState("");
@@ -42,6 +44,7 @@ export default function CaseReplyBox({
   const [loading, setLoading] = useState(false);
   const [checkThread, setCheckThread] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const blocked = activity === "decision" || checkThread || loading;
   const isUploading = evidence.some((item) => item.uploading);
   const hasUploadError = evidence.some((item) => item.error);
 
@@ -122,6 +125,7 @@ export default function CaseReplyBox({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting.current || checkThread || !body.trim() || replyTooLong || isUploading || hasUploadError) return;
+    if (!change(["draft"], "sending")) return;
     submitting.current = true;
     setLoading(true);
     setError(null);
@@ -141,6 +145,7 @@ export default function CaseReplyBox({
       if (res.status >= 400 && res.status < 500 && res.status !== 408) {
         setError(await readApiErrorMessage(res, "Couldn’t send this reply."));
         submitting.current = false;
+        change(["sending"], "draft");
         return;
       }
       // The endpoint returns 200 for a replay and 201 for a new message.
@@ -153,9 +158,11 @@ export default function CaseReplyBox({
       }
       setBody("");
       setEvidence([]);
+      change(["sending"], "idle");
       submitting.current = false;
     } catch {
       // Keep the synchronous guard until the sender explicitly returns to the draft.
+      change(["sending"], "checking");
       setCheckThread(true);
       return;
     } finally {
@@ -172,13 +179,16 @@ export default function CaseReplyBox({
       <textarea
         id={replyId}
         value={body}
-        onChange={(e) => setBody(e.target.value)}
+        onChange={(e) => {
+          const value = e.target.value;
+          if (change(["idle", "draft"], value.trim() || evidence.length ? "draft" : "idle")) setBody(value);
+        }}
         rows={3}
         placeholder="Write a reply…"
         aria-describedby={`${replyId}-count`}
         aria-invalid={replyTooLong || undefined}
         className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm"
-        disabled={loading || isUploading}
+        disabled={blocked || isUploading}
       />
       <p
         id={`${replyId}-count`}
@@ -200,12 +210,17 @@ export default function CaseReplyBox({
               accept="image/jpeg,image/png,image/webp"
               multiple
               disabled={
-                loading
+                blocked
                 || isUploading
                 || evidence.length >= MAX_CASE_MESSAGE_ATTACHMENTS
               }
               onChange={(event) => {
-                void uploadEvidence(Array.from(event.target.files ?? []));
+                const files = Array.from(event.target.files ?? []);
+                if (!files.length || !change(["idle", "draft"], "upload")) return;
+                const accepted = files.length <= MAX_CASE_MESSAGE_ATTACHMENTS - evidence.length;
+                void uploadEvidence(files).finally(() => {
+                  change(["upload"], accepted || body.trim() || evidence.length ? "draft" : "idle");
+                });
               }}
               className="mt-1 block w-full text-xs text-neutral-600 file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-[#EFEAE0] file:px-3.5 file:py-1.5 file:text-xs file:font-medium file:text-neutral-800 hover:file:bg-[#E3DCCB] disabled:file:cursor-not-allowed disabled:file:opacity-50"
             />
@@ -231,14 +246,11 @@ export default function CaseReplyBox({
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      setEvidence((current) =>
-                        current.filter((candidate) =>
-                          candidate.id !== item.id
-                        ),
-                      )
-                    }
-                    disabled={loading || item.uploading}
+                    onClick={() => {
+                      if (!change(["draft"], body.trim() || evidence.length > 1 ? "draft" : "idle")) return;
+                      setEvidence((current) => current.filter(candidate => candidate.id !== item.id));
+                    }}
+                    disabled={blocked || isUploading}
                     className="shrink-0 border border-neutral-200 bg-white px-2 py-1 text-neutral-600 disabled:opacity-50"
                   >
                     Remove
@@ -247,6 +259,15 @@ export default function CaseReplyBox({
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {!attachmentsEnabled && evidence.length > 0 && (
+        <div className="text-sm text-neutral-700">
+          Images are no longer available for this reply.{" "}
+          <button type="button" className="underline" disabled={blocked || isUploading}
+            onClick={() => {
+              if (change(["draft"], body.trim() ? "draft" : "idle")) setEvidence([]);
+            }}>Remove images from draft</button>
         </div>
       )}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
@@ -258,6 +279,7 @@ export default function CaseReplyBox({
               Check thread (opens in a new tab)
             </a>
             <button type="button" className="underline" onClick={() => {
+              if (!change(["checking"], "draft")) return;
               submitting.current = false;
               setCheckThread(false);
             }}>Return to draft</button>
@@ -266,7 +288,7 @@ export default function CaseReplyBox({
       ) : (
         <button
           type="submit"
-          disabled={loading || isUploading || hasUploadError || !body.trim() || replyTooLong}
+          disabled={blocked || isUploading || hasUploadError || !body.trim() || replyTooLong}
           className="btn btn-primary btn-sm"
         >
           {loading ? "Sending…" : isUploading ? "Uploading…" : "Send reply"}

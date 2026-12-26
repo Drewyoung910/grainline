@@ -1,3 +1,4 @@
+import { caseThreadActivity } from "./helpers/case-thread-activity.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -16,6 +17,7 @@ function fixture(t, respond, initial = true, reply = false) {
     return respond(requests.length);
   });
   const Form = loadWithStubs(reply ? "src/components/CaseReplyBox.tsx" : "src/components/OpenCaseForm.tsx", {
+    "@/components/CaseThreadActivity": caseThreadActivity(),
     "@/hooks/useR2Upload": { shrinkLargeImageForRouteUpload: async file => file },
     "@/lib/uploadRules": { UPLOAD_MAX_COUNTS: { caseEvidenceImage: 4 }, validateUploadSelection() {}, validateUploadFile() {} },
     "@/lib/caseMessageBody": { CASE_MESSAGE_BODY_MAX_CODE_POINTS: 5000 },

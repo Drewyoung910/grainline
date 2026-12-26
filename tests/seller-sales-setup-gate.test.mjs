@@ -35,19 +35,25 @@ const common = {
   },
 };
 
-async function renderSalesList(total, chargesEnabled = false) {
+async function renderSalesList(total, chargesEnabled = false, { complete = false, grouped = false, reads = [] } = {}) {
   const page = loadWithStubs("src/app/dashboard/sales/page.tsx", {
     ...common,
     "@/lib/sellerProfileOwnerAccess": {
       sellerOwnerCore: async () => ({ sellerProfileId: "seller-1", chargesEnabled }),
     },
+    "@/lib/sellerOwnerPrivateAccess": {
+      sellerOwnerPrivateState: async () => ({ onboardingComplete: complete, manualStripeReconciliationNeeded: false }),
+    },
     "@/lib/orderParticipantReadAuthority": {
-      countSellerOrders: async () => total,
+      countSellerOrders: async () => { reads.push("count"); return total; },
       // Before the tab release is applied the database lacks the function.
       readSellerOrderGroupCounts: async () => {
+        reads.push("groups");
+        if (grouped) return { ALL: total, TO_SHIP: total, SENT: 0, DONE: 0 };
         throw Object.assign(new Error("missing"), { code: "42883" });
       },
-      readSellerOrderSummaryPage: async () => ({ rows: [] }),
+      readSellerOrderGroupPage: async () => { reads.push("tab"); return { rows: [] }; },
+      readSellerOrderSummaryPage: async () => { reads.push("summary"); return { rows: [] }; },
     },
     "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => new Map() },
     "@/lib/orderHistoryCursor": { parseOrderHistoryCursor: () => null },
@@ -66,6 +72,21 @@ test("a maker still in setup who has an order sees their orders, not the setup p
 
 test("a maker who can take payments is not in setup, wizard or not", async () => {
   assert.doesNotMatch(await renderSalesList(0, true), /to start accepting orders/);
+});
+
+test("Sales reads the standalone count only for setup or a missing grouped summary", async () => {
+  for (const [complete, enabled, grouped, total, expected] of [
+    [true, false, true, 0, ["groups", "tab"]],
+    [false, true, true, 0, ["groups", "tab"]],
+    [false, false, true, 0, ["count"]],
+    [false, false, true, 1, ["count", "groups", "tab"]],
+    [true, false, false, 0, ["groups", "count", "summary"]],
+    [false, false, false, 1, ["count", "groups", "summary"]],
+  ]) {
+    const reads = [];
+    await renderSalesList(total, enabled, { complete, grouped, reads });
+    assert.deepEqual(reads, expected, JSON.stringify({ complete, enabled, grouped, total }));
+  }
 });
 
 test("the order page does not send a maker in setup away from a real order", async () => {

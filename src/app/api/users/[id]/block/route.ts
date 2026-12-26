@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 import { ensureUser } from "@/lib/ensureUser";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { blockRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
@@ -23,6 +24,9 @@ export async function POST(
 
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Your account changed. Refresh before changing blocked users." }, { status: 409 });
+  }
 
   const { success, reset } = await safeRateLimit(blockRatelimit, userId);
   if (!success) return privateResponse(rateLimitResponse(reset, "Too many block actions."));
@@ -83,6 +87,9 @@ export async function DELETE(
 
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Your account changed. Refresh before changing blocked users." }, { status: 409 });
+  }
 
   const { success, reset } = await safeRateLimit(blockRatelimit, userId);
   if (!success) return privateResponse(rateLimitResponse(reset, "Too many block actions."));

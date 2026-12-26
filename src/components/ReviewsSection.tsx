@@ -152,6 +152,7 @@ export default async function ReviewsSection({
   listingId,
   listingTitle,
   meId,
+  viewerId,
   sellerName,
   sellerAvatarUrl,
   viewerIsSeller,
@@ -165,6 +166,7 @@ export default async function ReviewsSection({
   listingId: string;
   listingTitle?: string | null;
   meId: string | null;
+  viewerId: string | null;
   sellerName: string;
   sellerAvatarUrl: string | null;
   viewerIsSeller: boolean;
@@ -548,6 +550,8 @@ export default async function ReviewsSection({
                               meId !== r.reviewerId &&
                               !reviewerUnavailable(r) && (
                                 <BlockReportButton
+                                  key={JSON.stringify([viewerId, r.reviewerId, r.id])}
+                                  viewerId={viewerId}
                                   targetUserId={r.reviewerId}
                                   targetName={displayName}
                                   targetType="REVIEW"

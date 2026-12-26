@@ -37,6 +37,7 @@ export default async function NewConversationPage({
     || !targetUserId
     || targetUserId === me.id
   ) redirect("/messages");
+  const confirmationViewerId = userId;
   const conversationTargetUserId = targetUserId;
 
   const other = await userRelationshipTargetState(prisma, {
@@ -74,6 +75,9 @@ export default async function NewConversationPage({
 
     const { userId } = await auth();
     if (!userId) return { ok: false, error: "Sign in to start a conversation." };
+    if (userId !== confirmationViewerId) {
+      return { ok: false, error: "Your account changed. Refresh before starting this conversation." };
+    }
     const currentUser = await userClerkGate(prisma, userId);
     if (!currentUser || currentUser.banned || currentUser.deletedAt) {
       return { ok: false, error: "Your account is not available." };

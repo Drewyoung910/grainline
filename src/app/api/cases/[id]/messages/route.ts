@@ -405,7 +405,8 @@ export async function POST(
               email: renderCaseMessageEmail({
                 recipientName: recipient.name,
                 recipientEmail: recipient.email,
-                senderName,
+                participantRole: result.authorKind === "BUYER" ? "buyer" : "maker",
+                senderName: senderShop?.displayName ?? me.name,
                 caseLink: `${appUrl}${caseLink}`,
                 messageSnippet: messageBody,
                 orderId: committedCaseRecord.orderId,

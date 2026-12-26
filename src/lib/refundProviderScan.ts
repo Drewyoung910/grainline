@@ -14,6 +14,24 @@ export function refundPaymentIntentId(refund: Stripe.Refund) {
     : refund.payment_intent?.id ?? null;
 }
 
+type PaymentRef = string | { id: string } | null;
+
+// A pending effect may gain evidence. An already observed charge or
+// reversal must not change or disappear, including on terminal reads.
+function retainsReference(before: PaymentRef, after: PaymentRef) {
+  if (before == null) return true;
+  const id = typeof before === "string" ? before : before.id;
+  return typeof id === "string" && id.length > 0 &&
+    id === (typeof after === "string" ? after : after?.id);
+}
+
+function retainsReversal(before: Stripe.Refund["transfer_reversal"], after: Stripe.Refund["transfer_reversal"]) {
+  if (!retainsReference(before, after)) return false;
+  if (before == null || typeof before === "string") return true;
+  return after != null && typeof after !== "string" &&
+    before.amount === after.amount && before.currency === after.currency;
+}
+
 // ABSENT can authorize a new provider request. Only an explicitly complete
 // scan for this payment can establish absence. Transport errors propagate
 // unchanged so a temporary outage stays retryable.
@@ -88,6 +106,9 @@ export async function scanRefundProvider(input: {
   // identity, creation time and claim component must stay the same.
   if (retrieved?.object !== "refund" || retrieved.id !== match.id ||
       retrieved.created !== match.created || typeof retrieved.currency !== "string" ||
+      !retainsReference(match.charge, retrieved.charge) ||
+      !retainsReversal(match.transfer_reversal, retrieved.transfer_reversal) ||
+      !retainsReversal(match.source_transfer_reversal, retrieved.source_transfer_reversal) ||
       retrieved.metadata?.grainline_refund_component !== match.metadata?.grainline_refund_component) {
     throw new Reconcile(`Stripe ${label} evidence drifted between list and retrieval`);
   }

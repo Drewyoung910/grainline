@@ -68,10 +68,11 @@ export default function AdminOrderActions({
     reconcileAmbiguousOrderRefund.bind(null, orderId),
     initialState,
   );
-  const canRecordLabelVoided =
-    labelStatus === "PURCHASED" &&
+  const noLabelRetry =
     labelClawbackStatus !== "RETRY_PENDING" &&
     labelClawbackStatus !== "RETRYING";
+  const canRecordLabelVoided = labelStatus === "PURCHASED" && noLabelRetry;
+  const canMarkReviewed = noLabelRetry && labelClawbackStatus !== "MANUAL_REVIEW";
 
   useEffect(() => {
     if (noteState.ok) noteRef.current?.form?.reset();
@@ -120,7 +121,12 @@ export default function AdminOrderActions({
         </div>
       )}
 
-      {reviewNeeded && (
+      {reviewNeeded && !canMarkReviewed && (
+        <p className="text-sm text-amber-900">
+          This review must stay open while the shipping label cost is unresolved.
+        </p>
+      )}
+      {reviewNeeded && canMarkReviewed && (
         <div className="space-y-2">
           <p className="text-sm text-neutral-600">
             Once you have resolved the review note, mark this order as reviewed.

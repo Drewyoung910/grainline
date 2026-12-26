@@ -16,6 +16,7 @@ import * as sellerFacing from "../src/lib/sellerFacingUser.ts";
 
 const root = process.env.ORDER_DATE_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
+const caseThread = loadWithStubs(source("src/components/CaseThreadActivity.tsx"));
 const Link = ({ children, href }) => React.createElement("a", { href }, children);
 const noOperation = () => { throw new Error("No database, provider or navigation operation is allowed in this display fixture"); };
 
@@ -95,6 +96,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "@/lib/caseActionState": await import("../src/lib/caseActionState.ts"),
     "@/lib/caseMessagingState": await import("../src/lib/caseMessagingState.ts"),
     "@/lib/caseLabels": await import("../src/lib/caseLabels.ts"),
+    "@/components/CaseThreadActivity": caseThread,
     "@/components/CaseReplyBox": { default: () => "Write a reply" },
     "@/components/OpenCaseForm": { default: () => "Open case fixture" },
     "@/components/CaseChangedNotice": loadWithStubs("src/components/CaseChangedNotice.tsx"),
@@ -109,6 +111,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
       { "next/link": { default: Link } },
     ),
     "@/components/CaseParticipantActions": loadWithStubs(source("src/components/CaseParticipantActions.tsx"), {
+      "@/components/CaseThreadActivity": caseThread,
       "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
     }),
 

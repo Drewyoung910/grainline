@@ -56,7 +56,7 @@ export default async function BlockedUsersPage() {
                   <p className="font-medium text-sm text-neutral-900">{name}</p>
                 </div>
                 <InlineActionButton
-                  action={unblockUser.bind(null, b.blockedId)}
+                  action={unblockUser.bind(null, b.blockedId, me.id)}
                   className="btn btn-secondary btn-sm"
                   pendingLabel="Unblocking…"
                 >

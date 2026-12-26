@@ -43,6 +43,7 @@ for (const role of ["buyer", "seller"]) {
       "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ status: "IN_DISCUSSION" }) },
       "@/lib/caseMessageHistory": history,
       "@/components/CaseMessageHistoryNav": nav,
+      "@/components/CaseThreadActivity": loadWithStubs("src/components/CaseThreadActivity.tsx"),
       "@/components/CaseReplyBox": { default: () => "Write a reply" },
       "@/components/CaseParticipantActions": { default: () => "Case actions" },
       "@/lib/money": money, "@/lib/orderTotals": totals, "@/lib/orderPaymentPresentation": payment,

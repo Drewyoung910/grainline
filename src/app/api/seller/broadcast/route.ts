@@ -324,6 +324,7 @@ export async function POST(req: NextRequest) {
           const email = renderSellerBroadcastEmail({
             to: f.email,
             makerName: sellerName,
+            namedShop: Boolean(seller.displayName),
             message,
             imageUrl,
           });

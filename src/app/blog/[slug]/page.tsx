@@ -620,6 +620,8 @@ export default async function BlogPostPage({
                       {meId && meId !== c.authorId && (
                         <span className="ml-auto">
                           <BlockReportButton
+                            key={JSON.stringify([userId, c.authorId, c.id])}
+                            viewerId={userId}
                             targetUserId={c.authorId}
                             targetName={c.authorName ?? "this user"}
                             targetType="BLOG_COMMENT"
@@ -637,6 +639,7 @@ export default async function BlogPostPage({
                   replies={c.replies}
                   isSignedIn={!!meId}
                   meId={meId}
+                  viewerId={userId}
                 />
               </li>
               );

@@ -7,6 +7,7 @@ import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import SellerOrderActions from "@/components/SellerOrderActions";
 import LabelSection from "@/components/LabelSection";
 import CaseChangedNotice from "@/components/CaseChangedNotice";
+import CaseThreadActivity from "@/components/CaseThreadActivity";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
@@ -502,39 +503,41 @@ export default async function SellerOrderDetailPage({
             isHistoricalPage={caseMessageHistory.isHistoricalPage}
           />
 
-          {(activeCase.status === "OPEN" ||
-            activeCase.status === "IN_DISCUSSION" ||
-            activeCase.status === "PENDING_CLOSE") &&
-            !caseMessageHistory.isHistoricalPage && (
-            <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-4">
-              {caseReplyUnavailableMessage ? (
-                <p className="text-sm text-neutral-600">{caseReplyUnavailableMessage}</p>
-              ) : (
-                <CaseReplyBox
-                  key={activeCase.id}
-                  threadHref={`/dashboard/sales/${order.id}`}
-                  caseId={activeCase.id}
-                  attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
-                />
-              )}
-            </div>
-          )}
+          <CaseThreadActivity key={`${activeCase.id}:${caseMessageHistory.isHistoricalPage}:${!!caseReplyUnavailableMessage}`}>
+            {(activeCase.status === "OPEN" ||
+              activeCase.status === "IN_DISCUSSION" ||
+              activeCase.status === "PENDING_CLOSE") &&
+              !caseMessageHistory.isHistoricalPage && (
+              <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-4">
+                {caseReplyUnavailableMessage ? (
+                  <p className="text-sm text-neutral-600">{caseReplyUnavailableMessage}</p>
+                ) : (
+                  <CaseReplyBox
+                    key={activeCase.id}
+                    threadHref={`/dashboard/sales/${order.id}`}
+                    caseId={activeCase.id}
+                    attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
+                  />
+                )}
+              </div>
+            )}
 
-          {(activeCase.status === "IN_DISCUSSION" ||
-            activeCase.status === "PENDING_CLOSE" ||
-            (activeCase.status === "OPEN" && escalateAvailable)) &&
-            !caseMessageHistory.isHistoricalPage && (
-            <CaseParticipantActions
-              key={`${activeCase.id}:${activeCase.status}:${activeCase.sellerMarkedResolved}:${escalateAvailable}`}
-              caseId={activeCase.id}
-              threadHref={`/dashboard/sales/${order.id}`}
-              actor="seller"
-              marked={activeCase.sellerMarkedResolved}
-              pendingClose={activeCase.status === "PENDING_CLOSE"}
-              canMark={activeCase.status !== "OPEN"}
-              canEscalate={escalateAvailable}
-            />
-          )}
+            {(activeCase.status === "IN_DISCUSSION" ||
+              activeCase.status === "PENDING_CLOSE" ||
+              (activeCase.status === "OPEN" && escalateAvailable)) &&
+              !caseMessageHistory.isHistoricalPage && (
+              <CaseParticipantActions
+                key={`${activeCase.id}:${activeCase.status}:${activeCase.sellerMarkedResolved}:${escalateAvailable}`}
+                caseId={activeCase.id}
+                threadHref={`/dashboard/sales/${order.id}`}
+                actor="seller"
+                marked={activeCase.sellerMarkedResolved}
+                pendingClose={activeCase.status === "PENDING_CLOSE"}
+                canMark={activeCase.status !== "OPEN"}
+                canEscalate={escalateAvailable}
+              />
+            )}
+          </CaseThreadActivity>
 
           {activeCase.status === "UNDER_REVIEW" &&
             !caseMessageHistory.isHistoricalPage && (
