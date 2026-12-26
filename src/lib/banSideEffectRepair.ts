@@ -12,6 +12,8 @@ import {
 } from "@/lib/adminAuditLogAccess";
 
 const BAN_SYNC_REPAIR_SCAN_LIMIT = 100;
+// Leave time for the last candidate and cron bookkeeping in the 60s route.
+const BAN_SYNC_REPAIR_BATCH_MS = 45_000;
 
 async function createBanSideEffectAuditLog(input: {
   action:
@@ -131,6 +133,7 @@ export async function repairBanUserExternalSideEffects(input: {
 }
 
 export async function processBanUserExternalSideEffectRepairBatch({ take = 20 } = {}) {
+  const deadline = Date.now() + BAN_SYNC_REPAIR_BATCH_MS;
   const candidates = await adminAuditLogBanRepairCandidates(
     getOrderStaffReadClient(),
     { limit: BAN_SYNC_REPAIR_SCAN_LIMIT },
@@ -142,9 +145,14 @@ export async function processBanUserExternalSideEffectRepairBatch({ take = 20 } 
   let skipped = 0;
 
   for (const candidate of candidates) {
+    // The staff query bounds discovery. Only attempted repairs use the
+    // batch allowance, including failed attempts and checkout-only work.
+    if (repaired + failed >= take) break;
+    if (Date.now() >= deadline) {
+      return { checked, repaired, failed, skipped, partialIssueCount: 1 };
+    }
     const metadata = readBanAuditMetadata(candidate.metadata);
     if (metadata.externalSyncVersion !== 1) continue;
-    if (checked >= take) break;
     checked += 1;
 
     const result = await repairBanUserExternalSideEffects({
