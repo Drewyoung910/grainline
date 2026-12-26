@@ -687,10 +687,22 @@ const RANGE_OPTIONS: { key: RangeKey; label: string }[] = [
   { key: "alltime", label: "All time" },
 ];
 
+function reportDates(report: AnalyticsData) {
+  if (typeof report.startDate !== "string" || typeof report.endDate !== "string") return null;
+  const start = Date.parse(report.startDate);
+  // Yesterday ends at the following midnight, exclusively.
+  const end = Date.parse(report.endDate) - (report.range === "yesterday" ? 1 : 0);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  return { start: report.startDate.slice(0, 10), end: new Date(end).toISOString().slice(0, 10) };
+}
+
 export default function AnalyticsPage() {
   const [range, setRange] = useState<RangeKey>("last30");
   const [chartMetric, setChartMetric] = useState<ChartMetric>("revenue");
-  const [data, setData] = useState<AnalyticsData | null>(null);
+  const [result, setResult] = useState<AnalyticsData | null>(null);
+  // The selected range renders before its effect can start the next request.
+  const data = result?.range === range ? result : null;
+  const dates = data && reportDates(data);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [setupRequired, setSetupRequired] = useState<SetupRequiredState | null>(null);
@@ -704,27 +716,30 @@ export default function AnalyticsPage() {
     setLoading(true);
     setError(null);
     setSetupRequired(null);
-    fetch(`/api/seller/analytics?range=${range}`, { signal: controller.signal })
+    fetch(`/api/seller/analytics?range=${range}`, { signal: controller.signal, cache: "no-store" })
       .then(async (r) => {
         const body = await r.json().catch(() => null) as { code?: string; chargesEnabled?: boolean } | null;
         if (controller.signal.aborted) return null;
         if (r.status === 409 && body?.code === "SETUP_REQUIRED") {
           setSetupRequired({ chargesEnabled: body.chargesEnabled === true });
-          setData(null);
+          setResult(null);
           setLoading(false);
           return null;
         }
-        if (!r.ok) throw new Error("Failed to load analytics");
-        if (!body) throw new Error("Failed to load analytics");
-        return body as AnalyticsData;
+        const report = body as AnalyticsData | null;
+        if (!r.ok || !report || report.range !== range || !reportDates(report)) {
+          throw new Error("Failed to load analytics");
+        }
+        return report;
       })
       .then((d) => {
         if (!d || controller.signal.aborted) return;
-        setData(d);
+        setResult(d);
         setLoading(false);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
+        setResult(null);
         setError("Couldn't load your analytics. Check your connection and try again.");
         setLoading(false);
       });
@@ -790,15 +805,15 @@ export default function AnalyticsPage() {
         </section>
       )}
 
-      {!setupRequired && (
+      {!setupRequired && !error && (
         <>
       {/* ── Section A: Overview ── */}
       <section>
         <h2 className="font-display text-xl font-semibold mb-4">Overview</h2>
         <p className="mb-3 text-sm text-neutral-600">
-          {data && !loading && (
+          {dates && !loading && (
             <span className="block font-medium">
-              {data.startDate.slice(0, 10)} through {new Date(Date.parse(data.endDate) - (data.range === "yesterday" ? 1 : 0)).toISOString().slice(0, 10)} UTC
+              {dates.start} through {dates.end} UTC
             </span>
           )}
           Orders are grouped by creation date. Refunds and payment holds can change earlier totals.
@@ -1132,46 +1147,64 @@ export default function AnalyticsPage() {
           </div>
         </section>
       )}
-
-      {/* ── Section G: Recent Sales ── */}
-      <RecentSales />
         </>
       )}
+
+      {/* ── Section G: Recent Sales ── */}
+      {!setupRequired && <RecentSales />}
     </main>
   );
 }
 
+type RecentSale = {
+  id: string;
+  createdAt: string;
+  itemsSubtotalCents: number;
+  shippingAmountCents: number;
+  taxAmountCents: number;
+  giftWrappingPriceCents: number | null;
+  currency: string;
+  fulfillmentStatus: string | null;
+  buyerLabel: string;
+  items: Array<{ title: string }>;
+};
+
+function isRecentSale(value: unknown): value is RecentSale {
+  if (!value || typeof value !== "object") return false;
+  const sale = value as Partial<RecentSale>;
+  return typeof sale.id === "string" && sale.id.length > 0
+    && typeof sale.createdAt === "string" && Number.isFinite(Date.parse(sale.createdAt))
+    && Number.isSafeInteger(sale.itemsSubtotalCents)
+    && Number.isSafeInteger(sale.shippingAmountCents)
+    && Number.isSafeInteger(sale.taxAmountCents)
+    && (sale.giftWrappingPriceCents === null || Number.isSafeInteger(sale.giftWrappingPriceCents))
+    && typeof sale.currency === "string"
+    && (sale.fulfillmentStatus === null || typeof sale.fulfillmentStatus === "string")
+    && typeof sale.buyerLabel === "string"
+    && Array.isArray(sale.items) && sale.items.every(item => typeof item?.title === "string");
+}
+
 // Recent sales is a separate sub-component (doesn't change with range)
 function RecentSales() {
-  const [sales, setSales] = useState<
-    | null
-    | {
-        id: string;
-        createdAt: string;
-        itemsSubtotalCents: number;
-        shippingAmountCents: number;
-        taxAmountCents: number;
-        giftWrappingPriceCents: number | null;
-        currency: string;
-        fulfillmentStatus: string | null;
-        buyerLabel: string;
-        items: Array<{ title: string }>;
-      }[]
-  >(null);
-  const [loading, setLoading] = useState(true);
+  const [sales, setSales] = useState<RecentSale[] | "loading" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    fetch("/api/seller/analytics/recent-sales")
-      .then((r) => r.json())
-      .then((d) => {
-        setSales(d.sales ?? []);
-        setLoading(false);
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch("/api/seller/analytics/recent-sales", { signal, cache: "no-store" })
+      .then(async (response) => {
+        // SETUP_REQUIRED can include sales: [] even though the read failed.
+        const body = response.ok ? await response.json() : null;
+        if (signal.aborted) return;
+        const rows = body?.error || body?.code === "SETUP_REQUIRED" ? null : body?.sales;
+        setSales(Array.isArray(rows) && rows.every(isRecentSale) ? rows : "error");
       })
       .catch(() => {
-        setSales([]);
-        setLoading(false);
+        if (!signal.aborted) setSales("error");
       });
-  }, []);
+    return () => controller.abort();
+  }, [attempt]);
 
   function statusLabel(s: string | null) {
     return fulfillmentStatusLabel(s, { audience: "seller" });
@@ -1200,9 +1233,24 @@ function RecentSales() {
           <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
       </div>
-      {loading ? (
+      {sales === "loading" ? (
         <Skeleton className="h-40 w-full" />
-      ) : !sales || sales.length === 0 ? (
+      ) : sales === "error" ? (
+        <div className="card-section flex flex-wrap items-center justify-between gap-3 p-6 text-sm" role="status">
+          Couldn’t load recent sales.
+          <button
+            type="button"
+            aria-label="Try again to load recent sales"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setSales("loading");
+              setAttempt((previous) => previous + 1);
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      ) : sales.length === 0 ? (
         <div className="card-section p-6 text-sm text-neutral-500">
           No completed sales yet.
         </div>
