@@ -3,7 +3,7 @@ import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { userIdByClerkId } from "@/lib/userIdentityAccess";
+import { userClerkGate } from "@/lib/userIdentityAccess";
 import OpenCaseForm from "@/components/OpenCaseForm";
 import CaseChangedNotice from "@/components/CaseChangedNotice";
 import CaseThreadActivity from "@/components/CaseThreadActivity";
@@ -127,7 +127,7 @@ export default async function BuyerOrderDetailPage({
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/orders");
 
-  const me = await userIdByClerkId(prisma, userId);
+  const me = await userClerkGate(prisma, userId);
   if (!me) redirect("/sign-in?redirect_url=/dashboard/orders");
 
   const order = await readBuyerOrderDetail(me.id, id);
@@ -152,9 +152,9 @@ export default async function BuyerOrderDetailPage({
 
   const status = order.fulfillmentStatus ?? "PENDING";
 
-  // A piece whose public page is gone (hidden, private, archived) can still
-  // be reviewed by its buyer: the review write rules only need the purchase.
-  // Offer the review here, where the buyer can still reach it.
+  // An eligible buyer can review a hidden piece here. Existing reviews
+  // have separate edit rules, including when a buyer has since joined staff.
+  const mayStartReview = me.role === "USER" && me.id !== order.sellerUserId;
   const REVIEW_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
   const reviewSince = new Date(Date.now() - REVIEW_WINDOW_MS);
   const historicalReviews = status === "DELIVERED" || status === "PICKED_UP"
@@ -169,7 +169,7 @@ export default async function BuyerOrderDetailPage({
               where: { listingId: it.listingId, reviewerId: me.id },
               include: { photos: { orderBy: { sortOrder: "asc" } } },
             });
-            const canCreate = !mine && Boolean(
+            const canCreate = mayStartReview && !mine && Boolean(
               await lockReviewEligibleOrderItem({ actorUserId: me.id, listingId: it.listingId, since: reviewSince }),
             );
             if (!mine && !canCreate) return null;
@@ -629,10 +629,12 @@ export default async function BuyerOrderDetailPage({
       {historicalReviews.length > 0 && (
         <section id="reviews" className="card-section space-y-4 px-4 py-4 text-sm">
           <div>
-            <h2 className="font-medium text-neutral-800">Review your purchase</h2>
-            <p className="mt-0.5 text-neutral-600">
-              The maker isn&apos;t showing this piece in their shop right now. You can still review it here.
-            </p>
+            <h2 className="font-medium text-neutral-800">{mayStartReview ? "Review your purchase" : "Your reviews"}</h2>
+            {mayStartReview && (
+              <p className="mt-0.5 text-neutral-600">
+                The maker isn&apos;t showing this piece in their shop right now. You can still review it here.
+              </p>
+            )}
           </div>
           {historicalReviews.map((entry) => (
             <div key={entry.listingId} className="space-y-2 border-t border-neutral-100 pt-3 first:border-t-0 first:pt-0">

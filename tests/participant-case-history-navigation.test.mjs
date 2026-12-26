@@ -34,7 +34,10 @@ for (const role of ["buyer", "seller"]) {
     const page = buyer ? "src/app/dashboard/orders/[id]/page.tsx" : "src/app/dashboard/sales/[orderId]/page.tsx";
     const Page = loadWithStubs(page, {
       "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
-      "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: role }) },
+      "@/lib/userIdentityAccess": {
+        userIdByClerkId: async () => ({ id: role }),
+        userClerkGate: async () => ({ id: role, role: "USER" }),
+      },
       "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
       "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({}) },
       "@/lib/orderParticipantDetailAuthority": { readBuyerOrderDetail: async () => order, readSellerOrderDetail: async () => order },

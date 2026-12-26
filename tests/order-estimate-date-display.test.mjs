@@ -81,7 +81,10 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "next/navigation": { redirect: noOperation, notFound: noOperation },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
     "@/lib/db": { prisma: new Proxy({}, { get: noOperation }) },
-    "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: actor }) },
+    "@/lib/userIdentityAccess": {
+      userIdByClerkId: async () => ({ id: actor }),
+      userClerkGate: async () => ({ id: actor, role: "USER" }),
+    },
     "@/lib/orderParticipantDetailAuthority": {
       readBuyerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
       readSellerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },

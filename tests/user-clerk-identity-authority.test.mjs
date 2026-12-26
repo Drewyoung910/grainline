@@ -109,6 +109,7 @@ describe("User Clerk identity authority", () => {
       "src/app/dashboard/blog/page.tsx",
       "src/app/dashboard/notifications/page.tsx",
       "src/app/dashboard/listings/actions.ts",
+      "src/app/dashboard/orders/[id]/page.tsx",
       "src/app/listing/[id]/page.tsx",
       "src/app/messages/[id]/page.tsx",
       "src/app/messages/new/page.tsx",
@@ -124,7 +125,7 @@ describe("User Clerk identity authority", () => {
       );
       return count + (text.match(/userClerkGate\(prisma,\s*(?:userId|uid|clerkId)\)/g) ?? []).length;
     }, 0);
-    assert.equal(gateCalls, 41);
+    assert.equal(gateCalls, 42);
 
     const supportActions = source("src/app/admin/support/actions.ts");
     assert.match(
@@ -155,7 +156,6 @@ describe("User Clerk identity authority", () => {
       "src/app/browse/page.tsx",
       "src/app/commission/[param]/page.tsx",
       "src/app/dashboard/notifications/page.tsx",
-      "src/app/dashboard/orders/[id]/page.tsx",
       "src/app/dashboard/orders/page.tsx",
       "src/app/dashboard/sales/[orderId]/page.tsx",
       "src/app/dashboard/sales/page.tsx",
@@ -178,7 +178,7 @@ describe("User Clerk identity authority", () => {
       );
       return count + (text.match(/userIdByClerkId\(prisma,\s*[A-Za-z][A-Za-z0-9]*\)/g) ?? []).length;
     }, 0);
-    assert.equal(idCalls, 27);
+    assert.equal(idCalls, 26);
   });
 
   it("isolates the package from historical cutoffs, then proves it in disposable PostgreSQL", () => {

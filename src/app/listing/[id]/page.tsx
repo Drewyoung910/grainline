@@ -901,6 +901,7 @@ export default async function ListingPage({
         sellerName={sellerName}
         sellerAvatarUrl={sellerAvatar}
         viewerIsSeller={viewerIsSeller}
+        viewerIsStaff={!!me && me.role !== "USER"}
         initialSort={sortKey}
         initialPage={reviewPage}
         sellerPreview={isPreview && viewerIsSeller}

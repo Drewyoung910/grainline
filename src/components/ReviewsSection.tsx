@@ -156,6 +156,7 @@ export default async function ReviewsSection({
   sellerName,
   sellerAvatarUrl,
   viewerIsSeller,
+  viewerIsStaff,
   initialSort = "top",
   initialPage = 1,
   edit = false, // ?redit=1 toggles edit UI
@@ -170,6 +171,7 @@ export default async function ReviewsSection({
   sellerName: string;
   sellerAvatarUrl: string | null;
   viewerIsSeller: boolean;
+  viewerIsStaff: boolean;
   staffPreview?: boolean;
   sellerPreview?: boolean;
   initialSort?: "top" | "new" | "rating" | "photos";
@@ -241,7 +243,8 @@ export default async function ReviewsSection({
   // Can viewer create a review? (90d window + verified purchase)
   const since90 = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
   let canCreate = false;
-  if (meId && !mine) {
+  const mayStartReview = !viewerIsSeller && !viewerIsStaff;
+  if (meId && !mine && mayStartReview) {
     // Keep the friendly composer hint on the same actor-bound database rule
     // that the POST route rechecks under the parent Order lock. This call's
     // implicit statement transaction releases its lock before rendering; the
@@ -456,15 +459,14 @@ export default async function ReviewsSection({
                 </div>
               )}
             </div>
-          ) : (
-            // No review yet → show composer if eligible
+          ) : mayStartReview ? (
             <ReviewComposer
               key={JSON.stringify([listingId, meId])}
               listingId={listingId}
               canReview={canCreate}
               hasReview={false}
             />
-          )}
+          ) : null}
 
           {/* Sort pills — flex-wrap allows wrapping on narrow viewports without
           stretching individual pills to two lines. whitespace-nowrap keeps
