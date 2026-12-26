@@ -109,6 +109,9 @@ export default function CommissionRequestForm({
   return (
     <>
       <form onSubmit={handleSubmit} className="space-y-5">
+        <p className="text-sm text-neutral-600">
+          Your request and photos will be public. Leave out your street address and contact details.
+        </p>
         {/* Title */}
         <div>
           <label htmlFor={titleId} className="block text-sm font-medium text-neutral-700 mb-1">
@@ -300,11 +303,15 @@ export default function CommissionRequestForm({
               <span className="text-sm">Prioritize nearby makers</span>
             </label>
           </div>
-          {canPostLocal ? (
-            <p className="text-xs text-neutral-500 mt-1">
-              Nearby requests are highlighted to makers near your saved location. Other makers may still see them.
+          {scope === "local" && (
+            <p className="mt-2 text-sm text-neutral-600">
+              {canPostLocal
+                ? "We use your saved location to highlight local requests to nearby makers."
+                : "We use your city and state to highlight local requests to nearby makers."}
+              {" "}Other makers may still see them.
             </p>
-          ) : scope === "local" ? (
+          )}
+          {scope === "local" && !canPostLocal && (
             <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
               <div>
                 <label htmlFor={`${fieldPrefix}-city`} className="block text-xs font-medium text-neutral-700 mb-1">Your city</label>
@@ -335,11 +342,8 @@ export default function CommissionRequestForm({
                   ))}
                 </select>
               </div>
-              <p className="text-xs text-neutral-500 sm:col-span-2">
-                Only your city is used, and makers see an approximate area, never an address.
-              </p>
             </div>
-          ) : null}
+          )}
         </fieldset>
 
         {/* Beside the button that caused it, so it can't be off-screen. */}
