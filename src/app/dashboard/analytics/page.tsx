@@ -5,6 +5,7 @@ import LocalDate from "@/components/LocalDate";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Bell, ChevronRight, Eye, Heart, MousePointer } from "@/components/icons";
 import { publicListingPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { orderTotalCents } from "@/lib/orderTotals";
@@ -12,24 +13,13 @@ import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { clampTooltipCenter } from "./chartLayout";
 // Guild values round down, as on Verification, so a failing metric never
 // reads as its threshold.
-import { floorMetric } from "@/lib/metricsState";
+import { GUILD_MASTER_REQUIREMENTS, floorMetric, guildRateLabel, reportShare, sellerAnalyticsRange, sellerAnalyticsRanges, type SellerAnalyticsRange } from "@/lib/metricsState";
 import SegmentedControl from "@/components/SegmentedControl";
 import PillSelect from "@/components/PillSelect";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
-type RangeKey =
-  | "today"
-  | "yesterday"
-  | "week"
-  | "last7"
-  | "month"
-  | "last30"
-  | "last90"
-  | "year"
-  | "last365"
-  | "alltime";
-type ChartMetric = "revenue" | "orders" | "views";
+type ChartMetric = "revenue" | "orders" | "views" | "clicks";
 
 type ChartBucket = {
   label: string;
@@ -63,20 +53,21 @@ type GuildMetrics = {
   accountAgeDays: number;
   activeCaseCount: number;
   totalSalesCents: number;
+  completedOrderCount: number;
   lastCalculatedAt: string | null;
 };
 
 type AnalyticsData = {
   sellerProfileId: string;
-  range: RangeKey;
-  trafficStart: string;
+  range: SellerAnalyticsRange;
   startDate: string;
+  trafficStart: string;
   endDate: string;
   chartGrouping: "hour" | "day" | "month" | "year";
   overview: {
     totalRevenueCents: number;
     totalOrders: number;
-    avgOrderValueCents: number;
+    avgOrderValueCents: number | null;
     activeListings: number;
   };
   engagement: {
@@ -91,35 +82,27 @@ type AnalyticsData = {
   };
   totalBuyers: number;
   repeatBuyers: number;
-  repeatBuyerRate: number;
   avgProcessingHours: number | null;
   chartData: ChartBucket[];
   topListings: TopListing[];
+  topListingsIncomplete: boolean;
   ratingOverTime: Array<{ label: string; avgRating: number; reviewCount: number }>;
   guildMetrics: GuildMetrics;
   guildMasterMet: boolean;
   guildMasterFailures: string[];
 };
 
-type SetupRequiredState = {
-  chargesEnabled: boolean;
-};
-
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-function fmt(cents: number, currency = DEFAULT_CURRENCY) {
-  return formatCurrencyCents(cents, currency);
-}
-
-function fmtExact(cents: number, currency = DEFAULT_CURRENCY) {
-  return formatCurrencyCents(cents, currency);
-}
-
-function pct(val: number, decimals = 1) {
-  return val.toFixed(decimals) + "%";
+// A per-100 activity ratio can exceed 100. Preserve small positive results
+// when the older API response rounds them to zero.
+function activityLabel(rate: number, events: number, digits: 1 | 2) {
+  if (events > 0 && rate === 0) return digits === 1 ? "Under 0.1" : "Under 0.01";
+  return rate.toFixed(digits);
 }
 
 function colorRate(val: number, greenThresh: number, amberThresh: number) {
+  if (val === 0) return "text-neutral-700";
   if (val >= greenThresh) return "text-green-700";
   if (val >= amberThresh) return "text-amber-600";
   return "text-red-600";
@@ -159,6 +142,7 @@ const METRIC_COLORS: Record<ChartMetric, string> = {
   revenue: "#D97706",
   orders: "#4F46E5",
   views: "#0D9488",
+  clicks: "#9D4D34",
 };
 
 const revenueAxisFormat = new Intl.NumberFormat("en-US", {
@@ -170,25 +154,23 @@ const revenueAxisFormat = new Intl.NumberFormat("en-US", {
 
 function LineChartSection({
   chartData,
+  overview,
+  onRefresh,
   metric: requestedMetric,
   onMetricChange,
   hourly = false,
 }: {
   chartData: ChartBucket[];
+  overview: Pick<AnalyticsData["overview"], "totalRevenueCents" | "totalOrders">;
+  onRefresh: () => void;
   metric: ChartMetric;
   onMetricChange: (m: ChartMetric) => void;
-  /** Views are only recorded per day, so an hourly chart cannot show them. */
+  /** Traffic is only recorded by day. */
   hourly?: boolean;
 }) {
-  const missingTraffic = hourly || chartData.some((point) => point.views === null);
-  const metric: ChartMetric = missingTraffic && requestedMetric === "views" ? "revenue" : requestedMetric;
-  const [tooltip, setTooltip] = useState<{
-    label: string;
-    value: string;
-    xSvg: number;
-    ySvg: number;
-    placement: "above" | "below";
-  } | null>(null);
+  const missingTraffic = hourly || chartData.some(point => point.views == null || point.clicks == null);
+  const metric: ChartMetric = missingTraffic && (requestedMetric === "views" || requestedMetric === "clicks") ? "revenue" : requestedMetric;
+  const [width, setWidth] = useState(800);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -207,15 +189,23 @@ function LineChartSection({
     pinnedIndexRef.current = null;
     keyboardInspectingRef.current = false;
     setActiveIdx(null);
-    setTooltip(null);
   }, [metric]);
 
   const metrics: { key: ChartMetric; label: string }[] = [
     { key: "revenue", label: "Sales" },
     { key: "orders", label: "Orders" },
-    ...(missingTraffic ? [] : [{ key: "views" as ChartMetric, label: "Views" }]),
+    ...(missingTraffic ? [] : [
+      { key: "views" as const, label: "Views" },
+      { key: "clicks" as const, label: "Clicks" },
+    ]),
   ];
 
+  // The chart and overview use independent reads. A refund between reads
+  // can change both measures. Never scale a time series to force agreement.
+  const inconsistentSales = (metric === "orders" || metric === "revenue") && (
+    chartData.reduce((sum, point) => sum + point.orders, 0) !== overview.totalOrders
+    || chartData.reduce((sum, point) => sum + point.revenue, 0) !== overview.totalRevenueCents
+  );
   const values = chartData.map((d) => d[metric] ?? 0);
   const rawMax = Math.max(...values, 0);
   const yTicks = getYTicks(rawMax);
@@ -223,14 +213,35 @@ function LineChartSection({
   const hasData = values.some((v) => v > 0);
   const color = METRIC_COLORS[metric];
 
-  const SVG_W = 800;
+  // Match the viewBox to the plot itself. A fixed 800-unit canvas shrank
+  // every label and touch target along with the line on narrow screens.
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    function measure() {
+      const next = svg?.clientWidth;
+      if (next) setWidth(next);
+    }
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, [inconsistentSales]);
+
+  const SVG_W = width;
   const SVG_H = 232;
-  const PAD_L = 58;
-  const PAD_R = 20;
+  const tickLabels = yTicks.map(tick => metric === "revenue"
+    ? revenueAxisFormat.format(tick / 100) : tick.toLocaleString("en-US"));
+  const PAD_L = Math.max(58, ...tickLabels.map(label => 10 + label.length * 8));
+  const PAD_R = 30;
   const PAD_T = 20;
   const PAD_B = 56;
   const X_LABEL_Y = SVG_H - 30;
-  const CW = SVG_W - PAD_L - PAD_R;
+  const CW = Math.max(1, SVG_W - PAD_L - PAD_R);
   const CH = SVG_H - PAD_T - PAD_B;
 
   const n = chartData.length;
@@ -252,13 +263,16 @@ function LineChartSection({
         ` L ${PAD_L} ${(PAD_T + CH).toFixed(1)} Z`
       : "";
 
-  // X-axis: show every Nth label to avoid crowding
-  const xStep =
-    n > 20 ? Math.ceil(n / 8) : n > 14 ? Math.ceil(n / 7) : 1;
-  const shouldRotate = n > 14;
+  // Sample labels evenly, including both endpoints. Keep all points for inspection.
+  // Round spacing up in whole point intervals before distributing the labels.
+  const stride = Math.max(1, Math.ceil(60 * (n - 1) / CW));
+  const labelCount = n < 2 ? n : Math.max(2, Math.floor((n - 1) / stride) + 1);
+  const labels = new Set(Array.from({ length: labelCount }, (_, i) =>
+    Math.round(i * (n - 1) / Math.max(1, labelCount - 1)),
+  ));
 
   function formatValue(v: number) {
-    if (metric === "revenue") return fmtExact(v);
+    if (metric === "revenue") return formatCurrencyCents(v);
     return v.toLocaleString("en-US");
   }
 
@@ -267,55 +281,39 @@ function LineChartSection({
     if (!point) return;
     selectedIndexRef.current = index;
     setActiveIdx(index);
-    setTooltip({
-      label: point.label,
-      value: formatValue(point.value),
-      xSvg: point.x,
-      ySvg: point.y,
-      placement: point.y <= PAD_T + 56 ? "below" : "above",
-    });
   }
 
+  // A pinned selection follows its point even when the dashboard resizes.
+  const point = activeIdx === null ? undefined : points[activeIdx];
+  const tooltip = point && {
+    label: point.label,
+    value: formatValue(point.value),
+    placement: point.y <= PAD_T + 56 ? "below" : "above",
+  };
+  const x = point?.x;
+  const y = point?.y;
   useLayoutEffect(() => {
-    const activeTooltip = tooltip;
     const container = containerRef.current;
     const svg = svgRef.current;
-    const tooltipElement = tooltipRef.current;
-    if (!activeTooltip || !container || !svg || !tooltipElement) return;
-    const chartContainer = container;
-    const chartSvg = svg;
-    const visibleTooltip = tooltipElement;
-    const tooltipPosition = activeTooltip;
-
-    function positionTooltip() {
-      const containerRect = chartContainer.getBoundingClientRect();
-      const svgRect = chartSvg.getBoundingClientRect();
-      const desiredCenter =
-        svgRect.left - containerRect.left + (tooltipPosition.xSvg / SVG_W) * svgRect.width;
-      const pointTop =
-        svgRect.top - containerRect.top + (tooltipPosition.ySvg / SVG_H) * svgRect.height;
-      const clampedCenter = clampTooltipCenter(
-        desiredCenter,
-        chartContainer.clientWidth,
-        visibleTooltip.offsetWidth,
-      );
-
-      visibleTooltip.style.left = `${clampedCenter}px`;
-      visibleTooltip.style.top = `${pointTop}px`;
-      visibleTooltip.style.visibility = "visible";
-    }
-
-    positionTooltip();
-    window.addEventListener("resize", positionTooltip);
-    return () => window.removeEventListener("resize", positionTooltip);
-  }, [tooltip]);
+    const tip = tooltipRef.current;
+    if (x === undefined || y === undefined || !container || !svg || !tip) return;
+    const containerRect = container.getBoundingClientRect();
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return;
+    const center = matrix.a * x + matrix.e - containerRect.left;
+    tip.style.left = `${clampTooltipCenter(center, container.clientWidth, tip.offsetWidth)}px`;
+    tip.style.top = `${matrix.d * y + matrix.f - containerRect.top}px`;
+    tip.style.visibility = "visible";
+  }, [x, y, SVG_W, tooltip?.value, tooltip?.label]);
 
   function closestPointIndex(clientX: number) {
     const svg = svgRef.current;
     if (!svg || points.length === 0) return -1;
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0) return -1;
-    const svgX = ((clientX - rect.left) / rect.width) * SVG_W;
+    // The SVG can be centered inside a wider viewport for a frame before
+    // ResizeObserver runs. Use the actual drawing transform, including its offset.
+    const matrix = svg.getScreenCTM();
+    if (!matrix || matrix.a <= 0) return -1;
+    const svgX = (clientX - matrix.e) / matrix.a;
     let nearest = 0;
     let smallestDistance = Math.abs(points[0].x - svgX);
     for (let i = 1; i < points.length; i += 1) {
@@ -355,32 +353,51 @@ function LineChartSection({
     <section>
       <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
         <h2 className="font-display text-xl font-semibold">Performance Over Time</h2>
-        <SegmentedControl
-          label="Chart metric"
-          size="sm"
-          options={metrics.map((item) => ({ value: item.key, label: item.label }))}
-          value={metric}
-          onChange={(value) => onMetricChange(value as ChartMetric)}
-        />
+        <div className="w-full sm:w-80">
+          <SegmentedControl
+            fullWidth
+            dense
+            label="Chart metric"
+            size="sm"
+            options={metrics.map((item) => ({ value: item.key, label: item.label }))}
+            value={metric}
+            onChange={(value) => onMetricChange(value as ChartMetric)}
+          />
+        </div>
       </div>
 
-      {hourly && (
-        <p className="mb-3 text-sm text-neutral-600">Views are recorded by day, so hourly charts show sales and orders only.</p>
-      )}
-      {!hourly && missingTraffic && (
-        <p className="mb-3 text-sm text-neutral-600">Traffic history is incomplete. Choose a shorter range to chart listing views.</p>
-      )}
-
+      {hourly && <p className="mb-3 text-sm text-neutral-600">Hours are shown in UTC. Views and card clicks are recorded by day.</p>}
+      {!hourly && missingTraffic && <p className="mb-3 text-sm text-neutral-600">
+        Traffic history is incomplete. Choose a shorter range to chart views and card clicks.
+      </p>}
+      {metric === "clicks" && <p className="mb-3 text-sm text-neutral-600">
+        Clicks on tracked listing cards. Direct links can bring people to a listing without a card click.
+      </p>}
+      {inconsistentSales ? (
+        <div className="card-section p-4 text-sm" role="status">
+          <p>The chart and overview disagree. Sales and order charts are hidden until the totals match.</p>
+          <button type="button" onClick={onRefresh} className="btn btn-secondary btn-sm mt-3">Refresh analytics</button>
+          <Link href="/dashboard/sales" className="ml-3 underline underline-offset-2">Review orders</Link>
+        </div>
+      ) : (
       <div className="card-section p-4 relative" ref={containerRef}>
         {!hasData && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
-            <p className="text-sm text-neutral-500">No data for this period</p>
+            <p className="px-3 text-center text-sm text-neutral-600">
+              {!points.length ? "No data for this period" : {
+                revenue: "No qualifying item sales this period",
+                orders: "No qualifying paid orders this period",
+                views: "No listing views counted for this period",
+                clicks: "No card clicks counted for this period",
+              }[metric]}
+            </p>
           </div>
         )}
 
         <svg
           ref={svgRef}
           width="100%"
+          height={SVG_H}
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
           style={{ overflow: "visible", display: "block" }}
         >
@@ -393,7 +410,7 @@ function LineChartSection({
           </defs>
 
           {/* Y-axis grid lines + labels */}
-          {yTicks.map((tick) => {
+          {yTicks.map((tick, index) => {
             const y = PAD_T + CH - (yMax > 0 ? (tick / yMax) * CH : 0);
             return (
               <g key={tick}>
@@ -413,12 +430,10 @@ function LineChartSection({
                   y={y}
                   textAnchor="end"
                   dominantBaseline="middle"
-                  fontSize={11}
-                  fill="#9ca3af"
+                  fontSize={12}
+                  fill="#57534e"
                 >
-                  {metric === "revenue"
-                    ? revenueAxisFormat.format(tick / 100)
-                    : tick.toLocaleString("en-US")}
+                  {tickLabels[index]}
                 </text>
               </g>
             );
@@ -553,7 +568,6 @@ function LineChartSection({
                   pinnedIndexRef.current = null;
                   selectedIndexRef.current = null;
                   setActiveIdx(null);
-                  setTooltip(null);
                 } else if (wasDragging) {
                   pinCurrentPoint();
                 }
@@ -565,7 +579,6 @@ function LineChartSection({
                 if (!draggingRef.current && pinnedIndexRef.current === null && !keyboardInspectingRef.current) {
                   selectedIndexRef.current = null;
                   setActiveIdx(null);
-                  setTooltip(null);
                 }
               }}
               onFocus={() => {
@@ -577,7 +590,6 @@ function LineChartSection({
                 if (pinnedIndexRef.current === null) {
                   selectedIndexRef.current = null;
                   setActiveIdx(null);
-                  setTooltip(null);
                 }
               }}
               onKeyDown={(event) => {
@@ -629,19 +641,15 @@ function LineChartSection({
 
           {/* X-axis labels */}
           {points.map((p, i) => {
-            const show = i % xStep === 0 || i === n - 1;
-            if (!show) return null;
+            if (!labels.has(i)) return null;
             return (
               <text
                 key={i}
                 x={p.x}
                 y={X_LABEL_Y}
-                textAnchor={shouldRotate ? "end" : "middle"}
-                fontSize={11}
-                fill="#9ca3af"
-                transform={
-                  shouldRotate ? `rotate(-35, ${p.x.toFixed(1)}, ${X_LABEL_Y.toFixed(1)})` : undefined
-                }
+                textAnchor="middle"
+                fontSize={12}
+                fill="#57534e"
               >
                 {p.label}
               </text>
@@ -668,46 +676,63 @@ function LineChartSection({
           </div>
         )}
       </div>
+      )}
     </section>
   );
 }
 
 // ── Main component ─────────────────────────────────────────────────────────────
 
-const RANGE_OPTIONS: { key: RangeKey; label: string }[] = [
-  { key: "today", label: "Today" },
-  { key: "yesterday", label: "Yesterday" },
-  { key: "week", label: "This week" },
-  { key: "last7", label: "Last 7 days" },
-  { key: "month", label: "This month" },
-  { key: "last30", label: "Last 30 days" },
-  { key: "last90", label: "Last 90 days" },
-  { key: "year", label: "This year" },
-  { key: "last365", label: "Last 365 days" },
-  { key: "alltime", label: "All time" },
-];
+// Cart lines age against the database clock, even for a past range.
+// Yesterday ends at midnight, so its lines are still aging during today.
+function cartLineStat(data: AnalyticsData) {
+  const count = data.engagement.cartAbandonment;
+  const settling = data.range !== "yesterday" &&
+    Date.parse(data.endDate) - Date.parse(data.startDate) < 86_400_000;
+  const pending = settling && count === 0;
+  return {
+    label: "Cart lines still open after 24h",
+    value: pending ? "—" : count.toLocaleString("en-US"),
+    note: pending ? "No full day has elapsed in this range yet"
+      : data.range === "yesterday" ? "More of yesterday’s additions may reach 24h today"
+      : "Added this period · excludes the last 24 hours",
+  };
+}
 
-function reportDates(report: AnalyticsData) {
-  if (typeof report.startDate !== "string" || typeof report.endDate !== "string") return null;
-  const start = Date.parse(report.startDate);
-  // Yesterday ends at the following midnight, exclusively.
-  const end = Date.parse(report.endDate) - (report.range === "yesterday" ? 1 : 0);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
-  return { start: report.startDate.slice(0, 10), end: new Date(end).toISOString().slice(0, 10) };
+// Yesterday ends at the next midnight, exclusively. Every other report
+// includes the snapshot instant. Use the same bounds for the heading and rows.
+function reportDates(data: AnalyticsData) {
+  if (typeof data.startDate !== "string" || typeof data.endDate !== "string") return null;
+  const start = Date.parse(data.startDate);
+  const end = Date.parse(data.endDate) - (data.range === "yesterday" ? 1 : 0);
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start ? { start, end } : null;
 }
 
 export default function AnalyticsPage() {
-  const [range, setRange] = useState<RangeKey>("last30");
+  const requested = useSearchParams().getAll("range");
+  const initial = requested.length === 1 ? sellerAnalyticsRange(requested[0]) : undefined;
+  const [range, setRange] = useState<SellerAnalyticsRange>(initial ?? "last30");
   const [chartMetric, setChartMetric] = useState<ChartMetric>("revenue");
-  const [result, setResult] = useState<AnalyticsData | null>(null);
-  // The selected range renders before its effect can start the next request.
+  const [result, setData] = useState<AnalyticsData | null>(null);
+  // Switching dates can render before the effect starts, or the replacement request can fail.
   const data = result?.range === range ? result : null;
   const dates = data && reportDates(data);
+  // The ranking is a subset, read separately. A smaller total is normal.
+  // One paid order can contain several units across multiple listings.
+  const rankingConflict = data && (
+    data.topListings.reduce((sum, listing) => sum + listing.totalRevenueCents, 0) > data.overview.totalRevenueCents
+    || (data.overview.totalOrders === 0 && data.topListings.some(listing => listing.unitsSold > 0))
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [setupRequired, setSetupRequired] = useState<SetupRequiredState | null>(null);
-  // Bumped by Try again: choosing the selected range again sends nothing.
+  const [setupRequired, setSetupRequired] = useState<{ chargesEnabled: boolean } | null>(null);
+  // Explicit refreshes update both reads. A date change only affects the range report.
   const [attempt, setAttempt] = useState(0);
+
+  function refreshAnalytics() {
+    setLoading(true);
+    setAttempt(value => value + 1);
+  }
 
   useEffect(() => {
     // Only the latest range may update the page: a slower earlier request is
@@ -722,24 +747,23 @@ export default function AnalyticsPage() {
         if (controller.signal.aborted) return null;
         if (r.status === 409 && body?.code === "SETUP_REQUIRED") {
           setSetupRequired({ chargesEnabled: body.chargesEnabled === true });
-          setResult(null);
+          setData(null);
           setLoading(false);
           return null;
         }
+        if (!r.ok) throw new Error("Failed to load analytics");
         const report = body as AnalyticsData | null;
-        if (!r.ok || !report || report.range !== range || !reportDates(report)) {
-          throw new Error("Failed to load analytics");
-        }
+        if (!report || report.range !== range || !reportDates(report)) throw new Error("Failed to load analytics");
         return report;
       })
       .then((d) => {
         if (!d || controller.signal.aborted) return;
-        setResult(d);
+        setData(d);
         setLoading(false);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        setResult(null);
+        setData(null);
         setError("Couldn't load your analytics. Check your connection and try again.");
         setLoading(false);
       });
@@ -751,15 +775,20 @@ export default function AnalyticsPage() {
       {/* ── Header ── */}
       <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <h1 className="font-display page-title">Analytics</h1>
-        {/* One compact range menu instead of a strip of nine pills. */}
-        <PillSelect
-          label="Date range"
-          value={range}
-          options={RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }))}
-          onChange={(value) => setRange(value as RangeKey)}
-          className="pb-1"
-        />
-
+        <div className="flex flex-wrap items-center gap-2">
+          <PillSelect
+            label="Date range"
+            value={range}
+            options={sellerAnalyticsRanges.map((option) => ({ value: option.key, label: option.label }))}
+            onChange={value => setRange(sellerAnalyticsRange(value) ?? "last30")}
+            className="pb-1"
+          />
+          {!setupRequired && !error && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={refreshAnalytics} disabled={loading}>
+              Refresh analytics
+            </button>
+          )}
+        </div>
       </header>
 
       {error && (
@@ -767,7 +796,7 @@ export default function AnalyticsPage() {
           <span>{error}</span>
           <button
             type="button"
-            onClick={() => setAttempt((value) => value + 1)}
+            onClick={refreshAnalytics}
             disabled={loading}
             className="btn btn-secondary btn-sm"
           >
@@ -782,7 +811,7 @@ export default function AnalyticsPage() {
             {setupRequired.chargesEnabled ? "Finish setup to start accepting orders" : "Connect Stripe to start accepting orders"}
           </p>
           <p className="mt-2 text-sm text-neutral-600">
-            Analytics unlock after your shop setup is complete and buyers can pay you.
+            Analytics open when you finish setup, Stripe enables payments or your shop receives an order.
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
             <Link
@@ -813,10 +842,12 @@ export default function AnalyticsPage() {
         <p className="mb-3 text-sm text-neutral-600">
           {dates && !loading && (
             <span className="block font-medium">
-              {dates.start} through {dates.end} UTC
+              {new Date(dates.start).toISOString().slice(0, 10)} through {new Date(dates.end).toISOString().slice(0, 10)} UTC
             </span>
           )}
-          Orders are grouped by creation date. Refunds and payment holds can change earlier totals.
+          Sales use the order creation date. We exclude the whole order while it’s flagged for a refund
+          or dispute, even for a partial refund. Earlier totals can change. Check the order in{" "}
+          <Link className="underline underline-offset-2" href="/dashboard/sales">Sales</Link> before shipping.
         </p>
         {/* min-w-0 + phone-sized values keep six-figure totals inside the two-up cards at 375px. */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -830,22 +861,25 @@ export default function AnalyticsPage() {
           ) : data ? (
             <>
               <div className="card-section min-w-0 p-4 sm:p-5">
-                <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{fmt(data.overview.totalRevenueCents)}</p>
-                <p className="text-xs text-neutral-500 mt-0.5">Sales</p>
-                <p className="text-[10px] text-neutral-500">item prices before fees, excluding shipping and tax</p>
+                <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{formatCurrencyCents(data.overview.totalRevenueCents)}</p>
+                <p className="text-xs text-neutral-500 mt-0.5">Item sales</p>
+                <p className="text-[10px] text-neutral-500">item prices before fees, excluding shipping, tax and gift wrap</p>
               </div>
               <div className="card-section min-w-0 p-4 sm:p-5">
                 <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{data.overview.totalOrders.toLocaleString("en-US")}</p>
                 <p className="text-xs text-neutral-500 mt-0.5">Paid Orders</p>
-                <p className="text-[10px] text-neutral-500">excludes orders flagged for refunds or disputes</p>
+                <p className="text-[10px] text-neutral-500">after refund and dispute exclusions</p>
               </div>
               <div className="card-section min-w-0 p-4 sm:p-5">
-                <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{fmt(data.overview.avgOrderValueCents)}</p>
-                <p className="text-xs text-neutral-500 mt-0.5">Avg. Order Value</p>
+                <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{data.overview.avgOrderValueCents == null || !data.overview.totalOrders ? "—" : formatCurrencyCents(data.overview.avgOrderValueCents)}</p>
+                <p className="text-xs text-neutral-500 mt-0.5">Average item sales per order</p>
               </div>
               <div className="card-section min-w-0 p-4 sm:p-5">
                 <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{data.overview.activeListings}</p>
-                <p className="text-xs text-neutral-500 mt-0.5">Active listings now</p>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  <Link href="/dashboard/listings?status=active" className="underline underline-offset-2">Active listings now</Link>
+                </p>
+                <p className="text-[10px] text-neutral-500">Includes private listings. Stock may vary.</p>
               </div>
             </>
           ) : null}
@@ -857,90 +891,107 @@ export default function AnalyticsPage() {
         <h2 className="font-display text-xl font-semibold mb-4">Engagement</h2>
         {data?.range === "alltime" && (
           <p className="mb-3 text-sm text-neutral-600">
-            Listing views and clicks cover up to 730 days of available history. Orders can go back further.
+            Listing views and clicks use available daily counts from {data.trafficStart?.slice(0, 10) ?? "the retained period"} UTC. Orders can go back further.
           </p>
         )}
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
             {Array.from({ length: 8 }).map((_, i) => (
               <Skeleton key={i} className="h-16" />
             ))}
           </div>
         ) : data ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            <div className="card-section p-3">
-              <p className="text-xl font-bold">{data.engagement.totalViews.toLocaleString("en-US")}</p>
-              <p className="text-xs font-medium text-neutral-700 mt-0.5">Listing Views</p>
-              <p className="text-[10px] text-neutral-500">counted listing page opens</p>
-              <p className="text-[10px] text-neutral-500">repeat opens filtered by browser and network</p>
-            </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
             {[
               {
-                label: "Listing Clicks",
+                label: "Listing views",
+                value: data.engagement.totalViews.toLocaleString("en-US"),
+                note: "Page opens after repeat filtering",
+              },
+              {
+                label: "Card clicks",
                 value: data.engagement.totalClicks.toLocaleString("en-US"),
-                note: "times a listing card was clicked across the site",
+                note: "Clicks on tracked listing cards",
               },
               {
-                label: "Clicks per 100 views",
-                value: data.engagement.clickThroughRate !== null && data.engagement.totalViews >= 20
-                  ? data.engagement.clickThroughRate.toFixed(1)
-                  : "—",
-                note: data.engagement.totalViews < 20 ? "shown after 20 listing views" : "card clicks per 100 counted opens",
-              },
-              {
-                label: "Orders per 100 views",
-                value: data.range !== "alltime" && data.engagement.conversionRate !== null && data.engagement.totalViews >= 20
-                  ? data.engagement.conversionRate.toFixed(2)
-                  : "—",
-                note: data.range === "alltime" ? "choose a shorter range to compare"
-                  : data.engagement.totalViews < 20 ? "shown after 20 listing views" : "paid orders per 100 counted opens",
-              },
-              {
-                label: "Profile Visits",
+                label: "Profile visits",
                 value: data.engagement.profileVisits.toLocaleString("en-US"),
                 note: data.range === "alltime" ? "all-time total" : "visits this period",
               },
+              cartLineStat(data),
               {
-                label: "Items still in carts after 24h",
-                value: data.engagement.cartAbandonment.toLocaleString("en-US"),
-                note: "added during this period and still unpurchased",
-              },
-              {
-                label: "Saved",
+                label: "Saves still active",
                 value: data.engagement.favoritesCount.toLocaleString("en-US"),
-                note: "current saves added this period",
+                note: "One per account and listing saved this period",
               },
               {
-                label: "Watching",
+                label: "Active restock alerts",
                 value: data.engagement.stockNotificationSubs.toLocaleString("en-US"),
-                note: "current watchers added this period",
+                note: "Requested during this period",
               },
               {
                 label: "Repeat buyers (all time)",
-                value: data.totalBuyers > 0 ? pct(data.repeatBuyerRate) : "—",
-                note: data.totalBuyers > 0
-                  ? `${data.repeatBuyers.toLocaleString("en-US")} of ${data.totalBuyers.toLocaleString("en-US")} buyers ordered again`
-                  : "no eligible buyers yet",
+                value: reportShare(data.repeatBuyers, data.totalBuyers),
+                note: data.totalBuyers > 0 && Number.isSafeInteger(data.repeatBuyers)
+                  ? `${data.repeatBuyers.toLocaleString("en-US")} of ${data.totalBuyers.toLocaleString("en-US")} buyer accounts with 2+ paid orders here`
+                  : data.totalBuyers === 0 ? "no eligible buyers yet" : "buyer counts unavailable",
               },
               {
-                label: "Avg Processing",
+                label: "Average time to mark shipped",
                 value:
                   data.avgProcessingHours != null
                     ? data.avgProcessingHours < 24
                       ? "Under 24h"
                       : `${(data.avgProcessingHours / 24).toFixed(1)} days`
                     : "—",
-                note: "order to shipped · this period",
+                note: "From order creation to the shipping mark, which can happen when a label is created",
               },
             ].map((stat) => (
               <div key={stat.label} className="card-section p-3">
-                <p className="text-xl font-bold">{stat.value}</p>
+                <p className="text-xl font-bold tabular-nums wrap-anywhere">{stat.value}</p>
                 <p className="text-xs font-medium text-neutral-700 mt-0.5">{stat.label}</p>
-                <p className="text-[10px] text-neutral-500">{stat.note}</p>
+                <p className="text-xs text-neutral-600 mt-1">{stat.note}</p>
               </div>
             ))}
           </div>
         ) : null}
+        {data && !loading && (
+          <details className="mt-3 max-w-3xl text-sm text-neutral-600">
+            <summary className="cursor-pointer py-2 font-medium">Activity per 100 views and counting rules</summary>
+            <p>Views and card clicks are filtered separately, including repeat activity from the same
+              browser or network. These comparisons can exceed 100. They don’t measure the percentage
+              of visitors who clicked or bought something.</p>
+            {data.engagement.totalViews < 20 ? (
+              <p className="mt-2">Comparisons appear after 20 counted listing views in the selected period.</p>
+            ) : (
+              <div className="my-3 grid grid-cols-2 gap-3">
+                <div>
+                  <p className="font-semibold tabular-nums">{data.engagement.clickThroughRate != null
+                    ? activityLabel(data.engagement.clickThroughRate, data.engagement.totalClicks, 1) : "—"}</p>
+                  <p>Clicks per 100 views</p>
+                </div>
+                <div>
+                  <p className="font-semibold tabular-nums">{data.range !== "alltime" && data.engagement.conversionRate != null
+                    ? activityLabel(data.engagement.conversionRate, data.overview.totalOrders, 2) : "—"}</p>
+                  <p>Orders per 100 views</p>
+                </div>
+              </div>
+            )}
+            {data.range === "alltime" && <p className="mt-2">Choose a shorter range to compare paid
+              orders with views. Daily traffic history is limited to 730 days.</p>}
+            <p className="mt-2">Repeat buyers use all dates, even when you change the filter.
+              Two paid orders at your shop count even on the same day. Multiple items in one order count once.
+              Orders without a buyer ID and orders flagged for refunds or disputes are excluded.</p>
+            <p className="mt-2">Saves and restock alerts can drop when someone removes them.
+              Restocking can clear requests before an email arrives. These counts don’t measure delivery.
+              Each account can save more than one listing. A save can remain on file even if the
+              listing is no longer visible to the buyer.</p>
+            <p className="mt-2">Each line still in a signed-in cart counts once, regardless of quantity.
+              It must have been added during this period at least 24 hours ago. Changing quantity doesn’t
+              restart the clock. Removing it or buying the same listing later can lower an earlier count,
+              even if the buyer chose a different option. An open line doesn’t tell us whether a buyer gave up.</p>
+          </details>
+        )}
       </section>
 
       {/* ── Section C: Chart ── */}
@@ -951,6 +1002,8 @@ export default function AnalyticsPage() {
           <LineChartSection
             key={data.range}
             chartData={data.chartData}
+            overview={data.overview}
+            onRefresh={refreshAnalytics}
             metric={chartMetric}
             onMetricChange={setChartMetric}
             hourly={data.chartGrouping === "hour"}
@@ -966,13 +1019,24 @@ export default function AnalyticsPage() {
             href={data?.sellerProfileId ? publicSellerShopPath(data.sellerProfileId, null) : "/dashboard"}
             className="group inline-flex items-center gap-1 text-sm text-neutral-600 hover:text-neutral-900 hover:underline"
           >
-            View all
+            View shop
             <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
-        {!loading && data?.range === "alltime" && (
+        {!loading && data && !rankingConflict && data.topListings.length > 0 && (
           <p className="mb-3 text-sm text-neutral-600">
-            These cards use lifetime listing counters. They can exceed the daily totals in Engagement.
+            Up to 8 listings ranked by item sales, then views and card clicks. Saves and restock alerts count only those
+            started in this period and still active. Sales per day include paused days and partial UTC dates, starting at listing creation or the start of the period, whichever came later.
+          </p>
+        )}
+        {!loading && !rankingConflict && data?.topListingsIncomplete && (
+          <p role="status" className="mb-3 text-sm text-neutral-700">
+            Some listings changed while this report loaded. Refresh analytics to check the latest ranking.
+          </p>
+        )}
+        {!loading && !rankingConflict && data?.range === "alltime" && (
+          <p className="mb-3 text-sm text-neutral-600">
+            Views and clicks here use lifetime listing counters. They can exceed the daily totals in Engagement.
           </p>
         )}
         {loading ? (
@@ -982,23 +1046,34 @@ export default function AnalyticsPage() {
             ))}
           </div>
         ) : data ? (
-          data.topListings.length === 0 ? (
+          rankingConflict ? (
+            <div role="status" className="card-section p-6 text-sm">
+              <p className="font-medium">Listing sales don’t match the overview.</p>
+              <p className="mt-1">An order may have changed while the report loaded. Refresh to check the ranking again.</p>
+              <button type="button" className="btn btn-secondary btn-sm mt-3" onClick={refreshAnalytics}>
+                Refresh ranking
+              </button>
+            </div>
+          ) : data.topListings.length === 0 ? (
             <div className="card-section p-6 text-sm text-neutral-500">
-              No listing activity for this period.
+              {data.topListingsIncomplete ? "No listings could be shown."
+                : data.overview.totalRevenueCents > 0 ? "No current listings to rank. Earlier orders can still contribute to item sales."
+                : "No listing activity for this period."}
             </div>
           ) : (
             <ul className="divide-y divide-neutral-100 card-section">
-              {data.topListings.slice(0, 5).map((l) => (
-                <li key={l.id} className="flex items-center gap-4 p-3">
+              {data.topListings.map((l) => (
+                <li key={l.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 p-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                   {l.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={l.imageUrl}
+                      loading="lazy"
                       alt=""
-                      className="h-20 w-20 object-cover border border-neutral-200 shrink-0"
+                      className="size-14 rounded-lg object-cover border border-neutral-200 sm:size-20"
                     />
                   ) : (
-                    <div className="h-20 w-20 bg-neutral-100 border border-neutral-200 shrink-0" />
+                    <div className="size-14 rounded-lg bg-neutral-100 border border-neutral-200 sm:size-20" />
                   )}
                   <div className="flex-1 min-w-0">
                     {l.archived ? (
@@ -1012,32 +1087,45 @@ export default function AnalyticsPage() {
                       </Link>
                     )}
                     <p className="text-xs text-neutral-600 mt-0.5">
-                      {fmtExact(l.totalRevenueCents)} total · {l.unitsSold} unit
-                      {l.unitsSold !== 1 ? "s" : ""}
+                      {l.unitsSold} unit
+                      {l.unitsSold !== 1 ? "s" : ""} sold
+                      {l.unitsSold > 0 && <> · {formatCurrencyCents(l.avgPriceCents)} avg. per unit</>}
                     </p>
                     <p className="text-xs text-neutral-500 mt-0.5">
-                      <Eye size={11} className="inline align-middle" /> {l.viewCount.toLocaleString("en-US")} · <MousePointer size={11} className="inline align-middle" /> {l.clickCount.toLocaleString("en-US")} · <Heart size={11} className="inline align-middle" />{" "}
-                      {l.favoritesCount} · <Bell size={11} className="inline align-middle" /> {l.stockNotificationCount}
+                      <Eye size={11} className="inline align-middle" /> {l.viewCount.toLocaleString("en-US")}<span className="sr-only"> views</span> · <MousePointer size={11} className="inline align-middle" /> {l.clickCount.toLocaleString("en-US")}<span className="sr-only"> card clicks</span> · <Heart size={11} className="inline align-middle" />{" "}
+                      {l.favoritesCount}<span className="sr-only"> active saves</span> · <Bell size={11} className="inline align-middle" /> {l.stockNotificationCount}<span className="sr-only"> active restock alerts</span>
                       {l.revenuePerActiveDayCents > 0 && (
                         <>
                           {" "}
                           ·{" "}
                           <span className="text-neutral-500">
-                            {fmtExact(l.revenuePerActiveDayCents)}/day
+                            {formatCurrencyCents(l.revenuePerActiveDayCents)}/day
                           </span>
                         </>
                       )}
                     </p>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-sm font-semibold">{fmt(l.totalRevenueCents)}</p>
-                    <p className="text-xs text-neutral-500">gross sales</p>
+                  <div className="col-start-2 flex flex-wrap items-baseline gap-x-1 sm:col-start-3 sm:block sm:text-right">
+                    <p className="text-xs text-neutral-600">Item sales</p>
+                    <p className="text-sm font-semibold tabular-nums wrap-anywhere">{formatCurrencyCents(l.totalRevenueCents)}</p>
                   </div>
                 </li>
               ))}
             </ul>
           )
         ) : null}
+        {!loading && data && (
+          <p className="mt-3 text-sm text-neutral-600">
+            <Link href="/dashboard/listings" prefetch={false} className="underline underline-offset-2">
+              Review inventory
+            </Link>{" "}
+            for current saves and restock alerts on non-archived pieces, regardless of date.{" "}
+            <Link href="/dashboard/listings?status=soldout" prefetch={false} className="underline underline-offset-2">
+              Check sold-out pieces
+            </Link>{" "}
+            to see which ones have restock requests. A request doesn’t guarantee a sale.
+          </p>
+        )}
       </section>
 
       {/* ── Section E: Guild Metrics ── (Guild warnings link here) */}
@@ -1059,13 +1147,13 @@ export default function AnalyticsPage() {
                 },
                 {
                   label: "On-Time Shipping",
-                  value: pct(floorMetric(data.guildMetrics.onTimeShippingRate * 100)),
-                  className: colorRate(data.guildMetrics.onTimeShippingRate, 0.95, 0.8),
+                  value: guildRateLabel(data.guildMetrics.onTimeShippingRate),
+                  className: colorRate(data.guildMetrics.onTimeShippingRate, GUILD_MASTER_REQUIREMENTS.onTimeShippingRate, 0.8),
                 },
                 {
                   label: "Response Rate",
-                  value: pct(floorMetric(data.guildMetrics.responseRate * 100)),
-                  className: colorRate(data.guildMetrics.responseRate, 0.9, 0.7),
+                  value: guildRateLabel(data.guildMetrics.responseRate),
+                  className: colorRate(data.guildMetrics.responseRate, GUILD_MASTER_REQUIREMENTS.responseRate, 0.7),
                 },
                 {
                   label: "Account Age",
@@ -1079,8 +1167,13 @@ export default function AnalyticsPage() {
                     data.guildMetrics.activeCaseCount === 0 ? "text-green-700" : "text-red-600",
                 },
                 {
-                  label: "Completed Sales",
-                  value: fmtExact(data.guildMetrics.totalSalesCents),
+                  label: "Completed orders",
+                  value: data.guildMetrics.completedOrderCount?.toLocaleString("en-US") ?? "—",
+                  className: "",
+                },
+                {
+                  label: "Completed item sales",
+                  value: formatCurrencyCents(data.guildMetrics.totalSalesCents),
                   className: "",
                 },
               ].map((row) => (
@@ -1090,39 +1183,53 @@ export default function AnalyticsPage() {
                 </div>
               ))}
             </div>
+            <p className="mt-3 text-sm text-neutral-600">
+              Guild metrics are independent of the date filter. Completed item sales cover eligible
+              delivered and picked-up orders across all dates, before fees. Shipping and response rates
+              use the 90 days before the last calculation. Both thresholds apply even without eligible activity.
+            </p>
+            <details className="mt-2 text-sm text-neutral-600">
+              <summary className="cursor-pointer py-2 font-medium">How shipping and replies count</summary>
+              <p>Shipping counts orders marked shipped during the window with a preparation deadline.
+                Pickup and orders still waiting to ship are outside that rate. We compare the recorded
+                shipment time with the deadline, even if the carrier collects the parcel later.</p>
+              <p className="mt-2">We count conversations created in those 90 days where the other person
+                wrote first. If you answered 9 out of 10, your response rate is 90%.
+                Each counts once. Reading alone doesn’t count. Sending a custom order link
+                or expressing interest in a commission can count as your answer.</p>
+              <p className="mt-2">A new question in an older thread doesn’t restart the clock.
+                Archiving or blocking doesn’t remove a conversation from this calculation.
+                You never need to contact someone who makes you feel unsafe.</p>
+            </details>
             {data.guildMetrics.lastCalculatedAt && (
               <p className="text-xs text-neutral-500 mt-1">
                 Last updated: {new Date(data.guildMetrics.lastCalculatedAt).toLocaleString("en-US")}
               </p>
             )}
 
-            <div className="mt-3">
+            <div className="card-section mt-3 px-5 py-3">
               {data.guildMasterMet ? (
-                <div className="border border-amber-300 bg-amber-50 px-5 py-3 flex items-center justify-between">
-                  <p className="text-sm text-amber-900 font-medium">You qualify for Guild Master.</p>
-                  <Link
-                    href="/dashboard/verification"
-                    className="group inline-flex items-center gap-1 btn btn-secondary btn-sm"
-                  >
-                    Apply
-                    <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-                  </Link>
-                </div>
+                <p className="text-sm font-medium">Your last calculation met all Guild Master metrics.</p>
               ) : data.guildMasterFailures.length > 0 ? (
-                <div className="card-section px-5 py-3">
-                  <p className="text-sm font-medium text-neutral-700 mb-2">
-                    Guild Master criteria not yet met:
-                  </p>
+                <>
+                  <p className="mb-2 text-sm font-medium">Guild Master metrics below target</p>
                   <ul className="space-y-1">
-                    {data.guildMasterFailures.map((f) => (
-                      <li key={f} className="text-xs text-neutral-600 flex gap-2">
-                        <span className="text-red-500">✗</span>
-                        {f}
+                    {data.guildMasterFailures.map((failure) => (
+                      <li key={failure} className="flex gap-2 text-xs text-neutral-600">
+                        <span aria-hidden="true" className="text-red-500">✗</span>
+                        {failure}
                       </li>
                     ))}
                   </ul>
-                </div>
+                </>
               ) : null}
+              <p className="mt-2 text-sm text-neutral-600">
+                Applying requires an active Guild Member badge. We recheck the metrics when you submit.
+              </p>
+              <Link href="/dashboard/verification" className="group inline-flex items-center gap-1 py-3 text-sm font-medium underline underline-offset-4">
+                Check Guild status
+                <ChevronRight aria-hidden="true" size={14} className="transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+              </Link>
             </div>
           </>
         ) : null}
@@ -1132,6 +1239,10 @@ export default function AnalyticsPage() {
       {!loading && data && data.ratingOverTime.length > 0 && (
         <section>
           <h2 className="font-display text-xl font-semibold mb-4">Rating Over Time</h2>
+          <p className="mb-3 text-sm text-neutral-600">
+            Each row averages reviews from active accounts written during the selected UTC dates.
+            Partial months include only those dates. Months without qualifying reviews are omitted.
+          </p>
           <div className="card-section divide-y divide-neutral-100">
             {data.ratingOverTime.map((r) => (
               <div key={r.label} className="flex items-center justify-between px-5 py-2 text-sm">
@@ -1147,11 +1258,12 @@ export default function AnalyticsPage() {
           </div>
         </section>
       )}
+
         </>
       )}
 
       {/* ── Section G: Recent Sales ── */}
-      {!setupRequired && <RecentSales />}
+      {!setupRequired && <RecentSales key={attempt} dates={loading || error ? null : dates} />}
     </main>
   );
 }
@@ -1185,7 +1297,7 @@ function isRecentSale(value: unknown): value is RecentSale {
 }
 
 // Recent sales is a separate sub-component (doesn't change with range)
-function RecentSales() {
+function RecentSales({ dates }: { dates: ReturnType<typeof reportDates> }) {
   const [sales, setSales] = useState<RecentSale[] | "loading" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
 
@@ -1233,6 +1345,10 @@ function RecentSales() {
           <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
       </div>
+      <p className="mb-3 text-sm text-neutral-600">
+        Up to 10 paid orders across all dates, newest first. Totals include shipping, gift wrap and tax.
+        They may differ from the original charge or your payout. Review individual orders for holds.
+      </p>
       {sales === "loading" ? (
         <Skeleton className="h-40 w-full" />
       ) : sales === "error" ? (
@@ -1257,7 +1373,7 @@ function RecentSales() {
       ) : (
         <div className="card-section overflow-x-auto">
           <table className="w-full text-sm">
-            <caption className="sr-only">Recent completed sales</caption>
+            <caption className="sr-only">Recent paid sales across all dates</caption>
             <thead className="bg-stone-50 border-b border-neutral-100">
               <tr>
                 <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600">Date</th>
@@ -1265,7 +1381,7 @@ function RecentSales() {
                 <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600 hidden sm:table-cell">
                   Buyer
                 </th>
-                <th scope="col" className="text-right px-4 py-2 font-medium text-neutral-600">Amount</th>
+                <th scope="col" className="text-right px-4 py-2 font-medium text-neutral-600">Calculated total</th>
                 <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600 hidden md:table-cell">
                   Status
                 </th>
@@ -1273,6 +1389,8 @@ function RecentSales() {
             </thead>
             <tbody className="divide-y divide-neutral-100">
               {sales.map((order) => {
+                const ordered = Date.parse(order.createdAt);
+                const outside = dates && (ordered < dates.start || ordered > dates.end);
                 const total = orderTotalCents({
                   itemsSubtotalCents: order.itemsSubtotalCents,
                   shippingAmountCents: order.shippingAmountCents,
@@ -1285,6 +1403,7 @@ function RecentSales() {
                   <tr key={order.id} className="hover:bg-neutral-50">
                     <td className="px-4 py-2 text-neutral-500 whitespace-nowrap">
                       <LocalDate date={order.createdAt} dateOnly />
+                      {outside && <span className="block text-xs text-neutral-600">Outside range (UTC)</span>}
                     </td>
                     <td className="px-4 py-2 max-w-[180px] truncate">
                       <Link
@@ -1298,7 +1417,7 @@ function RecentSales() {
                       {buyerFirstName}
                     </td>
                     <td className="px-4 py-2 text-right font-medium whitespace-nowrap">
-                      {fmtExact(total, order.currency)}
+                      {formatCurrencyCents(total, order.currency)}
                     </td>
                     <td className="px-4 py-2 hidden md:table-cell">
                       <span

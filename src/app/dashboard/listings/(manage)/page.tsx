@@ -45,7 +45,7 @@ const STATUS_PILLS: Partial<Record<ListingStatus, { label: string; className: st
 };
 
 type ListingsPageProps = {
-  searchParams?: Promise<{ status?: string | string[]; page?: string | string[] }>;
+  searchParams?: Promise<{ status?: string | string[]; page?: string | string[]; check?: string | string[] }>;
 };
 
 export default async function WorkshopListingsPage({ searchParams }: ListingsPageProps) {
@@ -106,6 +106,12 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
           </>
         }
       />
+
+      {params.check === "saved" && (
+        <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          We couldn’t confirm the latest listing status. Check your listings before creating another copy.
+        </p>
+      )}
 
       {filterCounts.all > 0 && (
         <ScrollFadeRow directChildren className="-mx-4 flex overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">

@@ -12,9 +12,8 @@ import { AlertTriangle, ChevronRight, MessageCircle, Tag, Truck } from "@/compon
 import { WorkshopSkeleton } from "@/components/RouteSkeletons";
 import { countActorUnreadMessages } from "@/lib/conversationMessageAuthority";
 import { ensureSeller } from "@/lib/ensureSeller";
-import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
+import type { SellerOrderSummaryRow } from "@/lib/orderParticipantReadState";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
-import { orderTotalCents } from "@/lib/orderTotals";
 import { publicSellerPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
 import { sellerOwnerPrivateState, sellerOwnerProfileEditorState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
@@ -22,7 +21,7 @@ import { hasSupportedStripeLink } from "@/lib/stripeConnectV2State";
 import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerDashboardState } from "@/lib/sellerProfileOwnerAccess";
 import { readWorkshopListingAttention, readWorkshopOrderQueue } from "@/lib/workshopData";
-import { orderRefundedAway, workshopPaymentState, workshopAttentionRows, workshopShopStatus, type WorkshopAttentionRow } from "@/lib/workshopQueue";
+import { workshopOrderSummary, workshopAttentionRows, workshopShopStatus, type WorkshopAttentionRow } from "@/lib/workshopQueue";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { getCaseSellerActiveCount } from "@/lib/caseSellerAggregateAuthority";
 
@@ -86,11 +85,19 @@ async function DashboardPageContent({
   const chargesEnabled = dashboardSeller.chargesEnabled && hasSupportedStripeLink(sellerPrivate);
   const deliveryReady = deliverySettings ? sellerDeliveryReady(deliverySettings) : null;
 
+  const attentionOrder = (order: SellerOrderSummaryRow) => ({
+    id: order.id,
+    name: order.items[0]?.title || sellerFacingOrderBuyerLabel(order, "Buyer"),
+  });
+  const awaiting = (orderQueue?.awaiting ?? []).map(attentionOrder);
   const attentionRows = workshopAttentionRows({
+    awaiting,
+    refundReviews: orderQueue?.refundReviews.map(attentionOrder),
+    shippingReviews: orderQueue?.shippingReviews.map(attentionOrder),
     ordersToShip: orderQueue?.awaiting.length ?? 0,
     ordersToShipCapped: orderQueue?.capped ?? false,
     // What to make or pack, not who bought it.
-    orderNames: (orderQueue?.awaiting ?? []).map((order) => order.items[0]?.title ?? sellerFacingOrderBuyerLabel(order, "Buyer")),
+    orderNames: awaiting.map(order => order.name),
     orderImageUrl: orderQueue?.awaiting[0]?.items[0]?.imageUrl ?? null,
     unreadMessages: unreadMessages ?? 0,
     underReview: listingAttention?.underReview ?? 0,
@@ -226,6 +233,7 @@ async function DashboardPageContent({
                 <li key={row.key}>
                   <Link
                     href={row.href}
+                    prefetch={false}
                     className="group flex items-center gap-3.5 py-3"
                   >
                     {row.imageUrl ? (
@@ -248,6 +256,20 @@ async function DashboardPageContent({
                     </span>
                     <ChevronRight size={18} className="shrink-0 text-neutral-400 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>
+                  {row.orderLinks && row.orderLinks.length > 0 && (
+                    <details className="mb-2 ml-[52px] text-sm">
+                      <summary className="cursor-pointer py-3">View listed orders ({row.orderLinks.length})</summary>
+                      <ul>
+                        {row.orderLinks.map(order => (
+                          <li key={order.href}>
+                            <Link href={order.href} prefetch={false} className="block break-words py-3 underline">
+                              {order.label}
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                 </li>
               );
             })}
@@ -276,7 +298,7 @@ async function DashboardPageContent({
           <ul className="divide-y divide-neutral-100">
             {orderQueue.recent.map((order) => {
               const refund = orderQueue.refundOutcomes.get(order.id) ?? null;
-              const refundHold = workshopPaymentState(order, refund) === "ON_HOLD";
+              const summary = workshopOrderSummary(order, refund);
               const item = order.items[0];
               const extraItems = order.itemCount - 1;
               return (
@@ -301,22 +323,19 @@ async function DashboardPageContent({
                       </span>
                     </span>
                     <span className="hidden shrink-0 rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[12.5px] font-medium text-neutral-700 sm:inline">
-                      {refundHold ? "On hold" : orderRefundedAway(order, refund)
-                        ? "Fully refunded"
-                        : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
+                      {summary.statusLabel}
                     </span>
                     <span className="flex shrink-0 flex-col items-end text-right">
+                      {summary.hasRefund && summary.total != null && (
+                        <span className="text-xs text-neutral-600">Original total</span>
+                      )}
                       <span className="font-medium tabular-nums text-neutral-900">
-                        {formatCurrencyCents(
-                          orderTotalCents(order, { itemsSubtotalCents: order.itemsSubtotalCents }),
-                          order.currency ?? DEFAULT_CURRENCY,
-                        )}
+                        {summary.total == null ? "See details" : formatCurrencyCents(summary.total, order.currency ?? DEFAULT_CURRENCY)}
                       </span>
+                      {summary.refundLabel && <span className="text-xs text-neutral-700">{summary.refundLabel}</span>}
                       {/* Below sm the pill is hidden, so keep the status readable. */}
                       <span className="text-xs text-neutral-500 sm:hidden">
-                        {refundHold ? "On hold" : orderRefundedAway(order, refund)
-                          ? "Fully refunded"
-                          : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
+                        {summary.statusLabel}
                       </span>
                     </span>
                   </Link>

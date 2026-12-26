@@ -283,6 +283,16 @@ test("Workshop declines a mismatched range and invalid totals, then accepts a ge
   assert.equal(amount(f.render()), 0);
 });
 
+test("Workshop Full analytics link follows the selection during a pending refresh", t => {
+  const f = workshop(t);
+  const href = () => nodes(f.render()).find(node => node.props?.href?.startsWith("/dashboard/analytics")).props.href;
+  assert.equal(href(), "/dashboard/analytics?range=last30");
+  for (const value of ["today", "last7", "alltime"]) {
+    f.choose(value);
+    assert.equal(href(), "/dashboard/analytics?range=" + value);
+  }
+});
+
 test("Workshop labels the shorter listing history only while showing all-time totals", async (t) => {
   const f = workshop(t);
   const viewsLabel = () => nodes(f.render()).find(node => node.props?.label?.startsWith("Listing views"))?.props.label;

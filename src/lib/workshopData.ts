@@ -4,7 +4,7 @@ import { cache } from "react";
 import type { ListingStatus } from "@prisma/client";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { readSellerOrderSummaryPage } from "@/lib/orderParticipantReadAuthority";
-import { ordersAwaitingFulfillment, workshopListingFilterStatus, type WorkshopListingFilter } from "@/lib/workshopQueue";
+import { ordersAwaitingFulfillment, workshopOrderSummary, workshopListingFilterStatus, type WorkshopListingFilter } from "@/lib/workshopQueue";
 import {
   listingOwnerWorkshopPage,
   listingOwnerWorkshopSummary,
@@ -19,8 +19,17 @@ export const readWorkshopOrderQueue = cache(async (actorUserId: string) => {
   const page = await readSellerOrderSummaryPage({ actorUserId, limit: ORDER_QUEUE_LIMIT });
   const refundOutcomes = await sellerRefundOutcomes(actorUserId, page.rows.map((order) => order.id));
   const awaiting = ordersAwaitingFulfillment(page.rows, refundOutcomes);
+  const refundReviews = [];
+  const shippingReviews = [];
+  for (const order of page.rows) {
+    const summary = workshopOrderSummary(order, refundOutcomes.get(order.id) ?? null);
+    if (summary.needsReview) refundReviews.push(order);
+    if (summary.shippingReview) shippingReviews.push(order);
+  }
   return {
     awaiting,
+    refundReviews,
+    shippingReviews,
     // The window is the newest 50 orders, so a full window may hide older work.
     capped: page.rows.length === ORDER_QUEUE_LIMIT,
     recent: page.rows.slice(0, RECENT_ORDER_ROWS),

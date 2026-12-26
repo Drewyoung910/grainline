@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as crypto from "node:crypto";
 import { ListingStatus } from "@prisma/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as formJson from "../src/lib/formJson.ts";
@@ -36,8 +37,9 @@ function formWith(fields) {
   return form;
 }
 
-async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, competingSave }) {
+async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, competingSave, renderOnly }) {
   const statusWrites = [];
+  const newer = {};
   const contentUpdates = [];
   const reviewedTitles = [];
   let currentTitle = listing.title;
@@ -70,6 +72,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     updatedAt: currentUpdatedAt,
   });
   const ports = {
+    "node:crypto": crypto,
     "@prisma/client": { ListingStatus },
     "@/components/CharCounter": loadWithStubs("src/components/CharCounter.tsx"),
     "next/navigation": {
@@ -91,7 +94,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
       withDbUserContext: async (_userId, operation) => operation(client),
     },
     "@/lib/listingOwnerAccess": {
-      listingOwnerEditor: async () => ownerState(),
+      listingOwnerEditor: async () => ({ ...ownerState(), ...newer }),
       listingOwnerActionState: async () => ownerState(),
       listingOwnerAiReviewContext: async () => ({
         sellerProfileId: listing.sellerId,
@@ -174,10 +177,11 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     ...ports,
     "@/app/seller/[id]/shop/actions": shop,
   });
-  const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve({}) });
+  const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve(renderOnly ?? {}) });
+  if (renderOnly) return tree;
   const action = findNode(tree, node => typeof node.props?.action === "function").props.action;
   const field = name => renderToStaticMarkup(findNode(tree, node => node.props?.name === name));
-  return { tree, action, field, statusWrites, contentUpdates, reviewedTitles };
+  return { tree, action, field, statusWrites, contentUpdates, reviewedTitles, newer };
 }
 
 const baseListing = {
@@ -246,15 +250,29 @@ test("older line endings do not inflate listing counters or the public edit limi
   }
 });
 
-async function loadCreateAction(kind) {
+async function loadCreateAction(kind, postSave = null) {
+  const events = [];
   const writes = [];
+  const current = { id: "shop", userId: "maker", chargesEnabled: true, vacationMode: false };
+  const calls = { bootstrap: 0, media: 0 };
+  const { existingSellerForEdit } = loadWithStubs("src/lib/ensureSeller.ts", {
+    "@/lib/userIdentityAccess": { userClerkGate: async (_db, clerk) => ({
+      id: clerk === "clerk" ? "maker" : "other", banned: false, deletedAt: null,
+    }) },
+    "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async actor => actor === current.userId
+      ? { ...current, sellerProfileId: current.id } : null },
+  });
   const Page = loadWithStubs(`src/app/dashboard/listings/${kind}/page.tsx`, {
     "@prisma/client": { ListingStatus },
-    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: current.userId === "maker" ? "clerk" : "clerk-2" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
-    "@/lib/ensureSeller": { ensureSeller: () => ({
-      me: { id: "maker" }, seller: { id: "shop", userId: "maker", chargesEnabled: true, vacationMode: false },
-    }) },
+    "@/lib/ensureSeller": {
+      existingSellerForEdit,
+      ensureSeller: () => {
+        calls.bootstrap++;
+        return { me: { id: current.userId }, seller: { ...current } };
+      },
+    },
     "@/lib/userRelationshipAccess": { userConversationParticipants: () => [] },
     "@/lib/conversationMessageAuthority": {
       getActorConversation: () => ({ id: "thread", userAId: "maker", userBId: "buyer" }),
@@ -262,11 +280,60 @@ async function loadCreateAction(kind) {
       findLatestActorCustomOrderRequest: () => null,
     },
     "@/lib/listingOwnerAccess": {
-      // Stop at the write boundary before any review or notification.
-      createListingOwner: (_userId, input) => { writes.push(input); return null; },
+      createListingOwner: async (_userId, input) => {
+        writes.push(input);
+        return postSave && postSave.stage !== "not-created" ? baseListing : null;
+      },
+      listingOwnerAiReviewContext: async () => {
+        if (postSave.stage === "read-error") throw new Error("review read unavailable");
+        if (postSave.stage === "stale") return null;
+        return { sellerProfileId: "shop", listingUpdatedAt: baseListing.updatedAt, photoUrls: ["synthetic"], recentTitles: [] };
+      },
+      listingOwnerTransition: async (owner, input) => {
+        events.push([owner, input]);
+        return postSave.stage !== "draft-conflict";
+      },
+      listingOwnerActionState: async () => {
+        if (postSave.readError) throw new Error("status unavailable");
+        return postSave.result;
+      },
     },
-    "@/lib/uploadPersistenceVerification": { verifyFirstPartyMediaUrlPairsForUser: ({ urls }) =>
-      ({ ok: true, pairs: urls.map(url => ({ url, originalUrl: null })) }) },
+    "@/lib/sellerProfileOwnerAccess": {
+      sellerOwnerListingMetroSource: async () => null,
+      sellerOwnerListingReview: async () => ({ sellerProfileId: "shop" }),
+    },
+    "@/lib/ai-review": { reviewListingWithAI: async () => ({
+      approved: !postSave.hold, confidence: 1, flags: [], altTexts: [],
+    }) },
+    "@/lib/listingAiReviewTransition": {
+      applyVersionBoundListingAiReviewTransition: async (_owner, input) => {
+        events.push(input.status);
+        return postSave.stage !== "stale-transition";
+      },
+      applyVersionBoundListingAiReviewTransitionState: async (_owner, input) => {
+        events.push(input.status);
+        return { applied: postSave.stage !== "stale-transition", updatedAt: new Date(12) };
+      },
+    },
+    "@/lib/customOrderReadyLink": { sendCustomOrderReadyLink: async input => {
+      events.push(input);
+      if (postSave.stage === "unknown") throw new Error("delivery unknown");
+      return { messageDelivered: postSave.stage === "sent" };
+    } },
+    "@/lib/guildListingThreshold": { syncGuildMemberListingThreshold: async () => {
+      events.push("guild");
+      if (postSave.guildError) throw new Error("guild unavailable");
+    } },
+    "@/lib/serverErrorLogger": { logServerError: (_error, info) => events.push(info.source) },
+    "@/lib/foundingMaker": { maybeGrantFoundingMaker: async () => events.push("badge") },
+    "@/lib/firstListingEmail": { sendFirstListingCongratsIfFirst: async () => events.push("firstListing") },
+    "next/server": { after: () => events.push("followersScheduled") },
+    "next/navigation": { redirect: path => { throw new Error(`redirect:${path}`); } },
+    "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
+    "@/lib/uploadPersistenceVerification": { verifyFirstPartyMediaUrlPairsForUser: ({ urls }) => {
+      calls.media++;
+      return { ok: true, pairs: urls.map(url => ({ url, originalUrl: null })) };
+    } },
     "@/lib/listingPhotoInput": await import("../src/lib/listingPhotoInput.ts"),
     "@/lib/listingFulfillmentDays": fulfillmentDays,
     "@/lib/listingPrice": listingPrice,
@@ -280,8 +347,151 @@ async function loadCreateAction(kind) {
   }).default;
   const tree = await Page({ searchParams: Promise.resolve({ conversationId: "thread", buyerId: "buyer" }) });
   const { action } = findNode(tree, node => typeof node.props?.action === "function").props;
-  return { action, writes };
+  return { action, writes, current, calls, events };
 }
+
+function newListingForm(...intents) {
+  const data = formWith({ ...validForm, imageUrls: "synthetic" });
+  for (const intent of intents) data.append("saveAsDraft", intent);
+  return data;
+}
+
+test("custom listing recovery cannot claim a save before the buyer and write are confirmed", async () => {
+  const { action, events, writes } = await loadCreateAction("custom", { stage: "not-created" });
+  const submit = reservedForUserId => action(null, formWith({ ...validForm, conversationId: "thread", reservedForUserId }));
+  assert.equal((await submit("other")).ok, false);
+  assert.equal(writes.length, 0);
+  assert.equal((await submit("buyer")).ok, false);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(events, []);
+});
+
+const readyCall = { listingId: "listing-1", sellerUserId: "maker" };
+const fallbackCall = ["maker", { listingId: "listing-1", operation: "RETURN_TO_DRAFT", expectedUpdatedAt: new Date(12) }];
+const checkLink = "/dashboard/listings/listing-1/edit?readyLink=check";
+for (const [stage, hold, destination, expected] of [
+  ["read-error", false, checkLink, ["custom_listing_after_create"]],
+  ["stale", false, checkLink, []],
+  ["stale-transition", true, checkLink, ["PENDING_REVIEW"]],
+  ["stale-transition", false, checkLink, ["ACTIVE"]],
+  ["refused", false, "/dashboard/listings/listing-1/edit?readyLink=unavailable", ["ACTIVE", readyCall, fallbackCall]],
+  ["draft-conflict", false, checkLink, ["ACTIVE", readyCall, fallbackCall]],
+  ["unknown", false, checkLink, ["ACTIVE", readyCall, "custom_listing_after_create"]],
+  ["held", true, "/listing/listing-1?preview=1", ["PENDING_REVIEW"]],
+  ["sent", false, "/messages/thread", ["ACTIVE", readyCall]],
+]) {
+  test(`custom listing recovery after creation: ${stage}, hold=${hold}`, async () => {
+    const { action, events, writes } = await loadCreateAction("custom", { stage, hold });
+    const outcome = await action(null, formWith({ ...validForm, conversationId: "thread", reservedForUserId: "buyer" }))
+      .catch(error => error);
+    assert.deepEqual(writes.map(row => [row.isPrivate, row.customOrderConversationId, row.reservedForUserId, row.priceCents]),
+      [[true, "thread", "buyer", 10_000]]);
+    assert.equal(outcome?.message, "redirect:" + destination);
+    assert.deepEqual(events, expected);
+  });
+}
+
+test("custom listing recovery reports current state and links only to its recorded conversation", async () => {
+  const notice = async (status, isPrivate = true, readyLink = "check") => {
+    const tree = await loadEditAction({
+      listing: { ...baseListing, status, isPrivate, customOrderConversationId: "thread" },
+      renderOnly: { readyLink, conversationId: "other" },
+    });
+    return findNode(tree, node => node.props?.role === "status");
+  };
+  for (const [status, link, expected] of [
+    ["DRAFT", "unavailable", /draft/],
+    ["ACTIVE", "check", /active/],
+    ["PENDING_REVIEW", "check", /already exists/],
+  ]) {
+    const note = await notice(status, true, link);
+    assert.equal(findNode(note, node => node.props?.href)?.props.href, "/messages/thread");
+    assert.match(renderToStaticMarkup(note), expected);
+  }
+  assert.equal(await notice("ACTIVE", false), null);
+  assert.equal(await notice("ACTIVE", true, "invalid"), null);
+});
+
+const active = { ...baseListing, sellerId: "shop", status: ListingStatus.ACTIVE };
+
+test("new listing keeps its public redirect and later work when Guild bookkeeping fails", async () => {
+  const { action, events, writes } = await loadCreateAction("new", { result: active, guildError: true });
+  await assert.rejects(action(null, newListingForm("false")), /^Error: redirect:\/listing\/listing-1$/);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(events, ["ACTIVE", "guild", "listing_create_guild_threshold", "badge", "firstListing", "followersScheduled"]);
+});
+
+test("new listing sends the maker to check Workshop if the final read failed or no longer identifies their listing", async () => {
+  for (const scenario of [
+    { readError: true }, { result: null }, { result: { ...active, archivedAt: new Date() } },
+    { result: { ...active, sellerId: "other-shop" } },
+  ]) {
+    const { action, events, writes } = await loadCreateAction("new", scenario);
+    await assert.rejects(action(null, newListingForm("false")), /^Error: redirect:\/dashboard\/listings\?check=saved$/);
+    assert.equal(writes.length, 1);
+    assert.deepEqual(events, scenario.readError ? ["ACTIVE", "listing_create_final_status"] : ["ACTIVE"]);
+  }
+});
+
+test("new listing still previews a pending item without scheduling public announcements", async () => {
+  const { action, events } = await loadCreateAction("new", { result: { ...active, status: ListingStatus.PENDING_REVIEW } });
+  await assert.rejects(action(null, newListingForm("false")), /^Error: redirect:\/listing\/listing-1\?preview=1$/);
+  assert.deepEqual(events, ["ACTIVE"]);
+});
+
+test("Workshop explains an uncertain new listing save only on the check redirect", async () => {
+  const Page = loadWithStubs("src/app/dashboard/listings/(manage)/page.tsx", {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@/lib/ensureSeller": { ensureSeller: async () => ({ me: { id: "maker" }, seller: { id: "shop" } }) },
+    "@/lib/workshopQueue": loadWithStubs("src/lib/workshopQueue.ts"),
+    "@/lib/workshopData": { readWorkshopListingsPage: async () => ({
+      rows: [], summary: { statusCounts: {}, inStock: 0 }, page: 1, totalPages: 1,
+    }) },
+  }).default;
+  const notice = async params => findNode(await Page({ searchParams: Promise.resolve(params) }),
+    node => node.props?.role === "status" && String(node.props.children).includes("another copy"));
+  assert.ok(await notice({ check: "saved" }));
+  assert.equal(await notice({}), null);
+  assert.equal(await notice({ check: ["saved", "saved"] }), null);
+});
+
+test("new listing creation requires exactly one explicit draft or publish button", async () => {
+  for (const values of [[], [""], ["0"], ["FALSE"], ["true", "false"], ["false", "false"], [new Blob(["false"])]]) {
+    const { action, writes, calls } = await loadCreateAction("new");
+    const result = await action(null, newListingForm(...values));
+    assert.deepEqual(writes, []);
+    assert.equal(calls.media, 0);
+    assert.match(result.error, /Choose Save as Draft or Publish/);
+  }
+});
+
+test("new listing submissions cannot follow an account switch or bootstrap a different shop", async () => {
+  for (const intent of ["true", "false"]) {
+    const { action, writes, current, calls } = await loadCreateAction("new");
+    Object.assign(current, { id: "other-shop", userId: "other" });
+    const form = newListingForm(intent);
+    form.set("expectedSellerId", current.id);
+    const result = await action(null, form);
+    assert.equal(calls.bootstrap, 1, "only the initial page load should bootstrap a shop");
+    assert.equal(calls.media, 0);
+    assert.deepEqual(writes, []);
+    assert.match(result.error, /shop changed/i);
+  }
+});
+
+test("new listing actions use current payout and vacation settings without blocking drafts", async () => {
+  for (const [change, message] of [[{ chargesEnabled: false }, /Connect Stripe/], [{ vacationMode: true }, /vacation mode/]]) {
+    const { action, writes, current } = await loadCreateAction("new");
+    Object.assign(current, change);
+    assert.match((await action(null, newListingForm("false"))).error, message);
+    assert.deepEqual(writes, []);
+    await action(null, newListingForm("true"));
+    assert.deepEqual(writes.map(w => w.status), [ListingStatus.DRAFT]);
+  }
+  const { action, writes } = await loadCreateAction("new");
+  await action(null, newListingForm("false"));
+  assert.deepEqual(writes.map(w => w.status), [ListingStatus.PENDING_REVIEW]);
+});
 
 for (const [name, limit, label] of [
   ["title", 150, /title/i],
@@ -413,6 +623,35 @@ test("unnamed options with a price or stock edit must be completed before listin
     assert.deepEqual(writes, []);
     assert.match(result.error, /option 2 in group 1/);
   }
+});
+
+for (const [field, change] of [
+  ["title", { title: "Revised by another tab" }],
+  ["price", { priceCents: 12_000, priceVersion: 2 }],
+  ["photo", { photos: [{ id: "new", url: "https://cdn.example/new.jpg", originalUrl: null, altText: null, sortOrder: 0 }] }],
+  ["option", { variantGroups: [{ id: "size", name: "Size", sortOrder: 0, options: [
+    { id: "small", label: "Small", sortOrder: 0, priceAdjustCents: 1200, inStock: true },
+  ] }] }],
+]) {
+  test(`an older listing edit cannot overwrite a newer ${field}`, async () => {
+    const { action, newer, contentUpdates, statusWrites, reviewedTitles } = await loadEditAction({ listing: draft });
+    Object.assign(newer, change, { updatedAt: new Date(1) });
+    const result = await action(null, formWith(publishForm)).catch(error => error);
+    assert.deepEqual(contentUpdates, []);
+    assert.deepEqual(statusWrites, []);
+    assert.deepEqual(reviewedTitles, []);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /changed since you opened/);
+  });
+}
+
+test("an older listing edit still saves against the latest timestamp after a stock-only update", async () => {
+  const { action, newer, contentUpdates } = await loadEditAction({ listing: draft });
+  Object.assign(newer, { stockQuantity: 3, updatedAt: new Date(1) });
+  await assert.rejects(action(null, formWith(inStockForm)), /redirect:.*edit\?saved=1/);
+  assert.equal(contentUpdates.length, 1);
+  assert.equal(contentUpdates[0].stockQuantity, null);
+  assert.equal(contentUpdates[0].expectedUpdatedAt.getTime(), 1);
 });
 
 for (const competingSave of ["before publish read", "during review"]) {

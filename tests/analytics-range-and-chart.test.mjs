@@ -11,7 +11,7 @@ describe("seller analytics chart layout", () => {
   it("keeps peak tooltips inside the clipped chart card", () => {
     const page = source("src/app/dashboard/analytics/page.tsx");
 
-    assert.match(page, /placement: "above" \| "below"/);
+    assert.match(page, /const tooltip = point && \{/);
     assert.match(page, /placement: point\.y <= PAD_T \+ 56 \? "below" : "above"/);
     assert.match(
       page,
@@ -29,20 +29,21 @@ describe("seller analytics chart layout", () => {
     assert.equal(clampTooltipCenter(40, 120, 140), 60);
 
     assert.match(page, /const tooltipRef = useRef<HTMLDivElement>\(null\)/);
-    assert.match(page, /const desiredCenter =[\s\S]*?svgRect\.width/);
-    assert.match(page, /clampTooltipCenter\([\s\S]*?chartContainer\.clientWidth,[\s\S]*?visibleTooltip\.offsetWidth/);
-    assert.match(page, /window\.addEventListener\("resize", positionTooltip\)/);
+    assert.match(page, /const center = matrix\.a \* x \+ matrix\.e - containerRect\.left/);
+    assert.match(page, /clampTooltipCenter\(center, container\.clientWidth, tip\.offsetWidth\)/);
+    assert.match(page, /window\.addEventListener\("resize", measure\)/);
+    assert.match(page, /new ResizeObserver\(measure\)/);
     assert.doesNotMatch(page, /point\.x <= PAD_L \+ 40/);
   });
 
-  it("reserves space below rotated and long x-axis labels", () => {
+  it("reserves space below spaced and long x-axis labels", () => {
     const page = source("src/app/dashboard/analytics/page.tsx");
 
     assert.match(page, /const SVG_H = 232/);
     assert.match(page, /const PAD_B = 56/);
     assert.match(page, /const X_LABEL_Y = SVG_H - 30/);
     assert.match(page, /y=\{X_LABEL_Y\}/);
-    assert.match(page, /rotate\(-35, \$\{p\.x\.toFixed\(1\)\}, \$\{X_LABEL_Y\.toFixed\(1\)\}\)/);
+    assert.match(page, /Math\.ceil\(60 \* \(n - 1\) \/ CW\)/);
     assert.doesNotMatch(page, /y=\{SVG_H - 6\}/);
   });
 
@@ -80,7 +81,7 @@ describe("seller analytics chart layout", () => {
     assert.match(page, /selectedIndexRef\.current = null/);
     assert.match(page, /pinnedIndexRef\.current = null/);
     assert.match(page, /setActiveIdx\(null\)/);
-    assert.match(page, /setTooltip\(null\)/);
+    assert.match(page, /const point = activeIdx === null \? undefined : points\[activeIdx\]/);
   });
 
   it("keeps analytics page and section titles on the shared display hierarchy", () => {
@@ -136,7 +137,7 @@ describe("seller analytics Top Listings range", () => {
     );
     assert.match(
       route,
-      /Math\.ceil\(\(endDate\.getTime\(\) - activeStartMs\) \/ \(1000 \* 60 \* 60 \* 24\)\)/,
+      /const activeDaysInRange = Math\.max\(1, lastDay - Math\.floor\(activeStartMs \/ dayMs\) \+ 1\)/,
     );
     assert.match(
       route,
