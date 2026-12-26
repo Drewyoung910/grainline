@@ -87,7 +87,7 @@ function fixture(t, file, props, request, modules = {}) {
   return { ...h, requests, render: () => h.render(Component, props) };
 }
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
-const stats = (value) => ({ overview: { totalRevenueCents: value, totalOrders: value }, engagement: { totalViews: value, favoritesCount: value } });
+const stats = (value, range = "last30") => ({ range, overview: { totalRevenueCents: value, totalOrders: value }, engagement: { totalViews: value, favoritesCount: value } });
 const amount = (tree) => nodes(tree).find((node) => node.type === "rolling-amount")?.props.cents;
 function workshop(t) {
   const pending = [];
@@ -98,8 +98,8 @@ function workshop(t) {
     "@/components/RollingAmount": { default: "rolling-amount" },
   });
   f.render();
-  return { ...f, pending, choose: () => {
-    nodes(f.render()).find((node) => node.type === "segments").props.onChange("last7");
+  return { ...f, pending, choose: (range = "last7") => {
+    nodes(f.render()).find((node) => node.type === "segments").props.onChange(range);
     return f.render();
   } };
 }
@@ -219,7 +219,7 @@ test("an old analytics body cannot replace the newly selected range", async (t) 
   f.pending[0].resolve({ ok: true, status: 200, json: () => body.promise });
   await flush();
   f.choose();
-  f.pending[1].resolve(response(stats(700)));
+  f.pending[1].resolve(response(stats(700, "last7")));
   await flush();
   body.resolve(stats(3000));
   await flush();
@@ -230,7 +230,7 @@ test("an old analytics body cannot replace the newly selected range", async (t) 
 test("an obsolete setup response cannot hide the current analytics range", async (t) => {
   const f = workshop(t);
   f.choose();
-  f.pending[1].resolve(response(stats(700)));
+  f.pending[1].resolve(response(stats(700, "last7")));
   await flush();
   f.pending[0].resolve(response({}, 409));
   await flush();
@@ -245,9 +245,56 @@ test("range changes expose loading state while keeping the previous totals avail
   const tree = f.render();
   assert.equal(nodes(tree).find((node) => node.props?.["aria-busy"] !== undefined).props["aria-busy"], true);
   assert.equal(amount(tree), 3000);
-  f.pending[1].resolve(response(stats(700)));
+  assert.match(nodes(tree).find(node => node.props?.role === "status")?.props.children ?? "", /30 days/);
+  f.pending[1].resolve(response(stats(700, "last7")));
   await flush();
   assert.equal(amount(f.render()), 700);
+});
+
+test("Workshop requests the compact report and labels retained totals until the next range arrives", async (t) => {
+  const f = workshop(t);
+  const status = () => nodes(f.render()).find(node => node.props?.role === "status")?.props.children ?? "";
+  assert.equal(f.requests[0].url, "/api/seller/analytics?range=last30&view=workshop");
+  f.pending[0].resolve(response(stats(3000)));
+  await flush();
+  f.choose("last90");
+  f.choose();
+  assert.equal(f.requests[2].url, "/api/seller/analytics?range=last7&view=workshop");
+  assert.match(status(), /30 days/);
+  assert.equal(amount(f.render()), 3000);
+  f.pending[1].resolve(response(stats(9000, "last90")));
+  f.pending[2].resolve(response(stats(700, "last7")));
+  await flush();
+  assert.equal(amount(f.render()), 700);
+  assert.doesNotMatch(status(), /30 days/);
+});
+
+test("Workshop declines a mismatched range and invalid totals, then accepts a genuine zero on retry", async (t) => {
+  const f = workshop(t);
+  for (const body of [stats(700, "last7"), stats(-1), stats(0.5)]) {
+    f.pending.at(-1).resolve(response(body));
+    await flush();
+    assert.equal(amount(f.render()), undefined);
+    nodes(f.render()).find(node => node.props?.children === "Try again").props.onClick();
+    f.render();
+  }
+  f.pending.at(-1).resolve(response(stats(0)));
+  await flush();
+  assert.equal(amount(f.render()), 0);
+});
+
+test("Workshop labels the shorter listing history only while showing all-time totals", async (t) => {
+  const f = workshop(t);
+  const viewsLabel = () => nodes(f.render()).find(node => node.props?.label?.startsWith("Listing views"))?.props.label;
+  f.choose("alltime");
+  f.pending[1].resolve(response(stats(100, "alltime")));
+  await flush();
+  assert.match(viewsLabel(), /730 days/);
+  f.choose();
+  assert.match(viewsLabel(), /730 days/);
+  f.pending[2].resolve(response(stats(10, "last7")));
+  await flush();
+  assert.equal(viewsLabel(), "Listing views");
 });
 
 test("analytics read errors still expose retry rather than invented zero totals", async (t) => {

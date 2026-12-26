@@ -253,7 +253,8 @@ describe("seller operational route hardening", () => {
 
   it("keeps seller analytics independent reads parallelized and avoids listing-id prefetches", () => {
     const analytics = source("src/app/api/seller/analytics/route.ts");
-    const promiseAllIndex = analytics.indexOf("] = await Promise.all([");
+    // Workshop has its own smaller Promise.all before the detailed report.
+    const promiseAllIndex = analytics.indexOf("] = await Promise.all([", analytics.indexOf("const existingMetricsPromise"));
 
     assert.ok(promiseAllIndex > -1, "seller analytics should await a broad Promise.all block");
 

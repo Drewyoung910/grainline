@@ -12,26 +12,28 @@ type Range = "last7" | "last30" | "last90" | "alltime";
 const RANGES: ReadonlyArray<{ value: Range; label: string }> = [
   { value: "last7", label: "7 days" },
   { value: "last30", label: "30 days" },
-  { value: "last90", label: "3 months" },
+  { value: "last90", label: "90 days" },
   { value: "alltime", label: "All time" },
 ];
 
-type Stats = { revenueCents: number; orders: number; views: number; saves: number };
+type Stats = { range: Range; revenueCents: number; orders: number; views: number; saves: number };
 
-function parseStats(data: unknown): Stats | null {
+function parseStats(data: unknown, range: Range): Stats | null {
   const body = data as {
+    range?: unknown;
     overview?: { totalRevenueCents?: unknown; totalOrders?: unknown };
     engagement?: { totalViews?: unknown; favoritesCount?: unknown };
   } | null;
+  if (body?.range !== range) return null;
   const values = [
     body?.overview?.totalRevenueCents,
     body?.overview?.totalOrders,
     body?.engagement?.totalViews,
     body?.engagement?.favoritesCount,
   ];
-  if (!values.every((value) => typeof value === "number" && Number.isFinite(value))) return null;
+  if (!values.every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) return null;
   const [revenueCents, orders, views, saves] = values as number[];
-  return { revenueCents, orders, views, saves };
+  return { range, revenueCents, orders, views, saves };
 }
 
 function StatCard({ label, children }: { label: string; children: React.ReactNode }) {
@@ -58,7 +60,7 @@ export default function WorkshopStats() {
     setState("loading");
     (async () => {
       try {
-        const res = await fetch(`/api/seller/analytics?range=${range}`, {
+        const res = await fetch(`/api/seller/analytics?range=${range}&view=workshop`, {
           cache: "no-store",
           signal: controller.signal,
         });
@@ -69,7 +71,7 @@ export default function WorkshopStats() {
           return;
         }
         if (!res.ok) throw new Error(`Analytics failed (${res.status})`);
-        const parsed = parseStats(await res.json());
+        const parsed = parseStats(await res.json(), range);
         if (controller.signal.aborted) return;
         if (!parsed) throw new Error("Analytics response was not usable");
         setStats(parsed);
@@ -83,6 +85,9 @@ export default function WorkshopStats() {
   }, [range, attempt]);
 
   if (state === "hidden") return null;
+  const previousRange = stats && stats.range !== range
+    ? RANGES.find(option => option.value === stats.range)?.label
+    : null;
   const placeholder = <span aria-hidden="true" className="inline-block h-7 w-16 animate-pulse rounded bg-[#EFEAE0] align-middle motion-reduce:animate-none" />;
 
   return (
@@ -106,13 +111,20 @@ export default function WorkshopStats() {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-busy={state === "loading"}>
-          <StatCard label="Revenue">
+          <StatCard label="Item sales">
             {stats ? <RollingAmount cents={stats.revenueCents} currency={DEFAULT_CURRENCY} /> : placeholder}
           </StatCard>
-          <StatCard label="Orders">{stats ? <RollingNumber value={stats.orders} /> : placeholder}</StatCard>
-          <StatCard label="Listing views">{stats ? <RollingNumber value={stats.views} /> : placeholder}</StatCard>
-          <StatCard label="New saves">{stats ? <RollingNumber value={stats.saves} /> : placeholder}</StatCard>
+          <StatCard label="Paid orders">{stats ? <RollingNumber value={stats.orders} /> : placeholder}</StatCard>
+          <StatCard label={stats?.range === "alltime" ? "Listing views (up to 730 days)" : "Listing views"}>{stats ? <RollingNumber value={stats.views} /> : placeholder}</StatCard>
+          <StatCard label={stats?.range === "alltime" ? "Current saves" : "Saves still active"}>{stats ? <RollingNumber value={stats.saves} /> : placeholder}</StatCard>
         </div>
+      )}
+      {state !== "error" && (
+        <p role="status" className="mt-2 text-xs text-neutral-600">
+          {previousRange
+            ? `Updating… Showing the previous range (${previousRange}).`
+            : "Dates use UTC. Item sales are before fees and exclude shipping, tax and gift wrap."}
+        </p>
       )}
       <Link href="/dashboard/analytics" className="group mt-3 inline-flex items-center gap-1 text-sm font-medium text-neutral-800 underline-offset-4 hover:underline">
         Full analytics

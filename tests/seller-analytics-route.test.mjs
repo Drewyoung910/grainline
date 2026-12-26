@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
+import * as metricsState from "../src/lib/metricsState.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-async function getAnalytics(range, { topListings = [], archivedIds = [], viewGroups = [], views = 0, clicks = 0, orders = 0, totalBuyers = 0, repeatBuyers = 0 } = {}) {
-  const emptyAggregate = async () => ({ _sum: {} });
+async function getAnalytics(range, {
+  topListings = [], archivedIds = [], viewGroups = [], views = 0, clicks = 0, orders = 0,
+  totalBuyers = 0, repeatBuyers = 0, calls = [], revenue = 0, signedIn = true, setup = true,
+  seller = "seller-1", expected = 200, guildOffline = false, pastOrders = 0,
+} = {}) {
   const route = loadWithStubs("src/app/api/seller/analytics/route.ts", {
     "@prisma/client": { Prisma },
-    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: signedIn ? "clerk-1" : null }) },
     "@/lib/db": {
       prisma: {
         $queryRaw: async () => [],
@@ -16,33 +20,50 @@ async function getAnalytics(range, { topListings = [], archivedIds = [], viewGro
           findMany: async () => archivedIds.map((id) => ({ id })),
         },
         listingViewDaily: {
-          aggregate: async () => ({ _sum: { views, clicks } }),
-          groupBy: async () => viewGroups,
+          aggregate: async ({ where }) => {
+            calls.push(["views", where.sellerProfileId, where.date.gte.toISOString()]);
+            return { _sum: { views, clicks } };
+          },
+          groupBy: async () => { calls.push(["daily"]); return viewGroups; },
           findMany: async () => {
             throw new Error("the chart must not load one row per listing per day");
           },
         },
-        sellerProfileViewDaily: { aggregate: emptyAggregate },
-        sellerMetrics: { findUnique: async () => null },
+        sellerProfileViewDaily: { aggregate: async () => { calls.push(["profile"]); return { _sum: {} }; } },
+        sellerMetrics: { findUnique: async () => {
+          calls.push(["guild"]);
+          if (guildOffline) throw new Error("Guild unavailable");
+          return null;
+        } },
       },
     },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "user-1" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
     "@/lib/privateResponse": { privateJson: (body, init) => ({ status: init?.status ?? 200, body }) },
     "@/lib/sellerProfileOwnerAccess": {
-      sellerOwnerCore: async () => ({ sellerProfileId: "seller-1", createdAt: new Date("2020-01-01T00:00:00Z"), chargesEnabled: true }),
+      sellerOwnerCore: async () => ({ sellerProfileId: "seller-1", createdAt: new Date("2020-01-01T00:00:00Z"), chargesEnabled: setup }),
     },
     "@/lib/sellerOwnerPrivateAccess": {
-      sellerOwnerPrivateState: async () => ({ onboardingComplete: true, profileViews: 0 }),
+      sellerOwnerPrivateState: async () => ({ onboardingComplete: setup, profileViews: 0 }),
+    },
+    "@/lib/orderParticipantReadAuthority": { countSellerOrders: async () => pastOrders },
+    "@/lib/favoriteAccess": {
+      sellerFavoriteRangeCount: async actor => { calls.push(["saves", actor]); return 8; },
+    },
+    "@/lib/stockNotificationAccess": {
+      sellerStockNotificationRangeCount: async () => { calls.push(["stock"]); return 0; },
     },
     "@/lib/orderSellerAnalyticsAuthority": {
-      readSellerOrderAnalyticsSummary: async () => ({ sellerProfileId: "seller-1", totalRevenueCents: 0, totalOrders: orders, totalBuyers, repeatBuyers }),
-      readSellerOrderAnalyticsBuckets: async () => [],
-      readSellerOrderTopListings: async () => topListings,
+      readSellerOrderAnalyticsSummary: async ({ actorUserId }) => {
+        calls.push(["summary", actorUserId]);
+        return { sellerProfileId: seller, totalRevenueCents: revenue, totalOrders: orders, totalBuyers, repeatBuyers };
+      },
+      readSellerOrderAnalyticsBuckets: async () => { calls.push(["buckets"]); return []; },
+      readSellerOrderTopListings: async () => { calls.push(["listings"]); return topListings; },
     },
     "@/lib/listingOwnerAccess": {
-      listingOwnerCounts: async () => ({ activeCount: 0 }),
-      listingOwnerRatingBuckets: async () => [],
+      listingOwnerCounts: async () => { calls.push(["active"]); return { activeCount: 0 }; },
+      listingOwnerRatingBuckets: async () => { calls.push(["ratings"]); return []; },
       listingOwnerActionState: async (_actorId, listingId) => ({
         id: listingId,
         archivedAt: archivedIds.includes(listingId) ? new Date("2026-01-01T00:00:00Z") : null,
@@ -53,15 +74,42 @@ async function getAnalytics(range, { topListings = [], archivedIds = [], viewGro
       meetsGuildMasterRequirements: () => ({ allMet: false }),
     },
     "@/lib/money": { formatCurrencyCents: (cents) => String(cents) },
-    "@/lib/metricsState": {
-      floorMetric: (value, decimals = 1) => Math.floor(value * 10 ** decimals + 1e-9) / 10 ** decimals,
-      listingViewDailyRetentionCutoff: (now = new Date()) => new Date(now.getTime() - 730 * 86_400_000),
-    },
+    "@/lib/metricsState": metricsState,
   });
   const response = await route.GET(new Request(`https://example.test/?range=${range}`));
-  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.equal(response.status, expected, JSON.stringify(response.body));
   return response.body;
 }
+
+test("Workshop reads only the signed-in shop’s card totals and keeps the exact UTC retention boundary", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-15T00:00:00Z") });
+  const calls = [];
+  const data = await getAnalytics("alltime&view=workshop&sellerId=other", { calls, orders: 2, revenue: 3456, views: 12 });
+  assert.deepEqual(calls.sort(), [
+    ["saves", "user-1"], ["summary", "user-1"], ["views", "seller-1", "2024-12-15T00:00:00.000Z"],
+  ]);
+  assert.deepEqual(data, {
+    range: "alltime", overview: { totalRevenueCents: 3456, totalOrders: 2 },
+    engagement: { totalViews: 12, favoritesCount: 8 },
+  });
+});
+
+test("Workshop remains available during a Guild read failure while the detailed report still needs Guild", async () => {
+  await getAnalytics("last7", { guildOffline: true, expected: 500 });
+  const data = await getAnalytics("last7&view=workshop", { guildOffline: true, orders: 2 });
+  assert.equal(data.overview.totalOrders, 2);
+});
+
+test("Workshop keeps sign-in, setup and matching shop checks", async () => {
+  const calls = [];
+  await getAnalytics("last30&view=workshop", { calls, signedIn: false, expected: 401 });
+  const blocked = await getAnalytics("last30&view=workshop", { calls, setup: false, expected: 409 });
+  assert.equal(blocked.code, "SETUP_REQUIRED");
+  assert.equal(blocked.error, "Connect Stripe to start accepting orders.");
+  assert.deepEqual(calls, []);
+  await getAnalytics("last30&view=workshop", { setup: false, pastOrders: 1 });
+  await getAnalytics("last30&view=workshop", { seller: "other", expected: 500 });
+});
 
 test("the last 365 days chart never shows the same month label twice", async (t) => {
   t.mock.timers.enable({
