@@ -1,12 +1,18 @@
 // What a seller still has to do, worked out from data the page already read.
 import { orderTotalCents } from "./orderTotals.ts";
-import { orderRefundPresentation, suppressActiveFulfillmentForPaymentState } from "./orderPaymentPresentation.ts";
+import { fulfillmentStatusLabel } from "./fulfillmentLabels.ts";
+import { orderIsPickup } from "./orderProgress.ts";
+import { orderPaymentPresentationLabel, orderRefundPresentation, suppressActiveFulfillmentForPaymentState } from "./orderPaymentPresentation.ts";
 
 type QueueOrder = Readonly<{
   id: string;
   currency: string;
   paidAt: Date | null;
   itemsSubtotalCents: number;
+  itemCount?: number;
+  items?: readonly { priceCents: number; quantity: number }[];
+  shippingTitle?: string | null;
+  buyerDataPurgedAt?: Date | null;
   shippingAmountCents: number;
   taxAmountCents: number;
   giftWrappingPriceCents: number | null;
@@ -24,25 +30,63 @@ export function ordersAwaitingFulfillment<T extends QueueOrder>(
 ): T[] {
   return orders.filter((order) => {
     const status = order.fulfillmentStatus ?? "PENDING";
-    if (status !== "PENDING") return false;
+    if (status !== "PENDING" || (order.buyerDataPurgedAt && !orderIsPickup(order))) return false;
     const refundOutcome = refundOutcomes.get(order.id) ?? null;
     const state = workshopPaymentState(order, refundOutcome);
     return state !== "UNPAID" && state !== "FULLY_REFUNDED" && state !== "ON_HOLD";
   });
 }
 
-export function workshopPaymentState(order: QueueOrder, refundOutcome: RefundOutcome | null) {
-  const total = orderTotalCents(order);
-  const { paymentState, refundHold } = orderRefundPresentation({
+// The seller summary can contain only five items. Rebuild a missing subtotal
+// only when every item is present. A partial preview could leave just postage.
+function workshopPayment(order: QueueOrder, refundOutcome: RefundOutcome | null) {
+  const complete = order.itemsSubtotalCents > 0 || (order.items?.length && order.items.length === order.itemCount);
+  const total = complete ? orderTotalCents(order) : null;
+  const hasRefund = order.sellerRefundAmountCents != null || refundOutcome != null;
+  if (total === null && hasRefund) {
+    return { total, conflict: true, hasRefund, refundHold: true, paymentState: "REFUND_PROCESSING" as const };
+  }
+  const payment = orderRefundPresentation({
     paid: order.paidAt != null,
-    orderTotalCents: total,
+    orderTotalCents: total ?? 0,
     currency: order.currency,
     recordedCents: order.sellerRefundAmountCents,
     refundRecorded: order.sellerRefundAmountCents != null,
     outcome: refundOutcome,
     fulfillmentStatus: order.fulfillmentStatus,
   });
+  return { ...payment, total, hasRefund };
+}
+
+export function workshopPaymentState(order: QueueOrder, refundOutcome: RefundOutcome | null) {
+  const { paymentState, refundHold } = workshopPayment(order, refundOutcome);
   return refundHold ? "ON_HOLD" : paymentState;
+}
+
+function checkShipping(order: QueueOrder, payment: ReturnType<typeof workshopPayment>) {
+  return Boolean(order.buyerDataPurgedAt && order.paidAt && !orderIsPickup(order)
+    && (order.fulfillmentStatus ?? "PENDING") === "PENDING"
+    && !payment.refundHold && payment.paymentState !== "FULLY_REFUNDED");
+}
+
+// Show the original order amount separately from any later refund.
+// A payment update cannot undo a shipment, delivery or pickup.
+export function workshopOrderSummary(order: QueueOrder, outcome: RefundOutcome | null) {
+  const payment = workshopPayment(order, outcome);
+  const { paymentState, conflict, total, hasRefund } = payment;
+  const status = order.fulfillmentStatus ?? "PENDING";
+  const pending = status === "PENDING" || status === "READY_FOR_PICKUP";
+  const full = paymentState === "FULLY_REFUNDED";
+  const shippingReview = checkShipping(order, payment);
+  const statusLabel = pending && !order.paidAt ? "Unpaid"
+    : pending && full ? "Fully refunded"
+    : pending && payment.refundHold ? "On hold"
+    : shippingReview ? "Check shipping"
+    : fulfillmentStatusLabel(status, { audience: "seller", pickup: orderIsPickup(order) });
+  const refundLabel = conflict ? "Refund needs review"
+    : (full && !pending) || paymentState === "REFUND_PROCESSING" || paymentState === "PARTIALLY_REFUNDED"
+      ? orderPaymentPresentationLabel(paymentState) : null;
+  return { total, statusLabel, hasRefund, refundLabel, needsReview: conflict, shippingReview };
 }
 
 export function orderRefundedAway(order: QueueOrder, refundOutcome: RefundOutcome | null): boolean {
@@ -79,12 +123,17 @@ export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+type AttentionOrder = Readonly<{ id: string; name: string }>;
+
 export type WorkshopAttentionInput = Readonly<{
   ordersToShip: number;
   // Photo of the first piece named in orderNames.
   orderImageUrl?: string | null;
   ordersToShipCapped: boolean;
   orderNames: readonly string[];
+  awaiting?: readonly AttentionOrder[];
+  refundReviews?: readonly AttentionOrder[];
+  shippingReviews?: readonly AttentionOrder[];
   unreadMessages: number;
   underReview: number;
   underReviewTitle: string | null;
@@ -110,9 +159,20 @@ export type WorkshopAttentionRow = Readonly<{
   title: string;
   detail: string;
   href: string;
+  orderLinks?: readonly { href: string; label: string }[];
   /** The piece to work on next; it replaces the icon when it has a photo. */
   imageUrl?: string | null;
 }>;
+
+// Keep the full list available for groups and incomplete windows. A single
+// known issue can go straight to the order, even if it is many pages back.
+function orderTargets(orders: readonly AttentionOrder[], href = "/dashboard/sales", capped = false) {
+  const orderLinks = orders.map(order => ({
+    href: `/dashboard/sales/${encodeURIComponent(order.id)}`,
+    label: `#${order.id.slice(-8)} · ${order.name}`,
+  }));
+  return orderLinks.length === 1 && !capped ? { href: orderLinks[0].href } : { href, orderLinks };
+}
 
 // Most urgent first: money already paid, then people waiting, then shop state.
 export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAttentionRow[] {
@@ -126,6 +186,30 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       href: "/dashboard/sales",
     });
   }
+  if (input.refundReviews?.length) {
+    const first = input.refundReviews[0];
+    rows.push({
+      key: "refund-review",
+      icon: "alert",
+      title: input.refundReviews.length === 1 ? "Refund needs review" : "Refunds need review",
+      detail: input.refundReviews.length === 1
+        ? `Check order #${first.id.slice(-8)} with support. Do not issue another refund.`
+        : `Check ${input.refundReviews.length} orders with support. Do not repeat these refunds.`,
+      ...orderTargets(input.refundReviews),
+    });
+  }
+  if (input.shippingReviews?.length) {
+    const first = input.shippingReviews[0];
+    rows.push({
+      key: "shipping-review",
+      icon: "alert",
+      title: "Check shipping",
+      detail: input.shippingReviews.length > 1
+        ? `Check shipping details for ${input.shippingReviews.length} orders.`
+        : `Check shipping details for order #${first.id.slice(-8)} before shipping.`,
+      ...orderTargets(input.shippingReviews),
+    });
+  }
   if (input.ordersToShip > 0) {
     const count = input.ordersToShipCapped ? `${input.ordersToShip}+ orders` : plural(input.ordersToShip, "order");
     rows.push({
@@ -133,7 +217,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       icon: "truck",
       title: `${count} to fulfill`,
       detail: [...new Set(input.orderNames)].slice(0, 3).join(" · ") || "Paid and waiting on you",
-      href: "/dashboard/sales",
+      ...orderTargets(input.awaiting ?? [], "/dashboard/sales", input.ordersToShipCapped),
       imageUrl: input.orderImageUrl ?? null,
     });
   } else if (input.ordersToShipCapped) {

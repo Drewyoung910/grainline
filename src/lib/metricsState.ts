@@ -1,3 +1,22 @@
+export const sellerAnalyticsRanges = [
+  { key: "today", label: "Today" },
+  { key: "yesterday", label: "Yesterday" },
+  { key: "week", label: "This week" },
+  { key: "last7", label: "Last 7 days" },
+  { key: "month", label: "This month" },
+  { key: "last30", label: "Last 30 days" },
+  { key: "last90", label: "Last 90 days" },
+  { key: "year", label: "This year" },
+  { key: "last365", label: "Last 365 days" },
+  { key: "alltime", label: "All time" },
+] as const;
+
+export type SellerAnalyticsRange = (typeof sellerAnalyticsRanges)[number]["key"];
+
+export function sellerAnalyticsRange(value: unknown) {
+  return sellerAnalyticsRanges.find(option => option.key === value)?.key;
+}
+
 export type SellerMetricsResult = {
   sellerProfileId: string;
   calculatedAt: Date;
@@ -41,6 +60,14 @@ export function floorMetric(value: number, decimals = 1) {
   return Math.floor(value * factor + 1e-9) / factor;
 }
 
+// The saved metric does not distinguish 0 successes from 0 opportunities.
+// Keep the score used by the eligibility rules separate from what we can infer.
+export function guildRateLabel(rate: number): string {
+  if (rate === 0) return "0% or no eligible activity";
+  const percent = floorMetric(rate * 100);
+  return percent === 0 ? "Under 0.1%" : percent + "%";
+}
+
 export function meetsGuildMasterRequirements(m: SellerMetricsResult): {
   ratingMet: boolean;
   reviewsMet: boolean;
@@ -60,4 +87,16 @@ export function meetsGuildMasterRequirements(m: SellerMetricsResult): {
   const casesMet = m.activeCaseCount <= GUILD_MASTER_REQUIREMENTS.activeCaseCount;
   const allMet = ratingMet && reviewsMet && shippingMet && responseMet && ageMet && salesMet && casesMet;
   return { ratingMet, reviewsMet, shippingMet, responseMet, ageMet, salesMet, casesMet, allMet };
+}
+
+const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+
+// Keep a small but observable outcome distinct from none, and a nearly
+// complete one distinct from everyone. Callers pass already disclosed counts.
+export function reportShare(part: number, total: number) {
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(part) || total <= 0 || part < 0 || part > total) return "—";
+  const fraction = part / total;
+  if (part > 0 && fraction < 0.001) return "less than 0.1%";
+  if (part < total && fraction > 0.999) return "over 99.9%";
+  return percent.format(fraction);
 }

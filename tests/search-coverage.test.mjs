@@ -77,10 +77,43 @@ test("Browse keeps one atomic result count through filters, paging and the empty
   }
 });
 
+function nodes(node) {
+  if (Array.isArray(node)) return node.flatMap(nodes);
+  return node?.props ? [node, ...nodes(node.props.children)] : [];
+}
+
+test("Browse shows the full count but both pagers stop at the last reachable page", async () => {
+  for (const [page, total, current, links] of [
+    ["500", 12001, 500, [499]],
+    ["499", 12001, 499, [498, 500]],
+    ["500", 12000, 500, [499]],
+    ["501", 12001, 500, [499]],
+    ["1.5", 12001, 1, [2]],
+  ]) {
+    const { tree, queries, observations } = await browse({ q: "desk", sort: "newest", page }, total);
+    assert.deepEqual(queries.map(({ offset, limit }) => [offset, limit]), [[(current - 1) * 24, 24]]);
+    assert.deepEqual(observations, []);
+    const pagers = nodes(tree).filter(n => n.type?.name === "Pager");
+    assert.equal(pagers.length, 2);
+    for (const pager of pagers) {
+      const buttons = nodes(pager.type(pager.props)).filter(n => n.props.changes?.page);
+      assert.deepEqual(buttons.map(n => n.props.changes.page), links.map(String));
+      assert.deepEqual(buttons.map(n => n.props.href), links.map(n => "/browse?q=desk&sort=newest&page=" + n));
+    }
+    const [status] = statusRegions(tree);
+    assert.ok(status.text.startsWith(total.toLocaleString("en-US") + " results"));
+    assert.ok(status.text.includes("Page " + current + " of 500."));
+    assert.equal(status.text.includes("Showing the first 12,000"), total > 12000);
+  }
+});
+
 test("Browse never announces a result count for rejected prices or incomplete cards", async () => {
   const invalid = await browse({ q: "desk", min: "30", max: "10" }, 3);
+  const beyond = await browse({ q: "desk", min: "30", max: "10", page: "501" }, 12001);
+  assert.equal(nodes(beyond.tree).some(n => n.type?.name === "Pager"), false);
+  assert.deepEqual(beyond.queries.map(q => q.limit), [4], "only the featured fallback runs");
   const partial = await browse({ q: "desk" }, 3, { missingCard: true });
-  for (const { tree } of [invalid, partial]) {
+  for (const { tree } of [invalid, beyond, partial]) {
     assert.equal(statusRegions(tree).some(region => /\d+ results?/.test(region.text)), false);
   }
 });
@@ -110,10 +143,6 @@ test("exclude invalid prices, pagination including clamped pages, missing cards 
 
 async function renderCard(view, listing, acceptingNewOrders = true) {
   const { tree } = await browse({ view }, 1, { listing: { title: "Desk", status: "ACTIVE", ...listing }, acceptingNewOrders });
-  function nodes(node) {
-    if (Array.isArray(node)) return node.flatMap(nodes);
-    return node?.props ? [node, ...nodes(node.props.children)] : [];
-  }
   const card = nodes(tree).find(n => n.type?.name === (view === "list" ? "ListCard" : "GridCard"));
   const rendered = card.type(card.props);
   return renderToStaticMarkup(view === "list" ? rendered : rendered.props.children);

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { ensureSeller } from "@/lib/ensureSeller";
+import { ensureSeller, existingSellerForEdit } from "@/lib/ensureSeller";
 import { sendFirstListingCongratsIfFirst } from "@/lib/firstListingEmail";
 import { listingCreateRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { sanitizeText, truncateText } from "@/lib/sanitize";
@@ -17,6 +17,8 @@ import CharCounter, { InputCharCounter } from "@/components/CharCounter";
 import TagsInput from "@/components/TagsInput";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
+import { Suspense } from "react";
+import ListingDeliveryHint from "@/components/ListingDeliveryHint";
 import { ListingStatus } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
 import { publicListingPath } from "@/lib/publicPaths";
@@ -61,21 +63,27 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 const PUBLISH_REQUIRES_STRIPE_MESSAGE = "Connect Stripe payouts before publishing. Save as Draft is still available.";
 const PUBLISH_REQUIRES_ACTIVE_SHOP_MESSAGE = "Turn off vacation mode before publishing. Save as Draft is still available.";
 
-async function createListing(_prevState: unknown, formData: FormData) {
+async function createListing(displayedSellerId: string, _prevState: unknown, formData: FormData) {
   "use server";
 
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/listings/new");
 
-  // 1. Read saveAsDraft FIRST — before any other logic
-  const saveAsDraft = formData.get("saveAsDraft") === "true";
+  const intent = formData.getAll("saveAsDraft");
+  if (intent.length !== 1 || (intent[0] !== "true" && intent[0] !== "false")) {
+    return { ok: false, error: "Choose Save as Draft or Publish to continue." };
+  }
+  const saveAsDraft = intent[0] === "true";
 
   const { success: rlOk } = await safeRateLimit(listingCreateRatelimit, userId);
   if (!rlOk) return { ok: false, error: "You can create up to 20 listings per day. Try again tomorrow." };
 
-  const { seller } = await ensureSeller();
+  const seller = await existingSellerForEdit(userId, displayedSellerId);
+  if (!seller) {
+    return { ok: false, error: "Your shop changed. Switch back to the original shop before saving this listing." };
+  }
 
-  // 2. Check chargesEnabled for publish (not for draft)
+  // Check current shop settings for publishing. Drafts remain available.
   if (!saveAsDraft && !seller.chargesEnabled) {
     return { ok: false, error: PUBLISH_REQUIRES_STRIPE_MESSAGE };
   }
@@ -175,7 +183,6 @@ async function createListing(_prevState: unknown, formData: FormData) {
   const processingWindowError = listingProcessingWindowError(processingTimeMinDays, processingTimeMaxDays);
   if (processingWindowError) return { ok: false, error: processingWindowError };
 
-  // 3. Create listing with status based on saveAsDraft
   const created = await createListingOwner(seller.userId, {
     status: saveAsDraft ? ListingStatus.DRAFT : ListingStatus.PENDING_REVIEW,
     isPrivate: false,
@@ -248,7 +255,7 @@ async function createListing(_prevState: unknown, formData: FormData) {
     });
   }
 
-  // 4. Draft: redirect to preview so seller can see what it looks like
+  // Draft: redirect to preview so seller can see what it looks like
   if (saveAsDraft) {
     redirect(`${publicListingPath(created.id, created.title)}?preview=1`);
   }
@@ -349,9 +356,26 @@ async function createListing(_prevState: unknown, formData: FormData) {
     });
   }
   // Only notify followers if the listing went live (not held for review)
-  const finalListing = await listingOwnerActionState(seller.userId, created.id);
+  const finalListing = await listingOwnerActionState(seller.userId, created.id).catch((error) => {
+    logServerError(error, {
+      source: "listing_create_final_status",
+      level: "warning",
+      extra: { listingId: created.id },
+    });
+    return null;
+  });
+  if (!finalListing || finalListing.archivedAt || finalListing.sellerId !== seller.id) {
+    redirect("/dashboard/listings?check=saved");
+  }
   if (finalListing?.status === "ACTIVE" && activatedByThisReview) {
-    await syncGuildMemberListingThreshold(seller.id);
+    // Guild bookkeeping must not turn a committed publish into a failed submission.
+    await syncGuildMemberListingThreshold(seller.id).catch((error) => {
+      logServerError(error, {
+        source: "listing_create_guild_threshold",
+        level: "warning",
+        extra: { listingId: created.id, sellerProfileId: seller.id },
+      });
+    });
     revalidateListingSearchCaches();
     revalidateFeaturedMakerCaches();
     revalidateFooterMetrosCache();
@@ -438,7 +462,12 @@ export default async function NewListingPage({
 
       <h1 className="font-display page-title mb-6">Create a listing</h1>
 
-      <ActionForm action={createListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
+      <ActionForm
+        key={seller.id}
+        action={createListing.bind(null, seller.id)}
+        className="space-y-4"
+        preventEnterSubmit preserveOnError warnOnUnsavedChanges
+      >
         <div>
           <label htmlFor="listing-title" className="block text-sm font-medium text-neutral-700 mb-1">Title</label>
           <InputCharCounter id="listing-title" name="title" maxLength={100} required />
@@ -524,6 +553,9 @@ export default async function NewListingPage({
         <ListingTypeVariantSection />
 
         <ListingPackageFields />
+        <Suspense fallback={null}>
+          <ListingDeliveryHint sellerId={seller.id} userId={seller.userId} />
+        </Suspense>
 
         {errorMessage && (
           <p className="text-sm text-red-600">{errorMessage}</p>

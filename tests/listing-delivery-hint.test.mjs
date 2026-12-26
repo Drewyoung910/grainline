@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import * as crypto from "node:crypto";
+import test from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ListingStatus } from "@prisma/client";
+import * as sanitize from "../src/lib/sanitize.ts";
+import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { modules, quote } from "./helpers/shipping-quote-route.mjs";
+
+process.env.SHIPPING_RATE_SECRET = "local-delivery-hint-test";
+const address = {
+  shipFromLine1: "1 Private Street", shipFromCity: "Sample", shipFromState: "TX",
+  shipFromPostal: "77777", shipFromCountry: "US", useCalculatedShipping: true,
+};
+const item = {
+  id: "chair", title: "Chair", priceCents: 5000, priceVersion: 1, currency: "usd", description: "",
+  sellerId: "shop", seller: { userId: "owner", chargesEnabled: true, stripeAccountSupported: true, ownerAccountActive: true },
+  listingType: "MADE_TO_ORDER", stockQuantity: null, variantGroups: [], status: "ACTIVE", isPrivate: false,
+  photos: [], materials: [], tags: [], packagedLengthCm: 40, packagedWidthCm: 25,
+  packagedHeightCm: 10, packagedWeightGrams: 500,
+};
+const Marker = () => null;
+function findHint(node) {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findHint(child);
+      if (found) return found;
+    }
+    return null;
+  }
+  return node.type === Marker ? node : findHint(node.props?.children);
+}
+
+async function formHint(listing) {
+  const page = loadWithStubs(`src/app/dashboard/listings/${listing ? "[id]/edit" : "new"}/page.tsx`, {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@prisma/client": { ListingStatus },
+    "node:crypto": crypto,
+    "@/lib/sanitize": sanitize,
+    "@/lib/ensureSeller": { ensureSeller: async () => ({ seller: { id: "shop", userId: "owner", chargesEnabled: true } }) },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: "owner" }) },
+    "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop", chargesEnabled: true }) },
+    "@/lib/listingOwnerAccess": { listingOwnerEditor: async () => listing },
+    "@/components/ListingDeliveryHint": { __esModule: true, default: Marker },
+  }).default;
+  return findHint(await page({ params: Promise.resolve({ id: "chair" }), searchParams: Promise.resolve({}) }));
+}
+
+async function hintFor(seller, listing) {
+  const node = await formHint(listing);
+  assert.ok(node, "ordinary listing form should check delivery");
+  const reads = [];
+  const hint = loadWithStubs("src/components/ListingDeliveryHint.tsx", {
+    ...modules,
+    "@/lib/sellerDeliveryReadiness": delivery,
+    "@/lib/sellerOwnerPrivateAccess": { sellerOwnerShopSettingsState: async (...ids) => {
+      reads.push(ids);
+      if (seller instanceof Error) throw seller;
+      return seller;
+    } },
+  }).default;
+  const result = await hint(node.props);
+  assert.deepEqual(reads, [["shop", "owner"]]);
+  if (!result) return "";
+  const link = result.props.children.find(child => child?.props?.href);
+  assert.equal(link.props.href, "/dashboard/seller?section=shipping");
+  assert.equal(link.props.target, "_blank");
+  const html = renderToStaticMarkup(result);
+  assert.doesNotMatch(html, /Private Street|77777|Sample|read error/);
+  return html;
+}
+
+async function rates(seller, listing) {
+  const response = await quote([{ listing }], { mode: "single", listingId: listing.id, quantity: 1 }, { seller });
+  assert.equal(response.status, 200);
+  return response.rates;
+}
+
+test("new listings advise a maker with no usable delivery method before the buyer gets an empty quote", async () => {
+  const seller = { ...address, shipFromCity: null, shippingFlatRateCents: 500001, freeShippingOverCents: 1 };
+  assert.deepEqual(await rates(seller, item), []);
+  assert.match(await hintFor(seller), /flat rate.*pickup.*ship-from/i);
+  assert.match(await hintFor(address), /weight, length, width, and height/);
+  assert.equal(await hintFor({ ...address, defaultPkgWeightGrams: 100,
+    defaultPkgLengthCm: 20, defaultPkgWidthCm: 12, defaultPkgHeightCm: 7 }), "");
+});
+
+test("calculate each missing measurement from this piece and the corresponding shop default", async () => {
+  const seller = { ...address, defaultPkgWeightGrams: 900, useCalculatedShipping: false };
+  const listing = { ...item, packagedWeightGrams: null, packagedHeightCm: null };
+  assert.deepEqual(await rates(seller, listing), []);
+  const hint = await hintFor(seller, listing);
+  assert.match(hint, /height/);
+  assert.doesNotMatch(hint, /weight|length|width/);
+  const complete = { ...seller, defaultPkgHeightCm: 15 };
+  assert.ok((await rates(complete, listing)).length);
+  assert.equal(await hintFor(complete, listing), "");
+});
+
+test("pickup, flat rates including zero and eligible made-to-order packages need no extra warning", async () => {
+  for (const seller of [
+    { ...address, shipFromState: null, allowLocalPickup: true },
+    { ...address, shipFromLine1: null, shippingFlatRateCents: 0 },
+    { ...address, shipFromCity: null, shippingFlatRateCents: 500000 },
+    address,
+  ]) {
+    assert.ok((await rates(seller, item)).length);
+    assert.equal(await hintFor(seller, item), "");
+  }
+});
+
+test("shop defaults cannot mask a listing measurement outside the single-label limit", async () => {
+  const seller = { ...address, defaultPkgLengthCm: 30 };
+  const listing = { ...item, listingType: "IN_STOCK", stockQuantity: 1, packagedLengthCm: 1001 };
+  assert.deepEqual(await rates(seller, listing), []);
+  assert.match(await hintFor(seller, listing), /length/);
+});
+
+test("private pieces skip the delivery read, and unavailable settings do not imply missing setup", async () => {
+  assert.equal(await formHint({ ...item, isPrivate: true }), null);
+  for (const missing of [null, new Error("read error")]) {
+    const hint = await hintFor(missing, item);
+    assert.match(hint, /check delivery settings/);
+    assert.doesNotMatch(hint, /flat rate|pickup required/);
+  }
+});

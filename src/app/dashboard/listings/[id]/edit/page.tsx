@@ -10,6 +10,8 @@ import CharCounter, { InputCharCounter } from "@/components/CharCounter";
 import EditPhotoGrid from "@/components/EditPhotoGrid";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
+import { Suspense } from "react";
+import ListingDeliveryHint from "@/components/ListingDeliveryHint";
 import TagsInput from "@/components/TagsInput";
 import { ListingStatus, type ListingType } from "@prisma/client";
 import { normalizeFormLineBreaks, sanitizeText, truncateText } from "@/lib/sanitize";
@@ -39,7 +41,7 @@ import { expireOpenCheckoutSessionsForListing } from "@/lib/checkoutSessionExpir
 import { listingMutationRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { logServerError } from "@/lib/serverErrorLogger";
 import type { Metadata } from "next";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import InventoryQuantityControl from "@/components/InventoryQuantityControl";
 import { lockListingStock, prepareListingStockMutation, recordListingStockMutation, StockMutationConflict, StockMutationExpired } from "@/lib/listingStockMutation";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
@@ -173,9 +175,17 @@ function parsePhotoManifestField(
   return { ok: true, photos };
 }
 
+// Inventory and public counters can move independently of an open editor.
+// Compare editable content first, then use the fresh timestamp for the SQL
+// compare-and-set, which closes the gap between that read and the write.
+function editorRevision(listing: NonNullable<Awaited<ReturnType<typeof listingOwnerEditor>>>) {
+  const { stockQuantity: _quantity, updatedAt: _timestamp, ...content } = listing;
+  return createHash("sha256").update(JSON.stringify(content)).digest("hex");
+}
+
 async function updateListing(
   listingId: string,
-  stockContext: { listingType: ListingType; mutationId: string; issuedAt: number },
+  stockContext: { listingType: ListingType; mutationId: string; issuedAt: number; revision: string },
   _prev: unknown,
   formData: FormData
 ): Promise<SaveResult> {
@@ -273,6 +283,10 @@ async function updateListing(
   if (!listing) return { ok: false, error: "Not allowed" };
   const blockReason = listingEditBlockReason(listing);
   if (blockReason) return { ok: false, error: blockReason };
+
+  if (editorRevision(listing) !== stockContext.revision) {
+    return { ok: false, error: "This listing changed since you opened it. Copy your edits, then refresh to review the newer version." };
+  }
 
   const photoManifest = parsePhotoManifestField(formData.get("photoManifestJson"), listing.photos, userId);
   if (!photoManifest.ok) return { ok: false, error: photoManifest.error };
@@ -626,10 +640,24 @@ export default async function EditListingPage(props: {
   const editBlockReason = listingEditBlockReason(listing);
   const chargesEnabled = sellerCore.chargesEnabled;
 
+  const deliveryNotice = listing.isPrivate && listing.customOrderConversationId &&
+    (sp.readyLink === "check" || sp.readyLink === "unavailable") ? (
+      <div role="status" className="mb-6 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        {sp.readyLink === "unavailable" && listing.status === ListingStatus.DRAFT
+          ? "This private listing is a draft. Check the conversation and block settings before publishing it again."
+          : listing.status === ListingStatus.ACTIVE
+            ? "This private listing is active. Check the conversation before sending another link."
+            : "This private listing already exists. Check its status and the conversation before creating another copy."}
+        {" "}
+        <Link className="underline" href={`/messages/${encodeURIComponent(listing.customOrderConversationId)}`}>Open conversation</Link>
+      </div>
+    ) : null;
+
   if (editBlockReason) {
     return (
       <main className="max-w-4xl mx-auto p-8">
         <h1 className="font-display page-title mb-6">Edit listing</h1>
+        {deliveryNotice}
         <div className="mb-6 rounded-md border border-amber-300 bg-amber-50 px-4 py-3">
           <p className="text-sm font-medium text-amber-900">This listing cannot be edited right now.</p>
           <p className="text-sm text-amber-800 mt-1">{editBlockReason}</p>
@@ -659,6 +687,7 @@ export default async function EditListingPage(props: {
     <main className="max-w-4xl mx-auto p-8">
       <h1 className="font-display page-title mb-6">Edit listing</h1>
 
+      {deliveryNotice}
       {savedFlag === "1" && (
         <div className="mb-6 rounded-md border border-green-200 bg-green-50 px-4 py-3">
           <p className="text-sm font-medium text-green-800">Changes saved.</p>
@@ -681,7 +710,7 @@ export default async function EditListingPage(props: {
       )}
 
       <ActionForm action={updateListing.bind(null, id, {
-        listingType: listing.listingType, mutationId: randomUUID(), issuedAt: Date.now(),
+        listingType: listing.listingType, mutationId: randomUUID(), issuedAt: Date.now(), revision: editorRevision(listing),
       })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
         {/* Section order intentionally mirrors the create-listing page:
             Title, Description, Meta, Materials, Product dimensions, Price,
@@ -802,6 +831,11 @@ export default async function EditListingPage(props: {
             weightLb: storedPackageWeightGramsToLb(listing.packagedWeightGrams),
           }}
         />
+        {!listing.isPrivate && (
+          <Suspense fallback={null}>
+            <ListingDeliveryHint sellerId={listing.sellerId} userId={actor.id} listing={listing} />
+          </Suspense>
+        )}
 
         {/* Photos section — changes are staged in the form and saved together
             with the rest of the listing so ACTIVE edits hit AI review at the

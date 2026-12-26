@@ -1,3 +1,4 @@
+import { packageSwitches } from "../src/lib/packageStage.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -68,7 +69,7 @@ test("staff reporting stays off by default, without consulting the visitor prefe
 
 test("one isolated read per admin with bound actor, transaction timeout and no shared response", async (t) => {
   const { read, calls, rows } = fixture(t);
-  assert.deepEqual(await read("actor_one"), { state: "available", rows });
+  assert.deepEqual(await read("actor_one"), { state: "available", rows, asOf: Date.now() });
   assert.equal(calls[0], "staff");
   assert.deepEqual(calls[1], { maxWait: 1000, timeout: 3000 });
   assert.match(calls[2][0], /set_config\('statement_timeout', '2000', true\)/);
@@ -107,16 +108,25 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, activity = async () => ({ state: "unavailable" }), searches = async () => ({ state: "disabled" }), stats, read, support, coverage, mapCoverage, workload = async () => ({ state: "disabled" }), connect = async () => null, retries = async () => null, disputes = async () => null, packages = false, checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, activity = async () => ({ state: "unavailable" }), searches = async () => ({ state: "disabled" }), stats, read, support, coverage, mapCoverage, workload = async () => ({ state: "disabled" }), connect = async () => null, retries = async () => null, disputes = async () => null, packages = false, stage = packages ? "prepared" : "legacy", checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
+  const modules = {
+    "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
+    "@/lib/packageStage.mjs": { packageStage: packageSwitches(stage) },
+    "./format": loadWithStubs("src/app/admin/metrics/format.ts", { "@/lib/homepageStats": { HOMEPAGE_STATS_REVALIDATE_SECONDS: 300 } }),
+  };
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
+    "./Operations": loadWithStubs("src/app/admin/metrics/Operations.tsx", modules),
+    "./Coverage": loadWithStubs("src/app/admin/metrics/Coverage.tsx", modules),
+    "./WeeklyReports": loadWithStubs("src/app/admin/metrics/WeeklyReports.tsx", modules),
+    "./format": modules["./format"],
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/searchCoverage": { readSearchWeek: searches },
     "@/lib/quoteReliability": { readQuoteWeek: quotes },
     "@/lib/adminRefundWorkload": { readRefundWorkload: workload },
     "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
-    "@/lib/packageStage.mjs": { packageStage: { PACKAGE_FULFILLMENT: packages } },
+    "@/lib/packageStage.mjs": { packageStage: packageSwitches(stage) },
     "@/lib/adminScheduledRuns": { readScheduledReports: async () => ({
       batches: await batches(), caseBatches: await caseBatches(), checks: await checks(),
       retries: await retries(), disputes: await disputes(), connect: await connect(),
@@ -141,13 +151,13 @@ async function render({ access = true, activity = async () => ({ state: "unavail
       if (!stats) throw new Error("internal details");
       return stats;
     } },
-    "@/lib/adminMarketplaceSummary": { readShopCohorts: async (id) => {
-      calls.push(id);
-      return read(id);
-    } },
     "@/lib/adminMarketplaceActivity": { readMarketplaceActivity: async (id) => {
       calls.push(["activity", id]);
       return activity(id);
+    } },
+    "@/lib/adminMarketplaceSummary": { readShopCohorts: async (id) => {
+      calls.push(id);
+      return read(id);
     } },
   }).default;
   return { html: renderToStaticMarkup(await Page({ searchParams: Promise.resolve(search) })), calls };
@@ -176,25 +186,30 @@ test("report navigation reaches exactly the rendered sections without loading ca
       const { html } = await render({
         read: state === "available" ? read : async () => ({ state }),
         stats: quote === "disabled" ? null : { measuredAt: "2026-12-13T03:04:00Z", members: 30, makers: 17 },
-        searches: async () => ({ state: searchState }),
-        quotes: async () => ({ state: quote }),
+        searches: async () => ({ state: searchState, start: Date.UTC(2026, 11, 7) }),
+        quotes: async () => ({ state: quote, start: Date.UTC(2026, 11, 7) }),
         coverage: () => assert.fail("opening the index must not load category counts"),
       });
       const menu = html.match(/<nav aria-label="Metric sections".*?<\/nav>/)?.[0];
       assert.ok(menu);
       const links = [...menu.matchAll(/href="#([^"]+)"/g)].map(m => m[1]);
-      assert.deepEqual(links, [...html.matchAll(/<h2 id="([^"]+)"/g)].map(m => m[1]));
+      assert.deepEqual(links, [...html.matchAll(/<h[23] id="([^"]+)"/g)].map(m => m[1]));
+      assert.ok(links.includes("checkout-safeguards"));
+      assert.ok(links.includes("dispute-recovery"));
+      assert.ok(!links.includes("refund-work"));
       assert.equal(new Set(links).size, links.length);
       assert.equal(links.includes("search-coverage"), searchState !== "disabled");
       assert.equal(links.includes("quote-health"), quote !== "disabled");
       assert.equal(links.includes("shops"), state !== "disabled");
+      assert.equal(links.includes("shop-setup"), state === "available");
       assert.equal(links.includes("early-buyers"), state === "available");
       assert.equal(links.includes("buyer-purchases"), state === "available");
       assert.equal(links.includes("shop-sales"), state === "available");
+      assert.ok(links.includes("activity-signals"));
       assert.ok(links.includes("coverage-title"));
       for (const id of links) {
         assert.equal(html.split(`id="${id}"`).length, 2);
-        assert.match(html, new RegExp(`<h2 id="${id}"[^>]*data-scroll-anchor`));
+        assert.match(html, new RegExp(`<h[23] id="${id}"[^>]*data-scroll-anchor`));
       }
     }
   }
@@ -235,15 +250,19 @@ test("checkout warnings show affected checks, last scheduled slot and gaps witho
   const show = async report => (await render({ read: async () => ({ state: "disabled" }), checks: async () => report })).html
     .split("Checkout safeguards")[1].split("Daily case follow-up")[0];
   const start = Date.UTC(2026, 11, 12, 23, 30);
-  const empty = { start, end: start + 86400000, completed: 0, failed: 1, unfinished: 1, missing: 93,
+  const empty = { start, end: start + 86400000, completed: 0, failed: 1, unfinished: 1, freshness: { latest: "missing", trailingGaps: 96 }, missing: 93,
     unusable: 1, paid: 0, unpaid: 0, errors: 0, busy: 0, limited: 0, latestPaid: null };
   assert.match(await show(null), /Checkout checks unavailable/);
   const missing = await show(empty);
   assert.match(missing, /0 of 96 checks reported/);
+  assert.match(missing, /96 consecutive checks lack usable counts/);
   assert.doesNotMatch(missing, /Paid without|Last flagged|No warnings/);
   const partial = await show({ ...empty, completed: 3, missing: 90, busy: 3, paid: 1, unpaid: 2, errors: 1,
     limited: 1, latestPaid: start + 1800000 });
   assert.match(partial, /Claimed stale reservations/);
+  const repaired = await show({ ...empty, completed: 3, busy: 1, errors: 1, latestRepairError: start });
+  assert.match(repaired, /Latest check with repair errors.*2026-12-12T23:30:00.000Z/);
+  assert.doesNotMatch(missing, /Latest check with repair errors/);
   assert.doesNotMatch(partial, /ran out of time/);
   const timedOut = await show({ ...empty, completed: 3, busy: 2, errors: 2, timedOut: 1, paid: 1, latestPaid: start });
   assert.match(timedOut, /ran out of time.*at least 1 check/);
@@ -256,12 +275,25 @@ test("checkout warnings show affected checks, last scheduled slot and gaps witho
   assert.match(partial, /One checkout may appear/);
   assert.match(partial, /50-reservation limit/);
   assert.match(partial, /can’t tell whether repair errors involved a paid checkout/);
+  assert.match(partial, /Detailed repair causes unavailable/);
+  const breakdown = await show({ ...empty, completed: 3, errors: 3, busy: 3, missing: 90,
+    causes: { covered: 2, retrieveFailed: 2, expireFailed: 1, unknownState: 0, repairFailed: 1, budgetSkipped: 0 } });
+  assert.match(breakdown, /Repair causes available for 2 of 3 checks with errors/);
+  assert.match(breakdown, /Couldn’t retrieve checkout<[^>]+><[^>]+>2</);
+  assert.match(breakdown, /One check can appear in several rows/);
   const uncertain = await show({ ...empty, completed: 3, errors: 2, busy: 2, missing: 90,
     paidChecks: { covered: 1, unverified: 1, latestUnverified: start + 1800000 } });
   assert.match(uncertain, /Payment observed, order status unknown/);
   assert.match(uncertain, /Last affected window began.*Dec 13.*00:00 UTC/);
   assert.match(uncertain, /Payment breakdown available for 1 of 2 checks with repair errors.*in that group: 1/);
   assert.doesNotMatch(uncertain, /Last flagged window/);
+  const gap = await show({ ...empty, completed: 2, errors: 2, busy: 2,
+    latestRepairError: start + 1800000, latestMissingPaymentDetail: start,
+    paidChecks: { covered: 1, unverified: 0, latestUnverified: null } });
+  assert.match(gap, /Payment detail missing or inconsistent for 1 of 2 checks with errors/);
+  assert.match(gap, /starting with <time dateTime="2026-12-12T23:30:00.000Z"/);
+  assert.doesNotMatch(gap, /Payment observed, order status unknown|Reconcile payments/);
+  assert.doesNotMatch(repaired, /Payment detail missing or inconsistent/);
   const idle = await show({ ...empty, completed: 96, failed: 0, unfinished: 0, missing: 0, unusable: 0 });
   assert.match(idle, /96 of 96 checks reported/);
   assert.doesNotMatch(idle, /Last flagged|Reconcile payments|50-reservation limit/);
@@ -272,7 +304,7 @@ test("daily follow-up separates current review work from automatic transitions a
   const show = async report => (await render({ read, caseBatches: async () => report })).html
     .split("Daily case follow-up")[1].split("Scheduled email batches")[0];
   const empty = { start: Date.UTC(2026, 11, 1), latest: Date.UTC(2026, 11, 7),
-    completed: 0, failed: 1, unfinished: 1, missing: 5, unusable: 0, limited: 0, totals: null };
+    completed: 0, failed: 1, unfinished: 1, freshness: { latest: "missing", trailingGaps: 7 }, missing: 5, unusable: 0, limited: 0, totals: null };
   assert.match(await show(null), /Case job counts unavailable/);
   const missing = await show(empty);
   assert.match(missing, /0 of 7 runs completed/);
@@ -300,10 +332,11 @@ test("map coverage is an explicit PIN-gated read and distinguishes empty, capped
   for (const query of [{}, { coverage: ["map", "map"] }, { coverage: "other" }]) {
     const { html } = await render({ ...defaults, search: query });
     assert.match(html, /href="\/admin\/metrics\?coverage=map#map-coverage"/);
+    assert.match(html, /Requested <time dateTime="[^"]+">.* UTC<\/time>.*Reload for updates/);
   }
   const page = async (data) => (await render({ ...defaults, search, mapCoverage: async () => data })).html;
   const missing = await page(null);
-  assert.match(missing, /Map counts are temporarily unavailable/);
+  assert.match(missing, /Map counts are temporarily unavailable.*Reload to retry the map report/);
   assert.match(missing, /Orders needing review/);
   const counts = (shops) => ({ shops, states: shops ? 2 : 0, singleShopStates: shops ? 1 : 0, unmatched: 0 });
   const section = async (total) => (await page({ home: counts(Math.min(200, total)), full: counts(total) }))
@@ -312,9 +345,22 @@ test("map coverage is an explicit PIN-gated read and distinguishes empty, capped
   assert.doesNotMatch(await section(200), /additional shop|may be missing/);
   assert.match(await section(201), /1 additional shop\b/);
   const capped = await section(500);
+  assert.match(capped, /href="\/#shop-map".*href="\/map".*signed-in view may show different shops/);
+  assert.doesNotMatch(await section(0), /href="\/#shop-map"/);
+  const hidden = await page({ home: counts(200), full: { ...counts(202), states: 3 }, moreShopsOnFullMap: 1 });
+  assert.match(hidden, /single shop on the full map:.*1 of 3/);
+  assert.match(hidden, /1 of 1 .*have more shops on the full map/);
+  const unmatched = { shops: 2, states: 0, singleShopStates: 0, unmatched: 2 };
+  assert.doesNotMatch(await page({ home: unmatched, full: unmatched, moreShopsOnFullMap: 0 }),
+    /single shop on the full map:|more shops on the full map|0 of 0/);
+  const wider = await page({ home: counts(200), full: { ...counts(300), states: 3, unmatched: 2 } });
+  assert.match(wider, /homepage limit leaves out 1 state represented/);
+  assert.match(wider, /unmatched labels count toward shops only/);
+  assert.doesNotMatch(capped, /limit leaves out/);
   assert.match(capped, /300 additional shops/);
-  assert.match(capped, /more shops may be missing/);
-  assert.match(capped, /Read .+ at [0-9]{2}:[0-9]{2} UTC/);
+  assert.doesNotMatch(await section(499), /understate|500-shop limit/);
+  assert.match(capped, /500-shop limit.*more shops may be missing.*understate.*single shop on the full map/);
+  assert.match(capped, /Requested .+ at [0-9]{2}:[0-9]{2} UTC/);
 });
 
 test("category counts run only on explicit request and isolate failures from other admin work", async () => {
@@ -325,18 +371,44 @@ test("category counts run only on explicit request and isolate failures from oth
     assert.match(html, /href="\/admin\/metrics\?coverage=1#category-coverage"/);
   }
   const failed = await render({ read, search, coverage: async () => null });
-  assert.match(failed.html, /Category counts are temporarily unavailable/);
+  assert.match(failed.html, /Category counts are temporarily unavailable.*Reload to retry the category report/);
   assert.match(failed.html, /Orders needing review/);
   assert.doesNotMatch(failed.html, /Requests only/);
-  const { html } = await render({ read, search, coverage: async () => [
+  const categories = [
     { key: "TOOLS", label: "Home & Office", listings: 0, requests: 1 },
     { key: "OTHER", label: "Other", listings: 0, requests: 0 },
     { key: "ART", label: "Art", listings: 2, requests: 10 },
-  ] });
-  assert.match(html, /Read .+ at [0-9]{2}:[0-9]{2} UTC/);
+  ];
+  const { html } = await render({ read, search, coverage: async () => ({ total: 4, unassigned: 2, namedRequests: 11, requestsWithoutListings: 1, categories }) });
+  assert.match(html, /2 of 4 \(50%\) public listings have a category/);
+  assert.match(html, /Listings without a category: 2/);
+  assert.match(html, /Counts can exceed the cards you see because of page limits/);
+  const zero = await render({ read, search, coverage: async () => ({
+    total: 0, unassigned: 0, namedRequests: 11, requestsWithoutListings: 11, categories: categories.map(row => ({ ...row, listings: 0 })),
+  }) });
+  assert.match(html, /1 of 11 \(9.1%\).*Uncategorized listings may cover/);
+  assert.match(html, /Categories with requests but no public listings:.*1 of 2 .*50%/);
+  assert.match(zero.html, /No public listings in Browse/);
+  assert.match(zero.html, /11 of 11 \(100%\)/);
+  assert.doesNotMatch(zero.html, /Uncategorized listings may cover/);
+  const noRequests = await render({ read, search, coverage: async () => ({
+    total: 2, unassigned: 0, namedRequests: 0, requestsWithoutListings: 0,
+    categories: categories.map(row => ({ ...row, requests: 0 })),
+  }) });
+  assert.match(noRequests.html, /No open public requests with a category/);
+  assert.doesNotMatch(noRequests.html, /0 of 0|Open the request counts|Categories with requests but no public listings/);
+  const covered = await render({ read, search, coverage: async () => ({
+    total: 2, unassigned: 0, namedRequests: 10, requestsWithoutListings: 0,
+    categories: categories.map(row => ({ ...row, requests: row.listings ? row.requests : 0 })),
+  }) });
+  assert.match(covered.html, /0 of 10 \(0%\)/);
+  assert.doesNotMatch(covered.html, /No open public requests|Open the request counts|Requests only/);
+  assert.doesNotMatch(zero.html, /NaN|0 of 0|Infinity/);
+  assert.match(html, /Requested .+ at [0-9]{2}:[0-9]{2} UTC/);
   assert.equal(html.match(/Requests only/g)?.length, 1);
   assert.match(html, /href="\/commission\?category=TOOLS"/);
-  assert.doesNotMatch(html, /category=OTHER/);
+  assert.match(html, /href="\/browse\?category=ART"/);
+  assert.doesNotMatch(html, /category=OTHER|browse\?category=TOOLS/);
   assert.match(html, /Home &amp; Office/);
 });
 
@@ -346,14 +418,21 @@ test("quote health is independently gated and separates withheld, missing and un
   assert.doesNotMatch(await detail({ state: "disabled" }), /Delivery options at checkout/);
   for (const [state, message] of [["unavailable", "temporarily unavailable"], ["incomplete", "no observations"],
     ["withheld", "withheld to protect small groups"]]) {
-    const html = await detail({ state });
+    const html = await detail({ state, start: Date.UTC(2026, 10, 30) });
+    assert.match(html, /Nov 30.*Dec 6.*UTC/);
+    if (state === "incomplete") assert.doesNotMatch(html, /of 7 days/);
     assert.ok(html.includes(message));
     assert.doesNotMatch(html, /observed requests|0%|Platform fallback/);
   }
   const weekly = { state: "available", start: Date.UTC(2026, 10, 30), noOption: 10, total: 100, counts: null };
   const hidden = await detail(weekly);
+  const review = hidden.split("Weekly review")[1].split("</details>")[0];
+  assert.match(review, /Quote requests without an option.*10 of 100/);
+  assert.match(review, /Requests without shipping.*Withheld for privacy/);
   assert.match(hidden, /10 of 100 observed requests returned no option \(10%\)/);
+  assert.match(hidden, /90 of 100 \(90%\) returned at least one option, including pickup/);
   assert.match(hidden, /Breakdown withheld/);
+  assert.doesNotMatch(hidden, /had no shipping offer|shipping rollout status|preferred carriers against|rate currency and prices|empty rate list can affect/);
   assert.doesNotMatch(hidden, /Platform fallback|Pickup only|Shipping offered|Carrier rate|Other unavailable quotes|cannot confirm an outage/);
   const html = await detail({ ...weekly, counts: {
     carrier: 60, seller: 10, fallback: 10, pickup: 10, setup: 0, filtered: 0, invalid: 0, error: 10, packageLimit: 0, noCommonRate: 0, paused: 0, empty: 0,
@@ -361,7 +440,7 @@ test("quote health is independently gated and separates withheld, missing and un
   for (const part of ["Nov 30", "Dec 6", "Each retry", "Pickup only", "Carrier rate", "Platform fallback",
     "Other unavailable quotes", "Incomplete shipping setup"]) assert.ok(html.includes(part), part);
   assert.match(html, /cannot confirm an outage/);
-  assert.doesNotMatch(html, /Internal error|admin-private|Quote failure rate unavailable|Checkout reservations/);
+  assert.doesNotMatch(html, /Internal error|admin-private|Delivery option counts unavailable|Checkout reservations/);
 });
 
 test("delivery report separates shipping from pickup and uses the correct denominator for each breakdown", async () => {
@@ -378,7 +457,14 @@ test("delivery report separates shipping from pickup and uses the correct denomi
     return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
   };
   const mixed = await report();
+  assert.match(mixed, /Quote requests without an option 50 of 1,000 .*Requests without shipping \(no option or pickup only\) 200 of 1,000 /);
   assert.equal(reads, 1);
+  assert.match(mixed, /don’t identify changed prices or rejected selections/);
+  assert.match(mixed, /preferred carriers against the services/);
+  assert.match(mixed, /rate currency and prices/);
+  assert.doesNotMatch(mixed, /empty rate list can affect/);
+  assert.match(mixed, /200 of 1,000 \(20%\) had no shipping offer/);
+  assert.doesNotMatch(mixed, /shipping rollout status|Check each packed item/);
   for (const value of [
     "Shipping offered 800 of 1,000 (80%)", "Pickup only 150 of 1,000 (15%)",
     "No option 50 of 1,000 (5%)", "Carrier rate 650 of 800 (81.3%)",
@@ -393,14 +479,21 @@ test("delivery report separates shipping from pickup and uses the correct denomi
     assert.ok(packages.includes(value), value);
   }
   assert.doesNotMatch(packages, /cannot confirm an outage/);
+  assert.match(packages, /shipping rollout status/);
+  assert.match(packages, /empty rate list can affect just one box/);
+  assert.doesNotMatch(packages, /preferred carriers against|rate currency and prices/);
+  assert.match(packages, /If one item exceeds label limits/);
   Object.assign(counts, { pickup: 950, carrier: 0, seller: 0, fallback: 0 });
   const local = await report();
+  assert.match(local, /Requests without shipping \(no option or pickup only\) 1,000 of 1,000 /);
   assert.match(local, /Shipping offered 0 of 1,000 \(0%\)/);
+  assert.match(local, /1,000 of 1,000 \(100%\) had no shipping offer/);
   assert.match(local, /Pickup only 950 of 1,000 \(95%\)/);
   assert.doesNotMatch(local, /NaN|Infinity|of 0 |Platform fallback/);
 
   Object.assign(counts, { pickup: 0, carrier: 950 });
   const shipped = await report();
+  assert.match(shipped, /Requests without shipping \(no option or pickup only\) 50 of 1,000 /);
   assert.match(shipped, /Pickup only 0 of 1,000 \(0%\)/);
   assert.match(shipped, /Carrier rate 950 of 950 \(100%\)/);
   assert.match(shipped, /Platform fallback 0 of 950 \(0%\)/);
@@ -410,12 +503,12 @@ test("admin report keeps zero, unknown, withheld and immature results distinct",
   const { rows, read } = fixture(t);
   rows[6].shops_started = null;
   const { html, calls } = await render({ read, stats: {
-    measuredAt: "2026-12-09T00:01:12.000Z", members: 1234, makers: 0, fulfilledOrders: 25, pieces: -1,
+    measuredAt: "2026-12-08T00:01:12.000Z", members: 1234, makers: 0, fulfilledOrders: 25, pieces: -1,
   } });
-  assert.deepEqual(calls, ["ADMIN", "public", ["activity", "admin-private"], "admin-private",
-    ["orders", "admin-private"], ["cases", "admin-private"], ["support", "admin-private"]]);
+  assert.deepEqual(calls, ["ADMIN", "public", "admin-private",
+    ["activity", "admin-private"], ["orders", "admin-private"], ["cases", "admin-private"], ["support", "admin-private"]]);
   assert.match(html, /Orders needing review<[^>]+><[^>]+>14</);
-  assert.match(html, /Active cases<[^>]+><[^>]+>3</);
+  assert.match(html, /Active cases<span[^>]*>Opens all cases, including resolved and closed<\/span><\/span><span[^>]*>3</);
   assert.match(html, /Open support requests<[^>]+><[^>]+>Unavailable</);
   for (const part of ["1,234", ">0<", "Unavailable", "00:01 UTC", "Withheld", "In progress",
     "10 (40%)", "/admin/flagged", "/admin/cases", "/admin/support"]) {
@@ -436,7 +529,12 @@ test("show only disclosed setup groups and keep the week and current state disti
   assert.match(html, /Pickup only/);
   assert.match(html, /Delivery setup/);
   assert.match(html, /where shops stand today/);
+  assert.match(html, /Start weeks cover Sep 14.*Dec 6, 2026 UTC/);
+  assert.match(html, /<details[^>]* open=""[^>]*>.*70 shops started/);
+  assert.match(html, /Local sales may be intentional/);
+  assert.doesNotMatch(html, /Check the connection|Drafts, archived pieces/);
   assert.match(html, /package within checkout limits/);
+  assert.match(html, /Shipping or pickup configured today · 35 of 70 \(50%\)/);
   assert.match(html, /25 of 70 \(35\.7%\)/);
   assert.match(html, /15 of 70 \(21\.4%\)/);
   assert.doesNotMatch(html, /25 of 60|15 of 60/);
@@ -448,7 +546,7 @@ test("show only disclosed setup groups and keep the week and current state disti
   assert.match(html, /10 \(40%\)/);
   rows[0].setup_now = null;
   const suppressed = await render({ read });
-  const shops = suppressed.html.split('aria-labelledby="shops"')[1].split("</section>")[0];
+  const shops = suppressed.html.split('aria-labelledby="shop-setup"')[1].split("</section>")[0];
   assert.doesNotMatch(shops, /Shipping configured|Pickup only|<details/);
   assert.match(suppressed.html, /Withheld/);
 });
@@ -557,17 +655,28 @@ test("new shop opens use complete days and protect each published difference", a
   rows[1].shops_started = 30;
   assert.deepEqual(await read("admin"), { state: "unavailable" });
   rows[1].shop_opens.days30 = null;
-  const section = async () => (await render({ read })).html.split("Listing opens at new shops")[1].split("<h3")[0];
+  const section = async () => (await render({ read })).html.split("Listing opens at new shops")[1].split("</section>")[0];
   const html = await section();
   assert.ok(html.includes("10 of 40 (25%)") && html.includes("25 of 40 (62.5%)"));
   assert.match(html, /full UTC days/);
+  assert.match(html, /10 of 40 .*30 without a counted open/);
+  assert.match(html, /25 of 40 .*15 without a counted open/);
   assert.match(html, /In progress/);
   assert.doesNotMatch(html, /days30|shop_opens|shopId|Nov 30/);
   assert.match(html, /Nov 23/);
   row.shop_opens = { days7: null, days30: 20 };
-  assert.match(await section(), /20 of 40/);
-  rows[1].shop_opens = row.shop_opens = null;
-  assert.match(await section(), /No start weeks meet/);
+  const monthOnly = await section();
+  assert.match(monthOnly, /20 of 40 .*20 without a counted open/);
+  assert.doesNotMatch(monthOnly, /40 without a counted open|30 without a counted open/);
+  rows[1].shop_opens = null;
+  // A withheld first week does not make the unfinished 30-day window withheld.
+  const recent = (await section()).split("Nov 23")[1].split("</dl>")[0];
+  assert.match(recent, /Within 7 days.*Withheld.*Within 30 days.*In progress until Dec 30, 2026 UTC/);
+  row.shop_opens = null;
+  const empty = await section();
+  assert.match(empty, /Sep 14.*Nov 29, 2026 UTC<\/span>No start weeks meet/);
+  assert.match(empty, /next 30-day window closes Dec 16, 2026 UTC for shops started the week of Nov 9, 2026/);
+  assert.doesNotMatch(empty, /weekRange|asOf|Date\.parse|without a counted open/);
 });
 
 test("delivery weeks wait for the full case window and require two safe groups", async t => {
@@ -630,6 +739,7 @@ test("commission interest waits for the whole posting week and protects both out
   const section = async () => (await render({ read })).html.split('aria-labelledby="commission-interest"')[1].split("</section>")[0];
   const shown = await section();
   assert.ok(shown.includes("10 of 30 (33.3%)"));
+  assert.match(shown, /Without recorded interest in time.*20 of 30 \(66\.7%\)/);
   assert.match(shown, /48 hours/);
   assert.match(shown, /Withheld/);
   assert.doesNotMatch(shown, /commission_interest|with_interest/);
@@ -638,6 +748,12 @@ test("commission interest waits for the whole posting week and protects both out
   assert.match(await section(), /details open/);
   rows[11].commission_interest = null;
   assert.match(await section(), /No posting weeks/);
+  assert.doesNotMatch(await section(), /Without recorded interest in time|20 of 30/);
+  assert.doesNotMatch(await section(), /In progress/);
+  rows[4].mature = false;
+  rows[4].paid_in_30_days = null;
+  clock.mock.mockImplementation(() => boundary - 1);
+  assert.match(await section(), /In progress until Dec 9, 2026 UTC/);
   for (const state of ["disabled", "unavailable"]) {
     assert.doesNotMatch((await render({ read: async () => ({ state }) })).html, /aria-labelledby="commission-interest"/);
   }
@@ -741,8 +857,9 @@ test("first payments mature independently without exposing a withheld repeat cou
   assert.equal((await read("admin")).state, "available");
   const { html } = await render({ read });
   assert.match(html, /10 of 20 \(50%\)/);
-  assert.match(html, /Pending or withheld/);
-  assert.doesNotMatch(html, /0 of 10 |NaN|Infinity/);
+  assert.match(html, /Repeat windows have closed for Sep 14.*Oct 4, 2026 UTC/);
+  assert.match(html.split('aria-labelledby="early-buyers"')[1].split("</section>")[0], /In progress until Jan 8, 2027 UTC/);
+  assert.doesNotMatch(html, /0 of 10 |NaN|Infinity|of eligible accounts created that week/);
   for (const paid of [9, 11]) {
     row.early_buyers = { paid, again: null };
     assert.deepEqual(await read("admin"), { state: "unavailable" });
@@ -781,9 +898,18 @@ test("early buyer counts require a complete follow-up and both groups to meet th
     "First payment within 30 days", "25 of 45 (55.6%)", "Paid again", "account creation"]) {
     assert.ok(html.includes(label), label);
   }
-  assert.doesNotMatch(html, /early_buyers|true retention rate|private/);
+  assert.match(html, /10 of 25 \(40%\).*of early payers.*10 of 45 \(22\.2%\) of eligible accounts created that week/);
+  assert.match(html, /only non-staff accounts still on file/);
+  assert.match(html, /Buyer payments require a checkout session reference/);
+  assert.doesNotMatch(html, /early_buyers|true retention rate|private|of all accounts created that week/);
+  rows[9].early_buyers.again = null;
+  const mature = (await render({ read })).html.split('aria-labelledby="early-buyers"')[1].split("</section>")[0];
+  assert.match(mature, /Withheld/);
+  assert.match(mature, /Nov 2, 2026.*Withheld.*Sep 28, 2026.*25 of 45/);
+  assert.doesNotMatch(mature, /Nov 9, 2026/);
+  assert.doesNotMatch(mature, /In progress|of early payers|of eligible accounts created that week/);
   rows[9].early_buyers = null;
-  assert.match((await render({ read })).html, /No signup weeks meet/);
+  assert.match((await render({ read })).html, /No account creation weeks meet/);
   const off = await render({ read: async () => ({ state: "disabled" }) });
   assert.doesNotMatch(off.html, /First and repeat payments/);
 });
@@ -823,18 +949,24 @@ test("authorized checkout report shows separate reservation and paid-order windo
   const { html } = await render({ read });
   for (const part of ["Checkout reservations", "Paid order recorded", ">37<", "Other releases", "Still open",
       "Delayed payment failed", ">12<", "Session expired", ">21<", "Released without a linked session",
-      "Quote failure rate unavailable",
+      "Delivery option counts unavailable",
       "Shipping on paid orders", "Pickup", "No shipping charge", "Under 10%", "10% to under 25%",
       "25% or more", "Nov 30", "Sep 14", "Dec 6", "Nov 23", "item subtotal"]) {
     assert.ok(html.includes(part), part);
   }
+  const checkout = html.split('aria-labelledby="checkout"')[1].split("</section>")[0];
+  assert.match(checkout, /Started Nov 23.*Dec 6, 2026 UTC/);
+  assert.match(checkout, /Paid Sep 14.*Dec 6, 2026 UTC/);
+  assert.match(checkout, /Each shop order counts once, even if it ships in several boxes/);
+  assert.match(checkout, /href="#checkout-safeguards"/);
+  assert.match(html, /id="checkout-safeguards"/);
   assert.match(html, /Earlier payment weeks/);
   assert.match(html, /<span class="sr-only">Withheld<\/span>/);
   assert.doesNotMatch(html, /abandonment rate|conversion rate|buyerId|session_id|shipping_bands|reservation_outcomes/);
   rows[0].shipping_bands = null;
   rows[11].shipping_bands = null;
   const masked = await render({ read });
-  assert.match(masked.html, /Shipping counts withheld/);
+  assert.match(masked.html, /Sep 14.*Dec 6, 2026 UTC<\/span>Shipping counts withheld/);
   assert.doesNotMatch(masked.html, /No shipping charge|25% or more|Earlier payment weeks/);
   const disabled = await render({ read: async () => ({ state: "disabled" }) });
   assert.doesNotMatch(disabled.html, /Checkout reservations|Shipping on paid orders/);
@@ -913,7 +1045,8 @@ test("first-week payment counts require mature groups on both sides of each cuto
 
 test("a second-month first payment rate needs both mature non-overlapping outcomes", async (t) => {
   const { rows, read, clock } = fixture(t);
-  // Keep setup fractions distinct so only a disclosed second-month sale can yield 10 of 25.
+  // The independent 30-day summary can legitimately show the same fraction.
+  const later = html => html.split("First sales within 60 days")[1].split("Listing opens at new shops")[0];
   rows[2].setup_now = { payment: 12 };
   const data = { shops_started: 45, paid_in_30_days: 20, paid_in_7_days: 10, first_paid_days_30_to_60: 10 };
   const row = rows[8];
@@ -923,8 +1056,8 @@ test("a second-month first payment rate needs both mature non-overlapping outcom
   assert.deepEqual(await read("admin"), { state: "unavailable" });
   clock.mock.mockImplementation(() => boundary);
   const { html } = await render({ read });
-  assert.match(html, /10 of 25 .*40%/);
-  assert.match(html, /30 of 45 \(66\.7%\)/);
+  assert.match(later(html), /10 of 25 .*40%/);
+  assert.match(later(html), /30 of 45 \(66\.7%\)/);
   assert.match(html, /all shops by day 60/i);
   assert.match(html, /still waiting at day 30/i);
   assert.match(html, /in the next 30 days/);
@@ -938,7 +1071,8 @@ test("a second-month first payment rate needs both mature non-overlapping outcom
   }
   Object.assign(row, data, { first_paid_days_30_to_60: null });
   const hidden = await render({ read });
-  assert.doesNotMatch(hidden.html, /10 of 25|30 of 45|66\.7%/);
+  assert.match(hidden.html.split("First sales within 60 days")[0], /10 of 25/);
+  assert.doesNotMatch(later(hidden.html), /10 of 25|30 of 45|66\.7%/);
   assert.ok(hidden.html.includes("20 (44.4%)"));
 });
 
@@ -1047,10 +1181,17 @@ test("scheduled email distinguishes missing batches, idle workers and partial ou
     read: async () => ({ state: "disabled" }), batches: async () => result,
   })).html;
   assert.match(await show(null), /Batch counts unavailable/);
-  const absent = { start, end: start + 3600000, completed: 0, failed: 1, unfinished: 1, missing: 10, unusable: 0, runsWithDeferrals: 0, totals: null };
+  const absent = { start, end: start + 3600000, completed: 0, failed: 1, unfinished: 1, freshness: { latest: "missing", trailingGaps: 12 }, missing: 10, unusable: 0, runsWithDeferrals: 0, totals: null };
   const noData = await show(absent);
+  assert.match(noData, /Check the original job and provider records before resending/);
   assert.match(noData, /0 of 12 scheduled runs completed/);
   assert.match(noData, /1 failed, 1 unfinished, 10 missing/);
+  for (const [latest, text] of [["failed", "failed"], ["unfinished", "hasn’t finished"],
+    ["unusable", "has no usable counts"], ["reported", "has usable counts"]]) {
+    const html = await show({ ...absent, completed: 9, freshness: { latest, trailingGaps: latest === "reported" ? 0 : 2 } });
+    assert.ok(html.includes("The latest scheduled check " + text));
+    assert.equal(html.includes("2 consecutive checks"), latest !== "reported");
+  }
   assert.doesNotMatch(noData, /No jobs claimed|Provider acceptance recorded/);
   const complete = { ...absent, completed: 12, failed: 0, unfinished: 0, missing: 0 };
   assert.match(await show({ ...complete, totals: { picked: 0 } }), /No jobs claimed in validated runs/);
@@ -1059,6 +1200,7 @@ test("scheduled email distinguishes missing batches, idle workers and partial ou
   assert.match(html, /Dec 12.*23:30.*Dec 13.*00:30.*UTC/);
   assert.match(html, /9 of 12 scheduled runs completed with usable counts/);
   assert.match(html, /0 missing, 1 unusable/);
+  assert.match(html, /failure can happen before sending or after the provider accepted an email/);
   assert.match(html, /claimed 24 jobs. Retries count again/);
   assert.match(html, /Provider acceptance recorded<\/dt><dd[^>]*>13</);
   assert.match(html, /Failed attempts<\/dt><dd[^>]*>2</);
@@ -1074,7 +1216,7 @@ test("scheduled email warns against inferring a safe resend from incomplete loca
   const start = Date.UTC(2026, 11, 12, 23, 30);
   const idle = { picked: 0, sent: 0, failed: 0, skipped: 0, deferred: 0, capped: 0 };
   const complete = { start, end: start + 3600000, completed: 12, failed: 0, unfinished: 0,
-    missing: 0, unusable: 0, runsWithDeferrals: 0, totals: idle };
+    missing: 0, unusable: 0, freshness: { latest: "reported", trailingGaps: 0 }, runsWithDeferrals: 0, totals: idle };
   const show = async overrides => (await render({
     read: async () => ({ state: "disabled" }), batches: async () => ({ ...complete, ...overrides }),
   })).html.split("Scheduled email batches")[1];
@@ -1148,7 +1290,8 @@ test("refund workload has its own switch and rejects inconsistent or identifying
 });
 
 test("refund work counts orders once, independently of hourly alerts and staff queue size", async () => {
-  const show = async report => (await render({
+  const show = async (report, packages = false) => (await render({
+    packages,
     read: async () => ({ state: "disabled" }),
     workload: async actor => { assert.equal(actor, "admin-private"); return report; },
     operations: async () => ({ started: Date.UTC(2026, 11, 13, 0, 20), state: "complete", issues: [] }),
@@ -1159,15 +1302,44 @@ test("refund work counts orders once, independently of hourly alerts and staff q
   assert.match(html, /Refund work in progress/);
   assert.match(html, /3 paid orders/);
   assert.match(html, /00:32 UTC/);
+  assert.match(html, /1 of 3 in the order review queue/);
   assert.match(html, /2 outside the order review queue/);
+  assert.match(html, /ask payments support to check the refund records/);
+  const unflagged = await show({ ...sample, outsideQueue: 3 });
+  assert.match(unflagged, /0 of 3 in the order review queue/);
+  assert.match(unflagged, /The flagged list omits these orders/);
+  const nav = (page, label) => page.split('aria-label="' + label + '"')[1]?.split("</nav>")[0] ?? "";
+  assert.match(nav(html, "Work to review"), /href="#refund-work".*paid orders outside the review queue/);
+  assert.equal(html.split('id="refund-work"').length, 2);
+  const routine = await show({ ...sample, outsideQueue: 0 });
+  assert.match(routine, /3 of 3 in the order review queue/);
+  assert.doesNotMatch(routine, /The flagged list omits these orders/);
+  assert.doesNotMatch(nav(routine, "Work to review"), /href="#refund-work"/);
+  assert.match(nav(routine, "Metric sections"), /href="#refund-work"/);
   assert.match(html, /1 case with a refund record/);
+  assert.doesNotMatch(html, /filter=refunds/);
+  const enabled = await show(sample, true);
+  assert.doesNotMatch(enabled, /filter=refunds/);
+  assert.doesNotMatch(await show({ ...sample, cases: 0, makers: 2, recordedCases: 0 }, true), /filter=refunds/);
   assert.match(html, /No issues reported by the last check/);
   assert.doesNotMatch(html, /admin-private|3 refunds/);
   const clear = await show({ ...sample, orders: 0, blocked: 0, cases: 0, makers: 0, outsideQueue: 0, recordedCases: 0 });
   assert.match(clear, /No open refund claims or outstanding blocked checkouts/);
+  for (const page of [clear, html]) {
+    assert.match(page, /excludes payments without a local order/);
+    assert.match(page, /still need attention in Stripe after its local claim closes/);
+    const panel = page.split('id="refund-work"')[1].split("Don’t retry a refund based on this count")[0];
+    assert.match(panel, /href="\/admin\/flagged"[^>]*>Review flagged orders/);
+    assert.match(page, /Don’t retry a refund based on this count/);
+  }
   assert.doesNotMatch(await show({ state: "disabled" }), /Refund work in progress/);
   const failed = await show({ state: "unavailable" });
   assert.match(failed, /Refund workload unavailable/);
+  assert.match(failed, /They can miss open refunds/);
+  assert.doesNotMatch(failed, /of [0-9]+ in the order review queue/);
+  assert.match(nav(failed, "Metric sections"), /href="#refund-work"/);
+  assert.match(nav(failed, "Work to review"), /href="#refund-work"/);
+  assert.equal(failed.split('id="refund-work"').length, 2);
   assert.doesNotMatch(failed, /No open refund claims/);
 });
 
@@ -1200,20 +1372,46 @@ test("admin metrics distinguish capped alerts, last clean sample and missing or 
 });
 
 test("search coverage shows comparable rates with their own denominators and no misleading zero", async () => {
-  const section = async week => (await render({ read: async () => ({ state: "disabled" }),
-    searches: async () => week })).html.split('aria-labelledby="search-coverage"')[1].split("</section>")[0];
+  const page = async week => (await render({ read: async () => ({ state: "disabled" }),
+    searches: async () => week })).html;
+  const summary = async week => (await page(week)).split("Weekly review")[1].split("</details>")[0];
+  const section = async week => (await page(week)).split('aria-labelledby="search-coverage"')[1].split("</section>")[0];
   const week = { state: "available", start: Date.UTC(2026, 11, 7), total: 120,
     overall: { empty: 20, few: 20, many: 80 },
     split: { plain: { empty: 10, few: 10, many: 70 }, filtered: { empty: 10, few: 10, many: 10 } } };
+  const review = await summary(week);
+  assert.match(review, /Search requests without matches.*20 of 120/);
+  assert.match(review, /No matches without filters.*10 of 90/);
+  assert.match(review, /No matches with filters.*10 of 30/);
+  assert.match(review, /search terms may differ/);
+  const hiddenSplit = await summary({ ...week, split: null });
+  assert.match(hiddenSplit, /Search filter breakdown.*Withheld for privacy/);
+  assert.doesNotMatch(hiddenSplit, /10 of 30|10 of 90|search terms may differ/);
+  const none = await summary({ ...week, split: {
+    plain: week.overall, filtered: { empty: 0, few: 0, many: 0 },
+  } });
+  assert.match(none, /No matches with filters.*No requests observed/);
+  assert.doesNotMatch(none, /of 0 |search terms may differ/);
   const html = await section(week);
   for (const label of ["20 of 120 (16.7%)", "10 of 90 (11.1%)", "10 of 30 (33.3%)", "Featured suggestions"]) {
     assert.ok(html.includes(label), label);
   }
+  assert.match(html, /Filters were applied to 30 of 120 \(25%\).*shift in their mix/);
+  assert.match(html, /href="#coverage-title"/);
+  const oneGroup = await section({ ...week, split: {
+    plain: week.overall, filtered: { empty: 0, few: 0, many: 0 },
+  } });
+  assert.match(oneGroup, /With filters.*No requests observed in this group/);
+  assert.doesNotMatch(oneGroup, /NaN|Infinity|of 0 |shift in their mix/);
+  assert.match(oneGroup, /Filters were applied to 0 of 120/);
   const partial = await section({ ...week, split: null });
+  assert.doesNotMatch(partial, /No requests observed in this group/);
   assert.match(partial, /Filter breakdown withheld/);
-  assert.doesNotMatch(partial, /10 of 90|Without filters/);
+  assert.doesNotMatch(partial, /10 of 90|Without filters|Filters were applied|shift in their mix/);
   for (const state of ["unavailable", "incomplete", "withheld"]) {
-    const hidden = await section({ state });
+    const hidden = await section({ state, start: Date.UTC(2026, 11, 28) });
+    assert.match(hidden, /Dec 28.*2026.*Jan 3.*2027 UTC/);
+    if (state === "incomplete") assert.match(hidden, /collection gap/);
     assert.match(hidden, /role="status"/);
     assert.doesNotMatch(hidden, /0%|No matches|Without filters/);
   }
@@ -1222,15 +1420,16 @@ test("search coverage shows comparable rates with their own denominators and no 
 test("postage attempts stay distinct from review inventory and missing reports", async () => {
   const show = async (report, packages = false) => (await render({ read: async () => ({ state: "disabled" }),
     packages, retries: async () => report })).html.split("Shipping label cost retries")[1].split("Dispute recovery")[0];
-  const empty = { start: 0, end: day, completed: 0, failed: 1, unfinished: 1, missing: 45, unusable: 1, totals: null };
+  const empty = { start: 0, end: day, completed: 0, failed: 1, unfinished: 1, freshness: { latest: "missing", trailingGaps: 48 }, missing: 45, unusable: 1, totals: null };
   assert.match(await show(null), /Retry counts unavailable/);
   assert.doesNotMatch(await show(empty), /No retry attempts|Retry attempts|filter=labels/);
   const partial = { ...empty, completed: 1, missing: 44 };
   assert.match(await show({ ...partial, totals: { attempted: 0 } }), /No retry attempts in validated runs/);
-  const html = await show({ ...partial, totals: { attempted: 7, finalized: 3, failed: 3, manualReview: 2, skipped: 1 } }, true);
+  const html = await show({ ...partial, latestOtherFailure: Date.UTC(2026, 11, 31, 23, 30), totals: { attempted: 7, finalized: 3, failed: 3, manualReview: 2, skipped: 1 } }, true);
   assert.match(html, /1 of 48 half-hour checks reported.*1 failed, 1 unfinished, 44 missing, 1 unusable/);
   assert.match(html, /Of those failures, sent for review<[^>]+><[^>]+>2</);
   assert.match(html, /Check unconfirmed deductions/);
+  assert.match(html, /Latest failure without a referral.*2026-12-31T23:30:00.000Z/);
   assert.match(html, /orders\?filter=labels/);
 });
 
@@ -1238,11 +1437,13 @@ test("dispute recovery distinguishes actions from payments and the label queue",
   const show = async report => (await render({ read: async () => ({ state: "disabled" }),
     packages: true, disputes: async () => report })).html.split("Dispute recovery</h3>")[1].split("</section>")[0];
   assert.match(await show(null), /Recovery counts unavailable/);
-  const partial = { start: 0, end: day, completed: 1, failed: 1, unfinished: 0, missing: 45, unusable: 1 };
-  const html = await show({ ...partial, totals: { attempted: 5, finalized: 3, failed: 1, manualReview: 1, skipped: 1 } });
+  const partial = { start: 0, end: day, completed: 1, failed: 1, unfinished: 0, freshness: { latest: "missing", trailingGaps: 48 }, missing: 45, unusable: 1 };
+  const html = await show({ ...partial, latestReview: Date.UTC(2026, 11, 31, 23, 5), latestUnconfirmed: Date.UTC(2026, 11, 31, 23, 35), totals: { attempted: 5, finalized: 3, failed: 1, manualReview: 1, skipped: 1 } });
   assert.match(html, /Finalized actions<[^>]+><[^>]+>3</);
   assert.match(html, /required no transfer/);
   assert.match(html, /Check unconfirmed actions/);
+  assert.match(html, /referral for manual review.*23:05 UTC/);
+  assert.match(html, /2026-12-31T23:35:00.000Z.*23:35 UTC/);
   assert.doesNotMatch(html, /filter=labels|deductions|recovered funds/);
 });
 
@@ -1255,7 +1456,12 @@ test("Stripe status distinguishes failed checks, missing coverage and disabled c
   assert.doesNotMatch(await show({ start: 0, unusable: 1 }), /disabled locally/);
   const html = await show({ start: 0, counts: { scanned: 5, refreshed: 3, disabled: 1, failed: 2, skippedUnsupported: 0, changed: 1 } });
   assert.match(html, /00:17 UTC/);
-  assert.match(html, /Charge status verified for 3 of 5 scanned connections/);
+  assert.match(html, /verified for 3 of 5/);
+  assert.match(html, /charges enabled locally<[^>]+><[^>]+>2</);
+  assert.match(html, /changed in either direction for 1/);
+  const idle = await show({ start: 0, counts: { scanned: 0, refreshed: 0, disabled: 0, failed: 0, skippedUnsupported: 0, changed: 0 } });
+  assert.match(idle, /scanned no connections/);
+  assert.doesNotMatch(idle, /0 of 0|charges enabled locally/);
   assert.match(html, /charges disabled locally<[^>]+><[^>]+>1</);
   assert.match(html, /Could not verify<[^>]+><[^>]+>2</);
   assert.match(html, /remain unverified/);
@@ -1308,4 +1514,472 @@ test("cached marketplace totals keep their measurement time and flag older readi
     assert.match(old, />0</);
     assert.doesNotMatch(old, /refreshed about every five minutes/);
   }
+});
+
+test("category coverage prioritizes open briefs without listings and keeps interest separate", async t => {
+  const { read, rows } = fixture(t);
+  const categories = [
+    { key: "ART", label: "Art", listings: 12, requests: 20 },
+    { key: "TOOLS", label: "Home & Office", listings: 0, requests: 2 },
+    { key: "STORAGE", label: "Gifts", listings: 0, requests: 8 },
+    { key: "OTHER", label: "Other", listings: 0, requests: 0 },
+  ];
+  const coverage = async () => ({ total: 12, unassigned: 0, namedRequests: 30, requestsWithoutListings: 10, categories });
+  const show = async reader => (await render({ read: reader, search: { coverage: "1" }, coverage })).html
+    .split('aria-labelledby="coverage-title"')[1].split("</section>")[0];
+  rows[0].commission_interest = { requests: 45, with_interest: 30 };
+  const loaded = await show(read);
+  assert.match(loaded, /category=STORAGE.*category=TOOLS.*category=ART/);
+  assert.match(loaded, /10 of 30 \(33.3%\)/);
+  assert.match(loaded, /href="#commission-interest"/);
+  assert.doesNotMatch(loaded, /15 of 45|30 of 45/);
+  assert.equal(categories[0].key, "ART");
+  for (const state of ["disabled", "unavailable"]) {
+    assert.doesNotMatch(await show(async () => ({ state })), /href="#commission-interest"/);
+  }
+});
+
+test("weekly review uses the latest complete 48-hour window even when its counts are withheld", async t => {
+  const { read, rows, clock } = fixture(t);
+  const boundary = Date.parse(rows[0].week_start) + 9 * day;
+  const review = async () => (await render({ read })).html.split("Weekly review")[1].split("</details>")[0];
+  rows[1].commission_interest = { requests: 45, with_interest: 30 };
+  // The 30-day shop window closes on the same UTC boundary.
+  Object.assign(rows[4], { mature: false, paid_in_30_days: null });
+  clock.mock.mockImplementation(() => boundary - 1);
+  assert.match(await review(), /href="#commission-interest".*Nov 23.*29, 2026 UTC.*15 of 45 \(33.3%\)/);
+  rows[4].mature = true;
+  clock.mock.mockImplementation(() => boundary);
+  const hidden = await review();
+  assert.match(hidden, /href="#commission-interest".*Nov 30.*Dec 6, 2026 UTC.*Withheld for privacy/);
+  assert.doesNotMatch(hidden, /15 of 45/);
+  rows[0].commission_interest = { requests: 40, with_interest: 10 };
+  assert.match(await review(), /href="#commission-interest".*30 of 40 \(75%\)/);
+});
+
+test("multi-item shipping identifies the current build even without report data", async () => {
+  for (const [stage, message] of [
+    ["legacy", "combine item weights"], ["prepared", "combine item weights"],
+    ["active", "one box per item"], ["paused", "Local pickup may still be available"],
+  ]) {
+    const { html } = await render({ stage, read: async () => ({ state: "disabled" }) });
+    assert.match(html, /Multi-item shipping in this build/);
+    assert.ok(html.includes(message), stage);
+  }
+});
+
+test("setup comparisons keep each start week’s denominator and leave gaps withheld", async t => {
+  const { rows, read } = fixture(t);
+  const single = (await render({ read })).html;
+  assert.match(single, /href="#shop-setup"/);
+  assert.match(single, /latest available breakdown starts Nov 16, 2026/);
+  const setup = single.split('aria-labelledby="shop-setup"')[1].split("</section>")[0];
+  assert.equal(setup.match(/<time /g).length, 12);
+  assert.equal(setup.match(/>Withheld</g).length, 11);
+  assert.doesNotMatch(single, /Compare setup across/);
+  Object.assign(rows[0], { shops_started: 40, setup_now: { payment: 12, pickup: 10 } });
+  const { html } = await render({ read });
+  const comparison = html.split("Compare setup across start weeks")[1].split("</details>")[0];
+  assert.match(comparison, /Payment setup.*Nov 30, 2026.*12 of 40 \(30%\).*Nov 23, 2026.*Withheld.*Nov 16, 2026.*10 of 25 \(40%\)/);
+  assert.equal(comparison.match(/Withheld/g).length, 10);
+  assert.doesNotMatch(comparison, /Pickup only|10 of 40|12 of 25/);
+  assert.doesNotMatch(html, /Newer weeks are withheld/);
+  assert.match(html, /Pickup only/);
+});
+
+test("latest complete shop week never falls back to an older disclosed rate", async t => {
+  const { rows, read, clock } = fixture(t);
+  const section = async () => (await render({ read })).html
+    .split('aria-labelledby="shops"')[1].split("</section>")[0].replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  const closes = Date.parse(rows[4].week_start) + 37 * day;
+  Object.assign(rows[5], { shops_started: 50, paid_in_30_days: 30 });
+  Object.assign(rows[4], { mature: false, paid_in_30_days: null });
+  clock.mock.mockImplementation(() => closes - 1);
+  const before = await section();
+  assert.match(before, /Latest complete 30-day window · Week of Oct 26, 2026. 30 of 50/);
+  assert.match(before, /In progress until Dec 9, 2026 UTC/);
+  clock.mock.mockImplementation(() => closes);
+  rows[4].mature = true;
+  const hidden = await section();
+  assert.match(hidden, /Latest complete 30-day window · Week of Nov 2, 2026. Result withheld/);
+  assert.doesNotMatch(hidden, /In progress until Dec 9, 2026 UTC|30 of 50/);
+  rows[4].paid_in_30_days = 10;
+  const available = await section();
+  assert.match(available, /Nov 2, 2026. 10 of 25 \(40%\) recorded a first payment/);
+  assert.match(available, /unpaid cancellation doesn’t count.*later cancellation or refund/);
+  assert.match(available, /next window closes Dec 11, 2026 UTC/);
+  assert.match(available, /7 full days on Dec 14, 2026 UTC/);
+  assert.match((await render({ read })).html.split('aria-labelledby="shop-setup"')[1], /whether its maker abandoned setup/);
+});
+
+test("scheduled follow-up keeps payment warnings beside newer gaps even after a clean hourly check", async () => {
+  const current = { start: 0, end: 86400000, failed: 0, missing: 0, unusable: 0, unfinished: 0,
+    freshness: { latest: "reported", trailingGaps: 0 } };
+  const inputs = {
+    read: async () => ({ state: "disabled" }),
+    operations: async () => ({ state: "complete", started: 0, issues: [] }),
+    checks: async () => ({ ...current, completed: 96, latestPaid: null, paid: 0, busy: 0, unpaid: 0, errors: 0 }),
+    retries: async () => ({ ...current, completed: 48, totals: { attempted: 0 } }),
+    disputes: async () => ({ ...current, completed: 48, totals: { attempted: 0 } }),
+    batches: async () => ({ ...current, completed: 11, missing: 1, totals: { picked: 0 } }),
+    caseBatches: async () => ({ ...current, completed: 7, latest: 86400000,
+      totals: { resolved: 0, responseDue: 0, inactive: 0 } }),
+    connect: async () => ({ ...current, counts: { scanned: 2, refreshed: 2, disabled: 0, failed: 0, changed: 0, skippedUnsupported: 0 } }),
+  };
+  const baseline = (await render(inputs)).html;
+  assert.doesNotMatch(baseline, /Work to review/);
+  assert.match(baseline, /11 of 12 scheduled runs/);
+  const summaryOf = async overrides => (await render({ ...inputs, ...overrides })).html
+    .split('aria-label="Work to review"')[1]?.split("</nav>")[0];
+  assert.equal(await summaryOf({ operations: async () => ({ state: "running", started: 0 }) }), undefined);
+  const interrupted = await render({
+    ...inputs,
+    checks: async () => ({ ...await inputs.checks(), completed: 95, failed: 1, latestFailedRun: Date.UTC(2026,11,10,16,15) }),
+    caseBatches: async () => ({ ...await inputs.caseBatches(), completed: 6, failed: 1, latestFailedRun: Date.UTC(2026,11,9,8,10) }),
+  });
+  const alerts = interrupted.html.split('aria-label="Work to review"')[1].split("</nav>")[0];
+  assert.match(alerts, /href="#checkout-safeguards".*failed runs/);
+  assert.match(alerts, /href="#case-follow-up".*failed runs/);
+  assert.doesNotMatch(alerts, /repair errors|failed attempts|notice errors/);
+  assert.match(interrupted.html, /Latest failed run · Dec 10.*16:15 UTC slot/);
+  assert.match(interrupted.html, /Latest failed run · Dec 9.*08:10 UTC slot/);
+  const flagged = await summaryOf({
+    operations: async () => ({ state: "complete", started: 0, issues: [{ label: "Delayed checks", count: 2 }] }),
+    disputes: async () => ({ ...await inputs.disputes(), totals: { attempted: 1, failed: 1, manualReview: 1, skipped: 0, finalized: 0 } }),
+  });
+  assert.match(flagged, /href="#dispute-recovery".*failures sent for manual review/);
+  assert.match(flagged, /href="#hourly-operations".*flagged issues/);
+  assert.doesNotMatch(flagged, /unconfirmed outcomes|failed attempts/);
+  const mixed = await summaryOf({
+    retries: async () => ({ ...await inputs.retries(), totals: { attempted: 2, failed: 2, manualReview: 1, skipped: 0, finalized: 0 } }),
+  });
+  assert.match(mixed, /href="#postage-retries".*failures sent for manual review, failed attempts without referral/);
+  assert.match(await summaryOf({ operations: async () => ({ state: "stale", started: 0 }) }), /latest check missing/);
+  const pressure = async (runsWithQuotaHolds, consecutiveFull) => (await render({
+    ...inputs,
+    batches: async () => ({ ...await inputs.batches(), runsWithQuotaHolds, consecutiveFull, batchLimit: 50,
+      totals: { picked: 100, sent: 98, capped: 2, failed: 0, deferred: 0, skipped: 0 } }),
+  })).html;
+  assert.doesNotMatch(await pressure(1, 1), /Work to review/);
+  const busy = await pressure(2, 2);
+  assert.match(busy, /repeated quota holds, consecutive full batches/);
+  assert.match(busy, /last 2 scheduled runs each claimed the maximum of 50 jobs/);
+  assert.match(busy, /Quota limits held work in 2 runs/);
+  assert.match(busy, /href="#hourly-operations"/);
+  assert.equal(busy.split('id="hourly-operations"').length, 2);
+  assert.doesNotMatch(busy, /repeated deferrals/);
+  const { html } = await render({
+    ...inputs,
+    checks: async () => ({ ...await inputs.checks(), completed: 94, missing: 2, paid: 1, latestPaid: 0,
+      busy: 2, errors: 1, paidChecks: { covered: 1, unverified: 1, latestUnverified: 900000 },
+      freshness: { latest: "missing", trailingGaps: 2 } }),
+    retries: async () => ({ ...await inputs.retries(), totals: { attempted: 1, failed: 0, skipped: 1, manualReview: 0, finalized: 0 } }),
+    disputes: async () => null,
+    batches: async () => ({ ...await inputs.batches(), runsWithDeferrals: 2,
+      totals: { picked: 2, deferred: 2, sent: 0, failed: 0, skipped: 0, capped: 0 } }),
+    caseBatches: async () => ({ ...await inputs.caseBatches(), limited: 1 }),
+    connect: async () => ({ ...current, counts: { scanned: 2, refreshed: 1, disabled: 0, failed: 1, changed: 0, skippedUnsupported: 0 } }),
+  });
+  const summary = html.split('aria-label="Work to review"')[1].split("</nav>")[0];
+  assert.match(summary, /payment without a matching order.*payment with unknown order status.*last 2 checks lack counts/);
+  assert.match(summary, /unconfirmed outcomes/);
+  assert.match(summary, /report unavailable/);
+  assert.match(summary, /unverified connections/);
+  assert.match(summary, /repeated deferrals/);
+  assert.match(html, /No issues reported by the last check/);
+  const ids = [...summary.matchAll(/href="#([^"]+)"/g)].map(match => match[1]);
+  assert.equal(ids[0], "checkout-safeguards");
+  assert.equal(new Set(ids).size, 6);
+  for (const id of ids) assert.equal(html.split('id="' + id + '"').length, 2);
+});
+
+test("optional report status uses each independent result without revealing suppressed counts", async () => {
+  const start = Date.UTC(2026, 11, 7);
+  const { html } = await render({
+    read: async () => ({ state: "disabled" }),
+    workload: async () => ({ state: "unavailable" }),
+    searches: async () => ({ state: "withheld", start, total: 123456 }),
+    quotes: async () => ({ state: "incomplete", start, total: 654321 }),
+  });
+  const summary = html.split("Optional report status")[1].split("</details>")[0];
+  assert.match(summary, /Weekly marketplace activity.*Off here/);
+  assert.match(summary, /Open refund work.*Couldn’t load/);
+  assert.match(summary, /Catalog searches.*Withheld for privacy/);
+  assert.match(summary, /Delivery quotes.*Incomplete week/);
+  assert.match(summary, /Off here.*href="#snapshot"/);
+  assert.match(summary, /Check orders and cases.*href="#follow-up".*queues may omit/);
+  assert.match(summary, /Leave the result unreported/);
+  assert.match(summary, /At least one day has no observations/);
+  assert.doesNotMatch(html, /123,?456|654,?321/);
+  assert.doesNotMatch(html, /href="#shops"/);
+});
+
+test("disabled reports link only to existing alternatives without loading coverage", async () => {
+  const unexpected = () => assert.fail("on-demand report loaded");
+  const { html } = await render({
+    read: async () => ({ state: "disabled" }), coverage: unexpected, mapCoverage: unexpected,
+  });
+  const summary = html.split("Optional report status")[1].split("</details>")[0];
+  assert.equal(summary.match(/>Off here</g)?.length, 4);
+  assert.match(summary, /Requires production search counters.*href="#coverage-title"/);
+  assert.match(summary, /Requires production quote counters.*href="#follow-up"/);
+  for (const [, target] of summary.matchAll(/href="#([^"]+)"/g)) {
+    assert.equal(html.split('id="' + target + '"').length, 2);
+  }
+  assert.doesNotMatch(summary, /_ENABLED|REDIS|VERCEL|\?coverage=/);
+});
+
+test("weekly review keeps request denominators and separates the latest closed shop window", async t => {
+  const { read, rows, calls } = fixture(t);
+  rows[0].reservation_outcomes = { open: 10 };
+  rows[0].deadline_results = { shipping: { met: 40, missed: 10 } };
+  const start = Date.UTC(2026, 10, 30);
+  const { html } = await render({
+    read,
+    searches: async () => ({ state: "available", start, total: 120, overall: { empty: 20, few: 20, many: 80 }, split: null }),
+    quotes: async () => ({ state: "available", start, noOption: 10, total: 100, counts: null }),
+  });
+  const review = html.split("Weekly review")[1].split("</details>")[0];
+  assert.match(review, /Nov 30.*Dec 6, 2026 UTC/);
+  for (const result of ["20 of 120", "10 of 100", "40 of 50", "10 of 25"]) assert.ok(review.includes(result), result);
+  assert.match(review, /Ready for pickup by the due date.*?Withheld for privacy/);
+  assert.match(review, /Shops started Nov 2.*8, 2026 UTC/);
+  for (const [, target] of review.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes('id="' + target + '"'), target);
+  assert.equal(calls.filter(call => call === "staff").length, 1);
+  rows[4].paid_in_30_days = null;
+  rows[5].paid_in_30_days = 11;
+  const hidden = (await render({ read })).html.split("Weekly review")[1].split("</details>")[0];
+  assert.match(hidden, /Shops started Nov 2.*?Withheld for privacy/);
+  assert.doesNotMatch(hidden, /11 of 25/);
+});
+
+test("weekly shipping cost compares only two disclosed consecutive payment weeks", async t => {
+  const { read, rows } = fixture(t);
+  const latest = async () => (await render({ read })).html.split("Weekly review")[1].split("</details>")[0]
+    .split("Paid orders with shipping at least 25% of item subtotal")[1].split("</div>")[0];
+  rows[0].shipping_bands = { high: 43 };
+  rows[1].shipping_bands = { high: 39 };
+  rows[2].shipping_bands = { high: 61 };
+  assert.match(await latest(), />43<.*Previous week · 39/);
+  rows[1].shipping_bands = { free: 18 };
+  const gap = await latest();
+  assert.match(gap, />43</);
+  assert.doesNotMatch(gap, /Previous week|61/);
+  rows[0].shipping_bands = null;
+  rows[1].shipping_bands = { high: 39 };
+  const hidden = await latest();
+  assert.match(hidden, /Withheld for privacy/);
+  assert.doesNotMatch(hidden, /Previous week|39|61/);
+});
+
+test("weekly buyer payments keep separate signup windows and never backfill withheld results", async t => {
+  const { read, rows, clock } = fixture(t);
+  const review = async () => (await render({ read })).html.split("Weekly review")[1].split("</details>")[0];
+  rows[4].early_buyers = { paid: 15, again: null };
+  rows[9].early_buyers = { paid: 25, again: 10 };
+  rows[8].early_buyers = { paid: 30, again: null };
+  const friday = Date.parse(rows[8].week_start) + 67 * day;
+  clock.mock.mockImplementation(() => friday - 1);
+  const before = await review();
+  assert.match(before, /First buyer payment.*Nov 2.*8, 2026 UTC.*15 of 45 \(33.3%\)/);
+  assert.match(before, /Paid again.*Sep 28.*Oct 4, 2026 UTC.*10 of 25 \(40%\)/);
+  assert.match(before, /split cart/);
+  clock.mock.mockImplementation(() => friday);
+  const withheld = await review();
+  assert.match(withheld, /Paid again.*Oct 5.*11, 2026 UTC.*Withheld/);
+  assert.doesNotMatch(withheld, /Sep 28|0 of 30/);
+  assert.doesNotMatch(withheld.split("Paid again")[1].split("</dd>")[0], /Withheld for privacy/);
+  rows[8].early_buyers.again = 12;
+  const released = await review();
+  assert.match(released, /Paid again.*12 of 30 \(40%\)/);
+  assert.doesNotMatch(released, /12 of 45|12 of 15/);
+  rows[4].early_buyers = null;
+  const partial = await review();
+  assert.match(partial, /First buyer payment.*Nov 2.*Withheld.*Paid again.*12 of 30/);
+  assert.equal(partial.match(/href="#early-buyers"/g)?.length, 2);
+});
+
+test("weekly setup uses only released channels for the latest start week", async t => {
+  const { read, rows } = fixture(t);
+  const setup = async () => (await render({ read })).html.split("Today’s setup for shops started ")[1].split("</details>")[0];
+  Object.assign(rows[1], { shops_started: 80, setup_now: { pickup: 40, shipping: 25 } });
+  const hidden = await setup();
+  assert.match(hidden, /Nov 30.*Dec 6.*withheld for privacy.*#shop-setup/);
+  assert.doesNotMatch(hidden, /of 80/);
+  Object.assign(rows[0], { shops_started: 60, setup_now: { shipping: 18, inventory: 20 } });
+  const partial = await setup();
+  assert.match(partial, /Shipping configured.*18 of 60.*Pickup only.*Withheld for privacy/);
+  assert.doesNotMatch(partial, /Shipping or pickup configured|22 of 60|of 80/);
+  rows[0].setup_now = { pickup: 10 };
+  const pickupOnly = await setup();
+  assert.match(pickupOnly, /Shipping configured.*Withheld for privacy.*Pickup only.*10 of 60/);
+  assert.doesNotMatch(pickupOnly, /Shipping or pickup configured/);
+  rows[0].setup_now = { shipping: 18, pickup: 10 };
+  assert.match(await setup(), /Shipping or pickup configured.*28 of 60 \(46\.7%\).*18 of 60.*10 of 60/);
+  const detail = (await render({ read })).html.split('aria-labelledby="shop-setup"')[1].split("</section>")[0];
+  assert.match(detail, /28 of 60 \(46\.7%\).*65 of 80 \(81\.3%\)/);
+  assert.doesNotMatch(detail, /65 of 60|28 of 80/);
+});
+
+test("weekly setup highlights only the largest disclosed help topics for this start week", async t => {
+  const { read, rows } = fixture(t);
+  const review = async () => (await render({ read })).html.split("Weekly review")[1].split("</details>")[0];
+  Object.assign(rows[1], { shops_started: 100, setup_now: { delivery: 80 } });
+  Object.assign(rows[0], { shops_started: 120, setup_now: {
+    inactive: 40, inventory: 18, payment: 18, listing: 11,
+  } });
+  const tied = await review();
+  assert.match(tied, /Shipping and pickup counts withheld.*Largest visible setup gaps/);
+  assert.match(tied, /Payment setup.*18 of 120 \(15%\).*Stock, options or price.*18 of 120 \(15%\)/);
+  assert.doesNotMatch(tied, /No public listing|Delivery setup|40 of 120|80 of 100|33 of 120/);
+  rows[0].setup_now = { shipping: 50, pickup: 20, delivery: 12 };
+  assert.match(await review(), /70 of 120.*Largest visible setup gap.*Delivery setup.*12 of 120/);
+  for (const setup of [null, { inactive: 40 }, { pickup: 20, shipping: 50 }]) {
+    rows[0].setup_now = setup;
+    assert.doesNotMatch(await review(), /Largest visible setup gap|Delivery setup/);
+  }
+});
+
+test("cached marketplace figures show their age consistently and never present an invalid reading as zero", async t => {
+  const now = Date.UTC(2027, 0, 1, 0, 3);
+  t.mock.method(Date, "now", () => now);
+  const show = async measuredAt => {
+    const { html, calls } = await render({
+      read: async () => ({ state: "disabled" }),
+      searches: async () => ({ state: "incomplete", start: Date.UTC(2026, 11, 21) }),
+      stats: { measuredAt, makers: 0, pieces: 321, members: 99, fulfilledOrders: 1 },
+    });
+    assert.equal(calls.filter(value => value === "public").length, 1);
+    return [html.split('aria-labelledby="snapshot"')[1].split("</section>")[0],
+      html.split("Weekly review")[1].split("</details>")[0]];
+  };
+  const [fresh, review] = await show(new Date(now - 299999).toISOString());
+  assert.match(fresh, /Dec 31, 2026.*23:58 UTC.*>321</);
+  assert.match(review, /Active shops.*23:58 UTC.*>0</);
+  assert.doesNotMatch(fresh + review, /Older snapshot/);
+  const [old, weekly] = await show(new Date(now - 300000).toISOString());
+  assert.match(old, /Older snapshot.*>321</);
+  assert.match(weekly, /Older snapshot.*Dec 31, 2026.*23:58 UTC.*>0</);
+  for (const invalid of [undefined, "not-a-date", "2026-02-30T00:00:00Z", new Date(now + 1).toISOString()]) {
+    const [totals, summary] = await show(invalid);
+    assert.match(totals, /temporarily unavailable/);
+    assert.match(summary, /Active shops.*Couldn’t load/);
+    assert.doesNotMatch(totals + summary, />321<|>0<|Invalid Date/);
+  }
+});
+
+test("weekly review separates cached supply and open refund orders from weekly populations", async t => {
+  t.mock.method(Date, "now", () => Date.UTC(2026, 11, 13, 3, 8));
+  const show = async (stats, report) => {
+    const { html, calls } = await render({
+      read: async () => ({ state: "disabled" }),
+      searches: async () => ({ state: "incomplete", start: Date.UTC(2026, 10, 30) }),
+      stats, workload: async () => report,
+    });
+    assert.equal(calls.filter(value => value === "public").length, 1);
+    return html.split("Latest readings")[1].split("</details>")[0];
+  };
+  const stats = { measuredAt: "2026-12-13T03:04:00Z", makers: 0 };
+  const current = await show(stats, { state: "available", measuredAt: Date.UTC(2026, 11, 13, 3, 8),
+    orders: 3, blocked: 1, cases: 1, makers: 1, other: 0, outsideQueue: 2, recordedCases: 1 });
+  assert.match(current, /#snapshot.*Active shops.*03:04 UTC.*>0</);
+  assert.match(current, /#refund-work.*Paid orders with open local refund work.*03:08 UTC.*>3</);
+  const missing = await show({ ...stats, makers: -1 }, { state: "unavailable" });
+  assert.equal(missing.match(/Couldn’t load/g)?.length, 2);
+  assert.doesNotMatch(await show(null, { state: "disabled" }), /refund-work|>0</);
+});
+
+test("weekly review keeps missing reports distinct and refuses to pool different weeks", async () => {
+  const read = async () => ({ state: "disabled" });
+  assert.doesNotMatch((await render({ read })).html, /Weekly review/);
+  const start = Date.UTC(2026, 11, 28);
+  const show = async delta => (await render({
+    read,
+    searches: async () => ({ state: "incomplete", start }),
+    quotes: async () => ({ state: "unavailable", start: start + delta }),
+  })).html.split("Weekly review")[1].split("</details>")[0];
+  const missing = await show(0);
+  assert.match(missing, /Dec 28, 2026.*Jan 3, 2027 UTC/);
+  assert.match(missing, /Incomplete week/);
+  assert.match(missing, /Couldn’t load/);
+  assert.doesNotMatch(missing, /#shops|0 of /);
+  const mismatch = await show(7 * day);
+  assert.match(mismatch, /different weeks/);
+  assert.doesNotMatch(mismatch, /<dl/);
+});
+
+test("hourly mail alerts stay actionable with idle, missing and recovered batches", async () => {
+  const start = Date.UTC(2026, 11, 12, 23, 30);
+  const sample = { start, end: start + 3600000, completed: 12, failed: 0, unfinished: 0,
+    missing: 0, unusable: 0, freshness: { latest: "reported", trailingGaps: 0 },
+    totals: { picked: 0 } };
+  const alerts = [
+    { label: "Stopped jobs", emailSignal: "stopped", count: 2 },
+    { label: "Delayed mail", emailSignal: "overdue", count: 3 },
+    { label: "Webhook events", emailSignal: "webhook", count: 4 },
+  ];
+  const show = async (batches, issues = alerts, state = "complete") => (await render({
+    read: async () => ({ state: "disabled" }), operations: async () => ({ state, started: start, issues }),
+    batches: async () => batches,
+  })).html;
+  for (const batches of [sample, null]) {
+    const html = await show(batches);
+    assert.match(html.split('aria-label="Work to review"')[1].split("</nav>")[0], /href="#email-batches".*retries stopped, overdue jobs, webhook alerts/);
+    const card = html.split('id="email-batches"')[1].split("</section>")[0];
+    assert.match(card, /Stopped jobs: 2.*Verify the original job and provider record/);
+    assert.match(card, /Delayed mail: 3.*oldest due jobs.*can miss delayed retries or stalled jobs/);
+    assert.match(card, /Webhook events: 4.*not a bounce count/);
+    assert.doesNotMatch(card, /No current hourly queue check/);
+  }
+  const stale = await show(sample, alerts, "stale");
+  assert.match(stale, /No current hourly queue check/);
+  assert.doesNotMatch(stale, /Stopped jobs: 2|Hourly email alerts/);
+  assert.doesNotMatch(stale.split('aria-label="Work to review"')[1].split("</nav>")[0], /retries stopped/);
+  const recovered = await show({ ...sample, failed: 1, completed: 11, latestFailedRun: start,
+    latestFailedAttempt: start + 2400000, totals: { picked: 1, sent: 0, failed: 1, capped: 0, deferred: 0, skipped: 0 } }, []);
+  assert.match(recovered, /href="#email-batches".*failed runs, failed attempts/);
+  assert.match(recovered, /Latest failed run · Dec 12.*23:30 UTC slot/);
+  assert.match(recovered, /Latest batch reporting failed attempts · Dec 13.*00:10 UTC slot/);
+  assert.doesNotMatch(recovered, /Hourly email alerts/);
+  assert.match(recovered, /A clean check can miss delayed retries or stalled jobs/);
+  assert.doesNotMatch(stale, /flagged no email issues/);
+});
+
+test("category listing types preserve request scope, Browse links and PIN gating", async () => {
+  const read = async () => ({state:"disabled"});
+  const categories = [
+    {key:"ART", label:"Art", listings:1, requests:3},
+    {key:"TOOLS", label:"Home & Office", listings:0, requests:2},
+  ];
+  const calls = [];
+  const coverage = async type => {
+    calls.push(type);
+    return {total:1,unassigned:0,namedRequests:5,requestsWithoutListings:2,categories};
+  };
+  const section = async (key, options = {}) => (await render({
+    read, coverage, search:{coverage:key}, ...options,
+  })).html.split('aria-labelledby="coverage-title"')[1].split("</section>")[0];
+  for (const [key,type,label] of [["stock","IN_STOCK","In stock"],["made","MADE_TO_ORDER","Made to order"]]) {
+    assert.equal((await render({access:false,read,coverage,search:{coverage:key}})).html,"PIN required");
+    assert.deepEqual(calls,[]);
+    const html = await section(key);
+    assert.deepEqual(calls.splice(0),[type]);
+    assert.ok(html.includes("Only listings marked “"+label+"” are counted"));
+    assert.ok(html.includes('/browse?category=ART&amp;type='+type));
+    assert.match(html,/href="\/commission\?category=TOOLS"/);
+    assert.match(html,/No match in this view/);
+    assert.match(html,/2 of 5 \(40%\)/);
+    assert.doesNotMatch(html,/Requests only|no public listings:/);
+    assert.equal(html.includes("zero units"),key==="stock");
+    const empty = await section(key,{coverage:async()=>({total:0,unassigned:0,namedRequests:0,requestsWithoutListings:0,categories:[]})});
+    assert.ok(empty.includes("No public listings marked “"+label+"” in Browse."));
+    assert.doesNotMatch(empty,/No public listings in Browse\.|NaN|Infinity/);
+    const failed = await section(key,{coverage:async()=>null});
+    assert.match(failed,/temporarily unavailable/);
+    assert.match(failed,/coverage=1#category-coverage/);
+  }
+  for(const bad of [["made","stock"],"MADE_TO_ORDER","toString"]) {
+    assert.match(await section(bad),/Check categories now/);
+  }
+  assert.deepEqual(calls,[]);
 });

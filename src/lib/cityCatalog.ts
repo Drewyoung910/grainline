@@ -54,6 +54,8 @@ export type CityLink = Readonly<{
   slug: string;
   name: string;
   state: string;
+  lat: number;
+  lng: number;
   parentMetroId: string | null;
 }>;
 
@@ -86,7 +88,10 @@ async function readCitiesWithPieces(): Promise<CityLink[]> {
   const counts = await mapWithConcurrency(candidates, 3, async (metro) =>
     (await cityLocationFilter(null, metro)).count);
   return [...tagged, ...candidates.filter((_, index) => hasPieces(counts[index]))]
-    .map(({ id, slug, name, state, parentMetroId }) => ({ id, slug, name, state, parentMetroId }))
+    .map(({ id, slug, name, state, parentMetroId, latitude, longitude }) => ({
+      id, slug, name, state, parentMetroId,
+      lat: Number(latitude.toFixed(2)), lng: Number(longitude.toFixed(2)),
+    }))
     .sort((left, right) => left.name.localeCompare(right.name) || left.slug.localeCompare(right.slug));
 }
 
@@ -95,7 +100,7 @@ async function readCitiesWithPieces(): Promise<CityLink[]> {
  * this for every list of city links, so a city never shows up with nothing in
  * it and never goes missing because its first piece was posted too early.
  */
-export const citiesWithPieces = unstable_cache(readCitiesWithPieces, ["cities-with-pieces-v1"], {
+export const citiesWithPieces = unstable_cache(readCitiesWithPieces, ["cities-with-pieces-v2"], {
   revalidate: 300,
   tags: ["footer-metros"],
 });

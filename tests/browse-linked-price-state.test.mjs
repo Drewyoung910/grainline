@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
+import * as areas from "../src/lib/searchAreas.ts";
+import * as display from "../src/lib/locationDisplay.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const root = process.env.BROWSE_LINKED_PRICE_SOURCE_ROOT ?? process.cwd();
@@ -40,6 +42,10 @@ async function render(query, { total = 0 } = {}) {
     "@/lib/listingPublicCatalogFilter": loadWithStubs(source("src/lib/listingPublicCatalogFilter.ts"), {
       "./textLength.ts": loadWithStubs(source("src/lib/textLength.ts")),
     }),
+    "@/lib/searchAreas": areas,
+    "@/lib/locationDisplay": display,
+    "@/lib/cityCatalog": { citiesWithPieces: async () => [area] },
+    "@/components/BrowseAreaPicker": { default: "area-picker" },
     "@/lib/popularTags": { getPopularListingTags: async () => [] },
     "@/lib/sellerRatingSummary": { getSellerRatingMap: async () => new Map() },
     "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: async () => [] },
@@ -128,4 +134,38 @@ test("linked price: unfiltered empty Browse retains its ordinary no-results expl
   const f = await render({}); assert.deepEqual(f.alerts, []);
   assert.equal(f.heading, "No pieces found"); assert.equal(f.chips.length, 0);
   assert.equal(f.calls.length, 2); assert.deepEqual(f.calls[0].filter, { sort: "newest" });
+});
+
+const area = { slug: "austin-tx", name: "Austin", state: "TX", lat: 0.12, lng: -0.24 };
+const nearby = { area: area.slug, lat: "0.12", lng: "-0.24", radius: "50" };
+for (const total of [0, 2]) {
+  test("a verified city can be changed or removed even with " + total + " results", async () => {
+    const f = await render({
+      ...nearby, q: "tray", type: "IN_STOCK", max: "49.95", tag: ["oak", "maple"], sort: "newest", view: "list",
+    }, { total });
+    assert.equal(f.calls[0].filter.locationLat, 0.12);
+    const location = f.chips.find(node => node.props.removeKeys.includes("lat"));
+    assert.equal(location.props.label, "Shops within 50 mi of Austin, TX");
+    assert.deepEqual(location.props.removeKeys, ["lat", "lng", "radius", "area"]);
+    const params = new URL(location.props.href, "https://example.test").searchParams;
+    for (const key of ["lat", "lng", "radius", "area", "page"]) assert.equal(params.has(key), false);
+    assert.deepEqual(params.getAll("tag"), ["oak", "maple"]);
+    assert.equal(params.get("q"), "tray");
+    assert.equal(params.get("max"), "49.95");
+    assert.equal(params.get("type"), "IN_STOCK");
+    assert.equal(params.get("sort"), "newest");
+    assert.equal(params.get("view"), "list");
+    const other = f.chips.find(node => node.props.removeKeys.includes("max"));
+    assert.equal(new URL(other.props.href, "https://example.test").searchParams.get("area"), area.slug);
+    assert.equal(nodes(f.tree).filter(node => node.type === "area-picker").length, 1);
+  });
+}
+test("label only a verified center and use the actual chosen distance", async () => {
+  for (const changes of [{ area: undefined }, { area: "unknown" }, { lat: "0.4" }, { lng: "1" }]) {
+    const f = await render({ ...nearby, ...changes });
+    const chip = f.chips.find(node => node.props.removeKeys.includes("lat"));
+    assert.equal(chip.props.label, "Within 50 mi");
+  }
+  const f = await render({ ...nearby, radius: "25" });
+  assert.equal(f.chips.find(node => node.props.removeKeys.includes("lat")).props.label, "Shops within 25 mi of Austin, TX");
 });

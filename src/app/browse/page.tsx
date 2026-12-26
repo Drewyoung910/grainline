@@ -23,7 +23,9 @@ import FlipList from "@/components/FlipList";
 import RecentlyViewed from "@/components/RecentlyViewed";
 import GuildBadge from "@/components/GuildBadge";
 import ListingCard from "@/components/ListingCard";
-import { citiesWithPieces } from "@/lib/cityCatalog";
+import { citiesWithPieces, type CityLink } from "@/lib/cityCatalog";
+import { publicAreas } from "@/lib/searchAreas";
+import BrowseAreaPicker from "@/components/BrowseAreaPicker";
 import { formatCityState } from "@/lib/locationDisplay";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
@@ -64,6 +66,7 @@ import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 import { ChevronRight } from "@/components/icons";
 
 const PAGE_SIZE = 24;
+const BROWSE_MAX_PAGE = 500;
 const MAX_SHIPS_WITHIN_DAYS = 365;
 const MAX_BROWSE_RADIUS_MILES = 500;
 
@@ -81,6 +84,7 @@ type Search = {
   lat?: string;
   lng?: string;
   radius?: string;
+  area?: string;
   view?: string;
 };
 
@@ -122,7 +126,7 @@ export async function generateMetadata({
   const sp = firstSearchParams(await searchParams);
   const q = normalizeSearchQueryParameter(sp.q, 200);
   const categoryFilter = normalizeBrowseCategory(sp.category);
-  let page = parseBoundedPositiveIntParam(sp.page, 1, 500);
+  let page = parseBoundedPositiveIntParam(sp.page, 1, BROWSE_MAX_PAGE);
   const hasTags = Boolean(sp.tag);
   const hasIndexBlockingFilters = Boolean(
     q ||
@@ -245,7 +249,7 @@ async function BrowseContent({
     10,
   );
 
-  const pageNum = parseBoundedPositiveIntParam(sp.page, 1, 500);
+  const pageNum = parseBoundedPositiveIntParam(sp.page, 1, BROWSE_MAX_PAGE);
 
   // New filters
   const categoryFilter = normalizeBrowseCategory(sp.category);
@@ -262,7 +266,18 @@ async function BrowseContent({
   const lngFilter = parseBoundedDecimalParam(sp.lng, -180, 180);
   const radiusFilter = parseBoundedDecimalParam(sp.radius, 1, MAX_BROWSE_RADIUS_MILES);
   const hasLocationFilter = latFilter !== null && lngFilter !== null && radiusFilter !== null;
-  const popularTags = await getPopularListingTags(q ? 200 : 12);
+  const [popularTags, metros] = await Promise.all([
+    getPopularListingTags(q ? 200 : 12),
+    browseCities(),
+  ]);
+  // The optional slug is display metadata. The existing location filter
+  // alone controls catalog results. Never infer a city from a device point.
+  const areas = metros?.length ? publicAreas(metros) : [];
+  const selectedArea = hasLocationFilter && sp.area
+    ? areas.find(area => area.slug === sp.area && area.lat === latFilter && area.lng === lngFilter)
+    : undefined;
+  const areaName = selectedArea && formatCityState(selectedArea.name, selectedArea.state);
+  const areaPicker = areas.length > 0 && <BrowseAreaPicker areas={areas} />;
 
   const minCents = parseMoneyInputToCents(min);
   const maxCents = parseMoneyInputToCents(max);
@@ -325,7 +340,7 @@ async function BrowseContent({
       PAGE_SIZE,
     );
   const total = catalogPage.total;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const totalPages = Math.min(BROWSE_MAX_PAGE, Math.max(1, Math.ceil(total / PAGE_SIZE)));
   const clampedPage = Math.min(Math.max(pageNum, 1), totalPages);
   if (total > 0 && clampedPage !== pageNum) {
     catalogPage = await listingPublicCatalogPage(
@@ -364,6 +379,7 @@ async function BrowseContent({
       p.set("lat", String(latFilter));
       p.set("lng", String(lngFilter));
       p.set("radius", String(radiusFilter));
+      if (selectedArea) p.set("area", selectedArea.slug);
     }
     for (const t of selectedTags) p.append("tag", t);
     if (view !== "grid") p.set("view", view);
@@ -387,6 +403,7 @@ async function BrowseContent({
       p.set("lat", String(latFilter));
       p.set("lng", String(lngFilter));
       p.set("radius", String(radiusFilter));
+      if (selectedArea) p.set("area", selectedArea.slug);
     }
     for (const t of selectedTags) p.append("tag", t);
     if (view !== "grid") p.set("view", view);
@@ -418,6 +435,7 @@ async function BrowseContent({
       : appliedMaxLabel
         ? `Under ${appliedMaxLabel}`
         : "";
+  const locationKeys = ["lat", "lng", "radius", "area"];
   const activeFilterChips: Array<{ key: string; label: string; href: string; removeKeys: string[]; removeTag?: string }> = [
     ...(categoryFilter
       ? [{ key: "category", label: CATEGORY_LABELS[categoryFilter] ?? categoryFilter, href: browseHrefWithout(["category"]), removeKeys: ["category"] }]
@@ -432,7 +450,11 @@ async function BrowseContent({
       ? [{ key: "rating", label: `${ratingFilter}+ stars`, href: browseHrefWithout(["rating"]), removeKeys: ["rating"] }]
       : []),
     ...(hasLocationFilter
-      ? [{ key: "location", label: `Within ${radiusFilter} mi`, href: browseHrefWithout(["lat", "lng", "radius"]), removeKeys: ["lat", "lng", "radius"] }]
+      ? [{
+          key: "location",
+          label: areaName ? `Shops within ${radiusFilter} mi of ${areaName}` : `Within ${radiusFilter} mi`,
+          href: browseHrefWithout(locationKeys), removeKeys: locationKeys,
+        }]
       : []),
     ...(priceChipLabel
       ? [{ key: "price", label: priceChipLabel, href: browseHrefWithout(["min", "max"]), removeKeys: ["min", "max"] }]
@@ -445,7 +467,7 @@ async function BrowseContent({
       removeTag: tag,
     })),
   ];
-  const clearFilterKeys = ["category", "type", "ships", "rating", "lat", "lng", "radius", "min", "max", "tag"];
+  const clearFilterKeys = ["category", "type", "ships", "rating", ...locationKeys, "min", "max", "tag"];
   const clearFiltersHref = browseHrefWithout(clearFilterKeys);
   const activeFiltersRow = activeFilterChips.length > 0 && (
     <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
@@ -486,6 +508,9 @@ async function BrowseContent({
             <> · {activeFilterCount} filter{activeFilterCount !== 1 ? "s" : ""} active</>
           )}
           {totalPages > 1 && <span className="sr-only">. Page {clampedPage} of {totalPages}.</span>}
+          {total > BROWSE_MAX_PAGE * PAGE_SIZE && (
+            <> · Showing the first {(BROWSE_MAX_PAGE * PAGE_SIZE).toLocaleString("en-US")}. Narrow your search to see more.</>
+          )}
         </>
       )}
     </p>
@@ -513,10 +538,10 @@ async function BrowseContent({
     return (
       <div className="bg-[#F7F5F0] min-h-[100svh]">
       <main className="p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto">
-        <MobileFilterBar popularTags={visiblePopularTags} />
+        <MobileFilterBar popularTags={visiblePopularTags} areaName={areaName} />
         <div className="flex flex-col md:flex-row gap-4 md:gap-6 md:items-start">
           <div className="self-start">
-            <FilterSidebar popularTags={visiblePopularTags} />
+            <FilterSidebar popularTags={visiblePopularTags} areaName={areaName} />
           </div>
           <div className="flex-1 min-w-0 space-y-8">
             <div className="space-y-2">
@@ -531,6 +556,7 @@ async function BrowseContent({
               </p>
             </div>
 
+            {areaPicker}
             {activeFiltersRow}
 
             {visiblePopularTags.length > 0 && (
@@ -712,11 +738,11 @@ async function BrowseContent({
   return (
     <div className="bg-[#F7F5F0] min-h-[100svh]">
     <main className="p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto">
-      <MobileFilterBar popularTags={visiblePopularTags} />
+      <MobileFilterBar popularTags={visiblePopularTags} areaName={areaName} />
       <div className="flex flex-col md:flex-row gap-4 md:gap-6 md:items-start">
         {/* Left sidebar */}
         <div className="self-start">
-          <FilterSidebar popularTags={visiblePopularTags} />
+          <FilterSidebar popularTags={visiblePopularTags} areaName={areaName} />
         </div>
 
         {/* Main content */}
@@ -756,6 +782,7 @@ async function BrowseContent({
             </div>
           </div>
 
+          {areaPicker}
           {activeFiltersRow}
 
           {/* Listings */}
@@ -791,14 +818,21 @@ async function BrowseContent({
       </div>
 
       {/* Browse by city */}
-      <BrowseByCity />
+      <BrowseByCity metros={metros} />
     </main>
     </div>
   );
 }
 
-async function BrowseByCity() {
-  const metros = await citiesWithPieces().catch(() => []);
+async function browseCities(): Promise<CityLink[]> {
+  try {
+    return await citiesWithPieces();
+  } catch {
+    return [];
+  }
+}
+
+function BrowseByCity({ metros }: { metros: CityLink[] }) {
 
   if (metros.length === 0) return null;
 

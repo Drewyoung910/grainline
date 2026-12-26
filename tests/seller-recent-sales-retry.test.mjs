@@ -15,10 +15,11 @@ function nodes(tree) {
   return tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 }
 
-function fixture(t, { rangeReport = false } = {}) {
+function fixture(t, { rangeReport = false, query = "" } = {}) {
   // Exercise one effect at a time. The child is taken from the page's JSX.
   const react = { useState: initial => [initial], useEffect() {} };
   const Page = loadWithStubs("src/app/dashboard/analytics/page.tsx", {
+    "next/navigation": { useSearchParams: () => new URLSearchParams(query) },
     react, "next/link": { default: "a" },
     "@/lib/orderTotals": loadWithStubs("src/lib/orderTotals.ts"),
     "@/lib/money": loadWithStubs("src/lib/money.ts"),
@@ -223,4 +224,47 @@ test("the main report's setup gate still hides Recent Sales", async t => {
   assert.match(text(setup), /Connect Stripe to start accepting orders/);
   assert.doesNotMatch(text(setup), /Try again/);
   assert.ok(!nodes(setup).some(node => node.type.name === "RecentSales"));
+});
+
+test("Full analytics opens the Workshop range and defaults to last30 on missing or ambiguous input", async t => {
+  for (const [query, expected] of [
+    ["range=today", "today"], ["range=last7", "last7"], ["range=alltime", "alltime"],
+    ["", "last30"], ["range=other", "last30"], ["range=week&range=last7", "last30"],
+  ]) {
+    await t.test(query || "default", inner => {
+      const f = fixture(inner, { rangeReport: true, query });
+      assert.equal(f.requests[0].url, "/api/seller/analytics?range=" + expected);
+      assert.equal(nodes(f.render()).find(node => node.props.label === "Date range").props.value, expected);
+      assert.equal(f.requests.length, 1);
+    });
+  }
+});
+
+test("a changed ranking withholds the mismatch and offers a refresh of the current range", async t => {
+  const f = fixture(t, { rangeReport: true });
+  const response = report("last30", 2000);
+  response.topListings = [{ id: "changed", title: "Do not show", totalRevenueCents: 2100, unitsSold: 1 }];
+  f.requests[0].resolve(Response.json(response));
+  await settle();
+  const changed = f.render();
+  assert.doesNotMatch(text(changed), /Do not show/);
+  nodes(changed).find(node => node.props.children === "Refresh ranking").props.onClick();
+  f.render();
+  assert.equal(f.requests[1].url, "/api/seller/analytics?range=last30");
+  assert.equal(f.requests[1].cache, "no-store");
+});
+
+test("Recent sales compare dates in UTC without reloading the all-date report on range changes", async t => {
+  const f = fixture(t, { rangeReport: true });
+  const child = () => nodes(f.render()).find(node => node.type.name === "RecentSales");
+  const key = child().key;
+  selectRange(f, "yesterday");
+  f.render();
+  f.requests[1].resolve(Response.json({ ...report("yesterday", 2000), endDate: "2026-12-31T00:00:00Z" }));
+  await settle();
+  assert.equal(child().key, key);
+  assert.deepEqual(child().props.dates, { start: Date.parse("2026-12-30"), end: Date.parse("2026-12-31") - 1 });
+  nodes(f.render()).find(node => node.props.children === "Refresh analytics").props.onClick();
+  assert.notEqual(child().key, key);
+  assert.equal(f.requests[2].url, "/api/seller/analytics?range=yesterday");
 });

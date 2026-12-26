@@ -192,9 +192,9 @@ describe("seller operational route hardening", () => {
     assert.match(analytics, /sellerOwnerCore\(me\.id\)/);
     assert.match(analytics, /const sellerId = sellerProfile\.sellerProfileId/);
     assert.match(analytics, /accountAccessErrorResponse\(err\)/);
-    assert.match(analytics, /const profileViewAggPromise = prisma\.sellerProfileViewDaily\.aggregate\(\{/);
+    assert.match(analytics, /const profileViewAggPromise = range === "alltime"\s*\? Promise\.resolve\(sellerPrivate\.profileViews\)\s*: prisma\.sellerProfileViewDaily\.aggregate\(\{/);
     assert.match(analytics, /where: \{ sellerProfileId: sellerId, date: dailyRowDateRange \}/);
-    assert.match(analytics, /const profileVisits =\s*range === "alltime" \? sellerPrivate\.profileViews : profileViewAgg\._sum\.views \?\? 0/s);
+    assert.match(analytics, /\.then\(row => row\._sum\.views \?\? 0\)/s);
 
     const sellerProfileView = source("src/app/api/seller/[id]/view/route.ts");
     assert.match(sellerProfileView, /function todayUtcBucket\(\)/);
@@ -216,7 +216,8 @@ describe("seller operational route hardening", () => {
   });
 
   it("keeps seller analytics labels clean while preserving UTC bucket math", () => {
-    const page = source("src/app/dashboard/analytics/page.tsx");
+    const page = source("src/lib/metricsState.ts");
+    assert.match(source("src/app/dashboard/analytics/page.tsx"), /sellerAnalyticsRanges\.map/);
 
     assert.match(page, /label: "Today"/);
     assert.match(page, /label: "Yesterday"/);

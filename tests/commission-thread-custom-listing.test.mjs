@@ -136,3 +136,10 @@ test("a time hint can locate a page but cannot choose a different ID or expand t
   assert.doesNotMatch(await legacy.render({ requestId: commission.id }), /Different shelf|Original desk/);
   assert.deepEqual(legacy.reads, [["recent", "maker", "thread", 200]]);
 });
+
+test("custom listing recovery sends old failed-delivery links to drafts after checking the participants", async () => {
+  const { render, reads } = listingFixture([commission]);
+  await assert.rejects(render({ readyLink: "unavailable" }), { message: "/dashboard/listings?status=draft" });
+  await assert.rejects(render({ readyLink: "unavailable", buyerId: "other" }), { message: "/dashboard" });
+  assert.deepEqual(reads, []);
+});

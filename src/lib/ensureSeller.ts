@@ -10,7 +10,7 @@ import {
   sanitizeUserName,
 } from "@/lib/sanitize";
 
-// A stale settings form must never bootstrap a shop on a different account.
+// A stale form must never bootstrap a shop on a different account.
 // The expected ID is a precondition only. The owner read uses session identity.
 export async function existingSellerForEdit(clerkId: string, expected: unknown) {
   if (typeof expected !== "string" || !expected) return null;
@@ -18,7 +18,13 @@ export async function existingSellerForEdit(clerkId: string, expected: unknown) 
   if (!actor || actor.banned || actor.deletedAt) return null;
   const shop = await sellerOwnerCore(actor.id);
   if (shop?.sellerProfileId !== expected) return null;
-  return { id: shop.sellerProfileId, userId: actor.id, vacationMode: shop.vacationMode };
+  return {
+    id: shop.sellerProfileId,
+    userId: actor.id,
+    vacationMode: shop.vacationMode,
+    displayName: shop.displayName,
+    chargesEnabled: shop.chargesEnabled,
+  };
 }
 
 export async function ensureSeller() {

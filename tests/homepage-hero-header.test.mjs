@@ -122,7 +122,7 @@ describe("homepage hero and header contracts", () => {
     assert.match(header, /left-3 right-3 top-\[calc\(100%\+0\.5rem\)\]/);
     assert.match(header, /inside: \[mobileSearchPopupRef, mobileSearchTriggerRef\],\s+onOutsidePress: closeMobileSearch/);
     assert.match(header, /searchClosing \? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"/);
-    assert.match(header, /<SearchBar autoFocus tone="solid" \/>/);
+    assert.match(header, /<SearchBar autoFocus tone="solid" onNavigate=\{closeMobileSearch\} \/>/);
     // Sticky elements and actual anchor targets clear the pinned header
     // without making focus inside the pinned header scroll the root page.
     assert.match(globals, /--site-header-h: 4rem;/);

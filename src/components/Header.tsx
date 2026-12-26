@@ -324,9 +324,8 @@ export default function Header() {
   }, [signOut, closeDrawer]);
 
   // Close drawer and search on navigation (instant — new page context).
-  // Clearing the search box also changes the URL query; that must leave the
-  // mobile search open with focus in it, so only a new non-empty query (a
-  // submitted search) or a new page closes it.
+  // Clear and a selection can both leave Browse without a search term.
+  // SearchBar dismisses the popup on selection. Clear keeps focus in the box.
   const lastHeaderPathRef = React.useRef(pathname);
   React.useEffect(() => {
     const pageChanged = lastHeaderPathRef.current !== pathname;
@@ -757,7 +756,7 @@ export default function Header() {
               searchClosing ? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"
             }`}
           >
-            <SearchBar autoFocus tone="solid" />
+            <SearchBar autoFocus tone="solid" onNavigate={closeMobileSearch} />
           </div>
         </>
       )}

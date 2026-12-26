@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as areas from "../src/lib/searchAreas.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as recent from "../src/lib/recentSearches.ts";
 import * as smart from "../src/lib/smartSearch.ts";
@@ -19,13 +20,13 @@ function nodes(tree) {
 
 // Run the real SearchBar handlers, parser and request reader with a local clock,
 // deferred fetches and a small hook lifecycle, as in the blog search tests.
-function fixture(t, { mobile = false, history = false, pathname = "/browse" } = {}) {
+function fixture(t, { mobile = false, history = false, pathname = "/browse", search = "", onNavigate } = {}) {
   const previous = { window: globalThis.window, document: globalThis.document };
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const stored = new Map(), pending = [], pushed = [];
   globalThis.window = Object.assign(new EventTarget(), {
     setTimeout, clearTimeout,
-    location: { search: "" },
+    location: { search },
     localStorage: {
       getItem: key => stored.get(key) ?? null,
       setItem: (key, value) => stored.set(key, value),
@@ -81,7 +82,9 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse" } = 
   const SearchBar = loadWithStubs("src/components/SearchBar.tsx", {
     react: hooks,
     "next/navigation": { usePathname: () => pathname, useRouter: () => ({ push: url => pushed.push(url) }) },
+    "@/components/SearchParamsListener": { default: "query-listener" },
     "@/hooks/useUnsavedChangesGuard": guard,
+    "@/lib/searchAreas": areas,
     "@/lib/smartSearch": smart, "@/lib/recentSearches": recent,
     "@/lib/searchSuggestionPresentation": presentation, "@/lib/searchSuggestionResults": results,
     "@/lib/searchSuggestionState": requests, "@/lib/localAccountState": { LOCAL_ACCOUNT_STATE_CLEARED_EVENT },
@@ -92,7 +95,7 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse" } = 
       assert.ok(++turns < 15, "effects must converge");
       cursor = 0;
       dirty = false;
-      tree = nodes(SearchBar({ autoFocus: mobile }));
+      tree = nodes(SearchBar({ autoFocus: mobile, onNavigate }));
       while (effects.length) effects.shift()();
     } while (dirty);
   }
@@ -103,9 +106,17 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse" } = 
   render();
   return {
     input, role, pushed, pending, render, guard,
+    clear() { tree.find(node => node.props["aria-label"] === "Clear search").props.onClick(); render(); },
     change(value) { input().onChange({ target: { value } }); render(); },
     key(key) { input().onKeyDown({ key, nativeEvent: {}, preventDefault() {} }); render(); },
     tick(ms) { t.mock.timers.tick(ms); render(); },
+    navigate(href, { popstate = false } = {}) {
+      window.location = new URL(href, "https://grainline.test");
+      pathname = window.location.pathname;
+      if (popstate) window.dispatchEvent(new Event("popstate"));
+      tree.find(node => node.type === "query-listener").props.onChange(window.location.searchParams.toString());
+      render();
+    },
     async answer(data) {
       const request = pending.shift();
       if (data instanceof Error) request.reject(data);
@@ -148,6 +159,63 @@ for (const action of ["enter", "submit", "smart", "pointer"]) {
   });
 }
 
+for (const [action, expected] of [
+  ["enter", "/browse?max=50&type=IN_STOCK"],
+  ["smart", "/browse?max=50&type=IN_STOCK"],
+  ["literal", "/browse?q=under%2050%20in%20stock"],
+  ["same query", "/browse?q=walnut"],
+]) {
+  test(`phone search dismisses after ${action} even without a new query`, t => {
+    let dismissals = 0;
+    const f = fixture(t, { mobile: true, search: "?q=walnut", onNavigate: () => dismissals++ });
+    if (action !== "same query") f.change("under 50 in stock");
+    if (action === "smart") f.key("ArrowUp");
+    if (action === "literal") f.key("ArrowDown");
+    f.key("Enter");
+    assert.deepEqual(f.pushed, [expected]);
+    assert.equal(dismissals, 1);
+  });
+}
+
+for (const action of ["pointer", "keyboard"]) {
+  test(`phone search dismisses only after an accepted category choice by ${action}`, async t => {
+    let allowed = false, dismissals = 0;
+    const f = fixture(t, { mobile: true, onNavigate: () => dismissals++ });
+    window.history = { state: null };
+    window.confirm = () => allowed;
+    f.guard.useUnsavedChangesGuard({ isDirty: () => true, message: "Discard this draft?" });
+    f.change("furn");
+    f.tick(150);
+    await f.answer({ categories: [{ value: "FURNITURE", label: "Furniture" }] });
+    if (action === "keyboard") f.key("ArrowUp");
+    const choose = () => {
+      if (action === "keyboard") f.key("Enter");
+      else f.role("option").at(-1).children.props.onMouseDown({ preventDefault() {} });
+    };
+    choose();
+    assert.deepEqual(f.pushed, []);
+    assert.equal(dismissals, 0);
+    assert.equal(f.input().value, "furn");
+    assert.equal(f.input()["aria-expanded"], true);
+    allowed = true;
+    choose();
+    assert.deepEqual(f.pushed, ["/browse?category=FURNITURE"]);
+    assert.equal(dismissals, 1);
+  });
+}
+
+test("Clear keeps phone search open when the remaining URL is a category", t => {
+  let dismissals = 0;
+  const f = fixture(t, {
+    mobile: true, search: "?q=walnut&category=KITCHEN", onNavigate: () => dismissals++,
+  });
+  f.clear();
+  assert.deepEqual(f.pushed, ["/browse?category=KITCHEN"]);
+  assert.equal(dismissals, 0);
+  assert.equal(f.input().value, "");
+  assert.equal(f.input()["aria-expanded"], true);
+});
+
 test("a later refusal leaves every draft protected", t => {
   const f = fixture(t, { pathname: "/dashboard/blog/new" });
   window.history = { state: null };
@@ -184,6 +252,64 @@ for (const [outcome, reply] of Object.entries({ matches, empty: {}, partial: { p
   }
 }
 
+test("a delayed Browse submission keeps newer typing, selection and suggestions", async t => {
+  const f = fixture(t);
+  f.change("oak tray");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20tray"]);
+  f.change(term);
+  f.key("ArrowUp");
+  f.tick(150);
+  f.navigate(f.pushed[0]);
+  assert.equal(f.input().value, term);
+  assert.equal(f.input()["aria-expanded"], true);
+  assert.equal(f.pending[0].signal.aborted, false);
+  await f.answer(matches);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20tray", filtered]);
+  f.navigate(filtered);
+  assert.equal(f.input().value, "walnut desk");
+  assert.equal(f.input()["aria-expanded"], false);
+});
+
+test("typing while Clear removes q survives the category-only URL", t => {
+  const f = fixture(t, { mobile: true, search: "?q=oak&category=KITCHEN" });
+  f.clear();
+  f.change("walnut");
+  f.navigate(f.pushed[0]);
+  assert.equal(f.input().value, "walnut");
+  assert.equal(f.input()["aria-expanded"], true);
+});
+
+test("Back to the pending URL and Forward both restore the history entry", t => {
+  const f = fixture(t);
+  f.navigate("/browse?q=oak");
+  f.navigate("/browse?q=pine");
+  f.change("oak");
+  f.key("Enter");
+  f.change("walnut");
+  f.tick(150);
+  f.navigate(f.pushed[0], { popstate: true });
+  assert.equal(f.input().value, "oak");
+  assert.equal(f.input()["aria-expanded"], false);
+  assert.equal(f.pending[0].signal.aborted, true);
+  f.navigate("/browse?q=pine", { popstate: true });
+  assert.equal(f.input().value, "pine");
+});
+
+test("a different Browse destination supersedes the pending search", t => {
+  const f = fixture(t);
+  f.change("oak");
+  f.key("Enter");
+  f.change("walnut");
+  f.navigate("/browse?q=oak&category=FURNITURE");
+  assert.equal(f.input().value, "oak");
+  assert.equal(f.input()["aria-expanded"], false);
+  f.change("pine");
+  f.navigate(f.pushed[0]);
+  assert.equal(f.input().value, "oak");
+});
+
 test("a new query retires the old choice and ignores its late response", async t => {
   const f = fixture(t);
   f.change("oak");
@@ -210,7 +336,8 @@ test("clearing account state retires a selected suggestion and its pending reque
 });
 
 test("clearing recent searches stays on the page without asking to discard a draft", t => {
-  const f = fixture(t, { history: true, pathname: "/dashboard/blog/new" });
+  let dismissals = 0;
+  const f = fixture(t, { history: true, pathname: "/dashboard/blog/new", onNavigate: () => dismissals++ });
   window.history = { state: null };
   let prompts = 0;
   window.confirm = () => { prompts++; return false; };
@@ -219,6 +346,7 @@ test("clearing recent searches stays on the page without asking to discard a dra
   f.key("ArrowDown");
   f.key("Enter");
   assert.equal(prompts, 0);
+  assert.equal(dismissals, 0);
   assert.deepEqual(recent.loadRecentSearches(), []);
   assert.deepEqual(f.pushed, []);
 });
@@ -304,4 +432,86 @@ test("typed actions stay ahead of loading feedback on mobile", async t => {
   assert.deepEqual(f.role("option").slice(0, 2).map(option => option.id), ids);
   assert.equal(f.role("option").length, 3);
   assert.equal(f.role("status").length, 0);
+});
+
+for (const [text, target] of [
+  ["walnut desk not in stock", "/browse?q=walnut%20desk%20not%20in%20stock"],
+  ["lamp under $50", "/browse?max=50&q=lamp"],
+  ["No knots walnut table under $400", "/browse?max=400&q=No+knots+walnut+table"],
+  ["table or desk under $500", "/browse?max=500&q=table+or+desk"],
+  ["under $900 free shipping", "/browse?max=900&q=free+shipping"],
+  ["lamp made to order", "/browse?type=MADE_TO_ORDER&q=lamp"],
+]) {
+  test("Enter and recent search agree for " + text, t => {
+    const f = fixture(t);
+    f.change(text);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, [target]);
+    assert.deepEqual(recent.loadRecentSearches()[0], { term: text, href: target });
+  });
+}
+
+const austin = { slug: "austin-tx", name: "Austin", state: "TX", lat: 0.12, lng: -0.24 };
+const areaTerm = "walnut bowl under $49.95 in stock in Austin";
+for (const mobile of [false, true]) {
+  test("explicit city starts fresh and keeps typed constraints " + (mobile ? "phone" : "desktop"), async t => {
+    let dismissals = 0;
+    const f = fixture(t, {
+      mobile, search: "?q=old&category=TOYS&min=3&tag=old&lat=1&lng=2&radius=10&page=3",
+      onNavigate: () => dismissals++,
+    });
+    f.change(areaTerm);
+    f.tick(150);
+    await f.answer({ areas: [austin] });
+    const options = f.role("option");
+    assert.equal(options.length, 3);
+    if (mobile) options[2].children.props.onMouseDown({ preventDefault() {} });
+    else {
+      f.key("ArrowUp");
+      assert.equal(f.input()["aria-activedescendant"], options[2].id);
+      f.key("Enter");
+    }
+    assert.equal(dismissals, 1);
+    assert.equal(f.pushed.length, 1);
+    const destination = new URL(f.pushed[0], "https://grainline.test");
+    assert.equal(destination.pathname, "/browse");
+    assert.deepEqual(Object.fromEntries(destination.searchParams), {
+      q: "walnut bowl", max: "49.95", type: "IN_STOCK", lat: "0.12", lng: "-0.24",
+      radius: "50", area: austin.slug,
+    });
+    assert.deepEqual(recent.loadRecentSearches(), []);
+  });
+}
+for (const literal of [false, true]) {
+  test("city suggestion leaves " + (literal ? "the literal row" : "ordinary Enter") + " intact", async t => {
+    const f = fixture(t);
+    const input = literal ? areaTerm : "coat rack in Austin";
+    f.change(input);
+    f.tick(150);
+    if (literal) f.key("ArrowDown");
+    await f.answer({ areas: [austin] });
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=" + encodeURIComponent(input)]);
+  });
+}
+test("a city cannot override a declined draft or survive new typing", async t => {
+  const f = fixture(t, { pathname: "/dashboard/blog/new" });
+  window.history = { state: null };
+  let prompts = 0;
+  window.confirm = () => { prompts++; return false; };
+  f.guard.useUnsavedChangesGuard({ isDirty: () => true, message: "Discard?" });
+  f.change(areaTerm);
+  f.tick(150);
+  await f.answer({ areas: [austin] });
+  assert.equal(f.role("option").length, 3);
+  f.key("ArrowUp");
+  f.key("Enter");
+  assert.equal(prompts, 1);
+  assert.deepEqual(f.pushed, []);
+  assert.deepEqual(recent.loadRecentSearches(), []);
+  f.change("stool");
+  assert.equal(f.role("option").length, 1);
+  f.tick(150);
+  await f.answer({ areas: [austin] });
+  assert.equal(f.role("option").length, 1);
 });

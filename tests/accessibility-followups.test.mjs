@@ -212,7 +212,7 @@ describe("accessibility follow-ups", () => {
     assert.match(filters, /<legend className=\{legendClass\}>Near location<\/legend>/);
     assert.match(filters, /htmlFor=\{`\$\{baseId\}-min`\}/);
     assert.match(filters, /htmlFor=\{`\$\{baseId\}-max`\}/);
-    assert.match(filters, /role="group" aria-label="Distance from you"/);
+    assert.match(filters, /role="group" aria-label=\{cityName \? "Distance from " \+ cityName : "Distance from you"\}/);
     // The availability toggle is a keyboard radiogroup.
     const segmented = source("src/components/SegmentedControl.tsx");
     assert.match(segmented, /role=\{linkMode \? "group" : "radiogroup"\}/);
@@ -234,7 +234,7 @@ describe("accessibility follow-ups", () => {
     assert.match(mobileFilters, /htmlFor=\{`\$\{baseId\}-mobile-min`\}/);
     assert.match(mobileFilters, /htmlFor=\{`\$\{baseId\}-mobile-max`\}/);
     assert.match(mobileFilters, /<legend className=\{filterLegendClass\}>Near location<\/legend>/);
-    assert.match(mobileFilters, /role="group" aria-label="Distance from you"/);
+    assert.match(mobileFilters, /role="group" aria-label=\{cityName \? "Distance from " \+ cityName : "Distance from you"\}/);
   });
 
   it("gives listing type and variant editor controls machine-readable labels", () => {

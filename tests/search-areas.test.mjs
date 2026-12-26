@@ -1,0 +1,157 @@
+import test from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as areaTools from "../src/lib/searchAreas.ts";
+import * as display from "../src/lib/locationDisplay.ts";
+import * as pending from "../src/lib/browsePendingQuery.ts";
+import assert from "node:assert/strict";
+const { areaChoices, selectedAreaHref } = areaTools;
+const { editBrowseQuery, browseQueryHref } = pending;
+import { parseBoundedDecimalParam } from "../src/lib/queryParams.ts";
+import { rememberRecentSearch } from "../src/lib/recentSearches.ts";
+import { normalizeSearchSuggestionQuery } from "../src/lib/searchSuggestionState.ts";
+
+// Public place labels only. All points are invented test numbers.
+const areas = [
+  { slug: "austin-tx", name: "Austin", state: "TX", lat: 0.123, lng: -0.237 },
+  { slug: "round-rock-tx", name: "Round Rock", state: "Texas", lat: 0, lng: 0 },
+  { slug: "portland-or", name: "Portland", state: "OR", lat: 0.2, lng: 0.2 },
+  { slug: "portland-me", name: "Portland", state: "Maine", lat: -0.2, lng: -0.2 },
+];
+const text = "coat rack in Austin";
+test("no implicit choice, no change to an ordinary literal query", () => {
+  assert.equal(selectedAreaHref(text, null, areas), null);
+  assert.equal(normalizeSearchSuggestionQuery(text), text);
+  assert.deepEqual(areaChoices(text, []), []);
+});
+test("a selected Austin row uses the existing Browse contract", () => {
+  const [picked] = areaChoices(text, areas);
+  assert.equal(picked.label, "Shops within 50 mi of Austin, TX");
+  const href = selectedAreaHref(text,picked,areas);
+  assert.equal(href,"/browse?q=coat+rack&lat=0.12&lng=-0.24&radius=50&area=austin-tx");
+  const params=new URL(href, "https://browse.invalid").searchParams;
+  assert.equal(parseBoundedDecimalParam(params.get('lat'),-90,90),0.12);
+  assert.equal(parseBoundedDecimalParam(params.get('lng'),-180,180),-0.24);
+  assert.equal(parseBoundedDecimalParam(params.get('radius'),1,500),50);
+  assert.deepEqual(rememberRecentSearch(text,href,null),[{term:text,href:null}]);
+  const tail=params.toString()+'&tag=oak&tag=maple&view=list&page=2';
+  assert.equal(browseQueryHref(editBrowseQuery(tail,{ removeKeys:['lat','lng','radius','area'] })),
+    '/browse?q=coat+rack&tag=oak&tag=maple&view=list');
+});
+test("requires an exact city and an exact state when provided", () => {
+  for(const value of ["stool IN Austin, Texas", "stool near Austin TX", "stool in Austin,tx", "stool in  AUSTIN  "])
+    assert.deepEqual(areaChoices(value,areas).map(row=>row.slug),["austin-tx"]);
+  assert.equal(areaChoices("stool in Round Rock, TX",areas)[0].slug,"round-rock-tx");
+  for(const value of ["stool in Aust","stool in Austin, MN","stool in North Austin","stool in Austin, ZZ","stool in Round","stool in Austin style","Austin","in Austin"])
+    assert.deepEqual(areaChoices(value,areas),[],value);
+});
+test("same-name cities stay separate, no default, conflicting labels suppressed", () => {
+  const phrase="wooden stool in Portland";
+  const options = areaChoices(phrase,areas);
+  assert.deepEqual(options.map(row=>row.label),["Shops within 50 mi of Portland, OR","Shops within 50 mi of Portland, ME"]);
+  assert.equal(selectedAreaHref(phrase,null,areas),null);
+  assert.equal(areaChoices(phrase+', ME',areas)[0].slug,'portland-me');
+  assert.equal(selectedAreaHref(phrase,options[1],areas),"/browse?q=wooden+stool&lat=-0.20&lng=-0.20&radius=50&area=portland-me");
+  assert.deepEqual(areaChoices(text,[...areas,{...areas[0],slug:'other-tx'}]),[]);
+});
+test("ignore origin, delivery, quoted phrases and non-location text", () => {
+  for(const value of ["table made in Austin","made in Austin","handmade in Austin","bowl carved in Austin","ship to Austin","box delivered in Austin","pickup near Austin","table in stock","lamp in oak","wooden map of Austin",'"table in Austin"','oak in Austin or Portland','oak in Austin\u0000'])
+    assert.deepEqual(areaChoices(value,areas),[],value);
+});
+test("reject stale selections, missing data and invalid area centers", () => {
+  const [picked]=areaChoices(text,areas);
+  assert.equal(selectedAreaHref("oak shelf in Austin",picked,areas),null);
+  assert.equal(selectedAreaHref(text,picked,[]),null);
+  assert.deepEqual(areaChoices(text,[{...areas[0],lat:NaN}]),[]);
+  assert.deepEqual(areaChoices(text,[{...areas[0],lng:181}]),[]);
+  assert.equal(selectedAreaHref(text,{...picked,slug:'other'},areas),null);
+});
+test("product words cannot inject filters and overlong inputs cannot imply a city", () => {
+  const raw='oak & cherry + ash in Austin';
+  assert.equal(selectedAreaHref(raw,areaChoices(raw,areas)[0],areas),"/browse?q=oak+%26+cherry+%2B+ash&lat=0.12&lng=-0.24&radius=50&area=austin-tx");
+  const tooLong = 'a'.repeat(70)+' in Austin style';
+  assert.ok(normalizeSearchSuggestionQuery(tooLong).endsWith('Austin'));
+  assert.deepEqual(areaChoices(tooLong,areas),[]);
+});
+
+test("an explicit area choice keeps the precise price and stock without a guessed category", () => {
+  const term = "walnut bowl under $49.95 in stock in Austin";
+  const [choice] = areaChoices(term, areas);
+  const href = selectedAreaHref(term, choice, areas);
+  const p = new URL(href, "https://browse.invalid").searchParams;
+  assert.deepEqual(Object.fromEntries(p), {
+    q: "walnut bowl", max: "49.95", type: "IN_STOCK", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+  });
+  const cleared = editBrowseQuery(p.toString(), {removeKeys: ["lat", "lng", "radius", "area"]});
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(cleared)), {
+    q: "walnut bowl", max: "49.95", type: "IN_STOCK",
+  });
+});
+test("never offer the opposite of a negated or conflicting place", () => {
+  for (const query of ["oak bench not in Austin", "desk near Portland or in Austin", "chair in Dallas in Austin"])
+    assert.deepEqual(areaChoices(query, areas), [], query);
+});
+
+test("filters without product words still apply only after choosing an area", () => {
+  const raw = "under $49.95 in stock near Austin";
+  const [choice] = areaChoices(raw, areas);
+  const href = selectedAreaHref(raw, choice, areas);
+  assert.deepEqual(Object.fromEntries(new URL(href, "https://example.test").searchParams), {
+    max: "49.95", type: "IN_STOCK", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+  });
+});
+
+test("a Browse-only city change uses pending filters and Back restores the earlier center", () => {
+  const initial = "q=oak&lat=0&lng=0&radius=25&area=round-rock-tx&tag=oak&page=3";
+  const owner = pending.createBrowsePendingQuery(initial);
+  const pendingParamsRef = { current: initial };
+  const pushed = [];
+  const Picker = loadWithStubs("src/components/BrowseAreaPicker.tsx", {
+    "@/lib/searchAreas": areaTools,
+    "@/lib/locationDisplay": display,
+    "@/lib/browsePendingQuery": pending,
+    "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => ({
+      query: initial, pendingParamsRef,
+      navigateQuery(query) { pushed.push(query); pendingParamsRef.current = owner.request(query); },
+    }) },
+  }).default;
+  assert.equal(Picker({ areas: [] }), null);
+  const label = Picker({ areas: areaTools.publicAreas(areas) });
+  assert.equal(label.type, "label");
+  assert.equal(label.props.children[0], "Shops within 50 mi of");
+  const select = label.props.children[1];
+  assert.equal(select.type, "select");
+  const choose = value => select.props.onChange({ currentTarget: { value } });
+  choose("absent");
+  assert.deepEqual(pushed, []);
+  const changed = initial + "&category=KITCHEN&tag=maple&min=5&max=49.95&type=IN_STOCK&ships=2&rating=4&sort=newest&view=list";
+  pendingParamsRef.current = owner.request(changed);
+  choose("austin-tx");
+  assert.equal(pushed.length, 1);
+  const next = new URLSearchParams(pushed[0]);
+  assert.equal(next.has("page"), false);
+  assert.deepEqual(next.getAll("tag"), ["oak", "maple"]);
+  assert.deepEqual(Object.fromEntries(next), {
+    q: "oak", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    tag: "maple", category: "KITCHEN", min: "5", max: "49.95", type: "IN_STOCK",
+    ships: "2", rating: "4", sort: "newest", view: "list",
+  });
+  assert.equal(owner.synchronize(changed), pushed[0]);
+  pendingParamsRef.current = owner.reset(initial);
+  choose("portland-me");
+  assert.equal(pushed[1], "q=oak&lat=-0.20&lng=-0.20&radius=50&area=portland-me&tag=oak");
+});
+
+for (const [words, expected] of [
+  ["under $50", { max: "50" }],
+  ["in stock", { type: "IN_STOCK" }],
+  ["made to order", { type: "MADE_TO_ORDER" }],
+]) {
+  test("a single filter plus a chosen area is meaningful: " + words, () => {
+    const raw = words + " in Austin";
+    const [choice] = areaChoices(raw, areas);
+    const href = selectedAreaHref(raw, choice, areas);
+    assert.deepEqual(Object.fromEntries(new URL(href, "https://example.test").searchParams), {
+      ...expected, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+  });
+}

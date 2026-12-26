@@ -104,7 +104,7 @@ describe("smart search", () => {
       ["$200", "24 inch", "200"],
       ["$500,", "6 ft", "500"],
       ["$1,200", "24.5 in", "1200"],
-      ["$199.50", "24x36", "200"],
+      ["$199.50", "24x36", "199.50"],
       ["$250", "8 by 10", "250"],
     ]) {
       const smart = parseSmartSearch("table under " + price + " " + size);
@@ -597,4 +597,57 @@ describe("commission request dialog", () => {
     assert.match(form, /Other makers may still see them/);
     assert.doesNotMatch(form, /Local makers only|within ~50 miles/);
   });
+});
+
+describe("explicit requests and literal search", () => {
+  for (const text of [
+    "walnut desk not in stock", "oak desk not under $500", "not ready to ship walnut bowl",
+    "oak desk isn't ready to ship", "desk under $50 or $100", "desk under $50k",
+    "desk under $40–60", "desk under $100,000.01", "walnut table under $150,000", "walnut desk in stock or made to order", "made-to-order desk in stock",
+    "tray shipping under $50", "tray under $50 CAD", "tray under $50 to $70",
+    "desk under $50 per month", "desk under $50 including delivery", "oak desk under $30 to 50",
+    "desk ready to ship within 3 business days", "walnut desk under $300 under $100",
+  ]) {
+    it("keeps ambiguous filters out of both choices for " + text, () => {
+      const smart = parseSmartSearch(text);
+      if (!smart) return;
+      assert.equal(smart.explicitFilter, false);
+      for (const href of [smart.href, smart.enterHref]) {
+        const values = params(href);
+        assert.equal(values.type, undefined);
+        assert.equal(values.max, undefined);
+        assert.equal(values.q, text);
+      }
+    });
+  }
+
+  for (const [text, expected] of [
+    ["chair seats up to 6 in-stock", { type: "IN_STOCK", q: "chair seats up to 6" }],
+    ["oak desk under 48 inches under 48", { max: "48", q: "oak desk under 48 inches" }],
+    ["made-to-order-desk under $100", { max: "100", q: "made-to-order-desk" }],
+    ["desk-in-stock under $100", { max: "100", q: "desk-in-stock" }],
+    ["in-stock lamp", { type: "IN_STOCK", q: "lamp" }],
+    ["ready-to-ship tray", { type: "IN_STOCK", q: "tray" }],
+    ["lamp under $50", { max: "50", q: "lamp" }],
+    ["lamp under $99.25", { max: "99.25", q: "lamp" }],
+    ["lamp under $100,000", { max: "100000", q: "lamp" }],
+    ["lamp in stock", { type: "IN_STOCK", q: "lamp" }],
+    ["made-to-order lamp", { type: "MADE_TO_ORDER", q: "lamp" }],
+    ["walnut desk made to order under 900", { type: "MADE_TO_ORDER", max: "900", q: "walnut desk" }],
+    ["walnut bowl under 50 in stock", { max: "50", type: "IN_STOCK", q: "walnut bowl" }],
+    ["oak desk under 48 inches under $300", { max: "300", q: "oak desk under 48 inches" }],
+    ["oak table under $1 200 in stock", { type: "IN_STOCK", q: "oak table under $1 200" }],
+    ["oak table under $200 24 inch", { max: "200", q: "oak table 24 inch" }],
+  ]) {
+    it("applies only the requested filters and replays " + text, () => {
+      const smart = parseSmartSearch(text);
+      assert.ok(smart?.explicitFilter);
+      assert.deepEqual(params(smart.enterHref), expected);
+      for (const href of [smart.href, smart.enterHref]) {
+        const storage = memoryStorage();
+        rememberRecentSearch(text, href, storage);
+        assert.deepEqual(loadRecentSearches(storage), [{ term: text, href }]);
+      }
+    });
+  }
 });

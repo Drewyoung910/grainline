@@ -1,7 +1,8 @@
 // Turns plain words such as "walnut desk under 900" into Browse filters. The
 // search panel offers the result as its own row and shows each filter as a
 // chip, so the visitor can see what will be applied before choosing it.
-import { DEFAULT_CURRENCY, formatCurrencyCents } from "./money.ts";
+import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "./money.ts";
+import { MAX_LISTING_PRICE_CENTS } from "./listingPrice.ts";
 
 const WOODS = ["walnut", "oak", "maple", "cherry", "hickory", "cedar", "pine", "ash", "mahogany", "teak"];
 
@@ -18,7 +19,7 @@ const CATEGORY_WORDS: ReadonlyArray<readonly [value: string, label: string, patt
   ["FURNITURE", "Furniture", /\b(tables?|desks?|cabinets?|credenzas?|benche?s?|shelf|shelves|bookcases?|bookshelf|bookshelves|dressers?|chairs?|stools?|beds?|nightstands?|consoles?|booths?)\b/i],
 ];
 
-const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to)\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d{1,2})?(?!\d)/i;
+const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|no more than(?=\s*\$))\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d{1,2})?(?!\d)/gi;
 // "under 30 inches" and "under 24 x 36" describe a size, not a budget.
 const MEASUREMENT_AFTER =
   /^\s*(?:"|''|\u2032|\u2033|x\b|\u00d7|in\b(?!\s+stock\b)|inch(?:es)?\b|ft\b|foot\b|feet\b|cm\b|mm\b|met(?:er|re)s?\b|lbs?\b|pounds?\b|kg\b|oz\b|ounces?\b|years?\b|yrs?\b|months?\b|weeks?\b|days?\b|wide\b|tall\b|long\b|deep\b|high\b|sq\b|square\b)/i;
@@ -29,11 +30,14 @@ const OLDEST_AGE_PHRASE = 18;
 // people", "under 24x36" and "up to 6 seats" describe the piece, and Enter shows no
 // chips, so a wrong guess there would silently hide nearly everything.
 const BUDGET_ENDS_HERE = /^\s*(?:$|[,.;:!?)]|dollars?\b|bucks?\b|usd\b|or less\b|ready to ship\b|in stock\b|ships now\b)/i;
-const READY_PHRASE = /\b(?:ready to ship|in stock|ships now)\b/i;
+const READY_PHRASE = /(?:^|\s)(?:ready[ -]to[ -]ship|in[ -]stock|ships now)(?![\p{L}\p{N}_-])/iu;
+const MADE_PHRASE = /(?:^|\s)made[ -]to[ -]order(?![\p{L}\p{N}_-])/iu;
+// Browse has no negative or alternative filters. Keep these searches literal.
+const AMBIGUOUS = /\b(?:not|never|no(?! more than \$)|without|except|excluding|cannot|[a-z]+n['’]t|or|rather than|instead of)\b/i;
+const CEILING_SUFFIX = /(\$[\d,.]+)(?: usd)? or less(?=$|,| (?:in stock|ready to ship|made to order)\b)/i;
 // A short measurement after an explicit price, as in "$200 24 inch".
 // Keep three-digit groups ambiguous and leave "in stock" for availability.
 const SIZE_AFTER_PRICE = /^,?\s+\d{1,2}(?:\.\d+)?\s*(?:"|''|[\u2032\u2033]|in\b(?!\s+stock\b)|inch(?:es)?\b|ft\b|feet\b|foot\b|cm\b|mm\b|(?:x|×|by)\s*\d)/i;
-const MAX_PRICE_DOLLARS = 500_000;
 
 export type SmartSearch = Readonly<{
   chips: readonly string[];
@@ -53,65 +57,110 @@ function titleCase(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
-// The budget in whole dollars, or null when the words only look like one.
-function budgetIn(term: string): { dollars: number; phrase: string; certain: boolean } | null {
-  const match = PRICE_PHRASE.exec(term);
-  if (!match) return null;
+// The budget in cents, or null when the words only look like one.
+function budgetIn(term: string): { cents: number; keywords: string; certain: boolean } | null {
+  // "$50 or less" and "under $50 or less" describe the same ceiling.
+  // Keep the original words when this is a range or another qualifier.
+  if (CEILING_SUFFIX.test(term)) {
+    if (/\b(?:over|above|at least|more than) \$/i.test(term) && !/\bno more than \$/i.test(term)) return null;
+    term = term.replace(CEILING_SUFFIX, "$1");
+    if (!term.match(PRICE_PHRASE)) term = term.replace("$", "under $");
+  }
+  // Browse filters a single item's USD price. Other totals and currencies stay literal.
+  // Free shipping is a separate request. Retain the words in the text search.
+  const costs = term.replace(/\bfree shipping\b/gi, "");
+  if (/\b(?:shipping|shipped|delivery|delivered|postage|freight|tax(?:es)?|total|combined|fees?|monthly|weekly|yearly|cad|aud|nzd|eur|gbp|mxn|sgd|hkd)\b/i.test(costs)) return null;
+  // A size can precede a budget. Never choose between competing ceilings.
+  const prices = [...term.matchAll(PRICE_PHRASE)].filter((match) =>
+    match[1] === "$" || !MEASUREMENT_AFTER.test(term.slice(match.index + match[0].length))
+  );
+  if (prices.length !== 1) return null;
+  const [match] = prices;
   const hasDollarSign = match[1] === "$";
+  const before = term.slice(0, match.index);
+  if (!hasDollarSign && /\b(?:seats?|fits?|serves?|holds?|sleeps?|accommodates?)\s*$/i.test(before)) return null;
   const after = term.slice(match.index + match[0].length);
+  if (before.includes("$") || after.includes("$") || /^\s*(?:to\s*\d|per\b|\/|a (?:week|month|year)\b)/i.test(after)) return null;
   // A split amount like "$1 200" must never silently become a $1 ceiling.
   if (/^(?:\s+|[,.]\s*)\d/.test(after) && !(hasDollarSign && SIZE_AFTER_PRICE.test(after))) return null;
-  if (!hasDollarSign && MEASUREMENT_AFTER.test(after)) return null;
-  const dollars = Math.ceil(Number(match[2].replace(/,/g, "") + (match[3] ?? "")));
-  if (!Number.isSafeInteger(dollars) || dollars <= 0 || dollars > MAX_PRICE_DOLLARS) return null;
-  if (!hasDollarSign && dollars <= OLDEST_AGE_PHRASE && AGE_WORDS.test(term)) return null;
-  return { dollars, phrase: match[0], certain: hasDollarSign || BUDGET_ENDS_HERE.test(after) };
+  // Do not silently turn "$50k" or "$40–60" into a lower ceiling.
+  if (/^[\p{L}\p{N}]|^\s*[-–—+]/u.test(after)) return null;
+  const cents = parseMoneyInputToCents(match[2].replace(/,/g, "") + (match[3] ?? ""), {
+    maxCents: MAX_LISTING_PRICE_CENTS,
+  });
+  if (cents === null || cents === 0) return null;
+  if (!hasDollarSign && cents <= OLDEST_AGE_PHRASE * 100 && AGE_WORDS.test(term)) return null;
+  return { cents, keywords: before + " " + after, certain: hasDollarSign || BUDGET_ENDS_HERE.test(after) };
 }
 
-export function parseSmartSearch(raw: string): SmartSearch | null {
+export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}): SmartSearch | null {
   const term = raw.replace(/\s+/g, " ").trim();
-  if (term.split(" ").length < 2) return null;
+  if (!term.includes(" ")) return null;
+  const wording = term.replace(CEILING_SUFFIX, "$1");
+  const ambiguous = AMBIGUOUS.test(wording);
+  if (ambiguous) {
+    // Preserve product alternatives before a dollar cap and independent
+    // “no …” attributes. Keep negated or competing filters literal.
+    const limit = [...wording.matchAll(PRICE_PHRASE)].find(match => match[1] === "$");
+    if (!limit || READY_PHRASE.test(term) || MADE_PHRASE.test(term)) return null;
+    const before = wording.slice(0, limit.index).trim().replace(/(\p{L}) or (?=\p{L})/giu, "$1 ");
+    const after = wording.slice(limit.index + limit[0].length);
+    // An initial “No knots” can describe a following product. “No tables
+    // under $400” has no separate product phrase, so leave it unfiltered.
+    if (/^no .*\b(?:priced|costing|for|at|are|is)$/i.test(before)) return null;
+    const product = before.replace(/^no (?!(?:price|budget|limit|cost)s?\b)[\p{L}-]+ (?=\p{L})/iu, "");
+    const remaining = (product + " " + after).replace(/\bwith no (?!(?:price|budget|limit|cost)\b)(?=\p{L})/giu, "");
+    if (AMBIGUOUS.test(remaining)) return null;
+  }
+
+  const ready = READY_PHRASE.test(term);
+  const made = MADE_PHRASE.test(term);
+  if (ready && made) return null;
+  // An availability filter alone cannot express a requested shipping window.
+  if (ready && /\bship (?:within|in|by)\b/i.test(term)) return null;
+  const availability = ready ? READY_PHRASE : made ? MADE_PHRASE : null;
 
   const params = new URLSearchParams();
   const chips: string[] = [];
-  let remaining = term;
+  const keywords = availability ? term.replace(availability, " ").trim() : term;
+  let remaining = keywords;
   let explicitFilter = false;
 
-  const wood = WOODS.find((candidate) => new RegExp(`\\b${candidate}\\b`, "i").test(term));
+  const wood = !ambiguous && WOODS.find((candidate) => new RegExp(`\\b${candidate}\\b`, "i").test(term));
   if (wood) chips.push(titleCase(wood));
 
-  const category = CATEGORY_WORDS.find(([, , pattern]) => pattern.test(term));
+  const category = !ambiguous && CATEGORY_WORDS.find(([, , pattern]) => pattern.test(term));
   if (category) {
     params.set("category", category[0]);
     chips.push(category[1]);
   }
 
-  const budget = budgetIn(term);
+  const budget = budgetIn(keywords);
   if (budget) {
-    params.set("max", String(budget.dollars));
-    chips.push(`Under ${formatCurrencyCents(budget.dollars * 100, DEFAULT_CURRENCY).replace(/\.00$/, "")}`);
+    params.set("max", (budget.cents / 100).toFixed(2).replace(/\.00$/, ""));
+    chips.push(`Under ${formatCurrencyCents(budget.cents, DEFAULT_CURRENCY).replace(/\.00$/, "")}`);
     if (budget.certain) explicitFilter = true;
-    remaining = remaining.replace(budget.phrase, " ");
+    remaining = budget.keywords;
   }
 
-  if (READY_PHRASE.test(term)) {
-    params.set("type", "IN_STOCK");
-    chips.push("Ready to ship");
+  if (availability) {
+    params.set("type", ready ? "IN_STOCK" : "MADE_TO_ORDER");
+    chips.push(ready ? "Ready to ship" : "Made to order");
     explicitFilter = true;
-    remaining = remaining.replace(READY_PHRASE, " ");
   }
-
-  if (chips.length < 2) return null;
 
   // Taking a phrase out can strand the punctuation that followed it.
   const query = remaining.replace(/(^|\s)[,;:.]+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+  // A named product with an explicit filter needs no guessed category.
+  // A selected city supplies context even when only a single filter remains.
+  if (chips.length < 2 && !(explicitFilter && (allowFilterOnly || /\p{L}/u.test(query)))) return null;
   if (query) params.set("q", query);
   const enterParams = new URLSearchParams(params);
   enterParams.delete("category");
   if (budget && !budget.certain) {
     // The row shows its guess as a chip. Enter shows nothing, so it keeps the words.
     enterParams.delete("max");
-    enterParams.set("q", term.replace(READY_PHRASE, " ").replace(/\s+/g, " ").trim());
+    enterParams.set("q", keywords.replace(/\s+/g, " ").trim());
   }
   return Object.freeze({
     chips: Object.freeze(chips),

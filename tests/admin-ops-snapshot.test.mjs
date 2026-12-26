@@ -27,7 +27,7 @@ async function add(result, { job = "ops-health", status = "COMPLETED", at = star
 }
 
 // Execute the producer with synthetic dependencies. A completed check can return HTTP 503.
-async function produce(problem) {
+async function produce(problem, emailCheck) {
   const runs = Array.from({ length: 60 }, (_, i) => ({
     id: String(i), startedAt: new Date(start),
     ...i % 2 === 0
@@ -54,9 +54,9 @@ async function produce(problem) {
       ...loadWithStubs("src/lib/cronRunPartialIssues.ts"),
       recentCronRunsWithPartialIssues: (_, __, limit) => problem ? runs.slice(0, limit) : [],
     },
-    "@/lib/emailServiceAccess": { emailServiceOpsHealth: () => ({
+    "@/lib/emailServiceAccess": { emailServiceOpsHealth: emailCheck ?? (() => ({
       staleEmailCount: 0, deadEmailCount: problem ? 2 : 0, stalledResendCount: 0,
-    }) },
+    })) },
     "@/lib/supportRequestAccess": { overdueSupportRequestCount: () => 0 },
     "@/lib/stripeWebhookMaintenance": { stripeWebhookHealthSummary: () => lease },
     "@/lib/clerkWebhookMaintenance": { clerkWebhookHealthSummary: () => lease },
@@ -76,7 +76,7 @@ async function produce(problem) {
     "@/lib/savedSearchRlsCanary": { runSavedSearchRlsCanary: () => ({ status: "healthy", issueCount: 0 }) },
   });
   const response = await route.GET(new Request("https://example.test/api/cron/ops-health"));
-  assert.equal(response.status, problem ? 503 : 200);
+  assert.equal(response.status, problem || emailCheck ? 503 : 200);
   assert.equal(saved.partialFailureCronRunCount, problem ? 50 : 0);
   assert.equal(saved.partialCronRunIssueCount, problem ? 50 : 0);
   return saved;
@@ -99,7 +99,11 @@ test("restricted projection matches the job and does not return raw diagnostic f
   assert.ok(snapshot.issues.some(x => /Label purchases or costs/.test(x.label) && x.count === 1));
   assert.deepEqual(snapshot.issues.filter(x => x.capped).map(x => x.count).sort(), [25, 25, 50]);
   assert.ok(snapshot.issues.some(x => /Refunds/.test(x.label) && x.count === 1));
-  assert.ok(snapshot.issues.some(x => /emails/.test(x.label) && x.count === 2));
+  assert.ok(snapshot.issues.some(x => /emails/.test(x.label) && x.count === 2 && x.emailSignal === "stopped"));
+  await add({ ...clean, ok: false, resendWebhookFailureCount: 3 }, { at: start + 2500 });
+  assert.deepEqual((await readOpsSnapshot()).issues, [
+    { label: "Resend events needing attention", count: 3, capped: false, emailSignal: "webhook" },
+  ]);
   assert.equal(rows.at(-1).length, 1);
   assert.doesNotMatch(JSON.stringify(rows), /private|343434|customerId|CanaryStatus|jobName/);
   await add({ error: "private" }, { at: start + 3000, status: "FAILED" });

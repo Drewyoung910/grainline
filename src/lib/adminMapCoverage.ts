@@ -15,13 +15,16 @@ function summarize(rows: { groups: Group[] }[]) {
   if (rows.length !== 1 || !Array.isArray(rows[0].groups)) return null;
   const seen = new Set<string | null>();
   const totals = () => ({ shops: 0, states: 0, singleShopStates: 0, unmatched: 0 });
-  const result = { home: totals(), full: totals() };
+  const result = { home: totals(), full: totals(), moreShopsOnFullMap: 0 };
   for (const group of rows[0].groups) {
     const { code, home, full } = group;
     if (seen.has(code) || (code !== null && !STATE_CODES.has(code as typeof US_STATES[number]["code"])) ||
         !Number.isInteger(home) || !Number.isInteger(full) ||
         home < 0 || full < 1 || home > full) return null;
     seen.add(code);
+    // Subtracting single-shop totals would miss a state that gained
+    // a second shop when another state first appeared on the full map.
+    if (code !== null && home === 1 && full > 1) result.moreShopsOnFullMap++;
     for (const key of ["home", "full"] as const) {
       const count = group[key];
       const total = result[key];

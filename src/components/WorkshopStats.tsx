@@ -94,13 +94,17 @@ export default function WorkshopStats() {
     <section aria-labelledby="workshop-stats-title">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 id="workshop-stats-title" className="font-display text-[26px] leading-tight">How it&apos;s going</h2>
-        <SegmentedControl
-          label="Date range"
-          size="sm"
-          value={range}
-          onChange={(value) => setRange(value as Range)}
-          options={RANGES.map(({ value, label }) => ({ value, label }))}
-        />
+        <div className="w-full sm:w-80">
+          <SegmentedControl
+            fullWidth
+            dense
+            label="Date range"
+            size="sm"
+            value={range}
+            onChange={(value) => setRange(value as Range)}
+            options={RANGES.map(({ value, label }) => ({ value, label }))}
+          />
+        </div>
       </div>
       {state === "error" ? (
         <div className="card-section flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-sm text-neutral-600" role="status">
@@ -123,10 +127,10 @@ export default function WorkshopStats() {
         <p role="status" className="mt-2 text-xs text-neutral-600">
           {previousRange
             ? `Updating… Showing the previous range (${previousRange}).`
-            : "Dates use UTC. Item sales are before fees and exclude shipping, tax and gift wrap."}
+            : "Dates use UTC. Item sales are before fees and exclude shipping, tax and gift wrap. Refund flags can exclude an entire order, even for a partial refund. Saves count individual listings still saved from this period."}
         </p>
       )}
-      <Link href="/dashboard/analytics" className="group mt-3 inline-flex items-center gap-1 text-sm font-medium text-neutral-800 underline-offset-4 hover:underline">
+      <Link href={`/dashboard/analytics?range=${range}`} className="group mt-3 inline-flex items-center gap-1 text-sm font-medium text-neutral-800 underline-offset-4 hover:underline">
         Full analytics
         <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
       </Link>

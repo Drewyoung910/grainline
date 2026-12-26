@@ -12,13 +12,12 @@ import { rateLimitResponse, safeRateLimit, sellerAnalyticsRatelimit } from "@/li
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { formatCurrencyCents } from "@/lib/money";
-import { floorMetric, listingViewDailyRetentionCutoff } from "@/lib/metricsState";
+import { GUILD_MASTER_REQUIREMENTS as targets, floorMetric, guildRateLabel, listingViewDailyRetentionCutoff, sellerAnalyticsRange, type SellerAnalyticsRange } from "@/lib/metricsState";
 import {
   readSellerOrderAnalyticsBuckets,
   readSellerOrderAnalyticsSummary,
   readSellerOrderTopListings,
 } from "@/lib/orderSellerAnalyticsAuthority";
-import type { SellerOrderAnalyticsBucket } from "@/lib/orderSellerAnalyticsState";
 import { sellerOwnerPrivateState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import { countSellerOrders } from "@/lib/orderParticipantReadAuthority";
@@ -32,11 +31,10 @@ import {
 
 export const runtime = "nodejs";
 
-type RangeKey = "today" | "yesterday" | "week" | "last7" | "month" | "last30" | "last90" | "year" | "last365" | "alltime";
 type ChartGrouping = "hour" | "day" | "month" | "year";
 
 function getRangeDates(
-  range: RangeKey,
+  range: SellerAnalyticsRange,
   sellerCreatedAt?: Date,
 ): { startDate: Date; endDate: Date; chartGrouping: ChartGrouping } {
   const now = new Date();
@@ -95,6 +93,7 @@ function getRangeDates(
   }
 }
 
+// Only return hours that have started. Yesterday ends at midnight exclusive.
 function generateHourBuckets(startDate: Date, lastHour: number): { label: string; timestamp: string }[] {
   const buckets: { label: string; timestamp: string }[] = [];
   for (let h = 0; h <= lastHour; h++) {
@@ -106,10 +105,10 @@ function generateHourBuckets(startDate: Date, lastHour: number): { label: string
   return buckets;
 }
 
-function generateWeekBuckets(weekStart: Date, endDate: Date): { label: string; timestamp: string }[] {
+// Week starts Monday UTC.
+function generateWeekBuckets(weekStart: Date, end: Date): { label: string; timestamp: string }[] {
   const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const completedDays = ((endDate.getUTCDay() + 6) % 7) + 1;
-  return DAYS.slice(0, completedDays).map((label, i) => {
+  return DAYS.slice(0, (end.getUTCDay() + 6) % 7 + 1).map((label, i) => {
     const d = new Date(weekStart);
     d.setUTCDate(d.getUTCDate() + i);
     return { label, timestamp: d.toISOString() };
@@ -182,7 +181,9 @@ export async function GET(req: Request) {
     ) {
       return privateJson(
         {
-          error: "Connect Stripe to start accepting orders.",
+          error: sellerProfile.chargesEnabled
+            ? "Finish setup to start accepting orders."
+            : "Connect Stripe to start accepting orders.",
           code: "SETUP_REQUIRED",
           chargesEnabled: sellerProfile.chargesEnabled,
         },
@@ -193,9 +194,7 @@ export async function GET(req: Request) {
     const sellerId = sellerProfile.sellerProfileId;
 
     const url = new URL(req.url);
-    const rangeParam = url.searchParams.get("range") ?? "last30";
-    const validRanges: RangeKey[] = ["today", "yesterday", "week", "last7", "month", "last30", "last90", "year", "last365", "alltime"];
-    const range = validRanges.includes(rangeParam as RangeKey) ? (rangeParam as RangeKey) : "last30";
+    const range = sellerAnalyticsRange(url.searchParams.get("range")) ?? "last30";
 
     const { startDate, endDate, chartGrouping } = getRangeDates(range, new Date(sellerProfile.createdAt));
     const endExclusive = range === "yesterday";
@@ -224,26 +223,25 @@ export async function GET(req: Request) {
       endDate,
       endExclusive,
     });
-    const rangeViewAggPromise = prisma.listingViewDaily.aggregate({
-      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
-      _sum: { views: true, clicks: true },
-    });
     const favoritesCountPromise = sellerFavoriteRangeCount(
       me.id,
       startDate,
       endDate,
       endExclusive,
     );
-
-    // Workshop cards need no chart, listings, ratings or Guild refresh.
-    if (url.searchParams.get("view") === "workshop") {
-      const [summary, traffic, saves] = await Promise.all([
-        orderSummaryPromise,
-        rangeViewAggPromise,
-        favoritesCountPromise,
-      ]);
-      if (!summary || summary.sellerProfileId !== sellerId) {
-        throw new Error("Seller Order analytics authority returned no matching seller");
+    // The compact Workshop view needs no chart, listings, ratings or Guild refresh.
+    // Hourly charts also need an aggregate because traffic is recorded by day.
+    const workshop = url.searchParams.get("view") === "workshop";
+    const rangeViewAggPromise = workshop || chartGrouping === "hour"
+      ? prisma.listingViewDaily.aggregate({
+          where: { sellerProfileId: sellerId, date: dailyRowDateRange },
+          _sum: { views: true, clicks: true },
+        })
+      : null;
+    if (workshop) {
+      const [summary, traffic, saves] = await Promise.all([orderSummaryPromise, rangeViewAggPromise, favoritesCountPromise]);
+      if (!summary || summary.sellerProfileId !== sellerId || !traffic) {
+        throw new Error("Missing Workshop analytics for this seller");
       }
       return privateJson({
         range,
@@ -251,13 +249,15 @@ export async function GET(req: Request) {
         engagement: { totalViews: traffic._sum.views ?? 0, favoritesCount: saves },
       });
     }
-
     const activeListingCountPromise = listingOwnerCounts(me.id)
       .then((counts) => counts.activeCount);
-    const profileViewAggPromise = prisma.sellerProfileViewDaily.aggregate({
-      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
-      _sum: { views: true },
-    });
+    // The private shop projection already includes lifetime profile views.
+    const profileViewAggPromise = range === "alltime"
+      ? Promise.resolve(sellerPrivate.profileViews)
+      : prisma.sellerProfileViewDaily.aggregate({
+          where: { sellerProfileId: sellerId, date: dailyRowDateRange },
+          _sum: { views: true },
+        }).then(row => row._sum.views ?? 0);
     const stockNotificationSubsPromise = sellerStockNotificationRangeCount(
       me.id,
       startDate,
@@ -300,7 +300,7 @@ export async function GET(req: Request) {
       orderSummary,
       activeListingCount,
       rangeViewAgg,
-      profileViewAgg,
+      profileVisits,
       favoritesCount,
       stockNotificationSubs,
       dailyViewData,
@@ -329,10 +329,21 @@ export async function GET(req: Request) {
     const totalOrders = orderSummary.totalOrders;
     const avgOrderValueCents = totalOrders > 0 ? Math.round(totalRevenueCents / totalOrders) : 0;
 
-    const totalViews = rangeViewAgg._sum.views ?? 0;
-    const totalClicks = rangeViewAgg._sum.clicks ?? 0;
-    const profileVisits =
-      range === "alltime" ? sellerPrivate.profileViews : profileViewAgg._sum.views ?? 0;
+    // Reuse the same daily rows for the chart and overview. The order
+    // authority already truncates timestamps to UTC bucket starts.
+    const keyLength = { hour: 13, day: 10, month: 7, year: 4 }[chartGrouping];
+    const traffic = new Map<string, { views: number; clicks: number }>();
+    let totalViews = rangeViewAgg?._sum.views ?? 0;
+    let totalClicks = rangeViewAgg?._sum.clicks ?? 0;
+    for (const row of dailyViewData) {
+      const key = row.date.toISOString().slice(0, keyLength);
+      const cell = traffic.get(key) ?? { views: 0, clicks: 0 };
+      cell.views += row._sum.views ?? 0;
+      cell.clicks += row._sum.clicks ?? 0;
+      traffic.set(key, cell);
+      totalViews += row._sum.views ?? 0;
+      totalClicks += row._sum.clicks ?? 0;
+    }
     // Keep the wire keys for existing clients. These are ratios of independent
     // counts per 100 opens. A click and an order need not follow a counted view.
     // Lifetime orders cannot be compared with the shorter daily view history.
@@ -348,126 +359,51 @@ export async function GET(req: Request) {
 
     const avgProcessingHours = orderSummary.avgProcessingHours;
 
-    const dailyMap = new Map<string, { views: number; clicks: number }>();
-    for (const dv of dailyViewData) {
-      const key = new Date(dv.date).toISOString().slice(0, 10);
-      const existing = dailyMap.get(key) ?? { views: 0, clicks: 0 };
-      dailyMap.set(key, {
-        views: existing.views + (dv._sum.views ?? 0),
-        clicks: existing.clicks + (dv._sum.clicks ?? 0),
-      });
-    }
+    const sales = new Map(chartOrderRows.map(row => [row.bucket.toISOString().slice(0, keyLength), row]));
+    const periods = {
+      hour: () => generateHourBuckets(startDate, endExclusive ? 23 : endDate.getUTCHours()),
+      day: () => range === "week" ? generateWeekBuckets(startDate, endDate) : generateDayBuckets(startDate, endDate),
+      month: () => generateMonthBuckets(startDate, endDate),
+      year: () => generateYearBuckets(startDate, endDate),
+    };
+    const chartData = periods[chartGrouping]().map(period => {
+      const key = period.timestamp.slice(0, keyLength);
+      const sale = sales.get(key);
+      const activity = traffic.get(key);
+      // A partly retained year would look like a full year of low traffic.
+      const unknownTraffic = chartGrouping === "hour" ||
+        (chartGrouping === "year" && Math.max(Date.parse(period.timestamp), dailyRowStart.getTime()) < trafficStart.getTime());
+      return {
+        ...period,
+        revenue: sale?.revenue ?? 0,
+        orders: sale?.orders ?? 0,
+        views: unknownTraffic ? null : activity?.views ?? 0,
+        clicks: unknownTraffic ? null : activity?.clicks ?? 0,
+      };
+    });
 
-    let chartData: Array<{
-      label: string;
-      timestamp: string;
-      revenue: number;
-      orders: number;
-      views: number | null;
-      clicks: number | null;
-    }> = [];
-
-    if (chartGrouping === "hour") {
-      const dbRows: SellerOrderAnalyticsBucket[] = chartOrderRows;
-      const byHour = new Map<number, { revenue: number; orders: number }>();
-      for (const r of dbRows) {
-        byHour.set(r.bucket.getUTCHours(), { revenue: r.revenue, orders: r.orders });
-      }
-      // Only order events have an hour. Keep daily engagement in the overview.
-      chartData = generateHourBuckets(startDate, endExclusive ? 23 : endDate.getUTCHours()).map((bucket) => {
-        const activity = byHour.get(new Date(bucket.timestamp).getUTCHours());
-        return { ...bucket, revenue: activity?.revenue ?? 0, orders: activity?.orders ?? 0, views: null, clicks: null };
-      });
-    } else if (chartGrouping === "day") {
-      const dbRows: SellerOrderAnalyticsBucket[] = chartOrderRows;
-      const byDay = new Map<string, { revenue: number; orders: number }>();
-      for (const r of dbRows) {
-        const key = new Date(r.bucket).toISOString().slice(0, 10);
-        byDay.set(key, { revenue: r.revenue, orders: r.orders });
-      }
-      // "week" range always shows Mon-Sun; other day ranges show actual date range
-      const buckets =
-        range === "week" ? generateWeekBuckets(startDate, endDate) : generateDayBuckets(startDate, endDate);
-      chartData = buckets.map((b) => {
-        const key = new Date(b.timestamp).toISOString().slice(0, 10);
-        const d = byDay.get(key) ?? { revenue: 0, orders: 0 };
-        const vc = dailyMap.get(key) ?? { views: 0, clicks: 0 };
-        return { ...b, revenue: d.revenue, orders: d.orders, views: vc.views, clicks: vc.clicks };
-      });
-    } else if (chartGrouping === "month") {
-      const dbRows: SellerOrderAnalyticsBucket[] = chartOrderRows;
-      const byMonth = new Map<string, { revenue: number; orders: number }>();
-      for (const r of dbRows) {
-        const key = new Date(r.bucket).toISOString().slice(0, 7); // YYYY-MM
-        byMonth.set(key, { revenue: r.revenue, orders: r.orders });
-      }
-      // Group daily view data by month (YYYY-MM)
-      const monthlyViewMap = new Map<string, { views: number; clicks: number }>();
-      for (const [dateKey, vc] of dailyMap) {
-        const monthKey = dateKey.slice(0, 7);
-        const existing = monthlyViewMap.get(monthKey) ?? { views: 0, clicks: 0 };
-        monthlyViewMap.set(monthKey, { views: existing.views + vc.views, clicks: existing.clicks + vc.clicks });
-      }
-      const buckets = generateMonthBuckets(startDate, endDate);
-      chartData = buckets.map((b) => {
-        const key = new Date(b.timestamp).toISOString().slice(0, 7);
-        const d = byMonth.get(key) ?? { revenue: 0, orders: 0 };
-        const vc = monthlyViewMap.get(key) ?? { views: 0, clicks: 0 };
-        return { ...b, revenue: d.revenue, orders: d.orders, views: vc.views, clicks: vc.clicks };
-      });
-    } else {
-      const dbRows: SellerOrderAnalyticsBucket[] = chartOrderRows;
-      const byYear = new Map<string, { revenue: number; orders: number }>();
-      for (const r of dbRows) {
-        const key = new Date(r.bucket).toISOString().slice(0, 4); // YYYY
-        byYear.set(key, { revenue: r.revenue, orders: r.orders });
-      }
-      // Group daily view data by year (YYYY)
-      const yearlyViewMap = new Map<string, { views: number; clicks: number }>();
-      for (const [dateKey, vc] of dailyMap) {
-        const yearKey = dateKey.slice(0, 4);
-        const existing = yearlyViewMap.get(yearKey) ?? { views: 0, clicks: 0 };
-        yearlyViewMap.set(yearKey, { views: existing.views + vc.views, clicks: existing.clicks + vc.clicks });
-      }
-      const buckets = generateYearBuckets(startDate, endDate);
-      chartData = buckets.map((b) => {
-        const key = new Date(b.timestamp).toISOString().slice(0, 4);
-        const d = byYear.get(key) ?? { revenue: 0, orders: 0 };
-        const vc = yearlyViewMap.get(key) ?? { views: 0, clicks: 0 };
-        const incompleteTraffic = Math.max(Date.parse(b.timestamp), dailyRowStart.getTime()) < trafficStart.getTime();
-        return {
-          ...b,
-          revenue: d.revenue,
-          orders: d.orders,
-          views: incompleteTraffic ? null : vc.views,
-          clicks: incompleteTraffic ? null : vc.clicks,
-        };
-      });
-    }
-
-    // Archived listing pages 404 even for their owner, so the UI must not link them.
+    // Keep archived history, but omit a listing that disappeared between reads.
     const topListingStates = await Promise.all(
       topListingRows.map((row) => listingOwnerActionState(me.id, row.id)),
     );
-    const archivedTopListingIds = new Set(
-      topListingStates
-        .filter((state) => state?.archivedAt)
-        .map((state) => state!.id),
-    );
-    const topListings = topListingRows.map((r) => {
+    const topListings = topListingRows.flatMap((r, index) => {
+      const state = topListingStates[index];
+      if (!state || state.id !== r.id || state.sellerId !== sellerId) return [];
+      const archived = state.archivedAt !== null;
       const activeStartMs = Math.max(startDate.getTime(), r.createdAt.getTime());
-      const activeDaysInRange = Math.max(
-        1,
-        Math.ceil((endDate.getTime() - activeStartMs) / (1000 * 60 * 60 * 24)),
-      );
+      // Count calendar dates represented by the chart, including partial days.
+      const dayMs = 86_400_000;
+      const lastDay = Math.floor((endDate.getTime() - Number(endExclusive)) / dayMs);
+      const activeDaysInRange = Math.max(1, lastDay - Math.floor(activeStartMs / dayMs) + 1);
       return {
         id: r.id,
         title: r.title,
-        archived: archivedTopListingIds.has(r.id),
+        archived,
         imageUrl: r.imageUrl,
         totalRevenueCents: r.totalRevenueCents,
         unitsSold: r.unitsSold,
-        avgPriceCents: r.avgPriceCents,
+        // The database returns integer division. Round once for the displayed unit average.
+        avgPriceCents: r.unitsSold > 0 ? Math.round(r.totalRevenueCents / r.unitsSold) : 0,
         viewCount: r.viewCount,
         clickCount: r.clickCount,
         favoritesCount: r.favoritesCount,
@@ -494,12 +430,12 @@ export async function GET(req: Request) {
     const humanFailures: Record<string, string> = {
       // Rounded down, as Verification does, so a failing value never reads
       // as the threshold it missed.
-      ratingMet: `Average rating < 4.5 (currently ${floorMetric(metrics.averageRating).toFixed(1)})`,
-      reviewsMet: `Reviews < 25 (currently ${metrics.reviewCount})`,
-      shippingMet: `On-time shipping < 95% (currently ${floorMetric(metrics.onTimeShippingRate * 100).toFixed(1)}%)`,
-      responseMet: `Response rate < 90% (currently ${floorMetric(metrics.responseRate * 100).toFixed(1)}%)`,
-      ageMet: `Account age < 180 days (currently ${metrics.accountAgeDays} days)`,
-      salesMet: `Sales < $1,000 (currently ${formatCurrencyCents(metrics.totalSalesCents)})`,
+      ratingMet: `Average rating < ${targets.averageRating} (currently ${floorMetric(metrics.averageRating).toFixed(1)})`,
+      reviewsMet: `Reviews < ${targets.reviewCount} (currently ${metrics.reviewCount})`,
+      shippingMet: `On-time shipping < ${targets.onTimeShippingRate * 100}% (currently ${guildRateLabel(metrics.onTimeShippingRate)})`,
+      responseMet: `Response rate < ${targets.responseRate * 100}% (currently ${guildRateLabel(metrics.responseRate)})`,
+      ageMet: `Account age < ${targets.accountAgeDays} days (currently ${metrics.accountAgeDays} days)`,
+      salesMet: `Completed item sales < ${formatCurrencyCents(targets.totalSalesCents)} (currently ${formatCurrencyCents(metrics.totalSalesCents)})`,
       casesMet: `Open cases: ${metrics.activeCaseCount}`,
     };
 
@@ -536,6 +472,7 @@ export async function GET(req: Request) {
 
       chartData,
       topListings,
+      topListingsIncomplete: topListings.length !== topListingRows.length,
       ratingOverTime,
 
       guildMetrics: {
@@ -546,6 +483,7 @@ export async function GET(req: Request) {
         accountAgeDays: metrics.accountAgeDays,
         activeCaseCount: metrics.activeCaseCount,
         totalSalesCents: metrics.totalSalesCents,
+        completedOrderCount: metrics.completedOrderCount,
         lastCalculatedAt: metrics.calculatedAt?.toISOString() ?? null,
       },
       guildMasterMet: guildCriteria.allMet,

@@ -38,7 +38,7 @@ function choicePillClass(active: boolean) {
   }`;
 }
 
-export default function MobileFilterBar({ popularTags }: { popularTags: string[] }) {
+export default function MobileFilterBar({ popularTags, areaName }: { popularTags: string[]; areaName?: string }) {
   const { query: pendingQuery, navigateQuery } = useBrowsePendingQuery();
   const searchParams = React.useMemo(() => new URLSearchParams(pendingQuery), [pendingQuery]);
   const baseId = React.useId();
@@ -180,6 +180,9 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   // Without a search the server sorts "relevant" as newest, so show that.
   const requestedSort = searchParams.get("sort") ?? (q ? "relevant" : "newest");
   const currentSort = requestedSort === "relevant" && !q ? "newest" : requestedSort;
+  const draftArea = geoLat && geoLng && geoLat === searchParams.get("lat") && geoLng === searchParams.get("lng")
+    ? searchParams.get("area") : null;
+  const cityName = draftArea ? areaName : undefined;
   const currentRadius = searchParams.get("radius") ?? "";
   const [draftCategory, setDraftCategory] = React.useState(currentCategory);
   const [draftType, setDraftType] = React.useState(currentType);
@@ -307,6 +310,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       {geoLat && geoLng && draftRadius && <input type="hidden" name="lat" value={geoLat} />}
       {geoLat && geoLng && draftRadius && <input type="hidden" name="lng" value={geoLng} />}
       {geoLat && geoLng && draftRadius && <input type="hidden" name="radius" value={draftRadius} />}
+      {draftArea && draftRadius && <input type="hidden" name="area" value={draftArea} />}
       <input type="hidden" name="sort" value={currentSort} />
       {/* Selected tags preserved as hidden inputs */}
       {draftTags.map((t) => (
@@ -382,7 +386,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       {/* Location */}
       <fieldset>
         <legend className={filterLegendClass}>Near location</legend>
-        <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
+        <p className="mb-2 text-xs text-neutral-600">{cityName ? "Distances from " + cityName : "We round your location to about a mile."}</p>
         <div ref={locationControlsRef} className="space-y-2.5">
           {!(geoLat && geoLng) ? (
             <button
@@ -397,7 +401,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
             </button>
           ) : (
             <>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Distance from you">
+              <div className="flex flex-wrap gap-2" role="group" aria-label={cityName ? "Distance from " + cityName : "Distance from you"}>
                 {RADIUS_OPTIONS.map((miles) => (
                   <button
                     key={miles}

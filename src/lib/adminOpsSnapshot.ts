@@ -4,7 +4,8 @@ import { prisma } from "@/lib/db";
 
 // One alert can involve several checks. Never add these into an incident total.
 // The three scan limits match /api/cron/ops-health. At the limit we only know a floor.
-const checks: ReadonlyArray<readonly [string, string, number?]> = [
+type EmailSignal = "overdue" | "stopped" | "webhook";
+const checks: ReadonlyArray<readonly [string, string, number?, EmailSignal?]> = [
   ["savedSearchRlsCanaryIssueCount", "Saved search access check failures"],
   ["orderAmbiguousRefundCount", "Refunds awaiting reconciliation"],
   ["orderStaleRefundClaimCount", "Delayed refund or case claims"],
@@ -19,9 +20,9 @@ const checks: ReadonlyArray<readonly [string, string, number?]> = [
   ["overdueSupportRequestCount", "Overdue support requests at check time"],
   ["stripeWebhookFailureCount", "Stripe events needing attention"],
   ["clerkWebhookFailureCount", "Clerk events needing attention"],
-  ["resendWebhookFailureCount", "Resend events needing attention"],
-  ["staleEmailOutboxCount", "Emails over 30 minutes past their next attempt"],
-  ["deadEmailOutboxCount", "Unacknowledged emails with delivery stopped"],
+  ["resendWebhookFailureCount", "Resend events needing attention", undefined, "webhook"],
+  ["staleEmailOutboxCount", "Email jobs flagged by the 30-minute delay check", undefined, "overdue"],
+  ["deadEmailOutboxCount", "Unacknowledged emails with automatic retries stopped", undefined, "stopped"],
   ["failedCronRunCount", "Failed jobs started in the last 24 hours", 25],
   ["partialFailureCronRunCount", "Jobs reporting partial failures in the last 24 hours", 50],
   ["staleRunningCronRunCount", "Jobs running for over 30 minutes", 25],
@@ -35,10 +36,18 @@ type CheckRow = {
   counts: Record<string, number> | null;
 };
 
+type CheckIssue = {
+  label: string;
+  count: number;
+  capped: boolean;
+  href?: string;
+  emailSignal?: EmailSignal;
+};
+
 export type OpsSnapshot =
   | { state: "unavailable" }
   | { state: "stale" | "running" | "delayed" | "failed"; started: number }
-  | { state: "complete"; started: number; issues: { label: string; count: number; capped: boolean; href?: string }[] };
+  | { state: "complete"; started: number; issues: CheckIssue[] };
 
 function describe(row: CheckRow | undefined, now: number): OpsSnapshot {
   const unknown = { state: "unavailable" } as const;
@@ -57,11 +66,12 @@ function describe(row: CheckRow | undefined, now: number): OpsSnapshot {
   if (row.status !== "COMPLETED" || completed === undefined || !Number.isFinite(completed)
       || completed < started || completed > now || !row.counts) return unknown;
   const issues = [];
-  for (const [key, label, cap] of checks) {
+  for (const [key, label, cap, emailSignal] of checks) {
     const count = row.counts[key];
     if (!Number.isSafeInteger(count) || count < 0 || (cap !== undefined && count > cap)) return unknown;
     if (count) issues.push({
       label, count, capped: count === cap,
+      ...(emailSignal ? { emailSignal } : {}),
       ...(packageStage.PACKAGE_FULFILLMENT === true && key === "orderManualReviewLabelClawbackCount"
         ? { href: "/admin/orders?filter=labels" } : {}),
     });
