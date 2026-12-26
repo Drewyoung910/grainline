@@ -1,3 +1,4 @@
+import * as staffNavigation from "../src/lib/staffReviewNavigation.ts";
 import * as staffForm from "../src/lib/staffFormText.ts";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -216,6 +217,7 @@ test("verified staff still reach the same Order authorities with the local actor
     const calls = [];
     const Page = loadSubject(`src/app/admin/${relative}`, {
       "@/lib/adminPageAccess": { requireAdminPageAccess: helperFixture({ cookie }).guard },
+      "@/lib/staffReviewNavigation": staffNavigation,
       "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => client },
       "@/lib/queryParams": { parseBoundedPositiveIntParam: () => 1 },
       "@/lib/orderStaffReadAuthority": {
