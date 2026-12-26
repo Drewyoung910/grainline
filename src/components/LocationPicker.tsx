@@ -86,8 +86,21 @@ export default function LocationPicker({
 
     paintGrainlineMapColors(map);
 
-    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
     mapRef.current = map;
+    const dispose = () => {
+      if (mapRef.current !== map) return;
+      mapRef.current = null;
+      markerRef.current = null;
+      map.remove();
+    };
+    const stopWatching = watchInitialMapStyleFailure(map, () => {
+      // The fallback replaces the entire map, including any focused controls.
+      if (containerRef.current?.matches(":focus-within")) {
+        rootRef.current?.querySelector<HTMLInputElement>("#pickup-location-search")?.focus();
+      }
+      dispose();
+      setMapUnavailable(true);
+    });
     // A new map has no radius circle yet; let the circle effect draw it.
     setMapVersion((version) => version + 1);
     map.addControl(new maplibregl.NavigationControl(), "top-right");
@@ -120,9 +133,8 @@ export default function LocationPicker({
     });
 
     return () => {
-      map.remove();
-      mapRef.current = null;
-      markerRef.current = null;
+      stopWatching();
+      dispose();
     };
   }, [savedPoint, start]);
 
@@ -201,7 +213,7 @@ export default function LocationPicker({
       {mapUnavailable ? (
         <MapFallback
           className="min-h-[260px] w-full rounded-xl border border-neutral-200"
-          message="Map picker is unavailable because WebGL is disabled or unsupported. Search a city or ZIP to set the general area."
+          message="The pickup map is unavailable."
           lat={pos?.[0] ?? null}
           lng={pos?.[1] ?? null}
         />
@@ -219,7 +231,7 @@ export default function LocationPicker({
 
       <div id="pickup-location-map-help" className="text-sm text-neutral-600">
         {mapUnavailable
-          ? "Search a city or ZIP to set the general area."
+          ? "Search by city and state or ZIP code to set your pickup area."
           : pos && meters === 0
             ? "Drag the pin or click the map to adjust your pickup location."
             : "Search a city or ZIP, or click the map to choose your pickup location."}
