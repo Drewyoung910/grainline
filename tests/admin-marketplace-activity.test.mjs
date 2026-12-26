@@ -18,6 +18,8 @@ async function asSession(database, role, callback) {
 async function createDatabase() {
   const database = new PGlite();
   await database.exec(`
+    -- Seed CURRENT_DATE and timestamp columns on the report's UTC calendar.
+    SET TIME ZONE 'UTC';
     CREATE ROLE grainline_app_runtime LOGIN NOINHERIT;
     CREATE ROLE grainline_staff_read_runtime LOGIN NOINHERIT;
     CREATE ROLE grainline_untrusted LOGIN NOINHERIT;
