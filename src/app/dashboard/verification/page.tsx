@@ -2,7 +2,7 @@ import Link from "next/link";
 // src/app/dashboard/verification/page.tsx
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
-import { ensureSeller } from "@/lib/ensureSeller";
+import { ensureSeller, ensureSellerForAuthenticatedClerkId } from "@/lib/ensureSeller";
 import GuildBadge from "@/components/GuildBadge";
 import { Clock } from "@/components/icons";
 import {
@@ -38,6 +38,7 @@ import ActionForm from "@/components/ActionForm";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
+const SHOP_CHANGED = "Your shop changed. Reload this page before applying.";
 const REQUIRED_LISTINGS = 5;
 const REQUIRED_SALES_CENTS = 25000; // $250
 const REQUIRED_ACCOUNT_DAYS = 30;
@@ -105,6 +106,8 @@ async function getGuildMemberEligibility({
 export default async function VerificationPage() {
   const { me, seller } = await ensureSeller();
   if (!seller) redirect("/sign-in");
+  const displayedClerkId = me.clerkId;
+  const displayedSellerId = seller.id;
 
   const fullSeller = await sellerOwnerGuildDashboardState(
     seller.id,
@@ -187,9 +190,11 @@ export default async function VerificationPage() {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect("/sign-in?redirect_url=/dashboard/verification");
+    if (userId !== displayedClerkId) return { ok: false, error: SHOP_CHANGED };
     const { success } = await safeRateLimit(verificationApplyRatelimit, userId);
     if (!success) return { ok: false, error: "Too many applications right now. Try again in a little while." };
-    const { me: actor, seller: s } = await ensureSeller();
+    const { me: actor, seller: s } = await ensureSellerForAuthenticatedClerkId(userId);
+    if (s.id !== displayedSellerId) return { ok: false, error: SHOP_CHANGED };
     const craftDescription = truncateText(sanitizeText(String(formData.get("craftDescription") ?? "")), 500);
     const yearsExperience = parseInt(String(formData.get("yearsExperience") ?? "0"), 10);
     const portfolioRaw = String(formData.get("portfolioUrl") ?? "").trim();
@@ -237,9 +242,11 @@ export default async function VerificationPage() {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect("/sign-in?redirect_url=/dashboard/verification");
+    if (userId !== displayedClerkId) return { ok: false, error: SHOP_CHANGED };
     const { success } = await safeRateLimit(verificationApplyRatelimit, userId);
     if (!success) return { ok: false, error: "Too many applications right now. Try again in a little while." };
-    const { seller: s } = await ensureSeller();
+    const { seller: s } = await ensureSellerForAuthenticatedClerkId(userId);
+    if (s.id !== displayedSellerId) return { ok: false, error: SHOP_CHANGED };
     const craftBusiness = truncateText(sanitizeText(String(formData.get("craftBusiness") ?? "")), 500);
     const portfolioRaw = String(formData.get("portfolioUrl") ?? "").trim();
     const portfolioUrl = portfolioRaw ? normalizePublicHttpsUrl(portfolioRaw) : null;
@@ -405,7 +412,7 @@ export default async function VerificationPage() {
             </div>
 
             {allCriteriaMet && !memberApplicationBlockReason && (
-              <ActionForm action={applyForGuildMember} preserveOnError className="space-y-5 card-section p-6">
+              <ActionForm key={displayedSellerId} action={applyForGuildMember} preserveOnError className="space-y-5 card-section p-6">
                 <div className="space-y-1.5">
                   <label htmlFor="craftDescription" className="block text-sm font-medium">
                     About your craft <span className="text-red-500">*</span>
@@ -697,7 +704,7 @@ export default async function VerificationPage() {
               {masterCriteria && !masterCriteria.allMet && null /* form hidden until requirements met */}
 
               {masterCriteria?.allMet === true && !masterApplicationBlockReason && (
-              <ActionForm action={applyForGuildMaster} preserveOnError className="space-y-5 card-section p-6">
+              <ActionForm key={displayedSellerId} action={applyForGuildMaster} preserveOnError className="space-y-5 card-section p-6">
                 <div className="space-y-1.5">
                   <label htmlFor="craftBusiness" className="block text-sm font-medium">
                     Describe your craft business <span className="text-red-500">*</span>

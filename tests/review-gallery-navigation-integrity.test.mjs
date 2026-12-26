@@ -25,15 +25,19 @@ const review = {
   helpfulCount: 0,
 };
 
-async function renderReviews(props, { count = 301, rows = [review] } = {}) {
+async function renderReviews(props, { count = 301, rows = [review], mine = null } = {}) {
   let read;
   const { default: Reviews } = loadWithStubs("src/components/ReviewsSection.tsx", {
     ...common,
+    "@/components/ReviewComposer": loadWithStubs("src/components/ReviewComposer.tsx", {
+      "next/navigation": { useRouter: () => ({}) },
+      "@/components/Toast": { useToast: () => ({ toast() {} }) },
+    }),
     "@/lib/db": {
       prisma: {
         review: {
-          groupBy: async () => [{ ratingX2: 10, _count: { _all: count } }],
-          findFirst: async () => null,
+          groupBy: async () => [{ ratingX2: 10, _count: { _all: count + (mine ? 1 : 0) } }],
+          findFirst: async () => mine,
           count: async () => count,
           findMany: async (options) => {
             read = options;
@@ -59,6 +63,50 @@ async function renderReviews(props, { count = 301, rows = [review] } = {}) {
   });
   return { html: renderToStaticMarkup(page), read };
 }
+
+const mine = { ...review, id: "mine", reviewerId: "me", updatedAt: new Date() };
+const old = new Date(Date.now() - 91 * 86_400_000);
+
+test("an unanswered review ages out without claiming the maker replied", async () => {
+  for (const edit of [false, true]) {
+    const { html } = await renderReviews(
+      { meId: "me", edit, initialPage: 2 },
+      { mine: { ...mine, createdAt: old } },
+    );
+    assert.match(html, /90-day editing window has closed/);
+    assert.doesNotMatch(html, /maker replied|redit=1|>Cancel<|>Edit<|Edit your review/);
+  }
+});
+
+test("a reply locks even a stale edit link and stays readable after 90 days", async () => {
+  for (const createdAt of [mine.createdAt, old]) {
+    const { html } = await renderReviews(
+      { meId: "me", edit: true, initialPage: 2 },
+      { mine: { ...mine, createdAt, sellerReply: "Thanks for the feedback", sellerReplyAt: new Date() } },
+    );
+    assert.match(html, /Locked after the maker replied/);
+    assert.match(html, /Thanks for the feedback/);
+    assert.doesNotMatch(html, /90-day editing window|redit=1|>Cancel<|Edit your review/);
+  }
+});
+
+test("a current review keeps its editor, sort and page until canceled", async () => {
+  const props = { meId: "me", initialPage: 2, initialSort: "new" };
+  const current = await renderReviews(props, { mine });
+  assert.match(current.html, /rsort=new&amp;rpage=2&amp;redit=1#reviews[^>]*>Edit</);
+  const editing = await renderReviews({ ...props, edit: true }, { mine });
+  assert.match(editing.html, /Edit your review/);
+  assert.match(editing.html, /rsort=new&amp;rpage=2#reviews[^>]*>Cancel</);
+  assert.match(editing.html, /rsort=new&amp;rpage=3&amp;redit=1#reviews/);
+});
+
+test("a maker preview with no own review cannot inherit an old edit flag", async () => {
+  const { html } = await renderReviews({
+    meId: "maker", viewerIsSeller: true, sellerPreview: true, edit: true, initialPage: 2,
+  });
+  assert.match(html, /rpage=3&amp;preview=1#reviews/);
+  assert.doesNotMatch(html, /redit=1|>Cancel<|Edit your review|maker replied|90-day editing window/);
+});
 
 test("review paging keeps authorized seller preview context", async () => {
   const { html, read } = await renderReviews({

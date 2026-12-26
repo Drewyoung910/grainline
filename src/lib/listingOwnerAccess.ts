@@ -1711,10 +1711,22 @@ function parseListingOwnerSummaryRow(
 
 const LISTING_OWNER_SUMMARY_PAGE_LIMIT = 100;
 
+function ownerSummaryReadOptions() {
+  return {
+    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    maxWait: 10_000,
+    timeout: 30_000,
+  };
+}
+
 export function listingOwnerSummaryRows(
   userId: string,
   options: ListingOwnerSummaryOptions = {},
 ) {
+  return withDbUserContext(userId, summaryRowsReader(options), ownerSummaryReadOptions());
+}
+
+function summaryRowsReader(options: ListingOwnerSummaryOptions) {
   const status = options.status ?? null;
   const listingType = options.listingType ?? null;
   const includeArchived = options.includeArchived ?? false;
@@ -1732,7 +1744,7 @@ export function listingOwnerSummaryRows(
     throw new RangeError("Listing owner-summary options are invalid");
   }
 
-  return withDbUserContext(userId, async (client) => {
+  return async (client: DbUserContextTransactionClient) => {
     const result: ListingOwnerSummaryState[] = [];
     const ids = new Set<string>();
     let beforeUpdatedAt: Date | null = null;
@@ -1799,76 +1811,107 @@ export function listingOwnerSummaryRows(
       beforeListingId = last.id;
       pageOffset = 0;
     }
-  }, {
-    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
-    maxWait: 10_000,
-    timeout: 30_000,
-  });
+  };
 }
 
 export function listingOwnerWorkshopSummary(userId: string) {
-  return withDbUserContext(userId, async (client) => {
-    const rows = await client.$queryRaw<ListingOwnerWorkshopSummaryRow[]>`
-      SELECT * FROM public.grainline_listing_owner_workshop_summary()
-    `;
-    if (rows.length !== 1) {
-      throw new Error("Listing workshop-summary authority returned invalid cardinality");
-    }
-    const row = rows[0];
-    const statusCounts = recordValue(row.statusCounts);
-    const statusCountValues = statusCounts ? Object.values(statusCounts) : [];
-    const lowStock = Array.isArray(row.lowStock)
-      ? row.lowStock.map((candidate) => {
-        const item = recordValue(candidate);
-        if (
-          !item
-          || !isTextWithinCodePointRange(item.title, 1, 150)
-          || !validSafeInteger(item.stockQuantity)
-          || item.stockQuantity < 1
-          || item.stockQuantity > 2
-        ) return null;
-        return Object.freeze({
-          title: item.title,
-          stockQuantity: item.stockQuantity,
-        });
-      })
-      : null;
-    if (
-      !validCount(row.listingCount)
-      || !validCount(row.liveListingCount)
-      || !validCount(row.unpublishedCount)
-      || Number(row.liveListingCount) > Number(row.listingCount)
-      || Number(row.unpublishedCount) > Number(row.listingCount)
-      || !validCount(row.inStockCount)
-      || Number(row.inStockCount) > Number(row.listingCount)
-      || !statusCounts
-      || Object.entries(statusCounts).some(([status, count]) => (
-        !LISTING_STATUSES.has(status)
-        || !validSafeInteger(count)
-        || count < 0
-      ))
-      || statusCountValues.reduce<number>((sum, count) => sum + Number(count), 0)
-        !== Number(row.listingCount)
-      || !(row.underReviewTitle === null
-        || isTextWithinCodePointRange(row.underReviewTitle, 1, 150))
-      || lowStock === null
-      || lowStock.length > 3
-      || lowStock.some((item) => item === null)
-    ) {
-      throw new Error("Listing workshop-summary authority returned invalid data");
-    }
-    return Object.freeze({
-      listingCount: Number(row.listingCount),
-      liveListingCount: Number(row.liveListingCount),
-      unpublishedCount: Number(row.unpublishedCount),
-      statusCounts: Object.freeze(statusCounts as Record<string, number>),
-      inStock: Number(row.inStockCount),
-      underReviewTitle: row.underReviewTitle as string | null,
-      lowStock: Object.freeze(
-        lowStock as Array<NonNullable<(typeof lowStock)[number]>>,
-      ),
-    });
+  return withDbUserContext(userId, readWorkshopSummary);
+}
+
+async function readWorkshopSummary(client: DbUserContextTransactionClient) {
+  const rows = await client.$queryRaw<ListingOwnerWorkshopSummaryRow[]>`
+    SELECT * FROM public.grainline_listing_owner_workshop_summary()
+  `;
+  if (rows.length !== 1) {
+    throw new Error("Listing workshop-summary authority returned invalid cardinality");
+  }
+  const row = rows[0];
+  const statusCounts = recordValue(row.statusCounts);
+  const statusCountValues = statusCounts ? Object.values(statusCounts) : [];
+  const lowStock = Array.isArray(row.lowStock)
+    ? row.lowStock.map((candidate) => {
+      const item = recordValue(candidate);
+      if (
+        !item
+        || !isTextWithinCodePointRange(item.title, 1, 150)
+        || !validSafeInteger(item.stockQuantity)
+        || item.stockQuantity < 1
+        || item.stockQuantity > 2
+      ) return null;
+      return Object.freeze({
+        title: item.title,
+        stockQuantity: item.stockQuantity,
+      });
+    })
+    : null;
+  if (
+    !validCount(row.listingCount)
+    || !validCount(row.liveListingCount)
+    || !validCount(row.unpublishedCount)
+    || Number(row.liveListingCount) > Number(row.listingCount)
+    || Number(row.unpublishedCount) > Number(row.listingCount)
+    || !validCount(row.inStockCount)
+    || Number(row.inStockCount) > Number(row.listingCount)
+    || !statusCounts
+    || Object.entries(statusCounts).some(([status, count]) => (
+      !LISTING_STATUSES.has(status)
+      || !validSafeInteger(count)
+      || count < 0
+    ))
+    || statusCountValues.reduce<number>((sum, count) => sum + Number(count), 0)
+      !== Number(row.listingCount)
+    || !(row.underReviewTitle === null
+      || isTextWithinCodePointRange(row.underReviewTitle, 1, 150))
+    || lowStock === null
+    || lowStock.length > 3
+    || lowStock.some((item) => item === null)
+  ) {
+    throw new Error("Listing workshop-summary authority returned invalid data");
+  }
+  return Object.freeze({
+    listingCount: Number(row.listingCount),
+    liveListingCount: Number(row.liveListingCount),
+    unpublishedCount: Number(row.unpublishedCount),
+    statusCounts: Object.freeze(statusCounts as Record<string, number>),
+    inStock: Number(row.inStockCount),
+    underReviewTitle: row.underReviewTitle as string | null,
+    lowStock: Object.freeze(
+      lowStock as Array<NonNullable<(typeof lowStock)[number]>>,
+    ),
   });
+}
+
+export function listingOwnerWorkshopPage(
+  userId: string,
+  input: { status?: ListingStatus; inStockOnly: boolean; requestedPage: number; pageSize: number },
+) {
+  const { status, inStockOnly, requestedPage, pageSize } = input;
+  if (
+    !Number.isSafeInteger(requestedPage) || requestedPage < 1
+    || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > LISTING_OWNER_SUMMARY_PAGE_LIMIT
+    || typeof inStockOnly !== "boolean"
+    || (status !== undefined && (inStockOnly || !LISTING_STATUSES.has(status)))
+  ) {
+    throw new RangeError("Workshop listing page options are invalid");
+  }
+
+  // A publish or hide between reads must not change which rows belong to the counted page.
+  return withDbUserContext(userId, async (client) => {
+    const summary = await readWorkshopSummary(client);
+    const count = status ? summary.statusCounts[status] ?? 0
+      : inStockOnly ? summary.inStock : summary.listingCount;
+    const totalPages = Math.max(1, Math.ceil(count / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const readRows = summaryRowsReader({
+      status,
+      listingType: inStockOnly ? ListingType.IN_STOCK : undefined,
+      includeArchived: false,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    });
+    const rows = await readRows(client);
+    return { summary, page, totalPages, rows };
+  }, ownerSummaryReadOptions());
 }
 
 export function listingOwnerCounts(userId: string) {

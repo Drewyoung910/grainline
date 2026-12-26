@@ -188,3 +188,57 @@ test("a late successful email response cannot install a timer after its editor u
   const f = fixture(t); f.click("Send email"); f.submit(); f.unmount(); await f.answer();
   assert.equal(f.timers.size, 0); assert.equal(f.requests.length, 1);
 });
+
+for (const data of [{}, { ok: false }, { ok: "true" }]) {
+  test("an unconfirmed report response retains both fields " + JSON.stringify(data), async t => {
+    const f = fixture(t, cases[1]);
+    f.click("Resolve");
+    f.edit(cases[1].field, "Decision");
+    f.edit("resolve-report-internal-report", "Staff draft");
+    f.click("Resolve");
+    await f.answer({ data });
+    assert.equal(f.toasts.at(-1)?.[1], "error");
+    assert.equal(f.field(cases[1].field).props.value, "Decision");
+    assert.equal(f.field("resolve-report-internal-report").props.value, "Staff draft");
+    assert.equal(f.refreshes(), 0);
+    assert.equal(f.requests.length, 1);
+  });
+}
+
+test("a confirmed report stays resolved while the refreshed queue still includes its row", async t => {
+  const f = fixture(t, cases[1]);
+  f.click("Resolve");
+  f.edit(cases[1].field, "Explained to both parties");
+  f.edit("resolve-report-internal-report", "Internal only");
+  f.click("Resolve");
+  await f.answer({ data: { ok: true } });
+  assert.equal(f.refreshes(), 1);
+  assert.deepEqual(f.toasts.at(-1), ["Report resolved.", "success"]);
+  for (let i = 0; i < 2; i++) {
+    f.render();
+    assert.equal(text(f.tree()), "Resolved");
+    assert.equal(f.tree().props.role, "status");
+    assert.equal(nodes(f.tree()).some(node => node.type === "button" || node.type === "textarea"), false);
+  }
+  assert.equal(f.requests.length, 1);
+});
+
+test("a failed report resolution keeps its draft and remains editable until confirmed", async t => {
+  const f = fixture(t, cases[1]);
+  f.click("Resolve");
+  f.edit(cases[1].field, "Explanation");
+  f.edit("resolve-report-internal-report", "Internal only");
+  f.click("Resolve");
+  await f.answer({ ok: false, data: { error: "Try later" } });
+  assert.equal(f.refreshes(), 0);
+  assert.equal(f.field(cases[1].field).props.value, "Explanation");
+  assert.equal(f.field("resolve-report-internal-report").props.value, "Internal only");
+  assert.equal(f.edit(cases[1].field, "Edited before retry"), true);
+  f.click("Resolve");
+  f.focusOutside();
+  await f.answer({ data: { ok: true } });
+  assert.equal(f.active(), f.outside);
+  assert.equal(f.refreshes(), 1);
+  assert.equal(text(f.tree()), "Resolved");
+  assert.equal(f.requests.length, 2);
+});

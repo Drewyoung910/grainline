@@ -6,10 +6,11 @@ import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import SellerOrderActions from "@/components/SellerOrderActions";
 import LabelSection from "@/components/LabelSection";
+import CaseChangedNotice from "@/components/CaseChangedNotice";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
-import CaseMessageHistoryNav from "@/components/CaseMessageHistoryNav";
+import CaseMessageHistoryNav, { CaseMessageHistoryStart } from "@/components/CaseMessageHistoryNav";
 import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
 import CopyReference from "@/components/CopyReference";
@@ -21,13 +22,14 @@ import { ArrowLeft, Gift } from "@/components/icons";
 import LocalDate from "@/components/LocalDate";
 import OrderTimeline from "@/components/OrderTimeline";
 import { caseStatusLabel } from "@/lib/caseLabels";
-import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
+import { fulfillmentStatusLabel, recordedFulfillmentMethod } from "@/lib/fulfillmentLabels";
 import {
   unavailableCaseRecipientMessage,
 } from "@/lib/caseMessagingState";
 import { caseEscalationAvailable } from "@/lib/caseActionState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
+import { canOfferBuyerReceiptConfirmation } from "@/lib/orderReceiptOfferState";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
   orderPaymentPresentationLabel,
@@ -118,9 +120,6 @@ export default async function SellerOrderDetailPage({
   const order = await readSellerOrderDetail(me.id, orderId);
 
   if (!order) notFound();
-  const externalRefund = (
-    await sellerRefundOutcomes(me.id, [order.id])
-  ).get(order.id) ?? null;
   const myItems = order.items;
 
   const currency = order.currency ?? DEFAULT_CURRENCY;
@@ -137,16 +136,14 @@ export default async function SellerOrderDetailPage({
     !!(order.shipToLine1 || order.shipToCity || order.shipToPostalCode || order.shipToCountry);
   const shippingDetailsPurged =
     !!order.buyerDataPurgedAt && !order.shipToLine1 && !order.shipToLine2;
-  // The stored fulfillment method decides. The guesses below are only for
-  // old orders saved without one; a free-shipping sale whose address was
-  // later removed for privacy is still a shipping sale, not a pickup.
-  const isPickup = order.fulfillmentMethod
-    ? order.fulfillmentMethod === "PICKUP"
-    : (order.shippingTitle?.toLowerCase().includes("pickup") ?? false) ||
-      (shipping === 0 && !hasAddress && !shippingDetailsPurged);
-
+  // Keep the existing fallback for pending orders without a recorded method.
   const status = order.fulfillmentStatus ?? "PENDING";
-  const method = order.fulfillmentMethod ?? (isPickup ? "PICKUP" : "SHIPPING");
+  const method = recordedFulfillmentMethod(order) ?? (
+    order.shippingTitle?.toLowerCase().includes("pickup") ||
+      (shipping === 0 && !hasAddress && !shippingDetailsPurged) ? "PICKUP" : "SHIPPING"
+  );
+  const isPickup = method === "PICKUP";
+  const pickupUnconfirmed = status === "READY_FOR_PICKUP" && order.fulfillmentMethod === null;
   const deauthorizedReviewHold = order.deauthorizedReviewHold;
   const processingMins = myItems
     .map((item) => historicalProcessingTimeDays(item.snapshot).min)
@@ -171,6 +168,14 @@ export default async function SellerOrderDetailPage({
   if (activeCase && !caseMessagePreflight) {
     throw new TypeError("Case message preflight denied a visible seller case");
   }
+  if (activeCase && caseMessagePreflight?.status !== activeCase.status) {
+    return <CaseChangedNotice href={`/dashboard/sales/${encodeURIComponent(order.id)}`} />;
+  }
+  // A Case can resolve while this page loads. Read its payment status after
+  // the decision so a pending refund cannot look like a legacy receipt.
+  const externalRefund = (
+    await sellerRefundOutcomes(me.id, [order.id])
+  ).get(order.id) ?? null;
   const now = new Date();
   // Display only: use the same captured UTC-day decision in both estimate views.
   const estimateHasPassed = deliveryEstimatePassed(order.estimatedDeliveryDate, now)
@@ -182,7 +187,7 @@ export default async function SellerOrderDetailPage({
     || activeCase?.resolution === "REFUND_PARTIAL";
   const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
   const claimPending = sellerRefundState === "PROCESSING" || sellerRefundState === "AMBIGUOUS";
-  const { paymentState, refundCents, refundHold, conflict } = orderRefundPresentation({
+  const { paymentState, refundCents, refundHold, conflict, reportedWhilePending } = orderRefundPresentation({
     claimPending,
     paid: order.paidAt != null,
     orderTotalCents: orderTotal,
@@ -193,7 +198,7 @@ export default async function SellerOrderDetailPage({
     fulfillmentStatus: order.fulfillmentStatus,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
-  const providerRefundPending = refundProcessing && externalRefund != null;
+  const providerRefundPending = refundProcessing && externalRefund != null && !reportedWhilePending;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
     status,
@@ -203,10 +208,23 @@ export default async function SellerOrderDetailPage({
   const labelReviewHold = status === "PENDING" && order.labelStatus === "PURCHASED"
     && order.reviewNeeded && sellerRefundState !== "NONE";
   const fulfillmentHold = refundHold || labelReviewHold;
-  const fulfillmentStopped = fulfillmentHold || (suppressActiveFulfillment && status !== "SHIPPED");
-  // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
+  // Retention can hide a buyer ID even when the buyer can still confirm receipt.
+  const buyerUnavailable = order.buyerId === null && !order.buyerDataPurgedAt;
+  const canOfferReceiptConfirmation = !buyerUnavailable && canOfferBuyerReceiptConfirmation({
+    fulfillmentMethod: order.fulfillmentMethod,
+    fulfillmentStatus: status,
+    caseStatus: activeCase?.status ?? null,
+    paymentState,
+  });
+  // When the actions below are paused, suppress the corresponding prompts.
+  // Preserve progress and tracking after dispatch or pickup readiness.
+  const pendingHold = status === "PENDING" && (deauthorizedReviewHold || caseUnresolved);
+  const fulfillmentStopped = pendingHold || fulfillmentHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  const sellerStatus = pendingHold
+    ? "On hold"
+    : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup });
   const allowLabelDownload = !!order.paidAt && !caseUnresolved && !order.buyerDataPurgedAt
     && !claimPending && !conflict && !deauthorizedReviewHold && paymentState !== "FULLY_REFUNDED"
     && !(refundProcessing && (refundCents ?? 0) >= orderTotal);
@@ -243,13 +261,13 @@ export default async function SellerOrderDetailPage({
         <CopyReference value={order.id} label="full order ID" />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, conflict)}
+            Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : orderPaymentPresentationLabel(paymentState, conflict)}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {fulfillmentHold ? "On hold" : suppressActiveFulfillment
               ? orderPaymentPresentationLabel(paymentState, conflict)
-              : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
+              : sellerStatus}
           </Badge>
           {order.reviewNeeded && <Badge>Review needed</Badge>}
         </div>
@@ -266,9 +284,13 @@ export default async function SellerOrderDetailPage({
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
-          `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}. This order has an open case.`
-        ) : order.reviewNeeded ? (
-          `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}.`
+          `${sellerStatus}. This order has an open case.`
+        ) : pendingHold ? (
+          isPickup
+            ? "Fulfillment is paused. Wait for staff review before arranging pickup."
+            : "Fulfillment is paused. Wait for staff review before shipping."
+        ) : order.reviewNeeded || (status === "READY_FOR_PICKUP" && !canOfferReceiptConfirmation) ? (
+          `${sellerStatus}.`
         ) : (
           <>
             {status === "PENDING" && "New order. Someone's waiting on your handiwork."}
@@ -386,7 +408,6 @@ export default async function SellerOrderDetailPage({
       {activeCase?.status === "RESOLVED" && activeCase.resolution === "DISMISSED" && (
         <div id="case-status" className="scroll-mt-28 rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
           <div className="font-semibold">Case resolved: dismissed</div>
-          <div>The case was reviewed and dismissed. No refund was issued.</div>
         </div>
       )}
 
@@ -414,6 +435,11 @@ export default async function SellerOrderDetailPage({
         <section id="case-thread" className="scroll-mt-28 card-section">
           <div className="border-b border-neutral-100 bg-white px-4 py-3 text-sm font-semibold">Case thread</div>
 
+          <CaseMessageHistoryStart
+            baseHref={`/dashboard/sales/${order.id}`}
+            isHistoricalPage={caseMessageHistory.isHistoricalPage}
+            messageCount={caseMessageHistory.messages.length}
+          />
           {caseMessageHistory.messages.length === 0 ? (
             <div className="bg-white px-4 py-3">
               {caseMessageHistory.isHistoricalPage ? (
@@ -434,7 +460,11 @@ export default async function SellerOrderDetailPage({
                 });
                 const isMe = label === "You (Seller)";
                 return (
-                  <li key={msg.id} className="px-4 py-3 space-y-1">
+                  <li
+                    key={msg.id}
+                    id={!caseMessageHistory.isHistoricalPage && msg === caseMessageHistory.messages.at(-1) ? "case-latest-message" : undefined}
+                    className="scroll-mt-28 px-4 py-3 space-y-1"
+                  >
                     <div className="flex items-center gap-2 text-xs text-neutral-500">
                       <span
                         className={`font-medium ${
@@ -461,6 +491,7 @@ export default async function SellerOrderDetailPage({
             </ul>
           )}
           <CaseMessageHistoryNav
+            anchor="#case-thread"
             baseHref={`/dashboard/sales/${order.id}`}
             olderCursor={caseMessageHistory.olderCursor}
             isHistoricalPage={caseMessageHistory.isHistoricalPage}
@@ -506,7 +537,10 @@ export default async function SellerOrderDetailPage({
             )}
 
           {(activeCase.status === "RESOLVED" || activeCase.status === "CLOSED") && (
-            <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-3 text-sm text-neutral-500">
+            <div
+              id={activeCase.status === "CLOSED" ? "case-status" : undefined}
+              className="scroll-mt-28 border-t border-neutral-100 bg-neutral-50 px-4 py-3 text-sm text-neutral-500"
+            >
               This case is {caseStatusLabel(activeCase.status).toLowerCase()}.
             </div>
           )}
@@ -569,7 +603,7 @@ export default async function SellerOrderDetailPage({
           </div>
           <div className="flex items-center justify-between">
             <span className="text-neutral-600">
-              Shipping{order.shippingTitle ? ` · ${order.shippingTitle}` : ""}
+              Delivery option{order.shippingTitle ? ` · ${order.shippingTitle}` : ""}
               {order.shippingCarrier || order.shippingService ? (
                 <>
                   {" "}
@@ -599,12 +633,20 @@ export default async function SellerOrderDetailPage({
           {hasRefund && (refundCents != null || conflict) && (
             <>
               <div className="flex items-center justify-between text-amber-700">
-                <span>{conflict ? "Refund needs review" : refundProcessing ? "Refund processing" : "Refund issued"}</span>
+                <span>{conflict ? "Refund needs review" : reportedWhilePending ? "Reported refund" : refundProcessing ? "Refund processing" : "Refund issued"}</span>
                 {!conflict && refundCents != null && <span className="font-medium">{fmtMoney(refundCents, currency)}</span>}
               </div>
               <p className="text-xs text-neutral-500">
                 {conflict
                   ? "We can’t confirm this refund. Contact support before shipping or trying another refund."
+                  : reportedWhilePending
+                  ? <>
+                      Stripe reported a successful refund on this order.{" "}
+                      {sellerRefundState === "AMBIGUOUS"
+                        ? "Staff must review the order."
+                        : "Grainline still needs to verify the refund status."}{" "}
+                      Do not issue another refund.
+                    </>
                   : refundProcessing
                   ? "Stripe is still processing this refund. It is not final yet."
                   : sellerPrivate.manualStripeReconciliationNeeded
@@ -620,8 +662,20 @@ export default async function SellerOrderDetailPage({
       {isPickup ? (
         !fulfillmentStopped && status !== "PICKED_UP" && (
           <div className="card-section px-4 py-3 text-sm">
-            <div className="font-medium text-neutral-800">Local pickup selected</div>
-            <div className="text-neutral-700">Coordinate pickup with the buyer via Messages.</div>
+            <div className="font-medium text-neutral-800">{pickupUnconfirmed ? "Pickup details" : "Local pickup selected"}</div>
+            <div className="text-neutral-700">
+              {pickupUnconfirmed ? (
+                <><Link href="/support" className="underline">Contact support</Link> to verify pickup before handoff.</>
+              ) : order.buyerId
+                ? "Coordinate pickup with the buyer via Messages."
+                : "Contact support for help arranging pickup."}
+            </div>
+            {status === "PENDING" && !order.pickupReadyAt && order.processingDeadline && (
+              <div className={order.processingDeadline < now ? "mt-2 font-medium text-red-700" : "mt-2 font-medium"}>
+                {order.processingDeadline < now ? "Pickup preparation was due " : "Ready by "}
+                <LocalDate date={order.processingDeadline} />
+              </div>
+            )}
             {order.pickupReadyAt && (
               <div className="mt-2 text-neutral-600">
                 Ready for pickup since <LocalDate date={order.pickupReadyAt} />
@@ -673,7 +727,7 @@ export default async function SellerOrderDetailPage({
               </div>
             );
           })()}
-          {!fulfillmentHold && !suppressActiveFulfillment && order.processingDeadline &&
+          {!pendingHold && !fulfillmentHold && !suppressActiveFulfillment && order.processingDeadline &&
             !["SHIPPED", "DELIVERED", "PICKED_UP"].includes(status) && (() => {
             const overdue = order.processingDeadline < now;
             return (
@@ -715,7 +769,7 @@ export default async function SellerOrderDetailPage({
           providerRefundPending={false}
         />
       )}
-      {!conflict && sellerRefundState !== "NONE" && (
+      {!conflict && !reportedWhilePending && sellerRefundState !== "NONE" && (
         <SellerRefundPanel
           orderId={order.id}
           currency={currency}
@@ -759,7 +813,9 @@ export default async function SellerOrderDetailPage({
 
               {method === "PICKUP" && status === "READY_FOR_PICKUP" && (
                 <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
-                  Waiting for the buyer to confirm pickup. This keeps the receipt date and case window buyer-controlled.
+                  {canOfferReceiptConfirmation
+                    ? "Waiting for the buyer to confirm pickup. This keeps the receipt date and case window buyer-controlled."
+                    : "Pickup confirmation is paused."}
                 </div>
               )}
 
@@ -788,7 +844,12 @@ export default async function SellerOrderDetailPage({
 
               {method === "SHIPPING" && status === "SHIPPED" && (
                 <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
-                  Waiting for buyer delivery confirmation. If tracking shows a problem, contact the buyer or support.
+                  {canOfferReceiptConfirmation
+                    ? "Waiting for buyer delivery confirmation."
+                    : "Delivery confirmation is paused."}{" "}
+                  {order.buyerId
+                    ? "If tracking shows a problem, contact the buyer or support."
+                    : "If tracking shows a problem, contact support."}
                 </div>
               )}
             </>
@@ -819,6 +880,10 @@ export default async function SellerOrderDetailPage({
             className="btn btn-secondary btn-sm"
           >
             Message buyer
+          </Link>
+        ) : buyerUnavailable && status !== "DELIVERED" && status !== "PICKED_UP" ? (
+          <Link href="/support" className="btn btn-secondary btn-sm">
+            Contact support
           </Link>
         ) : null}
       </div>

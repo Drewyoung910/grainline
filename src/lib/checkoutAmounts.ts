@@ -18,6 +18,17 @@ export type CheckoutAmountInput = {
   giftWrapCents: number;
 };
 
+// Older tabs omit this check. Reviewed amounts can only stop a new checkout.
+// The listing and maker profile still determine every line and transfer.
+export function checkoutPriceChanged(
+  reviewed: { itemsCents: number; wrapCents: number } | undefined,
+  itemsSubtotalCents: number,
+  giftWrapCents: number,
+) {
+  return reviewed !== undefined &&
+    (reviewed.itemsCents !== itemsSubtotalCents || reviewed.wrapCents !== giftWrapCents);
+}
+
 export function calculateCheckoutAmounts({
   itemsSubtotalCents,
   shippingAmountCents,

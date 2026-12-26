@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { publicTagPath } from "../src/lib/publicPaths.ts";
+import { normalizeTag } from "../src/lib/tags.ts";
 
 const {
   acceptTermsPathForRedirect,
@@ -45,6 +47,18 @@ describe("safe internal return URLs", () => {
 });
 
 describe("safe internal auth redirect paths", () => {
+  it("keeps international tag pages across sign-in and terms without splitting encoded characters", () => {
+    for (const label of ["oak", "手作り家具屋", "手作り木製家具", "طاولة خشبية", "木".repeat(24)]) {
+      const path = publicTagPath(normalizeTag(label)) + "?page=2";
+      assert.equal(safeInternalPath(path), path);
+      const origin = "https://thegrainline.com";
+      assert.equal(safeInternalReturnUrl(path, origin), origin + path);
+      for (const build of [signInPathForRedirect, signUpPathForRedirect, acceptTermsPathForRedirect]) {
+        assert.equal(new URL(build(path), origin).searchParams.get("redirect_url"), path);
+      }
+    }
+  });
+
   it("keeps internal paths as relative Clerk redirect targets", () => {
     assert.equal(
       safeInternalPath("/listing/abc?buy_now=1&variant_options=opt_1,opt_2#purchase"),

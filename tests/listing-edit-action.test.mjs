@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import * as formJson from "../src/lib/formJson.ts";
 import * as fulfillmentDays from "../src/lib/listingFulfillmentDays.ts";
 import * as editState from "../src/lib/listingEditState.ts";
+import * as listingActionState from "../src/lib/listingActionState.ts";
 import * as listingPrice from "../src/lib/listingPrice.ts";
 import * as listingMaterials from "../src/lib/listingMaterials.ts";
 import * as listingPackageInput from "../src/lib/listingPackageInput.ts";
@@ -34,11 +35,17 @@ function formWith(fields) {
   return form;
 }
 
-async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {} }) {
+async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, competingSave }) {
   const statusWrites = [];
   const contentUpdates = [];
+  const reviewedTitles = [];
+  let currentTitle = listing.title;
   let currentStatus = listing.status;
   let currentUpdatedAt = listing.updatedAt;
+  function saveOtherDraft() {
+    currentTitle = "Unfinished sample";
+    currentUpdatedAt = new Date(currentUpdatedAt.getTime() + 1);
+  }
   const client = {
     listing: { update: async () => ({ title: listing.title, updatedAt: new Date(0) }) },
     listingVariantGroup: { deleteMany: async () => ({}), create: async () => ({}) },
@@ -56,11 +63,12 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   };
   const ownerState = () => ({
     ...listing,
+    title: currentTitle,
     status: currentStatus,
     stockQuantity: currentStock,
     updatedAt: currentUpdatedAt,
   });
-  const page = loadWithStubs("src/app/dashboard/listings/[id]/edit/page.tsx", {
+  const ports = {
     "@prisma/client": { ListingStatus },
     "@/components/CharCounter": loadWithStubs("src/components/CharCounter.tsx"),
     "next/navigation": {
@@ -74,6 +82,9 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     "@/lib/sellerProfileOwnerAccess": {
       sellerOwnerCore: async () => ({ sellerProfileId: "seller-1", chargesEnabled: true, displayName: "Oak Shop" }),
       sellerOwnerListingReview: async () => ({ sellerProfileId: "seller-1", totalListingCount: 3 }),
+      sellerOwnerListingPublishReview: async () => ({
+        chargesEnabled: true, vacationMode: false, publishReviewListingCount: 3, displayName: "Oak Shop",
+      }),
     },
     "@/lib/dbUserContext": {
       withDbUserContext: async (_userId, operation) => operation(client),
@@ -89,6 +100,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
       }),
       updateListingOwnerContent: async (_tx, input) => {
         contentUpdates.push(input);
+        currentTitle = input.title;
         const requiresReview =
           currentStatus === ListingStatus.ACTIVE || currentStatus === ListingStatus.SOLD_OUT;
         currentUpdatedAt = new Date(currentUpdatedAt.getTime() + 1);
@@ -111,6 +123,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     },
     "@/lib/listingAiReviewTransition": {
       applyVersionBoundListingAiReviewTransition: async (_userId, input) => {
+        if (input.reviewedAt.getTime() !== currentUpdatedAt.getTime() || input.sourceStatus !== currentStatus) return false;
         statusWrites.push({
           where: { stockQuantity: currentStock },
           data: { status: input.status },
@@ -135,13 +148,35 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     "@/lib/photoAltTextBackfill": { backfillEmptyAltTexts: async () => {} },
     "@/lib/publicPaths": { publicListingPath: (id) => `/listing/${id}` },
     "@/lib/ai-review": {
-      reviewListingWithAI: async () => ({ approved: aiApproved, flags: [], confidence: 0.99, reason: "", altTexts: [] }),
+      reviewListingWithAI: async ({ title }) => {
+        reviewedTitles.push(title);
+        if (competingSave === "during review") saveOtherDraft();
+        return { approved: aiApproved, flags: [], confidence: 0.99, reason: "", altTexts: [] };
+      },
     },
+  };
+  // Execute the real publish action against the same versioned draft as the editor.
+  const shop = loadWithStubs("src/app/seller/[id]/shop/actions.ts", {
+    ...ports,
+    "@/lib/listingOwnerAccess": {
+      ...ports["@/lib/listingOwnerAccess"],
+      listingOwnerEditor: async () => {
+        if (competingSave === "before publish read") saveOtherDraft();
+        return ownerState();
+      },
+    },
+    "@/lib/listingActionState": listingActionState,
+    "@/lib/audit": { logAdminAction: async () => {} },
+    "@/lib/guildListingThreshold": { syncGuildMemberListingThreshold: async () => {} },
+  });
+  const page = loadWithStubs("src/app/dashboard/listings/[id]/edit/page.tsx", {
+    ...ports,
+    "@/app/seller/[id]/shop/actions": shop,
   });
   const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve({}) });
   const action = findNode(tree, node => typeof node.props?.action === "function").props.action;
   const field = name => renderToStaticMarkup(findNode(tree, node => node.props?.name === name));
-  return { action, field, statusWrites, contentUpdates };
+  return { action, field, statusWrites, contentUpdates, reviewedTitles };
 }
 
 const baseListing = {
@@ -228,6 +263,44 @@ const soldOutInStock = {
   photos: [{ id: "photo-1", url: "https://cdn.example/a.jpg", originalUrl: null, altText: null }],
 };
 const inStockForm = { ...validForm, listingType: "IN_STOCK", stockQuantity: "0" };
+
+const draft = { ...soldOutInStock, status: ListingStatus.DRAFT, stockQuantity: 4 };
+const publishForm = { ...inStockForm, stockQuantity: "4", title: "Finished desk", publish: "true" };
+
+for (const competingSave of ["before publish read", "during review"]) {
+  test(`a competing draft save ${competingSave} stops publication of the edited listing`, async () => {
+    const harness = await loadEditAction({ listing: draft, competingSave });
+    const result = await harness.action(null, formWith(publishForm));
+    assert.equal(result.ok, false);
+    assert.match(result.error, /changed/i);
+    assert.equal(harness.contentUpdates.length, 1);
+    assert.deepEqual(harness.reviewedTitles, competingSave === "during review" ? ["Finished desk"] : []);
+    assert.deepEqual(harness.statusWrites, []);
+  });
+}
+
+test("an unchanged saved revision can be published from each editable nonpublic status", async () => {
+  for (const status of [ListingStatus.DRAFT, ListingStatus.HIDDEN, ListingStatus.REJECTED]) {
+    const harness = await loadEditAction({ listing: { ...draft, status } });
+    await assert.rejects(harness.action(null, formWith(publishForm)), /redirect:\/listing\/listing-1\?saved=1/);
+    assert.deepEqual(harness.reviewedTitles, ["Finished desk"]);
+    assert.deepEqual(harness.statusWrites.map(write => write.data.status), [ListingStatus.ACTIVE]);
+  }
+});
+
+test("a legacy save without a publish intent stays in drafts", async () => {
+  const harness = await loadEditAction({ listing: draft });
+  await assert.rejects(harness.action(null, formWith(inStockForm)), /redirect:.*edit\?saved=1/);
+  assert.deepEqual(harness.reviewedTitles, []);
+  assert.deepEqual(harness.statusWrites, []);
+});
+
+test("a matching version held for review returns the editor to preview", async () => {
+  const harness = await loadEditAction({ listing: draft, aiApproved: false });
+  await assert.rejects(harness.action(null, formWith(publishForm)), /redirect:\/listing\/listing-1\?preview=1/);
+  assert.deepEqual(harness.reviewedTitles, ["Finished desk"]);
+  assert.deepEqual(harness.statusWrites.map(write => write.data.status), [ListingStatus.PENDING_REVIEW]);
+});
 
 test("stock restored while the AI reviews an edit brings the listing back to ACTIVE", async () => {
   const { action, statusWrites } = await loadEditAction({ listing: soldOutInStock, currentStock: 1 });
@@ -320,4 +393,105 @@ test("invalid listing package values return an inline action error before mutati
     assert.match(result.error, /Package|finite|between/);
     assert.equal(contentUpdates.length, 0);
   }
+});
+
+// Keep uncontrolled text while its input remains mounted. A disabled
+// fieldset contributes no values, just like a field omitted from the form.
+function fulfillmentFields(props) {
+  const hooks = [], uncontrolled = new Map();
+  let index, tree, inputs;
+  const Fields = loadWithStubs("src/components/ListingTypeFields.tsx", {
+    react: {
+      useId: () => "id", useRef: current => ({ current }),
+      useState(initial) {
+        const i = index++;
+        if (!(i in hooks)) hooks[i] = initial;
+        return [hooks[i], value => { hooks[i] = value; }];
+      },
+    },
+    "@/lib/categories": { CATEGORY_VALUES: [] }, "@/lib/listingFulfillmentDays": fulfillmentDays,
+  }).default;
+  function visit(node, disabled = false) {
+    if (Array.isArray(node)) return node.forEach(child => visit(child, disabled));
+    if (!node?.props) return;
+    if (node.type === "fieldset") assert.equal(node.props.disabled, node.props.hidden);
+    if (node.type === "input") inputs.set(node.props.name, { ...node.props, disabled: disabled || node.props.disabled });
+    visit(node.props.children, disabled || node.props.disabled);
+  }
+  function render() {
+    index = 0;
+    tree = Fields(props);
+    inputs = new Map();
+    visit(tree);
+    for (const name of uncontrolled.keys()) if (!inputs.has(name)) uncontrolled.delete(name);
+  }
+  render();
+  return {
+    change(name, value) {
+      const input = inputs.get(name);
+      assert.ok(input && !input.disabled);
+      if (input.onChange) input.onChange({ target: { value } });
+      else uncontrolled.set(name, value);
+      render();
+    },
+    select(label) {
+      findNode(tree, node => node.props?.role === "radio" && node.props.children === label).props.onClick();
+      render();
+    },
+    restoreAfterRefusal() {
+      // React resets plain fields. ActionForm restores only submitted names.
+      for (const [name, input] of inputs) if (input.disabled) uncontrolled.delete(name);
+      render();
+    },
+    values() {
+      return Object.fromEntries([...inputs].filter(([, input]) => !input.disabled)
+        .map(([name, input]) => [name, input.value ?? uncontrolled.get(name) ?? String(input.defaultValue)]));
+    },
+  };
+}
+
+test("made-to-order lead times survive a round trip through in-stock and reach the edit action", async () => {
+  const fields = fulfillmentFields({ minDays: 2, maxDays: 6 });
+  fields.change("processingTimeMinDays", "9");
+  fields.change("processingTimeMaxDays", "12");
+  fields.select("In Stock");
+  fields.change("stockQuantity", "17");
+  fields.change("shipsWithinDays", "8");
+  fields.select("Made to Order");
+  const data = fields.values();
+  assert.equal("stockQuantity" in data || "shipsWithinDays" in data, false);
+  const { action, contentUpdates } = await loadEditAction({
+    listing: { ...baseListing, isPrivate: true, processingTimeMinDays: 2, processingTimeMaxDays: 6 },
+  });
+  await assert.rejects(action(null, formWith({ ...validForm, ...data })), /edit\?saved=1/);
+  const { processingTimeMinDays, processingTimeMaxDays } = contentUpdates[0];
+  assert.deepEqual([processingTimeMinDays, processingTimeMaxDays], [9, 12]);
+});
+
+test("new stock and dispatch drafts stay separate from a hidden invalid processing range", () => {
+  const fields = fulfillmentFields({});
+  fields.select("In Stock");
+  fields.change("stockQuantity", "17");
+  fields.change("shipsWithinDays", "8");
+  fields.select("Made to Order");
+  fields.change("processingTimeMinDays", "999");
+  fields.select("In Stock");
+  assert.deepEqual(fields.values(), { listingType: "IN_STOCK", stockQuantity: "17", shipsWithinDays: "8" });
+});
+
+test("existing inventory is always saved separately from a changed dispatch time", () => {
+  const fields = fulfillmentFields({ listingType: "IN_STOCK", stockQuantityEditor: "separate control", shipsWithinDays: 3 });
+  fields.change("shipsWithinDays", "6");
+  fields.select("Made to Order");
+  fields.select("In Stock");
+  assert.deepEqual(fields.values(), { listingType: "IN_STOCK", shipsWithinDays: "6" });
+});
+
+test("a refused submit on the active tab keeps the inactive draft", () => {
+  const fields = fulfillmentFields({ maxDays: 6 });
+  fields.change("processingTimeMaxDays", "12");
+  fields.select("In Stock");
+  fields.restoreAfterRefusal();
+  fields.select("Made to Order");
+  assert.equal(fields.values().processingTimeMaxDays, "12");
 });

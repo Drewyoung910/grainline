@@ -68,6 +68,7 @@ export default async function FollowingPage({
       />
 
       <FollowingManagementSection
+        key={userId}
         initialTotal={totalFollows}
         sellerProfileIds={follows.map(({ sellerProfile }) => sellerProfile.id)}
         emptyState={(
@@ -167,6 +168,8 @@ export default async function FollowingPage({
                 </div>
                 <div className="flex shrink-0 justify-end sm:pt-1">
                   <FollowButton
+                    key={`${userId}:${s.id}`}
+                    viewerId={userId}
                     sellerProfileId={s.id}
                     initialFollowing={true}
                     initialCount={s.followerCount}

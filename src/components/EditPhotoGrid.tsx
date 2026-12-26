@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useRef } from "react";
+import { useActionFormPending } from "@/components/ActionForm";
 import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
@@ -30,17 +31,29 @@ export default function EditPhotoGrid({
   photos: Photo[];
   maxPhotos?: number;
 }) {
+  const saving = useActionFormPending();
+  // Saving can redirect away from the editor. Callbacks started before
+  // submission must also respect the lock on the submitted photo order.
+  const savingRef = useRef(saving);
+  useLayoutEffect(() => { savingRef.current = saving; }, [saving]);
   const [photos, setPhotos] = useState(initialPhotos);
+  const latestPhotos = useRef(photos);
+  useEffect(() => { latestPhotos.current = photos; }, [photos]);
   const [altTexts, setAltTexts] = useState<Record<string, string>>(
     Object.fromEntries(initialPhotos.map((p) => [p.id, p.altText ?? ""]))
   );
-  const [altModalIdx, setAltModalIdx] = useState<number | null>(null);
+  const [altPhotoId, setAltPhotoId] = useState<string | null>(null);
   const altDialogRef = useRef<HTMLDivElement>(null);
 
-  const altModalOpen = altModalIdx !== null && !!photos[altModalIdx];
+  const altModalIdx = photos.findIndex((photo) => photo.id === altPhotoId);
+  const altPhoto = saving ? undefined : photos[altModalIdx];
+  const altModalOpen = !!altPhoto;
 
-  useDialogFocus(altModalOpen, altDialogRef, () => setAltModalIdx(null));
+  useDialogFocus(altModalOpen, altDialogRef, () => setAltPhotoId(null));
   useBodyScrollLock(altModalOpen);
+  useEffect(() => {
+    if (altPhotoId !== null && !altModalOpen) setAltPhotoId(null);
+  }, [altPhotoId, altModalOpen]);
 
   // Sync local state with the server-rendered prop when it changes
   // (e.g. Save redirects/revalidates). Compare by id+url so identical
@@ -66,10 +79,12 @@ export default function EditPhotoGrid({
   // save fails).
   const rootRef = useRef<HTMLDivElement>(null);
   const editPhotos: typeof setPhotos = (update) => {
+    if (savingRef.current) return;
     setPhotos(update);
     notifyFormDraftChange(rootRef.current);
   };
   const editAltTexts: typeof setAltTexts = (update) => {
+    if (savingRef.current) return;
     setAltTexts(update);
     notifyFormDraftChange(rootRef.current);
   };
@@ -82,10 +97,11 @@ export default function EditPhotoGrid({
     editPhotos((prev) => prev.filter((_, i) => i !== idx));
   }
 
-  function handleReplace(idx: number, url: string) {
-    const photo = photos[idx];
-    if (!photo) return;
-    editPhotos((prev) => prev.map((p, i) => i === idx ? { ...p, url, originalUrl: p.originalUrl ?? p.url } : p));
+  // The upload callback may outlive its tile or complete after a reorder.
+  function handleReplace(source: Photo, url: string) {
+    const matches = (p: Photo) => p.id === source.id && p.url === source.url && p.originalUrl === source.originalUrl;
+    if (!latestPhotos.current.some(matches)) return;
+    editPhotos((prev) => prev.map((p) => matches(p) ? { ...p, url, originalUrl: p.originalUrl ?? p.url } : p));
   }
 
   return (
@@ -102,7 +118,10 @@ export default function EditPhotoGrid({
         })))}
       />
 
-      {photos.length < maxPhotos && (
+      <p role="status" className={saving ? "text-sm text-neutral-600" : "sr-only"}>
+        {saving && "Saving listing. Photo editing is paused."}
+      </p>
+      {!saving && photos.length < maxPhotos && (
         <UploadButton
           endpoint="listingImage"
           maxFiles={maxPhotos - photos.length}
@@ -152,7 +171,7 @@ export default function EditPhotoGrid({
             {photos.length > 1 && <><PhotoOrderHint />{" "}</>}
             First photo is the cover. Photo changes are staged until you press Save.
           </p>
-          <ul ref={listRef} className="relative grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+          <ul ref={saving ? null : listRef} inert={saving} className="relative grid grid-cols-2 gap-4 inert:opacity-60 sm:grid-cols-3 md:grid-cols-4">
             {photos.map((p, idx) => (
               <li
                 key={p.id}
@@ -188,19 +207,23 @@ export default function EditPhotoGrid({
                       Cover
                     </button>
                   )}
-                  <ImageRecropButton
-                    imageUrl={p.url}
-                    originalImageUrl={p.originalUrl}
-                    endpoint="listingImage"
-                    cropAspect={4 / 5}
-                    filename={`listing-photo-${idx + 1}.jpg`}
-                    label="Re-crop"
-                    onCropped={(url) => handleReplace(idx, url)}
-                    className={PHOTO_ACTION_CLASS}
-                  />
+                  {saving ? (
+                    <span className={PHOTO_ACTION_CLASS}>Re-crop</span>
+                  ) : (
+                    <ImageRecropButton
+                      imageUrl={p.url}
+                      originalImageUrl={p.originalUrl}
+                      endpoint="listingImage"
+                      cropAspect={4 / 5}
+                      filename={`listing-photo-${idx + 1}.jpg`}
+                      label="Re-crop"
+                      onCropped={(url) => handleReplace(p, url)}
+                      className={PHOTO_ACTION_CLASS}
+                    />
+                  )}
                   <button
                     type="button"
-                    onClick={() => setAltModalIdx(idx)}
+                    onClick={() => setAltPhotoId(p.id)}
                     className={PHOTO_ACTION_CLASS}
                     title="Edit alt text"
                     aria-label={`Edit alt text for photo ${idx + 1}`}
@@ -216,10 +239,10 @@ export default function EditPhotoGrid({
       )}
 
       {/* Alt text modal */}
-      {altModalIdx !== null && photos[altModalIdx] && (
+      {altPhoto && (
         <div
           className="fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#14100D]/45 modal-backdrop-in p-4"
-          onClick={() => setAltModalIdx(null)}
+          onClick={() => setAltPhotoId(null)}
         >
           <div
             ref={altDialogRef}
@@ -235,19 +258,17 @@ export default function EditPhotoGrid({
             </h3>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={photos[altModalIdx].url}
+              src={altPhoto.url}
               alt=""
               className="w-full aspect-[4/5] object-cover rounded-md"
             />
             <textarea
               aria-label={`Alt text for photo ${altModalIdx + 1}`}
-              value={altTexts[photos[altModalIdx].id] ?? ""}
-              onChange={(e) =>
-                editAltTexts((prev) => ({
-                  ...prev,
-                  [photos[altModalIdx].id]: e.target.value,
-                }))
-              }
+              value={altTexts[altPhoto.id] ?? ""}
+              onChange={(e) => {
+                const value = e.target.value;
+                editAltTexts((prev) => ({ ...prev, [altPhoto.id]: value }));
+              }}
               placeholder="Describe this image (e.g. 'Hand-carved walnut dining table with live edge')"
               maxLength={200}
               rows={3}
@@ -258,7 +279,7 @@ export default function EditPhotoGrid({
             </p>
             <button
               type="button"
-              onClick={() => setAltModalIdx(null)}
+              onClick={() => setAltPhotoId(null)}
               className="w-full rounded-md bg-[#2C1F1A] text-white py-2 text-sm hover:bg-[#3A2A24]"
             >
               Done

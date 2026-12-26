@@ -68,6 +68,8 @@ export function orderRefundPresentation(input: {
   });
   return {
     paymentState,
+    // The participant read reports a successful event without tying it to the open claim.
+    reportedWhilePending: input.paid && input.claimPending === true && !conflict && isFinalRefundStatus(outcome?.status),
     // A mismatched event cannot supply a display amount in the order currency.
     refundCents: conflict ? recordedCents ?? null : amount,
     conflict,

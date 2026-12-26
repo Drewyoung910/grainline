@@ -99,7 +99,7 @@ export default async function AdminOrderDetailPage({
     id: order.sellerProfileId ?? "legacy-order-seller",
     displayName: order.sellerDisplayName,
   }];
-  const externalRefund = latestRefundLedgerEvent(paymentEvents);
+  const refundEvent = latestRefundLedgerEvent(paymentEvents);
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -253,26 +253,32 @@ export default async function AdminOrderDetailPage({
           </div>
           {order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS" ? (
             <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
-              <span>{order.sellerRefundState === "AMBIGUOUS" ? "Seller refund needs review" : "Seller refund processing"}</span>
+              <span>{order.sellerRefundState === "AMBIGUOUS" ? "Refund needs review" : "Refund processing"}</span>
               <span className="font-medium">{order.sellerRefundState === "AMBIGUOUS" ? "Manual review" : "Pending"}</span>
             </div>
           ) : order.sellerRefundState === "RECORDED" && order.sellerRefundId ? (
-            <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
-              <span>
-                Seller refund
-                <span className="ml-1 text-xs text-neutral-500 font-normal">
-                  ({order.sellerRefundId})
+            <div className="border-t border-neutral-100 pt-2 text-amber-700">
+              <div className="flex justify-between gap-2">
+                <span>Order refund amount</span>
+                <span className="font-medium">
+                  {order.sellerRefundAmountCents != null ? fmtMoney(order.sellerRefundAmountCents, currency) : "Amount unavailable"}
                 </span>
-              </span>
-              <span className="font-medium">
-                {order.sellerRefundAmountCents != null ? fmtMoney(order.sellerRefundAmountCents, currency) : "Amount unavailable"}
-              </span>
+              </div>
+              <div className="mt-1 text-xs text-neutral-600">
+                Saved refund reference <span className="break-all font-mono">{order.sellerRefundId}</span>
+              </div>
+              {order.sellerRefundAmountCents != null && (
+                <p className="mt-1 text-xs text-neutral-600">
+                  This amount can include multiple refunds.
+                  {hasCaseRefund && " The Case decision may already be included."}
+                </p>
+              )}
             </div>
           ) : null}
           {hasCaseRefund && caseRecord && (
             <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
               <span>
-                Case refund
+                Case decision
                 {caseRecord.resolution && (
                   <span className="ml-1 text-xs text-neutral-500 font-normal">
                     ({caseResolutionLabel(caseRecord.resolution)})
@@ -282,15 +288,15 @@ export default async function AdminOrderDetailPage({
               <span className="font-medium">{fmtMoney(caseRecord.refundAmountCents, currency)}</span>
             </div>
           )}
-          {order.sellerRefundState !== "RECORDED" && !hasCaseRefund && externalRefund && (
+          {order.sellerRefundState !== "RECORDED" && !hasCaseRefund && refundEvent && (
             <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
               <span>
-                External Stripe refund
+                Refund event
                 <span className="ml-1 text-xs text-neutral-500 font-normal">
-                  ({externalRefund.stripeObjectId ?? "refund event"})
+                  ({refundEvent.stripeObjectId ?? "refund event"})
                 </span>
               </span>
-              <span className="font-medium">{fmtMoney(externalRefund.amountCents, currency)}</span>
+              <span className="font-medium">{fmtMoney(refundEvent.amountCents, currency)}</span>
             </div>
           )}
         </div>

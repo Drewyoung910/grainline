@@ -19,6 +19,17 @@ const source = path => resolve(root, path);
 const Link = ({ children, href }) => React.createElement("a", { href }, children);
 const noOperation = () => { throw new Error("No database, provider or navigation operation is allowed in this display fixture"); };
 
+const buyerReceiptForm = loadWithStubs(source("src/components/BuyerReceiptConfirmationForm.tsx"), {
+  "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
+  "@/components/ConfirmButton": loadWithStubs(source("src/components/ConfirmButton.tsx")),
+});
+
+const sellerRefundPanel = loadWithStubs(source("src/components/SellerRefundPanel.tsx"), {
+  "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
+  "@/lib/money": money,
+  "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
+});
+
 function nodes(tree) {
   if (!tree || typeof tree !== "object") return [];
   if (Array.isArray(tree)) return tree.flatMap(nodes);
@@ -46,7 +57,7 @@ function order(overrides = {}) {
 // Execute both actual participant pages and their actual timeline with explicit
 // identity, read and Case ports. This proves display composition, not database
 // authority, a real shipment, Next hydration or a live label operation.
-async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase = null, unavailable = false, historical = false) {
+async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase = null, unavailable = false, historical = false, preflightStatus = activeCase?.status) {
   const checks = [], reads = [];
   const estimateModule = {
     deliveryEstimatePassed(estimate, reference) {
@@ -80,12 +91,13 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     },
     "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => activeCase },
     "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages: [], isHistoricalPage: historical }) },
-    "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ recipientUnavailableReason: unavailable ? "deleted" : null }) },
+    "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ status: preflightStatus, recipientUnavailableReason: unavailable ? "deleted" : null }) },
     "@/lib/caseActionState": await import("../src/lib/caseActionState.ts"),
     "@/lib/caseMessagingState": await import("../src/lib/caseMessagingState.ts"),
     "@/lib/caseLabels": await import("../src/lib/caseLabels.ts"),
     "@/components/CaseReplyBox": { default: () => "Write a reply" },
     "@/components/OpenCaseForm": { default: () => "Open case fixture" },
+    "@/components/CaseChangedNotice": loadWithStubs("src/components/CaseChangedNotice.tsx"),
     "@/components/CaseUnderReview": {
       default: loadWithStubs(
         source("src/components/CaseUnderReview.tsx"),
@@ -105,6 +117,9 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: false }) },
     "@/lib/orderItemSnapshot": snapshot, "@/lib/orderTotals": totals,
     "@/lib/orderPaymentPresentation": payment, "@/lib/orderReceiptOfferState": receiptOffer,
+    "@/lib/orderReviewHolds": await import("../src/lib/orderReviewHolds.ts"),
+    "@/components/BuyerReceiptConfirmationForm": buyerReceiptForm,
+    "@/components/FulfillmentActionForm": { default: ({ action }) => `Form: ${action}` },
     "@/lib/caseCreateState": caseWindow, "@/lib/fulfillmentLabels": fulfillment,
     "@/lib/sellerFacingUser": sellerFacing, "@/lib/money": money,
     "@/lib/deliveryEstimate": estimateModule,
@@ -116,11 +131,15 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
       "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
     }),
     "@/components/SellerOrderActions": { default: React.Fragment },
+    "@/components/SellerRefundPanel": sellerRefundPanel,
   }).default;
   const tree = await Page({
     params: Promise.resolve(kind === "buyer" ? { id: fixtureOrder.id } : { orderId: fixtureOrder.id }),
     searchParams: Promise.resolve({}),
   });
+  if (activeCase && preflightStatus !== activeCase.status) {
+    return { html: renderToStaticMarkup(tree) };
+  }
   const timeline = nodes(tree).find(node => node.type === Timeline);
   assert.ok(timeline, "render the actual page's timeline, not reconstructed props");
   const timelineHtml = renderToStaticMarkup(timeline);
@@ -131,6 +150,25 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
 }
 
 for (const kind of ["buyer", "seller"]) {
+  test(`${kind}: receipt names the selected delivery option without implying shipment`, async () => {
+    for (const [fulfillmentMethod, shippingTitle, shippingAmountCents, expected] of [
+      ["PICKUP", "Local Pickup (Free)", 0, "Delivery option · Local Pickup (Free) $0.00"],
+      ["SHIPPING", "Flat shipping", 795, "Delivery option · Flat shipping $7.95"],
+      ["SHIPPING", "Free shipping", 0, "Delivery option · Free shipping $0.00"],
+      [null, null, 0, "Delivery option $0.00"],
+    ]) {
+      const { html } = await detail(kind, order({
+        fulfillmentMethod, shippingTitle, shippingAmountCents, fulfillmentStatus: "PENDING",
+        shippedAt: null, trackingNumber: null, trackingCarrier: null,
+        giftWrapping: true, giftWrappingPriceCents: 250, taxAmountCents: 177,
+      }));
+      const receipt = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      assert.ok(receipt.includes(expected), expected);
+      assert.match(receipt, /Tax \$1\.77 Gift wrapping \$2\.50/);
+      assert.ok(receipt.includes(shippingAmountCents ? "$62.22" : "$54.27"));
+    }
+  });
+
   test(`${kind}: an on-time shipment still undelivered after its estimate is historical in both places`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
     const result = await detail(kind, order());
@@ -245,15 +283,64 @@ test("an invalid purchased timestamp is not rendered as Invalid Date", () => {
   assert.doesNotMatch(labelHtml("not-a-date"), /Invalid Date|dateTime=/);
 });
 
-test("default label purchase affordance remains unactivated and unchanged", () => {
+test("the label prompt identifies the buyer's shipping charge separately from postage", () => {
   const html = labelHtml(null, false, null);
   assert.match(html, />Purchase Label<\/button>/);
-  assert.match(html, /Estimated label cost: \$5\.00/);
+  assert.match(html, /Shipping charged at checkout: \$5\.00/);
+  assert.doesNotMatch(html, /Estimated label cost/);
   assert.doesNotMatch(html, /Label purchased|Purchased:/);
 });
 
 test("non-purchased terminal labels still do not offer purchase", () => {
   assert.equal(labelHtml(null, false, null, "DELIVERED"), "");
+});
+
+test("a buyer gets support guidance while the pending order's maker is unavailable", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+  for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
+    const pending = order({
+      fulfillmentMethod, fulfillmentStatus: "PENDING", reviewNeeded: true,
+      shippedAt: null, trackingNumber: null, trackingCarrier: null,
+      shippingAmountCents: fulfillmentMethod === "PICKUP" ? 0 : 500,
+    });
+    const reviewOnly = await detail("buyer", pending);
+    assert.match(reviewOnly.html, /Your maker is on it/);
+    assert.match(reviewOnly.html, /href="\/messages\/new\?to=maker"/);
+    const { html } = await detail("buyer", { ...pending, sellerUserId: null });
+    assert.match(html, /maker is unavailable for messages/);
+    assert.match(html, /href="\/support"/);
+    assert.match(html, /Open case fixture/);
+    assert.doesNotMatch(html, /Your maker is on it|Preparing|Ships in|Ready for pickup in|Estimated delivery:|coordinate pickup|href="\/messages/);
+  }
+});
+
+test("pickup readiness survives a maker losing contact access", async () => {
+  const ready = order({
+    fulfillmentMethod: "PICKUP", fulfillmentStatus: "READY_FOR_PICKUP", reviewNeeded: true,
+    shippedAt: null, trackingNumber: null, trackingCarrier: null, shippingAmountCents: 0,
+    pickupReadyAt: new Date("2026-11-06T12:00:00Z"),
+  });
+  const available = await detail("buyer", ready);
+  assert.match(available.html, /Message the maker to set a time/);
+  assert.match(available.html, /coordinate pickup with you via Messages/);
+  const unavailable = await detail("buyer", { ...ready, sellerUserId: null });
+  assert.equal(unavailable.timelineHtml, available.timelineHtml);
+  assert.match(unavailable.html, /Ready for pickup since/);
+  assert.match(unavailable.html, /Contact support for help with pickup/);
+  assert.doesNotMatch(unavailable.html, /Message the maker|coordinate pickup|href="\/messages/);
+});
+
+test("unavailable maker guidance leaves Case, refund and dispatch history intact", async () => {
+  const pending = order({
+    sellerUserId: null, fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null,
+  });
+  const open = await detail("buyer", pending, null, null, { id: "case", status: "OPEN", reason: "OTHER" }, true);
+  assert.match(open.html, /This order has an open case/);
+  const refund = await detail("buyer", { ...pending, sellerRefundState: "PROCESSING" });
+  assert.match(refund.html, /Fulfillment is on hold until the refund/);
+  const shipped = await detail("buyer", order({ sellerUserId: null }));
+  assert.match(shipped.html, /tracknum=tracking-fixture/);
+  for (const { html } of [open, refund, shipped]) assert.doesNotMatch(html, /maker is unavailable for messages/);
 });
 
 test("buyer sees a paused handoff and retains Case access on a deauthorized pending order", async t => {
@@ -277,6 +364,202 @@ test("buyer sees a paused handoff and retains Case access on a deauthorized pend
   assert.doesNotMatch(refunded.html, /Fulfillment is paused|Open case fixture/);
 });
 
+for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
+  test(`seller sees a paused handoff on a deauthorized pending ${fulfillmentMethod} order`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+    const pickup = fulfillmentMethod === "PICKUP";
+    const pending = order({
+      fulfillmentMethod, fulfillmentStatus: "PENDING", reviewNeeded: true,
+      shippedAt: null, trackingNumber: null, trackingCarrier: null,
+      shippingAmountCents: pickup ? 0 : 500, processingDeadline: new Date("2026-11-07T12:00:00Z"),
+    });
+    const reviewOnly = await detail("seller", pending);
+    assert.match(reviewOnly.html, pickup ? /Coordinate pickup/ : /Ship by/);
+    assert.match(reviewOnly.html, pickup ? /Form: ready_for_pickup/ : /Form: shipped/);
+    const { html } = await detail("seller", { ...pending, deauthorizedReviewHold: true });
+    assert.match(html, /On hold/);
+    assert.match(html, /Fulfillment is paused/);
+    assert.match(html, /Staff must review payout/);
+    assert.doesNotMatch(html, /To ship|To get ready|Ships in|Ship by|Overdue:|Estimated delivery|Ready for pickup|Coordinate pickup/);
+    assert.doesNotMatch(html, /Purchase Label|Form: (shipped|ready_for_pickup)/);
+  });
+}
+
+test("seller deauthorization preserves case, refund, postage and tracking messages", async () => {
+  const held = { deauthorizedReviewHold: true, reviewNeeded: true };
+  const pending = order({ ...held, fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null });
+  const open = await detail("seller", pending, null, undefined, { id: "case", status: "OPEN", reason: "OTHER" });
+  assert.match(open.html, /This order has an open case/);
+  assert.doesNotMatch(open.html, /To ship|Purchase Label/);
+  const processing = await detail("seller", { ...pending, sellerRefundState: "PROCESSING" });
+  assert.match(processing.html, /Check the refund status/);
+  const refunded = await detail("seller", { ...pending, sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 });
+  assert.match(refunded.html, /Fully refunded\. No fulfillment is needed/);
+  assert.doesNotMatch(refunded.html, /On hold/);
+  const postage = await detail("seller", { ...pending, labelStatus: "PURCHASED", sellerRefundState: "PROCESSING" });
+  assert.match(postage.html, /Do not use this label/);
+  const shipped = await detail("seller", order(held));
+  assert.match(shipped.html, /tracking-fixture/);
+  for (const { html } of [processing, refunded, postage, shipped]) {
+    assert.doesNotMatch(html, /Fulfillment is paused/);
+  }
+});
+
+for (const fulfillmentMethod of ["PICKUP", "SHIPPING"]) {
+  test(`an unresolved case pauses seller ${fulfillmentMethod} guidance without hiding the case`, async () => {
+    const pending = order({
+      fulfillmentMethod, fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+      processingDeadline: new Date("2026-11-03T00:00:00Z"),
+    });
+    for (const status of ["OPEN", "PENDING_CLOSE", "UNDER_REVIEW"]) {
+      const { html } = await detail("seller", pending, null, null, { id: "case", status, reason: "OTHER" });
+      assert.match(html, /This order has an open case/);
+      assert.match(html, /Shipping, labels and pickup are paused/);
+      assert.doesNotMatch(html, /To ship|To get ready|Ships in|Ship by|Overdue:|Estimated delivery|Ready by|Pickup preparation was due|Coordinate pickup|Form: (shipped|ready_for_pickup)/);
+    }
+    const reopened = await detail("seller", pending, null, null, { id: "case", status: "CLOSED", reason: "OTHER" });
+    assert.match(reopened.html, fulfillmentMethod === "PICKUP" ? /Form: ready_for_pickup/ : /Form: shipped/);
+  });
+}
+
+test("the seller pickup deadline tracks preparation and stops after readiness", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+  const pickup = order({
+    fulfillmentMethod: "PICKUP", fulfillmentStatus: "PENDING", shippingAmountCents: 0,
+    shippedAt: null, trackingNumber: null, processingDeadline: new Date("2026-11-09T12:00:00Z"),
+  });
+  const render = async changes => (await detail("seller", { ...pickup, ...changes })).html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(await render({}), /Ready by Nov 9, 2026/);
+  const past = new Date("2026-11-03T12:00:00Z");
+  assert.match(await render({ processingDeadline: past }), /Pickup preparation was due Nov 3, 2026/);
+  for (const changes of [
+    { processingDeadline: null }, { deauthorizedReviewHold: true }, { sellerRefundState: "PROCESSING" },
+    { fulfillmentStatus: "READY_FOR_PICKUP", pickupReadyAt: past },
+    { fulfillmentStatus: "PICKED_UP", pickupReadyAt: past, pickedUpAt: past },
+  ]) {
+    assert.doesNotMatch(await render(changes), /Ready by |Pickup preparation was due |Ship by /);
+  }
+});
+
+for (const status of ["PENDING", "READY_FOR_PICKUP", "SHIPPED"]) {
+  test(`seller gets support instead of unavailable buyer contact prompts for ${status}`, async () => {
+    const pickup = status !== "SHIPPED";
+    const fixture = order({
+      fulfillmentMethod: pickup ? "PICKUP" : "SHIPPING", fulfillmentStatus: status,
+      buyerDataPurgedAt: null, buyerDeletedAt: null,
+      ...(pickup && { shippedAt: null, trackingCarrier: null, trackingNumber: null, shippingAmountCents: 0 }),
+      pickupReadyAt: status === "READY_FOR_PICKUP" ? new Date("2026-11-06T12:00:00Z") : null,
+    });
+    const active = await detail("seller", fixture);
+    const unavailable = await detail("seller", { ...fixture, buyerId: null });
+    assert.match(active.html, /href="\/messages\/new\?to=buyer"/);
+    assert.equal(unavailable.timelineHtml, active.timelineHtml);
+    assert.doesNotMatch(unavailable.html, /href="\/messages|Over to the buyer|via Messages|Waiting for (the )?buyer|contact the buyer/i);
+    assert.match(unavailable.html, /href="\/support"/);
+    if (pickup) {
+      assert.match(active.html, /Coordinate pickup with the buyer via Messages/);
+      assert.match(unavailable.html, /Contact support for help arranging pickup/);
+    } else {
+      assert.match(unavailable.html, /tracknum=tracking-fixture/);
+      assert.match(unavailable.html, /If tracking shows a problem, contact support/);
+    }
+    if (status === "PENDING") assert.match(unavailable.html, /Form: ready_for_pickup/);
+    if (status === "READY_FOR_PICKUP") assert.match(unavailable.html, /Ready for pickup since/);
+  });
+}
+
+test("completed orders with removed contact details retain their privacy notice", async () => {
+  const { html } = await detail("seller", order({
+    buyerId: null, buyerName: null, buyerDataPurgedAt: new Date("2026-12-16T12:00:00Z"),
+    shipToLine1: null, shipToLine2: null, trackingCarrier: null, trackingNumber: null,
+    fulfillmentStatus: "DELIVERED", deliveredAt: new Date("2026-11-09T12:00:00Z"),
+  }));
+  assert.match(html, /Shipping details purged/);
+  assert.match(html, /Seller notes were removed/);
+  assert.doesNotMatch(html, /href="\/messages|waiting for buyer|contact support for help arranging pickup/i);
+});
+
+async function checkReceiptPrompts(method, fixture, canConfirm, thread = null, outcome = null) {
+  const buyer = await detail("buyer", fixture, null, outcome, thread);
+  const seller = await detail("seller", fixture, null, outcome, thread);
+  assert.equal(buyer.html.includes("Confirm " + method), canConfirm);
+  if (method === "pickup") {
+    assert.match(seller.html, /Ready for pickup since/);
+    assert.equal(seller.html.includes("Waiting for the buyer to confirm pickup"), canConfirm);
+    assert.equal(seller.html.includes("Over to the buyer"), canConfirm);
+    assert.equal(seller.html.includes("Pickup confirmation is paused"), !canConfirm);
+  } else {
+    for (const { html } of [buyer, seller]) assert.match(html, /tracknum=tracking-fixture/);
+    assert.match(seller.html, /If tracking shows a problem, contact the buyer or support/);
+    assert.equal(seller.html.includes("Waiting for buyer delivery confirmation"), canConfirm);
+    assert.equal(seller.html.includes("Delivery confirmation is paused"), !canConfirm);
+  }
+}
+
+for (const [scenario, caseStatus, refundStatus, canConfirm] of [
+  ["normal", null, null, true],
+  ["case opened", "OPEN", null, false],
+  ["in discussion", "IN_DISCUSSION", null, false],
+  ["pending close", "PENDING_CLOSE", null, false],
+  ["under review", "UNDER_REVIEW", null, false],
+  ["case dismissed", "RESOLVED", null, true],
+  ["partial refund pending", "RESOLVED", "pending", false],
+  ["partial refund confirmed", "RESOLVED", "succeeded", true],
+]) {
+  for (const method of ["pickup", "delivery"]) {
+    test(`seller ${method} prompts match the buyer confirmation form: ${scenario}`, async () => {
+      const fixture = order({
+        ...(method === "pickup" ? {
+          fulfillmentMethod: "PICKUP", fulfillmentStatus: "READY_FOR_PICKUP", shippingAmountCents: 0,
+          shippedAt: null, trackingNumber: null, trackingCarrier: null, pickupReadyAt: new Date("2026-11-06T12:00:00Z"),
+        } : {}),
+        ...(refundStatus ? { sellerRefundState: "RECORDED", sellerRefundAmountCents: 300 } : {}),
+      });
+      const thread = caseStatus && {
+        id: "case", reason: "NOT_RECEIVED", status: caseStatus, createdAt: new Date("2026-11-13T12:00:00Z"),
+        resolution: refundStatus ? "REFUND_PARTIAL" : caseStatus === "RESOLVED" ? "DISMISSED" : null,
+        refundAmountCents: refundStatus ? 300 : null,
+        resolvedAt: caseStatus === "RESOLVED" ? new Date("2026-11-15T12:00:00Z") : null,
+      };
+      const outcome = refundStatus && { status: refundStatus, currency: "usd", amountCents: 300 };
+      await checkReceiptPrompts(method, fixture, canConfirm, thread, outcome);
+    });
+  }
+}
+
+for (const sellerRefundState of ["PROCESSING", "AMBIGUOUS"]) {
+  test("delivery tracking survives a refund claim in " + sellerRefundState, async () => {
+    await checkReceiptPrompts("delivery", order({ sellerRefundState }), false);
+  });
+}
+
+test("conflicting refund amounts keep delivery tracking without a confirmation prompt", async () => {
+  const shipped = order({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 300 });
+  await checkReceiptPrompts("delivery", shipped, false, null, { status: "succeeded", currency: "usd", amountCents: 500 });
+});
+
+test("a dismissed case cannot contradict a separate refund on the seller order", async () => {
+  const closed = {
+    id: "case", status: "RESOLVED", reason: "OTHER", resolution: "DISMISSED", refundAmountCents: null,
+    createdAt: new Date("2026-11-20T12:00:00Z"), resolvedAt: new Date("2026-11-21T12:00:00Z"),
+  };
+  const delivered = order({ fulfillmentStatus: "DELIVERED", deliveredAt: new Date("2026-11-12T12:00:00Z") });
+  for (const [recorded, outcome, expected] of [
+    [5500, { amountCents: 5500, currency: "usd", status: "succeeded" }, /Refund issued \$55\.00/],
+    [null, { amountCents: 1500, currency: "usd", status: "succeeded" }, /Refund issued \$15\.00/],
+    [null, { amountCents: 5500, currency: "usd", status: "pending" }, /Refund processing/],
+    [null, null, /Order total \$55\.00/],
+  ]) {
+    const sale = recorded ? { ...delivered, sellerRefundState: "RECORDED", sellerRefundAmountCents: recorded } : delivered;
+    const { html } = await detail("seller", sale, null, outcome, closed);
+    const text = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+    assert.match(text, /Case resolved: dismissed/);
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /No refund was issued/);
+    if (!outcome) assert.doesNotMatch(text, /Refund issued|Refund processing/);
+  }
+});
+
 test("both participants see the pending full refund without premature fulfillment prompts", async () => {
   for (const kind of ["seller", "buyer"]) {
     const fixture = order({
@@ -292,6 +575,53 @@ test("both participants see the pending full refund without premature fulfillmen
     assert.match(done.html, /Fully refunded/);
     assert.doesNotMatch(done.html, /On hold|Fulfillment actions/);
   }
+});
+
+for (const role of ["seller", "buyer"]) {
+  for (const sellerRefundState of ["PROCESSING", "AMBIGUOUS"]) {
+    test(`${role} sees reported success separately from an unresolved ${sellerRefundState} refund`, async () => {
+      for (const [fulfillmentStatus, amountCents] of [["PENDING", 5500], ["READY_FOR_PICKUP", 1500]]) {
+        const fixture = order({
+          sellerRefundState, fulfillmentStatus, shippedAt: null, trackingNumber: null,
+          fulfillmentMethod: fulfillmentStatus === "PENDING" ? "SHIPPING" : "PICKUP",
+          processingDeadline: new Date("2026-11-01T12:00:00Z"),
+        });
+        const success = { amountCents, status: "succeeded", currency: "usd" };
+        const { html } = await detail(role, fixture, null, success);
+        assert.match(html, /Stripe reported a successful refund on this order/);
+        assert.match(html, /Reported refund/);
+        assert.match(html, amountCents === 5500 ? /\$55\.00/ : /\$15\.00/);
+        assert.match(html, /On hold/);
+        assert.doesNotMatch(html, /Stripe is still processing|Stripe has not confirmed|awaiting confirmation|Refund issued|Net total|Fully refunded|Partially refunded/);
+        assert.doesNotMatch(html, /Confirm receipt|Fulfillment actions|Ship by|Overdue:|Coordinate pickup|Try the refund again|Refund in full|Purchase Label/);
+        if (role === "seller") {
+          assert.match(html, /Do not issue another refund/);
+          if (sellerRefundState === "AMBIGUOUS") assert.match(html, /Staff must review/);
+        }
+      }
+    });
+  }
+}
+
+test("a successful event cannot override a claim, evidence mismatch, or Case messaging restriction", async () => {
+  const fixture = order({ sellerRefundState: "PROCESSING", fulfillmentStatus: "PENDING", shippedAt: null });
+  const success = { amountCents: 5500, status: "succeeded", currency: "usd" };
+  for (const role of ["seller", "buyer"]) {
+    const activeCase = {
+      id: "case", status: "PENDING_CLOSE", reason: "OTHER", escalateUnlocksAt: new Date("2099-01-01"),
+      buyerMarkedResolved: role === "buyer", sellerMarkedResolved: role === "seller",
+    };
+    const { html } = await detail(role, fixture, null, success, activeCase, true);
+    assert.match(html, /Escalate to Staff/);
+    assert.doesNotMatch(html, /Write a reply|Mark Resolved|Fulfillment actions|Try the refund again/);
+    const conflict = await detail(role, fixture, null, { ...success, currency: "eur" });
+    assert.match(conflict.html, /Refund needs review/);
+    assert.doesNotMatch(conflict.html, /Stripe reported|Reported refund/);
+  }
+  const waiting = await detail("seller", fixture, null, { ...success, status: "pending" });
+  assert.match(waiting.html, /Stripe has not confirmed/);
+  assert.doesNotMatch(waiting.html, /Stripe reported|Try the refund again/);
+  assert.match((await detail("seller", fixture)).html, /Try the refund again/);
 });
 
 test("a refund receipt alone does not establish how much was taken from the maker", async () => {
@@ -454,3 +784,74 @@ test("held sales keep tracking without inviting the maker to print the original 
     assert.match(html, /tracking-fixture/);
   }
 });
+
+test("a seller's original case notification has exactly one destination through closure", async () => {
+  const { safeNotificationPath } = await import("../src/lib/notificationLinks.ts");
+  const target = safeNotificationPath("/dashboard/sales/order-fixture", "CASE_OPENED");
+  assert.ok(target.endsWith("#case-status"));
+  for (const status of ["OPEN", "IN_DISCUSSION", "PENDING_CLOSE", "UNDER_REVIEW", "RESOLVED", "CLOSED"]) {
+    const { html } = await detail("seller", order(), null, undefined, {
+      id: "case", status, reason: "OTHER", resolution: status === "RESOLVED" ? "DISMISSED" : null,
+    });
+    assert.equal(html.split('id="case-status"').length - 1, 1, status);
+  }
+});
+
+for (const role of ["buyer", "seller"]) {
+  test(`${role} can reload a Case that changed during the order read without submitting stale actions`, async () => {
+    const row = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null });
+    const thread = { id: "case", reason: "OTHER", status: "IN_DISCUSSION" };
+    const stable = await detail(role, row, null, null, thread);
+    assert.match(stable.html, /Write a reply/);
+    assert.match(stable.html, /Mark Resolved/);
+    for (const current of ["UNDER_REVIEW", "RESOLVED", "PENDING_CLOSE"]) {
+      const { html } = await detail(role, row, null, null, thread, false, false, current);
+      assert.match(html, /This case changed while the order was loading/);
+      const section = role === "seller" ? "sales" : "orders";
+      assert.ok(html.includes(`href="/dashboard/${section}/order-fixture"`));
+      assert.doesNotMatch(html, /Write a reply|Mark Resolved|Escalate to Staff|Refund in full|Fulfillment actions|Open case fixture/);
+    }
+  });
+}
+
+for (const role of ["buyer", "seller"]) {
+  test(`legacy ${role} shows the recorded shipment after address removal`, async () => {
+    for (const fulfillmentStatus of ["SHIPPED", "DELIVERED"]) {
+      const shipped = fulfillmentStatus === "SHIPPED";
+      const { html, timelineHtml } = await detail(role, order({
+        fulfillmentMethod: null, fulfillmentStatus, shippingTitle: "Parcel Pickup Point",
+        deliveredAt: shipped ? null : new Date("2026-11-10T13:00:00Z"),
+        shippingAmountCents: 0, shipToLine1: null, shipToCity: null, shipToState: null,
+        shipToPostalCode: null, shipToCountry: null, trackingCarrier: null, trackingNumber: null,
+        buyerId: role === "seller" ? null : "buyer", buyerDataPurgedAt: new Date("2026-12-20T12:00:00Z"),
+      }));
+      assert.match(html, /Shipping details purged/);
+      assert.doesNotMatch(html, /Local pickup|Coordinate pickup|Confirm pickup/);
+      assert.match(timelineHtml, shipped ? /Shipped/ : /Delivered/);
+      const prompt = role === "buyer" ? "Confirm delivery" : "Waiting for buyer delivery confirmation";
+      assert.equal(html.includes(prompt), shipped);
+    }
+  });
+
+  test(`legacy ${role} keeps pickup readiness visible without promising a refused confirmation`, async () => {
+    const { html, timelineHtml } = await detail(role, order({
+      fulfillmentMethod: null, fulfillmentStatus: "READY_FOR_PICKUP", shippingTitle: null,
+      shippedAt: null, shippingAmountCents: 0, shipToLine1: null, shipToCity: null, shipToState: null,
+      shipToCountry: null, trackingNumber: null, trackingCarrier: null,
+      pickupReadyAt: new Date("2026-11-06T12:00:00Z"),
+    }));
+    assert.match(timelineHtml, /Ready for pickup/);
+    assert.doesNotMatch(html, /Confirm pickup|Waiting for the buyer|Over to the buyer|coordinate pickup|Message the maker to set a time/i);
+    assert.match(html, /href="\/support"[^>]*>Contact support<\/a> to verify pickup before handoff/);
+  });
+
+  test(`legacy ${role} keeps a completed pickup on the pickup timeline even with a retained address`, async () => {
+    const { html, timelineHtml } = await detail(role, order({
+      fulfillmentMethod: null, fulfillmentStatus: "PICKED_UP",
+      trackingNumber: null, trackingCarrier: null, shippedAt: null,
+      pickupReadyAt: new Date("2026-11-06T12:00:00Z"), pickedUpAt: new Date("2026-11-07T12:00:00Z"),
+    }));
+    assert.match(timelineHtml, /Picked up/);
+    assert.doesNotMatch(html, /Ship to|Confirm pickup|verify pickup before handoff/);
+  });
+}

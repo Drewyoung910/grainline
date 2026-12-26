@@ -29,6 +29,7 @@ import { backfillEmptyAltTexts } from "@/lib/photoAltTextBackfill";
 import {
   findLatestActorCustomOrderRequest,
   getActorConversation,
+  listActorMessages,
   listLatestActorMessages,
   startActorConversation,
 } from "@/lib/conversationMessageAuthority";
@@ -325,7 +326,8 @@ export default async function CustomListingPage({
   searchParams: Promise<{
     conversationId?: string;
     buyerId?: string;
-    requestId?: string;
+    requestId?: string | string[];
+    requestAt?: string | string[];
     readyLink?: string;
   }>;
 }) {
@@ -333,7 +335,9 @@ export default async function CustomListingPage({
   if (!userId) redirect("/sign-in?redirect_url=/dashboard");
 
   const { me } = await ensureSeller();
-  const { conversationId, buyerId, requestId, readyLink } = await searchParams;
+  const { conversationId, buyerId, requestId: rawRequestId, requestAt, readyLink } = await searchParams;
+  const selectedRequest = rawRequestId !== undefined || requestAt !== undefined;
+  const requestId = typeof rawRequestId === "string" ? rawRequestId : undefined;
 
   if (!conversationId || !buyerId) redirect("/messages");
 
@@ -349,10 +353,6 @@ export default async function CustomListingPage({
     redirect("/dashboard");
   }
 
-  // Show the request whose card was clicked. Cards pass their message id; the
-  // thread's latest messages come from the participant-checked list, so an id
-  // from another conversation can't be loaded here. Without an id (or if the
-  // card is too far back), fall back to the buyer's latest request and say so.
   type RequestContext = {
     kind: "custom" | "commission";
     description?: string | null;
@@ -378,9 +378,17 @@ export default async function CustomListingPage({
   }
 
   let requestData: RequestContext | null = null;
-  let requestFallback = false;
   if (requestId) {
-    const recent = await listLatestActorMessages(me.id, convo, 200);
+    // The timestamp only locates a page. Match the exact ID, kind and participants
+    // even when several messages arrived in the same millisecond.
+    const time = typeof requestAt === "string" && /^\d{1,13}$/u.test(requestAt) ? Number(requestAt) : null;
+    const recent = time === null
+      ? await listLatestActorMessages(me.id, convo, 200)
+      : await listActorMessages(me.id, conversationId, {
+          direction: "before",
+          cursor: { createdAt: new Date(time + 1), id: conversationId },
+          limit: 12,
+        });
     const clicked = recent.find((message) => message.id === requestId);
     if (
       clicked?.kind === "custom_order_request"
@@ -403,11 +411,9 @@ export default async function CustomListingPage({
           commissionId: card.commissionId,
         }
         : null;
-    } else {
-      requestFallback = true;
     }
-  }
-  if (!requestData && (!requestId || requestFallback)) {
+  } else if (!selectedRequest) {
+    // Only legacy links with no selection can show a different, newer request.
     const requestMsg = await findLatestActorCustomOrderRequest(
       me.id,
       conversationId,
@@ -443,10 +449,11 @@ export default async function CustomListingPage({
       )}
 
       {/* The request this listing answers */}
-      {requestFallback && (
-        <p className="mb-3 text-sm text-neutral-600">
-          That request is too far back in the conversation to load here, so this shows the
-          buyer&apos;s latest request instead. Check the thread for the details you agreed on.
+      {selectedRequest && !requestData && (
+        <p className="mb-4 rounded-md bg-amber-50 p-4 text-sm text-amber-900">
+          We couldn’t load the selected request.{" "}
+          <Link className="underline" href={`/messages/${encodeURIComponent(conversationId)}`}>Check the conversation</Link>
+          {" "}for the agreed details before creating a listing.
         </p>
       )}
       {requestData && (

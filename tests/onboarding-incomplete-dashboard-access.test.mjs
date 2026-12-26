@@ -34,7 +34,11 @@ describe("onboarding-incomplete dashboard access", () => {
     ]) {
       const text = source(path);
       assert.doesNotMatch(text, /onboardingComplete[^;\n]*redirect\("\/dashboard\/onboarding"\)/, path);
-      assert.doesNotMatch(text, /redirect\("\/dashboard\/onboarding"\)/, path);
+      // Only an explicit return after saving shipping settings may go to setup.
+      const readSurface = path === "src/app/dashboard/seller/page.tsx"
+        ? text.replace(/if \(formData\.get\("from"\) === "setup"\) \{\s*revalidatePath\("\/dashboard\/onboarding"\);\s*redirect\("\/dashboard\/onboarding"\);\s*\}/, "")
+        : text;
+      assert.doesNotMatch(readSurface, /redirect\("\/dashboard\/onboarding"\)/, path);
     }
   });
 

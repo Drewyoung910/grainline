@@ -16,15 +16,20 @@ export default function CommissionInterestButton({ requestId, initialInterested 
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  async function handleClick() {
+  async function handleClick(event: React.MouseEvent<HTMLButtonElement>) {
     if (initialInterested || thread || submitting.current) return;
+    // A maker may have left the board or changed filters while the POST was
+    // in flight. Keep a confirmed thread available without taking them away.
+    const trigger = event.currentTarget;
+    const page = window.location.href;
+    const stillHere = () => trigger.isConnected && window.location.href === page;
     submitting.current = true;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(`/api/commission/${requestId}/interest`, { method: "POST" });
       if (res.status === 401) {
-        router.push(`/sign-in?redirect_url=/commission/${requestId}`);
+        if (stillHere()) router.push(`/sign-in?redirect_url=/commission/${requestId}`);
         return;
       }
       const data = await res.json().catch(() => null) as {
@@ -50,8 +55,9 @@ export default function CommissionInterestButton({ requestId, initialInterested 
         return;
       }
       const href = `/messages/${encodeURIComponent(conversationId)}`;
+      const openThread = stillHere();
       setThread(href);
-      router.push(href);
+      if (openThread) router.push(href);
     } catch {
       setError("We couldn’t confirm your interest. Check Messages or try again.");
     } finally {

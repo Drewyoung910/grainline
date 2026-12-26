@@ -199,6 +199,9 @@ async function SalesContent({
   if (historyCursor && (page > totalPages || (groupTotal > 0 && orders.length === 0))) {
     redirect(salesHref(group));
   }
+  // An order can arrive or leave a tab between the counts and the page read.
+  // Trust the rows and omit stale counts when the first page contradicts them.
+  const showCounts = historyCursor !== null || orders.length === Math.min(groupTotal, PAGE_SIZE);
   const nowMs = Date.now();
   const refundOutcomes = await sellerRefundOutcomes(
     me.id,
@@ -228,24 +231,27 @@ async function SalesContent({
       <RememberListUrl listPath="/dashboard/sales" />
       <WorkspacePageHeader title="Orders" description="Orders containing your listings." />
 
-      {groupCounts && total > 0 && (
+      {groupCounts && (groupCounts.ALL > 0 || orders.length > 0) && (
         <div className="-mx-1 overflow-x-auto px-1 pb-1">
         <SegmentedControl
           label="Filter orders"
           value={group}
+          resetKey={`${group}:${page}`}
           size="sm"
           linkScroll={false}
           options={(["ALL", "TO_SHIP", "SENT", "DONE"] as const).map((value) => ({
             value,
             href: salesHref(value),
-            label: `${TAB_LABELS[value]} (${groupCounts[value]})`,
-            ariaLabel: `${TAB_LABELS[value]}, ${groupCounts[value]} order${groupCounts[value] === 1 ? "" : "s"}`,
+            label: showCounts ? `${TAB_LABELS[value]} (${groupCounts[value]})` : TAB_LABELS[value],
+            ariaLabel: showCounts
+              ? `${TAB_LABELS[value]}, ${groupCounts[value]} order${groupCounts[value] === 1 ? "" : "s"}`
+              : TAB_LABELS[value],
           }))}
         />
         </div>
       )}
 
-      {groupTotal === 0 ? (
+      {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">{TAB_EMPTY[group]}</div>
       ) : (
         <>
@@ -371,7 +377,7 @@ async function SalesContent({
           </ul>
 
           {/* Pagination */}
-          <div className="flex items-center justify-between text-sm text-neutral-500">
+          {showCounts && <div className="flex items-center justify-between text-sm text-neutral-500">
             <span>
               {groupTotal} order{groupTotal !== 1 ? "s" : ""} · Page {page} of {totalPages}
             </span>
@@ -401,7 +407,7 @@ async function SalesContent({
                 </span>
               )}
             </div>
-          </div>
+          </div>}
         </>
       )}
     </main>

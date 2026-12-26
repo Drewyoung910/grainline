@@ -2,6 +2,7 @@
 
 import { useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { messageInboxActionPath, threadInboxPath } from "@/lib/messageInboxNavigation";
 import { Archive } from "@/components/icons";
 import { useToast } from "@/components/Toast";
 
@@ -23,6 +24,7 @@ export default function ConversationArchiveButton({ archived, archiveAction, una
 
   function change(nextArchived: boolean, undo = false) {
     if (busy.current) return;
+    const thread = typeof window === "undefined" ? null : window.location.pathname;
     busy.current = true;
     startTransition(async () => {
       try {
@@ -46,8 +48,14 @@ export default function ConversationArchiveButton({ archived, archiveAction, una
               },
             },
           });
-          if (result.href) router.push(result.href);
-          else router.refresh();
+          // The inbox rail can update the filters without remounting this action.
+          if (thread && window.location.pathname !== thread) return;
+          if (result.href) {
+            const href = thread
+              ? messageInboxActionPath(threadInboxPath(new URLSearchParams(window.location.search)), nextArchived)
+              : result.href;
+            router.push(href);
+          } else router.refresh();
         }
       } catch {
         // A lost response does not prove the change failed. Never silently

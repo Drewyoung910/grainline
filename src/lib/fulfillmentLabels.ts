@@ -27,3 +27,23 @@ export function fulfillmentStatusLabel(
   }
   return FULFILLMENT_STATUS_LABELS[key] ?? FULFILLMENT_STATUS_LABELS.PENDING;
 }
+
+// Legacy orders can lack a method. A recorded milestone is stronger display
+// evidence than a rate name or an address that may have since been removed.
+// Receipt eligibility still uses the original method.
+export function recordedFulfillmentMethod(order: {
+  fulfillmentMethod: "SHIPPING" | "PICKUP" | null;
+  fulfillmentStatus: FulfillmentStatus;
+}) {
+  if (order.fulfillmentMethod !== null) return order.fulfillmentMethod;
+  switch (order.fulfillmentStatus) {
+    case "SHIPPED":
+    case "DELIVERED":
+      return "SHIPPING";
+    case "READY_FOR_PICKUP":
+    case "PICKED_UP":
+      return "PICKUP";
+    default:
+      return null;
+  }
+}

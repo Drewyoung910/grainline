@@ -418,7 +418,7 @@ describe("payment and fulfillment side-effect observability", () => {
     assert.match(sellerRoute, /freshDecision !== "LABEL_BLOCKED"/);
     assert.match(
       source("src/lib/refundRouteState.ts"),
-      /This order has a shipping label, so it can.t be refunded from here/,
+      /Contact support to check the shipping label status and any postage charges/,
     );
     assert.match(
       sellerAuthority,
@@ -495,19 +495,19 @@ describe("payment and fulfillment side-effect observability", () => {
     const panel = source("src/components/SellerRefundPanel.tsx");
     const salesPage = source("src/app/dashboard/sales/[orderId]/page.tsx");
 
-    assert.match(route, /restoreStock:\s*z\s*\.array/);
+    assert.doesNotMatch(route, /restoreStock:/);
     assert.match(
       route,
       /if \(refundParsed\.type === "PARTIAL"\)[\s\S]*Seller partial refunds require Grainline staff review/,
     );
-    assert.match(route, /const type = "FULL" as const/);
+    assert.match(route, /z.strictObject\(\{ type: z.literal\("CONFIRM_FULL"\), \.\.\.reviewedTotal/);
     assert.match(route, /finalizeSellerOrderRefund\(\{/);
     assert.doesNotMatch(route, /(?:prisma|tx)\.listing\.(?:update|updateMany)/);
     assert.match(
       source("prisma/migrations/20260824020000_prepare_order_refund_record_authority/migration.sql"),
       /locked_order\."fulfillmentStatus"::text[\s\S]*FROM public\."OrderItem" AS item[\s\S]*UPDATE public\."Listing" AS listing/,
     );
-    assert.match(panel, /JSON\.stringify\(\{ type: "FULL" \}\)/);
+    assert.match(panel, /refundState === "PROCESSING" \? "RETRY" : "CONFIRM_FULL"/);
     assert.match(panel, /Partial refunds require Grainline staff review/);
     assert.doesNotMatch(panel, /Partial Refund|partialAmount|restoreQuantities/);
     assert.doesNotMatch(salesPage, /restorableRefundItems|canRestoreRefundStock/);

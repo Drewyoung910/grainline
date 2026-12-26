@@ -4,11 +4,11 @@ import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { normalizeDisplayNameForLookup, sanitizeText, sanitizeUserName, truncateText } from "@/lib/sanitize";
+import { normalizeDisplayNameForLookup, sanitizeUserName } from "@/lib/sanitize";
 import { verifyFirstPartyMediaUrlForPersistence } from "@/lib/uploadPersistenceVerification";
 import { syncSellerProfileDirectUploadReferences } from "@/lib/directUploadLifecycle";
 import { IMAGE_UPLOAD_TYPES } from "@/lib/uploadRules";
-import { cleanSellerProfileRichText, SELLER_PROFILE_TEXT_LIMITS } from "@/lib/sellerProfileText";
+import { cleanSellerProfileRichText, readSellerPolicies, readSellerTagline, readShopLocationText, SELLER_PROFILE_TEXT_LIMITS } from "@/lib/sellerProfileText";
 import { safeRateLimit, sellerProfileRatelimit } from "@/lib/ratelimit";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
@@ -81,8 +81,9 @@ export async function saveStep1(formData: FormData, expectedSellerId: string): P
     const seller = await getSeller(expectedSellerId);
     const displayName = sanitizeUserName(String(formData.get("displayName") || ""));
     const bio = cleanSellerProfileRichText(formData.get("bio"), SELLER_PROFILE_TEXT_LIMITS.bio);
-    const taglineRaw = truncateText(String(formData.get("tagline") || "").trim(), 100);
-    const tagline = taglineRaw ? sanitizeText(taglineRaw) : null;
+    const taglineResult = readSellerTagline(formData);
+    if (!taglineResult.ok) return taglineResult;
+    const { tagline } = taglineResult;
     if (containsSlur([displayName, bio, tagline].join("\n"))) {
       return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };
     }
@@ -155,10 +156,12 @@ export async function saveStep2(formData: FormData, expectedSellerId: string): P
     const yearsRaw = formData.get("yearsInBusiness");
     const yearsNum = yearsRaw ? parseInt(String(yearsRaw), 10) : NaN;
     const yearsInBusiness = !Number.isNaN(yearsNum) ? Math.max(0, Math.min(100, yearsNum)) : null;
-    const city = truncateText(sanitizeText(String(formData.get("city") || "").trim()), 100) || null;
-    const state = truncateText(sanitizeText(String(formData.get("state") || "").trim()), 100) || null;
-    const returnPolicy = cleanSellerProfileRichText(formData.get("returnPolicy"), SELLER_PROFILE_TEXT_LIMITS.policy);
-    const shippingPolicy = cleanSellerProfileRichText(formData.get("shippingPolicy"), SELLER_PROFILE_TEXT_LIMITS.policy);
+    const place = readShopLocationText(formData);
+    if (!place.ok) return place;
+    const { city, state } = place;
+    const policies = readSellerPolicies(formData, "onboarding");
+    if (!policies.ok) return policies;
+    const { returnPolicy, shippingPolicy } = policies;
     const acceptsCustomOrders = formData.get("acceptsCustomOrders") === "on";
     if (containsSlur([city, state, returnPolicy, shippingPolicy].join("\n"))) {
       return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };

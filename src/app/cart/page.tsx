@@ -485,6 +485,8 @@ async function rollbackCheckoutSessions(
   };
 }
 
+type RestoreFailure = { message: string; retry: AnonymousCartItem[] };
+
 function CartPage({ viewerId }: { viewerId: string | null }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -513,7 +515,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     (itemId, quantity, expected) => setQuantity(itemId, quantity, expected),
   );
   const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | { message: string; retry: AnonymousCartItem[] } | null>(null);
+  const [cartError, setError] = React.useState<string | RestoreFailure | null>(null);
+  // This cart remounts on account changes. A background read must not lose
+  // the remaining retry choices or broaden them to the entire browser cart.
+  const pendingRestoreRef = React.useRef<RestoreFailure | null>(null);
   // Set when the cart itself could not be read, so an empty list means
   // "unknown" rather than "your cart is empty".
   const [cartLoadFailed, setCartLoadFailed] = React.useState(false);
@@ -553,6 +558,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
   // Requote only the affected shop after a server refusal.
   const [quoteRevisions, setQuoteRevisions] = React.useState<Record<string, number>>({});
+  const [rateReview, setRateReview] = React.useState<{
+    sellerIds: string[];
+    message: string;
+    cartMessage?: string;
+  } | null>(null);
+  const error = cartError ?? (step === "shipping" ? rateReview?.message : null);
   // Shipping rate selection per seller
   const [selectedRates, setSelectedRates] = React.useState<
     Record<string, SelectedShippingRate>
@@ -612,9 +623,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       ?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
   }, [stepChanged, step]);
 
-  React.useEffect(() => {
-    clientSecretsRef.current = clientSecrets;
-  }, [clientSecrets]);
+  // Only the first remaining form can complete. Both completion and Back
+  // retire it synchronously, including before React renders the next step.
+  React.useLayoutEffect(() => {
+    clientSecretsRef.current = step === "payment" && !rollingBackCheckout
+      ? clientSecrets.slice(currentPaymentIndex)
+      : [];
+    return () => { clientSecretsRef.current = []; };
+  }, [clientSecrets, currentPaymentIndex, step, rollingBackCheckout]);
   // Undo for a removed line only makes sense on the Cart step: once checkout
   // moves on, a re-added line would not match the payment sessions it opens.
   // Leaving the step takes any Undo toast with it.
@@ -1065,6 +1081,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
       if (isStale()) return;
       if (res.status === 401) {
+        pendingRestoreRef.current = null;
         setNeedsSignIn(true);
         setNewCheckoutEnabled(null);
         setCheckoutDisabledMessage(null);
@@ -1095,7 +1112,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             && current.quantity === item.quantity && !present.has(item.lineKey);
         });
       }
-      const toRestore = retry ? missing(retry, data.items) : anonymousItems;
+      const previous = pendingRestoreRef.current;
+      const requested = previous?.retry ?? retry;
+      const toRestore = requested ? missing(requested, data.items) : anonymousItems;
+      if (previous) {
+        pendingRestoreRef.current = toRestore.length ? { ...previous, retry: toRestore } : null;
+        if (mode === "refresh") setError(pendingRestoreRef.current);
+      }
       // Refreshing after removal or payment must never add that line back.
       if (mode === "restore" && toRestore.length > 0) {
         const mergeResult = await mergeAnonymousCartIntoAccount(viewerId, toRestore, isStale);
@@ -1105,6 +1128,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           notifyCartUpdated();
         }
         if (isStale()) return;
+        // Verification can itself fail. Keep only the uncertain lines from
+        // this attempt, even if more items arrive in the browser meanwhile.
+        const message = mergeResult.errors[0] ?? "Saved cart items could not be restored right now.";
+        const uncertain = mergeResult.retryableFailure ? missing(mergeResult.remainingItems, data.items) : [];
+        pendingRestoreRef.current = uncertain.length ? { message, retry: uncertain } : null;
         const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
         if (!refreshed.ok) {
           const data = await refreshed.json().catch(() => ({}));
@@ -1113,9 +1141,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         const refreshedData = await refreshed.json();
         if (isStale()) return;
         if (mergeResult.retryableFailure) {
-          const message = mergeResult.errors[0] ?? "Saved cart items could not be restored right now.";
-          const pending = missing(mergeResult.remainingItems, refreshedData.items);
-          setError(pending.length ? { message, retry: pending } : message);
+          const pending = missing(uncertain, refreshedData.items);
+          pendingRestoreRef.current = pending.length ? { message, retry: pending } : null;
+          setError(pendingRestoreRef.current ?? message);
         } else if (mergeResult.rejectedCount > 0) {
           setError(mergeResult.errors.join(" "));
         } else if (mergeResult.adjusted) {
@@ -1131,8 +1159,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     } catch (e) {
       if (isStale()) return;
       const message = (e as Error).message || "Failed to load cart";
-      setError(retry ? { message, retry } : message);
-      setCartLoadFailed(!retry);
+      const remaining = pendingRestoreRef.current?.retry ?? retry;
+      setError(remaining ? { message, retry: remaining } : message);
+      setCartLoadFailed(!remaining);
     } finally {
       if (!isStale()) {
         setLoading(false);
@@ -1859,6 +1888,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     // Set when the server says these pieces are held by a checkout the cart
     // did not know about (its first lookup missed it).
     let missedHeldCheckout = false;
+    let refusedSeller: string | null = null;
+    let reviewChanged = false;
     try {
       for (const g of groups) {
         // Left the cart or went back: stop opening sessions; the check below
@@ -1883,6 +1914,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             selectedRate: rate,
             giftNote: gift.giftNote,
             giftWrapping: gift.giftWrapping,
+            reviewedAmounts: {
+              itemsCents: g.subtotalCents,
+              wrapCents: gift.giftWrapping ? (g.items[0]?.listing.giftWrappingPriceCents ?? 0) : 0,
+            },
           }),
         });
         const data = await res.json();
@@ -1891,6 +1926,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         if (!res.ok && attempt !== checkoutAttemptRef.current) break;
         if (!res.ok) {
           if (data?.code === "SHIPPING_CHANGED") {
+            refusedSeller = g.sellerId;
             setSelectedRates(previous => {
               const next = { ...previous };
               delete next[g.sellerId];
@@ -1898,17 +1934,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             });
             setQuoteRevisions(previous => ({ ...previous, [g.sellerId]: (previous[g.sellerId] ?? 0) + 1 }));
           }
-          if (data?.code === "PRICE_CHANGED" || data?.code === "CART_CHANGED") {
-            await load();
-            if (attempt !== checkoutAttemptRef.current) break;
-            clearCartSessionStorage();
-            setSelectedRates({});
-            setClientSecrets([]);
-            setCurrentPaymentIndex(0);
-            clearCompletedCheckoutSessions();
-            setStep("review");
-            router.replace("/cart", { scroll: false });
-          }
+          reviewChanged = data?.code === "PRICE_CHANGED" || data?.code === "CART_CHANGED";
           if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
           throw new Error(data?.error || `Checkout failed for ${g.sellerName}`);
         }
@@ -1943,6 +1969,16 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         return;
       }
       const message = (e as Error).message;
+      const showReviewError = (cartMessage: string) => {
+        setError(cartMessage);
+        // Keep the specific refusal on Cart. A changed cart drops every quote,
+        // so require fresh choices at the same destination, including pickup.
+        if (reviewChanged) setRateReview({
+          cartMessage,
+          message: "Choose shipping again for your updated cart.",
+          sellerIds: groups.map(g => g.sellerId),
+        });
+      };
       if (openedSessionIds.length > 0) {
         const rollback = await rollbackCheckoutSessions(openedSessionIds);
         if (attempt !== checkoutAttemptRef.current) return;
@@ -1961,18 +1997,36 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               `${message} Checkout cleanup needs another try. Use Cancel checkout before changing the cart.`,
             );
           } else if (recovery === "cleared") {
-            setError(
+            if (reviewChanged) {
+              await load();
+              if (attempt !== checkoutAttemptRef.current) return;
+              clearCartSessionStorage();
+              setSelectedRates({});
+            }
+            showReviewError(
               `${message} The attempted checkouts are no longer payable. Review your cart and try again.`,
             );
           }
           return;
         }
+      }
+      // An earlier shop's checkout can hold its last unit. Read fresh stock
+      // only after releasing it, and let unresolved payments keep their recovery UI.
+      if (reviewChanged) {
+        await load();
+        if (attempt !== checkoutAttemptRef.current) return;
+        setSelectedRates({});
+        setStep("review");
+        router.replace("/cart", { scroll: false });
+      }
+      if (reviewChanged || openedSessionIds.length > 0) {
         clearCartSessionStorage();
         setClientSecrets([]);
         setCurrentPaymentIndex(0);
         clearCompletedCheckoutSessions();
       }
-      setError(message);
+      if (refusedSeller) setRateReview({ sellerIds: [refusedSeller], message });
+      else showReviewError(message);
       // Look the held checkout up again so its Continue and Cancel controls
       // appear; starting a new checkout cannot reach it.
       if (missedHeldCheckout) {
@@ -1985,13 +2039,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   }
 
   async function handleReturnToShippingFromPayment() {
-    if (rollingBackCheckout) return;
+    if (rollingBackCheckout || clientSecretsRef.current[0] !== clientSecrets[currentPaymentIndex]) return;
     if (completedSessionIds.size > 0) {
       setError(
         "One payment is already complete. Finish the remaining payments or contact support for help.",
       );
       return;
     }
+    clientSecretsRef.current = [];
     setRollingBackCheckout(true);
     setError(null);
     try {
@@ -2258,6 +2313,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                 // doesn't blink on every quantity press.
                 if (cartBusy) return;
                 setStep("address");
+                // A round trip through Cart is still the same checkout. Keep
+                // any unresolved rate choice until the destination is known.
+                if (rateReview?.cartMessage && cartError === rateReview.cartMessage) setError(null);
                 router.push("/cart?step=address", { scroll: false });
               }}
               disabled={items.length === 0 || hasBlockingCartChange}
@@ -2288,6 +2346,15 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               router.push("/cart", { scroll: false });
             }}
             onConfirm={(address) => {
+              // Returning to the same quote destination after a refusal discards
+              // every token. Don't replace a sibling's pickup with paid shipping.
+              const sameDestination = shippingAddress &&
+                address.postalCode === shippingAddress.postalCode &&
+                address.state === shippingAddress.state &&
+                address.city === shippingAddress.city;
+              setRateReview(sameDestination && rateReview
+                ? { ...rateReview, sellerIds: groups.map(g => g.sellerId) }
+                : null);
               setShippingAddress(address);
               clearCartSessionStorage({ includeAddress: true });
               setSelectedRates({});
@@ -2345,6 +2412,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                 <ShippingRateSelector
                   viewerId={viewerId}
                   quoteRevision={quoteRevisions[g.sellerId] ?? 0}
+                  initialChoiceRequired={rateReview?.sellerIds.includes(g.sellerId)}
                   quoteBodyExtra={{
                     reviewedCart: g.items.map(({ id, quantity, priceVersion }) => ({ id, quantity, priceVersion })),
                   }}
@@ -2354,14 +2422,21 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                   address={shippingAddress}
                   selectedRate={selectedRates[g.sellerId] ?? null}
                   disabled={creatingSession}
-                  onSelect={(rate) =>
+                  onSelect={(rate) => {
+                    if (rate && rateReview?.sellerIds.includes(g.sellerId)) {
+                      setRateReview(current => {
+                        if (!current) return null;
+                        const sellerIds = current.sellerIds.filter(id => id !== g.sellerId);
+                        return sellerIds.length ? { ...current, sellerIds } : null;
+                      });
+                    }
                     setSelectedRates((prev) => {
                       const next = { ...prev };
                       if (rate) next[g.sellerId] = rate;
                       else delete next[g.sellerId];
                       return next;
-                    })
-                  }
+                    });
+                  }}
                 />
               ))}
             </div>
@@ -2487,15 +2562,16 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           {/* As wide as it has always been: Stripe's form picks its own layout
               from this. */}
           <div className="max-w-[704px]">
-          {currentPaymentIndex < clientSecrets.length ? (
+          {rollingBackCheckout ? null : currentPaymentIndex < clientSecrets.length ? (
             <EmbeddedCheckoutPanel
-              key={clientSecrets[currentPaymentIndex].sellerId}
+              key={clientSecrets[currentPaymentIndex].sessionId}
               clientSecret={clientSecrets[currentPaymentIndex].secret}
               sellerName={clientSecrets[currentPaymentIndex].sellerName}
               currentIndex={currentPaymentIndex + 1}
               totalCount={clientSecrets.length}
               onComplete={() => {
-                if (!routeActiveRef.current) return;
+                if (!routeActiveRef.current || clientSecretsRef.current[0] !== payingShop) return;
+                clientSecretsRef.current = [];
                 flushSync(() => {
                   markCheckoutSessionCompleted(
                     clientSecrets[currentPaymentIndex]?.sessionId,

@@ -536,52 +536,45 @@ export default async function ThreadPage({
               )}
             </div>
 
-            {/* Right-side: ··· menu is always on the top row (compact).
-                Custom Order + Archive move to a second row on mobile to avoid
-                crowding the badge area beneath the name. */}
-            <div className="shrink-0 hidden sm:flex items-center gap-1.5">
+            {/* Keep the request draft and send lock on one form across screen sizes. */}
+            <div className="flex shrink-0 items-center sm:gap-1.5">
               {showCustomOrderButton && other && (
                 <ThreadCustomOrderButton
+                  key={JSON.stringify([userId, other.id])}
                   viewerId={userId}
                   sellerUserId={other.id}
                   sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
                 />
               )}
-              {isParticipant && (
-                <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} />
-              )}
-              {isParticipant && other && other.id !== me.id && (
-                <BlockReportButton
-                  targetUserId={other.id}
-                  targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
-                  initialBlocked={viewerBlockedOther}
-                  targetType="MESSAGE_THREAD"
-                  targetId={id}
-                  appearance="button"
-                />
-              )}
-            </div>
-            <div className="flex shrink-0 items-center sm:hidden">
-              {showCustomOrderButton && other && (
-                <ThreadCustomOrderButton
-                  viewerId={userId}
-                  sellerUserId={other.id}
-                  sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
-                  compact
-                />
-              )}
-              {isParticipant && (
-                <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} compact />
-              )}
-              {isParticipant && other && other.id !== me.id && (
-                <BlockReportButton
-                  targetUserId={other.id}
-                  targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
-                  initialBlocked={viewerBlockedOther}
-                  targetType="MESSAGE_THREAD"
-                  targetId={id}
-                />
-              )}
+              <div className="hidden items-center gap-1.5 sm:flex">
+                {isParticipant && (
+                  <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} />
+                )}
+                {isParticipant && other && other.id !== me.id && (
+                  <BlockReportButton
+                    targetUserId={other.id}
+                    targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
+                    initialBlocked={viewerBlockedOther}
+                    targetType="MESSAGE_THREAD"
+                    targetId={id}
+                    appearance="button"
+                  />
+                )}
+              </div>
+              <div className="flex items-center sm:hidden">
+                {isParticipant && (
+                  <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} compact />
+                )}
+                {isParticipant && other && other.id !== me.id && (
+                  <BlockReportButton
+                    targetUserId={other.id}
+                    targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
+                    initialBlocked={viewerBlockedOther}
+                    targetType="MESSAGE_THREAD"
+                    targetId={id}
+                  />
+                )}
+              </div>
             </div>
           </div>
         </header>

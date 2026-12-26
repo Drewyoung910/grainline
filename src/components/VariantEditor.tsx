@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useId, useRef } from "react";
+import { useState, useCallback, useEffect, useId, useRef } from "react";
 import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import {
   isVariantPriceDraftInvalid,
@@ -14,6 +14,10 @@ export type { VariantGroupData, VariantOptionData } from "@/lib/variantEditorSta
 
 const MAX_GROUPS = 3;
 const MAX_OPTIONS = 10;
+
+function variantLabel(kind: "group" | "option", index: number, name: string) {
+  return `${kind} ${index + 1}${name.trim() ? ` (${name.trim()})` : ""}`;
+}
 
 export default function VariantEditor({
   initialGroups = [],
@@ -32,6 +36,19 @@ export default function VariantEditor({
   // keeps the edit if a save fails).
   const rootRef = useRef<HTMLDivElement>(null);
   const draftChanged = useCallback(() => notifyFormDraftChange(rootRef.current), []);
+
+  // New rows can appear before the trigger. Removed rows can leave the
+  // same Remove button focused, but now attached to a different option.
+  const nextFocus = useRef<{ trigger: HTMLButtonElement; id: string } | null>(null);
+  function focusAfterEdit(event: React.MouseEvent<HTMLButtonElement>, id: string) {
+    nextFocus.current = event.detail === 0 ? { trigger: event.currentTarget, id } : null;
+  }
+  useEffect(() => {
+    const pending = nextFocus.current;
+    nextFocus.current = null;
+    if (!pending || (document.activeElement !== pending.trigger && document.activeElement !== document.body)) return;
+    rootRef.current?.querySelector<HTMLElement>(`[id="${pending.id}"]`)?.focus();
+  }, [groups]);
 
   const addGroup = useCallback(() => {
     if (groups.length >= MAX_GROUPS) return;
@@ -118,8 +135,12 @@ export default function VariantEditor({
         </div>
         {groups.length < MAX_GROUPS && (
           <button
+            id={`${baseId}-add-group`}
             type="button"
-            onClick={addGroup}
+            onClick={(event) => {
+              focusAfterEdit(event, `variant-group-${groups.length}-name`);
+              addGroup();
+            }}
             className="rounded-md border border-neutral-200 px-3 py-1.5 text-xs font-medium hover:bg-neutral-50 transition-colors"
           >
             + Add variant group
@@ -172,7 +193,12 @@ export default function VariantEditor({
             </div>
             <button
               type="button"
-              onClick={() => removeGroup(gi)}
+              aria-label={`Remove ${variantLabel("group", gi, group.name)}`}
+              onClick={(event) => {
+                focusAfterEdit(event, groups.length === 1
+                  ? `${baseId}-add-group` : `variant-group-${Math.min(gi, groups.length - 2)}-name`);
+                removeGroup(gi);
+              }}
               className="mt-[22px] rounded-md border border-red-200 px-2.5 py-2 text-xs text-red-600 hover:bg-red-50 transition-colors"
               title="Remove group"
             >
@@ -186,6 +212,7 @@ export default function VariantEditor({
             </label>
             {group.options.map((opt, oi) => {
               const key = priceKey(gi, oi);
+              const optionLabel = `${variantLabel("option", oi, opt.label)} in ${variantLabel("group", gi, group.name)}`;
               const priceInvalid = focusedPriceKey !== key && isVariantPriceDraftInvalid(opt);
               const priceErrorId = `${baseId}-group-${gi}-option-${oi}-price-error`;
               return (
@@ -234,6 +261,7 @@ export default function VariantEditor({
                       <label className="flex items-center gap-1.5 text-xs text-neutral-600 shrink-0 cursor-pointer">
                         <input
                           type="checkbox"
+                          aria-label={`In stock for ${optionLabel}`}
                           checked={opt.inStock}
                           onChange={(e) => updateOption(gi, oi, "inStock", e.target.checked)}
                           className="accent-[#2C1F1A]"
@@ -243,7 +271,12 @@ export default function VariantEditor({
                     )}
                     <button
                       type="button"
-                      onClick={() => removeOption(gi, oi)}
+                      aria-label={`Remove ${optionLabel}`}
+                      onClick={(event) => {
+                        const next = Math.min(oi, group.options.length - 2);
+                        focusAfterEdit(event, `${baseId}-group-${gi}-option-${next}-label`);
+                        removeOption(gi, oi);
+                      }}
                       disabled={group.options.length <= 1}
                       className="rounded p-1 text-neutral-500 hover:text-red-500 hover:bg-red-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                       title="Remove option"
@@ -265,7 +298,11 @@ export default function VariantEditor({
             {group.options.length < MAX_OPTIONS && (
               <button
                 type="button"
-                onClick={() => addOption(gi)}
+                aria-label={`Add option to ${variantLabel("group", gi, group.name)}`}
+                onClick={(event) => {
+                  focusAfterEdit(event, `${baseId}-group-${gi}-option-${group.options.length}-label`);
+                  addOption(gi);
+                }}
                 className="text-xs text-neutral-500 hover:text-neutral-700 transition-colors"
               >
                 + Add option

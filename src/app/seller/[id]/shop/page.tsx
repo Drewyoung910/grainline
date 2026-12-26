@@ -298,6 +298,8 @@ export default async function SellerShopPage({
         <div className="flex w-full items-center gap-3 sm:w-auto sm:shrink-0">
           {!isOwner && (
             <FollowButton
+              key={`${userId}:${seller.id}`}
+              viewerId={userId}
               sellerProfileId={seller.id}
               initialFollowing={isFollowing}
               initialCount={followerCount}
@@ -475,7 +477,7 @@ export default async function SellerShopPage({
                           </span>
                         </div>
                       )}
-                      <ShopListingActions listingId={l.id} status={l.status} />
+                      <ShopListingActions listingId={l.id} listingTitle={l.title} status={l.status} />
                     </div>
                   ) : null}
                 </div>

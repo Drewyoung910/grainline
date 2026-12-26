@@ -26,33 +26,20 @@ function samePlace(a: SelectionInk | undefined, b: Omit<SelectionInk, "settled">
 
 export default function VariantSelector({
   groups,
-  basePriceCents,
+  selected,
   currency = DEFAULT_CURRENCY,
   onSelectionChange,
-  initialSelectedOptionIds = [],
   blockedAttemptCount = 0,
 }: {
   groups: VariantGroupForSelector[];
-  basePriceCents: number;
+  selected: Record<string, string>;
   currency?: string | null;
-  onSelectionChange: (selectedOptionIds: string[], totalPriceCents: number) => void;
-  initialSelectedOptionIds?: string[];
+  onSelectionChange: (selectedOptionIds: string[]) => void;
   // Bumped each time the buyer tries to buy before choosing every option;
   // the reminder then appears (even with nothing chosen yet) and shakes.
   blockedAttemptCount?: number;
 }) {
   const baseId = useId();
-  // Map of groupId -> selected optionId
-  const [selected, setSelected] = useState<Record<string, string>>(() => {
-    const initialIds = new Set(initialSelectedOptionIds);
-    const next: Record<string, string> = {};
-    for (const group of groups) {
-      const option = group.options.find((opt) => initialIds.has(opt.id) && opt.inStock);
-      if (option) next[group.id] = option.id;
-    }
-    return next;
-  });
-
   const groupRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [inks, setInks] = useState<Record<string, SelectionInk>>({});
   // Groups whose last pick moved the highlight from an earlier choice. Those
@@ -63,23 +50,14 @@ export default function VariantSelector({
   const selectOption = useCallback(
     (groupId: string, optionId: string) => {
       const next = { ...selected, [groupId]: optionId };
-      setSelected(next);
       const previousOptionId = selected[groupId];
       if (previousOptionId !== optionId) {
         setSliding((current) => ({ ...current, [groupId]: Boolean(previousOptionId && inks[groupId]) }));
       }
 
-      const ids = Object.values(next);
-      const adjust = ids.reduce((sum, oid) => {
-        for (const g of groups) {
-          const opt = g.options.find((o) => o.id === oid);
-          if (opt) return sum + opt.priceAdjustCents;
-        }
-        return sum;
-      }, 0);
-      onSelectionChange(ids, basePriceCents + adjust);
+      onSelectionChange(Object.values(next));
     },
-    [selected, inks, groups, basePriceCents, onSelectionChange]
+    [selected, inks, onSelectionChange]
   );
 
   const moveSelection = useCallback(
@@ -201,6 +179,7 @@ export default function VariantSelector({
                   disabled={!opt.inStock}
                   onClick={() => selectOption(group.id, opt.id)}
                   onKeyDown={(event) => {
+                    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                     if (event.key === "ArrowRight" || event.key === "ArrowDown") {
                       event.preventDefault();
                       moveSelection(group, selectedOptionId, "next");

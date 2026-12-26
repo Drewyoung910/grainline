@@ -48,7 +48,8 @@ test("owner workshop listing summaries use one actor-bound paged authority", asy
   assert.match(access, /export function listingOwnerWorkshopSummary\(userId: string\)/u);
   assert.match(dashboard, /readWorkshopListingAttention\(me\.id\)/u);
   assert.match(workshopData, /listingOwnerWorkshopSummary/u);
-  assert.match(workshopData, /listingOwnerSummaryRows\(actorUserId,[\s\S]*skip:/u);
+  assert.match(workshopData, /listingOwnerWorkshopPage\(actorUserId,[\s\S]*pageSize: WORKSHOP_LISTINGS_PAGE_SIZE/u);
+  assert.match(access, /function listingOwnerWorkshopPage\([\s\S]*?summaryRowsReader\(\{[^}]*skip: \(page - 1\) \* pageSize/u);
   assert.match(profile, /listingOwnerSummaryRows\(me\.id,[\s\S]*status: ListingStatus\.ACTIVE/u);
   assert.match(inventory, /redirect\("\/dashboard\/listings\?status=stock"\)/u);
   assert.doesNotMatch(inventory, /listingOwnerSummaryRows|take:\s*1000/u);

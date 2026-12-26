@@ -38,16 +38,16 @@ function load(path, exportName, { mediaVerification = { ok: true } } = {}) {
     "@/lib/profanity": profanity,
     "@/lib/sanitize": sanitize,
     "@/lib/sellerProfileDrafts": profileDrafts,
-    "@/lib/sellerProfileText": {
-      SELLER_PROFILE_TEXT_LIMITS: {},
-      cleanSellerProfileRichText: (value) => (value ? String(value) : null),
-    },
+    "@/lib/sellerProfileText": loadWithStubs(new URL("../src/lib/sellerProfileText.ts", import.meta.url), {
+      "./sanitize": sanitize,
+    }),
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ratelimit": new Proxy({}, {
       get: (_target, key) => (key === "safeRateLimit" ? async () => ({ success: true }) : {}),
     }),
     "@/lib/ensureSeller": {
       ensureSeller: async () => ({ seller, me: { id: "user" } }),
+      ensureSellerForAuthenticatedClerkId: async () => ({ seller, me: { id: "user" } }),
       existingSellerForEdit: async (clerk, id) => clerk === "clerk" && id === seller.id ? seller : null,
     },
     "@/lib/userIdentityAccess": {
@@ -91,7 +91,10 @@ function load(path, exportName, { mediaVerification = { ok: true } } = {}) {
     exports, Date, Response, URL, FormData, Set, Map, console,
     require: (name) => dependencies[name] ?? stub(name),
   }, { filename: path });
-  return { action: exports.__action, calls };
+  const action = path === "src/app/dashboard/profile/page.tsx"
+    ? exports.__action.bind(null, { clerkId: "clerk", sellerId: seller.id })
+    : exports.__action;
+  return { action, calls };
 }
 
 const SELLER_PROFILE_URL_ERROR =

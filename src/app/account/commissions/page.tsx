@@ -35,19 +35,33 @@ const STATUS_COLORS: Record<CommissionStatus, string> = {
   EXPIRED: "bg-neutral-50 text-neutral-500 border-neutral-200",
 };
 
-const COMMISSION_HISTORY_LIMIT = 100;
+// Keep each visible page within the 30-ID interest summary limit.
+const PAGE_SIZE = 25;
+const HISTORY_LIMIT = 100;
 
-export default async function MyCommissionsPage() {
+export default async function MyCommissionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string | string[] }>;
+}) {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/account/commissions");
 
   const me = await userIdByClerkId(prisma, userId);
   if (!me) redirect("/sign-in");
 
-  // Fetch one extra row so the page can say when older requests are hidden.
-  const fetchedRows = await ownerCommissionRequestPage(me.id, COMMISSION_HISTORY_LIMIT + 1);
-  const historyTruncated = fetchedRows.length > COMMISSION_HISTORY_LIMIT;
-  const requestRows = fetchedRows.slice(0, COMMISSION_HISTORY_LIMIT);
+  const { page: rawPage } = await searchParams;
+  const requested = typeof rawPage === "string" && /^[1-9]\d?$/u.test(rawPage) ? Number(rawPage) : 1;
+  const page = Math.min(requested, HISTORY_LIMIT / PAGE_SIZE);
+  const end = page * PAGE_SIZE;
+  // The owner reader returns a newest-first prefix, ordered by date and ID.
+  const rows = await ownerCommissionRequestPage(me.id, end + 1);
+  const start = end - PAGE_SIZE;
+  if (page > 1 && rows.length <= start) {
+    redirect(`/account/commissions?page=${Math.max(1, Math.ceil(rows.length / PAGE_SIZE))}`);
+  }
+  const requestRows = rows.slice(start, end);
+  const hasNext = rows.length > end && end < HISTORY_LIMIT;
   const now = new Date();
   const interestSummaries: ReadonlyMap<string, OwnerCommissionInterestSummary> = requestRows.length > 0
     ? await ownerCommissionInterestSummaries(me.id, requestRows.map(({ id }) => id), 3)
@@ -151,9 +165,16 @@ export default async function MyCommissionsPage() {
           })}
         </div>
       )}
-      {historyTruncated && (
+      {(page > 1 || hasNext) && (
+        <nav aria-label="Request pages" className="mt-6 flex items-center justify-center gap-3">
+          {page > 1 && <Link prefetch={false} className="btn btn-sm btn-secondary" href={`/account/commissions?page=${page - 1}`}>Newer</Link>}
+          <span className="text-sm">Page {page}</span>
+          {hasNext && <Link prefetch={false} className="btn btn-sm btn-secondary" href={`/account/commissions?page=${page + 1}`}>Older</Link>}
+        </nav>
+      )}
+      {rows.length > HISTORY_LIMIT && (
         <p className="mt-6 text-center text-sm text-neutral-500">
-          Showing your {COMMISSION_HISTORY_LIMIT} most recent requests.
+          History includes your {HISTORY_LIMIT} most recent requests.
         </p>
       )}
     </main>

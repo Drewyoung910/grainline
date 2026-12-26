@@ -15,6 +15,7 @@ export default function SellerLocationSearch({
   const [results, setResults] = useState<SellerLocationSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
   // Each search gets a number; editing the box or searching again makes an
   // older answer stale, so "Austin" results can't appear for "Chicago".
   const searchIdRef = useRef(0);
@@ -45,7 +46,9 @@ export default function SellerLocationSearch({
       }
       const next = Array.isArray(body.results) ? body.results : [];
       setResults(next);
-      if (next.length === 0) setMessage("No city or ZIP match found.");
+      setMessage(next.length === 0
+        ? "No city or ZIP match found."
+        : `${next.length} ${next.length === 1 ? "match" : "matches"} found. Choose a pickup area below.`);
     } catch {
       if (searchId === searchIdRef.current) setMessage("Location search is unavailable.");
     } finally {
@@ -86,10 +89,12 @@ export default function SellerLocationSearch({
           className="min-w-0 flex-1 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
         />
         <button
+          ref={searchButtonRef}
           type="button"
-          onClick={() => void search()}
-          disabled={loading || query.trim().length < 2}
-          className="rounded-md border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
+          onClick={() => { if (!loading) void search(); }}
+          disabled={query.trim().length < 2}
+          aria-disabled={loading || undefined}
+          className="rounded-md border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-wait"
         >
           {loading ? "Searching…" : "Search"}
         </button>
@@ -97,7 +102,7 @@ export default function SellerLocationSearch({
       <p className="text-xs text-neutral-500">
         Enter a US city and state or ZIP code only. Leave out your street address.
       </p>
-      {message && <p role="status" className="text-sm text-neutral-600">{message}</p>}
+      <p role="status" className={message ? "text-sm text-neutral-600" : "sr-only"}>{message}</p>
       {results.length > 0 && (
         <div className="overflow-hidden rounded-md border border-neutral-200 bg-white">
           {results.map((result) => (
@@ -105,10 +110,11 @@ export default function SellerLocationSearch({
               key={`${result.label}:${result.lat}:${result.lng}`}
               type="button"
               className="block w-full px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50"
-              onClick={() => {
+              onClick={(event) => {
                 onSelect(result);
+                if (event.detail === 0) searchButtonRef.current?.focus();
                 setResults([]);
-                setMessage("Map moved to the selected area. Drag the pin to the location you want to save.");
+                setMessage("Pickup area selected.");
               }}
             >
               {result.label}

@@ -29,6 +29,9 @@ import {
 } from "./postgres-url-safety.mjs";
 
 const { Client } = pg;
+const { isDefinitiveLabelRejection } = await createJiti(import.meta.url).import(
+  "../src/lib/shippoRateEvidence.ts",
+);
 
 export const ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRMATION =
   "reconcile-one-reviewed-ambiguous-order-label-claim";
@@ -276,6 +279,9 @@ export function validateOrderLabelProviderTransaction(
     throw new Error("Shippo transaction rate does not match the exact claim");
   }
   if (transaction.status === "ERROR") {
+    if (!isDefinitiveLabelRejection(transaction, claim)) {
+      throw new Error("Shippo rejection has conflicting purchase evidence");
+    }
     return Object.freeze({
       kind: "provider_error",
       transactionId,

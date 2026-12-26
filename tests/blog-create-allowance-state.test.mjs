@@ -75,6 +75,7 @@ async function fixture({
   let sellerReads = 0;
   const attemptedSlugs = [];
   const media = loadWithStubs(source("src/lib/blogInput.ts"), {
+    "@/lib/sanitize": sanitize, "@/lib/textLength": loadWithStubs(source("src/lib/textLength.ts")),
     "@/lib/blogVideo": loadWithStubs(source("src/lib/blogVideo.ts")),
     "@/lib/uploadRules": loadWithStubs(source("src/lib/uploadRules.ts")),
     "@/lib/uploadPersistenceVerification": { verifyFirstPartyMediaUrlForPersistence: async args => { mediaReads.push(args); return { ok: false }; } },
@@ -141,6 +142,9 @@ async function fixture({
 for (const [name, overrides, message] of [
   ["long body", { body: "x".repeat(50_001) }, /50,000 characters/],
   ["long title", { title: "x".repeat(201) }, /200 characters/],
+  ["long disclosure", { materialDisclosure: "½" + "x".repeat(499) }, /disclosure.*500/i],
+  ["long excerpt", { excerpt: "½" + "x".repeat(199) }, /excerpt.*200/i],
+  ["long meta description", { metaDescription: "½" + "x".repeat(159) }, /meta description.*160/i],
   ["empty title after sanitizing", { title: "<b> </b>" }, /Title and body are required/],
   ["empty body", { body: " " }, /Title and body are required/],
   ["unsupported video", { videoUrl: "https://example.com/movie" }, /valid YouTube or Vimeo/],

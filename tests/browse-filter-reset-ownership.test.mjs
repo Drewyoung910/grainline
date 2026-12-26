@@ -25,7 +25,7 @@ function text(tree) {
 
 // Actual component/effect handlers with explicit DOM, geolocation, form-data
 // and navigation ports. No browser permission or external request is used.
-function fixture(t, { mobile = false, query = "" } = {}) {
+function fixture(t, { mobile = false, query = "", mount } = {}) {
   const originals = Object.fromEntries(["window", "document", "navigator", "FormData"]
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   t.after(() => {
@@ -121,6 +121,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
       assert.ok(turns++ < 15, "component effects must converge");
       cursor = 0; dirty = false;
       tree = Component({ popularTags: ["oak", "walnut"] });
+      mount?.(tree);
       while (effects.length) effects.shift()();
     } while (dirty);
   }
@@ -141,7 +142,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
   }
   render();
   return {
-    click, navigations, positionRequests, scrolls,
+    click, navigations, positionRequests, scrolls, render,
     escape() { onEscape(); render(); },
     all: () => nodes(tree),
     input: name => nodes(tree).find(node => node.type === "input" && node.props.name === name),
@@ -170,6 +171,61 @@ function fixture(t, { mobile = false, query = "" } = {}) {
 }
 
 function params(href) { return new URL(href, "https://fixture.invalid").searchParams; }
+
+test("phone category radios expose only the selected choice to Tab and keep arrow selection in the draft", t => {
+  const f = fixture(t, { mobile: true, query: "q=desk&category=FURNITURE&tag=walnut" });
+  f.click("Filters");
+  f.click("Furniture");
+  const radios = () => f.all().filter(node => node.props?.role === "radio");
+  let focused = "";
+  function selected(label) {
+    assert.deepEqual(radios().filter(n => (n.props.tabIndex ?? 0) >= 0).map(text), [label]);
+    assert.deepEqual(radios().filter(n => n.props["aria-checked"]).map(text), [label]);
+  }
+  selected("Furniture");
+  for (const [key, label] of [
+    ["ArrowDown", "Kitchen"], ["ArrowUp", "Furniture"], ["Home", "All categories"],
+    ["ArrowLeft", "Other"], ["ArrowRight", "All categories"], ["End", "Other"],
+  ]) {
+    for (const n of radios()) n.props.ref?.({ focus() { focused = text(n); } });
+    const active = radios().find(n => n.props["aria-checked"]);
+    let prevented = false;
+    active.props.onKeyDown?.({ key, preventDefault() { prevented = true; } });
+    f.render();
+    assert.equal(prevented, true);
+    assert.equal(focused, label);
+    selected(label);
+    assert.equal(f.navigations.length, 0);
+  }
+  assert.equal(f.input("category").props.value, "OTHER");
+  f.escape();
+  assert.equal(radios().length, 0);
+  f.submitMobile("");
+  const submitted = params(f.navigations[0][0]);
+  assert.equal(submitted.get("category"), "OTHER");
+  assert.equal(submitted.get("q"), "desk");
+  assert.equal(submitted.get("tag"), "walnut");
+});
+
+test("phone category choices leave shortcuts alone and closing Filters discards the draft", t => {
+  const f = fixture(t, { mobile: true });
+  f.click("Filters");
+  f.click("All categories");
+  const current = () => f.all().find(n => n.props?.role === "radio" && n.props["aria-checked"]);
+  for (const event of [{ key: "Tab" }, { key: "Escape" }, { key: "ArrowLeft", altKey: true }]) {
+    current().props.onKeyDown?.({ ...event, preventDefault() { assert.fail("shortcut intercepted"); } });
+  }
+  current().props.onKeyDown?.({ key: "ArrowDown", preventDefault() {} });
+  f.render();
+  assert.equal(f.input("category").props.value, "FURNITURE");
+  f.click("Kitchen");
+  assert.equal(f.input("category").props.value, "KITCHEN");
+  assert.equal(current(), undefined);
+  f.escape();
+  f.click("Filters");
+  assert.equal(f.input("category").props.value, "");
+  assert.equal(f.navigations.length, 0);
+});
 
 for (const mobile of [false, true]) {
   for (const [min, max, expected] of [
@@ -319,6 +375,64 @@ for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey", "defaultPrev
     f.click("Reset", { [modifier]: true });
     assert.equal(f.alerts().length, 1);
     assert.equal(f.all().some(node => node.props?.["aria-label"] === "Filters"), true);
+    assert.deepEqual(f.navigations, []);
+  });
+}
+
+function locationFixture(t, mobile) {
+  const focused = [];
+  const f = fixture(t, { mobile, mount(tree) {
+    for (const node of nodes(tree)) {
+      if (node.type !== "div" || !node.props.ref || typeof node.props.ref !== "object") continue;
+      node.props.ref.current = { querySelector(tag) {
+        const target = nodes(node.props.children).find(child => child.type === tag);
+        return target && { focus: () => focused.push(text(target).trim()) };
+      } };
+    }
+  } });
+  if (mobile) f.click("Filters");
+  function press(label) {
+    document.activeElement = {};
+    f.click(label, { currentTarget: document.activeElement, detail: 0 });
+  }
+  press("Use my location");
+  return { ...f, press, focused };
+}
+
+for (const mobile of [false, true]) {
+  const surface = mobile ? "phone" : "desktop";
+  test(`${surface} location keeps the trigger focusable through waiting and denial without duplicate requests`, t => {
+    const f = locationFixture(t, mobile);
+    const pending = f.all().find(n => n.type === "button" && text(n) === "Finding you…");
+    assert.equal(Boolean(pending.props.disabled), false);
+    assert.equal(pending.props["aria-disabled"], true);
+    f.press("Finding you…");
+    assert.equal(f.positionRequests.length, 1);
+    f.deny();
+    assert.deepEqual(f.focused, []);
+    assert.match(f.alerts()[0], /denied/);
+    f.press("Use my location");
+    assert.equal(f.positionRequests.length, 2);
+  });
+
+  test(`${surface} location hands focus to a replacement without applying a distance`, t => {
+    const f = locationFixture(t, mobile);
+    f.succeed();
+    assert.deepEqual(f.focused, ["10 mi"]);
+    if (mobile) {
+      f.press("Clear location");
+      assert.deepEqual(f.focused, ["10 mi", "Use my location"]);
+    }
+    assert.deepEqual(f.navigations, []);
+  });
+
+  test(`${surface} location success does not interrupt a price edit`, t => {
+    const f = locationFixture(t, mobile);
+    document.activeElement = f.input("min");
+    f.price("min", "75");
+    f.succeed();
+    assert.deepEqual(f.focused, []);
+    assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from you"));
     assert.deepEqual(f.navigations, []);
   });
 }

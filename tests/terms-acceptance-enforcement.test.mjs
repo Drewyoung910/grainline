@@ -252,7 +252,11 @@ describe("payment returns through the account gates", () => {
   function checkedForm(t, respond) {
     const assigned = [], slots = [], calls = [];
     const previous = globalThis.window;
-    globalThis.window = { location: { assign: url => assigned.push(url) } };
+    const currentTarget = { isConnected: true };
+    globalThis.window = { location: {
+      pathname: "/accept-terms", search: "?redirect_url=" + encodeURIComponent(receipt),
+      assign: url => assigned.push(url),
+    } };
     t.after(() => {
       if (previous === undefined) delete globalThis.window;
       else globalThis.window = previous;
@@ -278,13 +282,47 @@ describe("payment returns through the account gates", () => {
       if (Array.isArray(node)) return node.flatMap(flatten);
       return node?.props ? [node, ...flatten(node.props.children)] : [];
     }
-    const render = () => {
+    const render = (redirectUrl = receipt) => {
       cursor = 0;
-      return flatten(Form({ redirectUrl: receipt, expectedUserId: "buyer" }));
+      return flatten(Form({ redirectUrl, expectedUserId: "buyer" }));
     };
     for (const field of render().filter(n => n.type === "input")) field.props.onChange({ target: { checked: true } });
     const form = render()[0];
-    return { submit: () => form.props.onSubmit({ preventDefault() {} }), render, assigned, calls };
+    return { submit: () => form.props.onSubmit({ preventDefault() {}, currentTarget }), render, assigned, calls, currentTarget };
+  }
+
+  for (const next of ["support", "remount", "another destination"]) {
+    it("a late confirmation cannot reopen the old receipt after " + next, async t => {
+      const events = [];
+      const accept = acceptanceRoute("buyer", events);
+      const committed = Promise.withResolvers();
+      const receiptReady = Promise.withResolvers();
+      const { submit, assigned, calls, render, currentTarget } = checkedForm(t, async request => {
+        const response = await accept(request);
+        committed.resolve();
+        await receiptReady.promise;
+        return response;
+      });
+      const pending = submit();
+      await committed.promise;
+      if (next === "support") Object.assign(window.location, { pathname: "/support", search: "" });
+      if (next === "remount") currentTarget.isConnected = false;
+      if (next === "another destination") {
+        window.location.search = "?redirect_url=%2Fmessages";
+        render("/messages");
+      }
+      receiptReady.resolve();
+      await pending;
+      await submit();
+      assert.deepEqual(assigned, []);
+      assert.deepEqual(calls, ["/api/account/accept-terms"]);
+      assert.equal(events.filter(e => e[0] === "accept").length, 1);
+      if (next === "another destination") {
+        const nodes = render("/messages");
+        assert.equal(nodes.some(node => node.type === "form"), false);
+        assert.equal(nodes.find(node => node.props.href).props.href, returns.acceptTermsPathForRedirect("/messages"));
+      }
+    });
   }
 
   it("runs one real form POST and returns to the partial receipt only after confirmation", async t => {

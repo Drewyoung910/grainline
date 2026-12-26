@@ -10,7 +10,7 @@ import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratel
 import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
-import { type CheckoutLineItem, calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
+import { type CheckoutLineItem, calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
 import { stripeStatementDescriptorSuffix } from "@/lib/stripeStatementDescriptor";
 import {
   acquireCheckoutLock,
@@ -46,7 +46,7 @@ import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess"
 import { checkoutShippingOption } from "@/lib/checkoutShippingOption";
 import { isPickupRateObjectId, sellerShippingRateChanged } from "@/lib/shippingQuoteState";
 import { SHIPPING_ESTIMATED_DAYS_MAX } from "@/lib/stripeWebhookState";
-import { normalizeCheckoutShippingAddress } from "@/lib/addressFields";
+import { checkAddressLengths, normalizeCheckoutShippingAddress } from "@/lib/addressFields";
 import {
   isInvalidJsonBodyError,
   isRequestBodyTooLargeError,
@@ -86,7 +86,7 @@ const CheckoutSingleSchema = z.object({
     ),
     postalCode: z.string().regex(/^\d{5}(-\d{4})?$/),
     phone: z.string().max(20).optional().nullable(),
-  }),
+  }).superRefine(checkAddressLengths),
   selectedRate: z.object({
     objectId: z.string().min(1),
     amountCents: z.number().int().min(0),
@@ -103,6 +103,10 @@ const CheckoutSingleSchema = z.object({
   }),
   giftNote: z.string().max(200).optional().nullable(),
   giftWrapping: z.boolean().optional().default(false),
+  reviewedAmounts: z.object({
+    itemsCents: z.number().int().nonnegative(),
+    wrapCents: z.number().int().nonnegative(),
+  }).optional(),
   selectedVariantOptionIds: z.array(z.string()).max(30).optional().default([]),
 });
 
@@ -446,6 +450,14 @@ export async function POST(req: Request) {
       if (body.quantity > available) {
         return privateJson({ error: `Only ${available} available.` }, { status: HTTP_STATUS.BAD_REQUEST });
       }
+    }
+
+    // Preserve the existing checkout above, including last-unit retries.
+    if (checkoutPriceChanged(body.reviewedAmounts, itemsSubtotalCents, giftWrapCents)) {
+      return privateJson(
+        { code: "PRICE_CHANGED", error: "The item or gift wrapping price changed. Review the updated listing before paying." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
     }
 
     checkoutPayloadHashValue = payloadHash;

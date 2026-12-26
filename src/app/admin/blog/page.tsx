@@ -1,4 +1,5 @@
 // src/app/admin/blog/page.tsx
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { auth } from "@clerk/nextjs/server";
@@ -49,7 +50,7 @@ async function approveComment(commentId: string) {
     });
     return result;
   });
-  if (approved.count !== 1) return;
+  if (approved.count !== 1) return revalidatePath("/admin/blog");
 
   // Send notification now that the comment is approved
   try {
@@ -119,14 +120,20 @@ async function deleteComment(commentId: string) {
   "use server";
   const me = await requireAdmin();
   await withDbUserContext(me.id, async (tx) => {
+    // This action belongs to the pending queue. Another reviewer may
+    // already have approved or removed this comment.
     const deleted = await tx.blogComment.delete({
-      where: { id: commentId },
+      where: { id: commentId, approved: false },
       select: {
         id: true,
         postId: true,
         authorId: true,
       },
+    }).catch((error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") return null;
+      throw error;
     });
+    if (!deleted) return;
     await deleteBlogCommentNotificationServiceRows(tx, deleted.id);
     await logAdminActionOrThrow({
       client: tx,

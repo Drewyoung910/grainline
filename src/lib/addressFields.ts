@@ -1,3 +1,5 @@
+import type { RefinementCtx } from "zod";
+import { addressLengthErrors } from "./checkoutAddress.ts";
 import { sanitizeText, sanitizeUserName, truncateText } from "./sanitize.ts";
 
 const ADDRESS_LINE_BREAKS = /[\r\n\u0085\u2028\u2029]+/g;
@@ -46,6 +48,16 @@ export type CheckoutShippingAddressInput = {
   postalCode: string;
   phone?: string | null;
 };
+
+// The raw schemas already report overlong input. Also reject fields that
+// would overflow during normalization, before the sanitizer can clip them.
+export function checkAddressLengths(address: CheckoutShippingAddressInput, ctx: RefinementCtx) {
+  for (const [field, message] of Object.entries(addressLengthErrors(address))) {
+    if (!ctx.issues.some(issue => issue.path?.[0] === field)) {
+      ctx.addIssue({ code: "custom", path: [field], message });
+    }
+  }
+}
 
 export function normalizeCheckoutShippingAddress(address: CheckoutShippingAddressInput) {
   return {

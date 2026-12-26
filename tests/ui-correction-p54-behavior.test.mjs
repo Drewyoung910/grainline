@@ -1111,13 +1111,82 @@ test("tag-only removal and variant-only removal signal meaningful draft changes"
     assert.equal(signals, 0, "mounting is not a user edit");
     const remove = nodes(tree).find((node) => node.type === "button" && (node.props["aria-label"] === "Remove walnut" || node.props.title === "Remove group"));
     assert.ok(remove, `missing ${kind} remove button`);
-    remove.props.onClick();
+    remove.props.onClick({ detail: 1 });
     runtime.begin();
     tree = Component(props);
     assert.equal(signals, 1);
     const hidden = nodes(tree).find((node) => node.type === "input" && node.props.type === "hidden");
     assert.equal(hidden.props.value, kind === "tag" ? '["handmade"]' : "[]");
   }
+});
+
+function variantRows() {
+  const runtime = hooks(), focused = [], document = { body: {} };
+  const Editor = load("src/components/VariantEditor.tsx", {
+    react: runtime.react, "@/lib/variantEditorState": variantState,
+    "@/lib/formDraftChange": { notifyFormDraftChange() {} },
+  }, { document });
+  const option = label => ({ label, priceAdjustCents: 500, inStock: true });
+  const initialGroups = [
+    { name: "Finish", options: [option("Walnut"), option("Oak")] },
+    { name: "Size", options: [option("Small"), option("Large")] },
+  ];
+  let view;
+  function render() {
+    runtime.begin();
+    const tree = Editor.default({ initialGroups, listingType: "IN_STOCK" });
+    view = nodes(tree).filter(n => n.props);
+    tree.props.ref.current = { querySelector(selector) {
+      const target = view.find(n => n.props.id && selector === `[id="${n.props.id}"]`);
+      return target && { focus: () => focused.push(target.props.id) };
+    } };
+    runtime.commit();
+  }
+  render();
+  return {
+    focused,
+    labels: () => view.filter(n => n.type === "button" || n.props.type === "checkbox").map(n => n.props["aria-label"]),
+    click(label, index = 0, detail = 0, moved = false) {
+      const target = view.filter(n => n.type === "button" && (n.props.title || text(n)) === label)[index];
+      assert.ok(target && !target.props.disabled, `available control: ${label}`);
+      document.activeElement = target;
+      target.props.onClick({ currentTarget: target, detail });
+      if (moved) document.activeElement = {};
+      render();
+    },
+  };
+}
+
+test("variant controls identify the group and option before a maker removes or disables them", () => {
+  const f = variantRows();
+  for (const name of ["Remove group 1 (Finish)", "Add option to group 2 (Size)",
+    "In stock for option 1 (Small) in group 2 (Size)", "Remove option 2 (Oak) in group 1 (Finish)"]) {
+    assert.ok(f.labels().includes(name), name);
+  }
+  f.click("Remove option");
+  assert.ok(f.labels().includes("Remove option 1 (Oak) in group 1 (Finish)"));
+});
+
+test("keyboard edits reach newly added rows and leave focus off a reused Remove button", () => {
+  const f = variantRows();
+  f.click("+ Add option");
+  assert.deepEqual(f.focused, ["fixture-id-group-0-option-2-label"]);
+  f.click("Remove option");
+  assert.equal(f.focused.at(-1), "fixture-id-group-0-option-0-label");
+  f.click("Remove option", 1);
+  assert.deepEqual(f.focused.slice(-2), ["fixture-id-group-0-option-0-label", "fixture-id-group-0-option-0-label"]);
+  f.click("+ Add variant group");
+  assert.equal(f.focused.at(-1), "variant-group-2-name");
+  f.click("Remove group", 2);
+  assert.equal(f.focused.at(-1), "variant-group-1-name");
+  f.click("Remove group");
+  f.click("Remove group");
+  assert.equal(f.focused.at(-1), "fixture-id-add-group");
+  const count = f.focused.length;
+  f.click("+ Add variant group", 0, 1);
+  f.click("+ Add option", 0, 1);
+  f.click("+ Add option", 0, 0, true);
+  assert.equal(f.focused.length, count);
 });
 
 test("the first upload warning and repeated save attempts bring the warning back into view", () => {

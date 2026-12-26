@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 
 type Broadcast = {
   id: string;
@@ -27,10 +28,12 @@ function broadcastSentMessage(data: { recipientCount?: unknown } | null) {
 }
 
 export default function BroadcastComposer({
+  viewerId,
   followerCount,
   disabledReason = null,
 }: {
   followerCount: number;
+  viewerId: string;
   // When set, the shop cannot broadcast right now (the API would return 403),
   // so show this notice instead of letting the maker write a message first.
   disabledReason?: string | null;
@@ -62,7 +65,9 @@ export default function BroadcastComposer({
     setLoadingOlder(false);
     setLoadingHistory(true);
     setHistoryPage(1);
-    fetch("/api/seller/broadcast", { signal: controller.signal })
+    fetch("/api/seller/broadcast", {
+      signal: controller.signal, headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
+    })
       .then((r) => {
         if (!r.ok) throw new Error("Broadcast history request failed");
         return r.json();
@@ -82,7 +87,7 @@ export default function BroadcastComposer({
         if (!controller.signal.aborted) setLoadingHistory(false);
       });
     return () => controller.abort();
-  }, [sent]);
+  }, [sent, viewerId]);
 
   // History loads ten at a time; "Show older" appends the next page.
   async function loadOlder() {
@@ -93,7 +98,9 @@ export default function BroadcastComposer({
     setLoadingOlder(true);
     try {
       const next = historyPage + 1;
-      const res = await fetch(`/api/seller/broadcast?page=${next}`, { signal: controller.signal });
+      const res = await fetch(`/api/seller/broadcast?page=${next}`, {
+        signal: controller.signal, headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
+      });
       if (!res.ok) throw new Error("Older updates request failed");
       const data: { broadcasts?: Broadcast[]; total?: number } = await res.json();
       if (generation !== historyGenerationRef.current) return;
@@ -120,7 +127,8 @@ export default function BroadcastComposer({
     try {
       const res = await fetch("/api/seller/broadcast", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        redirect: "error",
+        headers: { "Content-Type": "application/json", [RENDERED_ACCOUNT_HEADER]: viewerId },
         body: JSON.stringify({ message, sellersOnly }),
       });
       if (!res.ok) {
@@ -137,7 +145,7 @@ export default function BroadcastComposer({
       setSentNotice(broadcastSentMessage(data));
       setSent((v) => !v); // toggle to trigger useEffect reload
     } catch {
-      setError("Couldn't send that. Please try again.");
+      setError("We couldn't confirm that update. Check your shop page before sending again.");
     } finally {
       sendingRef.current = false;
       setSending(false);

@@ -4,6 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { isMissingDatabaseFunction } from "../src/lib/databaseErrors.ts";
+import * as history from "../src/lib/orderHistoryCursor.ts";
 
 const common = {
   "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
@@ -19,7 +20,9 @@ const common = {
   "@/components/SegmentedControl": {
     __esModule: true,
     default: ({ options }) => React.createElement("nav", null,
-      options.map((option) => React.createElement("a", { key: option.value, href: option.href }, option.label))),
+      options.map((option) => React.createElement("a", {
+        key: option.value, href: option.href, "aria-label": option.ariaLabel,
+      }, option.label))),
   },
   "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "user-1" }) },
   "@/lib/sellerProfileOwnerAccess": {
@@ -97,7 +100,7 @@ function orderRow(overrides = {}) {
   };
 }
 
-async function renderTabbedSales({ tab, rows, outcome, counts = { ALL: 3, TO_SHIP: 1, SENT: 1, DONE: 1 } }) {
+async function renderTabbedSales({ tab, cursor, rows, outcome, counts = { ALL: 3, TO_SHIP: 1, SENT: 1, DONE: 1 } }) {
   const calls = [];
   const page = loadWithStubs("src/app/dashboard/sales/page.tsx", {
     ...common,
@@ -108,9 +111,9 @@ async function renderTabbedSales({ tab, rows, outcome, counts = { ALL: 3, TO_SHI
       readSellerOrderSummaryPage: async () => { throw new Error("predecessor list must not be used"); },
     },
     "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => outcome ? new Map([[rows[0].id, outcome]]) : new Map() },
-    "@/lib/orderHistoryCursor": { parseOrderHistoryCursor: () => null },
+    "@/lib/orderHistoryCursor": history,
   });
-  const content = page.default({ searchParams: Promise.resolve(tab ? { tab } : {}) }).props.children;
+  const content = page.default({ searchParams: Promise.resolve({ tab, cursor }) }).props.children;
   return { html: renderToStaticMarkup(await content.type(content.props)), calls };
 }
 
@@ -120,7 +123,42 @@ test("tabs show their counts and the requested tab is read from the database", a
   assert.match(html, /To ship \(1\)/);
   assert.match(html, /Sent \(1\)/);
   assert.match(html, /href="\/dashboard\/sales\?tab=done"/);
+  assert.match(html, /aria-label="To ship, 1 order"/);
+  assert.match(html, /1 order · Page 1 of 1/);
+  assert.match(html, /Walnut box/);
   assert.match(html, /Late: was due/);
+});
+
+test("a new order is visible even if the earlier tab count was zero", async () => {
+  for (const sent of [0, 1]) {
+    const { html } = await renderTabbedSales({
+      tab: "to-ship", rows: [orderRow()], counts: { ALL: sent, TO_SHIP: 0, SENT: sent, DONE: 0 },
+    });
+    assert.match(html, /Walnut box/);
+    assert.match(html, /href="\/dashboard\/sales\?tab=sent"/);
+    assert.doesNotMatch(html, /Nothing to ship|To ship \(0\)|To ship, 0 orders|0 orders · Page/);
+  }
+});
+
+test("a newly empty tab shows its empty state without the old count or pager", async () => {
+  const { html } = await renderTabbedSales({ tab: "to-ship", rows: [] });
+  assert.match(html, /Nothing to ship/);
+  assert.match(html, /href="\/dashboard\/sales\?tab=sent"/);
+  assert.doesNotMatch(html, /To ship \(1\)|To ship, 1 order|Page 1 of|Previous|Next/);
+});
+
+test("a stale second page returns to the first page of the same tab", async () => {
+  const cursor = history.buildOrderHistoryCursor({
+    page: 2, direction: "older", boundary: history.orderListCursorFromRow(orderRow()),
+  });
+  const counts = { ALL: 26, TO_SHIP: 26, SENT: 0, DONE: 0 };
+  const { html } = await renderTabbedSales({ tab: "to-ship", cursor, counts, rows: [orderRow({ id: "last" })] });
+  assert.match(html, /26 orders · Page 2 of 2/);
+  for (const remaining of [25, 26]) {
+    await assert.rejects(renderTabbedSales({
+      tab: "to-ship", cursor, rows: [], counts: { ...counts, ALL: remaining, TO_SHIP: remaining },
+    }), /redirect:\/dashboard\/sales\?tab=to-ship$/);
+  }
 });
 
 test("an unknown tab falls back to all orders", async () => {

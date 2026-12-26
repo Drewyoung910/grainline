@@ -68,6 +68,7 @@ async function runGuildMetricsCron() {
   let warned = 0;
   let revokedMaster = 0;
   let failed = 0;
+  let recipientLookupFailed = 0;
 
   await runCronCursorPages({
     pageSize: SELLER_PAGE_SIZE,
@@ -79,7 +80,15 @@ async function runGuildMetricsCron() {
         const outcomes = await Promise.all(
           batch.map(async (seller) => {
             try {
-              return await processGuildSeller(seller);
+              return await processGuildSeller(seller, (err) => {
+                // The transition already committed. Keep its count and the existing failure alert.
+                failed++;
+                recipientLookupFailed++;
+                Sentry.captureException(err, {
+                  tags: { source: "cron_guild_metrics", sellerId: seller.id, code: getErrorCode(err), stage: "recipient_lookup" },
+                });
+                return null;
+              });
             } catch (err) {
               const code = getErrorCode(err);
               failed++;
@@ -161,6 +170,7 @@ async function runGuildMetricsCron() {
     deletedProfileViewRows,
     deletedProfileViewRowsComplete,
     failed,
+    ...(recipientLookupFailed > 0 ? { recipientLookupFailed } : {}),
   };
 }
 
@@ -170,7 +180,10 @@ async function fetchGuildSellerBatch(cursorId: string | null) {
 
 type GuildSeller = SellerGuildMetricsCronRow;
 
-async function processGuildSeller(seller: GuildSeller): Promise<{
+async function processGuildSeller(
+  seller: GuildSeller,
+  onRecipientLookupError: (error: unknown) => null,
+): Promise<{
   processed: number;
   warned: number;
   revokedMaster: number;
@@ -199,7 +212,7 @@ async function processGuildSeller(seller: GuildSeller): Promise<{
     const emailRecipient = await userEmailDeliveryRecipient(prisma, {
       userId: transition.sellerUserId,
       preferenceKey: "EMAIL_VERIFICATION_REJECTED",
-    });
+    }).catch(onRecipientLookupError);
     if (emailRecipient) {
       try {
         await sendGuildMasterWarningEmail({
@@ -232,7 +245,7 @@ async function processGuildSeller(seller: GuildSeller): Promise<{
   const emailRecipient = await userEmailDeliveryRecipient(prisma, {
     userId: transition.sellerUserId,
     preferenceKey: "EMAIL_VERIFICATION_REJECTED",
-  });
+  }).catch(onRecipientLookupError);
   if (emailRecipient) {
     try {
       await sendGuildMasterRevokedEmail({

@@ -553,23 +553,19 @@ async function updateListing(
   // source listings the Save branch above already runs AI re-review, so no
   // Publish button is shown on those statuses.
   const wantsPublish = formData.get("publish") === "true";
-  if (wantsPublish) {
-    const current = await listingOwnerActionState(actor.id, listingId);
-    if (
-      current && (
-        current.status === ListingStatus.DRAFT ||
-        current.status === ListingStatus.HIDDEN ||
-        current.status === ListingStatus.REJECTED
-      )
-    ) {
-      const { publishListingAction } = await import("@/app/seller/[id]/shop/actions");
-      const publishResult = await publishListingAction(listingId);
-      if ("error" in publishResult) {
-        return { ok: false, error: publishResult.error };
-      }
-      if (publishResult.warning) {
-        return { ok: false, error: publishResult.warning };
-      }
+  if (wantsPublish && !updatedListing.requiresReview && (
+    listing.status === ListingStatus.DRAFT ||
+    listing.status === ListingStatus.HIDDEN ||
+    listing.status === ListingStatus.REJECTED
+  )) {
+    // Another tab can save a new draft before publication reads the listing.
+    const { publishListingAction } = await import("@/app/seller/[id]/shop/actions");
+    const publishResult = await publishListingAction(listingId, updatedListing.updatedAt.getTime());
+    if ("error" in publishResult) {
+      return { ok: false, error: publishResult.error };
+    }
+    if (publishResult.warning) {
+      return { ok: false, error: publishResult.warning };
     }
   }
 
@@ -782,7 +778,7 @@ export default async function EditListingPage(props: {
           maxDays={listing.processingTimeMaxDays}
           stockQuantity={listing.stockQuantity}
           stockQuantityEditor={listing.listingType === "IN_STOCK"
-            ? <InventoryQuantityControl listing={listing} actorScope={userId} /> : undefined}
+            ? <InventoryQuantityControl key={JSON.stringify([userId, listing.id])} listing={listing} actorScope={userId} /> : undefined}
           shipsWithinDays={listing.shipsWithinDays}
           category={listing.category}
           initialVariantGroups={listing.variantGroups.map((g) => ({

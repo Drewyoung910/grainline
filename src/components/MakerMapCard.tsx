@@ -66,15 +66,6 @@ export default function MakerMapCard({
     };
   }, []);
 
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // A badge popup inside the card handles its own Escape first.
-      if (e.key === "Escape" && !e.defaultPrevented) onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const loaded = data !== null && data !== "error" ? data : null;
   const loading = data === null;
   const name = loaded?.name ?? fallbackName;
@@ -96,6 +87,11 @@ export default function MakerMapCard({
       role="dialog"
       aria-label={`${name}, maker details`}
       tabIndex={-1}
+      // This card is non-modal. Escape in another control belongs to it.
+      onKeyDown={(event) => {
+        // A nested badge popup handles its own Escape first.
+        if (event.key === "Escape" && !event.defaultPrevented) onClose();
+      }}
       className="map-card-in pointer-events-auto min-h-[15rem] w-full overflow-hidden rounded-2xl bg-[#F7F5F0] shadow-2xl ring-1 ring-black/10 outline-none"
     >
       {/* Cover photo strip */}

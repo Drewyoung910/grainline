@@ -17,7 +17,7 @@ test("staff listing removal binds the reviewed card version", () => {
   assert.match(removeButton, /reviewedAt: string/u);
   assert.match(removeButton, /JSON\.stringify\(\{ reason, reviewedAt \}\)/u);
   assert.match(removeButton, /Reason shown to the maker/u);
-  assert.match(removeButton, /disabled=\{loading \|\| !reason\.trim\(\)\}/u);
+  assert.match(removeButton, /disabled=\{loading \|\| changed \|\| !reason\.trim\(\)\}/u);
   assert.match(route, /reason: z\.string\(\)\.max\(500\)/u);
   assert.match(route, /reviewedAt: z\.iso\.datetime/u);
   assert.match(route, /sellerProfileStaffListingRemovalTransition\([\s\S]*getOrderStaffReadClient\(\)/u);

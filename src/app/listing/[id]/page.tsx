@@ -150,14 +150,12 @@ export async function generateMetadata(
   };
 }
 
-function quarterRoundStars(n: number) {
-  const q = Math.min(5, Math.max(0, Math.round(n * 4) / 4));
-  const display = Math.round(n * 10) / 10;
-  return { quarter: q, display };
+function roundRating(value: number) {
+  return Math.round(value * 10) / 10;
 }
 
 function StarDisplay({ value }: { value: number }) {
-  const q = Math.min(5, Math.max(0, Math.round(value * 4) / 4));
+  const percent = Math.min(100, Math.max(0, value * 20));
   return (
     <div
       className="relative leading-none inline-block"
@@ -167,7 +165,7 @@ function StarDisplay({ value }: { value: number }) {
       <div className="text-neutral-300" aria-hidden="true">★★★★★</div>
       <div
         className="absolute inset-0 overflow-hidden"
-        style={{ width: `${(q / 5) * 100}%` }}
+        style={{ width: `${percent}%` }}
       >
         <div className="text-amber-500" aria-hidden="true">★★★★★</div>
       </div>
@@ -344,12 +342,12 @@ export default async function ListingPage({
 
   const avgStarsRaw = ratingAgg._avg.ratingX2 ? ratingAgg._avg.ratingX2 / 2 : null;
   const countReviews = ratingAgg._count._all || 0;
-  const stars = avgStarsRaw != null ? quarterRoundStars(avgStarsRaw) : null;
+  const ratingDisplay = avgStarsRaw != null ? roundRating(avgStarsRaw).toFixed(1) : null;
 
   const sellerRating = sellerRatingMap.get(listing.sellerId) ?? null;
   const sellerAvgRaw = sellerRating && sellerRating.count > 0 ? sellerRating.avg : null;
   const sellerReviewCount = sellerRating?.count ?? 0;
-  const sellerStars = sellerAvgRaw != null ? quarterRoundStars(sellerAvgRaw) : null;
+  const sellerRatingDisplay = sellerAvgRaw != null ? roundRating(sellerAvgRaw) : null;
 
   const isFavorited = favoriteRows.has(listingId);
   const isNotified = stockNotificationRow !== null;
@@ -440,10 +438,10 @@ export default async function ListingPage({
     },
   };
   // Only this listing's own reviews: Google requires the rating to be about the item.
-  if (countReviews > 0 && avgStarsRaw != null) {
+  if (countReviews > 0 && ratingDisplay != null) {
     productLd.aggregateRating = {
       "@type": "AggregateRating",
-      ratingValue: (Math.round(avgStarsRaw * 10) / 10).toFixed(1),
+      ratingValue: ratingDisplay,
       reviewCount: countReviews,
     };
   }
@@ -607,7 +605,7 @@ export default async function ListingPage({
             processingLabel={processingLabel}
             offersGiftWrapping={canOfferGiftWrapping(listing.seller)}
             giftWrappingPriceCents={listing.seller.giftWrappingPriceCents}
-            ratingDisplay={stars ? stars.display.toFixed(1) : null}
+            ratingDisplay={ratingDisplay}
             ratingCount={countReviews}
           />
 
@@ -623,6 +621,7 @@ export default async function ListingPage({
               </p>
               {meId && userId ? (
                 <CustomOrderRequestForm
+                  key={JSON.stringify([userId, sellerUserId, listingId])}
                   viewerId={userId}
                   sellerUserId={sellerUserId!}
                   sellerName={sellerName}
@@ -680,11 +679,11 @@ export default async function ListingPage({
                 {listing.seller.tagline && (
                   <p className="text-[13px] text-neutral-500 mt-0.5 line-clamp-1">{listing.seller.tagline}</p>
                 )}
-                {sellerStars && sellerReviewCount > 0 && (
+                {sellerRatingDisplay != null && sellerReviewCount > 0 && (
                   <div className="flex items-center gap-1.5 mt-1">
-                    <StarDisplay value={sellerStars.quarter} />
+                    <StarDisplay value={sellerRatingDisplay} />
                     <span className="text-xs text-neutral-600">
-                      {sellerStars.display.toFixed(1)} · {sellerReviewCount === 1 ? "1 shop review" : `${sellerReviewCount} shop reviews`}
+                      {sellerRatingDisplay.toFixed(1)} · {sellerReviewCount === 1 ? "1 shop review" : `${sellerReviewCount} shop reviews`}
                     </span>
                   </div>
                 )}
@@ -715,6 +714,8 @@ export default async function ListingPage({
             <div className="flex items-center gap-2 flex-wrap">
               {!isOwnListing && !staffPreview && sellerUserId && (
                 <FollowButton
+                  key={`${userId}:${listing.sellerId}`}
+                  viewerId={userId}
                   sellerProfileId={listing.sellerId}
                   initialFollowing={isFollowingSeller}
                   initialCount={sellerFollowerCount}

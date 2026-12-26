@@ -59,7 +59,7 @@ export default async function AccountSettingsPage({
         {isAlwaysOnInAppPreferenceKey(type) && isEnabled(type) ? (
           <span className="shrink-0 text-xs text-neutral-500">Always on</span>
         ) : (
-          <NotificationToggle type={type} enabled={isEnabled(type)} label={label} />
+          <NotificationToggle key={me.clerkId} viewerId={me.clerkId} type={type} enabled={isEnabled(type)} label={label} />
         )}
       </div>
     );
@@ -72,7 +72,7 @@ export default async function AccountSettingsPage({
           <p className="text-sm font-medium text-neutral-800">{label}</p>
           <p className="text-xs text-neutral-500 mt-0.5">{description}</p>
         </div>
-        <NotificationToggle type={type} enabled={getEmailPrefInitial(type)} label={label} />
+        <NotificationToggle key={me.clerkId} viewerId={me.clerkId} type={type} enabled={getEmailPrefInitial(type)} label={label} />
       </div>
     );
   }

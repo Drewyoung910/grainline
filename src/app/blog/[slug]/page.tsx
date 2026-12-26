@@ -36,6 +36,7 @@ import { blogVideoEmbedSource, extractBlogVideoEmbed } from "@/lib/blogVideo";
 import { formatCurrencyCents } from "@/lib/money";
 import { sellerPublicFollowState } from "@/lib/sellerFollowAccess";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
+import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 
 // Fields a rendered comment needs, for adding a linked reply that fell past
 // the per-thread reply cap.
@@ -575,6 +576,8 @@ export default async function BlogPostPage({
               </p>
             </div>
             <FollowButton
+              key={`${userId}:${post.sellerProfileId}`}
+              viewerId={userId}
               sellerProfileId={post.sellerProfileId}
               initialFollowing={isFollowingAuthor}
               initialCount={authorFollowerCount}
@@ -654,7 +657,13 @@ export default async function BlogPostPage({
           <BlogCommentForm slug={slug} />
         ) : (
           <p className="text-sm text-neutral-600">
-            <Link href={`/sign-in?redirect_url=/blog/${slug}`} rel="nofollow" className="underline">Sign in</Link> to leave a comment.
+            <Link
+              href={signInPathForRedirect(
+                `/blog/${encodeURIComponent(slug)}${commentPages > 1 ? `?comments=${commentPages}` : ""}#leave-comment`,
+              )}
+              rel="nofollow"
+              className="underline"
+            >Sign in</Link> to leave a comment.
           </p>
         )}
       </section>

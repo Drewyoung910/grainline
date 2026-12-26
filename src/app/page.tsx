@@ -51,7 +51,7 @@ import {
 } from "@/lib/sellerProfilePublicAccess";
 
 function StarsInline({ value }: { value: number }) {
-  const pct = Math.max(0, Math.min(100, (value / 5) * 100));
+  const pct = Math.max(0, Math.min(100, value * 20));
   return (
     <span
       className="relative leading-none inline-block align-middle"
@@ -777,6 +777,7 @@ export default async function HomePage() {
           const spotlight = spotlightBlock.maker;
           const spotlightListings = spotlightBlock.listings;
           const spotlightRating = sellerRatings.get(spotlight.id) ?? null;
+          const displayedRating = spotlightRating ? Math.round(spotlightRating.avg * 10) / 10 : 0;
           const spotlightAvatar = spotlight.avatarImageUrl ?? spotlight.ownerImageUrl ?? null;
           // Image priority favors ratios that crop well in the tall slot:
           // workshop (3:2), then the maker's best listing photo (4:5), then
@@ -843,9 +844,9 @@ export default async function HomePage() {
                   <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-neutral-700">
                     {spotlightRating && spotlightRating.count > 0 && (
                       <span className="flex items-center gap-1">
-                        <StarsInline value={spotlightRating.avg} />
+                        <StarsInline value={displayedRating} />
                         <span className="font-medium">
-                          {(Math.round(spotlightRating.avg * 10) / 10).toFixed(1)}
+                          {displayedRating.toFixed(1)}
                         </span>
                         <span className="text-neutral-500">({spotlightRating.count})</span>
                       </span>
@@ -886,6 +887,8 @@ export default async function HomePage() {
                     </Link>
                     {meDbId !== spotlight.userId && (
                       <FollowButton
+                        key={`${userId}:${spotlight.id}`}
+                        viewerId={userId}
                         sellerProfileId={spotlight.id}
                         initialFollowing={featuredFollowing.has(spotlight.id)}
                         initialCount={featuredFollowerCounts.get(spotlight.id) ?? 0}
@@ -958,6 +961,8 @@ export default async function HomePage() {
                     <div className="flex w-full items-center justify-between gap-2 border-t border-[#2C1F1A]/10 pt-2 sm:ml-auto sm:w-auto sm:justify-end sm:border-0 sm:pt-0">
                       {meDbId !== also.userId && (
                         <FollowButton
+                          key={`${userId}:${also.id}`}
+                          viewerId={userId}
                           sellerProfileId={also.id}
                           initialFollowing={featuredFollowing.has(also.id)}
                           initialCount={featuredFollowerCounts.get(also.id) ?? 0}

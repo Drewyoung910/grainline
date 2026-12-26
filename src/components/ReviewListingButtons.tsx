@@ -14,10 +14,14 @@ export function ReviewListingButtons({
   const { toast } = useToast();
   const [loading, setLoading] = useState<"approve" | "reject" | null>(null);
   const [showRejectReason, setShowRejectReason] = useState(false);
+  // Keep the draft tied to the listing version even while its panel is collapsed.
+  const [draftFor, setDraftFor] = useState<{ listingId: string; reviewedAt: string } | null>(null);
+  const changed = draftFor !== null && (draftFor.listingId !== listingId || draftFor.reviewedAt !== reviewedAt);
   const [reason, setReason] = useState("");
   const reasonPanelId = useId();
 
   async function handle(action: "approve" | "reject", rejectReason?: string) {
+    if (loading || (action === "reject" && (!draftFor || changed))) return;
     const trimmedReason = rejectReason?.trim() ?? null;
     if (action === "reject" && !trimmedReason) {
       toast("Add a rejection reason for the seller.", "error");
@@ -46,6 +50,7 @@ export function ReviewListingButtons({
           );
         }
         setShowRejectReason(false);
+        setDraftFor(null);
         setReason("");
         router.refresh();
       } else {
@@ -71,7 +76,10 @@ export function ReviewListingButtons({
         </button>
         <button
           type="button"
-          onClick={() => setShowRejectReason((value) => !value)}
+          onClick={() => {
+            if (!draftFor) setDraftFor({ listingId, reviewedAt });
+            setShowRejectReason((value) => !value);
+          }}
           aria-expanded={showRejectReason}
           aria-controls={showRejectReason ? reasonPanelId : undefined}
           disabled={loading !== null}
@@ -96,16 +104,22 @@ export function ReviewListingButtons({
           <textarea
             id={`reject-reason-${listingId}`}
             value={reason}
+            readOnly={changed}
             disabled={loading !== null}
             onChange={(event) => setReason(event.target.value)}
             maxLength={500}
             rows={3}
             className="w-full rounded border border-red-200 bg-white px-2 py-1 text-sm outline-none transition-colors"
           />
+          {changed && (
+            <p role="alert" className="text-xs text-red-800">
+              This listing changed. Cancel this draft and review the updated listing before rejecting it.
+            </p>
+          )}
           <div className="flex gap-2">
             <button
               type="submit"
-              disabled={loading !== null || !reason.trim()}
+              disabled={loading !== null || changed || !reason.trim()}
               className="btn btn-danger-solid btn-sm"
             >
               {loading === "reject" ? "..." : "Confirm reject"}
@@ -115,6 +129,7 @@ export function ReviewListingButtons({
               disabled={loading !== null}
               onClick={() => {
                 setShowRejectReason(false);
+                setDraftFor(null);
                 setReason("");
               }}
               className="btn btn-secondary btn-sm"

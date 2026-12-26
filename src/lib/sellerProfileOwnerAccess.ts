@@ -210,6 +210,7 @@ export function sellerOwnerVacationUpdate(
   userId: string,
   input: {
     sellerProfileId: string;
+    expectedVacationMode: boolean;
     vacationMode: boolean;
     vacationReturnDate: Date | null;
     vacationMessage: string | null;
@@ -217,7 +218,15 @@ export function sellerOwnerVacationUpdate(
 ) {
   return withDbUserContext(
     userId,
-    (client) => writeSellerOwnerVacationUpdate(client, input),
+    async (client) => {
+      // Another tab can reopen or pause the shop after the initial owner check.
+      // On a concurrent write, retry this comparison before changing the row.
+      const current = await readSellerOwnerCore(client);
+      if (current?.sellerProfileId !== input.sellerProfileId ||
+          current.vacationMode !== input.expectedVacationMode) return null;
+      return writeSellerOwnerVacationUpdate(client, input);
+    },
+    { serializableRetry: true },
   );
 }
 

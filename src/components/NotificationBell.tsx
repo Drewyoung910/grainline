@@ -12,6 +12,7 @@ import IconHoverTip from "@/components/IconHoverTip";
 import { truncateText } from "@/lib/sanitize";
 import { presentNotificationText } from "@/lib/notificationText";
 import { useOutsidePress } from "@/hooks/useOutsidePress";
+import { canRefreshCurrentPage, confirmDraftNavigation } from "@/hooks/useUnsavedChangesGuard";
 
 type NotificationItem = {
   id: string;
@@ -443,6 +444,8 @@ export default function NotificationBell({
   const markRead = (n: NotificationItem) => {
     const requestAccountId = activeUserId;
     const path = safeNotificationPath(n.link, n.type);
+    const samePage = path?.split("#", 1)[0] === window.location.pathname + window.location.search;
+    if (path && !samePage && !confirmDraftNavigation()) return;
     if (!n.read) {
       setNotifications((prev) =>
         prev.map((x) => (x.id === n.id ? { ...x, read: true } : x))
@@ -464,7 +467,12 @@ export default function NotificationBell({
     }
     if (path) {
       closeDropdown();
-      router.push(path);
+      if (!samePage || path.includes("#")) {
+        router.push(path);
+      } else if (/^\/dashboard\/(orders|sales)\/[^/]+\/?$/.test(window.location.pathname) && canRefreshCurrentPage()) {
+        // A shipment can change the open order while its URL stays the same.
+        router.refresh();
+      }
     }
   };
 

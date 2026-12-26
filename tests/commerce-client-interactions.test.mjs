@@ -141,8 +141,12 @@ test("buyer receipt confirmation unlocks after an API failure so the buyer can r
 function imageRecropFixture({ fileFromUrl, isUploading = false, progress = 0 }) {
   const runtime = createHookRuntime();
   let tree;
+  let formBusy;
   let imageUrl = "https://example.test/image.jpg";
   const Component = compileComponent("src/components/ImageRecropButton.tsx", {
+    "@/hooks/useFormUploadBusy": {
+      useFormUploadBusy(busy) { formBusy = busy; return runtime.react.useRef(null); },
+    },
     react: runtime.react,
     "react/jsx-runtime": jsxRuntime,
     "@/components/ImageCropModal": { __esModule: true, default: "crop-modal" },
@@ -151,7 +155,7 @@ function imageRecropFixture({ fileFromUrl, isUploading = false, progress = 0 }) 
     },
     "@/lib/imageFileFromUrl": { fileFromUrl },
     "@/lib/uploadedFileUrl": { uploadedFileUrl: () => null },
-  });
+  }, { document: { querySelector: () => null } });
   const render = () => {
     runtime.beginRender(render);
     tree = Component({
@@ -168,6 +172,7 @@ function imageRecropFixture({ fileFromUrl, isUploading = false, progress = 0 }) 
   return {
     get button() { return tree.props.children[0]; },
     get modal() { return tree.props.children[2] || null; },
+    get formBusy() { return formBusy; },
     replaceImage(url) {
       imageUrl = url;
       render();
@@ -201,4 +206,20 @@ test("image recrop accessible names retain image context and expose busy progres
   assert.equal(loading.button.props["aria-label"], "Adjust gallery image 2: Loading...");
   resolveFile({});
   await open;
+});
+
+test("recropping holds the form from loading through editing and releases it on cancel or error", async () => {
+  const f = imageRecropFixture({ fileFromUrl: async () => ({ name: "photo.jpg" }) });
+  assert.equal(f.formBusy, false);
+  const opening = f.button.props.onClick();
+  assert.equal(f.formBusy, true);
+  await opening;
+  assert.equal(f.formBusy, true);
+  f.modal.props.onCancel();
+  assert.equal(f.formBusy, false);
+  const failure = imageRecropFixture({ fileFromUrl: async () => { throw new Error("offline"); } });
+  await failure.button.props.onClick();
+  assert.equal(failure.formBusy, false);
+  const upload = imageRecropFixture({ isUploading: true });
+  assert.equal(upload.formBusy, true);
 });

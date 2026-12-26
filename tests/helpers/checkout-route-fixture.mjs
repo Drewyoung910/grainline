@@ -1,4 +1,6 @@
+import * as checkoutAmounts from "../../src/lib/checkoutAmounts.ts";
 import { loadWithStubs } from "./load-with-stubs.mjs";
+import * as addressFields from "../../src/lib/addressFields.ts";
 import * as checkoutRequest from "../../src/lib/checkoutRequest.ts";
 import * as shippingState from "../../src/lib/shippingQuoteState.ts";
 import * as orderItemSnapshot from "../../src/lib/orderItemSnapshot.ts";
@@ -33,6 +35,7 @@ export function checkoutRouteFixture(path, {
 } = {}) {
   const state = {
     lockReads: 0,
+    lockAcquisitions: 0,
     sellerReads: 0,
     reservations: 0,
     aborts: 0,
@@ -98,7 +101,7 @@ export function checkoutRouteFixture(path, {
       MARKETPLACE_TRANSACTIONS_RETRY_AFTER_SECONDS: 3600,
       marketplaceTransactionsEnabled: () => transactionsEnabled,
     },
-    "@/lib/addressFields": { normalizeCheckoutShippingAddress: (address) => address },
+    "@/lib/addressFields": addressFields,
     "@/lib/usStates": { normalizeUsState: (value) => value },
     "@/lib/shipping-token": shippingToken ?? {
       shippingRateExpiresAtIsTooFarFuture: () => false,
@@ -131,16 +134,14 @@ export function checkoutRouteFixture(path, {
       validateVariantUnitPriceCents: () => null,
     },
     "@/lib/cartGiftSelection": cartGiftSelection,
-    "@/lib/checkoutAmounts": {
-      calculateCheckoutAmounts: () => ({ sellerTransferAmountCents: 4000, belowMinimumSellerTransfer: false }),
-    },
+    "@/lib/checkoutAmounts": checkoutAmounts,
     "@/lib/checkoutSessionLock": {
       singleCheckoutLockKey: () => "lock",
       cartCheckoutLockKey: () => "lock",
       checkoutPayloadHash: payloadHash,
       checkoutSessionCreateIdempotencyKey: () => "key",
       getCheckoutLock: async () => { state.lockReads++; return existingLock; },
-      acquireCheckoutLock: async () => "owner",
+      acquireCheckoutLock: async () => { state.lockAcquisitions++; return "owner"; },
       markCheckoutLockReady: async () => true,
       releaseCheckoutLock: async () => true,
       releasePreparingCheckoutLock: async () => {

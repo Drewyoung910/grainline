@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { confirmDraftNavigation } from "@/hooks/useUnsavedChangesGuard";
 
 export type SegmentOption = {
   value: string;
@@ -215,12 +216,17 @@ export default function SegmentedControl({
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
         const option = options.find((item) => item.value === drag.value);
         if (!option) { setPendingValue(null); return; }
+        const previous = value === drag.sourceValue && resetKey === drag.sourceResetKey ? drag.startValue : value;
+        // A drag navigates directly, bypassing the draft warning on link clicks.
+        if (option.href && option.value !== previous && option.value !== value && !confirmDraftNavigation()) {
+          setPendingValue(previous === value ? null : previous);
+          return;
+        }
         // Capture retargets pointerup away from the pressed option. Keep the
         // next Tab after the released choice, without a pointer focus halo.
         const releasedOption = optionRefs.current.get(option.value);
         releasedOption?.focus({ preventScroll: true });
         releasedOption?.blur();
-        const previous = value === drag.sourceValue && resetKey === drag.sourceResetKey ? drag.startValue : value;
         setPendingValue(option.value === value ? null : option.value);
         // Returning to the current URL must supersede a different pending
         // navigation; returning to the already-requested choice is a no-op.

@@ -6,6 +6,10 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as http from "../src/lib/httpStatus.ts";
 import * as responses from "../src/lib/privateResponse.ts";
 import * as originGuard from "../src/lib/requestOriginGuard.ts";
+import * as sanitize from "../src/lib/sanitize.ts";
+import * as profanity from "../src/lib/profanity.ts";
+import * as requestBody from "../src/lib/requestBody.ts";
+import * as reviewText from "../src/lib/reviewText.ts";
 
 const version = new Date(Date.now() - 1000);
 const [a, b, c] = ["a", "b", "c"].map((name) => `https://images.example/${name}`);
@@ -56,13 +60,16 @@ function setup() {
   };
   const { PATCH, DELETE } = loadWithStubs("src/app/api/reviews/[id]/route.ts", {
     zod: { z },
+    "@/lib/sanitize": sanitize,
+    "@/lib/reviewText": reviewText,
+    "@/lib/profanity": profanity,
     "@/lib/httpStatus": http,
     "@/lib/privateResponse": responses,
     "@/lib/requestOriginGuard": originGuard,
     "@/lib/db": { prisma },
     "@clerk/nextjs/server": { auth: () => ({ userId: "clerk" }) },
     "@/lib/userIdentityAccess": { userClerkGate: () => ({ id: "buyer" }) },
-    "@/lib/requestBody": { readBoundedJson: (request) => request.json() },
+    "@/lib/requestBody": requestBody,
     "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
     "@/lib/listingReviewHistoryAccess": {
       listingActorReviewContexts: () => [{ listingId: "desk", sellerProfileId: "maker" }],
@@ -148,6 +155,36 @@ test("outdated and ambiguous edits do not change reviews", async () => {
   assert.equal((await save({ expectedUpdatedAt: new Date(0).toISOString() })).status, 409);
   assert.equal((await save({ photos: [], photoUrls: [a] })).status, 400);
   assert.equal((await save({ photos: [a, a] })).status, 400);
+  assert.deepEqual(writes, []);
+});
+
+test("an expanded comment cannot change photos or advance the edit version until shortened", async () => {
+  const { save, review, writes } = setup();
+  const tooLong = "½" + "a".repeat(1997) + "!";
+  const refused = await save({ comment: tooLong, photos: [] });
+  assert.equal(refused.status, 400);
+  assert.match((await refused.json()).error, /2,001.*2,000/);
+  assert.deepEqual(writes, []);
+  assert.equal(review.updatedAt, version);
+  const corrected = await save({ comment: "½" + "a".repeat(1996) + "🪵" });
+  assert.equal(corrected.status, 200);
+  assert.equal(review.comment, "1⁄2" + "a".repeat(1996) + "🪵");
+});
+
+test("omitting a comment preserves it and explicit null or whitespace still clears it", async () => {
+  for (const [patch, expected] of [[{}, "Original"], [{ comment: null }, null], [{ comment: "  " }, null]]) {
+    const { save, review } = setup();
+    review.comment = "Original";
+    assert.equal((await save(patch)).status, 200);
+    assert.equal(review.comment, expected);
+  }
+});
+
+test("the raw edit limit is unchanged and stale edits still get the conflict message", async () => {
+  const { save, writes } = setup();
+  assert.equal((await save({ comment: " " + "a".repeat(2000) })).status, 400);
+  const stale = await save({ comment: "½" + "a".repeat(1998), expectedUpdatedAt: new Date(0).toISOString() });
+  assert.equal(stale.status, 409);
   assert.deepEqual(writes, []);
 });
 

@@ -7,6 +7,7 @@ import { sendCustomOrderRequest } from "@/lib/email";
 import { commissionAttemptRatelimit, customOrderRequestRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrderState";
 import { sanitizeText, truncateText } from "@/lib/sanitize";
+import { codePointLength } from "@/lib/textLength";
 import { parseMoneyInputToCents } from "@/lib/money";
 import {
   isInvalidJsonBodyError,
@@ -20,6 +21,7 @@ import { createCustomOrderRequestMessage } from "@/lib/customOrderRequestAccess"
 import {
   CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
   CUSTOM_ORDER_REQUEST_VIEWER_HEADER,
+  hasUsefulCustomOrderDescription,
 } from "@/lib/customOrderRequestInput";
 import { userClerkActor } from "@/lib/userIdentityAccess";
 import { userEmailDeliveryRecipient } from "@/lib/userEmailDeliveryAccess";
@@ -85,8 +87,21 @@ export async function POST(req: Request) {
   }
 
   const { sellerUserId, description, dimensions, budget, timeline, listingId } = parsed;
-  const cleanedDescription = truncateText(sanitizeText(description.trim()), 500);
-  const cleanedDimensions = dimensions ? truncateText(sanitizeText(dimensions.trim()), 200) : null;
+  // A fraction can expand during cleanup. Check the final measurements
+  // before spending the daily quota so the buyer can correct them.
+  const cleanedDescription = sanitizeText(description.trim());
+  const cleanedDimensions = dimensions ? sanitizeText(dimensions.trim()) : null;
+  if (!hasUsefulCustomOrderDescription(cleanedDescription)) {
+    return privateJson({
+      error: `Please give the maker at least ${CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH} characters of description after formatting is removed.`,
+    }, { status: 400 });
+  }
+  if (codePointLength(cleanedDescription) > 500) {
+    return privateJson({ error: "Shorten the description to 500 characters. Fractions can count as several characters." }, { status: 400 });
+  }
+  if (cleanedDimensions && codePointLength(cleanedDimensions) > 200) {
+    return privateJson({ error: "Shorten the dimensions to 200 characters. Fractions can count as several characters." }, { status: 400 });
+  }
 
   if (me.id === sellerUserId) {
     return privateJson({ error: "Cannot message yourself" }, { status: 400 });

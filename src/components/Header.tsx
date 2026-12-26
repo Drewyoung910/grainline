@@ -3,6 +3,7 @@
 
 import { checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import Link from "next/link";
+import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { usePathname } from "next/navigation";
 import { Show, useClerk, useUser } from "@clerk/nextjs";
 import * as React from "react";
@@ -36,7 +37,7 @@ export default function Header() {
   // Sign in returns to the page it was opened from, filters and page number
   // included.
   const signInHref = pathname && !pathname.startsWith("/sign-") && (pathname !== "/" || searchQuery)
-    ? `/sign-in?redirect_url=${encodeURIComponent(searchQuery ? `${pathname}?${searchQuery}` : pathname)}`
+    ? signInPathForRedirect(searchQuery ? `${pathname}?${searchQuery}` : pathname)
     : "/sign-in";
   // From lg up, the homepage opens clear over the photo, then settles into
   // frosted paper as soon as the visitor starts scrolling. Below lg every page

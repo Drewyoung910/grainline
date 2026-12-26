@@ -7,6 +7,7 @@ import { blogCommentRatelimit, getIP, safeRateLimit, rateLimitResponse, searchRa
 import { containsProfanity } from "@/lib/profanity";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { sanitizeText } from "@/lib/sanitize";
+import { codePointLength } from "@/lib/textLength";
 import { publicBlogPostWhere } from "@/lib/blogVisibility";
 import {
   BLOG_NESTED_REPLY_COMMENT_LIMIT,
@@ -211,6 +212,15 @@ export async function POST(
         extra: { slug, parentId },
       });
     }
+  }
+
+  // BlogComment.body is limited to 2,000 characters after normalization.
+  const length = codePointLength(text);
+  if (length > 2000) {
+    return privateJson(
+      { error: `Some symbols expand when saved. Your comment would be ${length.toLocaleString("en-US")} characters. Shorten it to 2,000 or fewer.` },
+      { status: HTTP_STATUS.BAD_REQUEST },
+    );
   }
 
   // Validate parent and determine effective parentId for depth enforcement

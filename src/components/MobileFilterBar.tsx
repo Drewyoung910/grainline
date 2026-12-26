@@ -24,6 +24,7 @@ import {
   type ListingAvailabilityType,
 } from "@/lib/listingAvailabilityFilter";
 
+const CATEGORY_CHOICES = ["", ...CATEGORY_VALUES];
 const SHIPS_WITHIN_OPTIONS = ["3", "7", "14", "30"];
 const RATING_OPTIONS = ["4", "3", "2"];
 const RADIUS_OPTIONS = ["10", "25", "50", "100"];
@@ -56,6 +57,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   const [priceError, setPriceError] = React.useState<string | null>(null);
   const [categoryOpen, setCategoryOpen] = React.useState(false);
   const categoryTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const categoryOptions = React.useRef<Array<HTMLButtonElement | null>>([]);
   const [mounted, setMounted] = React.useState(false);
   const filterSheetRef = React.useRef<HTMLDivElement>(null);
   const sortSheetRef = React.useRef<HTMLDivElement>(null);
@@ -95,7 +97,17 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     setLocating(false);
   }, [mobileOpen]);
 
-  function detectLocation() {
+  const locationControlsRef = React.useRef<HTMLDivElement>(null);
+  const focusLocationRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!focusLocationRef.current) return;
+    focusLocationRef.current = false;
+    if (mobileOpen) locationControlsRef.current?.querySelector("button")?.focus();
+  }, [geoLat, geoLng, mobileOpen]);
+
+  function detectLocation(event: React.MouseEvent<HTMLButtonElement>) {
+    if (locating) return;
+    const trigger = event.currentTarget;
     setGeoError(null);
     if (!navigator.geolocation) {
       setGeoError("Location is not available in this browser.");
@@ -106,6 +118,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (geoRequest !== geoRequestRef.current) return;
+        focusLocationRef.current = document.activeElement === trigger;
         setGeoLat(pos.coords.latitude.toFixed(2));
         setGeoLng(pos.coords.longitude.toFixed(2));
         setLocating(false);
@@ -206,6 +219,24 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   ].filter(Boolean).length;
 
   const filterFormId = `${baseId}-mobile-filters`;
+
+  function moveCategory(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const last = CATEGORY_CHOICES.length - 1;
+    let next: number;
+    switch (event.key) {
+      case "Home": next = 0; break;
+      case "End": next = last; break;
+      case "ArrowRight":
+      case "ArrowDown": next = index === last ? 0 : index + 1; break;
+      case "ArrowLeft":
+      case "ArrowUp": next = index === 0 ? last : index - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    setDraftCategory(CATEGORY_CHOICES[next]);
+    categoryOptions.current[next]?.focus();
+  }
 
   function openFilters() {
     setPriceError(null);
@@ -312,7 +343,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
             aria-labelledby={`${baseId}-mobile-category-label`}
             className="mt-2 space-y-0.5 rounded-lg bg-[#EFEAE0]/70 p-1.5 animate-menu-in motion-reduce:animate-none"
           >
-            {["", ...CATEGORY_VALUES].map((value) => {
+            {CATEGORY_CHOICES.map((value, index) => {
               const selected = draftCategory === value;
               return (
                 <button
@@ -320,6 +351,9 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
                   type="button"
                   role="radio"
                   aria-checked={selected}
+                  ref={(button) => { categoryOptions.current[index] = button; }}
+                  tabIndex={selected ? 0 : -1}
+                  onKeyDown={(event) => moveCategory(event, index)}
                   onPointerUp={(event) => event.currentTarget.blur()}
                   onClick={() => {
                     setDraftCategory(value);
@@ -351,13 +385,14 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       <fieldset>
         <legend className={filterLegendClass}>Near location</legend>
         <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
-        <div className="space-y-2.5">
+        <div ref={locationControlsRef} className="space-y-2.5">
           {!(geoLat && geoLng) ? (
             <button
               type="button"
               onPointerUp={(event) => event.currentTarget.blur()}
               onClick={detectLocation}
-              disabled={locating}
+              aria-disabled={locating}
+              aria-busy={locating}
               className="btn btn-sm btn-secondary"
             >
               {locating ? "Finding you…" : "Use my location"}
@@ -385,7 +420,8 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
               <button
                 type="button"
                 onPointerUp={(event) => event.currentTarget.blur()}
-                onClick={() => {
+                onClick={(event) => {
+                  focusLocationRef.current = document.activeElement === event.currentTarget;
                   setGeoLat("");
                   setGeoLng("");
                   setDraftRadius("");

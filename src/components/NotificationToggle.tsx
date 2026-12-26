@@ -1,59 +1,65 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState, type MouseEvent } from "react";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import { useToast } from "@/components/Toast";
 import { signInPathForCurrentPage } from "@/lib/signInHere";
 import type { NotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
 
 export function NotificationToggle({
   type,
+  viewerId,
   enabled: initialEnabled,
   label,
 }: {
   type: NotificationPreferenceKey;
+  viewerId: string;
   enabled: boolean;
   label: string;
 }) {
   const [enabled, setEnabled] = useState(initialEnabled);
   const [loading, setLoading] = useState(false);
+  const saving = useRef(false);
   const { toast } = useToast();
 
-  async function toggle() {
+  async function toggle(event: MouseEvent<HTMLButtonElement>) {
+    if (saving.current) return;
+    const trigger = event.currentTarget;
+    const page = window.location.href;
+    saving.current = true;
     setLoading(true);
     const newValue = !enabled;
     setEnabled(newValue); // optimistic
     try {
       const res = await fetch("/api/account/notifications/preferences", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        redirect: "error",
+        headers: { "Content-Type": "application/json", [RENDERED_ACCOUNT_HEADER]: viewerId },
         body: JSON.stringify({ type, enabled: newValue }),
       });
       if (res.status === 401) {
         // Signed out since the page loaded; nothing was saved.
         setEnabled(!newValue);
-        window.location.assign(signInPathForCurrentPage());
+        if (trigger.isConnected && window.location.href === page) window.location.assign(signInPathForCurrentPage());
         return;
       }
-      if (!res.ok) {
-        let message = "Couldn’t save notification preference.";
-        try {
-          const data = (await res.json()) as { error?: string };
-          if (data.error) message = data.error;
-        } catch {
-          // keep the generic message
-        }
-        setEnabled(!newValue);
-        toast(message, "error");
+      const data = await res.json().catch(() => null);
+      if (res.status !== 200 || res.redirected || data?.ok !== true || data.error != null) {
+        setEnabled(enabled);
+        toast(!res.ok && typeof data?.error === "string" ? data.error
+          : "Couldn’t confirm this change. Refresh to check your settings.", "error");
       }
     } catch {
-      setEnabled(!newValue); // revert on error
-      toast("Network error. Please try again.", "error");
+      setEnabled(enabled);
+      toast("Couldn’t confirm this change. Refresh to check your settings.", "error");
     } finally {
+      saving.current = false;
       setLoading(false);
     }
   }
 
   return (
     <button
+      type="button"
       onClick={toggle}
       disabled={loading}
       aria-label={label}

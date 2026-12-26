@@ -2,6 +2,7 @@
 import { Prisma } from "@prisma/client";
 import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 import { after } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { prisma } from "@/lib/db";
@@ -21,11 +22,8 @@ import {
   safeRateLimit,
   sellerBroadcastReadRatelimit,
 } from "@/lib/ratelimit";
-import {
-  sanitizeText,
-  truncateText,
-  truncateTextWithEllipsis,
-} from "@/lib/sanitize";
+import { sanitizeText, truncateTextWithEllipsis } from "@/lib/sanitize";
+import { codePointLength } from "@/lib/textLength";
 import {
   isFirstPartyMediaUrl,
 } from "@/lib/urlValidation";
@@ -72,6 +70,9 @@ export async function POST(req: NextRequest) {
   }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Your account changed. Reload to see your shop updates." }, { status: 409 });
+  }
 
   const me = await userClerkGate(prisma, userId);
   if (!me) return privateJson({ error: "Unauthorized" }, { status: 401 });
@@ -120,10 +121,7 @@ export async function POST(req: NextRequest) {
     }
     throw e;
   }
-  const message = truncateText(
-    sanitizeText(broadcastParsed.message.trim()),
-    500,
-  );
+  const message = sanitizeText(broadcastParsed.message.trim());
   const imageUrl = broadcastParsed.imageUrl?.trim() || null;
   const sellersOnly = broadcastParsed.sellersOnly === true;
 
@@ -161,6 +159,16 @@ export async function POST(req: NextRequest) {
       matchCount: profCheck.matches.length,
       extra: { sellerProfileId: seller.sellerProfileId },
     });
+  }
+
+  // Normalization can expand a symbol such as ½. Let the maker correct the
+  // update before using the weekly send instead of cutting off its ending.
+  const length = codePointLength(message);
+  if (length > 500) {
+    return privateJson(
+      { error: `Some symbols expand when saved. Your update would be ${length.toLocaleString("en-US")} characters. Shorten it to 500 or fewer.` },
+      { status: 400 },
+    );
   }
 
   // Enforce 7-day rate limit between broadcasts
@@ -363,6 +371,9 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Your account changed. Reload to see your shop updates." }, { status: 409 });
+  }
 
   const { success, reset } = await safeRateLimit(
     sellerBroadcastReadRatelimit,

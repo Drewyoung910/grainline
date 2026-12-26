@@ -99,6 +99,10 @@ export function sellerRefundConflictResponse(sellerRefundId: string | null | und
   };
 }
 
+// LABEL_BLOCKED covers both purchased labels and unconfirmed purchases.
+const postageHoldMessage =
+  "You can’t refund this order here. Contact support to check the shipping label status and any postage charges.";
+
 export function sellerRefundPreflightConflictResponse(
   decision: SellerRefundPreflightDecision,
 ) {
@@ -134,8 +138,7 @@ export function sellerRefundPreflightConflictResponse(
     case "LABEL_BLOCKED":
       return {
         status: HTTP_STATUS.CONFLICT,
-        error:
-          "This order has a shipping label, so it can't be refunded from here. Contact support and we'll sort out the label and the refund.",
+        error: postageHoldMessage,
       };
     case "NO_PAYMENT":
       return {
@@ -214,7 +217,7 @@ export function refundLockAcquisitionConflictResponse(order: {
   if (order && orderHasBlockingLabelOperation(order)) {
     return {
       status: HTTP_STATUS.CONFLICT,
-      error: "This order has a shipping label, so it can't be refunded from here. Contact support and we'll sort out the label and the refund.",
+      error: postageHoldMessage,
     };
   }
 

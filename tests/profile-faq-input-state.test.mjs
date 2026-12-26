@@ -10,6 +10,7 @@ const root = process.env.FAQ_INPUT_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 const normalization = loadWithStubs(source("src/lib/textNormalization.ts"));
+const textLength = loadWithStubs(source("src/lib/textLength.ts"));
 const sanitize = loadWithStubs(source("src/lib/sanitize.ts"), {
   "sanitize-html": { default: sanitizeHtml }, "./textNormalization.ts": normalization,
 });
@@ -24,12 +25,16 @@ const limits = loadWithStubs(source("src/lib/sellerProfileLimits.ts"));
 // saver, not extracted copies. Auth, rate admission, owner reads/writes and
 // cache invalidation are explicit non-live ports; this is not database-policy
 // or native form proof.
-async function fixture() {
+async function fixture({ avatar = false } = {}) {
   const session = { userId: "clerk-fixture" }, admission = { success: true };
   const writes = [], profileWrites = [], profileInputs = [], invalidations = [], rates = [], ownerReads = [];
+  const cleared = [], expired = [];
   let atLimit = false;
   const privateAccess = {
-    sellerOwnerProfileEditorState: async () => ({ displayName: "Oak", faqs: [], featuredListingIds: [] }),
+    sellerOwnerProfileEditorState: async () => ({
+      displayName: "Oak", faqs: [], featuredListingIds: [], avatarImageUrl: avatar ? "https://example.test/avatar" : null,
+    }),
+    clearSellerOwnerAvatar: async (tx, input) => cleared.push([tx.userId, input.sellerProfileId]),
     updateSellerOwnerProfile: async (tx, input) => { profileInputs.push(input); profileWrites.push(tx.userId); return { duplicateDisplayName: false }; },
   };
   const drafts = loadWithStubs(source("src/lib/sellerProfileDrafts.ts"), {
@@ -39,22 +44,37 @@ async function fixture() {
       return { resultStatus: atLimit ? "LIMIT_REACHED" : "OK" };
     } },
   });
+  const authCalls = [];
+  const clerk = { auth: async () => { authCalls.push(session.userId); return { userId: session.userId }; } };
+  const seller = loadWithStubs(source("src/lib/ensureSeller.ts"), {
+    "@clerk/nextjs/server": clerk,
+    "node:crypto": { randomUUID: () => "fixture" },
+    "@/lib/sanitize": sanitize,
+    "@/lib/userIdentityAccess": { userAccountByClerkId: async (_db, id) => ({
+      id: id === "clerk-other" ? "other" : "actor", clerkId: id,
+    }) },
+    "@/lib/sellerProfileOwnerAccess": { sellerOwnerBootstrap: async userId => {
+      ownerReads.push(userId);
+      if (userId === "other") return { id: "shop-other", userId, displayName: "Maple" };
+      return { id: session.shop ?? "seller", userId, displayName: "Oak" };
+    } },
+  });
   const loaded = loadWithStubs(source("src/app/dashboard/profile/page.tsx"), {
     "react/jsx-runtime": jsx,
-    "@clerk/nextjs/server": { auth: async () => session },
-    "@/lib/ensureSeller": { ensureSeller: async () => {
-      ownerReads.push(true);
-      return { me: { id: "actor" }, seller: { id: "seller", userId: "actor", displayName: "Oak" } };
-    } },
+    "@clerk/nextjs/server": clerk,
+    "@/lib/ensureSeller": seller,
     "@prisma/client": { ListingStatus: { ACTIVE: "ACTIVE" } },
     "@/components/ActionForm": { default: "action-form" },
+    "./RemoveAvatarButton": { default: "remove-avatar" },
+    "next/server": { after: work => work() },
+    "@/lib/checkoutSessionExpiry": { expireOpenCheckoutSessionsForSeller: async ({ sellerId }) => expired.push(sellerId) },
     "@/components/ShopFaqEditor": { default: "faq-editor" },
     "@/lib/sellerOwnerPrivateAccess": privateAccess,
     "@/lib/sellerProfileDrafts": drafts,
     "@/lib/sellerProfileLimits": limits,
     "@/lib/dbUserContext": { withDbUserContext: async (userId, work) => work({ userId }) },
     "@/lib/uploadPersistenceVerification": { filterVerifiedFirstPartyMediaUrlsForUser: async () => [] },
-    "@/lib/sellerProfileText": { SELLER_PROFILE_TEXT_LIMITS: {}, cleanSellerProfileRichText: () => null },
+    "@/lib/sellerProfileText": loadWithStubs(source("src/lib/sellerProfileText.ts"), { "./sanitize": sanitize }),
     "@/lib/sellerShopSettingsInput": await import("../src/lib/sellerShopSettingsInput.ts"),
     "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: async () => [] },
     "@/lib/publicPaths": { publicSellerPath: id => `/seller/${id}` },
@@ -68,7 +88,10 @@ async function fixture() {
   const form = nodes(tree).find(node => node.type === "action-form" && nodes(node).some(child => child.type === "faq-editor"));
   assert.ok(form?.props.action, "the FAQs sit inside the Save profile form");
   ownerReads.length = 0;
+  authCalls.length = 0;
   return {
+    removeAvatar: nodes(form).find(node => node.type === "remove-avatar")?.props.action,
+    cleared, expired, authCalls,
     form, writes, profileWrites, profileInputs, invalidations, rates, ownerReads, session, admission,
     setAtLimit: () => { atLimit = true; },
     async submit(question = "Can you match a finish?", answer = "Yes, please send a sample.") {
@@ -141,9 +164,142 @@ test("FAQ preserves the owner-authority cap refusal without announcing a save", 
   assert.equal(f.writes.length, 1); assert.deepEqual(f.profileWrites, [], "a refused FAQ saves nothing else either");
   assert.deepEqual(f.invalidations, []);
 });
+function faqEditor(count = 0) {
+  const faqs = Array.from({ length: count }, (_, i) => ({ id: "faq" + i, question: "Q" + i, answer: "A" + i }));
+  const slots = [];
+  let index, pending = false;
+  const Editor = loadWithStubs(source("src/components/ShopFaqEditor.tsx"), {
+    react: {
+      useRef(initial) { return slots[index++] ??= { current: initial }; },
+      useState(initial) {
+        const i = index++;
+        if (!(i in slots)) slots[i] = initial;
+        return [slots[i], value => { slots[i] = typeof value === "function" ? value(slots[i]) : value; }];
+      },
+    },
+    "react/jsx-runtime": jsx, "react-dom": { useFormStatus: () => ({ pending }) },
+    "@/lib/sellerProfileLimits": limits, "@/lib/textNormalization": normalization,
+    "@/lib/textLength": textLength,
+  }).default;
+  function view() {
+    index = 0;
+    const tree = nodes(Editor({ faqs }));
+    const button = label => tree.find(n => n.type === "button" && n.props.children === label)?.props;
+    return {
+      question: tree.find(n => n.props.id === "profile-faq-question")?.props,
+      answer: tree.find(n => n.props.id === "profile-faq-answer")?.props,
+      changes: tree.find(n => n.props.name === "faqChangesJson").props.value,
+      add: button("Add FAQ"), button,
+    };
+  }
+  return {
+    view,
+    type(question, answer) {
+      view().question.onChange({ target: { value: question } });
+      view().answer.onChange({ target: { value: answer } });
+    },
+    pending(value) { pending = value; },
+    enter(nativeEvent = {}) {
+      let prevented = false;
+      view().question.onKeyDown({ key: "Enter", nativeEvent, preventDefault() { prevented = true; } });
+      return prevented;
+    },
+    save(form) {
+      const data = new FormData();
+      data.set("displayName", "Oak");
+      data.set("faqChangesJson", view().changes);
+      return form.props.action(null, data);
+    },
+  };
+}
+
+test("Undo never conceals the draft using the last FAQ slot", () => {
+  const editor = faqEditor(limits.SELLER_FAQ_LIMIT);
+  editor.view().button("Delete").onClick();
+  editor.type("Replacement?", "Keep this");
+  assert.equal(editor.view().button("Undo").disabled, true);
+  assert.deepEqual(JSON.parse(editor.view().changes).add, [{ question: "Replacement?", answer: "Keep this" }]);
+  editor.type("", "");
+  assert.equal(editor.view().button("Undo").disabled, false);
+  editor.view().button("Undo").onClick();
+  assert.deepEqual(JSON.parse(editor.view().changes), { add: [], remove: [] });
+});
+
+test("an incomplete FAQ reaches Save profile validation and keeps the other field", async () => {
+  const f = await fixture(), editor = faqEditor();
+  editor.type("Delivery?", "   ");
+  assert.equal((await editor.save(f.form)).ok, false);
+  assert.deepEqual(f.profileWrites, []);
+  assert.equal(editor.view().question.value, "Delivery?");
+});
+
+test("the FAQ fields wait for the pending save and keep their hidden input", () => {
+  const editor = faqEditor();
+  editor.type("Q", "A");
+  const sent = editor.view().changes;
+  editor.pending(true);
+  assert.equal(editor.view().question.disabled, true);
+  assert.equal(editor.view().answer.disabled, true);
+  assert.equal(editor.view().changes, sent);
+  editor.pending(false);
+  assert.equal(editor.view().question.disabled, false);
+  assert.equal(editor.view().answer.value, "A");
+});
+
+for (const [field, max] of [["question", 200], ["answer", 2000]]) {
+  test(`FAQ keeps an expanded ${field} editable after Enter and a refused save`, async () => {
+    const f = await fixture(), editor = faqEditor();
+    const pair = { question: "Custom thickness?", answer: "Yes", [field]: "🪵".repeat(max - 2) + "½" };
+    editor.type(pair.question, pair.answer);
+    editor.enter();
+    assert.equal((await editor.save(f.form)).ok, false);
+    assert.deepEqual(f.writes, []);
+    assert.equal(editor.view()[field].value, pair[field]);
+    assert.equal(editor.view().add.disabled, true);
+    assert.equal(editor.view()[field]["aria-invalid"], true);
+    pair[field] = "🪵".repeat(max - 3) + "½";
+    editor.type(pair.question, pair.answer);
+    assert.equal(editor.view().add.disabled, false);
+    editor.enter();
+    assert.equal(editor.view()[field].value, "");
+    assert.equal((await editor.save(f.form)).ok, true);
+    assert.deepEqual(f.writes, [["actor", pair.question.normalize("NFKC"), pair.answer.normalize("NFKC")]]);
+  });
+}
+
+test("FAQ Enter waits for text composition and the current save", () => {
+  const editor = faqEditor();
+  editor.type("納期は？", "３日");
+  assert.equal(editor.enter({ isComposing: true }), false);
+  assert.equal(editor.enter({ isComposing: false, keyCode: 229 }), false);
+  editor.pending(true);
+  editor.enter();
+  assert.equal(editor.view().question.value, "納期は？");
+  assert.equal(editor.view().answer.value, "３日");
+  editor.pending(false);
+  assert.equal(editor.enter(), true);
+  assert.equal(editor.view().question.value, "");
+  assert.equal(JSON.parse(editor.view().changes).add.length, 1);
+});
+
+test("invisible controls cannot move a blank FAQ into the read-only draft list", async () => {
+  const f = await fixture(), editor = faqEditor();
+  editor.type("Custom finish?", "\u200b\u2066");
+  editor.enter();
+  assert.equal((await editor.save(f.form)).ok, false);
+  assert.equal(editor.view().add.disabled, true);
+  assert.equal(editor.view().answer["aria-invalid"], true);
+  assert.equal(editor.view().question.value, "Custom finish?");
+  editor.type("Custom finish?", "Yes\u200b");
+  editor.enter();
+  assert.equal((await editor.save(f.form)).ok, true);
+  assert.deepEqual(f.writes, [["actor", "Custom finish?", "Yes"]]);
+});
+
 test("FAQ fields describe their limits and preserve the full editable draft", async () => {
   const ShopFaqEditor = loadWithStubs(source("src/components/ShopFaqEditor.tsx"), {
     "react-dom": { useFormStatus: () => ({ pending: false }) }, "@/lib/sellerProfileLimits": limits,
+    "@/lib/textNormalization": normalization, "@/lib/textLength": textLength,
   }).default;
   const html = renderToStaticMarkup(React.createElement(ShopFaqEditor, { faqs: [{ id: "kept", question: "Kept?", answer: "Yes" }] }));
   for (const [id, limit] of [["profile-faq-question", "200 characters"], ["profile-faq-answer", "2,000 characters"]]) {
@@ -171,4 +327,92 @@ test("an enabled blank gift-wrap price is saved as explicit free wrapping", asyn
     assert.equal(f.profileInputs[0].offersGiftWrapping, enabled);
     assert.equal(f.profileInputs[0].giftWrappingPriceCents, cents);
   }
+});
+
+test("a restored profile cannot save its text, FAQs or order availability into another shop", async () => {
+  const f = await fixture();
+  f.session.userId = "clerk-other";
+  const result = await f.submit();
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Reload/);
+  assert.deepEqual(f.ownerReads, []);
+  assert.deepEqual(f.profileInputs, []);
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(f.expired, []);
+  assert.deepEqual(f.invalidations, []);
+});
+
+test("a stale profile photo action cannot remove a different shop's photo", async () => {
+  const f = await fixture({ avatar: true });
+  f.session.userId = "clerk-other";
+  const result = await f.removeAvatar();
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Reload/);
+  assert.deepEqual(f.ownerReads, []);
+  assert.deepEqual(f.cleared, []);
+  assert.deepEqual(f.invalidations, []);
+});
+
+test("the displayed shop can still update its profile and remove its own photo", async () => {
+  const f = await fixture({ avatar: true });
+  assert.equal((await f.submit()).ok, true);
+  assert.deepEqual(f.profileWrites, ["actor"]);
+  assert.deepEqual(f.expired, ["seller"]);
+  assert.equal((await f.removeAvatar()).ok, true);
+  assert.deepEqual(f.cleared, [["actor", "seller"]]);
+  assert.deepEqual(f.authCalls, ["clerk-fixture", "clerk-fixture"], "one session per submitted action");
+});
+
+test("a different shop under the same sign-in cannot inherit a restored profile action", async () => {
+  const f = await fixture({ avatar: true });
+  f.session.shop = "replacement-shop";
+  assert.equal((await f.submit()).ok, false);
+  assert.equal((await f.removeAvatar()).ok, false);
+  assert.deepEqual(f.profileInputs, []);
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(f.cleared, []);
+  assert.deepEqual(f.expired, []);
+  assert.deepEqual(f.invalidations, []);
+});
+
+for (const [name, label] of [
+  ["shippingPolicy", "Shipping policy"], ["returnPolicy", "Return policy"], ["customOrderPolicy", "Custom order policy"],
+]) {
+  test(`Profile keeps the full ${label.toLowerCase()} or refuses the save`, async () => {
+    const f = await fixture(), form = new FormData(), suffix = " Pickup slot 10";
+    const field = nodes(f.form).find(node => node.props.name === name);
+    assert.equal(field.props.maxLength, 2000);
+    form.set("displayName", "Oak");
+    form.set(name, "Allow ½ day for packing. ".padEnd(field.props.maxLength - suffix.length, "x") + suffix);
+    const result = await f.form.props.action(null, form);
+    assert.deepEqual(f.profileInputs.map(row => row[name].slice(-suffix.length)), []);
+    assert.ok(result.error?.includes(label));
+    assert.equal(result.ok, false);
+    assert.match(result.error, /2,?000/);
+    assert.deepEqual(f.invalidations, []);
+    const exact = form.get(name).replace("½", "1");
+    form.set(name, exact);
+    assert.deepEqual(await f.form.props.action(null, form), { ok: true });
+    assert.equal(f.profileInputs[0][name], exact);
+    form.set(name, "<b>Oak &amp; Cedar</b> · ½ day");
+    assert.deepEqual(await f.form.props.action(null, form), { ok: true });
+    assert.equal(f.profileInputs[1][name], "Oak & Cedar · 1⁄2 day");
+    form.set(name, "");
+    assert.deepEqual(await f.form.props.action(null, form), { ok: true });
+    assert.equal(f.profileInputs[2][name], null);
+  });
+}
+
+test("the Profile form refuses a normalized tagline over 140 and accepts the exact boundary", async () => {
+  const f = await fixture();
+  const form = new FormData();
+  form.set("displayName", "Work");
+  form.set("tagline", "½".repeat(21) + "x".repeat(79));
+  const denied = await f.form.props.action(null, form);
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /tagline.*140/i);
+  assert.deepEqual(f.profileInputs, []);
+  form.set("tagline", "½".repeat(20) + "x".repeat(80));
+  assert.equal((await f.form.props.action(null, form)).ok, true);
+  assert.equal(f.profileInputs[0].tagline, "1⁄2".repeat(20) + "x".repeat(80));
 });

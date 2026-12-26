@@ -57,6 +57,13 @@ function validDate(value: string | Date): Date | null {
   return Number.isFinite(date.getTime()) ? date : null;
 }
 
+function customListingHref(conversationId: string, buyerId: string, message: Msg) {
+  const params = new URLSearchParams({ conversationId, buyerId, requestId: message.id });
+  const createdAt = validDate(message.createdAt);
+  if (createdAt) params.set("requestAt", String(createdAt.getTime()));
+  return `/dashboard/listings/custom?${params}`;
+}
+
 function formatMessageTime(value: string | Date, timeZone: string | undefined): string {
   const date = validDate(value);
   return date ? date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone }) : "";
@@ -428,12 +435,12 @@ export default function ThreadMessages({
     return () => { active = false; };
   }, [convoId, initial, initialHasMoreBefore]);
 
-  const loadEarlier = async () => {
-    if (loadingEarlier || !hasMoreBefore || msgs.length === 0) return;
+  const loadEarlier = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (earlierAbortRef.current || loadingEarlier || !hasMoreBefore || msgs.length === 0) return;
     const cursor = cursorForMessage(msgs[0]);
     if (!cursor) return;
 
-    earlierAbortRef.current?.abort();
+    const trigger = event.currentTarget;
     const controller = new AbortController();
     earlierAbortRef.current = controller;
     setLoadingEarlier(true);
@@ -454,6 +461,11 @@ export default function ThreadMessages({
         return;
       }
       const earlier: Msg[] = data.messages;
+      // The last page removes the button. Keep a keyboard reader in the
+      // history without moving the scroll anchor or interrupting a reply.
+      if (!data.hasMoreBefore && document.activeElement === trigger) {
+        boxRef.current?.focus({ preventScroll: true });
+      }
       setHasMoreBefore(data.hasMoreBefore);
       if (earlier.length) {
         // Keep the message at the top of the view where it is. Measuring the
@@ -683,7 +695,10 @@ export default function ThreadMessages({
   return (
     <div
       ref={boxRef}
-      className="min-h-0 w-full min-w-0 max-w-full flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-4 pt-3 sm:px-6"
+      role="region"
+      tabIndex={0}
+      aria-label="Conversation history"
+      className="min-h-0 w-full min-w-0 max-w-full flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-4 pt-3 focus-visible:outline-offset-[-2px] sm:px-6"
       style={boxHeight ? { height: boxHeight } : undefined}
     >
       {streamError && (
@@ -696,7 +711,8 @@ export default function ThreadMessages({
           <button
             type="button"
             onClick={loadEarlier}
-            disabled={loadingEarlier}
+            aria-disabled={loadingEarlier || undefined}
+            aria-busy={loadingEarlier || undefined}
             className="btn btn-sm btn-secondary"
           >
             {loadingEarlier ? "Loading earlier messages…" : earlierFailed ? "Couldn't load. Try again" : "Load earlier messages"}
@@ -734,6 +750,13 @@ export default function ThreadMessages({
             reviewParticipants,
           );
           const alignRight = mine || reviewPresentation?.alignRight === true;
+          // Participant bubbles distinguish speakers by position and color.
+          // Describe that distinction without replacing the message content.
+          const speaker = reviewPresentation ? null : (
+            <span className="sr-only">
+              {m.isSystemMessage ? "System message. " : mine ? "Your message. " : "Incoming message. "}
+            </span>
+          );
           const body = (m.body ?? "").toString().trim();
           const deleted = body === DELETED_MESSAGE_BODY;
           const kind = deleted ? null : m.kind;
@@ -762,11 +785,12 @@ export default function ThreadMessages({
 aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
                 className={`min-w-0 max-w-[min(90%,30rem)] pb-2 ${alignRight ? "ml-auto" : ""}`}
               >
+                {speaker}
                 <ReviewAuthorLabel presentation={reviewPresentation} />
                 <ThreadCard
                   label="Commission interest"
                   Icon={Commission}
-                  aside={!mine ? (
+                  aside={!reviewPresentation && m.recipientId === meId && m.readAt === null ? (
                     <span className="rounded-full bg-[#2C1F1A] px-2 py-0.5 text-[11px] font-medium text-[#FBF8F3]">New</span>
                   ) : null}
                 >
@@ -775,7 +799,8 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                       "You expressed interest in this commission request."
                     ) : (
                       <>
-                        <strong className="font-semibold text-neutral-900">{card.sellerName ?? "A maker"}</strong> is interested in your commission request.
+                        <strong className="font-semibold text-neutral-900">{card.sellerName ?? "A maker"}</strong>{" "}
+                        {reviewPresentation ? "is interested in this commission request." : "is interested in your commission request."}
                       </>
                     )}
                   </p>
@@ -797,7 +822,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                       )}
                       {canCreateCustomListing && (
                         <Link
-                          href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.recipientId}&requestId=${encodeURIComponent(m.id)}`}
+                          href={customListingHref(convoId, m.recipientId, m)}
                           className="btn btn-sm btn-primary"
                         >
                           Create custom listing
@@ -825,6 +850,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
 aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
                 className={`min-w-0 max-w-[min(90%,30rem)] pb-2 ${alignRight ? "ml-auto" : ""}`}
               >
+                {speaker}
                 <ReviewAuthorLabel presentation={reviewPresentation} />
                 <ThreadCard label="Custom order request">
                   {req.description && (
@@ -839,7 +865,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                   {canCreateCustomListing && (
                     <div className="pt-1">
                       <Link
-                        href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.senderId}&requestId=${encodeURIComponent(m.id)}`}
+                        href={customListingHref(convoId, m.senderId, m)}
                         className="btn btn-sm btn-primary"
                       >
                         Create custom listing
@@ -849,6 +875,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                 </ThreadCard>
                 <div className={`mt-1 px-1 text-[11px] text-neutral-500 ${alignRight ? "text-right" : ""}`}>
                   {formatMessageTime(m.createdAt, timeZone)}
+                  {m.id === lastOwnMessageId && <> · Sent</>}
                 </div>
               </li>
               </React.Fragment>
@@ -865,6 +892,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
 aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
                 className={`min-w-0 max-w-[min(90%,30rem)] pb-2 ${alignRight ? "ml-auto" : ""}`}
               >
+                {speaker}
                 <ReviewAuthorLabel presentation={reviewPresentation} />
                 <ThreadCard label="Custom piece ready">
                   {link.title && (
@@ -997,6 +1025,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
               )}
 
               <div className={`min-w-0 max-w-[75%] sm:max-w-[65%] ${alignRight ? "text-right" : ""}`}>
+                {speaker}
                 <ReviewAuthorLabel presentation={reviewPresentation} />
                 {!deleted && m.contextListing ? (
                   <Link

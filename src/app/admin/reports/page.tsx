@@ -82,6 +82,13 @@ export default async function AdminReportsPage({
     }),
   ]);
   const hasNextReportPage = reportPageRows.length > REPORT_PAGE_SIZE;
+  // The separate count can race a submission or resolution. Only a complete
+  // first page gives the exact total. Elsewhere the extra row also counts.
+  const openLabel = !cursor && !hasNextReportPage
+    ? reportPageRows.length
+    : openCount < reportPageRows.length
+      ? `at least ${reportPageRows.length}`
+      : openCount;
   const reports = reportPageRows.slice(0, REPORT_PAGE_SIZE);
   const reportUsers = await userStaffAdminLabels(staffClient, {
     actorId: staff.id,
@@ -180,7 +187,7 @@ export default async function AdminReportsPage({
 
   return (
     <main className="mx-auto max-w-7xl">
-      <h1 className="text-2xl font-semibold font-display mb-2">User Reports ({openCount} open)</h1>
+      <h1 className="text-2xl font-semibold font-display mb-2">User Reports ({openLabel} open)</h1>
       <p className="mb-6 text-sm text-neutral-500">Oldest unresolved reports are shown first.</p>
 
       {/* Top reporters — abuse detection */}

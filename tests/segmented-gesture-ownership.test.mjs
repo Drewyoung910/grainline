@@ -9,7 +9,7 @@ function nodes(tree) {
   return [tree, ...nodes(tree.props?.children)];
 }
 
-function fixture(t, { links = false, resolveHref } = {}) {
+function fixture(t, { links = false, resolveHref, confirmDraftNavigation = () => true } = {}) {
   const priorWindow = globalThis.window;
   globalThis.window = { setTimeout: () => 0 };
   t.after(() => { globalThis.window = priorWindow; });
@@ -34,6 +34,7 @@ function fixture(t, { links = false, resolveHref } = {}) {
     process.env.SEGMENTED_CONTROL_SOURCE ?? "src/components/SegmentedControl.tsx", {
       react: hooks, "react/jsx-runtime": jsx, "next/link": { default: "a" },
       "next/navigation": { useRouter: () => ({ push }) },
+      "@/hooks/useUnsavedChangesGuard": { confirmDraftNavigation },
     },
   ).default;
   const options = ["week", "month", "all"].map(value => ({ value, label: value,
@@ -86,6 +87,40 @@ function fixture(t, { links = false, resolveHref } = {}) {
   return { get tree() { return tree; }, render, pointer, click, beginDrag, changes, navigations, focus, focusOptions, blurs, linkClicks,
     captured, selected: () => nodes(tree).find(node => node.props?.name === "period").props.value };
 }
+
+test("declining a dragged link keeps the previous choice and allows another attempt", t => {
+  let prompts = 0;
+  const f = fixture(t, { links: true, confirmDraftNavigation: () => ++prompts > 1 });
+  const release = () => {
+    f.beginDrag(25, 150);
+    f.tree.props.onPointerUp(f.pointer(150));
+    f.render();
+  };
+  release();
+  assert.equal(prompts, 1);
+  assert.equal(f.selected(), "week");
+  assert.deepEqual(f.navigations, []);
+  assert.deepEqual(f.linkClicks, []);
+  assert.deepEqual(f.changes, []);
+  release();
+  assert.equal(prompts, 2);
+  assert.equal(f.selected(), "month");
+  assert.deepEqual(f.navigations, [["/fixture?range=month", { scroll: false }]]);
+});
+
+test("refusing a second drag restores the pending link without prompting for a return to the current URL", t => {
+  let prompts = 0;
+  const f = fixture(t, { links: true, confirmDraftNavigation: () => { prompts++; return false; } });
+  f.click("month");
+  f.beginDrag(150, 250);
+  f.tree.props.onPointerUp(f.pointer(250));
+  f.render();
+  assert.equal(f.selected(), "month");
+  f.beginDrag(150, 25);
+  f.tree.props.onPointerUp(f.pointer(25));
+  assert.equal(prompts, 1);
+  assert.deepEqual(f.navigations.map(([href]) => href), ["/fixture?range=month", "/fixture?range=week"]);
+});
 
 test("dragging back to the current URL supersedes an earlier pending link choice", t => {
   const f = fixture(t, { links: true });

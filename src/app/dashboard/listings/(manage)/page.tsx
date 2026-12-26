@@ -19,11 +19,7 @@ import { formatCurrencyCents } from "@/lib/money";
 import { publicListingPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { sellerStockNotificationCounts } from "@/lib/stockNotificationAccess";
-import {
-  readWorkshopListingFilterCounts,
-  readWorkshopListingsPage,
-  WORKSHOP_LISTINGS_PAGE_SIZE,
-} from "@/lib/workshopData";
+import { readWorkshopListingsPage } from "@/lib/workshopData";
 import {
   parseWorkshopListingFilter,
   WORKSHOP_LISTING_FILTERS,
@@ -60,18 +56,15 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
 
   const { me, seller } = await ensureSeller();
 
-  const { statusCounts, inStock } = await readWorkshopListingFilterCounts(me.id);
-  const filterCounts = workshopListingFilterCounts(statusCounts, inStock);
-  const total = filterCounts[filter];
-  const totalPages = Math.max(1, Math.ceil(total / WORKSHOP_LISTINGS_PAGE_SIZE));
   const requestedPage = parseBoundedPositiveIntParam(
     typeof params.page === "string" ? params.page : undefined,
     1,
     10_000,
   );
-  const page = Math.min(requestedPage, totalPages);
-
-  const listingRows = await readWorkshopListingsPage(me.id, filter, page);
+  const { summary, rows: listingRows, page, totalPages } = await readWorkshopListingsPage(
+    me.id, filter, requestedPage,
+  );
+  const filterCounts = workshopListingFilterCounts(summary.statusCounts, summary.inStock);
   const stockNotificationCounts = await sellerStockNotificationCounts(
     me.id,
     listingRows.map((listing) => listing.id),
@@ -80,7 +73,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
     ...listing,
     _count: {
       favorites: listing.favoriteCount,
-      stockNotifications: stockNotificationCounts.get(listing.id) ?? 0,
+      stockNotifications: stockNotificationCounts.get(listing.id),
     },
   }));
 
@@ -120,7 +113,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
             label="Filter listings"
             size="sm"
             value={filter}
-            resetKey={`${filter}:${page}`}
+            resetKey={`${filter}:${requestedPage}:${page}`}
             options={visibleFilters.map((option) => ({
               value: option.value,
               label: `${option.label} ${filterCounts[option.value]}`,
@@ -196,11 +189,16 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                       <span className={`rounded-full px-2 py-0.5 font-medium ${pill.className}`}>{pill.label}</span>
                     )}
                     <span className="flex flex-wrap items-center gap-1">
-                      <span title="Page views"><Eye size={11} className="inline align-middle" /> {l.viewCount}<span className="sr-only"> views</span></span> · <span title="Clicks from search and browse"><MousePointer size={11} className="inline align-middle" /> {l.clickCount}<span className="sr-only"> clicks</span></span> · <span title="Saves"><Heart size={11} className="inline align-middle" /> {l._count.favorites}<span className="sr-only"> saves</span></span> · <span title="Waiting for restock"><Bell size={11} className="inline align-middle" /> {l._count.stockNotifications}<span className="sr-only"> waiting for restock</span></span>
+                      <span title="Page views"><Eye size={11} className="inline align-middle" /> {l.viewCount}<span className="sr-only"> views</span></span> · <span title="Clicks from search and browse"><MousePointer size={11} className="inline align-middle" /> {l.clickCount}<span className="sr-only"> clicks</span></span> · <span title="Saves"><Heart size={11} className="inline align-middle" /> {l._count.favorites}<span className="sr-only"> saves</span></span> ·
+                      {l._count.stockNotifications === undefined ? (
+                        <span>Restock count unavailable</span>
+                      ) : (
+                        <span title="Waiting for restock"><Bell size={11} className="inline align-middle" /> {l._count.stockNotifications}<span className="sr-only"> waiting for restock</span></span>
+                      )}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
+                  <div role="group" aria-label={`Actions for ${l.title}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
                   <div className="flex flex-wrap gap-2">
                     {/* Only offer Edit when the editor will open: it refuses sold,
                         in-review listings. (Staff-removed ones still show it: this row has no
@@ -227,7 +225,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                     {l.status === "PENDING_REVIEW" && (
                       <InlineActionButton
                         action={withdrawListingReview.bind(null, l.id)}
-                        confirm="Withdraw this listing from review and move it back to drafts?"
+                        confirm={`Withdraw “${l.title}” from review and move it back to drafts?`}
                         className={DASHBOARD_WARNING_ACTION_CLASS}
                       >
                         Back to draft
@@ -269,7 +267,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                     {l.status !== "PENDING_REVIEW" && (
                       <InlineActionButton
                         action={deleteListing.bind(null, l.id)}
-                        confirm="Delete this listing? This action is permanent. Saved listings and back-in-stock subscriptions will be removed. Listings required for order, review, or conversation history will be retained only as an archived record."
+                        confirm={`Delete “${l.title}”? This action is permanent. Saved listings and back-in-stock subscriptions will be removed. Listings required for order, review, or conversation history will be retained only as an archived record.`}
                         className={DASHBOARD_DANGER_ACTION_CLASS}
                       >
                         Delete
@@ -281,7 +279,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                       for stock first, so this is the only way back. Restocking
                       keeps it Sold until the maker marks it available. */}
                   {l.listingType === "IN_STOCK" && (l.status !== "SOLD" || soldListingNeedsRestockControl(l)) && (
-                    <InventoryQuantityControl listing={{ id: l.id, stockQuantity: l.stockQuantity }} actorScope={userId} />
+                    <InventoryQuantityControl key={JSON.stringify([userId, l.id])} listing={{ id: l.id, stockQuantity: l.stockQuantity }} actorScope={userId} />
                   )}
                   </div>
                 </div>

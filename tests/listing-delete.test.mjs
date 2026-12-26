@@ -95,8 +95,9 @@ describe("listing delete lifecycle", () => {
     assert.match(migration, /ADD COLUMN "archivedAt" TIMESTAMP\(3\)/);
     assert.match(migration, /status = 'HIDDEN'[\s\S]*"isPrivate" = true/);
     assert.match(migration, /audit\.action = 'HOLD_LISTING'[\s\S]*NOT audit\.undone/);
-    assert.match(dashboard, /listingOwnerSummaryRows\(/);
-    assert.match(dashboard, /includeArchived: false/);
+    assert.match(dashboard, /listingOwnerWorkshopPage\(actorUserId,/);
+    assert.match(readFileSync("src/lib/listingOwnerAccess.ts", "utf8"),
+      /function listingOwnerWorkshopPage\([\s\S]*?summaryRowsReader\(\{[^}]*includeArchived: false/);
     assert.match(shop, /listingOwnerCatalogPage\(/);
     assert.match(shop, /listingPublicCatalogPage\(/);
   });

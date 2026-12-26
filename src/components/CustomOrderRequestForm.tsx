@@ -12,7 +12,6 @@ import {
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { messageRouteId } from "@/lib/messageInputState";
-import { parseMoneyInputToCents } from "@/lib/money";
 import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
 
 const TIMELINE_OPTIONS = [
@@ -58,7 +57,12 @@ export default function CustomOrderRequestForm({
   const submittingRef = React.useRef(false);
   const confirmedRef = React.useRef(false);
   const uncertainRef = React.useRef(false);
-  const [uncertain, setUncertain] = React.useState(false);
+  const [unconfirmedDetails, setUnconfirmedDetails] = React.useState<{
+    dimensions?: string;
+    budget?: string;
+    timeline: string;
+  } | null>(null);
+  const uncertain = unconfirmedDetails !== null;
   const dialogTitleId = React.useId();
   const descriptionId = React.useId();
   const descriptionHelpId = React.useId();
@@ -101,15 +105,18 @@ export default function CustomOrderRequestForm({
       sellerUserId,
       description: String(fd.get("description") ?? "").trim(),
       dimensions: String(fd.get("dimensions") ?? "").trim() || undefined,
-      budget: parseMoneyInputToCents(budgetRaw) != null ? budgetRaw : undefined,
+      // Only a blank budget is optional. Let the route reject an invalid amount.
+      budget: budgetRaw || undefined,
       timeline: String(fd.get("timeline") ?? ""),
       listingId,
       listingTitle,
     };
-    const unconfirmed = "Couldn’t confirm your request. Check Messages before sending again, then reload this page.";
+    const unconfirmed = "Couldn’t confirm your request. Check Messages before sending again. Copy any details you need before reloading this page.";
     const markUncertain = () => {
       uncertainRef.current = true;
-      setUncertain(true);
+      // Closing the dialog unmounts its form. Keep the submitted details
+      // available for reference while another send is blocked.
+      setUnconfirmedDetails({ dimensions: payload.dimensions, budget: payload.budget, timeline: payload.timeline });
       setError(unconfirmed);
     };
     try {
@@ -165,7 +172,7 @@ export default function CustomOrderRequestForm({
     setSuccess(false);
     setConversationId(null);
     setDescription("");
-    setUncertain(false);
+    setUnconfirmedDetails(null);
     setError(null);
   }
 
@@ -289,6 +296,7 @@ export default function CustomOrderRequestForm({
                       id={descriptionId}
                       name="description"
                       value={description}
+                      readOnly={uncertain}
                       onChange={(event) => setDescription(event.target.value)}
                       required
                       minLength={CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH}
@@ -316,6 +324,8 @@ export default function CustomOrderRequestForm({
                       id={dimensionsId}
                       name="dimensions"
                       type="text"
+                      defaultValue={unconfirmedDetails?.dimensions}
+                      readOnly={uncertain}
                       maxLength={200}
                       placeholder='e.g. 24" × 12" × 30"'
                       className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-[15px]"
@@ -329,6 +339,8 @@ export default function CustomOrderRequestForm({
                         id={budgetId}
                         name="budget"
                         type="text"
+                        defaultValue={unconfirmedDetails?.budget}
+                        readOnly={uncertain}
                         inputMode="decimal"
                         pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
                         placeholder="e.g. 250"
@@ -341,6 +353,8 @@ export default function CustomOrderRequestForm({
                         <select
                           id={timelineId}
                           name="timeline"
+                          defaultValue={unconfirmedDetails?.timeline}
+                          disabled={uncertain}
                           className="w-full appearance-none rounded-xl border border-neutral-200 bg-white py-2.5 pl-3.5 pr-9 text-[15px]"
                         >
                           {TIMELINE_OPTIONS.map((o) => (
@@ -384,11 +398,11 @@ export default function CustomOrderRequestForm({
                     type="button"
                     onClick={handleClose}
                     disabled={submitting}
-                    aria-label={submitting ? "Sending request; cancel unavailable" : "Cancel custom order request"}
+                    aria-label={submitting ? "Sending request; cancel unavailable" : uncertain ? "Close" : "Cancel custom order request"}
                     aria-describedby={submitting ? pendingStatusId : undefined}
                     className="btn btn-secondary"
                   >
-                    Cancel
+                    {uncertain ? "Close" : "Cancel"}
                   </button>
                 </div>
               </form>

@@ -7,6 +7,9 @@ import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import { privateJson, privateResponse } from "../src/lib/privateResponse.ts";
 import { getExplicitCrossOriginPostRejection } from "../src/lib/requestOriginGuard.ts";
+import * as sanitize from "../src/lib/sanitize.ts";
+import * as requestBody from "../src/lib/requestBody.ts";
+import * as reviewText from "../src/lib/reviewText.ts";
 
 const require = createRequire(import.meta.url);
 const path = "src/app/api/reviews/[id]/reply/route.ts";
@@ -37,11 +40,12 @@ function fixture(options = {}) {
     "@clerk/nextjs/server": { auth: async () => ({ userId: options.signedOut ? null : "clerk-owner" }) },
     "@/lib/db": { prisma },
     zod: require("zod"),
-    "@/lib/sanitize": { truncateText: (text, length) => text.slice(0, length), sanitizeRichText: (text) => text },
+    "@/lib/sanitize": sanitize,
+    "@/lib/reviewText": reviewText,
     "@/lib/profanity": { containsProfanity: () => ({ flagged: false }), containsSlur: () => false },
     "@/lib/profanityTelemetry": {},
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
-    "@/lib/requestBody": { readBoundedJson: async (req) => req.json() },
+    "@/lib/requestBody": requestBody,
     "@/lib/privateResponse": { privateJson, privateResponse },
     "@/lib/httpStatus": { HTTP_STATUS },
     "@/lib/requestOriginGuard": { getExplicitCrossOriginPostRejection },
@@ -137,6 +141,26 @@ test("reply requires an existing review, current owner, active seller and no sav
     assert.equal((await subject.post()).status, status);
     assert.equal(subject.state.writes, 0);
   }
+});
+
+test("an oversized normalized reply leaves the one reply available for a corrected draft", async () => {
+  const subject = fixture();
+  const refused = await subject.post("½" + "a".repeat(1997) + "!");
+  assert.equal(refused.status, 400);
+  assert.match((await refused.json()).error, /2,001.*2,000/);
+  assert.equal(subject.state.sellerOwnerReviewReplyCalls, 0);
+  assert.equal(subject.state.reply, null);
+  const corrected = await subject.post("½" + "a".repeat(1996) + "🪵");
+  assert.equal(corrected.status, 200);
+  assert.equal(subject.state.reply, "1⁄2" + "a".repeat(1996) + "🪵");
+  assert.equal(subject.state.writes, 1);
+});
+
+test("reply length validation preserves the raw limit and empty reply refusal", async () => {
+  const subject = fixture();
+  assert.equal((await subject.post(" " + "a".repeat(2000))).status, 400);
+  assert.equal((await subject.post("   ")).status, 400);
+  assert.equal(subject.state.writes, 0);
 });
 
 test("two admitted replies issue conditional writes and only one can succeed", async () => {

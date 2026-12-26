@@ -13,24 +13,27 @@ import { signUpPathForRedirect } from "@/lib/internalReturnUrl";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { isListingVariantSelectionComplete } from "@/lib/listingVariantSelection";
 
-function selectedOptionIdsFromIntent(groups: VariantGroupForSelector[], rawValue: string | null) {
-  if (!rawValue) return [];
-  const requested = new Set(rawValue.split(",").map((id) => id.trim()).filter(Boolean));
-  const selected: string[] = [];
+// Reconcile URL or local choices with the current catalog before displaying
+// prices, redirecting for sign-in, adding to the cart or starting Buy now.
+function resolveListingOptions(
+  groups: readonly VariantGroupForSelector[],
+  requestedIds: readonly string[],
+  basePriceCents: number,
+) {
+  const requested = new Set(requestedIds);
+  const selected: Record<string, string> = Object.create(null);
+  const selectedOptionIds: string[] = [];
+  const selectedVariantLabels: string[] = [];
+  let totalPriceCents = basePriceCents;
   for (const group of groups) {
-    const option = group.options.find((opt) => requested.has(opt.id) && opt.inStock);
-    if (option) selected.push(option.id);
+    const option = group.options.find((item) => item.inStock && requested.has(item.id));
+    if (!option) continue;
+    selected[group.id] = option.id;
+    selectedOptionIds.push(option.id);
+    selectedVariantLabels.push(`${group.name}: ${option.label}`);
+    totalPriceCents += option.priceAdjustCents;
   }
-  return selected;
-}
-
-function priceForSelectedOptions(groups: VariantGroupForSelector[], basePriceCents: number, selectedOptionIds: string[]) {
-  const selected = new Set(selectedOptionIds);
-  const adjustment = groups.reduce((sum, group) => {
-    const option = group.options.find((opt) => selected.has(opt.id));
-    return sum + (option?.priceAdjustCents ?? 0);
-  }, 0);
-  return basePriceCents + adjustment;
+  return { selected, selectedOptionIds, selectedVariantLabels, totalPriceCents };
 }
 
 export default function ListingPurchasePanel({
@@ -91,16 +94,14 @@ export default function ListingPurchasePanel({
 }) {
   const searchParams = useSearchParams();
   const hasVariants = variantGroups.length > 0;
-  const intentSelectedOptionIds = useMemo(
-    () => selectedOptionIdsFromIntent(variantGroups, searchParams.get("variant_options")),
-    [searchParams, variantGroups],
-  );
-  const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>(intentSelectedOptionIds);
-  // Worked out from the current base price and options every render, so a
-  // refreshed page with a new price shows it (and Buy now uses it).
-  const totalPriceCents = useMemo(
-    () => priceForSelectedOptions(variantGroups, basePriceCents, selectedOptionIds),
-    [basePriceCents, selectedOptionIds, variantGroups],
+  const [requestedIds, setRequestedIds] = useState<string[]>(() => {
+    const intent = (searchParams.get("variant_options") ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+    return resolveListingOptions(variantGroups, intent, basePriceCents).selectedOptionIds;
+  });
+  // A refresh can replace or retire options while the buyer is still on the page.
+  const { selected, selectedOptionIds, selectedVariantLabels, totalPriceCents } = useMemo(
+    () => resolveListingOptions(variantGroups, requestedIds, basePriceCents),
+    [variantGroups, requestedIds, basePriceCents],
   );
   // An open checkout already has its options; the dialog resumes it as it stands.
   const variantSelectionComplete = checkoutHeld || isListingVariantSelectionComplete(variantGroups, selectedOptionIds);
@@ -153,13 +154,6 @@ export default function ListingPurchasePanel({
   };
   const canPurchase = canBuy && sellerAcceptingNewOrders;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
-  const selectedVariantLabels = useMemo(() => {
-    const selected = new Set(selectedOptionIds);
-    return variantGroups.flatMap((group) => {
-      const option = group.options.find((opt) => selected.has(opt.id));
-      return option ? [`${group.name}: ${option.label}`] : [];
-    });
-  }, [selectedOptionIds, variantGroups]);
   const listingPath = publicListingPath(listingId, listingTitle);
   const buyNowRedirectPath = useMemo(() => {
     const url = new URL(listingPath, "https://thegrainline.com");
@@ -170,13 +164,6 @@ export default function ListingPurchasePanel({
     return `${url.pathname}${url.search}`;
   }, [listingPath, selectedOptionIds]);
   const shouldAutoOpenBuyNow = userId != null && searchParams.get("buy_now") === "1" && variantSelectionComplete;
-
-  const handleSelectionChange = useCallback(
-    (ids: string[]) => {
-      setSelectedOptionIds(ids);
-    },
-    []
-  );
 
   return (
     <div className="min-w-0 space-y-4 overflow-x-hidden">
@@ -204,7 +191,7 @@ export default function ListingPurchasePanel({
                   <span className="text-neutral-300" aria-hidden="true">★★★★★</span>
                   <span
                     className="absolute inset-0 overflow-hidden text-amber-500"
-                    style={{ width: `${Math.min(100, Math.max(0, (Math.round(Number(ratingDisplay) * 4) / 4 / 5) * 100))}%` }}
+                    style={{ width: `${Math.min(100, Math.max(0, Number(ratingDisplay) * 20))}%` }}
                     aria-hidden="true"
                   >
                     ★★★★★
@@ -238,10 +225,9 @@ export default function ListingPurchasePanel({
       {hasVariants && (
         <VariantSelector
           groups={variantGroups}
-          basePriceCents={basePriceCents}
+          selected={selected}
           currency={displayCurrency}
-          onSelectionChange={handleSelectionChange}
-          initialSelectedOptionIds={intentSelectedOptionIds}
+          onSelectionChange={setRequestedIds}
           blockedAttemptCount={blockedVariantAttempts}
         />
       )}

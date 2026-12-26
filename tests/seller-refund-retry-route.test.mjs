@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as presentation from "../src/lib/orderPaymentPresentation.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
@@ -21,16 +22,46 @@ function compile(source) {
 class ReconciliationRequired extends Error {}
 class TerminalStatus extends Error {}
 
-const claim = { currency: "usd", claimId: "order_refund_claim_1", claimGeneration: 1n, refundAmountCents: 5000, action: "replay" };
+const confirm = { type: "CONFIRM_FULL", expectedAmountCents: 5000, currency: "usd" };
+const retry = { ...confirm, type: "RETRY" };
+const claim = {
+  currency: "usd", claimId: "order_refund_claim_1", claimGeneration: 1, refundAmountCents: 5000,
+  idempotencyScope: "seller-refund:order_refund_claim_1:FULL:5000",
+  paymentIntentId: "pi_example", itemsSubtotalCents: 4500, shippingAmountCents: 500,
+  taxAmountCents: 0, giftWrappingPriceCents: null, canReverseTransfer: true, action: "replay",
+};
 const refund = { primaryRefundId: "re_1", refundIds: ["re_1"] };
 
 // The real route, with the database and Stripe replaced. Which state the order
 // is in comes from these answers, as it would from the fixed SQL functions.
-function fixture({ decisions, claimResult = claim, provider = async () => refund, finalize }) {
+function fixture({ decisions, claimResult = { ...claim, action: decisions[0] === "PROCESSING" ? "replay" : "claimed" }, provider = async () => refund, finalize }) {
   const path = "src/app/api/orders/[id]/refund/route.ts";
   const state = { claims: 0, providerCalls: 0, finalized: 0, ambiguous: [] };
   const queue = [...decisions];
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
+  // Use the real claim parser and transaction callback. Only the database responses
+  // and commit/rollback are simulated. No provider call may happen in this scope.
+  const tx = {
+    async $queryRaw(_sql, actor, order) {
+      assert.equal(actor, "maker");
+      assert.equal(order, "order");
+      state.claims++;
+      return [{ claim: claimResult }];
+    },
+  };
+  const prisma = {
+    ...tx,
+    async $transaction(operation) {
+      try {
+        const result = await operation(tx);
+        state.transaction = "committed";
+        return result;
+      } catch (error) {
+        state.transaction = "rolled back";
+        throw error;
+      }
+    },
+  };
   const dependencies = {
     zod: require("zod"),
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
@@ -59,12 +90,9 @@ function fixture({ decisions, claimResult = claim, provider = async () => refund
     "@/lib/orderPaymentPresentation": presentation,
     "@/lib/httpStatus": { HTTP_STATUS },
     "@/lib/orderSellerRefundPreflightAuthority": { sellerRefundPreflight: async () => queue.shift() },
-    "@/lib/orderRefundClaimAuthority": {
-      claimSellerOrderRefund: async () => {
-        state.claims += 1;
-        return claimResult;
-      },
-    },
+    "@/lib/orderRefundClaimAuthority": loadWithStubs("src/lib/orderRefundClaimAuthority.ts", {
+      "@/lib/db": { prisma },
+    }),
     "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: value => ({ refundStatus: value.refundStatuses?.[0] ?? null }) },
     "@/lib/orderRefundFinalization": {
       finalizeSellerOrderRefund: async () => {
@@ -77,6 +105,7 @@ function fixture({ decisions, claimResult = claim, provider = async () => refund
       isOrderRefundProviderReconciliationRequiredError: (error) => error instanceof ReconciliationRequired,
       resolveOrderRefundProviderOutcome: async () => {
         state.providerCalls += 1;
+        state.transactionAtProvider = state.transaction;
         return provider();
       },
     },
@@ -91,10 +120,10 @@ function fixture({ decisions, claimResult = claim, provider = async () => refund
   }, { filename: path });
   return {
     state,
-    post: () => exports.POST(
+    post: (body = decisions[0] === "PROCESSING" ? retry : confirm) => exports.POST(
       new Request("https://example.test/api/orders/order/refund", {
         method: "POST",
-        body: JSON.stringify({ type: "FULL" }),
+        body: JSON.stringify(body),
       }),
       { params: Promise.resolve({ id: "order" }) },
     ),
@@ -107,6 +136,7 @@ test("retrying an unconfirmed refund finishes it, as the 503 promises", async ()
   assert.equal(response.status, 200);
   assert.equal(subject.state.providerCalls, 1);
   assert.equal(subject.state.finalized, 1);
+  assert.equal(subject.state.transactionAtProvider, "committed");
 });
 
 test("a refund someone else is running gets the conflict and no Stripe call", async () => {
@@ -154,6 +184,7 @@ test("only a succeeded provider refund can produce final seller confirmation", a
     }) });
     const reply = await subject.post();
     assert.equal(reply.status, 200);
+    assert.equal(subject.state.transactionAtProvider, "committed");
     assert.deepEqual(await reply.json(), {
       ok: true, orderId: "order", currency: "usd", refundAmountCents: 5000, refundPending: status !== "succeeded",
     });
@@ -190,5 +221,50 @@ test("an interrupted local write retries only the record and reports uncertainty
       assert.equal(reply.headers.get("Retry-After"), "30");
       assert.match((await reply.json()).error, /check the order/i);
     }
+  }
+});
+
+test("an old refund button cannot authorize a new refund, even on a ready order", async () => {
+  for (const bad of [
+    { type: "FULL" }, {}, { ...confirm, type: "FULL" }, { ...confirm, currency: undefined },
+    { ...confirm, expectedAmountCents: undefined }, { ...confirm, expectedAmountCents: 0 },
+    { ...confirm, expectedAmountCents: 5000.5 }, { ...confirm, currency: "USD" },
+    { ...confirm, restoreStock: [{ listingId: "a", quantity: 1 }] },
+    { type: "PARTIAL", amountCents: 1000 },
+  ]) {
+    const subject = fixture({ decisions: ["READY"] });
+    const response = await subject.post(bad);
+    assert.equal(response.status, bad.type === "FULL" && !bad.currency ? 409 : 400);
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.providerCalls, 0);
+  }
+});
+
+test("a stale retry or new confirmation stops at preflight when the action changed", async () => {
+  for (const [decision, body] of [["READY", retry], ["PROCESSING", confirm]]) {
+    const subject = fixture({ decisions: [decision] });
+    assert.equal((await subject.post(body)).status, 409);
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.providerCalls, 0);
+  }
+});
+
+test("claim changes after preflight roll back before any refund or receipt", async () => {
+  for (const [decision, body, action] of [
+    ["PROCESSING", retry, "claimed"], // a staff or seller claim was released
+    ["READY", confirm, "replay"], // another tab started a refund
+    ["PROCESSING", { ...retry, expectedAmountCents: 4900 }, "replay"],
+    ["READY", { ...confirm, expectedAmountCents: 5100 }, "claimed"],
+    ["PROCESSING", { ...retry, currency: "cad" }, "replay"],
+    ["READY", { ...confirm, currency: "cad" }, "claimed"],
+  ]) {
+    const subject = fixture({ decisions: [decision, "READY"], claimResult: { ...claim, action } });
+    const response = await subject.post(body);
+    assert.equal(response.status, 409);
+    assert.equal(subject.state.claims, 1);
+    assert.equal(subject.state.transaction, "rolled back");
+    assert.equal(subject.state.providerCalls, 0);
+    assert.equal(subject.state.finalized, 0);
+    assert.doesNotMatch(JSON.stringify(await response.json()), /claimId|idempotency|pi_example/);
   }
 });

@@ -10,7 +10,7 @@ import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
-import { type CheckoutLineItem, calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
+import { type CheckoutLineItem, calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents, type SelectedVariantSnapshot } from "@/lib/listingVariants";
 import { stripeStatementDescriptorSuffix } from "@/lib/stripeStatementDescriptor";
 import {
@@ -52,7 +52,7 @@ import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess"
 import { checkoutShippingOption } from "@/lib/checkoutShippingOption";
 import { isPickupRateObjectId, sellerShippingRateChanged } from "@/lib/shippingQuoteState";
 import { SHIPPING_ESTIMATED_DAYS_MAX } from "@/lib/stripeWebhookState";
-import { normalizeCheckoutShippingAddress } from "@/lib/addressFields";
+import { checkAddressLengths, normalizeCheckoutShippingAddress } from "@/lib/addressFields";
 import {
   isInvalidJsonBodyError,
   isRequestBodyTooLargeError,
@@ -92,7 +92,7 @@ const CheckoutSellerSchema = z.object({
     ),
     postalCode: z.string().regex(/^\d{5}(-\d{4})?$/),
     phone: z.string().max(20).optional().nullable(),
-  }),
+  }).superRefine(checkAddressLengths),
   selectedRate: z.object({
     objectId: z.string().min(1),
     amountCents: z.number().int().min(0),
@@ -109,6 +109,10 @@ const CheckoutSellerSchema = z.object({
   }),
   giftNote: z.string().max(200).optional().nullable(),
   giftWrapping: z.boolean().optional().default(false),
+  reviewedAmounts: z.object({
+    itemsCents: z.number().int().nonnegative(),
+    wrapCents: z.number().int().nonnegative(),
+  }).optional(),
 });
 
 export const runtime = "nodejs";
@@ -603,6 +607,14 @@ export async function POST(req: Request) {
               error: "These pieces are held by a checkout you already started. Finish it, or try again in about 30 minutes.",
               code: "CHECKOUT_HELD",
             },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
+
+    // Preserve the existing checkout above, including last-unit retries.
+    if (checkoutPriceChanged(body.reviewedAmounts, itemsSubtotalCents, giftWrapCents)) {
+      return privateJson(
+        { code: "PRICE_CHANGED", error: "The item or gift wrapping price changed. Review your cart before paying." },
         { status: HTTP_STATUS.CONFLICT },
       );
     }

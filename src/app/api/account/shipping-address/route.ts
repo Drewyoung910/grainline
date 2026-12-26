@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { shippingAddressRatelimit, safeRateLimit, rateLimitResponse } from "@/lib/ratelimit";
-import { sanitizeAddressField, sanitizeAddressName, sanitizeOptionalAddressField } from "@/lib/addressFields";
+import { checkAddressLengths, sanitizeAddressField, sanitizeAddressName, sanitizeOptionalAddressField } from "@/lib/addressFields";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import {
   isInvalidJsonBodyError,
@@ -28,10 +28,11 @@ const RawAddressSchema = z.object({
   line1: z.string().max(200),
   line2: z.string().max(200).optional().nullable(),
   city: z.string().max(100),
-  state: z.string().max(50),
+  // A longer value can start with a different valid code (New York → NE).
+  state: z.string().max(50).trim().regex(/^[A-Za-z]{2}$/, "Invalid US state code"),
   postalCode: z.string().max(20),
   phone: z.string().max(20).optional().nullable(),
-});
+}).superRefine(checkAddressLengths);
 const AddressSchema = z.object({
   name: z.string().min(1).max(100),
   line1: z.string().min(1).max(200),

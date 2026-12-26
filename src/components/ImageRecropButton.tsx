@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useFormUploadBusy } from "@/hooks/useFormUploadBusy";
 import ImageCropModal from "@/components/ImageCropModal";
 import { useR2Upload, type UploadedFile } from "@/hooks/useR2Upload";
 import { fileFromUrl } from "@/lib/imageFileFromUrl";
@@ -117,6 +118,7 @@ export default function ImageRecropButton({
   }
 
   const disabled = loading || isUploading;
+  const buttonRef = useFormUploadBusy<HTMLButtonElement>(disabled || sourceFile !== null);
   const buttonLabel = loading
     ? "Loading..."
     : isUploading
@@ -130,6 +132,7 @@ export default function ImageRecropButton({
     <>
       <button
         type="button"
+        ref={buttonRef}
         onClick={openCrop}
         disabled={disabled}
         aria-label={accessibleButtonLabel}

@@ -114,6 +114,9 @@ export default function BuyNowCheckoutModal({
   // render nothing: show the address form instead.
   const step: ModalStep = rawStep === "shipping" && !shippingAddress ? "address" : rawStep;
   const [quoteRevision, setQuoteRevision] = useState(0);
+  // The payment lookup temporarily unmounts the rate selector. A rejected
+  // choice must still be reviewed when the selector comes back.
+  const [requiresRateChoice, setRequiresRateChoice] = useState(false);
   const [selectedRate, setSelectedRate] = useState<SelectedShippingRate | null>(
     null,
   );
@@ -136,7 +139,8 @@ export default function BuyNowCheckoutModal({
   const [rollingBackSession, setRollingBackSession] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const processingId = rollbackNotice?.outcome === "processing" ? rollbackNotice.id : null;
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { priceChanged: true } | null>(null);
+  const priceChanged = error !== null && typeof error === "object";
   const dialogRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -164,8 +168,9 @@ export default function BuyNowCheckoutModal({
   useBodyScrollLock(isOpen);
 
   useEffect(() => {
+    if (isOpenRef.current && !isOpen && priceChanged && !completedRef.current) router.refresh();
     isOpenRef.current = isOpen;
-  }, [isOpen]);
+  }, [isOpen, priceChanged, router]);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -235,10 +240,18 @@ export default function BuyNowCheckoutModal({
     (address: ShippingAddress) => {
       if (creatingSessionRef.current) return;
       resetCheckoutState({ rollback: true });
+      if (
+        !shippingAddress ||
+        address.postalCode !== shippingAddress.postalCode ||
+        address.state !== shippingAddress.state ||
+        address.city !== shippingAddress.city
+      ) {
+        setRequiresRateChoice(false);
+      }
       setShippingAddress(address);
       setStep("shipping");
     },
-    [resetCheckoutState],
+    [resetCheckoutState, shippingAddress],
   );
 
   const handleReturnToAddress = useCallback(() => {
@@ -250,10 +263,12 @@ export default function BuyNowCheckoutModal({
   const handleRateSelected = useCallback(
     (rate: SelectedShippingRate | null) => {
       if (creatingSessionRef.current) return;
+      if (requiresRateChoice && !rate) return;
       resetCheckoutState({ rollback: true });
+      setRequiresRateChoice(false);
       setSelectedRate(rate);
     },
-    [resetCheckoutState],
+    [resetCheckoutState, requiresRateChoice],
   );
 
   const handleGiftNoteChange = useCallback(
@@ -273,6 +288,7 @@ export default function BuyNowCheckoutModal({
   useEffect(() => {
     if (!isOpen) {
       resetCheckoutState({ rollback: true });
+      setRequiresRateChoice(false);
       // A later opening may have a different price or no wrapping offer.
       setGiftWrapping(false);
     } else {
@@ -480,14 +496,20 @@ export default function BuyNowCheckoutModal({
           selectedRate,
           giftNote: giftNote || "",
           giftWrapping,
+          reviewedAmounts: { itemsCents: priceCents * quantity, wrapCents: giftWrapAmountCents },
           selectedVariantOptionIds,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        if (data?.code === "SHIPPING_CHANGED" && mountedRef.current && isOpenRef.current &&
-            requestId === createSessionRequestRef.current) {
+        if (!mountedRef.current || !isOpenRef.current || requestId !== createSessionRequestRef.current) return;
+        if (data?.code === "PRICE_CHANGED") {
+          setError({ priceChanged: true });
+          return;
+        }
+        if (data?.code === "SHIPPING_CHANGED") {
           setSelectedRate(null);
+          setRequiresRateChoice(true);
           setQuoteRevision(current => current + 1);
         }
         throw new Error(data?.error ?? "Failed to create payment session");
@@ -528,7 +550,7 @@ export default function BuyNowCheckoutModal({
 
   const giftWrapAmountCents = giftWrapping ? (giftWrappingPriceCents ?? 0) : 0;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
-  const showSteps = !resumeFailed && !resumingSession && !rollingBackSession && !rollbackNotice;
+  const showSteps = !priceChanged && !resumeFailed && !resumingSession && !rollingBackSession && !rollbackNotice;
 
   return (
     <div
@@ -566,7 +588,7 @@ export default function BuyNowCheckoutModal({
               <p className="text-xs text-neutral-500">
                 {resumedEarlierSession && step === "payment"
                   ? "Your earlier checkout"
-                  : <>
+                  : priceChanged ? "Price changed" : <>
                       {formatCurrencyCents(priceCents, displayCurrency)}
                       {quantity > 1 && ` × ${quantity}`}
                     </>}
@@ -601,7 +623,13 @@ export default function BuyNowCheckoutModal({
 
         {/* Step content */}
         <div className="px-5 pb-5 pt-5">
-          {error && (
+          {priceChanged && !resumingSession && !resumeFailed && !rollbackNotice && (
+            <div ref={errorRef} role="alert" className="mb-4 space-y-3 text-sm">
+              <p>The item or gift wrapping price changed. Review the updated listing before paying.</p>
+              <button type="button" className="btn btn-secondary" onClick={onClose}>Review updated listing</button>
+            </div>
+          )}
+          {typeof error === "string" && error && (
             <div ref={errorRef} role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
               {error}
             </div>
@@ -683,6 +711,7 @@ export default function BuyNowCheckoutModal({
               <ShippingRateSelector
                 viewerId={viewerId}
                 quoteRevision={quoteRevision}
+                initialChoiceRequired={requiresRateChoice}
                 sellerId={sellerId}
                 sellerDisplayName={sellerName}
                 address={shippingAddress}

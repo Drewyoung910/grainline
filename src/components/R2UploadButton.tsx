@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { useFormUploadBusy } from "@/hooks/useFormUploadBusy";
 import { useR2Upload, type UploadedFile } from "@/hooks/useR2Upload";
 import ImageCropModal from "@/components/ImageCropModal";
 import { validateUploadSelection, validateUploadSelectionCount } from "@/lib/uploadRules";
@@ -51,8 +52,6 @@ export default function R2UploadButton({
 
   // Tell the surrounding form while a photo is being cropped or uploaded, so
   // Save can wait instead of sending the old image (see ActionForm).
-  const busyRootRef = React.useRef<HTMLDivElement>(null);
-  const busyIdRef = React.useRef(`upload-${Math.random().toString(36).slice(2)}`);
   const { startUpload, isUploading, progress } = useR2Upload({
     endpoint,
     onUploadComplete: (files) => {
@@ -141,22 +140,7 @@ export default function R2UploadButton({
   const configuredButtonLabel = typeof rawButton === "function"
     ? rawButton({ ready: !isUploading })
     : (rawButton ?? (isUploading ? "Uploading…" : "Upload"));
-  const uploadBusy = isUploading || cropState !== null;
-  React.useEffect(() => {
-    const root = busyRootRef.current;
-    const id = busyIdRef.current;
-    // Remember the form now. An upload that fills the last slot unmounts this
-    // button, and an event sent from a removed node can't reach the form, so
-    // the "done" signal goes to the form itself.
-    const form = root?.closest("form") ?? null;
-    root?.dispatchEvent(new CustomEvent("grainline:upload-busy", { bubbles: true, detail: { id, busy: uploadBusy } }));
-    return () => {
-      if (!uploadBusy) return;
-      const done = new CustomEvent("grainline:upload-busy", { bubbles: true, detail: { id, busy: false } });
-      if (form) form.dispatchEvent(done);
-      else root?.dispatchEvent(done);
-    };
-  }, [uploadBusy]);
+  const busyRootRef = useFormUploadBusy<HTMLDivElement>(isUploading || cropState !== null);
 
   const buttonLabel = isUploading
     ? `Uploading ${progress > 0 ? `${progress}%` : "…"}`

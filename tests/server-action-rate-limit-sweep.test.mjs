@@ -81,17 +81,13 @@ describe("server-action rate-limit sweep", () => {
   it("rate-limits dashboard guild applications before seller and metrics work", () => {
     const page = source("src/app/dashboard/verification/page.tsx");
 
-    assert.match(page, /verificationApplyRatelimit/);
-    assert.match(page, /safeRateLimit\(verificationApplyRatelimit, userId\)/);
-    assert.ok(
-      page.indexOf("safeRateLimit(verificationApplyRatelimit, userId)") <
-        page.indexOf("const { seller: s } = await ensureSeller()"),
-      "Guild Member application should rate-limit before seller lookup",
-    );
-    assert.ok(
-      page.lastIndexOf("safeRateLimit(verificationApplyRatelimit, userId)") <
-        page.lastIndexOf("const { seller: s } = await ensureSeller()"),
-      "Guild Master application should rate-limit before seller lookup",
-    );
+    for (const role of ["Member", "Master"]) {
+      const start = page.indexOf("async function applyForGuild" + role);
+      assert.ok(start >= 0);
+      const action = page.slice(start, page.indexOf("\n  }", start));
+      const rate = action.indexOf("safeRateLimit(verificationApplyRatelimit, userId)");
+      const lookup = action.indexOf("await ensureSellerForAuthenticatedClerkId(userId)");
+      assert.ok(rate >= 0 && lookup > rate, `Guild ${role} should rate-limit before seller lookup`);
+    }
   });
 });

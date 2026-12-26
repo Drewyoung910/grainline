@@ -286,6 +286,15 @@ export default async function ReviewsSection({
     );
   }
 
+  // A saved edit link can outlive the window or a new maker reply.
+  const lockReason = mine?.sellerReplyAt || mine?.sellerReply
+    ? "Locked after the maker replied"
+    : mine && Date.now() - mine.createdAt.getTime() > 90 * 24 * 60 * 60 * 1000
+      ? "The 90-day editing window has closed"
+      : null;
+  const editing = !!mine && edit && !lockReason;
+  const editQuery = editing ? "&redit=1" : "";
+
   // Link builders (always target listing path + #reviews)
   // Keep the route-authorized staff or seller preview on navigation links or
   // hidden listings 404 on the next review page. The listing route rechecks
@@ -295,22 +304,14 @@ export default async function ReviewsSection({
     : sellerPreview && viewerIsSeller
       ? "&preview=1"
       : "";
-  const sortHref = (k: "top" | "new" | "rating" | "photos", keepEdit = false) =>
-    `${basePath}?rsort=${k}${keepEdit && edit ? `&redit=1` : ""}${previewQuery}#reviews`;
+  const sortHref = (k: "top" | "new" | "rating" | "photos") =>
+    `${basePath}?rsort=${k}${editQuery}${previewQuery}#reviews`;
 
   const pageQuery = reviewPage > 1 ? `&rpage=${reviewPage}` : "";
   const editOnHref = `${basePath}?rsort=${sort}${pageQuery}&redit=1${previewQuery}#reviews`;
   const editOffHref = `${basePath}?rsort=${sort}${pageQuery}${previewQuery}#reviews`;
   const reviewPageHref = (page: number) =>
-    `${basePath}?rsort=${sort}${page > 1 ? `&rpage=${page}` : ""}${edit ? "&redit=1" : ""}${previewQuery}#reviews`;
-
-  // Compute edit lock (same rule as API: seller reply or >90d)
-  const locked =
-    !!mine?.sellerReply ||
-    (mine
-      ? Date.now() - new Date(mine.createdAt).getTime() >
-        90 * 24 * 60 * 60 * 1000
-      : false);
+    `${basePath}?rsort=${sort}${page > 1 ? `&rpage=${page}` : ""}${editQuery}${previewQuery}#reviews`;
 
   return (
     <section id="reviews" className="mb-12 mt-12 border-t border-stone-200/80 pt-10">
@@ -372,12 +373,12 @@ export default async function ReviewsSection({
                 <span className="text-[11px] font-medium uppercase tracking-[0.1em] text-neutral-500">
                   Your review
                 </span>
-                {edit ? (
+                {editing ? (
                   <Link href={editOffHref} className="text-sm font-medium text-neutral-700 underline-offset-4 hover:text-neutral-950 hover:underline" scroll={false}>
                     Cancel
                   </Link>
-                ) : locked ? (
-                  <span className="text-xs text-neutral-500">Locked after the maker replied</span>
+                ) : lockReason ? (
+                  <span className="text-xs text-neutral-500">{lockReason}</span>
                 ) : (
                   <Link href={editOnHref} className="text-sm font-medium text-neutral-700 underline-offset-4 hover:text-neutral-950 hover:underline" scroll={false}>
                     Edit
@@ -385,7 +386,7 @@ export default async function ReviewsSection({
                 )}
               </div>
 
-              {edit && !locked ? (
+              {editing ? (
                 <ReviewComposer
                   listingId={listingId}
                   canReview={true}
@@ -397,7 +398,7 @@ export default async function ReviewsSection({
                     ratingX2: mine.ratingX2,
                     comment: mine.comment ?? "",
                     photos: mine.photos.map((p) => ({ id: p.id, url: p.url })),
-                    locked,
+                    locked: false,
                   }}
                 />
               ) : (
@@ -472,7 +473,7 @@ export default async function ReviewsSection({
                 return (
                   <Link
                     key={k}
-                    href={sortHref(k, edit)}
+                    href={sortHref(k)}
                     className={`whitespace-nowrap rounded-full px-3 py-1 font-medium transition-colors ${
                       active
                         ? "bg-[#2C1F1A] text-white hover:bg-[#3A2A24]"

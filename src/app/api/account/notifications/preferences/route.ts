@@ -24,6 +24,7 @@ import { HTTP_STATUS } from "@/lib/httpStatus";
 import { updateUserOwnerNotificationPreference } from "@/lib/userOwnerPrivateAccess";
 import { z } from "zod";
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
+import { renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 
 const PreferencesSchema = z.object({
   type: z.enum(VALID_PREFERENCE_KEYS),
@@ -37,6 +38,9 @@ export async function POST(request: NextRequest) {
   }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  if (!renderedAccountIsCurrent(request, userId)) {
+    return privateJson({ error: "Your account changed. Reload before changing notifications." }, { status: HTTP_STATUS.CONFLICT });
+  }
   let me: Awaited<ReturnType<typeof ensureUserByClerkId>>;
   try {
     me = await ensureUserByClerkId(userId);

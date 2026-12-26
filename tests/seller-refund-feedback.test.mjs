@@ -105,6 +105,7 @@ for (const refundPending of [true, false]) {
     const submit = p.button("Confirm full refund");
     const pending = submit();
     void submit();
+    assert.deepEqual(p.requests[0].body, { type: "CONFIRM_FULL", expectedAmountCents: 5000, currency: "usd" });
     p.requests[0].resolve(Response.json({ ...receipt, refundPending }));
     await pending;
     assert.equal(p.requests.length, 1);
@@ -119,7 +120,9 @@ for (const refundPending of [true, false]) {
 
 test("an interrupted attempt can retry but a staff hold replaces the button", async t => {
   const p = panel(t, { refundState: "PROCESSING" });
+  assert.match(p.render(), /If you started a full refund of \$50\.00.*staff/i);
   p.button("Try the refund again")();
+  assert.deepEqual(p.requests[0].body, { type: "RETRY", expectedAmountCents: 5000, currency: "usd" });
   p.requests[0].resolve(Response.json({ error: "Staff review required" }, { status: 409 }));
   await new Promise(resolve => setImmediate(resolve));
   assert.match(p.render(), /Staff review required/);
@@ -127,7 +130,7 @@ test("an interrupted attempt can retry but a staff hold replaces the button", as
   assert.match(p.render({ refundState: "AMBIGUOUS" }), /Refund needs review/);
 });
 
-function labelPicker(actions) {
+function labelPicker(actions, shippingAmountCents = 1000) {
   let index;
   const slots = [];
   const Label = loadWithStubs("src/components/LabelSection.tsx", {
@@ -145,7 +148,7 @@ function labelPicker(actions) {
   }
   return () => {
     index = 0;
-    const tree = Label({ orderId: "order", currency: "USD", shippingAmountCents: 1000, fulfillmentStatus: "PENDING" });
+    const tree = Label({ orderId: "order", currency: "USD", shippingAmountCents, fulfillmentStatus: "PENDING" });
     const all = controls(tree);
     return {
       html: renderToStaticMarkup(tree),
@@ -156,6 +159,20 @@ function labelPicker(actions) {
 }
 
 const rate = { label: "Ground", amountCents: 1200, currency: "usd", objectId: "ground" };
+test("free delivery for the buyer still shows the current label price", async t => {
+  const actions = sellerOrderActions();
+  const p = panel(t, {}, actions);
+  const picker = labelPicker(actions, 0);
+  assert.match(picker().html, /Shipping charged at checkout: \$0\.00/);
+  const quote = picker().buy();
+  p.requests[0].resolve(Response.json({ requiresRateSelection: true, rates: [rate] }, { status: 202 }));
+  await quote;
+  picker().choose();
+  assert.match(picker().html, /Shipping charged at checkout: \$0\.00/);
+  assert.match(picker().html, /Purchase label for \$12\.00/);
+  assert.equal(p.requests.length, 1);
+});
+
 test("a quote releases other actions, a purchase with a lost reply keeps them paused", async t => {
   const actions = sellerOrderActions();
   const p = panel(t, {}, actions);
@@ -167,6 +184,7 @@ test("a quote releases other actions, a purchase with a lost reply keeps them pa
   p.requests[0].resolve(Response.json({ requiresRateSelection: true, rates: [rate] }, { status: 202 }));
   await quote;
   assert.doesNotMatch(p.render(), /disabled/);
+  assert.match(picker().html, /Shipping charged at checkout: \$10\.00/);
   picker().choose();
   assert.match(picker().html, /Purchase label for \$12\.00/);
   const purchase = picker().buy();

@@ -18,7 +18,8 @@ import StripeLoginButton from "./StripeLoginButton";
 import StripeConnectButton from "./StripeConnectButton";
 import { NotificationToggle } from "@/components/NotificationToggle";
 import { isAlwaysOnInAppPreferenceKey, normalizeNotificationPreferences, type NotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
-import { sanitizeText } from "@/lib/sanitize";
+import { readShopLocationText } from "@/lib/sellerProfileText";
+import { codePointLength } from "@/lib/textLength";
 import { containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import {
   isE164Phone,
@@ -69,11 +70,6 @@ const inputClass =
 const checkboxClass =
   "h-4 w-4 rounded border-neutral-300 text-neutral-900 accent-[#2C1F1A] focus:ring-neutral-300";
 
-function shortText(v: unknown, maxLength: number) {
-  const s = typeof v === "string" ? sanitizeText(v).slice(0, maxLength).trim() : "";
-  return s || null;
-}
-
 async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   "use server";
 
@@ -86,8 +82,9 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   if (!seller) {
     return { ok: false, error: "Your shop changed. Reload this page before saving." };
   }
-  const city = shortText(formData.get("city"), 100);
-  const state = shortText(formData.get("state"), 50);
+  const place = readShopLocationText(formData);
+  if (!place.ok) return place;
+  const { city, state } = place;
   if (containsSlur(`${city}\n${state}`)) return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };
 
   // Location (for pickup map)
@@ -134,6 +131,19 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   const rawShipFromPostal = formData.get("shipFromPostal");
   const rawShipFromCountry = formData.get("shipFromCountry");
   const rawShipFromPhone = formData.get("shipFromPhone");
+  // An expanded fraction must not push a unit number past the stored limit.
+  for (const [label, raw, limit] of [
+    ["Sender name", rawShipFromName, 100],
+    ["Ship-from address line 1", rawShipFromLine1, 200],
+    ["Ship-from address line 2", rawShipFromLine2, 200],
+    ["Ship-from city", rawShipFromCity, 100],
+    ["Ship-from state", rawShipFromState, 50],
+    ["Ship-from postal code", rawShipFromPostal, 20],
+  ] as const) {
+    if (typeof raw === "string" && codePointLength(raw.trim().normalize("NFKC")) > limit) {
+      return { ok: false, error: `${label} must fit within ${limit} characters. Some characters expand when saved.` };
+    }
+  }
   const shipFromName = typeof rawShipFromName === "string" ? sanitizeAddressName(rawShipFromName, 100) || null : null;
   const shipFromLine1 = typeof rawShipFromLine1 === "string" ? sanitizeAddressField(rawShipFromLine1, 200) || null : null;
   const shipFromLine2 = typeof rawShipFromLine2 === "string" ? sanitizeOptionalAddressField(rawShipFromLine2, 200) : null;
@@ -238,6 +248,10 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
 
   revalidatePath(`/seller/${seller.id}`);
   revalidatePath("/dashboard/seller");
+  if (formData.get("from") === "setup") {
+    revalidatePath("/dashboard/onboarding");
+    redirect("/dashboard/onboarding");
+  }
   return { ok: true };
 }
 
@@ -248,6 +262,7 @@ export default async function SellerSettingsPage({
     stripe_return?: string | string[];
     onboarded?: string | string[];
     section?: string | string[];
+    from?: string | string[];
   }>;
 }) {
   const { userId } = await auth();
@@ -273,6 +288,7 @@ export default async function SellerSettingsPage({
   ]);
 
   const stripeParams = await searchParams;
+  const fromSetup = stripeParams.from === "setup";
   const rawSection = Array.isArray(stripeParams.section) ? stripeParams.section[0] : stripeParams.section;
   if (rawSection === "updates") redirect("/dashboard/updates");
   const section: SellerSettingsSection = rawSection === "shipping"
@@ -412,6 +428,12 @@ export default async function SellerSettingsPage({
 
       {section === "shipping" && (
         <ActionForm action={updateSellerProfile} key={seller.id} preserveOnError warnOnUnsavedChanges className="card-section space-y-6 p-6">
+          {fromSetup && (
+            <>
+              <input type="hidden" name="from" value="setup" />
+              <Link href="/dashboard/onboarding" className="text-sm underline underline-offset-4">Return to setup without saving</Link>
+            </>
+          )}
           <input type="hidden" name="expectedSellerId" value={seller.id} />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -450,9 +472,6 @@ export default async function SellerSettingsPage({
               && currentRow.publicMapExactConsentCoordinateHash != null
             }
           />
-          <p className="mt-2 text-xs text-neutral-500">
-            Drag the pin or click the map to set your pickup spot.
-          </p>
         </div>
 
         {/* Shipping Settings */}
@@ -631,7 +650,7 @@ export default async function SellerSettingsPage({
         </div>
 
         <SubmitButton className="btn btn-primary" pendingLabel="Saving…">
-          Save settings
+          {fromSetup ? "Save and return to setup" : "Save settings"}
         </SubmitButton>
         </ActionForm>
       )}
@@ -675,7 +694,7 @@ export default async function SellerSettingsPage({
               {isAlwaysOnInAppPreferenceKey(r.type) && isEnabled(r.type) ? (
                 <span className="shrink-0 text-xs text-neutral-500">Always on</span>
               ) : (
-                <NotificationToggle type={r.type} enabled={isEnabled(r.type)} label={r.label} />
+                <NotificationToggle key={userId} viewerId={userId} type={r.type} enabled={isEnabled(r.type)} label={r.label} />
               )}
             </div>
           ))}
@@ -694,7 +713,7 @@ export default async function SellerSettingsPage({
                 <p className="text-sm font-medium text-neutral-800">{r.label}</p>
                 <p className="text-xs text-neutral-500 mt-0.5">{r.desc}</p>
               </div>
-              <NotificationToggle type={r.type} enabled={getEmailPref(r.type)} label={r.label} />
+              <NotificationToggle key={userId} viewerId={userId} type={r.type} enabled={getEmailPref(r.type)} label={r.label} />
             </div>
           ))}
           <p className="pt-3 text-xs text-neutral-500">

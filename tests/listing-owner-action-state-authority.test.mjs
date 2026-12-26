@@ -44,7 +44,10 @@ test("owner listing lifecycle reads use an actor-bound action-state authority", 
 
   assert.equal(dashboardActions.match(/listingOwnerActionState\(me\.id, listingId\)/gu)?.length, 3);
   assert.match(shopActions, /listingOwnerEditor\(ownerId, listingId\)/u);
-  assert.equal(editPage.match(/listingOwnerActionState\(actor\.id, listingId\)/gu)?.length, 2);
+  // Publish checks the saved revision against the owner editor read. Only the final status needs a separate lookup.
+  assert.match(editPage, /publishListingAction\(listingId, updatedListing\.updatedAt\.getTime\(\)\)/u);
+  assert.match(shopActions, /listing\.updatedAt\.getTime\(\) !== expectedRevision/u);
+  assert.equal(editPage.match(/listingOwnerActionState\(actor\.id, listingId\)/gu)?.length, 1);
   assert.match(newPage, /listingOwnerActionState\(seller\.userId, created\.id\)/u);
   assert.match(stockRoute, /listingOwnerActionState\(me\.id, id\)/u);
   assert.doesNotMatch(dashboardActions, /prisma\.listing\.(?:findUnique|update|updateMany)\(/u);

@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+
+const RollingNumber = loadWithStubs("src/components/RollingNumber.tsx", {
+  "@/components/RollingText": loadWithStubs("src/components/RollingText.tsx"),
+});
 
 async function browse(params, matches, { missingCard = false, failFeatured = false } = {}) {
   const observations = [];
   const queries = [];
   const Page = loadWithStubs("src/app/browse/page.tsx", {
+    "@/components/RollingNumber": RollingNumber,
     "@clerk/nextjs/server": { auth: async () => ({ userId: null }) },
     "@/lib/queryParams": loadWithStubs("src/lib/queryParams.ts"),
     "@/lib/listingAvailabilityFilter": loadWithStubs("src/lib/listingAvailabilityFilter.ts"),
@@ -33,13 +39,48 @@ async function browse(params, matches, { missingCard = false, failFeatured = fal
   }).default;
   const content = Page({ searchParams: Promise.resolve(params) }).props.children.props.children;
   try {
-    await content.type(content.props);
+    const tree = await content.type(content.props);
+    return { observations, queries, tree };
   } catch (error) {
     assert.deepEqual(observations, [], "no observation before the last data read");
     throw error;
   }
-  return { observations, queries };
 }
+
+// Inspect the actual returned status markup, independently of the analytics
+// count. This does not simulate assistive technology or App Router timing.
+function statusRegions(node, path = "") {
+  if (Array.isArray(node)) return node.flatMap((child, i) => statusRegions(child, path + "/" + i));
+  if (!node?.props) return [];
+  if (node.props.role === "status") {
+    const html = renderToStaticMarkup(node);
+    return [{ path, text: html.replace(/<[^>]*>/g, ""), atomic: node.props["aria-atomic"] }];
+  }
+  return statusRegions(node.props.children, path + "/" + String(node.type));
+}
+
+test("Browse keeps one atomic result count through filters, paging and the empty state", async () => {
+  let path;
+  for (const [params, matches, expected] of [
+    [{ rating: "4" }, 1, "1 result · 1 filter active"],
+    [{ q: "desk", rating: "3", min: "1" }, 2, "2 results · 2 filters active"],
+    [{ q: "desk", page: "2" }, 1200, "1,200 results. Page 2 of 50."],
+    [{ q: "desk" }, 0, "0 results"],
+  ]) {
+    const regions = statusRegions((await browse(params, matches)).tree);
+    assert.equal(regions.length, 1);
+    path ??= regions[0].path;
+    assert.deepEqual(regions[0], { path, text: expected, atomic: "true" });
+  }
+});
+
+test("Browse never announces a result count for rejected prices or incomplete cards", async () => {
+  const invalid = await browse({ q: "desk", min: "30", max: "10" }, 3);
+  const partial = await browse({ q: "desk" }, 3, { missingCard: true });
+  for (const { tree } of [invalid, partial]) {
+    assert.equal(statusRegions(tree).some(region => /\d+ results?/.test(region.text)), false);
+  }
+});
 
 test("Browse reports the requested results once without featured items, terms or filter values", async () => {
   const q = "private@example.test";

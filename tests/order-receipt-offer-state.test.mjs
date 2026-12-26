@@ -46,3 +46,10 @@ describe("buyer receipt confirmation offer", () => {
     }), false);
   });
 });
+
+it("uses the receipt transition for legacy shipments and refuses unknown cases or methods", () => {
+  assert.equal(offer({ fulfillmentMethod: null }), true);
+  assert.equal(offer({ fulfillmentMethod: null, fulfillmentStatus: "READY_FOR_PICKUP" }), false);
+  assert.equal(offer({ fulfillmentMethod: "OTHER" }), false);
+  assert.equal(offer({ caseStatus: "UNKNOWN" }), false);
+});

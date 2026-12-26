@@ -6,6 +6,65 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const jsx = { jsx: (type, props) => ({ type, props }) };
 
+test("commission sign-in is a choice after a 401, with the failed draft still available", async t => {
+  const slots = [], pushes = [], submissions = [], posted = [], dirty = [];
+  let cursor, status = 401;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "/api/commission");
+    submissions.push(JSON.parse(options.body));
+    return Response.json(status === 200 ? { id: "cmexample123456789" } : { error: "Refused" }, { status });
+  });
+  const Form = loadWithStubs("src/components/CommissionRequestForm.tsx", {
+    react: {
+      useState(initial) {
+        const i = cursor++;
+        if (!(i in slots)) slots[i] = initial;
+        return [slots[i], value => { slots[i] = typeof value === "function" ? value(slots[i]) : value; }];
+      },
+      useRef: current => ({ current }), useId: () => "entry", useEffect: effect => effect(),
+    },
+    "next/navigation": { useRouter: () => ({ push: href => pushes.push(href) }) },
+    "next/link": { default: "a" },
+    "@/lib/categories": { CATEGORY_VALUES: [] }, "@/lib/usStates": { US_STATES: [] },
+    "@/lib/customOrderRequestInput": await import("../src/lib/customOrderRequestInput.ts"),
+    "@/lib/internalReturnUrl": await import("../src/lib/internalReturnUrl.ts"),
+    "@/lib/uploadedFileUrl": await import("../src/lib/uploadedFileUrl.ts"),
+    "@/lib/money": await import("../src/lib/money.ts"),
+    "@/components/R2UploadButton": { default: "upload" },
+  }).default;
+  const nodes = node => Array.isArray(node) ? node.flatMap(nodes)
+    : node?.props ? [node, ...nodes(node.props.children)] : [];
+  function render() {
+    cursor = 0;
+    return nodes(Form({ canPostLocal: false, onDirtyChange: x => dirty.push(x), onPosted: () => posted.push(true) }));
+  }
+  const field = id => render().find(n => n.props.id === "entry-" + id).props;
+  const submit = () => render().find(n => n.type === "form").props.onSubmit({ preventDefault() {} });
+  const title = "Walnut desk", description = "Room for two wide monitors and a printer.";
+  field("title").onChange({ target: { value: title } });
+  field("description").onChange({ target: { value: description } });
+  render().find(n => n.type === "upload").props.onClientUploadComplete([{ url: "https://example.test/photo.jpg" }]);
+  await submit();
+  assert.deepEqual(pushes, []);
+  assert.deepEqual(posted, []);
+  assert.equal(field("title").value, title);
+  assert.equal(field("description").value, description);
+  assert.equal(dirty.at(-1), true);
+  const alert = render().find(n => n.props.role === "alert");
+  const signIn = nodes(alert).find(n => n.type === "a");
+  const href = new URL(signIn.props.href, "https://grainline.test");
+  assert.equal(href.pathname, "/sign-in");
+  assert.deepEqual([...href.searchParams], [["redirect_url", "/commission/new"]]);
+  status = 400;
+  await submit();
+  assert.equal(render().some(n => n.type === "a"), false);
+  status = 200;
+  await submit();
+  assert.deepEqual(posted, [true]);
+  assert.deepEqual(submissions[2], submissions[0]);
+  assert.deepEqual(submissions[2].referenceImageUrls, ["https://example.test/photo.jpg"]);
+});
+
 test("commission visibility is clear before posting with either local location source", () => {
   const Form = loadWithStubs("src/components/CommissionRequestForm.tsx", {
     react: { ...React, useState: initial => React.useState(initial === "national" ? "local" : initial) },

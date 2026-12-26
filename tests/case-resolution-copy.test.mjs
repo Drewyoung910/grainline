@@ -52,11 +52,11 @@ describe("case resolution copy", () => {
   it("uses seller-facing decision copy without implying the seller received the refund", () => {
     assert.equal(
       caseResolutionSellerMessage("REFUND_FULL", 12_345, "usd"),
-      "Grainline resolved this case with a full refund to the buyer.",
+      "Grainline approved a full refund for the buyer. Check the order for payment status.",
     );
     assert.equal(
       caseResolutionSellerMessage("REFUND_PARTIAL", 12_345, "usd"),
-      "Grainline resolved this case with a partial refund of $123.45 to the buyer.",
+      "Grainline approved a partial refund of $123.45 for the buyer. Check the order for payment status.",
     );
     assert.equal(
       caseResolutionSellerMessage("DISMISSED", null, "usd"),

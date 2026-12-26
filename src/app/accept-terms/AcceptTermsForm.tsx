@@ -15,7 +15,7 @@ export default function AcceptTermsForm({ redirectUrl, expectedUserId }: {
   expectedUserId: string;
 }) {
   const pending = useRef(false);
-  const [recovery, setRecovery] = useState<"expired" | "changed" | "unknown" | null>(null);
+  const [recovery, setRecovery] = useState<"expired" | "changed" | "unknown" | "saved" | null>(null);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [ageAttested, setAgeAttested] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -25,6 +25,8 @@ export default function AcceptTermsForm({ redirectUrl, expectedUserId }: {
     event.preventDefault();
     if (!termsAccepted || !ageAttested || pending.current) return;
 
+    const form = event.currentTarget;
+    const { pathname, search } = window.location;
     pending.current = true;
     setSubmitting(true);
     setError(null);
@@ -58,6 +60,12 @@ export default function AcceptTermsForm({ redirectUrl, expectedUserId }: {
           !confirmedDate(data.termsAcceptedAt) || !confirmedDate(data.ageAttestedAt)) {
         return setRecovery("unknown");
       }
+      // A late confirmation must not pull someone back from another page.
+      // The same mounted gate can also have a new return destination.
+      if (!form.isConnected) return;
+      if (pathname !== window.location.pathname || search !== window.location.search) {
+        return setRecovery("saved");
+      }
       window.location.assign(safeInternalPath(redirectUrl, "/account"));
     } catch {
       // The write may have committed. Re-read account state before offering another POST.
@@ -67,6 +75,13 @@ export default function AcceptTermsForm({ redirectUrl, expectedUserId }: {
 
   if (recovery) {
     const review = acceptTermsPathForRedirect(redirectUrl, "/account");
+    if (recovery === "saved") {
+      return (
+        <p role="status" className="mt-6 text-sm text-neutral-700">
+          Your acceptance was saved. <a className="font-semibold underline" href={review}>Continue</a>
+        </p>
+      );
+    }
     const expired = recovery === "expired";
     return (
       <div role="alert" className="mt-6 space-y-3 text-sm text-neutral-700">

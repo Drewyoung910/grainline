@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
 import { ChevronRight, Store } from "@/components/icons";
 import { safeStripeRedirectUrl } from "@/lib/stripeRedirect";
@@ -69,16 +70,32 @@ export default function OnboardingWizard({
   const checkingStripe = checkReturn && returnStatus === "checking";
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Summary marks on step 5. Profile and Shop are marked by what was saved
-  // (the same rule on reload as straight after saving), so skipping a step
-  // leaves it open instead of showing a check that disappears on refresh.
-  const [completed, setCompleted] = useState({
+  const profileForm = useRef<HTMLFormElement>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  useEffect(() => {
+    const form = profileForm.current;
+    if (!form) return;
+    const busy = new Set<string>();
+    function onBusy(event: Event) {
+      const detail = (event as CustomEvent<{ id: string; busy: boolean }>).detail;
+      if (!detail?.id) return;
+      if (detail.busy) busy.add(detail.id);
+      else busy.delete(detail.id);
+      setPhotoBusy(busy.size > 0);
+    }
+    form.addEventListener("grainline:upload-busy", onBusy);
+    return () => form.removeEventListener("grainline:upload-busy", onBusy);
+  }, [step]);
+
+  // A same-shop refresh updates these saved fields without remounting the wizard.
+  const completed = {
     step1: profileStepFilled(bio, tagline, avatarImageUrl),
     step2: shopStepFilled(city, state),
-  });
+  };
 
   // Step 1 of 4 fills a quarter of the bar.
   const progressPct = Math.round((step / (TOTAL_STEPS - 1)) * 100);
+  const stateCode = normalizeUsState(state);
   const hasListing = listingCount > 0;
   const latestIsDraft = latestListing?.status === "DRAFT";
   const stripeReady = hasStripeAccount && chargesEnabled;
@@ -123,6 +140,7 @@ export default function OnboardingWizard({
   }, [checkReturn, refreshUnavailable, router, sellerId]);
 
   async function advance(targetStep: number) {
+    if (loading) return;
     setLoading(true);
     setActionError(null);
     try {
@@ -132,6 +150,8 @@ export default function OnboardingWizard({
         return;
       }
       setStep(targetStep);
+    } catch {
+      setActionError("We couldn’t confirm your progress. Refresh before trying again.");
     } finally {
       setLoading(false);
     }
@@ -139,6 +159,7 @@ export default function OnboardingWizard({
 
   async function handleStep1Submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loading || photoBusy) return;
     await saveStep1Form(e.currentTarget);
   }
 
@@ -160,15 +181,9 @@ export default function OnboardingWizard({
       } catch {
         // Draft cleanup is best effort.
       }
-      setCompleted((c) => ({
-        ...c,
-        step1: profileStepFilled(
-          formText(formData, "bio"),
-          formText(formData, "tagline"),
-          formText(formData, "avatarImageUrl"),
-        ),
-      }));
       setStep(2);
+    } catch {
+      setActionError("We couldn’t confirm your profile changes. Refresh before trying again.");
     } finally {
       setLoading(false);
     }
@@ -177,15 +192,20 @@ export default function OnboardingWizard({
   // Skip moves on without saving: half-finished edits on this step stay
   // unsaved, and its checkmark reflects only what was saved before.
   async function handleStep1Skip() {
+    if (photoBusy) return;
     await advance(2);
   }
 
   async function handleStep2Submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    await saveStep2Form(e.currentTarget);
+    if (loading) return;
+    const submitter = (e.nativeEvent as SubmitEvent).submitter;
+    const openShipping = submitter instanceof HTMLButtonElement &&
+      submitter.name === "next" && submitter.value === "shipping";
+    await saveStep2Form(e.currentTarget, openShipping);
   }
 
-  async function saveStep2Form(form: HTMLFormElement) {
+  async function saveStep2Form(form: HTMLFormElement, openShipping: boolean) {
     const formData = new FormData(form);
     setLoading(true);
     setActionError(null);
@@ -195,11 +215,10 @@ export default function OnboardingWizard({
         setActionError(result.error);
         return;
       }
-      setCompleted((c) => ({
-        ...c,
-        step2: shopStepFilled(formText(formData, "city"), formText(formData, "state")),
-      }));
-      setStep(3);
+      if (openShipping) router.push("/dashboard/seller?section=shipping&from=setup");
+      else setStep(3);
+    } catch {
+      setActionError("We couldn't confirm your shop changes. Reload this page to check them before trying again.");
     } finally {
       setLoading(false);
     }
@@ -232,21 +251,6 @@ export default function OnboardingWizard({
     }
   }
 
-  async function handleComplete() {
-    setLoading(true);
-    setActionError(null);
-    try {
-      const result = await completeOnboarding(sellerId);
-      if (!result.ok) {
-        setActionError(result.error);
-        setLoading(false);
-      }
-    } catch {
-      setActionError("We couldn’t confirm setup. Refresh before trying again.");
-      setLoading(false);
-    }
-  }
-
   const inputClass =
     "w-full rounded-md border border-neutral-200 px-3 py-2 text-sm";
   // The site's pill buttons.
@@ -258,7 +262,7 @@ export default function OnboardingWizard({
       <div className="w-full max-w-xl">
         {/* Action errors */}
         {actionError && (
-          <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {actionError}
           </div>
         )}
@@ -318,7 +322,7 @@ export default function OnboardingWizard({
             <p className="text-sm text-neutral-500 mb-6">
               This is how buyers will know you. Tell them about your craft.
             </p>
-            <form onSubmit={handleStep1Submit} className="space-y-5">
+            <form ref={profileForm} onSubmit={handleStep1Submit} className="space-y-5">
               <div>
                 <label className="block text-sm font-medium mb-1" htmlFor="displayName">
                   Shop name
@@ -326,6 +330,7 @@ export default function OnboardingWizard({
                 <input
                   id="displayName"
                   name="displayName"
+                  disabled={loading}
                   type="text"
                   autoComplete="off"
                   defaultValue={displayName}
@@ -345,6 +350,7 @@ export default function OnboardingWizard({
                 <input
                   id="tagline"
                   name="tagline"
+                  disabled={loading}
                   type="text"
                   autoComplete="off"
                   defaultValue={tagline ?? ""}
@@ -362,6 +368,7 @@ export default function OnboardingWizard({
                 <textarea
                   id="bio"
                   name="bio"
+                  disabled={loading}
                   autoComplete="off"
                   defaultValue={bio ?? ""}
                   maxLength={500}
@@ -371,24 +378,27 @@ export default function OnboardingWizard({
                 />
               </div>
 
-              <div>
-                <p className="block text-sm font-medium mb-2">
+              <fieldset disabled={loading} className="min-w-0">
+                <legend className="block text-sm font-medium mb-2">
                   Profile Photo{" "}
                   <span className="text-neutral-500 font-normal">(optional)</span>
-                </p>
-                <ProfileAvatarUploader initialUrl={avatarImageUrl} storageKey={`grainline:onboarding:avatarImageUrl:${sellerId}`} />
-              </div>
+                </legend>
+                <ProfileAvatarUploader key={avatarImageUrl ?? "none"} initialUrl={avatarImageUrl} storageKey={`grainline:onboarding:avatarImageUrl:${sellerId}`} />
+              </fieldset>
+              {photoBusy && (
+                <p role="status" className="text-sm text-neutral-600">Finish editing or uploading your photo to continue.</p>
+              )}
 
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
                   onClick={handleStep1Skip}
-                  disabled={loading}
+                  disabled={loading || photoBusy}
                   className={btnSecondary}
                 >
                   Skip for now
                 </button>
-                <button type="submit" disabled={loading} className={`group inline-flex items-center gap-1 ${btnPrimary}`}>
+                <button type="submit" disabled={loading || photoBusy} className={`group inline-flex items-center gap-1 ${btnPrimary}`}>
                   {loading ? "Saving…" : (
                     <>
                       Save & Continue
@@ -407,6 +417,7 @@ export default function OnboardingWizard({
             <button
               type="button"
               onClick={() => setStep(1)}
+              disabled={loading}
               className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 block"
             >
               ← Back
@@ -425,6 +436,7 @@ export default function OnboardingWizard({
                   <input
                     id="city"
                     name="city"
+                    disabled={loading}
                     type="text"
                     autoComplete="address-level2"
                     defaultValue={city ?? ""}
@@ -440,11 +452,14 @@ export default function OnboardingWizard({
                   <select
                     id="state"
                     name="state"
+                    disabled={loading}
                     autoComplete="address-level1"
-                    defaultValue={normalizeUsState(state ?? "")}
+                    defaultValue={stateCode || state || ""}
                     className={inputClass}
                   >
                     <option value="">Choose</option>
+                    {/* Shop settings also accepts free text for this public field. */}
+                    {state && !stateCode && <option value={state}>{state} (current)</option>}
                     {US_STATES.map((option) => (
                       <option key={option.code} value={option.code}>{option.name}</option>
                     ))}
@@ -460,6 +475,7 @@ export default function OnboardingWizard({
                 <input
                   id="yearsInBusiness"
                   name="yearsInBusiness"
+                  disabled={loading}
                   type="number"
                   inputMode="numeric"
                   autoComplete="off"
@@ -479,6 +495,7 @@ export default function OnboardingWizard({
                 <textarea
                   id="returnPolicy"
                   name="returnPolicy"
+                  disabled={loading}
                   autoComplete="off"
                   defaultValue={returnPolicy ?? ""}
                   maxLength={2000}
@@ -500,11 +517,6 @@ export default function OnboardingWizard({
                     ? "For live rates, check the packed weight and dimensions on each listing or set package defaults in Shop settings."
                     : "Choose a flat rate or local pickup. For live rates, add a ship-from address and the packed weight and dimensions in shop settings or on each piece."}
                 </p>
-                {!deliveryReady && (
-                  <a href="/dashboard/seller?section=shipping" className="mt-2 inline-flex font-medium text-[#2C1F1A] underline underline-offset-4">
-                    Set delivery options
-                  </a>
-                )}
               </div>
 
               <div>
@@ -515,6 +527,7 @@ export default function OnboardingWizard({
                 <textarea
                   id="shippingPolicy"
                   name="shippingPolicy"
+                  disabled={loading}
                   autoComplete="off"
                   defaultValue={shippingPolicy ?? ""}
                   maxLength={2000}
@@ -528,6 +541,7 @@ export default function OnboardingWizard({
                 <input
                   id="acceptsCustomOrders"
                   name="acceptsCustomOrders"
+                  disabled={loading}
                   type="checkbox"
                   defaultChecked={acceptsCustomOrders}
                   className="h-5 w-5 rounded border-neutral-300 accent-[#2C1F1A]"
@@ -555,6 +569,17 @@ export default function OnboardingWizard({
                   )}
                 </button>
               </div>
+              {!deliveryReady && (
+                <button
+                  type="submit"
+                  name="next"
+                  value="shipping"
+                  disabled={loading}
+                  className="text-sm font-medium underline underline-offset-4"
+                >
+                  Save and set delivery options
+                </button>
+              )}
             </form>
           </div>
         )}
@@ -565,6 +590,7 @@ export default function OnboardingWizard({
             <button
               type="button"
               onClick={() => setStep(2)}
+              disabled={loading}
               className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 block"
             >
               ← Back
@@ -668,6 +694,7 @@ export default function OnboardingWizard({
             <button
               type="button"
               onClick={() => setStep(3)}
+              disabled={loading}
               className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 block"
             >
               ← Back
@@ -794,7 +821,7 @@ export default function OnboardingWizard({
                     ? "Delivery method selected"
                     : "Choose a flat rate or pickup, or check your ship-from address and package details."}
                 </span>
-                <Link href="/dashboard/seller?section=shipping" className="btn btn-secondary btn-sm shrink-0">
+                <Link href="/dashboard/seller?section=shipping&from=setup" className="btn btn-secondary btn-sm shrink-0">
                   {deliveryReady ? "View" : "Set up"}
                 </Link>
               </div>
@@ -855,18 +882,23 @@ export default function OnboardingWizard({
               </>
             )}
 
-            <button
-              onClick={handleComplete}
-              disabled={loading || !canComplete}
-              className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
+            <ActionForm
+              action={() => completeOnboarding(sellerId)}
+              successToast={null}
+              connectionErrorMessage={{
+                offline: "You’re offline. Reconnect and refresh before trying again.",
+                unconfirmed: "We couldn’t confirm setup. Refresh before trying again.",
+              }}
             >
-              {loading ? "Loading…" : (
-                <>
-                  Finish setup
-                  <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-                </>
-              )}
-            </button>
+              <SubmitButton
+                disabled={loading || !canComplete}
+                pendingLabel="Loading…"
+                className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
+              >
+                Finish setup
+                <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+              </SubmitButton>
+            </ActionForm>
             {!canComplete && (
               <Link href="/dashboard" className="btn btn-secondary w-full mt-3">
                 Go to Workshop
@@ -877,11 +909,6 @@ export default function OnboardingWizard({
       </div>
     </div>
   );
-}
-
-function formText(formData: FormData, name: string): string {
-  const value = formData.get(name);
-  return typeof value === "string" ? value.trim() : "";
 }
 
 function profileStepFilled(bio: string | null, tagline: string | null, avatarImageUrl: string | null): boolean {

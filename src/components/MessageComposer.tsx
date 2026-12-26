@@ -45,18 +45,37 @@ export default function MessageComposer({
   const nearLimit = valueLength > MESSAGE_MAX_LENGTH - 200;
 
   React.useEffect(() => {
-    const form = taRef.current?.form;
-    if (!form) return;
+    const field = taRef.current;
+    const form = field?.form;
+    if (!field || !form) return;
     const onSubmit = (event: SubmitEvent) => {
       // Also cover implicit submits before React has painted the disabled button.
       if (attachmentsEnabled && blockedRef.current) {
         event.preventDefault();
         return;
       }
-      submittedRef.current = { text: taRef.current?.value ?? "", replaced: false };
+      submittedRef.current = { text: field.value, replaced: false };
+    };
+    // A single paste can replace the submitted text with a new draft that
+    // starts the same way. Check the caret before the edit, but count only
+    // completed edits. Even identical replacements may skip React's onChange.
+    let editingPrefix: typeof submittedRef.current = null;
+    const beforeInput = () => {
+      const sent = submittedRef.current;
+      editingPrefix = sent && field.selectionStart < sent.text.length ? sent : null;
+    };
+    const onInput = () => {
+      if (editingPrefix) editingPrefix.replaced = true;
+      editingPrefix = null;
     };
     form.addEventListener("submit", onSubmit);
-    return () => form.removeEventListener("submit", onSubmit);
+    field.addEventListener("beforeinput", beforeInput);
+    field.addEventListener("input", onInput);
+    return () => {
+      form.removeEventListener("submit", onSubmit);
+      field.removeEventListener("beforeinput", beforeInput);
+      field.removeEventListener("input", onInput);
+    };
   }, [attachmentsEnabled]);
 
   // Keep fast sends quiet. A pending reply is not proof of delivery.

@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as packageInput from "../src/lib/listingPackageInput.ts";
+import * as addresses from "../src/lib/addressFields.ts";
+import * as sanitize from "../src/lib/sanitize.ts";
+import * as textLength from "../src/lib/textLength.ts";
+import { checkoutShippingOrigin } from "../src/lib/shippingQuoteState.ts";
 import * as settingsInput from "../src/lib/sellerShopSettingsInput.ts";
 
 const sellerSettings = readFileSync("src/app/dashboard/seller/page.tsx", "utf8");
@@ -31,7 +35,7 @@ describe("seller shipping settings guardrails", () => {
     assert.match(sellerSettings, /used if the carrier quote provider is temporarily unavailable\./);
   });
 
-  it("keeps package defaults through a real shop form render and save, and rejects invalid edits before writing", async () => {
+  async function settingsForm() {
     const writes = [];
     const row = { defaultPkgLengthCm: 31.1, defaultPkgWidthCm: 94.3, defaultPkgHeightCm: 0.3, defaultPkgWeightGrams: 5557 };
     const owner = loadWithStubs("src/lib/ensureSeller.ts", {
@@ -47,6 +51,10 @@ describe("seller shipping settings guardrails", () => {
       "@/lib/ensureUser": { ensureUser: () => ({ id: "maker" }) },
       "@/lib/listingOwnerAccess": { listingOwnerCounts: async () => ({ draftCount: 0 }) },
       "@/lib/listingPackageInput": packageInput,
+      "@/lib/addressFields": addresses,
+      "@/lib/textLength": textLength,
+      "@/lib/sanitize": sanitize,
+      "@/lib/sellerProfileText": loadWithStubs("src/lib/sellerProfileText.ts", { "./sanitize": sanitize }),
       "@/lib/sellerShopSettingsInput": settingsInput,
       "@/lib/dbUserContext": { withDbUserContext: (actor, fn) => fn({ actor }) },
       "@/lib/sellerOwnerPrivateAccess": {
@@ -68,6 +76,91 @@ describe("seller shipping settings guardrails", () => {
       visit(node.props.children);
     }
     visit(tree);
+    return { action, expectedSellerId, inputs, row, writes };
+  }
+
+  it("the public shop location can retain a state outside the setup choices", async () => {
+    const { action, expectedSellerId, writes } = await settingsForm();
+    const form = new FormData();
+    form.set("expectedSellerId", expectedSellerId);
+    form.set("state", "N.Y.");
+    form.set("shipFromState", "NY");
+    assert.deepEqual(await action(null, form), { ok: true });
+    assert.equal(writes[0].state, "N.Y.");
+    assert.equal(writes[0].shipFromState, "NY");
+  });
+
+  for (const [field, limit] of [["city", 100], ["state", 50]]) {
+    it(`shop settings keep full code points and refuse to cut the public ${field}`, async () => {
+      const { action, expectedSellerId, writes } = await settingsForm();
+      const form = new FormData();
+      form.set("expectedSellerId", expectedSellerId);
+      const exact = "A".repeat(limit - 1) + "🪵";
+      form.set(field, exact);
+      assert.deepEqual(await action(null, form), { ok: true });
+      assert.equal(writes[0][field], exact);
+      form.set(field, "½" + "y".repeat(limit - 1));
+      const result = await action(null, form);
+      assert.equal(result.ok, false);
+      assert.match(result.error, new RegExp(field, "i"));
+      assert.equal(writes.length, 1);
+    });
+  }
+
+  it("refuses a ship-from address that would lose its unit number when normalized", async () => {
+    const { action, expectedSellerId, writes } = await settingsForm();
+    const form = new FormData();
+    form.set("expectedSellerId", expectedSellerId);
+    form.set("shipFromCity", "Austin");
+    form.set("shipFromState", "TX");
+    form.set("shipFromPostal", "78701");
+    form.set("shipFromCountry", "US");
+    const street = "10½ Main Street " + "North ".repeat(29) + "Suite 2301";
+    assert.equal(street.length, 200);
+    const corrected = street.replace("North ", "");
+    form.set("shipFromLine1", street);
+    const result = await action(null, form);
+    assert.deepEqual(writes.map(row => checkoutShippingOrigin(row)?.line1.slice(-10)), []);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /address line 1.*200/i);
+    form.set("shipFromLine1", corrected);
+    assert.deepEqual(await action(null, form), { ok: true });
+    assert.equal(checkoutShippingOrigin(writes[0]).line1, corrected.normalize("NFKC"));
+  });
+
+  it("checks sender, unit, city and postal bounds before any shop write", async () => {
+    const { action, expectedSellerId, writes } = await settingsForm();
+    for (const [field, size] of [["shipFromName", 100], ["shipFromLine2", 200], ["shipFromCity", 100], ["shipFromState", 50], ["shipFromPostal", 20]]) {
+      for (const value of ["x".repeat(size + 1), "½" + "x".repeat(size - 1)]) {
+        const form = new FormData();
+        form.set("expectedSellerId", expectedSellerId);
+        form.set(field, value);
+        const result = await action(null, form);
+        assert.equal(result.ok, false, field);
+        assert.ok(result.error.includes(String(size)));
+      }
+    }
+    assert.deepEqual(writes, []);
+  });
+
+  it("accepts exact limits and intentional clears in the shipping form", async () => {
+    const { action, expectedSellerId, writes } = await settingsForm();
+    const form = new FormData();
+    form.set("expectedSellerId", expectedSellerId);
+    const fields = { shipFromName: 100, shipFromLine1: 200, shipFromLine2: 200, shipFromCity: 100, shipFromPostal: 20 };
+    for (const [key, size] of Object.entries(fields)) form.set(key, "x".repeat(size));
+    form.set("shipFromName", "🪵" + "x".repeat(fields.shipFromName - 1));
+    assert.deepEqual(await action(null, form), { ok: true });
+    for (const key of Object.keys(fields)) {
+      assert.equal(writes[0][key], form.get(key));
+      form.set(key, " ");
+    }
+    assert.deepEqual(await action(null, form), { ok: true });
+    for (const key of Object.keys(fields)) assert.equal(writes[1][key], null);
+  });
+
+  it("keeps package defaults through a real shop form render and save, and rejects invalid edits before writing", async () => {
+    const { action, expectedSellerId, inputs, row, writes } = await settingsForm();
     const form = new FormData();
     assert.equal(inputs.size, 4);
     assert.equal(expectedSellerId, "shop");

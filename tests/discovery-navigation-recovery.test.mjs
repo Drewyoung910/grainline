@@ -18,6 +18,49 @@ function nodes(tree) {
 test("stored blog-comment notification fragments carry the existing bounded target query", () => {
   assert.equal(safeNotificationPath("/blog/oak#comment-c150"), "/blog/oak?comment=c150#comment-c150");
 });
+
+test("signing in to comment returns to the main comment field with the opened pages", async () => {
+  const urls = await import("../src/lib/internalReturnUrl.ts");
+  const ports = { "@/lib/internalReturnUrl": urls, "react/jsx-runtime": jsx };
+  const Form = loadWithStubs(source("src/components/BlogCommentForm.tsx"), {
+    ...ports, react: { useId: () => "generated", useState: value => [value, () => {}] },
+  }).default;
+  let signedIn = false;
+  const Article = loadWithStubs(source("src/app/blog/[slug]/page.tsx"), {
+    ...ports, "next/link": { default: "a" },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: signedIn ? "reader" : null }) },
+    "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "reader" }) },
+    "@/lib/blocks": { getBlockedIdsFor: async () => ({ blockedUserIds: [], blockedSellerIds: [] }) },
+    "@/lib/blogVisibility": { publicBlogAuthorPresentation: () => ({ name: "Maker" }), publicBlogPostWhere: where => where },
+    "@/lib/db": { prisma: { blogPost: {
+      findFirst: async () => ({ id: "oak", updatedAt: new Date(0), tags: [], featuredListingIds: [], comments: [] }),
+      findMany: async () => [],
+    } } },
+    "@/lib/blog": loadWithStubs(source("src/lib/blog.ts")),
+    "@/lib/blogCommentLimits": loadWithStubs(source("src/lib/blogCommentLimits.ts")),
+    "@/lib/queryParams": loadWithStubs(source("src/lib/queryParams.ts")),
+    "@/components/BlogCommentForm": { default: Form },
+  }).default;
+  const SignIn = loadWithStubs(source("src/app/sign-in/[[...sign-in]]/page.tsx"), ports).default;
+  const render = query => Article({ params: Promise.resolve({ slug: "oak" }), searchParams: Promise.resolve(query) });
+  for (const [comments, expected] of [[undefined, ""], ["3", "?comments=3"], ["999", "?comments=20"]]) {
+    signedIn = false;
+    const link = nodes(await render({ comments, extra: "discard" })).find(n => n.props?.children === "Sign in");
+    assert.equal(link.props.rel, "nofollow");
+    const auth = new URL(link.props.href, "https://grainline.test");
+    assert.equal(auth.pathname, "/sign-in");
+    const page = await SignIn({ searchParams: Promise.resolve(Object.fromEntries(auth.searchParams)) });
+    const terms = new URL(page.props.children.props.forceRedirectUrl, auth);
+    assert.equal(terms.pathname, "/accept-terms");
+    const target = new URL(urls.authReturnPath(terms.searchParams.get("redirect_url"), "/account"), auth);
+    assert.equal(target.pathname + target.search, "/blog/oak" + expected);
+    signedIn = true;
+    const form = nodes(await render(Object.fromEntries(target.searchParams))).find(n => n.type === Form);
+    const field = props => nodes(Form(props)).find(n => n.type === "textarea").props;
+    assert.equal(target.hash, "#" + field(form.props).id);
+    assert.notEqual(target.hash, "#" + field({ slug: "oak", parentId: "reply" }).id);
+  }
+});
 test("comment navigation preserves other query choices and the fragment wins over an obsolete target", () => {
   const result = new URL(safeNotificationPath("/blog/oak?comments=3&sort=old&comment=old#comment-c150"), "https://grainline.local");
   assert.equal(result.searchParams.get("comment"), "c150");
@@ -52,12 +95,33 @@ test("the actual Bell click handler requests an unloaded same-article comment be
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
   const navigations = []; let closes = 0;
-  const markRead = new Function("safeNotificationPath", "activeUserId", "closeDropdown", "router", compiled)(
+  let allow = false, prompts = 0;
+  const location = new URL("https://grainline.test/blog/oak");
+  const writes = [];
+  const markRead = new Function("safeNotificationPath", "activeUserId", "closeDropdown", "router",
+    "confirmDraftNavigation", "setNotifications", "setUnreadCount", "fetch", "window", compiled)(
     safeNotificationPath, "fixture-account", () => { closes += 1; }, { push: href => navigations.push(href) },
+    () => { prompts++; return allow; }, () => writes.push("items"), () => writes.push("count"),
+    url => { writes.push(url); return new Promise(() => {}); }, { location },
   );
-  // Already read means this navigation proof has no receipt/write/network path.
+  // Staying with the draft leaves this item unread, including its receipt.
+  markRead({ id: "notification", read: false, link: "/blog/oak#comment-c150" });
+  assert.deepEqual(writes, []);
+  assert.deepEqual(navigations, []); assert.equal(closes, 0);
+  allow = true;
   markRead({ id: "notification", read: true, link: "/blog/oak#comment-c150" });
   assert.deepEqual(navigations, ["/blog/oak?comment=c150#comment-c150"]); assert.equal(closes, 1);
+  assert.equal(prompts, 2);
+  // A maker may already be editing the listing referenced by an alert.
+  location.pathname = "/dashboard/listings/oak/edit";
+  markRead({ id: "rejected", type: "LISTING_REJECTED", read: false, link: location.pathname });
+  assert.equal(prompts, 2);
+  assert.equal(closes, 2);
+  assert.deepEqual(writes, ["items", "count", "/api/notifications/rejected/read"]);
+  assert.equal(navigations.length, 1);
+  markRead({ id: "anchor", read: true, link: location.pathname + "#photos" });
+  assert.equal(prompts, 2);
+  assert.equal(navigations.at(-1), location.pathname + "#photos");
 });
 
 // Executes real cover state/handlers. The explicit keyed-remount and effect

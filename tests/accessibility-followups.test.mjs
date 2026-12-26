@@ -1,12 +1,62 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 function source(path) {
   return readFileSync(path, "utf8");
 }
 
+function listingRadioKeys(t, component, props, expected) {
+  const changes = [];
+  const select = (value) => changes.push(value);
+  const react = {
+    useId: () => "listing", useCallback: fn => fn, useLayoutEffect() {},
+    useRef: current => ({ current }), useState: initial => [initial, () => {}],
+  };
+  const Component = loadWithStubs(`src/components/${component}.tsx`, {
+    react,
+    "@/lib/categories": { CATEGORY_VALUES: [] },
+    "@/lib/money": { formatCurrencyCents: cents => String(cents) },
+  }).default;
+  const tree = Component({ ...props, onListingTypeChange: select, onSelectionChange: select });
+  const nodes = node => !node || typeof node !== "object" ? [] : Array.isArray(node)
+    ? node.flatMap(nodes) : [node, ...nodes(node.props.children)];
+  const radio = nodes(tree).find(n => n.props.role === "radio" && n.props.tabIndex === 0);
+  const { window, requestAnimationFrame } = globalThis;
+  t.after(() => Object.assign(globalThis, { window, requestAnimationFrame }));
+  let frames = 0;
+  globalThis.requestAnimationFrame = () => ++frames;
+  globalThis.window = { requestAnimationFrame: globalThis.requestAnimationFrame };
+  let prevented = 0;
+  const press = (key, flags = {}) => radio.props.onKeyDown({ key, ...flags, preventDefault() { prevented++; } });
+  for (const [key, flags] of [
+    ["ArrowLeft", { altKey: true }], ["ArrowRight", { metaKey: true }],
+    ["End", { ctrlKey: true }], ["ArrowDown", { shiftKey: true }], ["Home", { defaultPrevented: true }],
+  ]) press(key, flags);
+  assert.deepEqual(changes, []);
+  assert.equal(prevented, 0);
+  assert.equal(frames, 0);
+  press("ArrowRight");
+  assert.deepEqual(changes, [expected]);
+  assert.equal(prevented, 1);
+  assert.equal(frames, 1);
+}
+
 describe("accessibility follow-ups", () => {
+  it("leaves browser shortcuts alone when a seller focuses the listing type", t => {
+    listingRadioKeys(t, "ListingTypeFields", { listingType: "MADE_TO_ORDER" }, "IN_STOCK");
+  });
+
+  it("keeps the buyer's variant on shortcuts and skips unavailable options on a plain arrow", t => {
+    const options = ["small", "medium", "large"].map((id, i) => ({
+      id, label: id, priceAdjustCents: i * 500, inStock: id !== "medium",
+    }));
+    listingRadioKeys(t, "VariantSelector", {
+      groups: [{ id: "size", name: "Size", options }], selected: { size: "small" },
+    }, ["large"]);
+  });
+
   it("moves skip-link focus past the shared navigation", () => {
     const layout = source("src/app/layout.tsx");
 

@@ -218,7 +218,11 @@ export default function LocationPicker({
       )}
 
       <div id="pickup-location-map-help" className="text-sm text-neutral-600">
-        {mapUnavailable ? "Search a city or ZIP to set the general area." : "Search a city or ZIP, then drag the pin or click the map to choose the saved location."}
+        {mapUnavailable
+          ? "Search a city or ZIP to set the general area."
+          : pos && meters === 0
+            ? "Drag the pin or click the map to adjust your pickup location."
+            : "Search a city or ZIP, or click the map to choose your pickup location."}
       </div>
 
       <div className="grid gap-3 sm:max-w-sm">

@@ -311,10 +311,13 @@ export async function markAvailableAction(listingId: string) {
   return publishListingAction(listingId);
 }
 
-export async function publishListingAction(listingId: string): Promise<PublishListingResult> {
+export async function publishListingAction(listingId: string, expectedRevision?: number): Promise<PublishListingResult> {
   const owned = await getOwnedListing(listingId);
   if (!owned.ok) return { error: owned.error };
   const listing = owned.listing;
+  if (expectedRevision !== undefined && listing.updatedAt.getTime() !== expectedRevision) {
+    return { error: "This listing changed after your save. Reload it and review the latest version before publishing." };
+  }
   const blockReason = publishListingBlockReason(listing);
   if (blockReason) return { error: blockReason };
 

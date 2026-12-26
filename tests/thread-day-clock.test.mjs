@@ -134,7 +134,7 @@ function fixture(t, now, zone = "America/Chicago") {
   }
   const f = {
     timers, streams, requests,
-    thread: (initial, { liveUpdates = true, phase = "client" } = {}) => mount(Thread, { initial, convoId: "conversation-fixture", meId: "buyer", otherUser: { name: "Maker" }, liveUpdates }, phase),
+    thread: (initial, { liveUpdates = true, phase = "client", initialHasMoreBefore = false } = {}) => mount(Thread, { initial, convoId: "conversation-fixture", meId: "buyer", otherUser: { name: "Maker" }, liveUpdates, initialHasMoreBefore }, phase),
     time: (date, phase = "client") => mount(timeModule.default, { date }, phase),
     advance(ms) {
       const target = Date.now() + ms;
@@ -158,6 +158,93 @@ function fixture(t, now, zone = "America/Chicago") {
   });
   return f;
 }
+
+function historyFixture(t) {
+  const f = fixture(t, "2026-12-08T05:59:30Z");
+  const h = f.thread([initialMessage("2026-12-08T05:00:12Z")], { initialHasMoreBefore: true, liveUpdates: false });
+  const trigger = {}, focus = [], requests = [];
+  h.box.focus = options => { focus.push(options); document.activeElement = h.box; };
+  const messageList = () => nodes(h.tree).find(node => node.type === "ul").props;
+  const button = () => nodes(h.tree).find(node => node.type === "button" && /earlier|Try again/.test(text(node)));
+  h.box.scrollTop = 60;
+  if (typeof globalThis.CSS === "undefined") {
+    globalThis.CSS = { escape: id => id };
+    t.after(() => { delete globalThis.CSS; });
+  }
+  h.box.getBoundingClientRect = () => ({ top: 0 });
+  h.box.querySelector = () => ({ getBoundingClientRect: () => ({ top: messageList().children.length * 100 }) });
+  document.activeElement = trigger;
+  globalThis.fetch = (url, { signal }) => new Promise(resolve => requests.push({ url, signal, resolve }));
+  function finish() {
+    requests.at(-1).resolve({ ok: true, json: async () => ({
+      ok: true, messages: [initialMessage("2026-12-08T04:39:17Z", "older")], hasMoreBefore: false,
+    }) });
+  }
+  return { h, focus, requests, button, finish, start: () => button().props.onClick({ currentTarget: trigger }) };
+}
+
+test("a thread with plain text and no links exposes its scroll pane to the keyboard", t => {
+  const f = fixture(t, "2026-12-08T05:59:30Z");
+  const h = f.thread([initialMessage("2026-12-08T05:00:12Z")], { liveUpdates: false });
+  assert.equal(h.tree.props.ref.current, h.box);
+  assert.equal(h.tree.props.tabIndex, 0);
+  assert.equal(h.tree.props.role, "region");
+  assert.equal(h.tree.props["aria-label"], "Conversation history");
+});
+
+test("repeated history activations before the pending render share one request", async t => {
+  const f = historyFixture(t);
+  const request = f.start();
+  f.start();
+  f.h.render();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].signal.aborted, false);
+  f.finish(); await request;
+});
+
+test("keyboard history paging keeps the button focusable and retryable after failure", async t => {
+  const f = historyFixture(t);
+  const request = f.start();
+  f.h.render();
+  assert.equal(Boolean(f.button().props.disabled), false);
+  assert.equal(f.button().props["aria-disabled"], true);
+  assert.equal(f.button().props["aria-busy"], true);
+  await f.start();
+  assert.equal(f.requests.length, 1);
+  f.requests[0].resolve({ ok: false });
+  await request; f.h.render();
+  assert.match(text(f.button()), /Try again/);
+  assert.equal(Boolean(f.button().props["aria-disabled"]), false);
+  assert.deepEqual(f.focus, []);
+  const retry = f.start();
+  assert.equal(f.requests.length, 2);
+  f.finish(); await retry; f.h.render();
+  assert.equal(f.button(), undefined);
+});
+
+test("the final history page hands focus to the scroll pane without disrupting the scroll anchor", async t => {
+  const f = historyFixture(t);
+  const request = f.start();
+  f.h.render();
+  const previous = f.h.box.scrollTop;
+  f.finish(); await request; f.h.render();
+  assert.equal(f.h.box.scrollTop, previous + 100);
+  assert.equal(f.button(), undefined);
+  assert.equal(document.activeElement, f.h.box);
+  assert.deepEqual(f.focus, [{ preventScroll: true }]);
+});
+
+test("finishing history leaves a reader who moved to the composer alone", async t => {
+  const f = historyFixture(t);
+  const request = f.start();
+  f.h.render();
+  const composer = {};
+  document.activeElement = composer;
+  f.finish(); await request; f.h.render();
+  assert.equal(f.button(), undefined);
+  assert.equal(document.activeElement, composer);
+  assert.deepEqual(f.focus, []);
+});
 
 test("late images follow the newest message but the opening timer respects an early scroll up", (t) => {
   const f = fixture(t, "2026-12-08T05:59:30Z");
@@ -216,6 +303,36 @@ test("only the newest saved own message has a Sent label, including after stream
   h.props.reviewParticipants = [{ id: "buyer", name: "Buyer" }, { id: "maker", name: "Maker" }];
   h.render();
   assert.deepEqual(sent(), [], "staff review must not suggest the reviewer sent a message");
+});
+
+test("participant history identifies the speaker without relying on bubble position or displacing staff labels", t => {
+  const f = fixture(t, "2026-12-08T05:59:30Z");
+  const fromMaker = initialMessage("2026-12-08T05:00:12Z", "question");
+  const own = { ...fromMaker, id: "answer", senderId: "buyer", recipientId: "maker" };
+  const h = f.thread([
+    fromMaker, own,
+    { ...fromMaker, id: "interest", kind: "commission_interest_card", body: JSON.stringify({ commissionTitle: "Shelf" }) },
+    { ...own, id: "request", kind: "custom_order_request", body: JSON.stringify({ description: "Oak shelf" }) },
+    { ...fromMaker, id: "offer", kind: "custom_order_link", body: JSON.stringify({ listingId: "custom-1" }) },
+    { ...own, id: "system", isSystemMessage: true },
+  ], { liveUpdates: false });
+  const rows = () => nodes(h.tree).filter(n => n.props?.["data-message-id"]);
+  const speakers = () => rows().map(row => nodes(row)
+    .filter(n => n.props.className === "sr-only").map(text).join("").trim());
+  assert.deepEqual(speakers(), [
+    "Incoming message.", "Your message.", "Incoming message.",
+    "Your message.", "Incoming message.", "System message.",
+  ]);
+  assert.equal(rows().filter(row => nodes(row).some(n => n.type?.name === "ThreadCard")).length, 3);
+  assert.ok(text(rows()[0]).includes(fromMaker.body));
+  h.props.reviewParticipants = [
+    { id: "maker", authorLabel: "Alex · Participant A", align: "left" },
+    { id: "buyer", authorLabel: "Alex · Participant B", align: "right" },
+  ];
+  h.render();
+  assert.deepEqual(speakers(), Array(6).fill(""));
+  assert.deepEqual(rows().map(row => row.props["aria-label"]),
+    Array(3).fill(["Message from Alex · Participant A", "Message from Alex · Participant B"]).flat());
 });
 
 test("an event queued on a closed stream cannot enter a different thread", t => {
@@ -408,4 +525,62 @@ test("unusable requests and invalid listing ids never offer dead actions", t => 
   assert.equal(text(h.tree).split("Request details unavailable").length - 1, 2);
   assert.match(text(h.tree), /Custom listing link unavailable/);
   assert.equal(nodes(h.tree).some(node => node.props?.href), false);
+});
+
+function commissionCardView(t, viewer, readAt) {
+  const now = "2026-12-19T15:00:00Z";
+  const f = fixture(t, now);
+  const h = f.thread([{
+    ...initialMessage("2026-11-01T15:00:00Z", "interest"), readAt,
+    kind: "commission_interest_card", isSystemMessage: true,
+    body: JSON.stringify({ commissionId: "commission-1", sellerName: "Oak Studio" }),
+  }], { liveUpdates: false });
+  h.props.meId = viewer;
+  if (viewer === "staff") {
+    h.props.canCreateCustomListings = false;
+    h.props.reviewParticipants = [{ id: "maker", authorLabel: "Oak Studio · Participant A", align: "left" }];
+  }
+  h.render();
+  const card = nodes(h.tree).find(node => node.props?.label === "Commission interest");
+  return text(card.type(card.props));
+}
+
+test("a previously read commission card is no longer New", t => {
+  assert.doesNotMatch(commissionCardView(t, "buyer", "2026-11-02T15:00:00Z"), /New/);
+});
+
+test("only an unread recipient sees the commission card as New", t => {
+  assert.match(commissionCardView(t, "buyer", null), /New.*Oak Studio.*your commission request/);
+});
+
+test("the maker sees the original commission action without an unread badge", t => {
+  const card = commissionCardView(t, "maker", null);
+  assert.doesNotMatch(card, /New/);
+  assert.match(card, /You expressed interest.*Create custom listing/);
+});
+
+test("a staff reviewer is never addressed as the buyer of a new commission", t => {
+  const card = commissionCardView(t, "staff", null);
+  assert.doesNotMatch(card, /New|your commission request|Create custom listing/);
+  assert.match(card, /Oak Studio.*commission request/);
+});
+
+test("the newest saved own custom request carries Sent until a newer reply replaces it", t => {
+  const f = fixture(t, "2026-12-19T15:00:00Z");
+  const mine = { ...initialMessage("2026-12-19T14:00:00Z", "old"), senderId: "buyer", recipientId: "maker" };
+  const h = f.thread([mine, {
+    ...mine, id: "request", createdAt: "2026-12-19T14:10:00Z",
+    kind: "custom_order_request", isSystemMessage: false, body: JSON.stringify({ description: "White oak writing table" }),
+  }]);
+  const sent = () => nodes(h.tree).filter(node => node.props?.["data-message-id"] && text(node).includes("· Sent"))
+    .map(node => node.props["data-message-id"]);
+  assert.deepEqual(sent(), ["request"]);
+  f.streams[0].onmessage({ data: JSON.stringify({ type: "messages", messages: [
+    { ...mine, id: "next", createdAt: "2026-12-19T14:12:00Z" },
+  ] }) });
+  h.render();
+  assert.deepEqual(sent(), ["next"]);
+  h.props.reviewParticipants = [{ id: "buyer", authorLabel: "Buyer", align: "left" }];
+  h.render();
+  assert.deepEqual(sent(), []);
 });

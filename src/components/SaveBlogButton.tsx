@@ -36,8 +36,10 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
   const reportManagementChange = React.useContext(BlogSaveManagementContext);
   const pending = React.useRef(false);
 
-  async function toggle() {
+  async function toggle(event: React.MouseEvent<HTMLButtonElement>) {
     if (pending.current) return;
+    const trigger = event.currentTarget;
+    const page = window.location.href;
     pending.current = true;
     const next = !saved;
     setSaved(next);
@@ -47,7 +49,7 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
       const res = await fetch(`/api/blog/${encodeURIComponent(slug)}/save`, { method });
       if (res.status === 401) {
         setSaved(!next);
-        router.push(signInPathForCurrentPage());
+        if (trigger.isConnected && window.location.href === page) router.push(signInPathForCurrentPage());
         return;
       }
       const data = await res.json().catch(() => null) as {

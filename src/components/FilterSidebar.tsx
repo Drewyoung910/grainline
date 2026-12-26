@@ -219,7 +219,9 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     };
   }, [geoSearchKey]);
 
-  function detectLocation() {
+  function detectLocation(event: React.MouseEvent<HTMLButtonElement>) {
+    if (locating) return;
+    const trigger = event.currentTarget;
     setGeoError(null);
     if (!navigator.geolocation) {
       setGeoError("Location is not available in this browser.");
@@ -230,7 +232,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (geoRequest !== geoRequestRef.current) return;
-        focusDistanceRef.current = true;
+        focusDistanceRef.current = document.activeElement === trigger;
         setGeo({ lat: pos.coords.latitude.toFixed(2), lng: pos.coords.longitude.toFixed(2) });
         setLocating(false);
       },
@@ -247,8 +249,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     );
   }
 
-  // Once "Use my location" succeeds its button is gone, so focus moves to
-  // the distance choices that replace it.
+  // Replace the focused button without interrupting a shopper who moved on.
   const focusDistanceRef = React.useRef(false);
   const distanceGroupRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
@@ -428,7 +429,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
           <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
           <div className="space-y-2.5">
             {!hasLocation ? (
-              <button type="button" onClick={detectLocation} disabled={locating} className="btn btn-sm btn-secondary">
+              <button type="button" onClick={detectLocation} aria-disabled={locating} aria-busy={locating} className="btn btn-sm btn-secondary">
                 {locating ? "Finding you…" : "Use my location"}
               </button>
             ) : (

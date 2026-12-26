@@ -122,6 +122,7 @@ test("a successful browser check requests fresh server state without enabling a 
   let index, effect;
   const Wizard = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
     react: {
+      useRef: current => ({ current }),
       useState(initial) {
         const slot = index++;
         if (!(slot in state)) state[slot] = initial;
