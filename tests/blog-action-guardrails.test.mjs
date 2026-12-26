@@ -146,8 +146,10 @@ describe("blog dashboard action guardrails", () => {
     const newPage = source("src/app/dashboard/blog/new/page.tsx");
 
     assert.match(newPage, /Prisma\.PrismaClientKnownRequestError/);
-    assert.match(newPage, /error\.code === "P2002"/);
-    assert.match(newPage, /error\.meta\?\.target[\s\S]*includes\("slug"\)/);
+    assert.match(newPage, /error\.code !== "P2002"/);
+    assert.match(newPage, /error\.meta\?\.target/);
+    assert.match(newPage, /error\.meta\?\.driverAdapterError/);
+    assert.match(newPage, /fields\.length === 1 && fields\[0\] === "slug"/);
     assert.match(newPage, /slug = `\$\{baseSlug\}-\$\{attempt\+\+\}`/);
   });
 });

@@ -492,7 +492,10 @@ export async function sellerLabelDownload(
           -- Purchase preflight checks refunds, disputes, Cases and seller
           -- deauthorization before these two normal repeat-purchase refusals.
           AND public.grainline_order_seller_label_preflight(${actor}::text, d.order_id) =
+            -- A carrier can issue postage during a refund without the
+            -- order being dispatched. A later partial total cannot clear review.
             CASE WHEN d.fulfillment_status = 'PENDING'
+              AND (d.review_needed IS FALSE OR d.seller_refund_state = 'NONE')
               THEN '{"outcome":"conflict","reason":"label_purchased"}'::jsonb
               WHEN d.fulfillment_status IN ('SHIPPED','DELIVERED')
               THEN '{"outcome":"conflict","reason":"state_changed"}'::jsonb

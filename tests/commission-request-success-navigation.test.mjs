@@ -1,8 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const jsx = { jsx: (type, props) => ({ type, props }) };
+
+test("commission visibility is clear before posting with either local location source", () => {
+  const Form = loadWithStubs("src/components/CommissionRequestForm.tsx", {
+    react: { ...React, useState: initial => React.useState(initial === "national" ? "local" : initial) },
+    "@/lib/categories": { CATEGORY_VALUES: [] },
+    "@/lib/usStates": { US_STATES: [] },
+    "@/components/R2UploadButton": { default: () => null },
+  }).default;
+  for (const canPostLocal of [false, true]) {
+    const html = renderToStaticMarkup(React.createElement(Form, { canPostLocal }));
+    assert.equal(html.includes("Your city"), !canPostLocal);
+    assert.match(html, /request and photos will be public/i);
+    assert.match(html, /Other makers may still see them/);
+    assert.match(html, canPostLocal ? /saved (shop )?location/ : /city and state/i);
+  }
+});
 
 function fixture(guarded) {
   const navigation = [];

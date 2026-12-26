@@ -1071,6 +1071,29 @@ test("refused saves keep the latest signaled draft; a successful unchanged submi
   assert.equal(f.dirty, false);
 });
 
+test("workshop crops and uploads mark a draft only on a successful change", () => {
+  const runtime = hooks();
+  let signals = 0;
+  const Workshop = load("src/components/ProfileWorkshopUploader.tsx", {
+    react: runtime.react,
+    "@/components/ImageRecropButton": "crop",
+    "@/components/R2UploadButton": "upload",
+    "@/components/Toast": { emitToast() {} },
+    "@/lib/uploadedFileUrl": { uploadedFileUrl: file => file?.url },
+    "@/lib/formDraftChange": { notifyFormDraftChange: () => { signals++; } },
+  }).default;
+  const render = () => { runtime.begin(); return nodes(Workshop({ initialUrl: "/first" })); };
+  const find = type => render().find(node => node.type === type).props;
+  find("upload").onClientUploadComplete([]);
+  assert.equal(signals, 0);
+  find("crop").onCropped("/cropped");
+  assert.equal(find("input").value, "/cropped");
+  assert.equal(signals, 1);
+  find("upload").onClientUploadComplete([{ url: "/uploaded" }]);
+  assert.equal(find("input").value, "/uploaded");
+  assert.equal(signals, 2);
+});
+
 test("tag-only removal and variant-only removal signal meaningful draft changes", () => {
   for (const kind of ["tag", "variant"]) {
     const runtime = hooks();

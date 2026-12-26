@@ -99,6 +99,38 @@ describe("smart search", () => {
     }
   });
 
+  it("keeps a dollar limit and the separate size in both search paths", () => {
+    for (const [price, size, max] of [
+      ["$200", "24 inch", "200"],
+      ["$500,", "6 ft", "500"],
+      ["$1,200", "24.5 in", "1200"],
+      ["$199.50", "24x36", "200"],
+      ["$250", "8 by 10", "250"],
+    ]) {
+      const smart = parseSmartSearch("table under " + price + " " + size);
+      assert.ok(smart?.explicitFilter, size);
+      for (const href of [smart.href, smart.enterHref]) {
+        assert.equal(params(href).max, max, size);
+        assert.equal(params(href).q, "table " + size);
+      }
+    }
+  });
+
+  it("never truncates a split price to its first digits", () => {
+    for (const amount of ["$1 200", "$1\u202f200", "$1, 200", "$1,20", "$1.200", "$1 20", "$1,2500", "$1 200 mm"]) {
+      const smart = parseSmartSearch(`oak table under ${amount} in stock`);
+      for (const url of [smart.href, smart.enterHref]) {
+        const values = params(url);
+        assert.equal(values.max, undefined, amount);
+        assert.equal(values.q, `oak table under ${amount.replace(/\s+/g, " ")}`);
+        assert.equal(values.type, "IN_STOCK");
+      }
+    }
+    const valid = parseSmartSearch("oak table under $1,200 in stock");
+    assert.equal(params(valid.href).max, "1200");
+    assert.equal(params(valid.enterHref).max, "1200");
+  });
+
   it("ignores prices it cannot honor", () => {
     const smart = parseSmartSearch("walnut table under 99999999");
     assert.equal(new URL(smart.href, "https://example.test").searchParams.has("max"), false);

@@ -50,13 +50,15 @@ describe("message UI consistency", () => {
   it("keeps a bounded path to older conversations beside an open thread", () => {
     const route = source("src/app/api/messages/inbox/route.ts");
     const rail = source("src/components/ConversationRail.tsx");
+    const page = source("src/lib/messageInboxPage.ts");
     assert.match(route, /limit: RAIL_CONVERSATIONS \+ 1/);
     assert.match(route, /hasMore: conversations\.length > RAIL_CONVERSATIONS/);
     assert.match(route, /url\.searchParams\.get\("tab"\)/);
     assert.match(route, /url\.searchParams\.get\("q"\)/);
     assert.match(route, /countActorUnreadMessages\(me\.id\)/);
     assert.match(rail, /Older conversations/);
-    assert.match(rail, /messageInboxPagePath\(inboxReturnPath, data\.nextCursor\)/);
+    assert.match(rail, /parseConversationRailPage\(data, inboxReturnPath\)/);
+    assert.match(page, /messageInboxPagePath\(inboxReturnPath, page\.nextCursor\)/);
     assert.match(rail, /replaceInboxReturnPath\(olderPath\)/);
     assert.match(rail, /replaceInboxReturnPath\(newestPath\)/);
   });

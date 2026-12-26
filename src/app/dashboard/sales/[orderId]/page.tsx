@@ -198,7 +198,12 @@ export default async function SellerOrderDetailPage({
     paymentState,
     status,
   );
-  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  // A label bought during a refund can be retained for staff without dispatch.
+  // Match the pending reprint check in sellerLabelDownload.
+  const labelReviewHold = status === "PENDING" && order.labelStatus === "PURCHASED"
+    && order.reviewNeeded && sellerRefundState !== "NONE";
+  const fulfillmentHold = refundHold || labelReviewHold;
+  const fulfillmentStopped = fulfillmentHold || (suppressActiveFulfillment && status !== "SHIPPED");
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
@@ -242,7 +247,7 @@ export default async function SellerOrderDetailPage({
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {refundHold ? "On hold" : suppressActiveFulfillment
+            {fulfillmentHold ? "On hold" : suppressActiveFulfillment
               ? orderPaymentPresentationLabel(paymentState, conflict)
               : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
@@ -254,7 +259,9 @@ export default async function SellerOrderDetailPage({
       </header>
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
-        {refundHold ? (
+        {labelReviewHold ? (
+          "Postage was purchased, but the order is still on hold. Do not use this label or buy another one. Contact support."
+        ) : refundHold ? (
           claimPending ? "Fulfillment is on hold. Check the refund status before shipping or handing over this order." : "Refund confirmation is pending. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
@@ -320,7 +327,7 @@ export default async function SellerOrderDetailPage({
 
       {/* ── Case banners ── */}
       {activeCase?.status === "OPEN" && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-0.5">
+        <div id="case-status" className="scroll-mt-28 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-0.5">
           <div className="font-semibold">A buyer has opened a case on this order</div>
           <div>
             Reason:{" "}
@@ -342,7 +349,7 @@ export default async function SellerOrderDetailPage({
       )}
 
       {activeCase?.status === "IN_DISCUSSION" && (
-        <div className="rounded-md border border-blue-300 bg-blue-50 px-4 py-3 text-sm text-blue-900 space-y-0.5">
+        <div id="case-status" className="scroll-mt-28 rounded-md border border-blue-300 bg-blue-50 px-4 py-3 text-sm text-blue-900 space-y-0.5">
           <div className="font-semibold">Case in discussion</div>
           <div>
             Reason:{" "}
@@ -360,14 +367,14 @@ export default async function SellerOrderDetailPage({
       )}
 
       {activeCase?.status === "PENDING_CLOSE" && (
-        <div className="rounded-md border border-teal-300 bg-teal-50 px-4 py-3 text-sm text-teal-900">
+        <div id="case-status" className="scroll-mt-28 rounded-md border border-teal-300 bg-teal-50 px-4 py-3 text-sm text-teal-900">
           <div className="font-semibold">Resolution pending confirmation</div>
           <div>Check the latest case messages below. After 7 days of inactivity the case can close without a refund.</div>
         </div>
       )}
 
       {activeCase?.status === "UNDER_REVIEW" && (
-        <div className="rounded-md border border-purple-300 bg-purple-50 px-4 py-3 text-sm text-purple-900">
+        <div id="case-status" className="scroll-mt-28 rounded-md border border-purple-300 bg-purple-50 px-4 py-3 text-sm text-purple-900">
           <div className="font-semibold">Case under review</div>
           <div>
             This case is being reviewed by Grainline staff. We will contact you if we need more
@@ -377,7 +384,7 @@ export default async function SellerOrderDetailPage({
       )}
 
       {activeCase?.status === "RESOLVED" && activeCase.resolution === "DISMISSED" && (
-        <div className="rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
+        <div id="case-status" className="scroll-mt-28 rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
           <div className="font-semibold">Case resolved: dismissed</div>
           <div>The case was reviewed and dismissed. No refund was issued.</div>
         </div>
@@ -386,7 +393,7 @@ export default async function SellerOrderDetailPage({
       {activeCase?.status === "RESOLVED" &&
         (activeCase.resolution === "REFUND_FULL" ||
           activeCase.resolution === "REFUND_PARTIAL") && (
-          <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div id="case-status" className="scroll-mt-28 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <div className="font-semibold">
               Case resolved:{" "}
               {activeCase.resolution === "REFUND_FULL" ? "full refund approved" : "partial refund approved"}
@@ -404,7 +411,7 @@ export default async function SellerOrderDetailPage({
 
       {/* ── Case thread ── */}
       {activeCase && caseMessageHistory && (
-        <section className="card-section">
+        <section id="case-thread" className="scroll-mt-28 card-section">
           <div className="border-b border-neutral-100 bg-white px-4 py-3 text-sm font-semibold">Case thread</div>
 
           {caseMessageHistory.messages.length === 0 ? (
@@ -602,7 +609,7 @@ export default async function SellerOrderDetailPage({
                   ? "Stripe is still processing this refund. It is not final yet."
                   : sellerPrivate.manualStripeReconciliationNeeded
                   ? "This refund is recorded; staff may need to reconcile the connected-account transfer manually."
-                  : "This amount has been deducted from your Stripe balance."}
+                  : "Check your Stripe balance to see whether this refund affected your payout."}
               </p>
             </>
           )}
@@ -666,7 +673,7 @@ export default async function SellerOrderDetailPage({
               </div>
             );
           })()}
-          {!refundHold && !suppressActiveFulfillment && order.processingDeadline &&
+          {!fulfillmentHold && !suppressActiveFulfillment && order.processingDeadline &&
             !["SHIPPED", "DELIVERED", "PICKED_UP"].includes(status) && (() => {
             const overdue = order.processingDeadline < now;
             return (
@@ -730,7 +737,7 @@ export default async function SellerOrderDetailPage({
       )}
 
       {/* Actions */}
-      {!refundHold && !suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
+      {!fulfillmentHold && !suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
         <section className="card-section p-4 space-y-3">
           <div className="font-medium">Fulfillment actions</div>
 
@@ -770,7 +777,7 @@ export default async function SellerOrderDetailPage({
                     currency={currency}
                   />
 
-                  {status === "PENDING" && !caseUnresolved && <div className="border-t border-neutral-100 pt-3 space-y-2">
+                  {status === "PENDING" && order.labelStatus !== "PURCHASED" && !caseUnresolved && <div className="border-t border-neutral-100 pt-3 space-y-2">
                     <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide">
                       Already shipped? Enter tracking manually
                     </div>

@@ -1,11 +1,23 @@
-import { MAX_MANUAL_STOCK_QUANTITY } from "./stockMutationState.ts";
+import { MAX_MANUAL_STOCK_QUANTITY, type ConfirmedInventoryStockState } from "./stockMutationState.ts";
 
 export type InventoryStockAttempt = {
   mutationId: string; issuedAt: number; quantity: number; expectedQuantity: number;
 };
+export type { ConfirmedInventoryStockState } from "./stockMutationState.ts";
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 function validQuantity(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_MANUAL_STOCK_QUANTITY;
+}
+function confirmedStockState(value: unknown): ConfirmedInventoryStockState | null {
+  if (!value || typeof value !== "object") return null;
+  const state = value as { kind?: unknown; quantity?: unknown };
+  if (state.kind === "NO_MANUAL_STOCK") {
+    return Object.keys(value).length === 1 ? { kind: "NO_MANUAL_STOCK" } : null;
+  }
+  if (state.kind === "IN_STOCK" && validQuantity(state.quantity) && Object.keys(value).length === 2) {
+    return { kind: "IN_STOCK", quantity: state.quantity };
+  }
+  return null;
 }
 export function readInventoryStockAttempt(storage: Storage, key: string): InventoryStockAttempt | null {
   const raw = storage.getItem(key);
@@ -39,15 +51,13 @@ export function prepareInventoryStockAttempt(
 }
 export function acknowledgeInventoryStockAttempt(storage: Storage, key: string, mutationId: string, response: unknown) {
   const saved = readInventoryStockAttempt(storage, key);
-  const result = response as { mutationId?: unknown; stockQuantity?: unknown; currentStockQuantity?: unknown } | null;
-  if (!saved || saved.mutationId !== mutationId || result?.mutationId !== mutationId
-    || !validQuantity(result.stockQuantity)
-    || (result.currentStockQuantity !== undefined && !validQuantity(result.currentStockQuantity))) {
+  const result = response as { mutationId?: unknown; currentStockState?: unknown } | null;
+  const currentStockState = confirmedStockState(result?.currentStockState);
+  if (!saved || saved.mutationId !== mutationId || result?.mutationId !== mutationId || !currentStockState) {
     throw new Error("Stock save acknowledgement is incomplete. Retry the same save.");
   }
   storage.removeItem(key);
-  // Older servers and confirmed non-application responses have only stockQuantity.
-  return result.currentStockQuantity ?? result.stockQuantity;
+  return currentStockState;
 }
 // Another view (tab, or the Listings page after Inventory) can acknowledge and
 // clear the shared journal while this view still shows Retry for the attempt

@@ -1,4 +1,5 @@
 import { extractRouteId } from "./publicPaths.ts";
+import { MESSAGE_POLL_LIMIT } from "./messagePolling.ts";
 import { sanitizeText, truncateText } from "./sanitize.ts";
 import { isR2PublicUrl } from "./urlValidation.ts";
 import { parsePrivateMessageAttachment, type PrivateMessageAttachmentMetadata } from "./privateMessageAttachmentInput.ts";
@@ -227,7 +228,34 @@ function parseContextListing(value: unknown): { id: string; title: string } | nu
 export function parseThreadMessagesEvent(raw: string): ThreadMessageEventMessage[] | null {
   const obj = parseJsonRecord(raw);
   if (obj?.type !== "messages" || !Array.isArray(obj.messages)) return null;
-  return obj.messages
-    .map(parseThreadMessage)
-    .filter((message): message is ThreadMessageEventMessage => Boolean(message));
+  return parseThreadBatch(obj.messages);
+}
+
+// A partial page is not a cursor. Advancing past one malformed row would make
+// the client skip it permanently on the next reconnect or history request.
+function parseThreadBatch(value: unknown): ThreadMessageEventMessage[] | null {
+  if (!Array.isArray(value) || value.length > MESSAGE_POLL_LIMIT) return null;
+  const messages: ThreadMessageEventMessage[] = [];
+  const ids = new Set<string>();
+  for (const row of value) {
+    const message = parseThreadMessage(row);
+    if (!message || !message.id || ids.has(message.id) || !Number.isFinite(Date.parse(message.createdAt))) {
+      return null;
+    }
+    ids.add(message.id);
+    messages.push(message);
+  }
+  return messages;
+}
+
+export function parseThreadPage(value: unknown): {
+  messages: ThreadMessageEventMessage[];
+  hasMoreBefore: boolean;
+} | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const page = value as Record<string, unknown>;
+  if (page.ok !== true || page.error != null || typeof page.hasMoreBefore !== "boolean") return null;
+  const messages = parseThreadBatch(page.messages);
+  if (!messages || (page.hasMoreBefore && messages.length === 0)) return null;
+  return { messages, hasMoreBefore: page.hasMoreBefore };
 }

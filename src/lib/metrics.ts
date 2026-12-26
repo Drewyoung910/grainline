@@ -9,6 +9,7 @@ import { isSellerMetricsFresh } from "@/lib/metricsFreshness";
 import { getSellerMessageResponseMetrics } from "@/lib/conversationMessageAuthority";
 import { getCaseSellerActiveCount } from "@/lib/caseSellerAggregateAuthority";
 import { readOrderSellerMetricsFacts } from "@/lib/orderSellerMetricsAuthority";
+import { refreshSellerRatingSummary } from "@/lib/sellerRatingSummary";
 
 const SELLER_METRICS_LOCK_NAMESPACE = 913344;
 const SELLER_PROFILE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
@@ -52,6 +53,8 @@ export async function calculateSellerMetrics(
   sellerProfileId: string,
   periodMonths = 3
 ): Promise<SellerMetricsResult> {
+  // Refresh separately so Listing updates release their locks before the metrics work.
+  await refreshSellerRatingSummary(sellerProfileId);
   return prisma.$transaction(
     (tx) => calculateSellerMetricsInTransaction(sellerProfileId, periodMonths, tx),
     { maxWait: 10_000, timeout: 30_000 },
@@ -102,6 +105,7 @@ async function refreshSellerMetricsAfterCacheMiss(
   sellerProfileId: string,
   periodMonths: number,
 ): Promise<SellerMetricsResult> {
+  await refreshSellerRatingSummary(sellerProfileId);
   return prisma.$transaction(
     async (tx) => {
       await lockSellerMetricsRefresh(tx, sellerProfileId);
@@ -192,14 +196,8 @@ async function calculateSellerMetricsWithoutLock(
   // Keep metrics aggregation in the database. Loading full order/review/message
   // histories works at launch size, but it falls over exactly when seller
   // metrics become most important.
-  const [reviewAgg, orderFacts, activeCaseCount, responseRows] =
+  const [orderFacts, activeCaseCount, responseRows] =
     await Promise.all([
-      db.review.aggregate({
-        where: { listing: { sellerId: sellerProfileId }, reviewerAccountActive: true },
-        _avg: { ratingX2: true },
-        _count: { _all: true },
-      }),
-
       readOrderSellerMetricsFacts(sellerProfileId, periodStart, db),
 
       getCaseSellerActiveCount(sellerProfileId, db),
@@ -207,12 +205,19 @@ async function calculateSellerMetricsWithoutLock(
       getSellerMessageResponseMetrics(seller.userId, periodStart, db),
     ]);
 
-  // Average rating (all-time)
-  const reviewCount = reviewAgg._count._all;
-  const averageRating =
-    reviewCount > 0
-      ? (reviewAgg._avg.ratingX2 ?? 0) / 2
-      : 0;
+  // Another request may have committed a newer rating while we waited for
+  // the metrics lock. Read the current summary here. Joining through Listing
+  // would omit reviews on sold, hidden, private and vacation listings.
+  const { reviewCount, averageRating } = await db.sellerRatingSummary.findUniqueOrThrow({
+    where: { sellerProfileId },
+    select: { reviewCount: true, averageRating: true },
+  });
+  if (
+    !Number.isSafeInteger(reviewCount) || reviewCount < 0
+    || !Number.isFinite(averageRating) || averageRating < 0 || averageRating > 5
+  ) {
+    throw new Error("Seller rating summary is invalid");
+  }
 
   // Completed sales (all-time)
   if (!orderFacts || orderFacts.sellerProfileId !== sellerProfileId) {

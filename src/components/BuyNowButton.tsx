@@ -39,7 +39,7 @@ export default function BuyNowButton(props: Props) {
   const signedInNow = isSignedIn ?? props.signedIn;
   if (user && user.id !== props.viewerId) {
     return (
-      <button type="button" className={props.className} onClick={() => window.location.reload()}>
+      <button type="button" data-purchase-action="buy" className={props.className} onClick={() => window.location.reload()}>
         Reload to buy with this account
       </button>
     );
@@ -88,7 +88,7 @@ function BuyNowForViewer({
     <>
       <button
         type="button"
-        data-purchase-action=""
+        data-purchase-action="buy"
         onClick={() => {
           // The listing panel flags the missing option next to the options.
           if (!variantSelectionComplete) return;

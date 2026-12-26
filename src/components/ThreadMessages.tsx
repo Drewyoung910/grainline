@@ -14,6 +14,7 @@ import {
   parseCustomOrderLinkMessageBody,
   parseCustomOrderRequestMessageBody,
   parseFileMessageBody,
+  parseThreadPage,
   parseThreadMessagesEvent,
 } from "@/lib/messageBodies";
 import { messageStreamStatusMessage } from "@/lib/messageStreamState";
@@ -446,10 +447,14 @@ export default function ThreadMessages({
         setEarlierFailed(true);
         return;
       }
-      const data = await response.json();
+      const data = parseThreadPage(await response.json());
       if (controller.signal.aborted) return;
-      const earlier: Msg[] = Array.isArray(data?.messages) ? data.messages : [];
-      setHasMoreBefore(data?.hasMoreBefore === true);
+      if (!data) {
+        setEarlierFailed(true);
+        return;
+      }
+      const earlier: Msg[] = data.messages;
+      setHasMoreBefore(data.hasMoreBefore);
       if (earlier.length) {
         // Keep the message at the top of the view where it is. Measuring the
         // whole list's growth would also count a live message that arrived at
@@ -503,9 +508,10 @@ export default function ThreadMessages({
         const res = await fetch(u.toString(), { cache: "no-store", signal: currentController.signal });
         if (!active || currentController.signal.aborted) return;
         if (!res.ok) return;
-        const data = await res.json();
+        const data = parseThreadPage(await res.json());
         if (!active || currentController.signal.aborted) return;
-        const fresh: Msg[] = Array.isArray(data?.messages) ? data.messages : [];
+        if (!data) return;
+        const fresh: Msg[] = data.messages;
         if (fresh.length) {
           queueLiveInboundRead(fresh);
           setMsgs((prev) => {

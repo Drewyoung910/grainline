@@ -106,8 +106,12 @@ function prioritizeAndTrim(rates: FixedLabelRate[], max = 4): FixedLabelRate[] {
 
 function conflictResponse(reason: OrderLabelConflictReason) {
   switch (reason) {
-    case "unpaid":
     case "refunded":
+      return privateJson(
+        { error: "Label purchase is blocked by the refund status. Check the order before buying postage or shipping." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    case "unpaid":
     case "state_changed":
     case "label_purchased":
       return privateJson({ error: "Order state changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });

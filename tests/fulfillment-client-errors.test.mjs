@@ -7,9 +7,8 @@ import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 const require = createRequire(import.meta.url);
-const path = "src/app/api/orders/[id]/fulfillment/route.ts";
-
-function route() {
+function route(result, endpoint = "fulfillment") {
+  const path = `src/app/api/orders/[id]/${endpoint}/route.ts`;
   const state = { finalized: [], logged: 0 };
   const stub = () => new Proxy(function () {}, {
     get: (_target, key) => (key === "then" ? undefined : stub()),
@@ -44,10 +43,12 @@ function route() {
     "@/lib/orderFulfillmentAuthority": {
       updateSellerOrderNotes: async () => ({ outcome: "ok" }),
     },
+    "@/lib/orderLabelAuthority": { sellerLabelPreflight: async () => result },
     "@/lib/orderFulfillmentFinalization": {
+      finalizeBuyerOrderReceipt: async () => result,
       finalizeSellerOrderFulfillment: async (input) => {
         state.finalized.push(input);
-        return { outcome: "changed", orderId: input.orderId, action: input.action };
+        return result ?? { outcome: "changed", orderId: input.orderId, action: input.action };
       },
     },
   };
@@ -74,6 +75,30 @@ function route() {
     }), params),
   };
 }
+
+for (const endpoint of ["fulfillment", "confirm-delivery", "label"]) {
+  test(`${endpoint} explains a refund hold without declaring payment complete or suggesting a retry`, async () => {
+    const subject = route({ outcome: "conflict", reason: "refunded" }, endpoint);
+    const response = await subject.postJson(endpoint === "fulfillment" ? { action: "ready_for_pickup" } : {});
+    assert.equal(response.status, endpoint === "label" ? 409 : 400);
+    const { error } = await response.json();
+    assert.match(error, /refund status/i);
+    assert.doesNotMatch(error, /refunded orders|try again/i);
+    assert.equal(response.headers.get("X-Grainline-Receipt"), null);
+    assert.equal(subject.state.logged, 0);
+  });
+}
+
+test("manual tracking waits for an active label purchase without issuing a success receipt", async () => {
+  const subject = route({ outcome: "conflict", reason: "label_claim_active" });
+  const response = await subject.postJson({
+    action: "shipped", trackingCarrier: "USPS", trackingNumber: "MANUAL123",
+  });
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /label purchase.*contact support/i);
+  assert.equal(response.headers.get("X-Grainline-Receipt"), null);
+  assert.equal(subject.state.logged, 0);
+});
 
 test("tracking on a pickup step is the client's mistake, not a server error", async () => {
   const subject = route();

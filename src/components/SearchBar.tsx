@@ -329,7 +329,14 @@ export default function SearchBar({
   const pathname = usePathname();
   // Read through SearchParamsListener so the header around this search bar
   // still renders on the server (see that component). Empty until mounted.
-  const [searchQuery, setSearchQuery] = React.useState("");
+  // The phone search is only ever created by a tap, so it reads the address
+  // straight away. Learning it a moment later looked like a page change and
+  // closed the suggestions as soon as they opened.
+  const [searchQuery, setSearchQuery] = React.useState(() =>
+    autoFocus && typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).toString()
+      : "",
+  );
   const searchParams = React.useMemo(() => new URLSearchParams(searchQuery), [searchQuery]);
   const reactId = React.useId();
   const searchInputId = `${reactId}-site-search-input`;

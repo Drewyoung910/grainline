@@ -29,6 +29,13 @@ export default function SupportPage() {
           description="Send an order, account, payment, seller, or site issue to the support queue. You’ll get a reference ID so the conversation stays attached to the problem."
         />
 
+        <p className="text-base leading-relaxed text-neutral-700">
+          For an order problem, go to{" "}
+          <Link href="/account/orders" className="underline hover:text-neutral-950">Orders</Link>
+          {" "}and choose Open a Case if available. A support request does not open a Case or extend its deadline.
+          If you can’t open one, tell us here.
+        </p>
+
         <SupportRequestForm
           endpoint="/api/support"
           topics={SUPPORT_TOPICS}

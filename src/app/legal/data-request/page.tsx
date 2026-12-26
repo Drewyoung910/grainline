@@ -36,6 +36,7 @@ export default function DataRequestPage() {
           successTitle="Data request recorded"
           successMessage="Legal has a durable record of your request and the response deadline."
           includeOrderField={false}
+          showDeadline
         />
 
         <section className="card-section p-6 text-base leading-relaxed text-neutral-700">

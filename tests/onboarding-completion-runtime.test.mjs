@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
+import * as sanitize from "../src/lib/sanitize.ts";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-function setup({ completed = true, step = 5, count = 1, chargesEnabled = true, banned = false, settings = { allowLocalPickup: true } } = {}) {
+function setup({ advanced = 1, completed = true, step = 5, count = 1, chargesEnabled = true, banned = false, settings = { allowLocalPickup: true } } = {}) {
   const calls = [];
   const tx = {
     async $queryRaw(sql, ...values) {
@@ -15,6 +16,10 @@ function setup({ completed = true, step = 5, count = 1, chargesEnabled = true, b
   const owner = loadWithStubs("src/lib/sellerOwnerPrivateAccess.ts");
   const actions = loadWithStubs("src/app/dashboard/onboarding/actions.ts", {
     "@/lib/sellerDeliveryReadiness": delivery,
+    "@/lib/sanitize": sanitize,
+    "@/lib/sellerProfileText": loadWithStubs("src/lib/sellerProfileText.ts", {
+      "./sanitize": sanitize,
+    }),
     "@clerk/nextjs/server": { auth: async () => ({ userId: "auth-1" }) },
     "next/navigation": { redirect(path) { throw new Error("redirect:" + path); } },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
@@ -27,6 +32,16 @@ function setup({ completed = true, step = 5, count = 1, chargesEnabled = true, b
     },
     "@/lib/sellerOwnerPrivateAccess": {
       ...owner,
+      updateSellerOwnerOnboardingStepOne: async (_, input) => {
+        calls.push({ kind: "step-one", input });
+      },
+      updateSellerOwnerOnboardingStepTwo: async (_, input) => {
+        calls.push({ kind: "step-two", input });
+      },
+      advanceSellerOwnerOnboardingStep: async (_, input) => {
+        calls.push(input);
+        return { count: advanced };
+      },
       sellerOwnerShopSettingsState: async (id, userId) => {
         assert.deepEqual([id, userId], ["seller", "owner"]);
         return settings;
@@ -87,5 +102,78 @@ test("setup cannot apply another tab’s profile, shop, progress or completion t
       assert.match(result.error, /shop changed/i);
     }
   }
+  assert.deepEqual(calls, []);
+});
+
+test("revisiting a saved step never rewinds progress and only the next step can advance", async () => {
+  const { actions, calls } = setup({ step: 3 });
+  for (const target of [1, 2, 3]) {
+    assert.deepEqual(await actions.advanceStep(target, "seller"), { ok: true });
+  }
+  for (const invalid of [0, -1, 3.5, 5, 6, NaN, "4"]) {
+    assert.equal((await actions.advanceStep(invalid, "seller")).ok, false);
+  }
+  assert.deepEqual(calls, []);
+
+  assert.deepEqual(await actions.advanceStep(4, "seller"), { ok: true });
+  assert.deepEqual(calls, [{
+    sellerProfileId: "seller",
+    userId: "owner",
+    expectedStep: 3,
+    nextStep: 4,
+  }]);
+
+  const conflict = setup({ step: 4, advanced: 0 });
+  assert.match((await conflict.actions.advanceStep(5, "seller")).error, /another tab/);
+});
+
+test("editing earlier onboarding data locks and restores the later resume point atomically", async () => {
+  const profile = setup({ step: 5 });
+  const profileData = new FormData();
+  profileData.set("displayName", "Later Maker");
+  assert.deepEqual(await profile.actions.saveStep1(profileData, "seller"), { ok: true });
+  assert.deepEqual(profile.calls, [
+    "owner",
+    { sellerProfileId: "seller", userId: "owner", expectedStep: 5, nextStep: 5 },
+    { kind: "step-one", input: {
+      sellerProfileId: "seller",
+      userId: "owner",
+      displayName: "Later Maker",
+      displayNameNormalized: "Later Maker",
+      bio: null,
+      tagline: null,
+      avatarImageUrl: null,
+    } },
+    { sellerProfileId: "seller", userId: "owner", expectedStep: 2, nextStep: 5 },
+  ]);
+
+  const shop = setup({ step: 5 });
+  assert.deepEqual(await shop.actions.saveStep2(new FormData(), "seller"), { ok: true });
+  assert.equal(shop.calls[0], "owner");
+  assert.deepEqual(shop.calls[1], {
+    sellerProfileId: "seller", userId: "owner", expectedStep: 5, nextStep: 5,
+  });
+  assert.equal(shop.calls[2].kind, "step-two");
+  assert.deepEqual(shop.calls[3], {
+    sellerProfileId: "seller", userId: "owner", expectedStep: 3, nextStep: 5,
+  });
+});
+
+test("a stale earlier-step save fails before mutating profile data", async () => {
+  const { actions, calls } = setup({ step: 5, advanced: 0 });
+  const data = new FormData();
+  data.set("displayName", "Stale Maker");
+  assert.match((await actions.saveStep1(data, "seller")).error, /another tab/);
+  assert.deepEqual(calls, [
+    "owner",
+    { sellerProfileId: "seller", userId: "owner", expectedStep: 5, nextStep: 5 },
+  ]);
+});
+
+test("step two cannot be invoked directly before the profile step", async () => {
+  const { actions, calls } = setup({ step: 1 });
+  const result = await actions.saveStep2(new FormData(), "seller");
+  assert.equal(result.ok, false);
+  assert.match(result.error, /profile step/i);
   assert.deepEqual(calls, []);
 });

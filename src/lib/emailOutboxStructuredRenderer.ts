@@ -382,7 +382,7 @@ export function renderStructuredEmailOutboxClaim(
         buyer: { name: payload.buyerName, email: to },
         carrier: payload.carrier,
         trackingNumber: payload.trackingNumber,
-      });
+      }, claim.createdAt);
     }
     case "ready_for_pickup": {
       const payload = schemas.ready_for_pickup.parse(claim.payload);

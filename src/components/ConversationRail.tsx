@@ -6,33 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import MessageInboxControls, { messageInboxHref, type MessageInboxTab } from "@/components/MessageInboxControls";
 import ConversationListItem from "@/components/ConversationListItem";
 import { messageInboxPagePath, messageInboxReturnPath, threadInboxPath } from "@/lib/messageInboxNavigation";
-
-type RailConversation = {
-  id: string;
-  title: string;
-  avatarUrl: string | null;
-  snippet: string;
-  latestAt: string | null;
-  unreadCount: number;
-  latestFromMe: boolean;
-};
-
-function parseConversations(value: unknown): RailConversation[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((row) => {
-    const item = row as Partial<RailConversation> | null;
-    if (!item || typeof item.id !== "string" || typeof item.title !== "string") return [];
-    return [{
-      id: item.id,
-      title: item.title,
-      avatarUrl: typeof item.avatarUrl === "string" ? item.avatarUrl : null,
-      snippet: typeof item.snippet === "string" ? item.snippet : "",
-      latestAt: typeof item.latestAt === "string" ? item.latestAt : null,
-      unreadCount: typeof item.unreadCount === "number" ? item.unreadCount : 0,
-      latestFromMe: item.latestFromMe === true,
-    }];
-  });
-}
+import { parseConversationRailPage, type ConversationRailPage } from "@/lib/messageInboxPage";
 
 const DESKTOP = "(min-width: 1024px)";
 const REFRESH_AFTER_SEND_MS = 500;
@@ -44,19 +18,12 @@ export default function ConversationRail() {
   const pathname = usePathname();
   const searchQuery = useSearchParams().toString();
   const router = useRouter();
-  const [page, setPage] = React.useState<{
-    path: string;
-    conversations: RailConversation[];
-    olderPath: string | null;
-  } | null>(null);
+  const [page, setPage] = React.useState<(ConversationRailPage & { path: string }) | null>(null);
   const [failedPath, setFailedPath] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<MessageInboxTab>("inbox");
   const [query, setQuery] = React.useState("");
   const [inboxReturnPath, setInboxReturnPath] = React.useState("/messages");
   const [contextReady, setContextReady] = React.useState(false);
-  const [unreadTotal, setUnreadTotal] = React.useState(0);
-  const [awaitingReplyTotal, setAwaitingReplyTotal] = React.useState(0);
-  const [awaitingReplyMore, setAwaitingReplyMore] = React.useState(false);
   const changedDesktopInbox = React.useRef(false);
   const controllerRef = React.useRef<AbortController | null>(null);
 
@@ -86,23 +53,9 @@ export default function ConversationRail() {
       const suffix = params.toString();
       const res = await fetch(`/api/messages/inbox${suffix ? `?${suffix}` : ""}`, { cache: "no-store", signal: controller.signal });
       if (!res.ok) throw new Error(`Inbox failed (${res.status})`);
-      const data: {
-        conversations?: unknown;
-        hasMore?: unknown;
-        nextCursor?: unknown;
-        unreadTotal?: unknown;
-        awaitingReplyTotal?: unknown;
-        awaitingReplyMore?: unknown;
-      } = await res.json();
+      const data: unknown = await res.json();
       if (controller.signal.aborted) return;
-      const olderPath = data.hasMore === true ? messageInboxPagePath(inboxReturnPath, data.nextCursor) : null;
-      if (!Array.isArray(data.conversations) || (data.hasMore && (!olderPath || olderPath === inboxReturnPath))) {
-        throw new Error("Invalid inbox page");
-      }
-      setPage({ path: inboxReturnPath, conversations: parseConversations(data.conversations), olderPath });
-      setUnreadTotal(typeof data.unreadTotal === "number" ? data.unreadTotal : 0);
-      setAwaitingReplyTotal(typeof data.awaitingReplyTotal === "number" ? data.awaitingReplyTotal : 0);
-      setAwaitingReplyMore(data.awaitingReplyMore === true);
+      setPage({ path: inboxReturnPath, ...parseConversationRailPage(data, inboxReturnPath) });
       setFailedPath(null);
     } catch {
       if (!controller.signal.aborted) setFailedPath(inboxReturnPath);
@@ -183,9 +136,9 @@ export default function ConversationRail() {
         <MessageInboxControls
           tab={tab}
           query={query}
-          unreadTotal={unreadTotal}
-          awaitingReplyTotal={awaitingReplyTotal}
-          awaitingReplyMore={awaitingReplyMore}
+          unreadTotal={page?.unreadTotal ?? 0}
+          awaitingReplyTotal={page?.awaitingReplyTotal ?? 0}
+          awaitingReplyMore={page?.awaitingReplyMore ?? false}
           compact
           onTabChange={changeTab}
           onQueryChange={changeQuery}

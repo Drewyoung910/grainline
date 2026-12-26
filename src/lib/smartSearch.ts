@@ -30,6 +30,9 @@ const OLDEST_AGE_PHRASE = 18;
 // chips, so a wrong guess there would silently hide nearly everything.
 const BUDGET_ENDS_HERE = /^\s*(?:$|[,.;:!?)]|dollars?\b|bucks?\b|usd\b|or less\b|ready to ship\b|in stock\b|ships now\b)/i;
 const READY_PHRASE = /\b(?:ready to ship|in stock|ships now)\b/i;
+// A short measurement after an explicit price, as in "$200 24 inch".
+// Keep three-digit groups ambiguous and leave "in stock" for availability.
+const SIZE_AFTER_PRICE = /^,?\s+\d{1,2}(?:\.\d+)?\s*(?:"|''|[\u2032\u2033]|in\b(?!\s+stock\b)|inch(?:es)?\b|ft\b|feet\b|foot\b|cm\b|mm\b|(?:x|×|by)\s*\d)/i;
 const MAX_PRICE_DOLLARS = 500_000;
 
 export type SmartSearch = Readonly<{
@@ -56,6 +59,8 @@ function budgetIn(term: string): { dollars: number; phrase: string; certain: boo
   if (!match) return null;
   const hasDollarSign = match[1] === "$";
   const after = term.slice(match.index + match[0].length);
+  // A split amount like "$1 200" must never silently become a $1 ceiling.
+  if (/^(?:\s+|[,.]\s*)\d/.test(after) && !(hasDollarSign && SIZE_AFTER_PRICE.test(after))) return null;
   if (!hasDollarSign && MEASUREMENT_AFTER.test(after)) return null;
   const dollars = Math.ceil(Number(match[2].replace(/,/g, "") + (match[3] ?? "")));
   if (!Number.isSafeInteger(dollars) || dollars <= 0 || dollars > MAX_PRICE_DOLLARS) return null;

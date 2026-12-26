@@ -8,6 +8,8 @@ export const PICKUP_RATE_OBJECT_ID = "pickup";
 export const SHIPPO_QUOTE_ONLY_RATE_PREFIX = "quote-only:";
 export const SELLER_FLAT_RATE_OBJECT_ID = `${SHIPPO_QUOTE_ONLY_RATE_PREFIX}seller-flat`;
 export const SELLER_FREE_RATE_OBJECT_ID = `${SHIPPO_QUOTE_ONLY_RATE_PREFIX}seller-free`;
+// Signed separately from the rate ID, which also encodes the fulfillment plan.
+export const SELLER_BACKUP_CARRIER = "seller-backup";
 
 export function isShippoObjectId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9._:-]{1,255}$/.test(value)
@@ -166,10 +168,6 @@ function makerRateId(objectId: string) {
   return id === SELLER_FLAT_RATE_OBJECT_ID || id === SELLER_FREE_RATE_OBJECT_ID ? id : null;
 }
 
-export function needsCarrierPolicyCheck(objectId: string) {
-  return !isPickupRateObjectId(objectId) && !makerRateId(objectId);
-}
-
 function usesCarrierQuotes(calculated: boolean, flatRateCents: number | null | undefined) {
   // Legacy shops without a flat price still use calculated shipping.
   return calculated || safeSellerShippingCents(flatRateCents) === null;
@@ -179,6 +177,12 @@ export function carrierChoiceChanged(
   selected: { objectId: string; carrier: string },
   policy: { useCalculatedShipping: boolean; shippingFlatRateCents: number | null; preferredCarriers: string[] },
 ) {
+  if (makerRateId(selected.objectId)) {
+    // An unchanged flat price can become backup-only. Older unmarked backups
+    // look identical to primary prices and need a fresh quote in calculated mode.
+    return safeSellerShippingCents(policy.shippingFlatRateCents) === null
+      || policy.useCalculatedShipping !== (selected.carrier === SELLER_BACKUP_CARRIER);
+  }
   if (!usesCarrierQuotes(policy.useCalculatedShipping, policy.shippingFlatRateCents)) return true;
   // The platform fallback must never displace a maker's configured backup.
   if (selected.objectId === "fallback") return policy.shippingFlatRateCents !== null;
@@ -188,7 +192,7 @@ export function carrierChoiceChanged(
 
 // The signature authenticates the earlier quote. Reprice only maker rates,
 // including maker backups when the carrier was unavailable. The transaction
-// projection already supplies both settings, so no extra lookup is needed.
+// projection supplies the price and threshold. The mode is checked separately.
 export function sellerShippingRateChanged(
   selected: { objectId: string; amountCents: number },
   seller: { shippingFlatRateCents: number | null; freeShippingOverCents: number | null },

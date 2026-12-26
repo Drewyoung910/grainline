@@ -8,6 +8,7 @@ const {
   parseCustomOrderLinkMessageBody,
   parseCustomOrderRequestMessageBody,
   isLegacyPublicAttachmentMessageBody,
+  parseThreadPage,
   parseThreadMessagesEvent,
 } = await import("../src/lib/messageBodies.ts");
 
@@ -134,6 +135,46 @@ it("stream and inbox keep the deletion marker even when the original kind remain
     const [parsed] = parseThreadMessagesEvent(JSON.stringify({ type: "messages", messages: [message] }));
     assert.equal(parsed.body, message.body);
     assert.equal(formatSnippet(message.body, kind), message.body);
+  }
+});
+
+it("rejects a whole thread batch instead of advancing past malformed or duplicate rows", () => {
+  const valid = {
+    id: "message-1",
+    senderId: "user-1",
+    recipientId: "user-2",
+    body: "Hello",
+    createdAt: "2026-12-22T00:00:00.000Z",
+  };
+  const event = messages => parseThreadMessagesEvent(JSON.stringify({ type: "messages", messages }));
+
+  assert.equal(event([valid, { ...valid, id: "message-2", body: 7 }]), null);
+  assert.equal(event([valid, { ...valid }]), null);
+  assert.equal(event([{ ...valid, createdAt: "not-a-date" }]), null);
+  assert.equal(event(Array.from({ length: 201 }, (_, index) => ({ ...valid, id: `message-${index}` }))), null);
+});
+
+it("requires a complete bounded thread page before publishing history", () => {
+  const message = {
+    id: "message-1",
+    senderId: "user-1",
+    recipientId: "user-2",
+    body: "Hello",
+    createdAt: "2026-12-22T00:00:00.000Z",
+  };
+  const parsedMessage = parseThreadMessagesEvent(JSON.stringify({ type: "messages", messages: [message] }));
+  assert.deepEqual(parseThreadPage({ ok: true, messages: [message], hasMoreBefore: false }), {
+    messages: parsedMessage,
+    hasMoreBefore: false,
+  });
+  for (const value of [
+    { ok: false, messages: [message], hasMoreBefore: false },
+    { ok: true, error: "partial", messages: [message], hasMoreBefore: false },
+    { ok: true, messages: [message], hasMoreBefore: "no" },
+    { ok: true, messages: [], hasMoreBefore: true },
+    { ok: true, messages: [message, { ...message }], hasMoreBefore: false },
+  ]) {
+    assert.equal(parseThreadPage(value), null);
   }
 });
 

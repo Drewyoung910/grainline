@@ -22,6 +22,21 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
+function isBlogSlugCollision(error: unknown) {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") return false;
+  if (error.meta?.modelName !== undefined && error.meta.modelName !== "BlogPost") return false;
+
+  // The PostgreSQL adapter reports the fields on the driver error. Older
+  // clients put them in target. An unidentified unique conflict must surface.
+  const adapter = error.meta?.driverAdapterError as {
+    cause?: { kind?: unknown; constraint?: { fields?: unknown } };
+  } | undefined;
+  const fields = error.meta?.target ?? (adapter?.cause?.kind === "UniqueConstraintViolation"
+    ? adapter.cause.constraint?.fields
+    : undefined);
+  return Array.isArray(fields) && fields.length === 1 && fields[0] === "slug";
+}
+
 export default async function NewBlogPostPage() {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/blog/new");
@@ -165,8 +180,10 @@ export default async function NewBlogPostPage() {
 
     let newPost;
     for (let createAttempt = 0; createAttempt < 5; createAttempt += 1) {
+      let creatingPost = false;
       try {
         newPost = await prisma.$transaction(async (tx) => {
+          creatingPost = true;
           const created = await tx.blogPost.create({
             data: {
               slug,
@@ -188,6 +205,7 @@ export default async function NewBlogPostPage() {
               publishedAt: status === "PUBLISHED" ? new Date() : null,
             },
           });
+          creatingPost = false;
           await syncBlogPostDirectUploadReferences({
             client: tx,
             userId: author.id,
@@ -198,12 +216,7 @@ export default async function NewBlogPostPage() {
         });
         break;
       } catch (error) {
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === "P2002" &&
-          Array.isArray(error.meta?.target) &&
-          error.meta.target.includes("slug")
-        ) {
+        if (creatingPost && isBlogSlugCollision(error)) {
           if (attempt > 100) return { ok: false, error: "Could not generate a unique blog slug." };
           slug = `${baseSlug}-${attempt++}`;
           continue;

@@ -186,3 +186,27 @@ test("existing crop guard: a late file read cannot open under the actual Alt edi
     cropTree = cropRuntime.render(Crop, cropProps); assert.ok(nodes(cropTree).some(node => node.type === "crop-modal"));
   } finally { activeDialog = null; gridRuntime.cleanup(); cropRuntime.cleanup(); }
 });
+test("gallery thumbnail arrows move keyboard focus along with the selection", t => {
+  const f = galleryFixture(Array.from({ length: 8 }, (_, i) => ({ id: String(i), url: "/photo-" + i })));
+  t.after(f.cleanup);
+  const buttons = () => nodes(f.render()).filter(n => n.props?.["aria-label"]?.startsWith("View photo "));
+  const focus = [];
+  buttons().forEach(({ props }, i) => props.ref({ focus: options => focus.push([i, options]) }));
+  function press(i, key, extras = {}) {
+    const event = { key, ...extras, preventDefault() { this.defaultPrevented = true; } };
+    buttons()[i].props.onKeyDown?.(event);
+    return !!event.defaultPrevented;
+  }
+  assert.equal(press(0, "ArrowRight", { altKey: true }), false);
+  buttons()[2].props.onClick();
+  assert.deepEqual(focus, []);
+  for (const [from, key, to] of [[0, "ArrowLeft", 7], [7, "ArrowRight", 0], [0, "ArrowRight", 1]]) {
+    assert.equal(press(from, key), true);
+    assert.deepEqual(focus.pop(), [to, { preventScroll: true }]);
+    assert.equal(buttons()[to].props["aria-current"], "true");
+    assert.equal(press(to, "Enter"), false);
+    buttons()[to].props.onClick();
+    assert.equal(buttons()[to].props["aria-current"], "true");
+    assert.deepEqual(focus, []);
+  }
+});

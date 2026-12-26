@@ -1,5 +1,8 @@
 export const LOW_STOCK_DEDUP_WINDOW_MS = 72 * 60 * 60 * 1000;
 export const MAX_MANUAL_STOCK_QUANTITY = 1_000_000;
+export type ConfirmedInventoryStockState =
+  | { kind: "IN_STOCK"; quantity: number }
+  | { kind: "NO_MANUAL_STOCK" };
 
 export function normalizeManualStockQuantity(value: number | null | undefined) {
   if (!Number.isFinite(value ?? 0)) return 0;

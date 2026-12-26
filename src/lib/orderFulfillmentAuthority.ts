@@ -15,6 +15,7 @@ export type OrderFulfillmentConflictReason =
   | "seller_deauthorized"
   | "state_changed"
   | "method_mismatch"
+  | "label_claim_active"
   | "label_purchased"
   | "buyer_data_purged";
 
@@ -100,6 +101,7 @@ function requireConflictReason(value: unknown): OrderFulfillmentConflictReason {
     "seller_deauthorized",
     "state_changed",
     "method_mismatch",
+    "label_claim_active",
     "label_purchased",
     "buyer_data_purged",
   ];

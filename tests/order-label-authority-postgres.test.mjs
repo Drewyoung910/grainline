@@ -264,11 +264,13 @@ async function checkReprints(database) {
   await database.exec(`
     CREATE FUNCTION public.grainline_order_seller_detail_v5(text,text)
     RETURNS TABLE(order_id text, paid_at_epoch_millis bigint, deauthorized_review_hold boolean,
-      buyer_data_purged_at_epoch_millis bigint, label_status text, fulfillment_method text, fulfillment_status text)
+      buyer_data_purged_at_epoch_millis bigint, label_status text, fulfillment_method text, fulfillment_status text,
+      review_needed boolean, seller_refund_state text)
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
       SELECT o.id, CASE WHEN o."paidAt" IS NOT NULL THEN 1::bigint END, o."sellerDeauthorizedAt" IS NOT NULL,
         CASE WHEN o."buyerDataPurgedAt" IS NOT NULL THEN 1::bigint END,
-        o."labelStatus"::text, o."fulfillmentMethod"::text, o."fulfillmentStatus"::text
+        o."labelStatus"::text, o."fulfillmentMethod"::text, o."fulfillmentStatus"::text,
+        o."reviewNeeded", CASE WHEN o."sellerRefundId" IS NULL THEN 'NONE' ELSE 'RECORDED' END
       FROM public."Order" o JOIN public."SellerProfile" s ON s.id=o."sellerProfileId"
       WHERE s."userId"=$1 AND o.id=$2
     $$;
@@ -294,6 +296,13 @@ async function checkReprints(database) {
   await database.exec(`UPDATE public."Case" SET status='CLOSED';
     UPDATE public."Order" SET "fulfillmentStatus"='PENDING' WHERE id='order-1'`);
   assert.equal((await read()).transactionId, "txn-partial");
+  // A purchased label may have been retained for staff after a refund raced
+  // the carrier. A later, lower total does not mean dispatch was authorized.
+  await database.exec(`UPDATE public."Order" SET "reviewNeeded"=true WHERE id='order-1'`);
+  assert.deepEqual(await read(), held);
+  await database.exec(`UPDATE public."Order" SET "fulfillmentStatus"='SHIPPED' WHERE id='order-1'`);
+  assert.equal((await read()).transactionId, "txn-partial");
+  await database.exec(`UPDATE public."Order" SET "reviewNeeded"=false, "fulfillmentStatus"='PENDING' WHERE id='order-1'`);
   await database.exec(`UPDATE public."Order" SET "sellerRefundAmountCents"=2000 WHERE id='order-1'`);
   assert.deepEqual(await read(), held);
   await database.exec(`UPDATE public."Order" SET "sellerRefundAmountCents"=500, "fulfillmentStatus"='DELIVERED',

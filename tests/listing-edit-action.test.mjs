@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ListingStatus } from "@prisma/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import * as formJson from "../src/lib/formJson.ts";
 import * as fulfillmentDays from "../src/lib/listingFulfillmentDays.ts";
 import * as editState from "../src/lib/listingEditState.ts";
@@ -14,17 +15,17 @@ import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-function findAction(node) {
+function findNode(node, matches) {
   if (!node || typeof node !== "object") return null;
   if (Array.isArray(node)) {
     for (const child of node) {
-      const found = findAction(child);
+      const found = findNode(child, matches);
       if (found) return found;
     }
     return null;
   }
-  if (typeof node.props?.action === "function") return node.props.action;
-  return findAction(node.props?.children);
+  if (matches(node)) return node;
+  return findNode(node.props?.children, matches);
 }
 
 function formWith(fields) {
@@ -61,6 +62,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   });
   const page = loadWithStubs("src/app/dashboard/listings/[id]/edit/page.tsx", {
     "@prisma/client": { ListingStatus },
+    "@/components/CharCounter": loadWithStubs("src/components/CharCounter.tsx"),
     "next/navigation": {
       notFound: () => { throw new Error("not found"); },
       redirect: (path) => { throw new Error(`redirect:${path}`); },
@@ -137,7 +139,9 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     },
   });
   const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve({}) });
-  return { action: findAction(tree), statusWrites, contentUpdates };
+  const action = findNode(tree, node => typeof node.props?.action === "function").props.action;
+  const field = name => renderToStaticMarkup(findNode(tree, node => node.props?.name === name));
+  return { action, field, statusWrites, contentUpdates };
 }
 
 const baseListing = {
@@ -178,6 +182,35 @@ const validForm = {
 test("a private custom listing with no photos can be saved, because photos are optional for it", async () => {
   const { action } = await loadEditAction({ listing: { ...baseListing, isPrivate: true } });
   await assert.rejects(action(null, formWith(validForm)), /redirect:\/dashboard\/listings\/listing-1\/edit\?saved=1/);
+});
+
+test("short and long private listings can both grow to the custom form limits and save in full", async () => {
+  const title = "T".repeat(150), description = "D".repeat(5000);
+  for (const [initialTitle, initialDescription] of [[20, 250], [120, 2600]]) {
+    const listing = {
+      ...baseListing, isPrivate: true, title: title.slice(0, initialTitle), description: description.slice(0, initialDescription),
+    };
+    const { field, action, contentUpdates } = await loadEditAction({ listing });
+    assert.match(field("title"), /<input [^>]*maxLength="150"/i);
+    assert.match(field("description"), /<textarea [^>]*maxLength="5000"/i);
+    await assert.rejects(action(null, formWith({ ...validForm, title, description })), /edit\?saved=1/);
+    assert.equal(contentUpdates[0].title, title);
+    assert.equal(contentUpdates[0].description, description);
+  }
+});
+
+test("ordinary listing edits keep the standard limits", async () => {
+  const { field } = await loadEditAction({ listing: baseListing });
+  assert.match(field("title"), /<input [^>]*maxLength="100"/i);
+  assert.match(field("description"), /<textarea [^>]*maxLength="2000"/i);
+});
+
+test("an existing longer value fits without raising the standard limit beyond its current length", async () => {
+  const { field } = await loadEditAction({
+    listing: { ...baseListing, title: "a".repeat(115), description: "b".repeat(2300) },
+  });
+  assert.match(field("title"), /<input [^>]*maxLength="115"/i);
+  assert.match(field("description"), /<textarea [^>]*maxLength="2300"/i);
 });
 
 test("a public listing still needs a photo", async () => {
@@ -233,7 +266,7 @@ test("an edit page left open too long says to reload, not to check the device cl
     listing: { ...baseListing, photos: soldOutInStock.photos },
     stock: {
       prepareListingStockMutation: async () => {
-        throw new stockMutation.StockMutationExpired("mutation-1", 0);
+        throw new stockMutation.StockMutationExpired("mutation-1", { kind: "IN_STOCK", quantity: 0 });
       },
     },
   });

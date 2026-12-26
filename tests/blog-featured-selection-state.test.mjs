@@ -151,16 +151,22 @@ test("featured selection: covers come from the maker's own active listings, and 
 const enumValues = { STANDARD: "STANDARD", BEHIND_THE_BUILD: "BEHIND_THE_BUILD", MAKER_SPOTLIGHT: "MAKER_SPOTLIGHT", GIFT_GUIDE: "GIFT_GUIDE", WOOD_EDUCATION: "WOOD_EDUCATION" };
 // The actual nested server actions execute with explicit identity, limiter,
 // media, profanity, transaction and redirect ports. No real write/provider call.
-async function actionFixture(kind, isStaff) {
+async function actionFixture(kind, isStaff, { changeBeforeWrite = false } = {}) {
   const writes = [], f = authorityFixture();
   const existing = {
     id: "post-1", slug: "oak-build", title: "Oak build", body: "Build notes", authorId: "actor", sellerProfileId: "seller",
     status: "DRAFT", type: "STANDARD", publishedAt: null, updatedAt: new Date("2026-12-08T00:00:00Z"),
     tags: [], featuredListingIds: [], coverImageUrl: null, videoUrl: null, materialDisclosure: null, excerpt: null, metaDescription: null,
   };
+  function changePost() { existing.updatedAt = new Date(existing.updatedAt.getTime() + 1); }
   const tx = { blogPost: {
     create: async ({ data }) => { writes.push(data); return { ...existing, ...data }; },
-    updateMany: async ({ data }) => { writes.push(data); return { count: 1 }; },
+    updateMany: async ({ where, data }) => {
+      if (changeBeforeWrite) changePost();
+      if (where.updatedAt?.getTime() !== existing.updatedAt.getTime()) return { count: 0 };
+      writes.push(data);
+      return { count: 1 };
+    },
     findUnique: async () => existing,
   } };
   const signal = (kind, href) => { throw Object.assign(new Error(kind), { kind, href }); };
@@ -181,13 +187,19 @@ async function actionFixture(kind, isStaff) {
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }), blogCreateRatelimit: {}, blogDraftRatelimit: {}, blogStatusRatelimit: {} },
     "@/lib/profanity": { containsProfanity: () => ({ flagged: false, matches: [] }) },
     "@/lib/blogFeaturedListingAccess": { verifiedBlogFeaturedListingIds: f.verify, listingsWithCovers: async (_actor, rows) => rows },
-    "@/lib/db": { prisma: { blogPost: { findUnique: async () => kind === "create" ? null : existing }, $transaction: async callback => callback(tx) } },
+    "@/lib/db": { prisma: {
+      blogPost: {
+        findUnique: async ({ select }) => kind === "create" ? null
+          : Object.fromEntries(Object.keys(select).map(key => [key, existing[key]])),
+      },
+      $transaction: async callback => callback(tx),
+    } },
     "@/lib/directUploadLifecycle": { syncBlogPostDirectUploadReferences: async () => {} },
   }).default;
   const tree = await page({ params: Promise.resolve({ id: existing.id }) });
   const action = nodes(tree).find(node => node.type === "blog-form").props.action;
   return {
-    writes, reads: f.reads,
+    writes, reads: f.reads, changePost,
     async submit(selected) {
       const data = new FormData();
       for (const [key, value] of Object.entries({ title: "Oak build", body: "Build notes", type: "STANDARD", status: "DRAFT" })) data.set(key, value);
@@ -196,6 +208,19 @@ async function actionFixture(kind, isStaff) {
     },
   };
 }
+test("an old blog tab cannot overwrite edits saved since opening", async () => {
+  const f = await actionFixture("edit", false);
+  f.changePost();
+  assert.match((await f.submit([])).error, /changed after you opened/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("a competing edit after the submit read still prevents the conditional write", async () => {
+  const f = await actionFixture("edit", false, { changeBeforeWrite: true });
+  assert.match((await f.submit([])).error, /changed while saving/);
+  assert.deepEqual(f.writes, []);
+});
+
 for (const kind of ["create", "edit"]) {
   for (const isStaff of [false, true]) {
     const role = isStaff ? "staff" : "maker";

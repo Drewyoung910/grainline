@@ -22,6 +22,7 @@ import {
   filterShippoRatesForCheckout,
   resolveSellerCheckoutShippingPolicy,
   safeFallbackShippingCents,
+  SELLER_BACKUP_CARRIER,
   type NormalizedCheckoutShippoRate,
   type SellerConfiguredShippingRate,
 } from "@/lib/shippingQuoteState";
@@ -177,6 +178,7 @@ function pickupRate({
 
 function sellerConfiguredRate({
   rate,
+  backup,
   currency,
   contextId,
   buyerId,
@@ -184,17 +186,19 @@ function sellerConfiguredRate({
   ...destination
 }: {
   rate: Omit<SellerConfiguredShippingRate, "objectId"> & { objectId: string };
+  backup: boolean;
   currency: string;
   contextId: string;
   buyerId: string;
   subjectHash: string;
 } & SignedRateDestination) {
+  const carrier = backup ? SELLER_BACKUP_CARRIER : rate.carrier;
   const { token, expiresAt } = signRate({
     objectId: rate.objectId,
     amountCents: rate.amountCents,
     currency,
     displayName: rate.label,
-    carrier: rate.carrier,
+    carrier,
     estDays: null,
     contextId,
     buyerId,
@@ -204,6 +208,7 @@ function sellerConfiguredRate({
 
   return {
     ...rate,
+    carrier,
     currency,
     estDays: null,
     taxBehavior: "exclusive" as const,
@@ -641,6 +646,7 @@ export async function POST(req: Request) {
         ReturnType<typeof sellerConfiguredRate> | ReturnType<typeof pickupRate>
       > = sellerShippingPolicy.configuredRate
         ? [sellerConfiguredRate({
+            backup: sellerShippingPolicy.useCalculatedShipping,
             rate: separate ? {
               ...sellerShippingPolicy.configuredRate,
               objectId: `quote-only:unit-v1:${sellerShippingPolicy.configuredRate.carrier}`,

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import ts from "typescript";
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 
 function loadRoute({
   authenticated = true,
@@ -33,6 +34,7 @@ function loadRoute({
         request.headers.get("x-cross-origin") === "1" ? {} : null
       ),
     },
+    "@/lib/renderedAccountPrecondition": renderedAccount,
     "@/lib/stockNotificationAccess": {
       subscribeOwnerStockNotification: async (userId, listingId) => {
         calls.subscribe.push({ userId, listingId });
@@ -57,9 +59,13 @@ function loadRoute({
 }
 
 function request(method, crossOrigin = false) {
+  const headers = new Headers({
+    [renderedAccount.RENDERED_ACCOUNT_HEADER]: "clerk_stock_owner",
+  });
+  if (crossOrigin) headers.set("x-cross-origin", "1");
   return new Request("http://localhost/api/listings/listing_1/notify", {
     method,
-    headers: crossOrigin ? { "x-cross-origin": "1" } : undefined,
+    headers,
   });
 }
 
@@ -108,4 +114,35 @@ test("stock notification DELETE is actor-bound and respects the mutation rate li
     userId: "stock_owner",
     listingId: "listing_1",
   }]);
+});
+
+test("a restock control rendered for another account cannot mutate the authenticated actor", async () => {
+  for (const method of ["POST", "DELETE"]) {
+    const stale = loadRoute();
+    const staleRequest = request(method);
+    staleRequest.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_previous_account");
+    const staleResponse = await stale.route[method](staleRequest, context);
+    assert.equal(staleResponse.status, 409);
+    assert.deepEqual(stale.calls, { subscribe: [], delete: [] });
+
+    const current = loadRoute();
+    const currentRequest = request(method);
+    currentRequest.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_stock_owner");
+    assert.equal((await current.route[method](currentRequest, context)).status, 200);
+    assert.equal(current.calls.subscribe.length + current.calls.delete.length, 1);
+  }
+});
+
+test("the rendered-account precondition requires the exact current account", () => {
+  const missing = request("POST");
+  missing.headers.delete(renderedAccount.RENDERED_ACCOUNT_HEADER);
+  assert.equal(renderedAccount.renderedAccountIsCurrent(missing, "clerk_stock_owner"), false);
+
+  const current = request("POST");
+  current.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_stock_owner");
+  assert.equal(renderedAccount.renderedAccountIsCurrent(current, "clerk_stock_owner"), true);
+
+  const stale = request("POST");
+  stale.headers.set(renderedAccount.RENDERED_ACCOUNT_HEADER, "clerk_previous_account");
+  assert.equal(renderedAccount.renderedAccountIsCurrent(stale, "clerk_stock_owner"), false);
 });

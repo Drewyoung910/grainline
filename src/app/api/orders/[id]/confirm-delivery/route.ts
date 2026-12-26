@@ -21,7 +21,7 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
       );
     case "refunded":
       return privateJson(
-        { error: "Refunded orders cannot be confirmed received." },
+        { error: "You can’t confirm receipt because of this order’s refund status. If you received the item, contact support." },
         { status: 400 },
       );
     case "open_dispute":
@@ -37,6 +37,7 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
         { status: HTTP_STATUS.CONFLICT },
       );
     case "seller_deauthorized":
+    case "label_claim_active":
     case "label_purchased":
     case "buyer_data_purged":
       throw new TypeError("Buyer receipt returned a seller-only conflict reason");

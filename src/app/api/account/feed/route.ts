@@ -196,17 +196,6 @@ export async function GET(req: NextRequest) {
     sellerCardsById.has(broadcast.sellerProfileId)
   ));
 
-  // Build saved-state lookups so the cards can render with the right
-  // heart/bookmark fill. Two parallel queries scoped to just the listing
-  // and blog post ids in this feed page — cheap, indexed lookups.
-  const listingIds = visibleListings.map((l) => l.id);
-  const blogPostIds = visibleBlogPosts.map((b) => b.id);
-  const [favoritedListingIds, savedBlogPosts] = await Promise.all([
-    ownerFavoriteListingIds(me.id, listingIds),
-    ownerSavedBlogPostIdRows(me.id, blogPostIds),
-  ]);
-  const savedBlogPostIds = new Set(savedBlogPosts.map((s) => s.blogPostId));
-
   const merged: FeedItem[] = [
     ...visibleListings.map((l): FeedItem => ({
       kind: "listing",
@@ -219,7 +208,6 @@ export async function GET(req: NextRequest) {
       sellerName: sellerCardsById.get(l.sellerId)!.displayName,
       sellerProfileId: l.sellerId,
       guildLevel: sellerCardsById.get(l.sellerId)!.guildLevel,
-      isSaved: favoritedListingIds.has(l.id),
     })),
     ...visibleBlogPosts.map((b): FeedItem => ({
       kind: "blog",
@@ -233,7 +221,6 @@ export async function GET(req: NextRequest) {
       sellerProfileId: b.sellerProfileId ?? "",
       guildLevel: sellerCardsById.get(b.sellerProfileId!)!.guildLevel,
       publishedAt: (b.publishedAt ?? new Date(0)).toISOString(),
-      isSaved: savedBlogPostIds.has(b.id),
     })),
     ...visibleBroadcasts.map((br): FeedItem => ({
       kind: "broadcast",
@@ -250,7 +237,26 @@ export async function GET(req: NextRequest) {
     .filter((item) => !parsedCursor || isAccountFeedItemAfterCursor(item, parsedCursor));
 
   const hasMore = merged.length > limit;
-  const pageItems = merged.slice(0, limit);
+  const page = merged.slice(0, limit);
+  // The extra merged row exists only to establish hasMore. Resolve the
+  // viewer's saved state for cards that will actually be returned, not for a
+  // discarded lookahead or a row displaced by a newer item of another kind.
+  const listingIds = page.flatMap((item) => item.kind === "listing" && item.id ? [item.id] : []);
+  const blogPostIds = page.flatMap((item) => item.kind === "blog" && item.id ? [item.id] : []);
+  const [favoritedListingIds, savedBlogPosts] = await Promise.all([
+    ownerFavoriteListingIds(me.id, listingIds),
+    ownerSavedBlogPostIdRows(me.id, blogPostIds),
+  ]);
+  const savedBlogPostIds = new Set(savedBlogPosts.map((saved) => saved.blogPostId));
+  const pageItems = page.map((item): FeedItem => {
+    if (item.kind === "listing") {
+      return { ...item, isSaved: item.id ? favoritedListingIds.has(item.id) : false };
+    }
+    if (item.kind === "blog") {
+      return { ...item, isSaved: item.id ? savedBlogPostIds.has(item.id) : false };
+    }
+    return item;
+  });
   const nextCursor = hasMore && pageItems.length > 0 ? buildAccountFeedCursor(pageItems[pageItems.length - 1]) : null;
 
   // Following someone with nothing new in the last 90 days is a different

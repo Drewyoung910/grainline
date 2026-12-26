@@ -50,7 +50,7 @@ describe("order payment presentation", () => {
     );
     assert.match(
       salesDetail,
-      /refundProcessing[\s\S]*?Stripe is still processing this refund\. It is not final yet\.[\s\S]*?This amount has been deducted from your Stripe balance\./,
+      /refundProcessing[\s\S]*?Stripe is still processing this refund\. It is not final yet\.[\s\S]*?Check your Stripe balance/,
     );
     assert.match(
       salesDetail,

@@ -85,6 +85,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "@/lib/caseMessagingState": await import("../src/lib/caseMessagingState.ts"),
     "@/lib/caseLabels": await import("../src/lib/caseLabels.ts"),
     "@/components/CaseReplyBox": { default: () => "Write a reply" },
+    "@/components/OpenCaseForm": { default: () => "Open case fixture" },
     "@/components/CaseUnderReview": {
       default: loadWithStubs(
         source("src/components/CaseUnderReview.tsx"),
@@ -255,6 +256,27 @@ test("non-purchased terminal labels still do not offer purchase", () => {
   assert.equal(labelHtml(null, false, null, "DELIVERED"), "");
 });
 
+test("buyer sees a paused handoff and retains Case access on a deauthorized pending order", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+  const pending = { fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null };
+  const ordinary = await detail("buyer", order(pending));
+  assert.match(ordinary.html, /Your maker is on it/);
+  assert.doesNotMatch(ordinary.html, /Open case fixture/);
+  for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
+    const paused = order({ ...pending, fulfillmentMethod, deauthorizedCaseAccess: true, reviewNeeded: true });
+    const { html, timelineHtml } = await detail("buyer", paused);
+    assert.match(html, /Fulfillment is paused/);
+    assert.match(html, /Open case fixture/);
+    assert.doesNotMatch(html, /Preparing|Your maker is on it|Estimated delivery:/);
+    assert.doesNotMatch(timelineHtml, /Ships in|Ready for pickup/);
+  }
+  const refunded = await detail("buyer", order({
+    ...pending, deauthorizedCaseAccess: true, sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500,
+  }), undefined, { amountCents: 5500, currency: "usd", status: "pending" });
+  assert.match(refunded.html, /Refund processing/);
+  assert.doesNotMatch(refunded.html, /Fulfillment is paused|Open case fixture/);
+});
+
 test("both participants see the pending full refund without premature fulfillment prompts", async () => {
   for (const kind of ["seller", "buyer"]) {
     const fixture = order({
@@ -270,6 +292,17 @@ test("both participants see the pending full refund without premature fulfillmen
     assert.match(done.html, /Fully refunded/);
     assert.doesNotMatch(done.html, /On hold|Fulfillment actions/);
   }
+});
+
+test("a refund receipt alone does not establish how much was taken from the maker", async () => {
+  const fixture = order({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 500 });
+  const { html } = await detail("seller", fixture, null, {
+    amountCents: 500, currency: "usd", status: "succeeded",
+  });
+  assert.match(html, /Refund issued/);
+  assert.match(html, /\$5\.00/);
+  assert.doesNotMatch(html, /deducted from your Stripe balance/);
+  assert.match(html, /Check your Stripe balance/);
 });
 
 test("one successful refund cannot settle a different order amount", async () => {
@@ -386,6 +419,23 @@ test("a refund review pauses fulfillment without hiding an existing case or its 
     assert.match(html, /Escalate to Staff/);
     assert.doesNotMatch(html, /Fulfillment actions|Mark Resolved|Write a reply|Net total/);
   }
+});
+
+test("a purchased label under refund review cannot be reprinted or replaced with manual tracking before dispatch", async () => {
+  const render = async (changes = {}) => (await detail("seller", order({
+    fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null,
+    labelStatus: "PURCHASED", labelCarrier: "UPS", labelTrackingNumber: "postage-receipt",
+    sellerRefundState: "RECORDED", sellerRefundAmountCents: 500, reviewNeeded: true,
+    ...changes,
+  }), null, { status: "succeeded", amountCents: 500, currency: "usd" })).html;
+  const held = await render();
+  assert.doesNotMatch(held, /Download Label|api\/orders\/order-fixture\/label|Enter tracking manually/);
+  assert.match(held, /Do not use this label/);
+  const released = await render({ reviewNeeded: false });
+  assert.match(released, /Download Label/);
+  assert.doesNotMatch(released, /Enter tracking manually|Do not use this label/);
+  assert.match(await render({ fulfillmentStatus: "SHIPPED", shippedAt: new Date("2026-11-05T12:00:00Z") }), /Download Label/);
+  assert.match(await render({ labelStatus: null, reviewNeeded: false }), /Enter tracking manually/);
 });
 
 test("held sales keep tracking without inviting the maker to print the original label", async () => {

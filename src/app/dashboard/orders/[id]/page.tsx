@@ -267,7 +267,10 @@ export default async function BuyerOrderDetailPage({
     paymentState,
   });
 
-  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  const fulfillmentStopped = deauthorizedPendingCaseAccess || refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  const buyerStatus = deauthorizedPendingCaseAccess
+    ? "On hold"
+    : fulfillmentStatusLabel(status, { audience: "buyer" });
   const caseOpen =
     activeCase &&
     (activeCase.status === "OPEN" ||
@@ -318,7 +321,7 @@ export default async function BuyerOrderDetailPage({
           <Badge>
             {refundHold ? "On hold" : suppressActiveFulfillment
               ? orderPaymentPresentationLabel(paymentState, conflict)
-              : fulfillmentStatusLabel(status, { audience: "buyer" })}
+              : buyerStatus}
           </Badge>
         </div>
       </header>
@@ -329,7 +332,9 @@ export default async function BuyerOrderDetailPage({
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
-          `${fulfillmentStatusLabel(status, { audience: "buyer" })}. This order has an open case.`
+          `${buyerStatus}. This order has an open case.`
+        ) : deauthorizedPendingCaseAccess ? (
+          "Fulfillment is paused. Contact support for help with this order."
         ) : (
           <>
             {status === "PENDING" && "It's in the workshop. Your maker is on it."}
@@ -664,7 +669,7 @@ export default async function BuyerOrderDetailPage({
 
       {/* ── Case section ── */}
       {activeCase && caseMessageHistory ? (
-        <section className="card-section space-y-0">
+        <section id="case-thread" className="scroll-mt-28 card-section space-y-0">
           <div className="flex items-center gap-3 border-b border-neutral-100 bg-white px-4 py-3">
             <div className="text-sm font-semibold">Case</div>
             <CaseStatusBadge status={activeCase.status} />

@@ -18,7 +18,7 @@ import {
 } from "@/lib/email";
 import {
   GUILD_MASTER_REQUIREMENTS,
-  getFreshSellerMetrics,
+  calculateSellerMetrics,
   meetsGuildMasterRequirements,
   metricsPeriodStart,
   type SellerMetricsResult,
@@ -517,12 +517,10 @@ async function approveGuildMaster(_prevState: unknown, formData: FormData): Prom
     return { ok: false, error: "This seller account is suspended or deleted. Resolve the account state before approval." };
   }
 
-  const cachedMetrics = verification.sellerProfile.sellerMetrics;
   let metrics: SellerMetricsResult;
   try {
-    metrics = cachedMetrics && isSellerMetricsFresh(cachedMetrics)
-      ? cachedMetricsToResult(verification.sellerProfileId, cachedMetrics)
-      : await getFreshSellerMetrics(verification.sellerProfileId);
+    // A new case, refund or review can change eligibility while the preview is cached.
+    metrics = await calculateSellerMetrics(verification.sellerProfileId);
   } catch (error) {
     Sentry.captureException(error, {
       level: "warning",
@@ -1146,7 +1144,7 @@ export default async function AdminVerificationPage({
                       ))}
                     </div>
                     <p className="text-[10px] text-indigo-500 pt-1">
-                      Metrics calculated <LocalDate date={m.calculatedAt} dateOnly /> · {m.periodMonths}-month period · valid for {Math.round(SELLER_METRICS_MAX_AGE_MS / (24 * 60 * 60 * 1000))} days
+                      Metrics calculated <LocalDate date={m.calculatedAt} dateOnly /> · {m.periodMonths}-month period · preview shown for up to {Math.round(SELLER_METRICS_MAX_AGE_MS / (24 * 60 * 60 * 1000))} days. Approval checks current metrics again.
                     </p>
                   </div>
                 ) : (
