@@ -643,7 +643,7 @@ function parseVariantGroups(value: unknown) {
     : Object.freeze(groups as Array<NonNullable<(typeof groups)[number]>>);
 }
 
-async function readListingOwnerEditor(
+export async function readListingOwnerEditor(
   client: ListingOwnerClient,
   listingId: string,
 ): Promise<ListingOwnerEditorState | null> {

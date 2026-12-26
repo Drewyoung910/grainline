@@ -17,6 +17,7 @@ import {
   withdrawReviewBlockReason,
 } from "@/lib/listingActionState";
 import { backfillEmptyAltTexts } from "@/lib/photoAltTextBackfill";
+import { planPhotoAltTextBackfill } from "@/lib/photoAltTextBackfillState";
 import { maybeGrantFoundingMaker } from "@/lib/foundingMaker";
 import { sendFirstListingCongratsIfFirst } from "@/lib/firstListingEmail";
 import { expireOpenCheckoutSessionsForListing } from "@/lib/checkoutSessionExpiry";
@@ -38,8 +39,9 @@ import { applyVersionBoundListingAiReviewTransition } from "@/lib/listingAiRevie
 
 const customOrderReadyWarning = "Listing is live, but the buyer was not notified. Contact support; delivery is safe to retry.";
 
+type PhotoFill = { id: string; altText: string };
 type PublishListingResult =
-  | { status: "ACTIVE" | "PENDING_REVIEW"; warning?: string }
+  | { status: "ACTIVE" | "PENDING_REVIEW"; warning?: string; photoFills?: PhotoFill[] }
   | { error: string };
 async function findOwnedListing(
   listingId: string,
@@ -336,6 +338,7 @@ export async function publishListingAction(listingId: string, expectedRevision?:
 
   let committed: "ACTIVE" | "PENDING_REVIEW" | undefined;
   let warning: string | undefined;
+  let photoFills: PhotoFill[] | undefined;
 
   try {
     const listingCount = sellerReview.publishReviewListingCount;
@@ -455,6 +458,11 @@ export async function publishListingAction(listingId: string, expectedRevision?:
         "listing_publish_alt_text_backfill",
         () => backfillEmptyAltTexts(listing.seller.userId, listing.id, aiResult.altTexts, reviewedImageUrls),
       );
+      if (expectedRevision !== undefined && aiResult.altTexts?.length) {
+        // Only the editor needs this receipt if a later step leaves it open.
+        photoFills = planPhotoAltTextBackfill([...listing.photos], aiResult.altTexts, reviewedImageUrls)
+          .map(({ id, altText }) => ({ id, altText }));
+      }
       if (listing.isPrivate && listing.reservedForUserId && listing.customOrderConversationId) {
         try {
           const readyLink = await sendCustomOrderReadyLink({
@@ -485,7 +493,7 @@ export async function publishListingAction(listingId: string, expectedRevision?:
       if (shouldNotifyFollowers && !listing.isPrivate) {
         queueFollowerFanoutForActiveListing(listing);
       }
-      return { status: "ACTIVE", ...(warning ? { warning } : {}) };
+      return { status: "ACTIVE", ...(warning ? { warning, ...(photoFills ? { photoFills } : {}) } : {}) };
     }
   } catch (error) {
     logServerError(error, {
@@ -496,6 +504,7 @@ export async function publishListingAction(listingId: string, expectedRevision?:
     if (committed) {
       return {
         status: committed,
+        ...(photoFills ? { photoFills } : {}),
         warning: warning ?? (committed === "ACTIVE"
           ? "Listing is live. Some follow-up steps could not be confirmed. Check the listing before taking further action."
           : "Listing is awaiting staff review. No need to resubmit."),
