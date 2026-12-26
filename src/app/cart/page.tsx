@@ -17,6 +17,7 @@ import ShippingAddressForm from "@/components/ShippingAddressForm";
 import ShippingRateSelector from "@/components/ShippingRateSelector";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 import {
+  anonymousCartLineKey,
   anonymousLineStock,
   canRestoreAnonymousCartItem,
   clearAnonymousCart,
@@ -306,6 +307,7 @@ async function mergeAnonymousCartIntoAccount(
   mergedCount: number;
   rejectedCount: number;
   retryableFailure: boolean;
+  remainingItems: AnonymousCartItem[];
   errors: string[];
 }> {
   let adjusted = false;
@@ -511,7 +513,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     (itemId, quantity, expected) => setQuantity(itemId, quantity, expected),
   );
   const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | { message: string; retry: AnonymousCartItem[] } | null>(null);
   // Set when the cart itself could not be read, so an empty list means
   // "unknown" rather than "your cart is empty".
   const [cartLoadFailed, setCartLoadFailed] = React.useState(false);
@@ -1047,7 +1049,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
-  async function load(mode: "refresh" | "restore" = "refresh") {
+  async function load(mode: "refresh" | "restore" = "refresh", retry?: AnonymousCartItem[]) {
     if (!routeActiveRef.current) return;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
@@ -1079,26 +1081,30 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       applyCheckoutAvailability(data);
 
-      // A guest restore may have committed even if its reply was lost.
+      // A lost reply may already be reflected in the account. Only retry
+      // missing options that still match the failed attempt in this browser.
+      function missing(saved: AnonymousCartItem[], account: CartItem[]) {
+        if (!Array.isArray(account)) throw new Error("We couldn't verify your cart.");
+        const present = new Set(account.map(item =>
+          anonymousCartLineKey(item.listing.id, item.selectedVariantOptionIds),
+        ));
+        const local = new Map(readAnonymousCartItems().map(item => [item.lineKey, item]));
+        return saved.filter(item => {
+          const current = local.get(item.lineKey);
+          return current && current.addedAt === item.addedAt
+            && current.quantity === item.quantity && !present.has(item.lineKey);
+        });
+      }
+      const toRestore = retry ? missing(retry, data.items) : anonymousItems;
       // Refreshing after removal or payment must never add that line back.
-      if (mode === "restore" && anonymousItems.length > 0) {
-        const mergeResult = await mergeAnonymousCartIntoAccount(viewerId, anonymousItems, isStale);
+      if (mode === "restore" && toRestore.length > 0) {
+        const mergeResult = await mergeAnonymousCartIntoAccount(viewerId, toRestore, isStale);
         // A restore already sent may have committed even after this load
         // became obsolete. Notify counts, but don't overwrite the new page.
         if (mergeResult.mergedCount > 0 || mergeResult.rejectedCount > 0) {
           notifyCartUpdated();
         }
         if (isStale()) return;
-        if (mergeResult.retryableFailure) {
-          setError(
-            mergeResult.errors[0] ??
-              "Saved cart items could not be restored right now.",
-          );
-        } else if (mergeResult.rejectedCount > 0) {
-          setError(mergeResult.errors.join(" "));
-        } else if (mergeResult.adjusted) {
-          setError("Some quantities changed to match available stock or your account cart. Check them before paying.");
-        }
         const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
         if (!refreshed.ok) {
           const data = await refreshed.json().catch(() => ({}));
@@ -1106,6 +1112,15 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         }
         const refreshedData = await refreshed.json();
         if (isStale()) return;
+        if (mergeResult.retryableFailure) {
+          const message = mergeResult.errors[0] ?? "Saved cart items could not be restored right now.";
+          const pending = missing(mergeResult.remainingItems, refreshedData.items);
+          setError(pending.length ? { message, retry: pending } : message);
+        } else if (mergeResult.rejectedCount > 0) {
+          setError(mergeResult.errors.join(" "));
+        } else if (mergeResult.adjusted) {
+          setError("Some quantities changed to match available stock or your account cart. Check them before paying.");
+        }
         applyCheckoutAvailability(refreshedData);
         setItems(refreshedData.items || []);
         return;
@@ -1115,8 +1130,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setItems(data.items || []);
     } catch (e) {
       if (isStale()) return;
-      setError((e as Error).message || "Failed to load cart");
-      setCartLoadFailed(true);
+      const message = (e as Error).message || "Failed to load cart";
+      setError(retry ? { message, retry } : message);
+      setCartLoadFailed(!retry);
     } finally {
       if (!isStale()) {
         setLoading(false);
@@ -2081,7 +2097,17 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
         >
-          {error}
+          {typeof error === "string" ? error : (
+            <>
+              {error.message}
+              {step === "review" && !heldCheckout && (
+                <button type="button" className="btn btn-secondary ml-2" disabled={cartBusy}
+                  onClick={() => void load("restore", error.retry)}>
+                  Try again
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
 

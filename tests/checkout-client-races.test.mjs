@@ -93,12 +93,13 @@ function creationFixture(kind, response, ports = {}) {
 const readySession = () => ({ ok: true, json: async () => ({ clientSecret: "cs_fixture_secret_fixture", sessionId: "cs_fixture" }) });
 
 import { checkoutViewerHeaders } from "../src/lib/checkoutRequest.ts";
+import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
 
 function cartLoadFixture(response, ports = {}) {
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args]);
   const scope = {
-    checkoutViewerHeaders, viewerId: "viewer",
+    checkoutViewerHeaders, anonymousCartLineKey, viewerId: "viewer",
     loadRequestRef: { current: 0 }, routeActiveRef: { current: true },
     setLoading: record("loading"), setError: record("error"), setCartLoadFailed: record("failed"),
     setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
@@ -215,12 +216,12 @@ test("cart lifetime cleanup invalidates an old load even if effects immediately 
   stop();
 });
 
-test("the current saved-cart restore still reports retryable errors and reads the confirmed account cart", async () => {
+test("browser cleanup failure reports the error without retrying a confirmed restore", async () => {
   let responses = 0;
-  const restored = { items: [{ id: "restored-line" }], checkoutAvailability: { newCheckoutEnabled: true } };
+  const restored = { items: [{ id: "restored-line", listing: { id: "oak" } }], checkoutAvailability: { newCheckoutEnabled: true } };
   const f = cartLoadFixture(() => ({ ok: true, json: async () => ++responses === 1 ? { items: [] } : restored }), {
     readAnonymousCartItems: () => [{ id: "saved-line" }],
-    mergeAnonymousCartIntoAccount: async () => ({ mergedCount: 1, rejectedCount: 0, retryableFailure: true, errors: ["Some pieces need another try"] }),
+    mergeAnonymousCartIntoAccount: async () => ({ mergedCount: 1, rejectedCount: 0, retryableFailure: true, remainingItems: [], errors: ["Some pieces need another try"] }),
   });
   await f.load("restore");
   assert.equal(f.calls.filter(([name]) => name === "fetch").length, 2);
@@ -229,8 +230,45 @@ test("the current saved-cart restore still reports retryable errors and reads th
   assert.deepEqual(f.calls.slice(-2), [["loading", false], ["loaded", true]]);
 });
 
+test("explicit restore retry only sends unchanged missing options from the failed attempt", async () => {
+  const line = (option) => ({
+    lineKey: "oak:" + option, listingId: "oak", selectedVariantOptionIds: [option], quantity: 1, addedAt: 1,
+  });
+  const saved = ["a", "b", "c", "d", "e", "f"].map(line);
+  const inCart = (option) => ({ listing: { id: "oak" }, selectedVariantOptionIds: [option] });
+  let local = saved;
+  const account = [inCart("a")];
+  const attempts = [];
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items: account }) }), {
+    readAnonymousCartItems: () => local,
+    mergeAnonymousCartIntoAccount: async (_viewer, items) => {
+      attempts.push(items);
+      return attempts.length === 1
+        ? { retryableFailure: true, errors: ["Restore unconfirmed"], remainingItems: saved }
+        : { mergedCount: 1, errors: [], remainingItems: [] };
+    },
+  });
+  await f.load("restore");
+  const alert = f.calls.filter(([key]) => key === "error").at(-1)[1];
+  assert.equal(alert.message, "Restore unconfirmed");
+  assert.deepEqual(alert.retry, saved.slice(1));
+  account.push(inCart("b"));
+  local = [saved[0], saved[1], { ...saved[2], quantity: 2 }, { ...saved[3], addedAt: 2 }, saved[5], line("new")];
+  await f.load("restore", alert.retry);
+  assert.deepEqual(attempts, [saved, [saved[5]]]);
+  assert.equal(f.calls.filter(([key]) => key === "error").at(-1)[1], null);
+});
+
+test("a failed retry read never broadens the next retry to all browser items", async () => {
+  const retry = [{ lineKey: "oak:", listingId: "oak", quantity: 1, addedAt: 1 }];
+  const f = cartLoadFixture(() => { throw new Error("Offline"); });
+  await f.load("restore", retry);
+  const alert = f.calls.filter(([key]) => key === "error").at(-1)[1];
+  assert.deepEqual(alert, { message: "Offline", retry });
+});
+
 test("refreshing after removal or payment cannot recreate a guest line whose restore reply was lost", async () => {
-  const saved = { id: "saved-line", quantity: 2 };
+  const saved = { id: "saved-line", listing: { id: "oak" }, lineKey: "oak:", quantity: 2 };
   let account = [];
   let attempts = 0;
   const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items: account }) }), {
@@ -238,11 +276,12 @@ test("refreshing after removal or payment cannot recreate a guest line whose res
     mergeAnonymousCartIntoAccount: async () => {
       attempts++;
       account = [saved];
-      return { mergedCount: 0, rejectedCount: 0, retryableFailure: true, errors: ["Restore unconfirmed"] };
+      return { mergedCount: 0, rejectedCount: 0, retryableFailure: true, remainingItems: [saved], errors: ["Restore unconfirmed"] };
     },
   });
   await f.load("restore");
   assert.deepEqual(account, [saved]);
+  assert.equal(f.calls.filter(([key]) => key === "error").at(-1)[1], "Restore unconfirmed");
   account = [];
   await f.load();
   assert.equal(attempts, 1);
