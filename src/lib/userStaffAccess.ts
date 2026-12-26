@@ -14,6 +14,30 @@ export type UserStaffDirectoryRow = {
   sellerDisplayName: string | null;
 };
 
+export type UserStaffSellerTimeline = {
+  sellerProfileId: string;
+  displayName: string;
+  accountCreatedAt: Date;
+  shopCreatedAt: Date;
+  firstListingAt: Date | null;
+  latestListingAt: Date | null;
+  listingCount: bigint;
+  activePublicListingCount: bigint;
+  firstPaidAt: Date | null;
+  latestPaidAt: Date | null;
+  paidOrderCount: bigint;
+  firstShippedAt: Date | null;
+  firstPickupReadyAt: Date | null;
+  retainedProfileViews: bigint;
+  firstRetainedViewDay: Date | null;
+  latestRetainedViewDay: Date | null;
+  chargesEnabled: boolean;
+  vacationMode: boolean;
+  acceptingNewOrders: boolean;
+  allowLocalPickup: boolean;
+  hasFlatRateShipping: boolean;
+};
+
 export type UserStaffEmailTarget = {
   id: string;
   name: string | null;
@@ -95,6 +119,42 @@ function validBanTarget(row: UserStaffBanTarget | undefined): row is UserStaffBa
   );
 }
 
+function validCount(value: unknown): value is bigint {
+  return typeof value === "bigint"
+    && value >= 0n
+    && value <= BigInt(Number.MAX_SAFE_INTEGER);
+}
+
+function validSellerTimeline(
+  row: UserStaffSellerTimeline | undefined,
+): row is UserStaffSellerTimeline {
+  return Boolean(
+    row
+    && typeof row.sellerProfileId === "string"
+    && typeof row.displayName === "string"
+    && row.accountCreatedAt instanceof Date
+    && row.shopCreatedAt instanceof Date
+    && optionalDate(row.firstListingAt)
+    && optionalDate(row.latestListingAt)
+    && validCount(row.listingCount)
+    && validCount(row.activePublicListingCount)
+    && row.activePublicListingCount <= row.listingCount
+    && optionalDate(row.firstPaidAt)
+    && optionalDate(row.latestPaidAt)
+    && validCount(row.paidOrderCount)
+    && optionalDate(row.firstShippedAt)
+    && optionalDate(row.firstPickupReadyAt)
+    && validCount(row.retainedProfileViews)
+    && optionalDate(row.firstRetainedViewDay)
+    && optionalDate(row.latestRetainedViewDay)
+    && typeof row.chargesEnabled === "boolean"
+    && typeof row.vacationMode === "boolean"
+    && typeof row.acceptingNewOrders === "boolean"
+    && typeof row.allowLocalPickup === "boolean"
+    && typeof row.hasFlatRateShipping === "boolean",
+  );
+}
+
 export async function userStaffDirectoryCount(
   client: UserStaffClient,
   input: { actorId: string; query: string },
@@ -141,6 +201,22 @@ export async function userStaffDirectoryPage(
     throw new Error("User staff directory authority returned an invalid result");
   }
   return rows;
+}
+
+export async function userStaffSellerTimeline(
+  client: UserStaffClient,
+  input: { actorId: string; targetUserId: string },
+) {
+  const rows = await client.$queryRaw<UserStaffSellerTimeline[]>`
+    SELECT * FROM public.grainline_user_staff_seller_timeline(
+      ${input.actorId}::text,
+      ${input.targetUserId}::text
+    )
+  `;
+  if (rows.length > 1 || (rows[0] && !validSellerTimeline(rows[0]))) {
+    throw new Error("User staff seller timeline authority returned an invalid result");
+  }
+  return rows[0] ?? null;
 }
 
 export async function userStaffExactEmailTarget(

@@ -107,7 +107,7 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, searches = async () => ({ state: "disabled" }), stats, read, support, coverage, mapCoverage, workload = async () => ({ state: "disabled" }), connect = async () => null, retries = async () => null, disputes = async () => null, packages = false, checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, activity = async () => ({ state: "unavailable" }), searches = async () => ({ state: "disabled" }), stats, read, support, coverage, mapCoverage, workload = async () => ({ state: "disabled" }), connect = async () => null, retries = async () => null, disputes = async () => null, packages = false, checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
@@ -144,6 +144,10 @@ async function render({ access = true, searches = async () => ({ state: "disable
     "@/lib/adminMarketplaceSummary": { readShopCohorts: async (id) => {
       calls.push(id);
       return read(id);
+    } },
+    "@/lib/adminMarketplaceActivity": { readMarketplaceActivity: async (id) => {
+      calls.push(["activity", id]);
+      return activity(id);
     } },
   }).default;
   return { html: renderToStaticMarkup(await Page({ searchParams: Promise.resolve(search) })), calls };
@@ -194,6 +198,37 @@ test("report navigation reaches exactly the rendered sections without loading ca
       }
     }
   }
+});
+
+test("marketplace activity keeps independent windows and current cart state explicit", async t => {
+  const { read } = fixture(t);
+  const { html } = await render({
+    read,
+    stats: { measuredAt: "2026-12-13T03:04:00Z", members: 30, makers: 17 },
+    activity: async () => ({ state: "available", data: {
+      windowStart: new Date("2026-11-14T00:00:00Z"),
+      windowEnd: new Date("2026-12-13T12:00:00Z"),
+      profileViews: 21,
+      listingViews: 80,
+      listingClicks: 15,
+      currentCarts: 4,
+      currentCartLines: 6,
+      currentCartUnits: 8,
+      currentCartLinesOlder24h: 3,
+      checkoutAttempts: 5,
+      checkoutOpen: 1,
+      checkoutCompleted: 3,
+      checkoutRestored: 1,
+      paidSellerOrders: 3,
+      paidShops: 2,
+    } }),
+  });
+  assert.match(html, /Marketplace activity signals/u);
+  assert.match(html, /independent aggregate signals, not one shopper cohort/u);
+  assert.match(html, /Times a listing card was clicked across the site/u);
+  assert.match(html, /Seller checkout reservations[\s\S]*5[\s\S]*1 open · 3 completed · 1 released/u);
+  assert.match(html, /Carts right now[\s\S]*4[\s\S]*6 lines · 8 units · 3 lines older than 24 hours/u);
+  assert.doesNotMatch(html, /conversion rate/u);
 });
 
 test("checkout warnings show affected checks, last scheduled slot and gaps without implying a payment inventory", async () => {
@@ -377,7 +412,7 @@ test("admin report keeps zero, unknown, withheld and immature results distinct",
   const { html, calls } = await render({ read, stats: {
     measuredAt: "2026-12-09T00:01:12.000Z", members: 1234, makers: 0, fulfilledOrders: 25, pieces: -1,
   } });
-  assert.deepEqual(calls, ["ADMIN", "public", "admin-private",
+  assert.deepEqual(calls, ["ADMIN", "public", ["activity", "admin-private"], "admin-private",
     ["orders", "admin-private"], ["cases", "admin-private"], ["support", "admin-private"]]);
   assert.match(html, /Orders needing review<[^>]+><[^>]+>14</);
   assert.match(html, /Active cases<[^>]+><[^>]+>3</);

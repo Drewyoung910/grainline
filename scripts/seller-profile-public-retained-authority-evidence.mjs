@@ -9,7 +9,7 @@ import {
 const db = (file) => Object.freeze({ kind: "DIRECT_DATABASE_BEHAVIOR", files: Object.freeze([file]) });
 const composed = (...files) => Object.freeze({ kind: "COMPOSED_DATABASE_BEHAVIOR", files: Object.freeze(files) });
 
-// Exact Phase 0 evidence map for the 98 installed SellerProfile-reading
+// Exact Phase 0 evidence map for the 99 installed SellerProfile-reading
 // authorities executable by either the shared app runtime or staff-read role.
 // Every retained callable authority has PostgreSQL behavior evidence.
 export const SELLER_PROFILE_RETAINED_AUTHORITY_EVIDENCE = Object.freeze({
@@ -118,6 +118,8 @@ export const SELLER_PROFILE_RETAINED_AUTHORITY_EVIDENCE = Object.freeze({
   'grainline_user_owner_broadcast_follower_page(text,text,integer,boolean)': db('tests/user-follower-authorities-postgres.test.mjs'),
   'grainline_user_public_listing_favorite_counts(text[])': db('tests/user-follower-authorities-postgres.test.mjs'),
   'grainline_user_staff_directory_page(text,text,integer)': db('tests/user-staff-ban-authorities.test.mjs'),
+  'grainline_user_staff_seller_timeline(text,text)': db('tests/admin-seller-timeline.test.mjs'),
+  'grainline_staff_marketplace_activity(text)': db('tests/admin-marketplace-activity.test.mjs'),
 });
 
 const DATABASE_MARKER = /PGlite|pg\.Client|client\.query\(|database\.query\(|db\.query\(|await client\.query\(migration\.sql\)/u;

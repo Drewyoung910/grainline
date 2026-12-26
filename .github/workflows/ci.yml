@@ -143,6 +143,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mv prisma/migrations/20261222010000_prepare_admin_seller_timeline \
+            "$RUNNER_TEMP/admin-seller-timeline"
+          echo "ADMIN_SELLER_TIMELINE_MIGRATION_PATH=$RUNNER_TEMP/admin-seller-timeline/migration.sql" >> "$GITHUB_ENV"
+          mv prisma/migrations/20261222020000_prepare_admin_marketplace_activity \
+            "$RUNNER_TEMP/admin-marketplace-activity"
+          echo "ADMIN_MARKETPLACE_ACTIVITY_MIGRATION_PATH=$RUNNER_TEMP/admin-marketplace-activity/migration.sql" >> "$GITHUB_ENV"
           mv prisma/migrations/20261212020000_correct_seller_refund_queue "$RUNNER_TEMP/seller-refund-queue"
           mv prisma/migrations/20261212010000_prepare_usability_read_projections \
             "$RUNNER_TEMP/usability-read-projections"
@@ -7378,6 +7384,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mv "$RUNNER_TEMP/admin-seller-timeline" \
+            prisma/migrations/20261222010000_prepare_admin_seller_timeline
+          echo "ADMIN_SELLER_TIMELINE_MIGRATION_PATH=" >> "$GITHUB_ENV"
+          mv "$RUNNER_TEMP/admin-marketplace-activity" \
+            prisma/migrations/20261222020000_prepare_admin_marketplace_activity
+          echo "ADMIN_MARKETPLACE_ACTIVITY_MIGRATION_PATH=" >> "$GITHUB_ENV"
           mv "$RUNNER_TEMP/seller-refund-queue" prisma/migrations/20261212020000_correct_seller_refund_queue
           mv "$RUNNER_TEMP/usability-read-projections" \
             prisma/migrations/20261212010000_prepare_usability_read_projections

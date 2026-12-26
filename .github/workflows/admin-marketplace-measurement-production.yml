@@ -1,0 +1,343 @@
+name: Admin Marketplace Measurement Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      main_ci_run_id:
+        description: Successful full push CI run for that exact main commit
+        required: true
+        type: string
+      confirmation:
+        description: Type apply-reviewed-admin-marketplace-measurement
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Prepare staff seller and marketplace measurement
+    if: >-
+      github.repository == 'Drewyoung910/grainline' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      inputs.confirmation == 'apply-reviewed-admin-marketplace-measurement'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: Production
+    env:
+      MIGRATION_DB_ROLE: neondb_owner
+      PRODUCTION_MIGRATION_CONFIRM: run-reviewed-production-migrations-from-main
+      PRODUCTION_MIGRATION_DIRECT_URL_SHA256: ${{ vars.PRODUCTION_MIGRATION_DIRECT_URL_SHA256 }}
+      PRODUCTION_MIGRATION_RELEASE_COMMIT: ${{ inputs.release_commit }}
+      RUNTIME_DB_ROLE: grainline_app_runtime
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.2"
+          architecture: x64
+          check-latest: false
+          package-manager-cache: false
+          token: ""
+      - run: npm ci --ignore-scripts
+      - name: Verify exact main and completed CI before credential access
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+          REVIEWED_MAIN_CI_RUN_ID: ${{ inputs.main_ci_run_id }}
+        with:
+          script: |
+            const sha = process.env.REVIEWED_RELEASE_COMMIT;
+            const value = process.env.REVIEWED_MAIN_CI_RUN_ID;
+            if (!/^[0-9a-f]{40}$/.test(sha ?? '') || sha !== context.sha ||
+                !/^[1-9][0-9]{0,19}$/.test(value ?? '')) {
+              throw new Error('Admin measurement release binding drifted');
+            }
+            const runId = Number(value);
+            if (!Number.isSafeInteger(runId)) throw new Error('CI run id is unsafe');
+            const [{data: main}, {data: run}] = await Promise.all([
+              github.rest.repos.getBranch({...context.repo, branch: 'main'}),
+              github.rest.actions.getWorkflowRun({...context.repo, run_id: runId}),
+            ]);
+            if (main.commit.sha !== sha || run.name !== 'CI' ||
+                run.event !== 'push' || run.head_branch !== 'main' ||
+                run.head_sha !== sha || run.status !== 'completed' ||
+                run.conclusion !== 'success') {
+              throw new Error('Admin measurement main/CI readback drifted');
+            }
+      - name: Verify exact ordered migration sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d -print | LC_ALL=C sort | tail -n 1)"
+          test "$latest" = "prisma/migrations/20261222020000_prepare_admin_marketplace_activity"
+          echo "e5edec9a33e13cbc1fb4b97db745defca28d19fa9b483d8a079c96f888fd451d  prisma/migrations/20261222010000_prepare_admin_seller_timeline/migration.sql" \
+            | sha256sum --check --status
+          echo "5d40077ca93c6f475f715c3c814712f219a48c7f90264a46709f639b633958c8  prisma/migrations/20261222020000_prepare_admin_marketplace_activity/migration.sql" \
+            | sha256sum --check --status
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test \
+            tests/admin-seller-timeline.test.mjs \
+            tests/admin-marketplace-activity.test.mjs
+      - name: Verify owner connection boundary
+        run: node scripts/guard-production-migration-runner.mjs
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Capture restart state and unchanged table posture
+        id: preflight
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+        run: |
+          node --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          import {appendFileSync, writeFileSync} from 'node:fs';
+          import pg from 'pg';
+          const migrations = new Map([
+            ['20261222010000_prepare_admin_seller_timeline', 'e5edec9a33e13cbc1fb4b97db745defca28d19fa9b483d8a079c96f888fd451d'],
+            ['20261222020000_prepare_admin_marketplace_activity', '5d40077ca93c6f475f715c3c814712f219a48c7f90264a46709f639b633958c8'],
+          ]);
+          const client = new pg.Client({connectionString: process.env.DIRECT_URL});
+          const postureSql = `
+            SELECT relation.relname AS table_name,
+                   relation.relrowsecurity AS rls_enabled,
+                   relation.relforcerowsecurity AS force_enabled,
+                   relation.relacl::text AS table_acl,
+                   COALESCE((
+                     SELECT jsonb_agg(jsonb_build_object(
+                       'name', policy.polname,
+                       'command', policy.polcmd,
+                       'permissive', policy.polpermissive,
+                       'roles', policy.polroles::text,
+                       'using', pg_catalog.pg_get_expr(policy.polqual, policy.polrelid),
+                       'check', pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid)
+                     ) ORDER BY policy.polname)
+                       FROM pg_catalog.pg_policy AS policy
+                      WHERE policy.polrelid = relation.oid
+                   ), '[]'::jsonb) AS policies
+              FROM pg_catalog.pg_class AS relation
+             WHERE relation.oid = ANY(ARRAY[
+               'public."User"'::regclass,
+               'public."SellerProfile"'::regclass,
+               'public."Listing"'::regclass,
+               'public."Order"'::regclass,
+               'public."SellerProfileViewDaily"'::regclass,
+               'public."ListingViewDaily"'::regclass,
+               'public."CartItem"'::regclass,
+               'public."CheckoutStockReservation"'::regclass
+             ])
+             ORDER BY relation.relname`;
+          try {
+            await client.connect();
+            await client.query('BEGIN READ ONLY');
+            const ledger = await client.query(`SELECT migration_name, checksum, finished_at,
+              rolled_back_at, applied_steps_count FROM public._prisma_migrations
+              WHERE migration_name = ANY($1::text[]) ORDER BY migration_name`, [[...migrations.keys()]]);
+            const applied = new Set();
+            for (const row of ledger.rows) {
+              assert.equal(row.checksum, migrations.get(row.migration_name));
+              assert.ok(row.finished_at);
+              assert.equal(row.rolled_back_at, null);
+              assert.equal(Number(row.applied_steps_count), 1);
+              assert.ok(!applied.has(row.migration_name));
+              applied.add(row.migration_name);
+            }
+            const [timeline, activity] = [...migrations.keys()];
+            assert.ok(!applied.has(activity) || applied.has(timeline),
+              'marketplace activity cannot precede the seller timeline');
+            const posture = await client.query(postureSql);
+            assert.equal(posture.rows.length, 8);
+            writeFileSync(`${process.env.RUNNER_TEMP}/admin-measurement-pre.json`,
+              JSON.stringify(posture.rows), {mode: 0o600, flag: 'wx'});
+            appendFileSync(process.env.GITHUB_OUTPUT,
+              `applied=${[...migrations.keys()].filter((name) => applied.has(name)).join(',')}\n`);
+          } finally {
+            try { await client.query('ROLLBACK'); } catch {}
+            await client.end();
+          }
+          NODE
+      - name: Require exact reviewed held and target pending set
+        shell: bash
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          APPLIED_MIGRATIONS: ${{ steps.preflight.outputs.applied }}
+        run: |
+          set -euo pipefail
+          expected="20261130010000_correct_pending_order_case_eligibility,20261201010000_correct_seller_featured_listing_eligibility,20261202010000_prepare_order_seller_payout_ledger,20261202020000_prepare_user_clerk_lifecycle_sync"
+          for migration in \
+            20261222010000_prepare_admin_seller_timeline \
+            20261222020000_prepare_admin_marketplace_activity; do
+            if [[ ",$APPLIED_MIGRATIONS," != *",$migration,"* ]]; then
+              expected="$expected,$migration"
+            fi
+          done
+          REVIEWED_PENDING_MIGRATIONS="$expected" \
+            node scripts/assert-reviewed-pending-migrations.mjs
+      - name: Hold the four reviewed unrelated migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/admin-measurement-held"
+          mkdir "$holding"
+          for migration in \
+            20261130010000_correct_pending_order_case_eligibility \
+            20261201010000_correct_seller_featured_listing_eligibility \
+            20261202010000_prepare_order_seller_payout_ledger \
+            20261202020000_prepare_user_clerk_lifecycle_sync; do
+            mv "prisma/migrations/$migration" "$holding/$migration"
+          done
+      - name: Apply only the reviewed staff measurement migrations
+        run: npx prisma migrate deploy
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Restore held migration sources even on failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/admin-measurement-held"
+          for migration in \
+            20261130010000_correct_pending_order_case_eligibility \
+            20261201010000_correct_seller_featured_listing_eligibility \
+            20261202010000_prepare_order_seller_payout_ledger \
+            20261202020000_prepare_user_clerk_lifecycle_sync; do
+            if [[ -d "$holding/$migration" ]]; then
+              mv "$holding/$migration" "prisma/migrations/$migration"
+            fi
+          done
+      - name: Read back exact ledgers, routines, grants, and unchanged posture
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+        run: |
+          node --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import pg from 'pg';
+          const migrations = new Map([
+            ['20261222010000_prepare_admin_seller_timeline', 'e5edec9a33e13cbc1fb4b97db745defca28d19fa9b483d8a079c96f888fd451d'],
+            ['20261222020000_prepare_admin_marketplace_activity', '5d40077ca93c6f475f715c3c814712f219a48c7f90264a46709f639b633958c8'],
+          ]);
+          const routines = new Map([
+            ['public.grainline_user_staff_seller_timeline(text,text)', {
+              migration: '20261222010000_prepare_admin_seller_timeline',
+              name: 'grainline_user_staff_seller_timeline',
+            }],
+            ['public.grainline_staff_marketplace_activity(text)', {
+              migration: '20261222020000_prepare_admin_marketplace_activity',
+              name: 'grainline_staff_marketplace_activity',
+            }],
+          ]);
+          const expectedSources = new Map();
+          for (const [identity, routine] of routines) {
+            const sql = readFileSync(`prisma/migrations/${routine.migration}/migration.sql`, 'utf8');
+            const delimiter = `$${routine.name}$`;
+            const start = sql.indexOf(`AS ${delimiter}`);
+            const end = sql.indexOf(`${delimiter};`, start + delimiter.length);
+            assert.ok(start >= 0 && end > start);
+            expectedSources.set(identity, sql.slice(start + `AS ${delimiter}`.length, end));
+          }
+          const before = JSON.parse(readFileSync(
+            `${process.env.RUNNER_TEMP}/admin-measurement-pre.json`, 'utf8'));
+          const client = new pg.Client({connectionString: process.env.DIRECT_URL});
+          const postureSql = `
+            SELECT relation.relname AS table_name,
+                   relation.relrowsecurity AS rls_enabled,
+                   relation.relforcerowsecurity AS force_enabled,
+                   relation.relacl::text AS table_acl,
+                   COALESCE((
+                     SELECT jsonb_agg(jsonb_build_object(
+                       'name', policy.polname,
+                       'command', policy.polcmd,
+                       'permissive', policy.polpermissive,
+                       'roles', policy.polroles::text,
+                       'using', pg_catalog.pg_get_expr(policy.polqual, policy.polrelid),
+                       'check', pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid)
+                     ) ORDER BY policy.polname)
+                       FROM pg_catalog.pg_policy AS policy
+                      WHERE policy.polrelid = relation.oid
+                   ), '[]'::jsonb) AS policies
+              FROM pg_catalog.pg_class AS relation
+             WHERE relation.oid = ANY(ARRAY[
+               'public."User"'::regclass,
+               'public."SellerProfile"'::regclass,
+               'public."Listing"'::regclass,
+               'public."Order"'::regclass,
+               'public."SellerProfileViewDaily"'::regclass,
+               'public."ListingViewDaily"'::regclass,
+               'public."CartItem"'::regclass,
+               'public."CheckoutStockReservation"'::regclass
+             ])
+             ORDER BY relation.relname`;
+          try {
+            await client.connect();
+            await client.query('BEGIN READ ONLY');
+            const ledger = await client.query(`SELECT migration_name, checksum, finished_at,
+              rolled_back_at, applied_steps_count FROM public._prisma_migrations
+              WHERE migration_name = ANY($1::text[]) ORDER BY migration_name`, [[...migrations.keys()]]);
+            assert.equal(ledger.rows.length, migrations.size);
+            for (const row of ledger.rows) {
+              assert.equal(row.checksum, migrations.get(row.migration_name));
+              assert.ok(row.finished_at);
+              assert.equal(row.rolled_back_at, null);
+              assert.equal(Number(row.applied_steps_count), 1);
+            }
+            const functions = await client.query(`
+              SELECT expected.identity, procedure.prosrc,
+                     pg_catalog.pg_get_userbyid(procedure.proowner) AS owner,
+                     procedure.provolatile, procedure.proparallel, procedure.prosecdef,
+                     procedure.proconfig,
+                     pg_catalog.has_function_privilege(
+                       'grainline_staff_read_runtime', procedure.oid, 'EXECUTE'
+                     ) AS staff_execute,
+                     pg_catalog.has_function_privilege(
+                       'grainline_app_runtime', procedure.oid, 'EXECUTE'
+                     ) AS runtime_execute,
+                     pg_catalog.has_function_privilege(
+                       'public', procedure.oid, 'EXECUTE'
+                     ) AS public_execute
+                FROM pg_catalog.unnest($1::text[]) AS expected(identity)
+                LEFT JOIN pg_catalog.pg_proc AS procedure
+                  ON procedure.oid = pg_catalog.to_regprocedure(expected.identity)
+               ORDER BY expected.identity
+            `, [[...routines.keys()]]);
+            assert.equal(functions.rows.length, routines.size);
+            for (const row of functions.rows) {
+              assert.equal(row.prosrc, expectedSources.get(row.identity));
+              assert.equal(row.owner, 'neondb_owner');
+              assert.equal(row.provolatile, 's');
+              assert.equal(row.proparallel, 'u');
+              assert.equal(row.prosecdef, true);
+              assert.deepEqual(row.proconfig, ['search_path=pg_catalog']);
+              assert.equal(row.staff_execute, true);
+              assert.equal(row.runtime_execute, false);
+              assert.equal(row.public_execute, false);
+            }
+            const after = await client.query(postureSql);
+            assert.deepEqual(after.rows, before);
+          } finally {
+            try { await client.query('ROLLBACK'); } catch {}
+            await client.end();
+          }
+          NODE
+      - name: Require only the four reviewed migrations remain pending
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          REVIEWED_PENDING_MIGRATIONS: >-
+            20261130010000_correct_pending_order_case_eligibility,
+            20261201010000_correct_seller_featured_listing_eligibility,
+            20261202010000_prepare_order_seller_payout_ledger,
+            20261202020000_prepare_user_clerk_lifecycle_sync
+        run: node scripts/assert-reviewed-pending-migrations.mjs

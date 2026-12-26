@@ -105,12 +105,12 @@ export default async function AdminUsersPage({
           Search
         </button>
         {q && (
-          <a
+          <Link
             href="/admin/users"
             className="btn btn-secondary btn-sm"
           >
             Clear
-          </a>
+          </Link>
         )}
       </form>
 
@@ -146,7 +146,15 @@ export default async function AdminUsersPage({
                     <div className="font-medium">{u.name ?? "—"}</div>
                     <div className="text-neutral-500 text-xs">{u.email}</div>
                     {u.sellerDisplayName && (
-                      <div className="text-xs text-neutral-500">Shop: {u.sellerDisplayName}</div>
+                      <div className="text-xs text-neutral-500">
+                        Shop:{" "}
+                        <Link
+                          href={`/admin/users/${encodeURIComponent(u.id)}`}
+                          className="font-medium underline-offset-4 hover:underline"
+                        >
+                          {u.sellerDisplayName}
+                        </Link>
+                      </div>
                     )}
                   </td>
                   <td className="px-4 py-3">

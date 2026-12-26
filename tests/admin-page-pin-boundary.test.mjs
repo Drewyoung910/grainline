@@ -97,6 +97,7 @@ const pages = [
   ["audit/page.tsx", "adminAuditLogStaffCount("],
   ["metrics/page.tsx", "getCachedHomepageStats("],
   ["users/page.tsx", "userStaffDirectoryCount("],
+  ["users/[id]/page.tsx", "userStaffSellerTimeline("],
   ["reviews/page.tsx", "prisma.review.count("],
   ["review/page.tsx", "sellerProfileStaffListingReviewQueue("],
   ["reports/page.tsx", "userReportStaffOpenPage("],
@@ -197,7 +198,7 @@ test("every sensitive admin page returns the existing challenge before its data 
     const Page = loadSubject(path, {
       "react/jsx-runtime": { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
       "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {
-        assert.equal(role, ["audit/page.tsx", "metrics/page.tsx", "users/page.tsx"].includes(relative) ? "ADMIN" : undefined);
+        assert.equal(role, ["audit/page.tsx", "metrics/page.tsx", "users/page.tsx", "users/[id]/page.tsx"].includes(relative) ? "ADMIN" : undefined);
         guarded++; return null;
       } },
       "@/components/AdminPinGate": { __esModule: true, default: PinGate },

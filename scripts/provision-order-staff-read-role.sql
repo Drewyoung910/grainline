@@ -400,8 +400,20 @@ FROM (
 ) AS admin_audit_candidate(function_signature)
 WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL;
 \gexec
--- UserReport staff operations are additive and may be absent from historical
--- replay stages. Converge them when their compatible preparation is present.
+-- New staff projections are additive and may be absent from historical replay
+-- stages. Converge each one only when its compatible preparation is present.
+WITH optional_user_seller_timeline(function_signature) AS (
+  VALUES
+    ('public."grainline_user_staff_seller_timeline"(text, text)'),
+    ('public."grainline_staff_marketplace_activity"(text)')
+)
+SELECT pg_catalog.format(
+  'GRANT EXECUTE ON FUNCTION %s TO %I', function_signature, :'staff_role'
+)
+  FROM optional_user_seller_timeline
+ WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL;
+\gexec
+
 WITH optional_user_report_staff(function_signature) AS (
   VALUES
     ('public."grainline_user_report_staff_open_count"(text)'),
@@ -541,6 +553,14 @@ WITH table_authority AS (
       ('public."grainline_seller_guild_staff_roster_count"(text, text)'),
       ('public."grainline_seller_guild_staff_roster_page"(text, text, timestamp without time zone, text, integer)')
   ) AS maker_verification_candidate(function_signature)
+  WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL
+  UNION ALL
+  SELECT function_signature
+  FROM (
+    VALUES
+      ('public."grainline_user_staff_seller_timeline"(text, text)'),
+      ('public."grainline_staff_marketplace_activity"(text)')
+  ) AS user_seller_timeline_candidate(function_signature)
   WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL
   UNION ALL
   SELECT function_signature
