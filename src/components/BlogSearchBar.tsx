@@ -59,12 +59,12 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     const state = dropdownStateRef.current;
     if (!state.open || state.closing) return;
     dropdownStateRef.current = { open: true, closing: true };
+    setActiveIndex(-1);
     setClosing(true);
     closeTimerRef.current = window.setTimeout(() => {
       dropdownStateRef.current = { open: false, closing: false };
       setOpen(false);
       setClosing(false);
-      setActiveIndex(-1);
       closeTimerRef.current = null;
     }, 140);
   }, []);
@@ -214,9 +214,10 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
       ? (popularTags.length > 0 ? popularTags : FALLBACK_BLOG_TOPICS)
       : (popularFailed ? FALLBACK_BLOG_TOPICS : [])
   ), [popularFailed, popularLoaded, popularTags]);
-  const showPopular = open && value.length === 0 && visiblePopularTags.length > 0;
+  // An arrow can reopen and select a cached match in the same keystroke.
+  const showPopular = value.length === 0 && visiblePopularTags.length > 0;
   const showPopularLoading = open && value.length === 0 && popularLoading && !popularLoaded;
-  const showSuggestions = open && resolvedQuery === normalizeBlogSearchQuery(value) && suggestions.length > 0;
+  const showSuggestions = resolvedQuery === normalizeBlogSearchQuery(value) && suggestions.length > 0;
   const options = React.useMemo<BlogSearchOption[]>(() => {
     if (showPopular) {
       return visiblePopularTags.map((tag) => ({
@@ -235,7 +236,8 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
       label: suggestion.label,
     }));
   }, [showPopular, showSuggestions, suggestions, visiblePopularTags]);
-  const activeOptionId = activeIndex >= 0 && options[activeIndex]
+  const activeOption = open && !closing && activeIndex >= 0 ? options[activeIndex] : null;
+  const activeOptionId = activeOption
     ? `${blogSearchListboxId}-${activeIndex}`
     : undefined;
   // Arrow keys can move the highlight past the edge of the list; keep the
@@ -319,18 +321,15 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
         openDropdown();
       }
       setActiveIndex((index) => (options.length === 0 ? -1 : (index <= 0 ? options.length - 1 : index - 1)));
-    } else if (e.key === "Home" && open && options.length > 0) {
+    } else if (e.key === "Home" && open && !closing && options.length > 0) {
       e.preventDefault();
       setActiveIndex(0);
-    } else if (e.key === "End" && open && options.length > 0) {
+    } else if (e.key === "End" && open && !closing && options.length > 0) {
       e.preventDefault();
       setActiveIndex(options.length - 1);
-    } else if (e.key === "Enter") {
-      const activeOption = activeIndex >= 0 ? options[activeIndex] : null;
-      if (activeOption) {
-        e.preventDefault();
-        chooseOption(activeOption);
-      }
+    } else if (e.key === "Enter" && activeOption) {
+      e.preventDefault();
+      chooseOption(activeOption);
     }
   }
 
@@ -401,7 +400,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
         </div>
       </form>
 
-      {(showPopularLoading || options.length > 0) && (
+      {open && (showPopularLoading || options.length > 0) && (
         <ul
           id={blogSearchListboxId}
           role="listbox"
