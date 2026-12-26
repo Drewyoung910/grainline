@@ -785,6 +785,31 @@ test("held sales keep tracking without inviting the maker to print the original 
   }
 });
 
+test("manual shipment history stays visible when postage arrives late", async () => {
+  for (const fulfillmentStatus of ["SHIPPED", "DELIVERED"]) {
+    const fixture = order({
+      fulfillmentStatus, deliveredAt: fulfillmentStatus === "DELIVERED" ? new Date("2026-11-06T12:00:00Z") : null,
+      trackingNumber: "MANUAL123", trackingCarrier: "USPS", labelStatus: "PURCHASED",
+      labelTrackingNumber: "LATE456", labelCarrier: "UPS", labelAfterShipment: true, reviewNeeded: true,
+    });
+    fixture.items[0].priceCents = 2500;
+    fixture.items.push({ ...fixture.items[0], id: "other", listingId: "other-listing" });
+    const seller = (await detail("seller", fixture)).html;
+    assert.match(seller, /MANUAL123/);
+    assert.match(seller, /Do not use this label/);
+    assert.doesNotMatch(seller, /LATE456|Download Label|Enter tracking manually|Purchase Label/);
+    const buyer = (await detail("buyer", fixture)).html;
+    assert.match(buyer, /MANUAL123/);
+    assert.doesNotMatch(buyer, /LATE456|Do not use this label|Download Label/);
+    const normal = (await detail("seller", {
+      ...fixture, labelAfterShipment: false, labelTrackingNumber: "MANUAL123", labelCarrier: "USPS",
+    })).html;
+    if (fulfillmentStatus === "SHIPPED") assert.match(normal, /Download Label/);
+    else assert.doesNotMatch(normal, /Download Label/);
+    assert.doesNotMatch(normal, /Do not use this label/);
+  }
+});
+
 test("a seller's original case notification has exactly one destination through closure", async () => {
   const { safeNotificationPath } = await import("../src/lib/notificationLinks.ts");
   const target = safeNotificationPath("/dashboard/sales/order-fixture", "CASE_OPENED");
