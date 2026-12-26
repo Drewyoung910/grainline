@@ -252,10 +252,9 @@ describe("variant selection reminder", () => {
       panel,
       /onClickCapture=\{\(event\) => \{\s*if \(variantSelectionComplete\) return;\s*if \(!\(event\.target as Element\)\.closest\?\.\("\[data-purchase-action\]"\)\) return;\s*setBlockedVariantAttempts/,
     );
-    for (const file of ["src/components/BuyNowButton.tsx", "src/components/AddToCartButton.tsx"]) {
-      assert.match(source(file), /data-purchase-action=""/);
-    }
-    assert.match(panel, /data-purchase-action=""/);
+    assert.match(source("src/components/BuyNowButton.tsx"), /data-purchase-action="buy"/);
+    assert.match(source("src/components/AddToCartButton.tsx"), /data-purchase-action="cart"/);
+    assert.match(panel, /data-purchase-action="buy"/);
   });
 });
 

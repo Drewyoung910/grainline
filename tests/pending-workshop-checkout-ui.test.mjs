@@ -568,4 +568,33 @@ test("Buy Now preserves hydration but drops the dialog on sign-out, account or l
   viewer = { isSignedIn: true, user: { id: "other" } };
   assert.equal(Button(props).type, "button");
   assert.match(Button(props).props.children, /Reload/);
+  assert.equal(Button(props).props["data-purchase-action"], "buy");
+});
+
+test("mobile Buy now never invokes Add to cart if the buy action is missing or replaced", () => {
+  const h = hooks();
+  const Panel = loadWithStubs(source("src/components/ListingPurchasePanel.tsx"), {
+    react: { ...h.react, useMemo: fn => fn() },
+    "react/jsx-runtime": jsx,
+    "next/navigation": { useSearchParams: () => new URLSearchParams() },
+    "@/lib/publicPaths": { publicListingPath: () => "/listing/piece" },
+    "@/lib/listingVariantSelection": { isListingVariantSelectionComplete: () => true },
+  }).default;
+  const view = nodes(h.render(Panel, {
+    canBuy: true, newCheckoutEnabled: true, sellerAcceptingNewOrders: true,
+    variantGroups: [], listingId: "piece", userId: "buyer", basePriceCents: 5000,
+  }));
+  const clicked = [];
+  const actions = { cart: { click: () => clicked.push("cart") } };
+  view.find(n => n.props.onClickCapture).props.ref({
+    querySelectorAll: () => Object.values(actions),
+    querySelector: selector => actions[selector.match(/data-purchase-action="(\w+)"/)?.[1]],
+  });
+  const mobile = label => view.find(n => n.type === "button" && n.props.children === label).props.onClick();
+  mobile("Buy now");
+  assert.deepEqual(clicked, []);
+  actions.buy = { click: () => clicked.push("reload") };
+  mobile("Buy now");
+  mobile("Add to cart");
+  assert.deepEqual(clicked, ["reload", "cart"]);
 });

@@ -143,9 +143,9 @@ export default function ListingPurchasePanel({
       window.removeEventListener("resize", onScroll);
     };
   }, [purchaseButtonsElement]);
-  const pressPurchaseButton = (index: number) => {
+  const pressPurchaseButton = (action: "buy" | "cart") => {
     const wrapper = purchaseButtonsRef.current;
-    const button = wrapper?.querySelectorAll<HTMLElement>("[data-purchase-action]")[index];
+    const button = wrapper?.querySelector<HTMLButtonElement>(`[data-purchase-action="${action}"]`);
     if (!wrapper || !button) return;
     // A missing option is flagged beside the options, so bring them into view.
     if (!variantSelectionComplete) wrapper.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -324,7 +324,7 @@ export default function ListingPurchasePanel({
             ) : (
               <button
                 type="button"
-                data-purchase-action=""
+                data-purchase-action="buy"
                 onClick={() => {
                   if (!variantSelectionComplete) return;
                   window.location.href = signUpPathForRedirect(buyNowRedirectPath);
@@ -375,11 +375,11 @@ export default function ListingPurchasePanel({
           }`}
         >
           <div className="flex gap-2">
-            <button type="button" onClick={() => pressPurchaseButton(0)} className="btn btn-primary min-h-[46px] flex-1">
+            <button type="button" onClick={() => pressPurchaseButton("buy")} className="btn btn-primary min-h-[46px] flex-1">
               {checkoutHeld ? "Finish checkout" : "Buy now"}
             </button>
             {!checkoutHeld && (
-              <button type="button" onClick={() => pressPurchaseButton(1)} className="btn btn-secondary min-h-[46px] flex-1">
+              <button type="button" onClick={() => pressPurchaseButton("cart")} className="btn btn-secondary min-h-[46px] flex-1">
                 Add to cart
               </button>
             )}

@@ -141,7 +141,7 @@ export default function AddToCartButton({
   return (
     <button
       type="button"
-      data-purchase-action=""
+      data-purchase-action="cart"
       aria-disabled={loading || undefined}
       aria-busy={loading || undefined}
       onClick={add}
