@@ -166,7 +166,7 @@ describe("Order label ambiguous reconciliation operator", () => {
     assert.equal(accepted.kind, "provider_success");
     assert.equal(
       validateOrderLabelProviderTransaction(
-        transaction({ status: "ERROR", label_url: null }),
+        transaction({ status: "ERROR", label_url: null, tracking_number: null }),
         null,
         claim(),
         false,
@@ -288,6 +288,28 @@ describe("Order label ambiguous reconciliation operator", () => {
     );
   });
 
+  it("never releases an ERROR carrying a label or tracking evidence", async () => {
+    const parsed = config(path.join(os.tmpdir(), "order-label-evidence"), {
+      ORDER_LABEL_AMBIGUOUS_RECONCILIATION_TRANSACTION_ID: "shippo-transaction-1",
+    });
+    for (const fields of [
+      { tracking_number: "tracking-1", label_url: null },
+      { tracking_number: null, label_url: "https://labels.example.test/label.pdf" },
+      { tracking_number: "tracking-1", label_url: "https://labels.example.test/label.pdf" },
+    ]) {
+      const calls = [];
+      await assert.rejects(runOrderLabelAmbiguousReconciliation(parsed, {
+        appDependencies: {},
+        fetchImpl: async () => jsonResponse({
+          count: 1, next: null, results: [transaction({ status: "ERROR", ...fields })],
+        }),
+        ownerClient: fakeOwnerClient(claim(), calls),
+        stripeClient: {},
+      }), /conflicting purchase evidence/);
+      assert.equal(calls.length, 0);
+    }
+  });
+
   it("keeps absent provider evidence fenced and releases only exact ERROR", async () => {
     const directory = path.join(os.tmpdir(), "order-label-evidence");
     const releaseCalls = [];
@@ -314,7 +336,7 @@ describe("Order label ambiguous reconciliation operator", () => {
       fetchImpl: async () => jsonResponse({
         count: 1,
         next: null,
-        results: [transaction({ status: "ERROR" })],
+        results: [transaction({ status: "ERROR", label_url: null, tracking_number: null })],
       }),
       ownerClient: fakeOwnerClient(oldClaim, errorReleaseCalls),
       stripeClient: {},

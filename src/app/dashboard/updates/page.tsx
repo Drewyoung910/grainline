@@ -28,7 +28,7 @@ export default async function ShopUpdatesPage() {
   return (
     <main className="max-w-3xl space-y-6 py-8">
       <WorkspacePageHeader title="Shop updates" description="Share new projects, restocks and news with your followers." />
-      <BroadcastComposer followerCount={followers} disabledReason={
+      <BroadcastComposer key={userId} viewerId={userId} followerCount={followers} disabledReason={
         !state?.chargesEnabled
           ? "Connect Stripe payouts in Shop settings to send shop updates."
           : state.vacationMode

@@ -27,6 +27,7 @@ function controlFixture(t, links = false) {
   const navigations = [];
   const Control = loadWithStubs("src/components/SegmentedControl.tsx", {
     react: hooks,
+    "@/hooks/useUnsavedChangesGuard": { confirmDraftNavigation: () => true },
     "react/jsx-runtime": jsx,
     "next/link": { default: "a" },
     "next/navigation": { useRouter: () => ({ push: (...args) => navigations.push(args) }) },

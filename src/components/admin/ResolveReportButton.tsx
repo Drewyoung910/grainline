@@ -5,10 +5,12 @@ import { useToast } from "@/components/Toast";
 
 export function ResolveReportButton({ reportId }: { reportId: string }) {
   const [loading, setLoading] = useState(false);
+  const [resolved, setResolved] = useState(false);
   const [open, setOpen] = useState(false);
   const [participantRationale, setParticipantRationale] = useState("");
   const [internalNote, setInternalNote] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const resolvedRef = useRef<HTMLSpanElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const rationaleRef = useRef<HTMLTextAreaElement>(null);
   const focusEditorRef = useRef(false);
@@ -22,7 +24,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
       rationaleRef.current?.focus({ preventScroll: true });
     } else if (!open && !loading && restoreTriggerRef.current) {
       restoreTriggerRef.current = false;
-      triggerRef.current?.focus({ preventScroll: true });
+      (triggerRef.current ?? resolvedRef.current)?.focus({ preventScroll: true });
     }
   }, [open, loading]);
 
@@ -48,17 +50,16 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
           internalNote: internalNote.trim() || undefined,
         }),
       });
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        let message = "Couldn't resolve report.";
-        try {
-          const data = (await res.json()) as { error?: string };
-          if (data.error) message = data.error;
-        } catch {
-          // keep generic message
-        }
-        toast(message, "error");
+        toast(typeof data?.error === "string" && data.error ? data.error : "Couldn't resolve report.", "error");
         return;
       }
+      if (data?.ok !== true) {
+        toast("Couldn't confirm the resolution. Check the report before trying again.", "error");
+        return;
+      }
+      setResolved(true);
       toast("Report resolved.", "success");
       closeEditor();
       setParticipantRationale("");
@@ -69,6 +70,11 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
     } finally {
       setLoading(false);
     }
+  }
+
+  // The row is keyed by report ID and may remain mounted through refresh.
+  if (resolved) {
+    return <span ref={resolvedRef} role="status" tabIndex={-1} className="text-sm font-medium text-neutral-700">Resolved</span>;
   }
 
   if (open) {

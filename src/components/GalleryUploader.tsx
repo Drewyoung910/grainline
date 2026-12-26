@@ -134,6 +134,7 @@ export default function GalleryUploader({
               <div className="absolute bottom-1.5 right-1.5 flex gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                 <button
                   type="button"
+                  data-sortable-move=""
                   onClick={() => movePhoto(i, i - 1)}
                   disabled={i === 0}
                   className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs shadow-sm hover:bg-neutral-50 disabled:opacity-40"
@@ -143,6 +144,7 @@ export default function GalleryUploader({
                 </button>
                 <button
                   type="button"
+                  data-sortable-move=""
                   onClick={() => movePhoto(i, i + 1)}
                   disabled={i === urls.length - 1}
                   className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs shadow-sm hover:bg-neutral-50 disabled:opacity-40"

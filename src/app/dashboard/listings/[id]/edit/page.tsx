@@ -12,7 +12,7 @@ import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
 import TagsInput from "@/components/TagsInput";
 import { ListingStatus, type ListingType } from "@prisma/client";
-import { sanitizeText, sanitizeRichText, truncateText } from "@/lib/sanitize";
+import { normalizeFormLineBreaks, sanitizeText, truncateText } from "@/lib/sanitize";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingEditBlockReason } from "@/lib/listingEditState";
 import {
@@ -20,6 +20,7 @@ import {
   listingCategoryInput,
   listingInventoryInput,
   listingTagsInput,
+  listingTextInput,
   listingVariantInput,
 } from "@/lib/listingFormInput";
 import { parseMoneyInputToCents } from "@/lib/money";
@@ -191,8 +192,9 @@ async function updateListing(
   const sellerCore = await sellerOwnerCore(actor.id);
   if (!sellerCore) return { ok: false, error: "Not allowed" };
 
-  const title = truncateText(sanitizeText(String(formData.get("title") ?? "").trim()), 150);
-  const description = truncateText(sanitizeRichText(String(formData.get("description") ?? "").trim()), 5000);
+  const text = listingTextInput(formData);
+  if (!text.ok) return text;
+  const { title, description, metaDescription } = text.value;
   const priceCents = parseMoneyInputToCents(formData.get("price"));
 
   // Tags
@@ -240,9 +242,6 @@ async function updateListing(
   if (!processingTimeMaxDaysResult.ok) return processingTimeMaxDaysResult;
   const processingTimeMinDays = processingTimeMinDaysResult.value;
   const processingTimeMaxDays = processingTimeMaxDaysResult.value;
-
-  // Meta description
-  const metaDescription = truncateText(sanitizeText(String(formData.get("metaDescription") ?? "").trim()), 160) || null;
 
   // Materials (comma-separated string converted to an array)
   const materialsResult = parseListingMaterials(String(formData.get("materials") ?? ""));
@@ -553,23 +552,19 @@ async function updateListing(
   // source listings the Save branch above already runs AI re-review, so no
   // Publish button is shown on those statuses.
   const wantsPublish = formData.get("publish") === "true";
-  if (wantsPublish) {
-    const current = await listingOwnerActionState(actor.id, listingId);
-    if (
-      current && (
-        current.status === ListingStatus.DRAFT ||
-        current.status === ListingStatus.HIDDEN ||
-        current.status === ListingStatus.REJECTED
-      )
-    ) {
-      const { publishListingAction } = await import("@/app/seller/[id]/shop/actions");
-      const publishResult = await publishListingAction(listingId);
-      if ("error" in publishResult) {
-        return { ok: false, error: publishResult.error };
-      }
-      if (publishResult.warning) {
-        return { ok: false, error: publishResult.warning };
-      }
+  if (wantsPublish && !updatedListing.requiresReview && (
+    listing.status === ListingStatus.DRAFT ||
+    listing.status === ListingStatus.HIDDEN ||
+    listing.status === ListingStatus.REJECTED
+  )) {
+    // Another tab can save a new draft before publication reads the listing.
+    const { publishListingAction } = await import("@/app/seller/[id]/shop/actions");
+    const publishResult = await publishListingAction(listingId, updatedListing.updatedAt.getTime());
+    if ("error" in publishResult) {
+      return { ok: false, error: publishResult.error };
+    }
+    if (publishResult.warning) {
+      return { ok: false, error: publishResult.warning };
     }
   }
 
@@ -646,6 +641,8 @@ export default async function EditListingPage(props: {
     );
   }
 
+  const description = normalizeFormLineBreaks(listing.description ?? "");
+
   // Publish button is shown on not-yet-public statuses only — for ACTIVE
   // listings the Save flow already runs AI re-review on edits, so no
   // separate Publish/Resubmit button is needed (and shouldn't be visible —
@@ -702,8 +699,8 @@ export default async function EditListingPage(props: {
         <div>
           <label htmlFor="listing-description" className="block text-sm font-medium text-neutral-700 mb-1">Description</label>
           <CharCounter id="listing-description" name="description" rows={4}
-            maxLength={Math.max(listing.isPrivate ? 5000 : 2000, listing.description?.length ?? 0)}
-            defaultValue={listing.description ?? ""}
+            maxLength={Math.max(listing.isPrivate ? 5000 : 2000, description.length)}
+            defaultValue={description}
           />
         </div>
 
@@ -719,7 +716,7 @@ export default async function EditListingPage(props: {
             name="metaDescription"
             maxLength={160}
             rows={2}
-            defaultValue={listing.metaDescription ?? ""}
+            defaultValue={normalizeFormLineBreaks(listing.metaDescription ?? "")}
             placeholder="Briefly describe your piece for Google search results (160 chars max)"
           />
         </div>
@@ -782,7 +779,7 @@ export default async function EditListingPage(props: {
           maxDays={listing.processingTimeMaxDays}
           stockQuantity={listing.stockQuantity}
           stockQuantityEditor={listing.listingType === "IN_STOCK"
-            ? <InventoryQuantityControl listing={listing} actorScope={userId} /> : undefined}
+            ? <InventoryQuantityControl key={JSON.stringify([userId, listing.id])} listing={listing} actorScope={userId} /> : undefined}
           shipsWithinDays={listing.shipsWithinDays}
           category={listing.category}
           initialVariantGroups={listing.variantGroups.map((g) => ({

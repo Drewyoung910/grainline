@@ -78,7 +78,7 @@ function fixture(t) {
   const requests = [], cards = [];
   class Element {}
   globalThis.HTMLElement = Element;
-  globalThis.document = { activeElement: null, body: {}, addEventListener() {}, removeEventListener() {} };
+  globalThis.document = Object.assign(new EventTarget(), { activeElement: null, body: {} });
   globalThis.fetch = (url, options) => {
     const pending = deferred(); requests.push({ url, options, ...pending }); return pending.promise;
   };
@@ -91,9 +91,9 @@ function fixture(t) {
   });
   return {
     requests,
-    card(cache = new Map(), sellerId = "oak") {
+    card(cache = new Map(), sellerId = "oak", onClose = () => {}) {
       const card = componentFixture("src/components/MakerMapCard.tsx", {
-        sellerId, fallbackName: "Oak fallback", cache, onClose() {},
+        sellerId, fallbackName: "Oak fallback", cache, onClose,
       }, {
         "@/lib/makerMapCards": mapCards,
         "@/components/MediaImage": { default: "media-image" },
@@ -104,6 +104,35 @@ function fixture(t) {
     },
   };
 }
+
+test("Escape in the header leaves the maker card open", t => {
+  const f = fixture(t);
+  let closes = 0;
+  const card = f.card(new Map(), "oak", () => closes++);
+  const search = new HTMLElement();
+  document.activeElement = search;
+  document.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
+  assert.equal(closes, 0);
+  assert.equal(document.activeElement, search);
+  assert.equal(f.requests[0].options.signal.aborted, false);
+  card.close();
+});
+
+test("a badge can consume Escape before the card, and the next Escape closes the card once", t => {
+  const f = fixture(t);
+  let closes = 0;
+  const card = f.card(new Map(), "oak", () => closes++);
+  const escape = handled => {
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    if (handled) event.preventDefault();
+    card.tree().props.onKeyDown?.(event);
+    document.dispatchEvent(event);
+  };
+  escape(true);
+  assert.equal(closes, 0);
+  escape(false);
+  assert.equal(closes, 1);
+});
 
 test("closing a maker card aborts its in-flight detail read", t => {
   const f = fixture(t), card = f.card(); card.close();

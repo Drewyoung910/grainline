@@ -16,6 +16,20 @@ export function addressFieldFits(value: string, limit: number) {
   return value.length <= limit && value.normalize("NFKC").length <= limit;
 }
 
+type AddressField = keyof typeof addressLimits;
+
+export function addressLengthErrors(address: Partial<Record<AddressField, string | null>>) {
+  const errors: Partial<Record<AddressField, string>> = {};
+  for (const field of Object.keys(addressLimits) as AddressField[]) {
+    const value = address[field];
+    const limit = addressLimits[field];
+    if (value != null && !addressFieldFits(value, limit)) {
+      errors[field] = `Shorten this field to fit the ${limit}-character limit. Some characters count as more than one.`;
+    }
+  }
+  return errors;
+}
+
 export const usPostalCode = /^\d{5}(-\d{4})?$/;
 
 // Recovery is read-only. Reject malformed snapshots without truncating them

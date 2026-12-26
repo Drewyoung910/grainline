@@ -4,6 +4,7 @@ import { z } from "zod";
 import * as customOrderRequestInput from "../src/lib/customOrderRequestInput.ts";
 import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
+import * as textLength from "../src/lib/textLength.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const common = (limiterCalls) => ({
@@ -11,6 +12,7 @@ const common = (limiterCalls) => ({
   "@/lib/customOrderRequestInput": customOrderRequestInput,
   "@/lib/money": money,
   "@/lib/sanitize": sanitize,
+  "@/lib/textLength": textLength,
   "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
   "@/lib/ratelimit": {
     commissionAttemptRatelimit: "attempt",
@@ -82,6 +84,7 @@ test("an accepted commission interest spends one quota token", async () => {
 
 function loadCustomOrderRoute({ acceptsCustomOrders = true } = {}) {
   const limiterCalls = [];
+  const messages = [];
   const route = loadWithStubs("src/app/api/messages/custom-order-request/route.ts", {
     ...common(limiterCalls),
     "@/lib/db": { prisma: { block: { findFirst: async () => null } } },
@@ -100,10 +103,13 @@ function loadCustomOrderRoute({ acceptsCustomOrders = true } = {}) {
     },
     "@/lib/sellerOrderState": { sellerOrderBlockReason: () => null, sellerOrderBlockMessage: () => "" },
     "@/lib/customOrderRequestAccess": {
-      createCustomOrderRequestMessage: async () => ({ ok: true, conversationId: "convo-1", messageId: "message-1" }),
+      createCustomOrderRequestMessage: async input => {
+        messages.push(input);
+        return { ok: true, conversationId: "convo-1", messageId: "message-1" };
+      },
     },
   });
-  return { limiterCalls, route };
+  return { limiterCalls, messages, route };
 }
 
 const validRequest = {
@@ -124,6 +130,7 @@ test("a refused custom-order request does not spend the daily quota", async () =
   const cases = [
     [{}, { description: "" }],
     [{}, { ...validRequest, budget: "not a number" }],
+    [{}, { ...validRequest, budget: "999999999999999" }],
     [{}, { ...validRequest, sellerUserId: "buyer-1" }],
     [{ acceptsCustomOrders: false }, validRequest],
   ];
@@ -163,4 +170,38 @@ test("an accepted custom-order request spends one quota token", async () => {
   const response = await route.POST(customRequest(validRequest));
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.deepEqual(limiterCalls, ["attempt", "custom-order-quota"]);
+});
+
+for (const [label, fields, hint] of [
+  ["19 characters after normalization", { description: "Cafe\u0301 table in maple" }, /at least 20/i],
+  ["an empty description after cleanup", { description: "\u200b".repeat(20) }, /at least 20/i],
+  ["501 characters after expanding a fraction", { description: "a".repeat(497) + '½"' }, /description.*500/i],
+  ["201 size characters after expanding a fraction", { dimensions: "b".repeat(197) + '½"' }, /dimensions.*200/i],
+]) {
+  test(`custom requests refuse ${label} before the daily quota and keep the corrected details intact`, async () => {
+    const { limiterCalls, messages, route } = loadCustomOrderRoute();
+    const refused = await route.POST(customRequest({ ...validRequest, ...fields }));
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, hint);
+    assert.deepEqual(limiterCalls, ["attempt"]);
+    assert.deepEqual(messages, []);
+
+    const corrected = {
+      ...validRequest, description: "a".repeat(496) + '½"', dimensions: "b".repeat(196) + '½"',
+    };
+    assert.equal((await route.POST(customRequest(corrected))).status, 200);
+    assert.deepEqual(limiterCalls, ["attempt", "attempt", "custom-order-quota"]);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].description, "a".repeat(496) + '1⁄2"');
+    assert.equal(messages[0].dimensions, "b".repeat(196) + '1⁄2"');
+  });
+}
+
+test("a normalized twenty-character request is long enough and full size details count code points", async () => {
+  const { messages, route } = loadCustomOrderRoute();
+  const description = "Cafe\u0301 table in maple.";
+  const dimensions = "🪵" + "b".repeat(195) + '½"';
+  assert.equal((await route.POST(customRequest({ ...validRequest, description, dimensions }))).status, 200);
+  assert.equal(messages[0].description, "Café table in maple.");
+  assert.equal(messages[0].dimensions, "🪵" + "b".repeat(195) + '1⁄2"');
 });

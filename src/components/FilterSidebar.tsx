@@ -45,7 +45,7 @@ function chipClass(active: boolean) {
 export default function FilterSidebar({ popularTags }: { popularTags: string[] }) {
   const searchParams = useSearchParams();
   const searchKey = searchParams.toString();
-  const { query: pendingQuery, pendingParamsRef, navigateQuery } = useBrowsePendingQuery();
+  const { query: pendingQuery, pendingParamsRef, resetFilterDraftsRef, navigateQuery } = useBrowsePendingQuery();
   const baseId = React.useId();
   const categoryMenuRef = React.useRef<HTMLDivElement>(null);
   const categoryButtonRef = React.useRef<HTMLButtonElement>(null);
@@ -219,7 +219,31 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     };
   }, [geoSearchKey]);
 
-  function detectLocation() {
+  // Clear all and Reset filters both discard edits that haven't reached the
+  // URL yet. Removing an individual chip keeps other edits intact.
+  const resetFilterDrafts = React.useCallback(() => {
+    minEditedRef.current = false;
+    maxEditedRef.current = false;
+    setMinEdited(false);
+    setMaxEdited(false);
+    geoRequestRef.current += 1;
+    setLocating(false);
+    setGeoError(null);
+    setMinInput("");
+    setMaxInput("");
+    setPriceError(null);
+    setGeo(null);
+  }, []);
+  React.useEffect(() => {
+    resetFilterDraftsRef.current = resetFilterDrafts;
+    return () => {
+      if (resetFilterDraftsRef.current === resetFilterDrafts) resetFilterDraftsRef.current = null;
+    };
+  }, [resetFilterDraftsRef, resetFilterDrafts]);
+
+  function detectLocation(event: React.MouseEvent<HTMLButtonElement>) {
+    if (locating) return;
+    const trigger = event.currentTarget;
     setGeoError(null);
     if (!navigator.geolocation) {
       setGeoError("Location is not available in this browser.");
@@ -230,7 +254,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (geoRequest !== geoRequestRef.current) return;
-        focusDistanceRef.current = true;
+        focusDistanceRef.current = document.activeElement === trigger;
         setGeo({ lat: pos.coords.latitude.toFixed(2), lng: pos.coords.longitude.toFixed(2) });
         setLocating(false);
       },
@@ -247,8 +271,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     );
   }
 
-  // Once "Use my location" succeeds its button is gone, so focus moves to
-  // the distance choices that replace it.
+  // Replace the focused button without interrupting a shopper who moved on.
   const focusDistanceRef = React.useRef(false);
   const distanceGroupRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
@@ -428,7 +451,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
           <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
           <div className="space-y-2.5">
             {!hasLocation ? (
-              <button type="button" onClick={detectLocation} disabled={locating} className="btn btn-sm btn-secondary">
+              <button type="button" onClick={detectLocation} aria-disabled={locating} aria-busy={locating} className="btn btn-sm btn-secondary">
                 {locating ? "Finding you…" : "Use my location"}
               </button>
             ) : (
@@ -616,17 +639,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
             event.preventDefault();
             // Reset is a new filter intent, not just a visual clear. A quick
             // next choice must compose from it while its Link is unsettled.
-            minEditedRef.current = false;
-            maxEditedRef.current = false;
-            setMinEdited(false);
-            setMaxEdited(false);
-            geoRequestRef.current += 1;
-            setLocating(false);
-            setGeoError(null);
-            setMinInput("");
-            setMaxInput("");
-            setPriceError(null);
-            setGeo(null);
+            resetFilterDrafts();
             go(q ? `/browse?${new URLSearchParams({ q })}` : "/browse");
           }}
           className="inline-flex min-h-11 items-center text-sm text-neutral-500 underline underline-offset-2 hover:text-neutral-800"

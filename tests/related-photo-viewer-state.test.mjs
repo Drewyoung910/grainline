@@ -74,7 +74,7 @@ function fixture(t, kind, initial = ["A", "B", "C"]) {
     "@/components/MediaImage": { default: "media-image" }, "@/lib/dialogFocus": guards,
     "@/lib/usePhotoViewerMotion": motion, "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
   });
-  const Component = kind === "reference" ? loaded.ImageLightbox : loaded.default;
+  const Component = loaded.ImageLightbox ?? loaded.default;
   let refSerial = 0; const refKeys = new WeakMap();
   function commit(node, path = "root", parent = body) {
     if (!node || typeof node !== "object") return;
@@ -94,6 +94,10 @@ function fixture(t, kind, initial = ["A", "B", "C"]) {
       for (let turn = 0; turn < 20; turn += 1) {
         cursor = 0; dirty = false; effects = [];
         const props = kind === "customer" ? { photos: letters.map(photo) } : { images: letters.map(url), workshopImageUrl: workshop ? url(workshop) : null };
+        if (kind === "review") {
+          props.itemLabel = "review photo";
+          props.images = letters.map(letter => ({ url: url(letter), altText: letter === "A" ? "  " : letter === "B" ? "  Oak edge  " : null }));
+        }
         tree = Component(props);
         // Render-phase reconciliation must settle before refs/effects commit.
         if (dirty) continue;
@@ -111,7 +115,7 @@ function fixture(t, kind, initial = ["A", "B", "C"]) {
     dialog: () => nodes(tree).find(node => node.props?.role === "dialog"),
     source: () => nodes(f.dialog()).find(node => node.type === "img" || node.type === "media-image")?.props.src,
     open(index = 0) {
-      const buttons = nodes(tree).filter(node => node.type === "button" && /^(Open photo|View gallery image|Open reference image)/.test(node.props["aria-label"] ?? ""));
+      const buttons = nodes(tree).filter(node => node.type === "button" && /^(Open photo|View gallery image|Open reference image|Open review photo)/.test(node.props["aria-label"] ?? ""));
       assert.ok(buttons[index]); buttons[index].props.onClick(); return f.render();
     },
     action(label) { const control = nodes(f.dialog()).find(node => node.props?.["aria-label"] === label); assert.ok(control, label); control.props.onClick(event()); return f.render(); },
@@ -137,6 +141,26 @@ function fixture(t, kind, initial = ["A", "B", "C"]) {
   });
   f.render(); return f;
 }
+
+test("review photos preserve their description through reorder and keyboard navigation", t => {
+  const f = fixture(t, "review");
+  const alt = () => nodes(f.dialog()).find(node => node.type === "img").props.alt;
+  f.open(1);
+  assert.equal(alt(), "Oak edge");
+  f.replace(["B", "C", "A"]);
+  assert.equal(f.source(), url("B"));
+  assert.equal(alt(), "Oak edge");
+  f.key("ArrowRight");
+  assert.equal(alt(), "review photo 2");
+  f.key("ArrowRight");
+  assert.equal(alt(), "review photo 3");
+});
+
+test("commission reference images keep their original viewer labels", t => {
+  const f = fixture(t, "reference");
+  f.open(0);
+  assert.equal(nodes(f.dialog()).find(node => node.type === "img").props.alt, "Reference 1");
+});
 
 for (const kind of ["customer", "seller", "reference"]) {
   test(`${kind}: selection follows its photo across reorder, then falls back within the reduced collection`, t => {

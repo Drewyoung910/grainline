@@ -13,7 +13,9 @@ const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
 function unsafeInternalPathPrefix(value: string) {
   if (CONTROL_CHAR_PATTERN.test(value)) return true;
 
-  let pathPrefix = value.split(/[?#]/, 1)[0]?.slice(0, 64) ?? "";
+  // Decode the complete pathname. A fixed cut can split a percent-encoded
+  // character in a valid public tag and send the shopper back to home.
+  let pathPrefix = value.split(/[?#]/, 1)[0] ?? "";
   for (let pass = 0; pass < 3; pass += 1) {
     if (pathPrefix.startsWith("//") || pathPrefix.startsWith("/\\")) return true;
     if (CONTROL_CHAR_PATTERN.test(pathPrefix)) return true;

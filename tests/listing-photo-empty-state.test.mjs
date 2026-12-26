@@ -210,3 +210,164 @@ test("gallery thumbnail arrows move keyboard focus along with the selection", t 
     assert.deepEqual(focus, []);
   }
 });
+
+function editGridFixture(t) {
+  const grid = runtime(), crop = runtime();
+  t.after(grid.cleanup);
+  t.after(crop.cleanup);
+  let release, changes = 0;
+  const upload = new Promise(resolve => { release = resolve; });
+  const Grid = loadWithStubs(source("src/components/EditPhotoGrid.tsx"), {
+    react: grid.react, "react/jsx-runtime": jsx,
+    "@/components/ImageRecropButton": { default: "crop-control" },
+    "@/hooks/useSortableGrid": { useSortableGrid: move => ({ move }) },
+    "@/lib/sortableGrid": loadWithStubs(source("src/lib/sortableGrid.ts")),
+    "@/lib/formDraftChange": { notifyFormDraftChange: () => { changes++; } },
+  }).default;
+  const Crop = loadWithStubs(source("src/components/ImageRecropButton.tsx"), {
+    react: crop.react, "react/jsx-runtime": jsx,
+    "@/components/ImageCropModal": { default: "crop-modal" },
+    "@/hooks/useR2Upload": { useR2Upload: () => ({ startUpload: () => upload, isUploading: false }) },
+    "@/lib/imageFileFromUrl": { fileFromUrl: async url => ({ url }) },
+    "@/lib/uploadedFileUrl": loadWithStubs(source("src/lib/uploadedFileUrl.ts")),
+  }).default;
+  const photo = id => ({ id, url: "/" + id, originalUrl: "/" + id + "-original", altText: id });
+  const cover = photo("cover"), oak = photo("oak"), pine = photo("pine");
+  function render(photos) {
+    const tree = nodes(grid.render(Grid, { photos }));
+    // Follow the crop control in the same keyed tile even when its position changes.
+    const tile = nodes(tree.find(n => n.type === "li" && n.key === oak.id));
+    const control = tile.find(n => n.type === "crop-control");
+    if (!control) crop.cleanup();
+    const cropTree = control ? nodes(crop.render(Crop, control.props)) : [];
+    return {
+      changes,
+      manifest: JSON.parse(tree.find(n => n.props?.name === "photoManifestJson").props.value),
+      openCrop: cropTree.find(n => n.type === "button")?.props.onClick,
+      modal: cropTree.find(n => n.type === "crop-modal")?.props,
+      openAlt: tile.find(n => n.props?.title === "Edit alt text")?.props.onClick,
+      caption: tree.find(n => n.type === "textarea")?.props,
+    };
+  }
+  return { render, cover, oak, pine, finish: () => release([{ url: "/cropped-oak" }]) };
+}
+
+for (const scenario of ["normal", "legacy original", "reorder before confirmation", "reorder during upload", "removed", "replaced"]) {
+  test(`a pending crop belongs only to its original photo: ${scenario}`, async t => {
+    const { render, cover, oak, pine, finish } = editGridFixture(t);
+    if (scenario === "legacy original") oak.originalUrl = null;
+    const initial = [cover, oak, pine];
+    const refreshed = scenario === "normal" || scenario === "legacy original" ? initial
+      : scenario === "removed" ? [cover, pine]
+      : scenario === "replaced" ? [cover, { ...oak, url: "/new-oak" }, pine]
+      : [cover, pine, oak];
+    await render(initial).openCrop();
+    const { modal } = render(scenario === "reorder before confirmation" ? refreshed : initial);
+    assert.equal(modal.file.url, oak.originalUrl ?? oak.url);
+    const pending = modal.onConfirm(new Blob(["crop"], { type: "image/jpeg" }));
+    render(refreshed);
+    finish();
+    await pending;
+    const { manifest, changes } = render(refreshed);
+    assert.deepEqual(manifest, refreshed.map((photo, sortOrder) => ({
+      ...photo, sortOrder, originalUrl: photo.originalUrl ?? photo.url,
+      url: photo === oak ? "/cropped-oak" : photo.url,
+    })));
+    assert.equal(changes, refreshed.includes(oak) ? 1 : 0);
+  });
+}
+
+test("the open Alt editor follows its photo through reordering and closes on removal", t => {
+  const { render, cover, oak, pine } = editGridFixture(t);
+  const initial = [cover, oak, pine], reordered = [cover, pine, oak];
+  render(initial).openAlt();
+  render(initial).caption.onChange({ target: { value: "Oak draft" } });
+  const { caption } = render(reordered);
+  assert.equal(caption["aria-label"], "Alt text for photo 3");
+  assert.equal(caption.value, "Oak draft");
+  caption.onChange({ target: { value: "Oak grain" } });
+  assert.deepEqual(render(reordered).manifest.map(p => [p.id, p.altText]), [
+    ["cover", "cover"], ["pine", "pine"], ["oak", "Oak grain"],
+  ]);
+  render(initial);
+  assert.equal(render([cover, pine]).caption, undefined);
+  assert.equal(render(initial).caption, undefined);
+});
+
+for (const component of ["PhotoManager", "EditPhotoGrid"]) {
+  function editor(t) {
+    const grid = runtime();
+    t.after(grid.cleanup);
+    let saving = false, changes = 0;
+    const Grid = loadWithStubs(source(`src/components/${component}.tsx`), {
+      react: grid.react, "react/jsx-runtime": jsx,
+      "@/components/ActionForm": { useActionFormPending: () => saving },
+      "@/components/R2UploadButton": { default: "file-picker" },
+      "@/components/ImageRecropButton": { default: "crop-control" },
+      "@/lib/uploadedFileUrl": loadWithStubs(source("src/lib/uploadedFileUrl.ts")),
+      "@/lib/sortableGrid": loadWithStubs(source("src/lib/sortableGrid.ts")),
+      "@/hooks/useSortableGrid": { useSortableGrid: move => ({ move }) },
+      "@/lib/formDraftChange": { notifyFormDraftChange: () => { changes++; } },
+    }).default;
+    const photos = ["oak", "pine"].map(id => ({ id, url: "/" + id, originalUrl: null, altText: "" }));
+    function render() {
+      const tree = nodes(grid.render(Grid, { photos }));
+      const hidden = Object.fromEntries(tree.filter(n => n.props?.type === "hidden").map(n => [n.props.name, JSON.parse(n.props.value)]));
+      return {
+        changes, hidden,
+        urls: hidden.imageUrlsJson ?? hidden.photoManifestJson.map(p => p.url),
+        list: tree.find(n => n.type === "ul")?.props,
+        picker: tree.find(n => n.type === "file-picker")?.props,
+        crop: tree.find(n => n.type === "crop-control")?.props,
+        cover: tree.find(n => n.props?.["aria-label"] === "Make photo 2 the cover photo")?.props,
+        alt: tree.find(n => n.props?.["aria-label"] === "Edit alt text for photo 1")?.props,
+        caption: tree.find(n => n.type === "textarea")?.props,
+        done: tree.find(n => n.type === "button" && text(n) === "Done")?.props,
+        status: tree.filter(n => n.props?.role === "status").map(text).join(" "),
+      };
+    }
+    if (component === "PhotoManager") render().picker.onClientUploadComplete(photos);
+    return { render, pending(value) { saving = value; return render(); } };
+  }
+
+  test(`${component}: redirecting save pauses photo controls and refusal restores the same draft`, t => {
+    const f = editor(t);
+    f.render().cover.onClick();
+    const sent = f.render();
+    assert.deepEqual(sent.urls, ["/pine", "/oak"]);
+    const saving = f.pending(true);
+    assert.equal(saving.list.inert, true, "keep keyboard and pointer off the photo controls");
+    assert.match(saving.status, /saving.*photo/i);
+    assert.equal(saving.picker, undefined);
+    assert.equal(saving.crop, undefined, "a late file read must not open a crop dialog");
+    assert.deepEqual(saving.hidden, sent.hidden);
+    const retry = f.pending(false);
+    assert.deepEqual(retry.hidden, sent.hidden);
+    assert.ok(!retry.list.inert && retry.picker && retry.crop);
+    retry.cover.onClick();
+    assert.deepEqual(f.render().urls, ["/oak", "/pine"]);
+  });
+
+  test(`${component}: late photo and drag callbacks cannot revise a submitted manifest`, t => {
+    const f = editor(t);
+    f.render().alt.onClick();
+    const caption = f.render().caption;
+    caption.onChange({ target: { value: "Oak grain" } });
+    f.render().done.onClick();
+    const sent = f.render();
+    f.pending(true);
+    sent.picker.onClientUploadComplete([{ url: "/late" }]);
+    sent.crop.onCropped("/late-crop");
+    caption.onChange({ target: { value: "Later caption" } });
+    sent.cover.onClick();
+    const saving = f.render();
+    assert.deepEqual(saving.hidden, sent.hidden);
+    assert.equal(saving.changes, sent.changes);
+    const retry = f.pending(false);
+    retry.alt.onClick();
+    assert.equal(f.render().caption.value, "Oak grain");
+    f.render().done.onClick();
+    retry.picker.onClientUploadComplete([{ url: "/retry" }]);
+    assert.deepEqual(f.render().urls, ["/oak", "/pine", "/retry"]);
+  });
+}

@@ -249,8 +249,10 @@ export default function SellerHandbookPage() {
 
           <h3>Flat-rate shipping</h3>
           <p>
-            If you ship a lot of similar-size items, flat-rate is simpler. Set one rate per shop in Shop Settings.
-            Optional &quot;free shipping over $X&quot; threshold encourages larger orders.
+            In Shop Settings, you can set one flat rate and a free shipping threshold. For example,
+            with a $7 rate and a $50 threshold, the flat rate drops to $0 when the item subtotal
+            from your shop reaches $50. If you use calculated shipping, the threshold applies only
+            to the backup flat rate. It does not change live carrier prices.
           </p>
 
           <h3>Local pickup</h3>
@@ -309,9 +311,10 @@ export default function SellerHandbookPage() {
 
           <h3>Processing time</h3>
           <p>
-            Be honest. For made-to-order pieces, set min and max days on each listing. Buyers see &quot;Ships in 14–21
-            days&quot; on that listing. Estimated delivery dates on order pages are calculated from this + shipping
-            transit time.
+            Allow enough time to make and pack the piece. For a made-to-order listing, entering
+            14 days as the minimum and 21 as the maximum shows buyers &ldquo;Ready in 14–21 days&rdquo;.
+            If you enter only the maximum, they see &ldquo;Ready within 21 days&rdquo;. Estimated
+            delivery dates also allow time for transit and a grace period.
           </p>
         </section>
 

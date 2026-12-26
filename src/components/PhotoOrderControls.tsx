@@ -17,6 +17,7 @@ export function PhotoMoveButtons({ index, count, onMove }: {
     <div className="inline-flex items-center rounded-full border border-[#78716c]/35 bg-white">
       <button
         type="button"
+        data-sortable-move=""
         onClick={() => onMove(index, index - 1)}
         disabled={index === 0}
         className={STEP_CLASS}
@@ -27,6 +28,7 @@ export function PhotoMoveButtons({ index, count, onMove }: {
       </button>
       <button
         type="button"
+        data-sortable-move=""
         onClick={() => onMove(index, index + 1)}
         disabled={index === count - 1}
         className={STEP_CLASS}

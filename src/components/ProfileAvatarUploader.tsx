@@ -15,31 +15,57 @@ export default function ProfileAvatarUploader({
   storageKey?: string;
 }) {
   const [url, setUrl] = useState<string | null>(initialUrl ?? null);
+  const [earlierUpload, setEarlierUpload] = useState<string | null>(null);
+  const edited = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
   function updateUrl(newUrl: string | null) {
+    edited.current = true;
+    setEarlierUpload(null);
     setUrl(newUrl);
     notifyFormDraftChange(rootRef.current);
   }
 
   useEffect(() => {
-    if (!storageKey || initialUrl) return;
+    if (!storageKey) return;
     try {
-      const storedUrl = window.sessionStorage.getItem(storageKey);
-      if (storedUrl) setUrl(storedUrl);
+      const raw = window.sessionStorage.getItem(storageKey);
+      if (!raw) return;
+      // Older entries can also be a saved photo removed later in Profile.
+      // Never silently put one back into the setup form.
+      if (!initialUrl && raw.startsWith("https://")) {
+        setEarlierUpload(raw);
+        return;
+      }
+      if (raw.startsWith("{")) {
+        const draft = JSON.parse(raw);
+        if (
+          draft.base === (initialUrl ?? null)
+          && typeof draft.url === "string"
+          && draft.url.trim()
+          && draft.url !== initialUrl
+        ) {
+          setUrl(draft.url);
+          return;
+        }
+      }
+      window.sessionStorage.removeItem(storageKey);
     } catch {
       // Session storage is best-effort draft recovery only.
     }
   }, [initialUrl, storageKey]);
 
   useEffect(() => {
-    if (!storageKey) return;
+    if (!storageKey || !edited.current) return;
     try {
-      if (url) window.sessionStorage.setItem(storageKey, url);
-      else window.sessionStorage.removeItem(storageKey);
+      if (url && url !== initialUrl) {
+        window.sessionStorage.setItem(storageKey, JSON.stringify({ base: initialUrl ?? null, url }));
+      } else {
+        window.sessionStorage.removeItem(storageKey);
+      }
     } catch {
       // Ignore storage failures; the hidden input still submits the current URL.
     }
-  }, [storageKey, url]);
+  }, [initialUrl, storageKey, url]);
 
   return (
     <div ref={rootRef} className="flex items-center gap-4">
@@ -75,6 +101,11 @@ export default function ProfileAvatarUploader({
           }}
           onUploadError={(e) => emitToast(e.message, "error")}
         />
+        {earlierUpload && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateUrl(earlierUpload)}>
+            Use earlier upload
+          </button>
+        )}
         {url && (
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <ImageRecropButton

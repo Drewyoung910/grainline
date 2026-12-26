@@ -182,9 +182,7 @@ export async function GET(req: Request) {
     ) {
       return privateJson(
         {
-          error: sellerProfile.chargesEnabled
-            ? "Finish setup to start accepting orders."
-            : "Connect Stripe to start accepting orders.",
+          error: "Connect Stripe to start accepting orders.",
           code: "SETUP_REQUIRED",
           chargesEnabled: sellerProfile.chargesEnabled,
         },
@@ -226,15 +224,9 @@ export async function GET(req: Request) {
       endDate,
       endExclusive,
     });
-    const activeListingCountPromise = listingOwnerCounts(me.id)
-      .then((counts) => counts.activeCount);
     const rangeViewAggPromise = prisma.listingViewDaily.aggregate({
       where: { sellerProfileId: sellerId, date: dailyRowDateRange },
       _sum: { views: true, clicks: true },
-    });
-    const profileViewAggPromise = prisma.sellerProfileViewDaily.aggregate({
-      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
-      _sum: { views: true },
     });
     const favoritesCountPromise = sellerFavoriteRangeCount(
       me.id,
@@ -242,6 +234,30 @@ export async function GET(req: Request) {
       endDate,
       endExclusive,
     );
+
+    // Workshop cards need no chart, listings, ratings or Guild refresh.
+    if (url.searchParams.get("view") === "workshop") {
+      const [summary, traffic, saves] = await Promise.all([
+        orderSummaryPromise,
+        rangeViewAggPromise,
+        favoritesCountPromise,
+      ]);
+      if (!summary || summary.sellerProfileId !== sellerId) {
+        throw new Error("Seller Order analytics authority returned no matching seller");
+      }
+      return privateJson({
+        range,
+        overview: { totalRevenueCents: summary.totalRevenueCents, totalOrders: summary.totalOrders },
+        engagement: { totalViews: traffic._sum.views ?? 0, favoritesCount: saves },
+      });
+    }
+
+    const activeListingCountPromise = listingOwnerCounts(me.id)
+      .then((counts) => counts.activeCount);
+    const profileViewAggPromise = prisma.sellerProfileViewDaily.aggregate({
+      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
+      _sum: { views: true },
+    });
     const stockNotificationSubsPromise = sellerStockNotificationRangeCount(
       me.id,
       startDate,

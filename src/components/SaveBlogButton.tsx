@@ -36,18 +36,20 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
   const reportManagementChange = React.useContext(BlogSaveManagementContext);
   const pending = React.useRef(false);
 
-  async function toggle() {
+  async function toggle(event: React.MouseEvent<HTMLButtonElement>) {
     if (pending.current) return;
+    const trigger = event.currentTarget;
+    const page = window.location.href;
     pending.current = true;
     const next = !saved;
     setSaved(next);
     setLoading(true);
     const method = next ? "POST" : "DELETE";
     try {
-      const res = await fetch(`/api/blog/${encodeURIComponent(slug)}/save`, { method });
+      const res = await fetch(`/api/blog/${encodeURIComponent(slug)}/save`, { method, redirect: "error" });
       if (res.status === 401) {
         setSaved(!next);
-        router.push(signInPathForCurrentPage());
+        if (trigger.isConnected && window.location.href === page) router.push(signInPathForCurrentPage());
         return;
       }
       const data = await res.json().catch(() => null) as {
@@ -55,7 +57,7 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
         error?: unknown;
       } | null;
       if (res.ok) {
-        if (data?.saved !== next) {
+        if (res.status !== 200 || res.redirected || data?.saved !== next || data.error != null) {
           setSaved(!next);
           toast("Couldn’t confirm the change. Refresh to check your saved posts.", "error");
           return;

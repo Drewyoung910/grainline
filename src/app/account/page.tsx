@@ -136,7 +136,7 @@ async function AccountPageContent() {
               </h2>
               <p className="mt-1 text-sm text-neutral-500">
                 {onItsWay.items[0]?.sellerName ? `${onItsWay.items[0].sellerName} · ` : ""}Order #{onItsWay.id.slice(-8)}
-                {onItsWay.labelCarrier && onItsWay.labelTrackingNumber
+                {onItsWay.fulfillmentStatus === "SHIPPED" && onItsWay.labelCarrier && onItsWay.labelTrackingNumber
                   ? ` · ${onItsWay.labelCarrier} ${onItsWay.labelTrackingNumber}`
                   : ""}
               </p>

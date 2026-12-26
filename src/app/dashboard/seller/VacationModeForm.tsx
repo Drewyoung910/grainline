@@ -20,6 +20,7 @@ export default function VacationModeForm({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [enabled, setEnabled] = useState(initialVacationMode);
+  const [savedMode, setSavedMode] = useState(initialVacationMode);
   const [showWarning, setShowWarning] = useState(false);
   const [pendingEnable, setPendingEnable] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +80,7 @@ export default function VacationModeForm({
           headers: { "Content-Type": "application/json", "X-Setup-Shop": sellerId },
           body: JSON.stringify({
             vacationMode: enabled,
+            expectedVacationMode: savedMode,
             vacationReturnDate: returnDate || null,
             vacationMessage: message.trim() || null,
           }),
@@ -90,6 +92,7 @@ export default function VacationModeForm({
         return;
       }
       if (res.ok) {
+        setSavedMode(enabled);
         setSaved(true);
         router.refresh();
         window.setTimeout(() => setSaved(false), 2000);

@@ -26,6 +26,12 @@ export default function ListingTypeFields({
   onListingTypeChange?: (type: "MADE_TO_ORDER" | "IN_STOCK") => void;
 }) {
   const [type, setType] = React.useState<"MADE_TO_ORDER" | "IN_STOCK">(listingType);
+  // Keep both drafts through type switches and failed form actions. Only
+  // the active fieldset participates in validation and submission.
+  const [minimum, setMinimum] = React.useState(String(minDays ?? ""));
+  const [maximum, setMaximum] = React.useState(String(maxDays ?? ""));
+  const [quantity, setQuantity] = React.useState(String(stockQuantity ?? 1));
+  const [dispatchDays, setDispatchDays] = React.useState(String(shipsWithinDays ?? ""));
   const listingTypeLabelId = React.useId();
   const categoryId = React.useId();
   const madeToOrderRef = React.useRef<HTMLButtonElement>(null);
@@ -46,6 +52,7 @@ export default function ListingTypeFields({
     event: React.KeyboardEvent<HTMLButtonElement>,
     currentType: "MADE_TO_ORDER" | "IN_STOCK",
   ) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     let nextType: "MADE_TO_ORDER" | "IN_STOCK" | null = null;
     if (event.key === "ArrowRight" || event.key === "ArrowDown") {
       nextType = currentType === "MADE_TO_ORDER" ? "IN_STOCK" : "MADE_TO_ORDER";
@@ -123,7 +130,7 @@ export default function ListingTypeFields({
         <input type="hidden" name="listingType" value={type} />
       </div>
 
-      {type === "MADE_TO_ORDER" && (
+      <fieldset hidden={type !== "MADE_TO_ORDER"} disabled={type !== "MADE_TO_ORDER"} className="min-w-0">
         <div className="space-y-2">
           <div className="text-xs font-medium text-neutral-500">Processing time (days)</div>
           <div className="grid grid-cols-2 gap-3">
@@ -137,7 +144,8 @@ export default function ListingTypeFields({
                 min="1"
                 max={MAX_LISTING_FULFILLMENT_DAYS}
                 placeholder="1"
-                defaultValue={minDays ?? ""}
+                value={minimum}
+                onChange={(event) => setMinimum(event.target.value)}
                 className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
               />
             </label>
@@ -151,7 +159,8 @@ export default function ListingTypeFields({
                 min="1"
                 max={MAX_LISTING_FULFILLMENT_DAYS}
                 placeholder="7"
-                defaultValue={maxDays ?? ""}
+                value={maximum}
+                onChange={(event) => setMaximum(event.target.value)}
                 className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
               />
             </label>
@@ -160,9 +169,9 @@ export default function ListingTypeFields({
             How long you need to prepare the item before shipping.
           </p>
         </div>
-      )}
+      </fieldset>
 
-      {type === "IN_STOCK" && (
+      <fieldset hidden={type !== "IN_STOCK"} disabled={type !== "IN_STOCK"} className="min-w-0">
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             {stockQuantityEditor ? <div className="text-sm">
@@ -179,7 +188,8 @@ export default function ListingTypeFields({
                 min="1"
                 max={MAX_MANUAL_STOCK_QUANTITY}
                 placeholder="1"
-                defaultValue={stockQuantity ?? 1}
+                value={quantity}
+                onChange={(event) => setQuantity(event.target.value)}
                 className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
               />
             </label>}
@@ -193,7 +203,8 @@ export default function ListingTypeFields({
                 min="1"
                 max={MAX_LISTING_FULFILLMENT_DAYS}
                 placeholder="3"
-                defaultValue={shipsWithinDays ?? ""}
+                value={dispatchDays}
+                onChange={(event) => setDispatchDays(event.target.value)}
                 className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
               />
             </label>
@@ -202,7 +213,7 @@ export default function ListingTypeFields({
             Quantity available and how quickly you ship in-stock items.
           </p>
         </div>
-      )}
+      </fieldset>
     </div>
   );
 }

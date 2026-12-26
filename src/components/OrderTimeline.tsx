@@ -77,11 +77,13 @@ function processingWindowDetail(
 ): string | null {
   // Pickup orders are never shipped; the same window is when they're ready.
   const verb = isPickup ? "Ready for pickup" : "Ships";
+  const days = (count: number) => count === 1 ? "1 day" : `${count} days`;
   if (typeof min === "number" && typeof max === "number") {
-    return min === max ? `${verb} in ${min} days` : `${verb} in ${min}-${max} days`;
+    return min === max ? `${verb} in ${days(min)}` : `${verb} in ${min}-${max} days`;
   }
+  if (min === 1) return `${verb} in 1 day or more`;
   if (typeof min === "number") return `${verb} in ${min}+ days`;
-  if (typeof max === "number") return `${verb} within ${max} days`;
+  if (typeof max === "number") return `${verb} within ${days(max)}`;
   return null;
 }
 
@@ -123,20 +125,24 @@ function buildSteps(props: Props): Step[] {
     const pickedUpCompleted = fulfillmentStatus === "PICKED_UP" || !!pickedUpAt;
 
     const readyStep: Step = {
-      label: props.fulfillmentStopped ? "Previously marked ready for pickup" : "Ready for pickup",
+      label: !readyCompleted ? "Awaiting pickup notice"
+        : props.fulfillmentStopped ? "Previously marked ready for pickup" : "Ready for pickup",
       date: pickupReadyAt,
       completed: readyCompleted,
       current: !readyCompleted && fulfillmentStatus === "PENDING",
     };
 
     const pickedUpStep: Step = {
-      label: "Picked up",
+      label: pickedUpCompleted ? "Picked up" : readyCompleted ? "Awaiting pickup" : "Pickup to follow",
       date: pickedUpAt,
       completed: pickedUpCompleted,
       current: readyCompleted && !pickedUpCompleted,
     };
 
-    steps = [orderPlaced, readyStep, pickedUpStep];
+    // A historical record can have a final timestamp without the earlier milestone.
+    steps = pickedUpCompleted && !readyCompleted
+      ? [orderPlaced, pickedUpStep]
+      : [orderPlaced, readyStep, pickedUpStep];
   } else {
     // SHIPPING
     const shippedCompleted =
@@ -153,7 +159,7 @@ function buildSteps(props: Props): Step[] {
         ? `Original estimate: ${fmtDateOnly(estimatedDeliveryDate)}`
         : `Estimated delivery: ${fmtDateOnly(estimatedDeliveryDate)}`;
     const shippedStep: Step = {
-      label: "Shipped",
+      label: shippedCompleted ? "Shipped" : "Awaiting shipment",
       date: shippedAt,
       detail: shippedDetail,
       completed: shippedCompleted,
@@ -161,13 +167,15 @@ function buildSteps(props: Props): Step[] {
     };
 
     const deliveredStep: Step = {
-      label: "Delivered",
+      label: deliveredCompleted ? "Delivered" : shippedCompleted ? "Awaiting delivery" : "Delivery to follow",
       date: deliveredAt,
       completed: deliveredCompleted,
       current: shippedCompleted && !deliveredCompleted,
     };
 
-    steps = [orderPlaced, shippedStep, deliveredStep];
+    steps = deliveredCompleted && !shippedCompleted
+      ? [orderPlaced, deliveredStep]
+      : [orderPlaced, shippedStep, deliveredStep];
   }
 
   // Keep dated milestones, but do not forecast a handoff while it is paused.

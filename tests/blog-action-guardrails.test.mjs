@@ -134,7 +134,8 @@ describe("blog dashboard action guardrails", () => {
     assert.match(migration, /ADD COLUMN "materialDisclosure" VARCHAR\(500\)/);
     assert.match(form, /name="materialDisclosure"/);
     assert.match(form, /maxLength=\{500\}/);
-    assert.match(newPage, /truncateText\(sanitizeText\(String\(formData\.get\("materialDisclosure"\)/);
+    assert.match(source("src/lib/blogInput.ts"), /sanitizeText\(String\(formData\.get\("materialDisclosure"\)/);
+    for (const page of [newPage, editPage]) assert.match(page, /normalizeBlogOptionalText\(formData\)/);
     assert.match(newPage, /materialDisclosure,/);
     assert.match(editPage, /materialDisclosure: true/);
     assert.match(editPage, /materialDisclosure: post\.materialDisclosure \?\? ""/);

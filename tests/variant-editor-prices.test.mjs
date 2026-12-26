@@ -11,12 +11,14 @@ test("deleting an option leaves the typed price on the option it belongs to", ()
   assert.deepEqual(group.options, [{ label: "Large", priceAdjustCents: 5000, inStock: true }]);
 });
 
-test("an unfinished group before a named one does not shift its prices", () => {
+test("an unfinished group stays visible for validation without shifting later prices", () => {
   const groups = [
     { name: "", options: [option("", "999")] },
     { name: "Wood", options: [option("Walnut", "400"), option("Oak", "-5.50")] },
   ];
   assert.deepEqual(serializeVariantGroups(groups, true), [{
+    name: "", options: [{ label: "", priceAdjustCents: 99900, inStock: true }],
+  }, {
     name: "Wood",
     options: [
       { label: "Walnut", priceAdjustCents: 40000, inStock: true },
@@ -53,6 +55,20 @@ test("partially completed groups survive serialization for server validation", (
   });
 });
 
+test("untouched variant rows remain optional and saved rows require explicit removal", async () => {
+  const { listingVariantInput } = await import("../src/lib/listingFormInput.ts");
+  const blank = option("", "");
+  const saved = { ...blank, id: "oak" };
+  assert.deepEqual(serializeVariantGroups([{ name: "", options: [blank] }], false), []);
+  assert.deepEqual(serializeVariantGroups([{ name: "Finish", options: [option("Oil", "5"), blank] }], false),
+    [{ name: "Finish", options: [{ label: "Oil", priceAdjustCents: 500, inStock: true }] }]);
+  for (const row of [saved, option(" ", "0"), option("", "5"), { ...blank, inStock: false }]) {
+    const form = new FormData();
+    form.set("variantGroupsJson", JSON.stringify(serializeVariantGroups([{ name: "", options: [row] }], false)));
+    assert.equal(listingVariantInput(form).ok, false);
+  }
+});
+
 test("a saved price survives when nothing was typed", () => {
   const [group] = serializeVariantGroups([{
     name: "Size",
@@ -71,8 +87,13 @@ test("a price typed with a dollar sign or thousands comma keeps its value", () =
 
 test("a price the parser cannot read is flagged instead of becoming zero", async () => {
   const { isVariantPriceDraftInvalid } = await import("../src/lib/variantEditorState.ts");
-  for (const draft of ["12.345", "50 dollars", "12,50", "$-5"]) {
+  const { listingVariantInput } = await import("../src/lib/listingFormInput.ts");
+  for (const draft of ["12.345", "50 dollars", "12,50", "$-5", "999999999999999.99"]) {
     assert.equal(isVariantPriceDraftInvalid(option("Oak", draft)), true, draft);
+    const rows = serializeVariantGroups([{ name: "Finish", options: [option("Oak", draft)] }], false);
+    const form = new FormData();
+    form.set("variantGroupsJson", JSON.stringify(rows));
+    assert.equal(listingVariantInput(form).ok, false, draft);
   }
   for (const draft of ["", "50", "-5.50", "1,250.00", ".5"]) {
     assert.equal(isVariantPriceDraftInvalid(option("Oak", draft)), false, draft);

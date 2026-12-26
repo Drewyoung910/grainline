@@ -4,13 +4,13 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import Link from "next/link";
-import { ensureSeller } from "@/lib/ensureSeller";
+import { ensureSellerForAuthenticatedClerkId } from "@/lib/ensureSeller";
 import ProfileBannerUploader from "@/components/ProfileBannerUploader";
 import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
 import InitialsAvatar from "@/components/InitialsAvatar";
 import ProfileWorkshopUploader from "@/components/ProfileWorkshopUploader";
 import GalleryUploader from "@/components/GalleryUploader";
-import ActionForm from "@/components/ActionForm";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import type { Metadata } from "next";
 import { ListingStatus } from "@prisma/client";
 
@@ -19,7 +19,7 @@ import CharCounter from "@/components/CharCounter";
 import FeaturedListingEditor from "@/components/FeaturedListingEditor";
 import ShopFaqEditor from "@/components/ShopFaqEditor";
 import RemoveAvatarButton from "./RemoveAvatarButton";
-import { normalizeDisplayNameForLookup, sanitizeText, sanitizeUserName, truncateText } from "@/lib/sanitize";
+import { normalizeDisplayNameForLookup, normalizeFormLineBreaks, sanitizeText, sanitizeUserName, truncateText } from "@/lib/sanitize";
 import { containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import {
   filterVerifiedFirstPartyMediaUrlsForUser,
@@ -29,7 +29,7 @@ import { syncSellerProfileDirectUploadReferences } from "@/lib/directUploadLifec
 import { IMAGE_UPLOAD_TYPES } from "@/lib/uploadRules";
 import { publicSellerPath } from "@/lib/publicPaths";
 import { parseOptionalMoneyField } from "@/lib/sellerShopSettingsInput";
-import { cleanSellerProfileRichText, SELLER_PROFILE_TEXT_LIMITS } from "@/lib/sellerProfileText";
+import { cleanSellerProfileRichText, readSellerPolicies, readSellerTagline, SELLER_PROFILE_TEXT_LIMITS } from "@/lib/sellerProfileText";
 import { safeRateLimit, sellerProfileRatelimit } from "@/lib/ratelimit";
 import { revalidateFeaturedMakerCaches } from "@/lib/searchCache";
 import { withDbUserContext } from "@/lib/dbUserContext";
@@ -66,14 +66,20 @@ class SellerProfileUrlValidationError extends Error {}
 // Server actions
 // ──────────────────────────────────────────────────────────────────────────────
 
-async function updateSellerProfile(_prevState: unknown, formData: FormData) {
+// A restored form can refuse a stale save. Only the authenticated session selects the owner.
+type DisplayedShop = { clerkId: string; sellerId: string };
+const SHOP_CHANGED = "Your shop changed. Reload this page before making changes.";
+
+async function updateSellerProfile(displayed: DisplayedShop, _prevState: unknown, formData: FormData) {
   "use server";
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/profile");
+  if (displayed?.clerkId !== userId) return { ok: false, error: SHOP_CHANGED };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
   if (!success) return { ok: false, error: "Too many profile updates. Try again shortly." };
   const clerkUserId = userId;
-  const { seller } = await ensureSeller();
+  const { seller } = await ensureSellerForAuthenticatedClerkId(userId);
+  if (seller.id !== displayed.sellerId) return { ok: false, error: SHOP_CHANGED };
 
   function toNull(v: FormDataEntryValue | null): string | null {
     const s = typeof v === "string" ? v.trim() : null;
@@ -161,8 +167,9 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   if (!displayName) return { ok: false, error: "Display name is required." };
   const displayNameNormalized = normalizeDisplayNameForLookup(displayName);
 
-  const taglineRaw = toNull(formData.get("tagline"));
-  const tagline = taglineRaw ? truncateText(sanitizeText(taglineRaw), 140) : null;
+  const taglineResult = readSellerTagline(formData);
+  if (!taglineResult.ok) return taglineResult;
+  const { tagline } = taglineResult;
   const bio = cleanSellerProfileRichText(formData.get("bio"), SELLER_PROFILE_TEXT_LIMITS.bio);
   const storyTitleRaw = toNull(formData.get("storyTitle"));
   const storyTitle = storyTitleRaw ? truncateText(sanitizeText(storyTitleRaw), 200) : null;
@@ -213,9 +220,9 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   if (!socialUrlResult.ok) return socialUrlResult;
   const { instagramUrl, facebookUrl, pinterestUrl, tiktokUrl, websiteUrl } = socialUrlResult.value;
 
-  const returnPolicy = cleanSellerProfileRichText(formData.get("returnPolicy"), SELLER_PROFILE_TEXT_LIMITS.policy);
-  const customOrderPolicy = cleanSellerProfileRichText(formData.get("customOrderPolicy"), SELLER_PROFILE_TEXT_LIMITS.policy);
-  const shippingPolicy = cleanSellerProfileRichText(formData.get("shippingPolicy"), SELLER_PROFILE_TEXT_LIMITS.policy);
+  const policies = readSellerPolicies(formData, "profile");
+  if (!policies.ok) return policies;
+  const { returnPolicy, shippingPolicy, customOrderPolicy } = policies;
 
   const acceptsCustomOrders = toBool(formData.get("acceptsCustomOrders"));
   const acceptingNewOrders = toBool(formData.get("acceptingNewOrders"));
@@ -324,13 +331,15 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
 
 type ProfileRowActionState = { ok: boolean; error?: string };
 
-async function removeSellerAvatar(): Promise<ProfileRowActionState> {
+async function removeSellerAvatar(displayed: DisplayedShop): Promise<ProfileRowActionState> {
   "use server";
   const { userId } = await auth();
   if (!userId) return { ok: false, error: "Sign in again to remove your photo." };
+  if (displayed?.clerkId !== userId) return { ok: false, error: SHOP_CHANGED };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
   if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
-  const { seller } = await ensureSeller();
+  const { seller } = await ensureSellerForAuthenticatedClerkId(userId);
+  if (seller.id !== displayed.sellerId) return { ok: false, error: SHOP_CHANGED };
   await withDbUserContext(seller.userId, async (tx) => {
     await clearSellerOwnerAvatar(tx, {
       sellerProfileId: seller.id,
@@ -360,7 +369,8 @@ export default async function ProfilePage({
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/profile");
 
-  const { me, seller } = await ensureSeller();
+  const { me, seller } = await ensureSellerForAuthenticatedClerkId(userId);
+  const displayed = { clerkId: userId, sellerId: seller.id };
 
   const [fullSeller, activeListings] = await Promise.all([
     sellerOwnerProfileEditorState(seller.id, seller.userId),
@@ -422,7 +432,8 @@ export default async function ProfilePage({
       />
 
       <ActionForm
-        action={updateSellerProfile}
+        key={seller.id}
+        action={updateSellerProfile.bind(null, displayed)}
         preserveOnError
         warnOnUnsavedChanges
         className="space-y-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:pb-0"
@@ -436,7 +447,7 @@ export default async function ProfilePage({
             <ProfileAvatarUploader key={fullSeller.avatarImageUrl ?? "none"} initialUrl={fullSeller.avatarImageUrl} />
             {fullSeller.avatarImageUrl && (
               <div className="mt-2">
-                <RemoveAvatarButton action={removeSellerAvatar} />
+                <RemoveAvatarButton action={removeSellerAvatar.bind(null, displayed)} />
               </div>
             )}
             {/* The account photo matters only while there's no shop photo. */}
@@ -517,7 +528,7 @@ export default async function ProfilePage({
               name="bio"
               maxLength={500}
               rows={4}
-              defaultValue={fullSeller.bio ?? ""}
+              defaultValue={normalizeFormLineBreaks(fullSeller.bio ?? "")}
               placeholder="Tell buyers a bit about yourself and your craft."
               className={textareaClass}
             />
@@ -541,7 +552,7 @@ export default async function ProfilePage({
               name="storyBody"
               maxLength={2000}
               rows={8}
-              defaultValue={fullSeller.storyBody ?? ""}
+              defaultValue={normalizeFormLineBreaks(fullSeller.storyBody ?? "")}
               placeholder="Share your full story with buyers..."
               className={textareaClass}
             />
@@ -763,12 +774,9 @@ export default async function ProfilePage({
             edge makes iOS Safari paint its toolbar area a solid colour. */}
         <div className="fixed inset-x-[6vw] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] border border-[#2C1F1A]/10 bg-[#F7F5F0]/95 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] backdrop-blur-md sm:sticky sm:inset-x-auto sm:bottom-4 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:rounded-2xl sm:px-4 sm:py-3">
           <p className="hidden text-sm text-neutral-600 sm:block">Your changes save when you press Save profile.</p>
-          <button
-            type="submit"
-            className="btn btn-primary w-full sm:w-auto"
-          >
+          <SubmitButton className="btn btn-primary w-full sm:w-auto" pendingLabel="Saving…">
             Save profile
-          </button>
+          </SubmitButton>
         </div>
       </ActionForm>
     </main>

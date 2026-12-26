@@ -64,11 +64,19 @@ export function useSortableGrid(onMove: (from: number, to: number) => void, noun
     const elements = items();
     if (from === to || !elements[from] || !elements[to]) return;
     const before = new Map(elements.map((element) => [element, { x: element.offsetLeft, y: element.offsetTop }]));
+    const item = elements[from];
     const focused = document.activeElement;
+    const hadFocus = focused instanceof HTMLElement && item.contains(focused);
     flushSync(() => onMoveRef.current(from, to));
-    // Moving a node drops its focus; the next press must land on the same button.
-    if (focused instanceof HTMLElement && focused.isConnected && document.activeElement !== focused) {
-      focused.focus({ preventScroll: true });
+    // At the ends the pressed arrow becomes disabled, and Cover disappears.
+    // Keep focus on this photo unless another control already received it.
+    const active = document.activeElement;
+    if (hadFocus && item.isConnected && (!active || active === document.body || active === focused)) {
+      if (!focused.isConnected || focused.matches(":disabled")) {
+        item.querySelector<HTMLButtonElement>("button[data-sortable-move]:enabled")?.focus();
+      } else if (active !== focused) {
+        focused.focus({ preventScroll: true });
+      }
     }
     setAnnouncement(`${noun} moved to position ${to + 1} of ${elements.length}`);
     if (reducedMotion()) return;

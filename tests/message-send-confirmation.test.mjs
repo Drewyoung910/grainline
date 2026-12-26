@@ -68,11 +68,11 @@ test("the thread marks only a saved message as sent, and every refusal has words
   assert.doesNotMatch(send, /error: "blocked"/);
 });
 
-test("confirmed sends clear only the submitted prefix and preserve replacement drafts", t => {
+function composerFixture(t) {
   const original = globalThis.document;
   globalThis.document = new EventTarget();
   t.after(() => { globalThis.document = original; });
-  const form = new EventTarget(), field = { form, value: "" };
+  const form = new EventTarget(), field = Object.assign(new EventTarget(), { form, value: "" });
   const effects = [], slots = [];
   let cursor = 0;
   const jsx = (type, props) => ({ type, props });
@@ -106,6 +106,21 @@ test("confirmed sends clear only the submitted prefix and preserve replacement d
   const type = value => { field.value = value; input.onChange({ target: field }); };
   const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
   const acknowledge = formId => document.dispatchEvent(new CustomEvent("actionform:ok", { detail: { formId } }));
+  function paste(start, end, text) {
+    const previous = field.value;
+    field.selectionStart = start;
+    field.selectionEnd = end;
+    const event = name => Object.assign(new Event(name, { cancelable: name === "beforeinput" }), { inputType: "insertFromPaste" });
+    if (!field.dispatchEvent(event("beforeinput"))) return;
+    field.value = previous.slice(0, start) + text + previous.slice(end);
+    field.dispatchEvent(event("input"));
+    if (previous !== field.value) input.onChange({ target: field });
+  }
+  return { render, type, field, submit, acknowledge, picker, paste };
+}
+
+test("confirmed sends clear only the submitted prefix and preserve replacement drafts", t => {
+  const { render, type, submit, acknowledge, picker } = composerFixture(t);
   type("Oak");
   picker.onBlocked(true);
   assert.equal(submit(), false);
@@ -125,4 +140,28 @@ test("confirmed sends clear only the submitted prefix and preserve replacement d
   submit();
   acknowledge("chat");
   assert.equal(render().input.value, "");
+});
+
+for (const replacement of ["Oak table", "Oak"]) {
+  test(`one-step replacement with "${replacement}" survives confirmation of the original "Oak"`, t => {
+    const f = composerFixture(t);
+    f.type("Oak"); f.submit();
+    f.paste(0, 3, replacement);
+    f.acknowledge("chat");
+    assert.equal(f.render().input.value, replacement);
+    f.submit();
+    f.acknowledge("chat");
+    assert.equal(f.render().input.value, "");
+  });
+}
+
+test("appending, replacing only the suffix and cancelled pastes still clear the sent text", t => {
+  const f = composerFixture(t);
+  f.type("Oak 🪵"); f.submit();
+  f.field.addEventListener("beforeinput", event => event.preventDefault(), { once: true });
+  f.paste(0, 6, "Oak 🪵 shelf");
+  f.paste(6, 6, " shelf");
+  f.paste(7, 12, "table");
+  f.acknowledge("chat");
+  assert.equal(f.render().input.value, " table");
 });

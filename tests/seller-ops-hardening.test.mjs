@@ -253,7 +253,8 @@ describe("seller operational route hardening", () => {
 
   it("keeps seller analytics independent reads parallelized and avoids listing-id prefetches", () => {
     const analytics = source("src/app/api/seller/analytics/route.ts");
-    const promiseAllIndex = analytics.indexOf("] = await Promise.all([");
+    // Workshop has its own smaller Promise.all before the detailed report.
+    const promiseAllIndex = analytics.indexOf("] = await Promise.all([", analytics.indexOf("const existingMetricsPromise"));
 
     assert.ok(promiseAllIndex > -1, "seller analytics should await a broad Promise.all block");
 
@@ -382,12 +383,12 @@ describe("seller operational route hardening", () => {
     assert.match(profile, /sellerProfileRatelimit/);
     assert.ok(
       profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)") <
-        profile.indexOf("const { seller } = await ensureSeller()"),
+        profile.indexOf("const { seller } = await ensureSellerForAuthenticatedClerkId(userId)"),
       "profile update should rate-limit before seller lookup/write preparation",
     );
     assert.ok(
       profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)", profile.indexOf("async function removeSellerAvatar")) <
-        profile.indexOf("const { seller } = await ensureSeller()", profile.indexOf("async function removeSellerAvatar")),
+        profile.indexOf("const { seller } = await ensureSellerForAuthenticatedClerkId(userId)", profile.indexOf("async function removeSellerAvatar")),
       "avatar removal should rate-limit before seller lookup",
     );
     assert.match(profile.slice(profile.indexOf("async function removeSellerAvatar")), /clearSellerOwnerAvatar\(tx, \{/);

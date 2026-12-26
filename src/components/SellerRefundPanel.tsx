@@ -56,7 +56,7 @@ export default function SellerRefundPanel({
         <div className="mt-1">
           {refundAmbiguous
             ? "Stripe refund status is unclear. Staff must reconcile this order before another refund is attempted."
-            : "The refund is awaiting confirmation. If the request was interrupted, you can retry the existing attempt."}
+            : `If you started a full refund of ${fmtMoney(orderTotalCents, currency)} and the request was interrupted, you can retry it. If staff started the refund, wait for their update.`}
         </div>
         {!refundAmbiguous && (
           <div className="mt-3 space-y-2">
@@ -120,7 +120,11 @@ export default function SellerRefundPanel({
         redirect: "manual",
         signal: AbortSignal.timeout?.(75_000),
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "FULL" }),
+        body: JSON.stringify({
+          type: refundState === "PROCESSING" ? "RETRY" : "CONFIRM_FULL",
+          expectedAmountCents: orderTotalCents,
+          currency: currency.toLowerCase(),
+        }),
       });
       const data = await res.json();
       if (res.status === 200 && data?.ok === true && data.orderId === orderId

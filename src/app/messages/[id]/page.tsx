@@ -33,7 +33,7 @@ import BlockReportButton from "@/components/BlockReportButton";
 import MessageThreadBackLink from "@/components/MessageThreadBackLink";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { messagingUnavailableReason } from "@/lib/messageRecipientState";
-import { sanitizeText } from "@/lib/sanitize";
+import { normalizeFormLineBreaks, sanitizeText } from "@/lib/sanitize";
 import { codePointLength } from "@/lib/textLength";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -221,7 +221,7 @@ export default async function ThreadPage({
     const { success: rlOk } = await safeRateLimit(messageRatelimit, me.id);
     if (!rlOk) return { ok: false, error: "You're sending messages too quickly. Please wait a moment." };
 
-    const rawBody = String(formData.get("body") ?? "").trim();
+    const rawBody = normalizeFormLineBreaks(String(formData.get("body") ?? "")).trim();
     // Never shorten a message silently: say so and let the sender trim it.
     if (codePointLength(rawBody) > 2000) {
       return { ok: false, error: "Messages can be up to 2,000 characters. Please shorten it and try again." };
@@ -296,9 +296,11 @@ export default async function ThreadPage({
     }
 
     let senderEmailName = me.name ?? "Someone";
+    let senderNameKind: "shop" | "profile" | undefined;
     try {
       const senderShop = await sellerOwnerCore(me.id);
       senderEmailName = senderShop?.displayName ?? senderEmailName;
+      senderNameKind = senderShop?.displayName ? "shop" : me.name ? "profile" : undefined;
     } catch (error) {
       // A failed owner projection must not fall back to a maker's private
       // account name. Keep delivery recoverable with a neutral label.
@@ -349,6 +351,7 @@ export default async function ThreadPage({
             recipientEmail: recipientUser.email,
             recipientName: recipientUser.name ?? "there",
             senderName: senderEmailName,
+            senderNameKind,
             conversationUrl: new URL(`/messages/${id}`, EMAIL_APP_URL).toString(),
           });
           emailOutbox = await enqueueActorConversationMessageEmail(
@@ -536,52 +539,45 @@ export default async function ThreadPage({
               )}
             </div>
 
-            {/* Right-side: ··· menu is always on the top row (compact).
-                Custom Order + Archive move to a second row on mobile to avoid
-                crowding the badge area beneath the name. */}
-            <div className="shrink-0 hidden sm:flex items-center gap-1.5">
+            {/* Keep the request draft and send lock on one form across screen sizes. */}
+            <div className="flex shrink-0 items-center sm:gap-1.5">
               {showCustomOrderButton && other && (
                 <ThreadCustomOrderButton
+                  key={JSON.stringify([userId, other.id])}
                   viewerId={userId}
                   sellerUserId={other.id}
                   sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
                 />
               )}
-              {isParticipant && (
-                <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} />
-              )}
-              {isParticipant && other && other.id !== me.id && (
-                <BlockReportButton
-                  targetUserId={other.id}
-                  targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
-                  initialBlocked={viewerBlockedOther}
-                  targetType="MESSAGE_THREAD"
-                  targetId={id}
-                  appearance="button"
-                />
-              )}
-            </div>
-            <div className="flex shrink-0 items-center sm:hidden">
-              {showCustomOrderButton && other && (
-                <ThreadCustomOrderButton
-                  viewerId={userId}
-                  sellerUserId={other.id}
-                  sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
-                  compact
-                />
-              )}
-              {isParticipant && (
-                <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} compact />
-              )}
-              {isParticipant && other && other.id !== me.id && (
-                <BlockReportButton
-                  targetUserId={other.id}
-                  targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
-                  initialBlocked={viewerBlockedOther}
-                  targetType="MESSAGE_THREAD"
-                  targetId={id}
-                />
-              )}
+              <div className="hidden items-center gap-1.5 sm:flex">
+                {isParticipant && (
+                  <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} />
+                )}
+                {isParticipant && other && other.id !== me.id && (
+                  <BlockReportButton
+                    targetUserId={other.id}
+                    targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
+                    initialBlocked={viewerBlockedOther}
+                    targetType="MESSAGE_THREAD"
+                    targetId={id}
+                    appearance="button"
+                  />
+                )}
+              </div>
+              <div className="flex items-center sm:hidden">
+                {isParticipant && (
+                  <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} compact />
+                )}
+                {isParticipant && other && other.id !== me.id && (
+                  <BlockReportButton
+                    targetUserId={other.id}
+                    targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
+                    initialBlocked={viewerBlockedOther}
+                    targetType="MESSAGE_THREAD"
+                    targetId={id}
+                  />
+                )}
+              </div>
             </div>
           </div>
         </header>

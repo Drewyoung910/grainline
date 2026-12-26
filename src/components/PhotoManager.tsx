@@ -1,7 +1,8 @@
 // src/components/PhotoManager.tsx
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useLayoutEffect, useRef } from "react";
+import { useActionFormPending } from "@/components/ActionForm";
 import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
@@ -25,11 +26,16 @@ type ManagedPhoto = {
 };
 
 export default function PhotoManager({ max = 8 }: { max?: number }) {
+  const saving = useActionFormPending();
+  // Saving can redirect away from the editor. Callbacks started before
+  // submission must also respect the lock on the submitted photo order.
+  const savingRef = useRef(saving);
+  useLayoutEffect(() => { savingRef.current = saving; }, [saving]);
   const [photos, setPhotos] = useState<ManagedPhoto[]>([]);
   const [altModalIdx, setAltModalIdx] = useState<number | null>(null);
   const altDialogRef = useRef<HTMLDivElement>(null);
 
-  const altModalOpen = altModalIdx !== null && !!photos[altModalIdx];
+  const altModalOpen = !saving && altModalIdx !== null && !!photos[altModalIdx];
 
   useDialogFocus(altModalOpen, altDialogRef, () => setAltModalIdx(null));
   useBodyScrollLock(altModalOpen);
@@ -39,6 +45,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
   // save fails).
   const rootRef = useRef<HTMLDivElement>(null);
   const editPhotos: typeof setPhotos = (update) => {
+    if (savingRef.current) return;
     setPhotos(update);
     notifyFormDraftChange(rootRef.current);
   };
@@ -63,7 +70,10 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
 
   return (
     <div ref={rootRef} className="space-y-3">
-      {photos.length < max && (
+      <p role="status" className={saving ? "text-sm text-neutral-600" : "sr-only"}>
+        {saving && "Saving listing. Photo editing is paused."}
+      </p>
+      {!saving && photos.length < max && (
         <UploadButton
           endpoint="listingImage"
           appearance={{
@@ -113,7 +123,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
       />
 
       {photos.length > 0 && (
-        <ul ref={listRef} className="relative grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+        <ul ref={saving ? null : listRef} inert={saving} className="relative grid grid-cols-2 gap-4 inert:opacity-60 sm:grid-cols-3 md:grid-cols-4">
           {photos.map((photo, i) => (
             <li
               key={photo.key}
@@ -149,16 +159,20 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
                     Cover
                   </button>
                 )}
-                <ImageRecropButton
-                  imageUrl={photo.url}
-                  originalImageUrl={photo.originalUrl}
-                  endpoint="listingImage"
-                  cropAspect={4 / 5}
-                  filename={`listing-photo-${i + 1}.jpg`}
-                  label="Re-crop"
-                  onCropped={(url) => replacePhoto(i, url)}
-                  className={PHOTO_ACTION_CLASS}
-                />
+                {saving ? (
+                  <span className={PHOTO_ACTION_CLASS}>Re-crop</span>
+                ) : (
+                  <ImageRecropButton
+                    imageUrl={photo.url}
+                    originalImageUrl={photo.originalUrl}
+                    endpoint="listingImage"
+                    cropAspect={4 / 5}
+                    filename={`listing-photo-${i + 1}.jpg`}
+                    label="Re-crop"
+                    onCropped={(url) => replacePhoto(i, url)}
+                    className={PHOTO_ACTION_CLASS}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => setAltModalIdx(i)}
@@ -176,7 +190,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
       <p role="status" className="sr-only">{announcement}</p>
 
       {/* Alt text modal */}
-      {altModalIdx !== null && photos[altModalIdx] && (
+      {altModalOpen && (
         <div
           className="fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#14100D]/45 modal-backdrop-in p-4"
           onClick={() => setAltModalIdx(null)}

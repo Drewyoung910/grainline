@@ -10,7 +10,10 @@ export function DeleteListingButton({
   listingId: string;
   reviewedAt: string;
 }) {
-  const [open, setOpen] = useState(false);
+  // Another queue action may refresh this listing while the editor stays open.
+  const [draftFor, setDraftFor] = useState<{ listingId: string; reviewedAt: string } | null>(null);
+  const open = draftFor !== null;
+  const changed = open && (draftFor.listingId !== listingId || draftFor.reviewedAt !== reviewedAt);
   const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -33,10 +36,11 @@ export function DeleteListingButton({
 
   function closeEditor() {
     restoreTriggerRef.current = formRef.current?.contains(document.activeElement) ?? false;
-    setOpen(false);
+    setDraftFor(null);
   }
 
   async function handleRemove() {
+    if (!open || changed || loading) return;
     setLoading(true);
     try {
       const res = await fetch(`/api/admin/listings/${listingId}`, {
@@ -64,7 +68,7 @@ export function DeleteListingButton({
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => { focusEditorRef.current = true; setOpen(true); }}
+        onClick={() => { focusEditorRef.current = true; setDraftFor({ listingId, reviewedAt }); }}
         className="text-xs text-red-600 hover:text-red-700 hover:underline"
       >
         Remove listing
@@ -88,14 +92,20 @@ export function DeleteListingButton({
         ref={reasonRef}
         id={`remove-reason-${listingId}`}
         value={reason}
+        readOnly={changed}
         disabled={loading}
         onChange={(event) => setReason(event.target.value)}
         maxLength={500}
         rows={3}
         className="w-full rounded border border-red-200 bg-white px-2 py-1 text-sm"
       />
+      {changed && (
+        <p role="alert" className="text-xs text-red-800">
+          This listing changed. Cancel this draft and review the updated listing before removing it.
+        </p>
+      )}
       <div className="flex gap-2">
-        <button type="submit" disabled={loading || !reason.trim()} className="btn btn-danger-solid btn-sm">
+        <button type="submit" disabled={loading || changed || !reason.trim()} className="btn btn-danger-solid btn-sm">
           {loading ? "Removing..." : "Confirm removal"}
         </button>
         <button

@@ -11,12 +11,13 @@ type Props = Omit<React.ComponentProps<typeof Link>, "href" | "replace" | "targe
   changes?: Record<string, string | null>;
   removeKeys?: string[];
   removeTag?: string;
+  clearFilterDrafts?: boolean;
 };
 
 // Native links remain native; an ordinary click applies only this control's
 // delta to the latest requested query, not its earlier server-rendered href.
-export default function BrowseQueryLink({ href, changes, removeKeys, removeTag, onClick, scroll, ...props }: Props) {
-  const { query, pendingParamsRef, navigateQuery } = useBrowsePendingQuery();
+export default function BrowseQueryLink({ href, changes, removeKeys, removeTag, clearFilterDrafts, onClick, scroll, ...props }: Props) {
+  const { query, pendingParamsRef, resetFilterDraftsRef, navigateQuery } = useBrowsePendingQuery();
   const edit = { changes, removeKeys, removeTag };
   const hasEdit = changes !== undefined || removeKeys !== undefined || removeTag !== undefined;
   return <Link {...props} href={hasEdit ? browseQueryHref(editBrowseQuery(query, edit)) : href} scroll={scroll}
@@ -24,6 +25,7 @@ export default function BrowseQueryLink({ href, changes, removeKeys, removeTag, 
       onClick?.(event);
       if (!hasEdit || event.defaultPrevented || !isPlainClick(event)) return;
       event.preventDefault();
+      if (clearFilterDrafts) resetFilterDraftsRef.current?.();
       const next = editBrowseQuery(pendingParamsRef.current, edit);
       navigateQuery(next, { scroll });
     }} />;

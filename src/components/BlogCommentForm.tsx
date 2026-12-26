@@ -15,7 +15,8 @@ export default function BlogCommentForm({
   const [body, setBody] = React.useState("");
   const [status, setStatus] = React.useState<"idle" | "loading" | "success" | "error">("idle");
   const [errorMessage, setErrorMessage] = React.useState("Something went wrong. Please try again.");
-  const bodyId = React.useId();
+  const generatedId = React.useId();
+  const bodyId = parentId ? generatedId : "leave-comment";
   const errorId = `${bodyId}-error`;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -61,6 +62,7 @@ export default function BlogCommentForm({
       </label>
       <textarea
         id={bodyId}
+        data-scroll-anchor={parentId ? undefined : true}
         value={body}
         onChange={(e) => setBody(e.target.value)}
         required

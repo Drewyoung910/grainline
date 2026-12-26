@@ -74,7 +74,7 @@ describe("direct-message email outbox", () => {
 
     assert.ok(start >= 0 && end > start);
     assert.match(renderer, /Open the conversation to read and reply/);
-    assert.match(renderer, /New message from \$\{safeSubject\(sender\)\} on Grainline/);
+    assert.match(renderer, /subject: "New message on Grainline"/);
     assert.doesNotMatch(renderer, /messagePreview|blockquote/);
   });
 

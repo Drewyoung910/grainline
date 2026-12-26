@@ -15,6 +15,7 @@ import { cartResumeGroup, heldCheckoutFromResume } from "../src/lib/cartCheckout
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
   scope.checkoutViewerHeaders = checkoutRequest.checkoutViewerHeaders;
+  scope.checkoutSignal = checkoutRequest.checkoutSignal;
   scope.viewerId = "viewer";
   scope.cartResumeGroup ??= cartResumeGroup;
   scope.heldCheckout ??= null;
@@ -1207,6 +1208,8 @@ test("Back from payment removes released sessions and keeps the failed live chec
     rollingBackCheckout: false,
     completedSessionIds: new Set(),
     clientSecrets: originalSecrets,
+    clientSecretsRef: { current: originalSecrets },
+    currentPaymentIndex: 0,
     setError: (value) => calls.push(["error", value]),
     setRollingBackCheckout: (value) => calls.push(["rolling", value]),
     rollbackCheckoutSessions: async (ids) => {

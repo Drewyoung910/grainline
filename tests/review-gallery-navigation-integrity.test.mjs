@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { codePointLength } from "../src/lib/textLength.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -7,6 +8,9 @@ import * as params from "../src/lib/queryParams.ts";
 import * as paths from "../src/lib/publicPaths.ts";
 
 const common = {
+  "@/components/ImageLightbox": loadWithStubs("src/components/ImageLightbox.tsx", {
+    "@/lib/usePhotoViewerMotion": { usePhotoViewerMotion: () => ({}) },
+  }),
   "@/lib/queryParams": params,
   "@/lib/publicPaths": paths,
   "next/link": {
@@ -25,15 +29,20 @@ const review = {
   helpfulCount: 0,
 };
 
-async function renderReviews(props, { count = 301, rows = [review] } = {}) {
+async function renderReviews(props, { count = 301, rows = [review], mine = null, eligible = false } = {}) {
   let read;
   const { default: Reviews } = loadWithStubs("src/components/ReviewsSection.tsx", {
     ...common,
+    "@/components/ReviewComposer": loadWithStubs("src/components/ReviewComposer.tsx", {
+      "@/lib/textLength": { codePointLength },
+      "next/navigation": { useRouter: () => ({}) },
+      "@/components/Toast": { useToast: () => ({ toast() {} }) },
+    }),
     "@/lib/db": {
       prisma: {
         review: {
-          groupBy: async () => [{ ratingX2: 10, _count: { _all: count } }],
-          findFirst: async () => null,
+          groupBy: async () => [{ ratingX2: 10, _count: { _all: count + (mine ? 1 : 0) } }],
+          findFirst: async () => mine,
           count: async () => count,
           findMany: async (options) => {
             read = options;
@@ -46,7 +55,7 @@ async function renderReviews(props, { count = 301, rows = [review] } = {}) {
       ownerReviewVoteIds: async () => new Set(),
     },
     "@/lib/orderEligibilityAuthority": {
-      lockReviewEligibleOrderItem: async () => null,
+      lockReviewEligibleOrderItem: async () => eligible ? { id: "purchase" } : null,
     },
   });
   const page = await Reviews({
@@ -57,8 +66,77 @@ async function renderReviews(props, { count = 301, rows = [review] } = {}) {
     viewerIsSeller: false,
     ...props,
   });
-  return { html: renderToStaticMarkup(page), read };
+  function composer(node) {
+    if (Array.isArray(node)) return node.map(composer).find(Boolean);
+    if (!node?.props) return null;
+    if (typeof node.props.canReview === "boolean") return node;
+    return composer(node.props.children);
+  }
+  return { html: renderToStaticMarkup(page), read, editor: composer(page) };
 }
+
+const mine = { ...review, id: "mine", reviewerId: "me", updatedAt: new Date() };
+const old = new Date(Date.now() - 91 * 86_400_000);
+
+test("a new review draft survives sort changes but stays with the buyer and piece", async () => {
+  const render = async props => {
+    const { editor } = await renderReviews({ meId: "first", ...props }, { eligible: true });
+    assert.equal(editor.props.canReview, true);
+    return editor.key;
+  };
+  const initial = await render({});
+  assert.equal(await render({ initialSort: "new", initialPage: 2 }), initial);
+  assert.notEqual(await render({ meId: "second" }), initial);
+  assert.notEqual(await render({ listingId: "other" }), initial);
+});
+
+test("an edit keeps its draft through a refresh of the same review but resets for a replacement", async () => {
+  const render = async review => (await renderReviews({ meId: review.reviewerId, edit: true }, { mine: review })).editor.key;
+  const initial = await render(mine);
+  assert.equal(await render({ ...mine, updatedAt: new Date(mine.updatedAt.getTime() + 1) }), initial);
+  assert.notEqual(await render({ ...mine, id: "replacement" }), initial);
+});
+
+test("an unanswered review ages out without claiming the maker replied", async () => {
+  for (const edit of [false, true]) {
+    const { html } = await renderReviews(
+      { meId: "me", edit, initialPage: 2 },
+      { mine: { ...mine, createdAt: old } },
+    );
+    assert.match(html, /90-day editing window has closed/);
+    assert.doesNotMatch(html, /maker replied|redit=1|>Cancel<|>Edit<|Edit your review/);
+  }
+});
+
+test("a reply locks even a stale edit link and stays readable after 90 days", async () => {
+  for (const createdAt of [mine.createdAt, old]) {
+    const { html } = await renderReviews(
+      { meId: "me", edit: true, initialPage: 2 },
+      { mine: { ...mine, createdAt, sellerReply: "Thanks for the feedback", sellerReplyAt: new Date() } },
+    );
+    assert.match(html, /Locked after the maker replied/);
+    assert.match(html, /Thanks for the feedback/);
+    assert.doesNotMatch(html, /90-day editing window|redit=1|>Cancel<|Edit your review/);
+  }
+});
+
+test("a current review keeps its editor, sort and page until canceled", async () => {
+  const props = { meId: "me", initialPage: 2, initialSort: "new" };
+  const current = await renderReviews(props, { mine });
+  assert.match(current.html, /rsort=new&amp;rpage=2&amp;redit=1#reviews[^>]*>Edit</);
+  const editing = await renderReviews({ ...props, edit: true }, { mine });
+  assert.match(editing.html, /Edit your review/);
+  assert.match(editing.html, /rsort=new&amp;rpage=2#reviews[^>]*>Cancel</);
+  assert.match(editing.html, /rsort=new&amp;rpage=3&amp;redit=1#reviews/);
+});
+
+test("a maker preview with no own review cannot inherit an old edit flag", async () => {
+  const { html } = await renderReviews({
+    meId: "maker", viewerIsSeller: true, sellerPreview: true, edit: true, initialPage: 2,
+  });
+  assert.match(html, /rpage=3&amp;preview=1#reviews/);
+  assert.doesNotMatch(html, /redit=1|>Cancel<|Edit your review|maker replied|90-day editing window/);
+});
 
 test("review paging keeps authorized seller preview context", async () => {
   const { html, read } = await renderReviews({
@@ -104,6 +182,27 @@ test("review navigation never emits a page above the route parser maximum", asyn
   assert.equal(read.skip, 99_900);
   assert.match(html, /Page 1000 of 1000/);
   assert.doesNotMatch(html, /rpage=1001/);
+});
+
+test("the listing and My Reviews retain the buyer's saved photo description", async () => {
+  const photo = (altText) => ({ url: "https://fixture.invalid/chair.jpg", altText });
+  const own = { ...mine, photos: [photo("Oak backrest")] };
+  const { html } = await renderReviews({ meId: "me" }, {
+    mine: own,
+    rows: [{ ...review, photos: [photo("Walnut legs")] }],
+  });
+  assert.match(html, /aria-label="Open review photo 1, Oak backrest"/);
+  assert.match(html, /aria-label="Open review photo 1, Walnut legs"/);
+  const { default: MyReviewsPage } = loadWithStubs("src/app/account/reviews/page.tsx", {
+    ...common,
+    "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "me" }) },
+    "@/lib/db": { prisma: { review: { count: async () => 1, findMany: async () => [own] } } },
+    "@/lib/listingReviewHistoryAccess": {
+      listingActorReviewContexts: async () => [{ reviewId: own.id, listingId: "chair", listingTitle: "Chair" }],
+    },
+  });
+  const history = await MyReviewsPage({ searchParams: Promise.resolve({}) });
+  assert.match(renderToStaticMarkup(history), /aria-label="Open review photo 1, Oak backrest"/);
 });
 
 async function renderGallery(page, totals, { remainsVisible = true } = {}) {
@@ -175,4 +274,11 @@ test("customer photos use the bounded retry result when the gallery shrinks", as
     renderGallery("5", [49, 49], { remainsVisible: false }),
     /404/,
   );
+});
+
+test("a valid review expanded during saving reopens at exactly the edit limit", async () => {
+  const comment = "1⁄2" + "a".repeat(1996) + "🪵";
+  const { html } = await renderReviews({ meId: "me", edit: true }, { mine: { ...mine, comment } });
+  assert.match(html, /2,000 \/ 2,000/);
+  assert.doesNotMatch(html, /2,001 \/ 2,000/);
 });

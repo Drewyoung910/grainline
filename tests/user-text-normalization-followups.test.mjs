@@ -23,7 +23,10 @@ describe("user text normalization followups", () => {
     assert.doesNotMatch(messages, /const body = truncateText/);
     assert.match(caseCreate, /const normalizedDescription = normalizeCaseDescriptionBody\(parsed\.description\)/);
     assert.match(caseMessages, /const normalizedMessageBody = normalizeCaseMessageBody\(parsed\.body\)/);
-    assert.match(customOrder, /const cleanedDescription = truncateText\(sanitizeText/);
+    assert.match(customOrder, /const cleanedDescription = sanitizeText\(description\.trim\(\)\)/);
+    assert.match(customOrder, /codePointLength\(cleanedDescription\) > 500/);
+    assert.match(customOrder, /codePointLength\(cleanedDimensions\) > 200/);
+    assert.doesNotMatch(customOrder, /const cleaned(?:Description|Dimensions) = .*truncateText/);
     assert.match(customOrder, /description: cleanedDescription/);
   });
 

@@ -9,14 +9,17 @@ const require = createRequire(import.meta.url);
 const path = "src/app/api/email/unsubscribe/route.ts";
 
 // The real route with its ports stubbed. Nothing here exercises the database.
-function fixture({ validToken = true, superseded = false, ipLimited = false } = {}) {
+function fixture({ validToken = true, superseded = false, ipLimited = false, changedDuringSave = false } = {}) {
   const state = { ipChecks: 0, unsubscribed: [] };
+  class StaleUnsubscribeTokenError extends Error {}
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     zod: require("zod"),
     "next/server": { NextResponse: Response, NextRequest: Request },
     "@/lib/unsubscribe": {
+      StaleUnsubscribeTokenError,
       unsubscribeEmail: async (email) => {
+        if (changedDuringSave) throw new StaleUnsubscribeTokenError();
         state.unsubscribed.push(email);
         return { ok: true };
       },
@@ -97,4 +100,32 @@ test("a link replaced by a later opt-in sends the person to their settings", asy
   const html = await response.text();
   assert.match(html, /href="\/account\/settings"/);
   assert.doesNotMatch(html, /invalid or has expired/);
+});
+
+for (const [reason, method, options] of [
+  ["outdated", "GET", { superseded: true }],
+  ["expired", "GET", { validToken: false }],
+  ["replaced before submission", "POST", { superseded: true }],
+  ["replaced during submission", "POST", { changedDuringSave: true }],
+]) {
+  test(`a newsletter link that is ${reason} shows a guest how to opt out`, async () => {
+    const subject = fixture(options);
+    const response = await subject.exports[method](new Request(url("&response=html"), { method }));
+    assert.equal(response.status, 400);
+    const html = await response.text();
+    assert.match(html, /newsletter/i);
+    assert.match(html, /href="mailto:privacy@thegrainline\.com"/);
+    assert.doesNotMatch(html, /<form|token=|a@example|You.re unsubscribed/i);
+    assert.deepEqual(subject.state.unsubscribed, []);
+  });
+}
+
+test("one-click errors remain generic and never return browser instructions", async () => {
+  for (const options of [{ superseded: true }, { validToken: false }, { changedDuringSave: true }]) {
+    const subject = fixture(options);
+    const response = await subject.exports.POST(new Request(url(), { method: "POST" }));
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { ok: false, error: "Invalid unsubscribe link" });
+    assert.deepEqual(subject.state.unsubscribed, []);
+  }
 });

@@ -82,6 +82,33 @@ for (const route of ["checkout/single", "checkout-seller"]) {
     });
   }
 
+  it(`${route} refuses changed item and wrap amounts separately before a new checkout`, async () => {
+    for (const [price, itemsCents, wrapCents] of [
+      [450, 5000, 0], [0, 5000, 450], [450, 4900, 450], [450, 5100, 350],
+    ]) {
+      const f = fixture(price);
+      const res = await f.post({ giftWrapping: true, reviewedAmounts: { itemsCents, wrapCents } });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).code, "PRICE_CHANGED");
+      assert.equal(f.state.lockAcquisitions, 0);
+      assert.equal(f.state.reservations, 0);
+      assert.equal(f.state.createCalls, 0);
+    }
+  });
+
+  it(`${route} rejects a malformed review and ignores unselected wrapping prices`, async () => {
+    for (const wrapCents of [-1, 1.5, "450", undefined]) {
+      const f = fixture(450);
+      const res = await f.post({ giftWrapping: true, reviewedAmounts: { itemsCents: 5000, wrapCents } });
+      assert.equal(res.status, 400);
+      assert.equal(f.state.lockAcquisitions, 0);
+    }
+    const f = fixture(450);
+    const res = await f.post({ reviewedAmounts: { itemsCents: 5000, wrapCents: 0 } });
+    assert.equal(res.status, 200);
+    assert.equal(f.state.lines.length, 1);
+  });
+
   it(`${route} recovers the same wrapped checkout but never one priced differently`, async () => {
     let hash;
     const attempt = (price, existingLock) => checkoutRouteFixture(`src/app/api/cart/${route}/route.ts`, {
@@ -94,10 +121,27 @@ for (const route of ["checkout/single", "checkout-seller"]) {
     const same = attempt(450, lock);
     const recovered = await same.post({ giftWrapping: true });
     assert.equal((await recovered.json()).reused, true);
+    // Older clients omitted the review. A matching held session remains recoverable.
+    const retry = attempt(450, lock);
+    const recoveredWithReview = await retry.post({
+      giftWrapping: true, reviewedAmounts: { itemsCents: 5000, wrapCents: 450 },
+    });
+    assert.equal((await recoveredWithReview.json()).reused, true);
+    assert.equal(retry.state.lockAcquisitions, 0);
+    const older = attempt(0, lock);
+    const olderConflict = await older.post({ giftWrapping: true });
+    assert.equal(olderConflict.status, 409);
+    assert.equal((await olderConflict.json()).clientSecret, undefined);
+    assert.equal(older.state.createCalls, 0);
+    assert.equal(older.state.reservations, 0);
     const changed = attempt(0, lock);
-    const response = await changed.post({ giftWrapping: true });
+    const response = await changed.post({
+      giftWrapping: true, reviewedAmounts: { itemsCents: 5000, wrapCents: 450 },
+    });
     assert.equal(response.status, 409);
-    assert.equal((await response.json()).clientSecret, undefined);
+    const conflict = await response.json();
+    assert.equal(conflict.clientSecret, undefined);
+    assert.notEqual(conflict.code, "PRICE_CHANGED", "preserve an existing hold");
     assert.equal(changed.state.createCalls, 0);
     assert.equal(changed.state.reservations, 0);
   });

@@ -311,8 +311,9 @@ describe("post-launch UI follow-ups", () => {
     assert.match(dashboard, /isPublicStatus = l\.status === "ACTIVE" \|\| l\.status === "SOLD" \|\| l\.status === "SOLD_OUT"/);
     assert.match(dashboard, /\?preview=1`/);
     const workshopData = source("src/lib/workshopData.ts");
-    assert.match(workshopData, /listingOwnerSummaryRows\(actorUserId, \{/);
-    assert.match(workshopData, /includeArchived: false/);
+    assert.match(workshopData, /listingOwnerWorkshopPage\(actorUserId, \{/);
+    assert.match(source("src/lib/listingOwnerAccess.ts"),
+      /function listingOwnerWorkshopPage\([\s\S]*?summaryRowsReader\(\{[^}]*includeArchived: false/);
     assert.doesNotMatch(workshopData, /prisma\.listing\./);
   });
 

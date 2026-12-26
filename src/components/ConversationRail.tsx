@@ -26,6 +26,9 @@ export default function ConversationRail() {
   const [contextReady, setContextReady] = React.useState(false);
   const changedDesktopInbox = React.useRef(false);
   const controllerRef = React.useRef<AbortController | null>(null);
+  const resultsRef = React.useRef<HTMLDivElement>(null);
+  const retryRef = React.useRef<HTMLButtonElement>(null);
+  const focusAfterPaging = React.useRef(false);
 
   React.useLayoutEffect(() => {
     const params = new URLSearchParams(searchQuery);
@@ -42,6 +45,14 @@ export default function ConversationRail() {
     setContextReady(true);
   }, [pathname, searchQuery]);
 
+  // Paging replaces the scroll container. Typing and history changes also
+  // replace it, but should leave focus where the reader put it.
+  React.useLayoutEffect(() => {
+    if (!focusAfterPaging.current) return;
+    focusAfterPaging.current = false;
+    resultsRef.current?.focus({ preventScroll: true });
+  }, [inboxReturnPath]);
+
   const load = React.useCallback(async () => {
     if (!contextReady || !window.matchMedia(DESKTOP).matches) return;
     controllerRef.current?.abort();
@@ -56,6 +67,9 @@ export default function ConversationRail() {
       const data: unknown = await res.json();
       if (controller.signal.aborted) return;
       setPage({ path: inboxReturnPath, ...parseConversationRailPage(data, inboxReturnPath) });
+      if (retryRef.current && document.activeElement === retryRef.current) {
+        resultsRef.current?.focus({ preventScroll: true });
+      }
       setFailedPath(null);
     } catch {
       if (!controller.signal.aborted) setFailedPath(inboxReturnPath);
@@ -144,7 +158,15 @@ export default function ConversationRail() {
           onQueryChange={changeQuery}
         />
       </div>
-      <div key={inboxReturnPath} aria-busy={conversations === null && !failed} className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div
+        key={inboxReturnPath}
+        ref={resultsRef}
+        role="region"
+        aria-label="Conversation results"
+        tabIndex={-1}
+        aria-busy={conversations === null && !failed}
+        className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
       {conversations === null && !failed && (
         <div aria-hidden="true" className="grid gap-1">
           {Array.from({ length: 6 }).map((_, index) => (
@@ -161,7 +183,7 @@ export default function ConversationRail() {
       {conversations !== null && failed && (
         <p role="status" className="mx-1 mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
           Couldn&apos;t refresh this list.{" "}
-          <button type="button" onClick={() => void load()} className="font-medium underline underline-offset-2">
+          <button ref={retryRef} type="button" onClick={() => void load()} className="font-medium underline underline-offset-2">
             Try again
           </button>
         </p>
@@ -169,7 +191,7 @@ export default function ConversationRail() {
       {conversations === null && failed && (
         <p role="status" className="px-2.5 py-3 text-sm text-neutral-600">
           Couldn&apos;t load your conversations.{" "}
-          <button type="button" onClick={() => void load()} className="font-medium underline underline-offset-2">Try again</button>
+          <button ref={retryRef} type="button" onClick={() => void load()} className="font-medium underline underline-offset-2">Try again</button>
           {currentId && <> or <Link href={inboxReturnPath} className="underline underline-offset-2">open the inbox</Link></>}
         </p>
       )}
@@ -212,12 +234,18 @@ export default function ConversationRail() {
       {(olderPath || newestPath !== inboxReturnPath) && (
         <div className="flex flex-wrap justify-center gap-x-4 px-2.5 py-2 text-sm font-medium text-neutral-700">
           {newestPath !== inboxReturnPath && (
-            <button type="button" className="min-h-11 underline-offset-4 hover:underline" onClick={() => replaceInboxReturnPath(newestPath)}>
+            <button type="button" className="min-h-11 underline-offset-4 hover:underline" onClick={event => {
+              focusAfterPaging.current = document.activeElement === event.currentTarget;
+              replaceInboxReturnPath(newestPath);
+            }}>
               Newest
             </button>
           )}
           {olderPath && (
-            <button type="button" className="min-h-11 underline-offset-4 hover:underline" onClick={() => replaceInboxReturnPath(olderPath)}>
+            <button type="button" className="min-h-11 underline-offset-4 hover:underline" onClick={event => {
+              focusAfterPaging.current = document.activeElement === event.currentTarget;
+              replaceInboxReturnPath(olderPath);
+            }}>
               Older conversations
             </button>
           )}

@@ -96,6 +96,47 @@ test("shop profile: a featured piece the maker can't see makes room, never one t
   assert.deepEqual(f.calls, [["toggle", "e"]]);
 });
 
+test("refreshing profile frees unavailable draft slots and keeps the other featured choices", () => {
+  const Picker = loadWithStubs(source("src/components/ListingPicker.tsx")).default;
+  let chosen, changed, pending = false;
+  const Editor = loadWithStubs(source("src/components/FeaturedListingEditor.tsx"), {
+    react: {
+      useRef: (current) => ({ current }),
+      useState: (initial) => [chosen ??= initial, (update) => {
+        chosen = typeof update === "function" ? update(chosen) : update;
+        changed = true;
+      }],
+    },
+    "react-dom": { useFormStatus: () => ({ pending }) },
+    "@/components/ListingPicker": { default: Picker }, "@/lib/sellerProfileLimits": limits,
+  }).default;
+  const ids = ["a", "b", "c", "d", "e", "f", "g"];
+  function view(available = ids) {
+    const listings = available.map((id) => ({ id, title: id }));
+    let children, passes = 0;
+    do {
+      assert.ok(++passes < 4, "a refresh settles");
+      changed = false;
+      children = Editor({ listings, featuredIds: ["a"] }).props.children;
+    } while (changed);
+    const [before, count, picker] = children;
+    assert.equal(before.props.value, '["a"]', "refresh leaves the saved baseline intact");
+    const boxes = Picker(picker.props).props.children.map((tile) => tile.props.children.props.children[0].props);
+    return { count: count.props.children.join(""), boxes: Object.fromEntries(boxes.map((box) => [box.value, box])) };
+  }
+  for (const id of ids.slice(1, 6)) view().boxes[id].onChange({ target: { checked: true } });
+  assert.equal(view().boxes.g.disabled, true);
+  const refreshed = view(ids.filter((id) => id !== "b"));
+  assert.equal(refreshed.count, "5 of 6 chosen");
+  assert.equal(refreshed.boxes.g.disabled, false);
+  refreshed.boxes.g.onChange({ target: { checked: true } });
+  const back = view();
+  assert.deepEqual(Object.values(back.boxes).filter((box) => box.checked).map((box) => box.value), ["a", "c", "d", "e", "f", "g"]);
+  assert.equal(back.boxes.b.disabled, true, "a relisted piece stays unselected");
+  pending = true;
+  assert.ok(Object.values(view().boxes).every((box) => box.disabled));
+});
+
 test("shop profile: another tab taking the last slot cannot silently lose its pick", async () => {
   const before = ["a", "b", "c", "d", "e"];
   const stored = [...before, "other-tab"];
@@ -241,7 +282,8 @@ test("stock controls respect bounds and retry the original attempt even after jo
     cursor = 0;
     const children = Control({ actorScope: "shop", listing: { id: "item", stockQuantity: 10 } }).props.children;
     const [minus, input, plus] = children.find((node) => node?.props?.role === "group").props.children;
-    return { minus: minus.props, input: input.props, plus: plus.props, save: children.at(-1).props.onClick };
+    const error = children.find((node) => node?.props?.role === "alert")?.props.children;
+    return { minus: minus.props, input: input.props, plus: plus.props, error, save: children.at(-1).props.onClick };
   }
   render();
   const stepped = [];
@@ -258,4 +300,30 @@ test("stock controls respect bounds and retry the original attempt even after jo
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[1], attempts[0]);
   assert.deepEqual(stepped, ["", "1.5", "1000000"]);
+
+  // A second view acknowledged 10 -> 11 and later requested 13 -> 11.
+  // The older Retry has the same target, but its original delta was +1, not -2.
+  const key = "grainline-stock:shop:item";
+  stock.acknowledgeInventoryStockAttempt(sessionStorage, key, attempts[0].mutationId, {
+    mutationId: attempts[0].mutationId, currentStockState: { kind: "IN_STOCK", quantity: 13 },
+  });
+  const newer = stock.prepareInventoryStockAttempt(sessionStorage, key, 11, 13);
+  for (const other of [
+    newer,
+    { ...attempts[0], mutationId: newer.mutationId },
+    { ...attempts[0], expectedQuantity: 13 },
+    { ...attempts[0], issuedAt: attempts[0].issuedAt + 1 },
+    { ...attempts[0], quantity: 12 },
+  ]) {
+    values.set(key, JSON.stringify(other));
+    await render().save();
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(stock.readInventoryStockAttempt(sessionStorage, key), other);
+    assert.match(render().error, /Reload/);
+    assert.equal(render().input.disabled, true);
+  }
+  values.clear();
+  await render().save();
+  assert.equal(attempts.length, 3);
+  assert.deepEqual(attempts[2], attempts[0]);
 });

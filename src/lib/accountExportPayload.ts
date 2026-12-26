@@ -57,6 +57,25 @@ type AccountExportCollections = {
   reviewVotes: unknown[];
 };
 
+// PostgreSQL stores these instants in UTC. Both shop profile reads return
+// JSON, so they lose the zone marker that Prisma normally supplies for dates.
+function sellerProfileForExport(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const profile: Record<string, unknown> = { ...value };
+  for (const key of [
+    "createdAt", "updatedAt", "verifiedAt", "foundingMakerAt", "vacationReturnDate",
+    "guildMemberApprovedAt", "guildMasterAppliedAt", "guildMasterApprovedAt",
+    "lastMetricCheckAt", "metricWarningSentAt", "listingsBelowThresholdSince",
+    "publicMapExactConsentAt",
+  ]) {
+    const time = profile[key];
+    if (typeof time === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?$/.test(time)) {
+      profile[key] = `${time}Z`;
+    }
+  }
+  return profile;
+}
+
 export function buildAccountExportPayload(
   user: ExportUser,
   data: AccountExportCollections,
@@ -85,7 +104,7 @@ export function buildAccountExportPayload(
       notificationPreferences: user.notificationPreferences,
     },
     accountEmailAddresses: data.accountEmailAddresses,
-    sellerProfile: data.sellerProfile,
+    sellerProfile: sellerProfileForExport(data.sellerProfile),
     listings: data.listings,
     buyerOrders: data.buyerOrders,
     sellerOrders: data.sellerOrders,

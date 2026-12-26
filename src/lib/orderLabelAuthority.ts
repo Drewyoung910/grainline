@@ -101,7 +101,7 @@ export type SellerLabelProviderRecordResult =
       carrier: string;
       trackingNumber: string | null;
       labelPurchasedAt: string;
-      fulfillmentStatus: "PENDING" | "SHIPPED";
+      fulfillmentStatus: "PENDING" | "SHIPPED" | "DELIVERED";
       auditLogId: string;
       buyerUserId: string | null;
       buyerName: string | null;
@@ -389,7 +389,8 @@ export async function recordSellerLabelProviderResult(
     "Order fulfillment status",
     32,
   );
-  if (fulfillmentStatus !== "PENDING" && fulfillmentStatus !== "SHIPPED") {
+  // A late purchase can be recorded after an existing delivery.
+  if (fulfillmentStatus !== "PENDING" && fulfillmentStatus !== "SHIPPED" && fulfillmentStatus !== "DELIVERED") {
     throw new TypeError("Order label fulfillment status is invalid");
   }
   return {

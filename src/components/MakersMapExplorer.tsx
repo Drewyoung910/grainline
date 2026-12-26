@@ -29,6 +29,8 @@ type Point = {
 // How many cards join the list at a time. Each loads its own photo and rating
 // only once it is on screen.
 const LIST_STEP = 24;
+type HighlightSource = "hover" | "focus";
+const NO_HIGHLIGHT = { hover: null, focus: null, highlightedId: null };
 
 export default function MakersMapExplorer({
   points,
@@ -44,8 +46,10 @@ export default function MakersMapExplorer({
   const [{ visibleIds, limit, highlightedId }, setList] = React.useState<{
     visibleIds: string[] | null;
     limit: number;
+    hover: string | null;
+    focus: string | null;
     highlightedId: string | null;
-  }>({ visibleIds: null, limit: LIST_STEP, highlightedId: null });
+  }>({ visibleIds: null, limit: LIST_STEP, ...NO_HIGHLIGHT });
   const [showAllRequest, setShowAllRequest] = React.useState(0);
   const [cardCache] = React.useState<MakerMapCardCache>(() => new Map());
   const listRef = React.useRef<HTMLUListElement>(null);
@@ -59,12 +63,18 @@ export default function MakersMapExplorer({
           (previous && ids && previous.length === ids.length && previous.every((id, i) => id === ids[i]))) {
         return current;
       }
-      return { visibleIds: ids, limit: LIST_STEP, highlightedId: null };
+      return { visibleIds: ids, limit: LIST_STEP, ...NO_HIGHLIGHT };
     });
   }, []);
 
-  const setHighlightedId = React.useCallback((id: string | null) => {
-    setList(current => current.highlightedId === id ? current : { ...current, highlightedId: id });
+  const setHighlightedId = React.useCallback((source: HighlightSource, id: string | null) => {
+    // The last interaction wins until it ends. A pointer leaving the row
+    // should still show the pin for a keyboard-focused card, and vice versa.
+    setList(current => ({
+      ...current,
+      [source]: id,
+      highlightedId: id ?? (source === "hover" ? current.focus : current.hover),
+    }));
   }, []);
 
   // Fade whichever ends still have more shops past them.
@@ -192,7 +202,7 @@ function MakerListCard({
 }: {
   point: Point;
   cache: MakerMapCardCache;
-  onHighlight: (id: string | null) => void;
+  onHighlight: (source: HighlightSource, id: string | null) => void;
 }) {
   const ref = React.useRef<HTMLLIElement>(null);
   const [card, setCard] = React.useState<MakerMapCardData | null | undefined>(
@@ -231,10 +241,10 @@ function MakerListCard({
     <li
       ref={ref}
       className="card-listing w-[16.5rem] shrink-0 snap-start lg:w-full"
-      onMouseEnter={() => onHighlight(point.id)}
-      onMouseLeave={() => onHighlight(null)}
-      onFocus={() => onHighlight(point.id)}
-      onBlur={() => onHighlight(null)}
+      onMouseEnter={() => onHighlight("hover", point.id)}
+      onMouseLeave={() => onHighlight("hover", null)}
+      onFocus={() => onHighlight("focus", point.id)}
+      onBlur={() => onHighlight("focus", null)}
     >
       <Link href={card?.path ?? publicSellerPath(point.id, point.name)} className="block h-full focus-visible:outline-offset-[-3px]">
         <div className={`h-24 overflow-hidden bg-[#E3DCCB]/70 ${settled ? "" : "motion-safe:animate-pulse"}`}>

@@ -25,7 +25,7 @@ function text(tree) {
 
 // Actual component/effect handlers with explicit DOM, geolocation, form-data
 // and navigation ports. No browser permission or external request is used.
-function fixture(t, { mobile = false, query = "" } = {}) {
+function fixture(t, { mobile = false, query = "", mount } = {}) {
   const originals = Object.fromEntries(["window", "document", "navigator", "FormData"]
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   t.after(() => {
@@ -54,6 +54,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
   const pendingParamsRef = { current: query };
   const queryContext = {
     get query() { return pendingParamsRef.current; }, pendingParamsRef,
+    resetFilterDraftsRef: { current: null },
     navigateQuery(next, options) { pendingParamsRef.current = owner.request(next); dirty = true; navigations.push([pendingQueries.browseQueryHref(next), options]); },
   };
   const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
@@ -121,6 +122,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
       assert.ok(turns++ < 15, "component effects must converge");
       cursor = 0; dirty = false;
       tree = Component({ popularTags: ["oak", "walnut"] });
+      mount?.(tree);
       while (effects.length) effects.shift()();
     } while (dirty);
   }
@@ -141,15 +143,18 @@ function fixture(t, { mobile = false, query = "" } = {}) {
   }
   render();
   return {
-    click, navigations, positionRequests, scrolls,
+    click, navigations, positionRequests, scrolls, render,
     escape() { onEscape(); render(); },
     all: () => nodes(tree),
     input: name => nodes(tree).find(node => node.type === "input" && node.props.name === name),
     alerts: () => nodes(tree).filter(node => node.props?.role === "alert").map(text),
     route(query) { searchParams = new URLSearchParams(query); pendingParamsRef.current = owner.synchronize(query); render(); },
-    removeChip(removeKeys = [], removeTag, extras = {}) {
+    clearAll(extras) {
+      return this.removeChip(["category", "type", "ships", "rating", "lat", "lng", "radius", "min", "max", "tag"], undefined, extras, "clear");
+    },
+    removeChip(removeKeys = [], removeTag, extras = {}, variant = "chip") {
       const oldQuery = pendingQueries.editBrowseQuery(searchParams.toString(), { removeKeys, removeTag });
-      let link = Chip({ href: pendingQueries.browseQueryHref(oldQuery), label: "test", removeKeys, removeTag });
+      let link = Chip({ href: pendingQueries.browseQueryHref(oldQuery), label: "test", removeKeys, removeTag, variant });
       if (link.type === QueryLink) link = QueryLink(link.props);
       const event = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false,
         preventDefault() { this.defaultPrevented = true; }, ...extras };
@@ -170,6 +175,61 @@ function fixture(t, { mobile = false, query = "" } = {}) {
 }
 
 function params(href) { return new URL(href, "https://fixture.invalid").searchParams; }
+
+test("phone category radios expose only the selected choice to Tab and keep arrow selection in the draft", t => {
+  const f = fixture(t, { mobile: true, query: "q=desk&category=FURNITURE&tag=walnut" });
+  f.click("Filters");
+  f.click("Furniture");
+  const radios = () => f.all().filter(node => node.props?.role === "radio");
+  let focused = "";
+  function selected(label) {
+    assert.deepEqual(radios().filter(n => (n.props.tabIndex ?? 0) >= 0).map(text), [label]);
+    assert.deepEqual(radios().filter(n => n.props["aria-checked"]).map(text), [label]);
+  }
+  selected("Furniture");
+  for (const [key, label] of [
+    ["ArrowDown", "Kitchen"], ["ArrowUp", "Furniture"], ["Home", "All categories"],
+    ["ArrowLeft", "Other"], ["ArrowRight", "All categories"], ["End", "Other"],
+  ]) {
+    for (const n of radios()) n.props.ref?.({ focus() { focused = text(n); } });
+    const active = radios().find(n => n.props["aria-checked"]);
+    let prevented = false;
+    active.props.onKeyDown?.({ key, preventDefault() { prevented = true; } });
+    f.render();
+    assert.equal(prevented, true);
+    assert.equal(focused, label);
+    selected(label);
+    assert.equal(f.navigations.length, 0);
+  }
+  assert.equal(f.input("category").props.value, "OTHER");
+  f.escape();
+  assert.equal(radios().length, 0);
+  f.submitMobile("");
+  const submitted = params(f.navigations[0][0]);
+  assert.equal(submitted.get("category"), "OTHER");
+  assert.equal(submitted.get("q"), "desk");
+  assert.equal(submitted.get("tag"), "walnut");
+});
+
+test("phone category choices leave shortcuts alone and closing Filters discards the draft", t => {
+  const f = fixture(t, { mobile: true });
+  f.click("Filters");
+  f.click("All categories");
+  const current = () => f.all().find(n => n.props?.role === "radio" && n.props["aria-checked"]);
+  for (const event of [{ key: "Tab" }, { key: "Escape" }, { key: "ArrowLeft", altKey: true }]) {
+    current().props.onKeyDown?.({ ...event, preventDefault() { assert.fail("shortcut intercepted"); } });
+  }
+  current().props.onKeyDown?.({ key: "ArrowDown", preventDefault() {} });
+  f.render();
+  assert.equal(f.input("category").props.value, "FURNITURE");
+  f.click("Kitchen");
+  assert.equal(f.input("category").props.value, "KITCHEN");
+  assert.equal(current(), undefined);
+  f.escape();
+  f.click("Filters");
+  assert.equal(f.input("category").props.value, "");
+  assert.equal(f.navigations.length, 0);
+});
 
 for (const mobile of [false, true]) {
   for (const [min, max, expected] of [
@@ -239,6 +299,45 @@ test("mobile reopening retires the previous location-denial feedback", t => {
   assert.equal(f.alerts().length, 1);
   f.click("Close filters"); f.click("Filters");
   assert.deepEqual(f.alerts(), []);
+});
+
+test("settling the last Apply leaves the reopened phone sheet and its newer choices intact", t => {
+  const f = fixture(t, { mobile: true, query: "q=desk" });
+  f.click("Filters"); f.click("3 days"); f.submitMobile("50");
+  const first = params(f.navigations[0][0]).toString();
+  f.click("Filters"); f.click("7 days"); f.click("oak");
+  f.route(first);
+  assert.equal(f.input("ships")?.props.value, "7");
+  f.submitMobile("50");
+  const second = params(f.navigations[1][0]);
+  assert.equal(second.get("ships"), "7");
+  assert.equal(second.get("tag"), "oak");
+  assert.equal(second.get("q"), "desk");
+});
+
+test("a phone location request belongs to the reopened sheet until its query changes", t => {
+  const f = fixture(t, { mobile: true, query: "q=desk&rating=4" });
+  f.removeChip(["rating"]);
+  f.click("Filters"); f.click("Use my location");
+  f.route("q=desk"); f.succeed();
+  assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from you"));
+  f.click("Clear location"); f.click("Use my location");
+  f.route("q=lamp"); f.succeed(1);
+  assert.equal(f.input("ships"), undefined);
+  f.click("Filters");
+  assert.equal(f.input("q").props.value, "lamp");
+  assert.equal(f.all().some(n => n.props?.["aria-label"] === "Distance from you"), false);
+});
+
+test("a late chip removal leaves the newly opened Sort sheet until another query replaces it", t => {
+  const f = fixture(t, { mobile: true, query: "q=desk&rating=4" });
+  const sorting = () => f.all().some(n => n.props?.["aria-label"] === "Sort listings");
+  f.removeChip(["rating"]); f.click("Sort: Relevant");
+  assert.equal(sorting(), true);
+  f.route("q=desk");
+  assert.equal(sorting(), true);
+  f.route("q=lamp");
+  assert.equal(sorting(), false);
 });
 
 test("mobile active-submit errors remain visible until the draft is corrected or discarded", t => {
@@ -323,6 +422,64 @@ for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey", "defaultPrev
   });
 }
 
+function locationFixture(t, mobile) {
+  const focused = [];
+  const f = fixture(t, { mobile, mount(tree) {
+    for (const node of nodes(tree)) {
+      if (node.type !== "div" || !node.props.ref || typeof node.props.ref !== "object") continue;
+      node.props.ref.current = { querySelector(tag) {
+        const target = nodes(node.props.children).find(child => child.type === tag);
+        return target && { focus: () => focused.push(text(target).trim()) };
+      } };
+    }
+  } });
+  if (mobile) f.click("Filters");
+  function press(label) {
+    document.activeElement = {};
+    f.click(label, { currentTarget: document.activeElement, detail: 0 });
+  }
+  press("Use my location");
+  return { ...f, press, focused };
+}
+
+for (const mobile of [false, true]) {
+  const surface = mobile ? "phone" : "desktop";
+  test(`${surface} location keeps the trigger focusable through waiting and denial without duplicate requests`, t => {
+    const f = locationFixture(t, mobile);
+    const pending = f.all().find(n => n.type === "button" && text(n) === "Finding you…");
+    assert.equal(Boolean(pending.props.disabled), false);
+    assert.equal(pending.props["aria-disabled"], true);
+    f.press("Finding you…");
+    assert.equal(f.positionRequests.length, 1);
+    f.deny();
+    assert.deepEqual(f.focused, []);
+    assert.match(f.alerts()[0], /denied/);
+    f.press("Use my location");
+    assert.equal(f.positionRequests.length, 2);
+  });
+
+  test(`${surface} location hands focus to a replacement without applying a distance`, t => {
+    const f = locationFixture(t, mobile);
+    f.succeed();
+    assert.deepEqual(f.focused, ["10 mi"]);
+    if (mobile) {
+      f.press("Clear location");
+      assert.deepEqual(f.focused, ["10 mi", "Use my location"]);
+    }
+    assert.deepEqual(f.navigations, []);
+  });
+
+  test(`${surface} location success does not interrupt a price edit`, t => {
+    const f = locationFixture(t, mobile);
+    document.activeElement = f.input("min");
+    f.price("min", "75");
+    f.succeed();
+    assert.deepEqual(f.focused, []);
+    assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from you"));
+    assert.deepEqual(f.navigations, []);
+  });
+}
+
 test("a committed route change retires the old geolocation request independently of Reset", t => {
   const f = fixture(t); f.click("Use my location"); f.route("lat=35&lng=-80&radius=25"); f.succeed();
   f.click("10 mi");
@@ -402,9 +559,46 @@ test("shared query: an unrelated committed URL retires old pending choices", t =
 
 test("shared query: clear-all removals compose with a quick following sidebar choice", t => {
   const f = fixture(t, { query: "q=desk&tag=walnut&rating=4&min=50" });
-  f.removeChip(["tag", "rating", "min", "max", "category", "type", "ships", "lat", "lng", "radius"]);
+  f.clearAll();
   f.click("oak");
   assert.deepEqual(Object.fromEntries(params(f.navigations.at(-1)[0])), { q: "desk", tag: "oak" });
+});
+
+test("Clear all cannot reapply a typed price on the next sidebar choice", t => {
+  const f = fixture(t, { query: "q=desk&tag=walnut&rating=4&view=list" });
+  f.price("min", "100"); f.price("max", "250");
+  f.clearAll();
+  f.click("oak");
+  assert.deepEqual(Object.fromEntries(params(f.navigations.at(-1)[0])), { q: "desk", view: "list", tag: "oak" });
+  assert.equal(f.input("min").props.value, "");
+  assert.equal(f.input("max").props.value, "");
+});
+
+test("Clear all discards invalid prices and a detected point without a radius", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4" });
+  f.click("Use my location"); f.succeed();
+  f.price("min", "200000"); f.submitDesktop();
+  assert.equal(f.alerts().length, 1);
+  f.clearAll(); f.route("");
+  assert.deepEqual(f.alerts(), []);
+  assert.equal(f.input("min").props.value, "");
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), false);
+});
+
+test("Clear all retires pending location detection before navigation settles", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4" });
+  f.click("Use my location"); f.clearAll(); f.succeed();
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), false);
+});
+
+test("modified and prevented Clear all clicks leave the current sidebar draft alone", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4" });
+  f.price("max", "250"); f.click("Use my location");
+  f.clearAll({ metaKey: true }); f.clearAll({ defaultPrevented: true });
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.input("max").props.value, "250");
+  f.succeed();
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), true);
 });
 
 test("shared query: prevented chip removal has no query or navigation side effect", t => {

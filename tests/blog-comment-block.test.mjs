@@ -4,9 +4,13 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { z } from "zod";
+import * as sanitize from "../src/lib/sanitize.ts";
+import * as textLength from "../src/lib/textLength.ts";
 
 function loadPost({ blocked = [], parent = null } = {}) {
   const created = [];
+  const attempts = [];
+  const blogCommentRatelimit = {};
   const dependencies = {
     "next/server": {},
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
@@ -28,14 +32,19 @@ function loadPost({ blocked = [], parent = null } = {}) {
       userClerkGate: async () => ({ id: "me", banned: false, deletedAt: null }),
       userIdByClerkId: async () => ({ id: "me" }),
     },
-    "@/lib/sanitize": { sanitizeText: (text) => text },
+    "@/lib/sanitize": sanitize,
+    "@/lib/textLength": textLength,
     "@/lib/profanity": { containsProfanity: () => ({ flagged: false, matches: [] }) },
     "@/lib/profanityTelemetry": { captureProfanityFlag: () => {} },
     "@/lib/ratelimit": {
-      blogCommentRatelimit: {},
+      blogCommentRatelimit,
       getIP: () => "1.1.1.1",
       rateLimitResponse: () => ({}),
-      safeRateLimit: async () => ({ success: true }),
+      safeRateLimit: async (limiter, user) => {
+        assert.equal(limiter, blogCommentRatelimit);
+        attempts.push(user);
+        return { success: true };
+      },
       searchRatelimit: {},
     },
     "@/lib/blogVisibility": { publicBlogPostWhere: (where) => where },
@@ -65,7 +74,7 @@ function loadPost({ blocked = [], parent = null } = {}) {
     if (Object.hasOwn(dependencies, name)) return dependencies[name];
     throw new Error(`Unexpected dependency ${name}`);
   });
-  return { POST: exports.POST, created };
+  return { POST: exports.POST, created, attempts };
 }
 
 const context = { params: Promise.resolve({ slug: "post" }) };
@@ -92,4 +101,32 @@ test("an unblocked user can still comment", async () => {
   const response = await POST({ body: { body: "hello" } }, context);
   assert.equal(response.status, 201);
   assert.equal(created.length, 1);
+});
+
+for (const parentId of [undefined, "parent"]) {
+  test(`a blog ${parentId ? "reply" : "comment"} that expands past 2,000 characters can be corrected`, async () => {
+    const { POST, created, attempts } = loadPost({
+      parent: { id: "parent", postId: "post", parentId: null, approved: true, authorAccountActive: true, authorId: "other" },
+    });
+    const send = (body) => POST({ body: { body, parentId } }, context);
+    const refused = await send("½" + "a".repeat(1997) + "!");
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /2,000/);
+    assert.deepEqual(created, []);
+
+    const saved = await send("½" + "a".repeat(1996) + "🪵");
+    assert.equal(saved.status, 201);
+    assert.deepEqual(attempts, ["me", "me"]);
+    assert.equal(created.length, 1);
+    assert.equal(created[0].body, "1⁄2" + "a".repeat(1996) + "🪵");
+    assert.equal(created[0].parentId, parentId ?? null);
+    assert.equal(created[0].approved, false);
+  });
+}
+
+test("blog comments keep the original input cap and require nonempty text after sanitizing", async () => {
+  const { POST, created } = loadPost();
+  assert.equal((await POST({ body: { body: " " + "a".repeat(2000) } }, context)).status, 400);
+  assert.equal((await POST({ body: { body: "<b> </b>" } }, context)).status, 400);
+  assert.deepEqual(created, []);
 });

@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
+import sanitizeHtml from "sanitize-html";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const root = process.env.BLOG_FEATURED_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
 const blog = loadWithStubs(source("src/lib/blog.ts"));
+const sanitize = loadWithStubs(source("src/lib/sanitize.ts"), {
+  "sanitize-html": { default: sanitizeHtml },
+  "./textNormalization.ts": loadWithStubs(source("src/lib/textNormalization.ts")),
+});
+const blogInput = loadWithStubs(source("src/lib/blogInput.ts"), {
+  "@/lib/sanitize": sanitize,
+  "@/lib/textLength": loadWithStubs(source("src/lib/textLength.ts")),
+});
 const listings = Array.from({ length: 7 }, (_, index) => ({ id: `listing-${index + 1}`, title: `Oak piece ${index + 1}`, photoUrl: `https://cdn.example/oak-${index + 1}.jpg` }));
 const ids = listings.map(listing => listing.id);
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
@@ -181,8 +190,8 @@ async function actionFixture(kind, isStaff, { changeBeforeWrite = false } = {}) 
       "@prisma/client": { BlogPostStatus: { DRAFT: "DRAFT", PUBLISHED: "PUBLISHED", ARCHIVED: "ARCHIVED" } },
     }),
     "@/components/BlogPostForm": { default: "blog-form" },
-    "@/lib/blogInput": { normalizeBlogCoverImageUrl: async () => null, normalizeBlogVideoUrl: () => null },
-    "@/lib/sanitize": { sanitizeText: value => value, truncateText: (value, length) => value.slice(0, length) },
+    "@/lib/blogInput": blogInput,
+    "@/lib/sanitize": sanitize,
     "@/lib/tags": { normalizeTags: values => values },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }), blogCreateRatelimit: {}, blogDraftRatelimit: {}, blogStatusRatelimit: {} },
     "@/lib/profanity": { containsProfanity: () => ({ flagged: false, matches: [] }) },
@@ -200,9 +209,9 @@ async function actionFixture(kind, isStaff, { changeBeforeWrite = false } = {}) 
   const action = nodes(tree).find(node => node.type === "blog-form").props.action;
   return {
     writes, reads: f.reads, changePost,
-    async submit(selected) {
+    async submit(selected, overrides = {}) {
       const data = new FormData();
-      for (const [key, value] of Object.entries({ title: "Oak build", body: "Build notes", type: "STANDARD", status: "DRAFT" })) data.set(key, value);
+      for (const [key, value] of Object.entries({ title: "Oak build", body: "Build notes", type: "STANDARD", status: "DRAFT", ...overrides })) data.set(key, value);
       for (const id of selected) data.append("featuredListingIds", id);
       try { return await action(null, data); } catch (error) { if (error.kind === "redirect") return { redirect: error.href }; throw error; }
     },
@@ -222,6 +231,33 @@ test("a competing edit after the submit read still prevents the conditional writ
 });
 
 for (const kind of ["create", "edit"]) {
+  test(`blog ${kind} draft still saves blank optional fields as null`, async () => {
+    const f = await actionFixture(kind, false);
+    assert.deepEqual(await f.submit([], { materialDisclosure: "<b> </b>", excerpt: " " }), { redirect: "/dashboard/blog" });
+    for (const field of ["materialDisclosure", "excerpt", "metaDescription"]) assert.equal(f.writes[0][field], null);
+  });
+  for (const [field, max, label] of [
+    ["materialDisclosure", 500, /disclosure/i], ["excerpt", 200, /excerpt/i], ["metaDescription", 160, /meta description/i],
+  ]) {
+    test(`blog ${kind} draft keeps ${field} editable when a fraction expands past the limit`, async () => {
+      const f = await actionFixture(kind, false), form = formFixture();
+      assert.equal(form.render().props.preserveOnError, true);
+      const input = () => nodes(form.render()).find(node => node.props?.name === field).props;
+      const draft = "½" + "x".repeat(max - 5) + "🪵A2";
+      assert.equal(draft.length, input().maxLength);
+      input().onChange({ target: { value: draft } });
+      const result = await f.submit([], { [field]: input().value });
+      assert.equal(result.ok, false);
+      assert.match(result.error, label);
+      assert.ok(result.error.includes(String(max + 1)) && result.error.includes(String(max)));
+      assert.equal(f.writes.length, 0);
+      assert.equal(input().value, draft);
+      input().onChange({ target: { value: draft.replace("x", "") } });
+      assert.deepEqual(await f.submit([], { [field]: input().value }), { redirect: "/dashboard/blog" });
+      assert.equal(f.writes.length, 1);
+      assert.equal(f.writes[0][field], "1⁄2" + "x".repeat(max - 6) + "🪵A2");
+    });
+  }
   for (const isStaff of [false, true]) {
     const role = isStaff ? "staff" : "maker";
     test(`featured selection: actual ${role} ${kind} action returns a recoverable error for seven, without a write`, async () => {

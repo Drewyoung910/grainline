@@ -5,6 +5,19 @@ import { useCallback, useEffect, useRef, type RefObject } from "react";
 // Marks the extra history entry this guard adds. Kept beside Next's own
 // history state so the App Router restores the same page when it is popped.
 const GUARD_KEY = "__grainlineUnsavedGuard";
+const DRAFT_NAVIGATION = "grainline:draft-navigation";
+const DRAFT_REFRESH = "grainline:draft-refresh";
+
+// Header buttons that call router.push bypass both link clicks and unload.
+// Ask the page's existing guards before changing anything on the current page.
+export function confirmDraftNavigation() {
+  return window.dispatchEvent(new Event(DRAFT_NAVIGATION, { cancelable: true }));
+}
+
+// Staying on this page should never ask the user to discard a draft.
+export function canRefreshCurrentPage() {
+  return window.dispatchEvent(new Event(DRAFT_REFRESH, { cancelable: true }));
+}
 
 type HistoryState = Record<string, unknown> | null;
 
@@ -97,6 +110,13 @@ export function useUnsavedChangesGuard({
       onDiscardRef.current?.();
     };
 
+    const onDraftNavigation = (event: Event) => {
+      if (event.defaultPrevented || !isDirtyRef.current()) return;
+      // A later guard can still refuse, or the router can keep this page.
+      // Keep edits protected until the form actually unmounts.
+      if (event.type === DRAFT_REFRESH || !window.confirm(messageRef.current)) event.preventDefault();
+    };
+
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!isDirtyRef.current()) return;
       event.preventDefault();
@@ -151,10 +171,14 @@ export function useUnsavedChangesGuard({
     };
 
     window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener(DRAFT_NAVIGATION, onDraftNavigation);
+    window.addEventListener(DRAFT_REFRESH, onDraftNavigation);
     document.addEventListener("click", onClick, true);
     window.addEventListener("popstate", onPopState);
     return () => {
       window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener(DRAFT_NAVIGATION, onDraftNavigation);
+      window.removeEventListener(DRAFT_REFRESH, onDraftNavigation);
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("popstate", onPopState);
     };

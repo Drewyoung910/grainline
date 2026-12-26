@@ -98,9 +98,9 @@ function favorites(t, initialSaved = false) {
   const f = {
     requests, pushes, toasts, errors,
     mount(listingId = "oak", saved = initialSaved) { const owner = r.mount(FavoriteButton, { listingId, initialSaved: saved }); mounted.push(owner); return owner; },
-    click(owner) { owner.tree.props.onClick(); },
+    click(owner, currentTarget = { isConnected: true }) { owner.tree.props.onClick({ currentTarget }); },
     saved(owner) { owner.render(); return owner.tree.props["aria-pressed"]; },
-    async answer(owner, index, status = 200, data = {}) {
+    async answer(owner, index, status = 200, data = status === 200 ? { ok: true } : {}) {
       requests[index].resolve({ ok: status >= 200 && status < 300, status, statusText: "Controlled answer", json: async () => data });
       await owner.transitions.at(-1); owner.render();
     },
@@ -137,7 +137,7 @@ test("same-turn clicks are admitted once before React commits pending state", as
   const f = favorites(t), first = f.mount(); f.click(first); f.click(first);
   const count = f.requests.length;
   // Settle all attempted operations even on the negative control.
-  for (const request of f.requests) request.resolve({ ok: true, status: 200 });
+  for (const request of f.requests) request.resolve(Response.json({ ok: true }));
   await Promise.all(first.transitions); first.render(); assert.equal(count, 1);
 });
 test("401 restores confirmed presentation before preserving the sign-in return address", async t => {
@@ -152,6 +152,35 @@ test("Terms refusal retains an intervening confirmed result and existing bounded
   assert.equal(f.saved(second), true);
   assert.deepEqual(f.pushes, ["/accept-terms?redirect_url=%2Flisting%2Foak%3FvariantIds%3Dlarge"]);
 });
+for (const [status, path] of [[401, "/sign-in"], [428, "/accept-terms"]]) {
+  for (const next of ["stayed", "left", "replaced"]) {
+    test(`a late favorite ${status} respects the originating page (${next})`, async t => {
+      const f = favorites(t, true), heart = f.mount(), trigger = { isConnected: true };
+      window.location = new URL("https://thegrainline.com/browse?tag=oak&lat=30&lng=-97&page=2#results");
+      f.click(heart, trigger);
+      if (next === "left") window.location.href = "https://thegrainline.com/support";
+      if (next === "replaced") trigger.isConnected = false;
+      await f.answer(heart, 0, status, status === 428 ? { code: "TERMS_NOT_ACCEPTED" } : {});
+      const target = path + "?redirect_url=" + encodeURIComponent("/browse?tag=oak&page=2#results");
+      assert.deepEqual(f.pushes, next === "stayed" ? [target] : []);
+      assert.equal(f.saved(heart), true);
+      assert.deepEqual(heart.management, []);
+      assert.equal(f.requests.length, 1);
+    });
+  }
+}
+
+test("a Terms response that finishes parsing after navigation leaves the new page alone", async t => {
+  const f = favorites(t), heart = f.mount(), body = deferred();
+  f.click(heart);
+  f.requests[0].resolve({ ok: false, status: 428, json: () => body.promise });
+  await Promise.resolve();
+  window.location.hash = "#reviews";
+  body.resolve({ code: "TERMS_NOT_ACCEPTED" }); await heart.transitions.at(-1);
+  assert.deepEqual(f.pushes, []);
+  assert.equal(f.saved(heart), false);
+});
+
 test("failure releases admission so the existing control can be retried normally", async t => {
   const f = favorites(t), first = f.mount(); f.click(first); await f.reject(first, 0);
   f.click(first); await f.answer(first, 1);
@@ -173,7 +202,44 @@ test("a late error body cannot reverse a confirmed save received during its pars
   assert.equal(f.saved(first), true); assert.equal(f.saved(second), true);
 });
 
-function collection(t, kind) {
+for (const initial of [false, true]) {
+  for (const [kind, response] of [
+    ["empty", () => new Response(null)],
+    ["missing", () => Response.json({})],
+    ["negative", () => Response.json({ ok: false })],
+    ["contradictory", () => Response.json({ ok: true, error: "Refused" })],
+    ["accepted", () => Response.json({ ok: true }, { status: 202 })],
+    ["redirected", () => ({ ok: true, status: 200, redirected: true, json: async () => ({ ok: true }) })],
+  ]) {
+    test(`favorite ${initial ? "removal" : "save"} with ${kind} response leaves the collection unchanged`, async t => {
+      const f = favorites(t, initial), first = f.mount(), copy = f.mount();
+      f.click(first);
+      f.requests[0].resolve(response());
+      await first.transitions.at(-1);
+      assert.equal(f.saved(first), initial);
+      assert.equal(f.saved(copy), initial);
+      assert.deepEqual(first.management, []);
+      assert.equal(f.toasts.at(-1)[1], "error");
+      assert.equal(f.requests[0].options.redirect, "error");
+      f.click(first);
+      await f.answer(first, 1);
+      assert.equal(f.saved(copy), !initial);
+      assert.deepEqual(first.management, [["oak", !initial]]);
+    });
+  }
+}
+
+test("an unconfirmed body cannot undo another heart's confirmation while it was parsing", async t => {
+  const f = favorites(t), first = f.mount(), second = f.mount(), body = deferred();
+  f.click(first); f.click(second);
+  f.requests[1].resolve({ ok: true, status: 200, json: () => body.promise });
+  await Promise.resolve(); await f.answer(first, 0); body.resolve({}); await second.transitions.at(-1);
+  assert.equal(f.saved(second), true);
+  assert.deepEqual(second.management, []);
+  assert.deepEqual(first.management, [["oak", true]]);
+});
+
+function collection(t, kind, total = 1) {
   const r = renderer(); let refreshes = 0;
   const saved = kind !== "following", post = kind === "posts", key = saved ? (post ? "post:oak" : "listing:oak") : "oak";
   const { managementCollectionState } = loadWithStubs(resolve("src/app/account/_components/managementCollectionState.ts"));
@@ -188,13 +254,15 @@ function collection(t, kind) {
     "@/components/FollowButton": { FollowManagementProvider: "following-provider" },
     "@/app/account/_components/managementCollectionState": { managementCollectionState },
   });
-  const props = saved ? { tab: post ? "posts" : "listings", listingTotal: 1, postTotal: 1,
+  const props = saved ? { tab: post ? "posts" : "listings", listingTotal: total, postTotal: total,
     itemKeys: [key], emptyMessage: "No saved items", listClassName: "list", pagination: "Pages", children: "Row" }
-    : { initialTotal: 1, sellerProfileIds: [key], emptyState: "No followed makers", pagination: "Pages", children: "Row" };
+    : { initialTotal: total, sellerProfileIds: [key], emptyState: "No followed makers", pagination: "Pages", children: "Row" };
   const owner = r.mount(Component, props); t.after(owner.unmount);
   const providerType = `${saved ? (post ? "posts" : "favorites") : "following"}-provider`;
   return {
     remove() { const node = nodes(owner.tree).find(node => node.type === providerType); node.props[saved ? "onSavedChange" : "onFollowingChange"]("oak", false); owner.render(); },
+    async settle() { await owner.transitions.at(-1); owner.render(); },
+    retry() { nodes(owner.tree).find(node => node.type === "button").props.onClick(); owner.render(); },
     refresh(ids = [key]) { owner.render({ ...owner.props, [saved ? "itemKeys" : "sellerProfileIds"]: ids }); },
     rerender: () => owner.render(),
     removed: () => nodes(owner.tree).find(node => node.type === "context-provider" && node.props.value instanceof Set)?.props.value ?? new Set(),
@@ -204,6 +272,39 @@ function collection(t, kind) {
 }
 
 for (const kind of ["listings", "posts", "following"]) {
+  test(`${kind}: when the count outlives the page read, recovery awaits a user choice`, async t => {
+    const f = collection(t, kind, 25);
+    f.refresh([]);
+    assert.match(f.content(), /Refresh.*Pages/);
+    assert.doesNotMatch(f.content(), /Updating|Row/);
+    assert.equal(f.refreshes(), 0);
+    f.retry();
+    assert.match(f.content(), /Updating.*Pages/);
+    await f.settle();
+    f.refresh(["remaining"]);
+    assert.equal(f.refreshes(), 1);
+    assert.match(f.content(), /Row/);
+  });
+  test(`${kind}: a genuinely empty collection does not show pagination or a retry`, async t => {
+    const f = collection(t, kind);
+    f.remove(); await f.settle();
+    assert.match(f.content(), /No saved items|No followed makers/);
+    assert.doesNotMatch(f.content(), /Pages|Refresh|Updating/);
+  });
+
+  test(`${kind}: an empty last page keeps navigation and can retry a stale refresh`, async t => {
+    const f = collection(t, kind, 25);
+    f.remove();
+    assert.match(f.content(), /Updating.*Pages/);
+    await f.settle();
+    assert.match(f.content(), /Refresh.*Pages/);
+    f.retry();
+    assert.equal(f.refreshes(), 2);
+    await f.settle();
+    f.refresh(["another"]);
+    assert.match(f.content(), /Row/);
+    assert.doesNotMatch(f.content(), /Refresh|Updating/);
+  });
   test(`${kind}: a fresh same-ID server snapshot restores a locally removed row`, t => {
     const f = collection(t, kind); f.remove(); assert.equal(f.removed().has(f.key), true);
     f.refresh(); assert.equal(f.removed().size, 0); assert.match(f.content(), /Row/);

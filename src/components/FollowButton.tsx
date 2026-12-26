@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import RollingNumber from "@/components/RollingNumber";
 import { signInPathForCurrentPage } from "@/lib/signInHere";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 
 type Props = {
+  viewerId: string | null;
   sellerProfileId: string;
   initialFollowing: boolean;
   initialCount: number;
@@ -35,6 +37,7 @@ export function FollowManagementProvider({
 }
 
 export default function FollowButton({
+  viewerId,
   sellerProfileId,
   initialFollowing,
   initialCount,
@@ -49,8 +52,14 @@ export default function FollowButton({
   const { toast } = useToast();
   const reportManagementChange = React.useContext(FollowManagementContext);
 
-  async function toggle() {
+  async function toggle(event: React.MouseEvent<HTMLButtonElement>) {
     if (loadingRef.current) return;
+    if (!viewerId) {
+      router.push(signInPathForCurrentPage());
+      return;
+    }
+    const trigger = event.currentTarget;
+    const page = window.location.href;
     loadingRef.current = true;
     setLoading(true);
 
@@ -62,15 +71,24 @@ export default function FollowButton({
 
     const method = previousFollowing ? "DELETE" : "POST";
     try {
-      const res = await fetch(`/api/follow/${sellerProfileId}`, { method });
+      const res = await fetch(`/api/follow/${sellerProfileId}`, {
+        method, redirect: "error", headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
+      });
       if (res.status === 401) {
         setFollowing(previousFollowing);
         setCount(previousCount);
-        router.push(signInPathForCurrentPage());
+        if (trigger.isConnected && window.location.href === page) router.push(signInPathForCurrentPage());
         return;
       }
       if (res.ok) {
-        const data = (await res.json()) as { following: boolean; followerCount: number; error?: string };
+        const data = await res.json().catch(() => null);
+        if (res.status !== 200 || res.redirected || data?.following !== nextFollowing ||
+            !Number.isSafeInteger(data.followerCount) || data.followerCount < 0 || data.error != null) {
+          setFollowing(previousFollowing);
+          setCount(previousCount);
+          toast("Couldn’t confirm the change. Refresh to check your follows.", "error");
+          return;
+        }
         setFollowing(data.following);
         setCount(data.followerCount);
         reportManagementChange?.(sellerProfileId, data.following);
@@ -79,7 +97,7 @@ export default function FollowButton({
       let message = "Couldn’t update follow status.";
       try {
         const data = (await res.json()) as { error?: string };
-        if (data.error) message = data.error;
+        if (typeof data?.error === "string") message = data.error;
       } catch {
         // keep generic message
       }

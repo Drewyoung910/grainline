@@ -1,7 +1,8 @@
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 import { z } from "zod";
-import { sanitizeRichText, truncateText } from "@/lib/sanitize";
+import { sanitizeRichText } from "@/lib/sanitize";
+import { reviewTextLengthError } from "@/lib/reviewText";
 import { containsProfanity, containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { rateLimitResponse, reviewRatelimit, safeRateLimit } from "@/lib/ratelimit";
@@ -57,13 +58,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     }
     throw e;
   }
-  const rawBody = truncateText(replyParsed.text.trim(), 2000);
-  const body = sanitizeRichText(rawBody);
+  const body = sanitizeRichText(replyParsed.text.trim());
   if (!body) return privateJson({ error: "Empty reply" }, { status: HTTP_STATUS.BAD_REQUEST });
 
   if (containsSlur(body)) {
     return privateJson({ error: SHOP_TEXT_SLUR_MESSAGE }, { status: HTTP_STATUS.BAD_REQUEST });
   }
+
+  const lengthError = reviewTextLengthError(body);
+  if (lengthError) return privateJson({ error: lengthError }, { status: HTTP_STATUS.BAD_REQUEST });
 
   // Mild words are log-only and do not block submission
   {

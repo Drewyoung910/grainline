@@ -146,8 +146,8 @@ export function useDialogFocus(
       if (!dialog) return;
 
       if (event.key === "Escape") {
-        // A popup inside the dialog (a badge explanation) closes first.
-        if (event.defaultPrevented) return;
+        // Let a nested popup or text composition consume Escape first.
+        if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
         onCloseRef.current();
         return;

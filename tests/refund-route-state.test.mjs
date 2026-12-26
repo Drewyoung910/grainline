@@ -23,6 +23,7 @@ const {
   refundStockRestoreQuantities,
   sellerRefundIdAfterStaleRelease,
   sellerRefundConflictResponse,
+  sellerRefundPreflightConflictResponse,
   shouldReactivateRefundedListing,
 } = await import("../src/lib/refundRouteState.ts");
 
@@ -130,33 +131,31 @@ describe("refund route state", () => {
         error: "This payment has an open Stripe dispute. Resolve the dispute before issuing a seller refund.",
       },
     );
-    assert.deepEqual(
-      refundLockAcquisitionConflictResponse({
-        sellerRefundId: null,
-        labelStatus: "PURCHASED",
-        paymentEvents: [],
-      }),
-      {
-        status: 409,
-        error: "This order has a shipping label, so it can't be refunded from here. Contact support and we'll sort out the label and the refund.",
-      },
-    );
-    assert.deepEqual(
-      refundLockAcquisitionConflictResponse({
-        sellerRefundId: null,
-        labelStatus: null,
-        labelClaimStatus: "PROVIDER_PENDING",
-        paymentEvents: [],
-      }),
-      {
-        status: 409,
-        error: "This order has a shipping label, so it can't be refunded from here. Contact support and we'll sort out the label and the refund.",
-      },
-    );
     assert.deepEqual(refundLockAcquisitionConflictResponse(null), {
       status: 409,
       error: "Refund state changed while processing. Refresh and try again.",
     });
+  });
+
+  it("explains the label hold without assuming a pending purchase succeeded", () => {
+    const hold = {
+      status: 409,
+      error: "You can’t refund this order here. Contact support to check the shipping label status and any postage charges.",
+    };
+    assert.deepEqual(sellerRefundPreflightConflictResponse("LABEL_BLOCKED"), hold);
+    for (const label of [
+      { labelStatus: "PURCHASED" },
+      { labelClaimStatus: "PROVIDER_PENDING" },
+      { labelClaimStatus: "PROVIDER_AMBIGUOUS" },
+      { labelClaimStatus: "PROVIDER_RECORDED" },
+    ]) {
+      const order = { sellerRefundId: null, labelStatus: null, paymentEvents: [], ...label };
+      assert.deepEqual(refundLockAcquisitionConflictResponse(order), hold);
+      assert.deepEqual(
+        refundLockAcquisitionConflictResponse(order, true),
+        sellerRefundPreflightConflictResponse("OPEN_DISPUTE"),
+      );
+    }
   });
 
   it("detects local and external refund ledgers for route guards", () => {

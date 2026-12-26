@@ -18,13 +18,19 @@ export async function existingSellerForEdit(clerkId: string, expected: unknown) 
   if (!actor || actor.banned || actor.deletedAt) return null;
   const shop = await sellerOwnerCore(actor.id);
   if (shop?.sellerProfileId !== expected) return null;
-  return { id: shop.sellerProfileId, userId: actor.id };
+  return { id: shop.sellerProfileId, userId: actor.id, vacationMode: shop.vacationMode };
 }
 
 export async function ensureSeller() {
   const { userId } = await auth();
   if (!userId) throw new Error("Not signed in");
 
+  return ensureSellerForAuthenticatedClerkId(userId);
+}
+
+// Call only with the current request's auth().userId, never a form or route value.
+// Profile actions already authenticated and rate-limited this session.
+export async function ensureSellerForAuthenticatedClerkId(userId: string) {
   // 1) Ensure we have a local User row
   let me = await userAccountByClerkId(prisma, userId);
 

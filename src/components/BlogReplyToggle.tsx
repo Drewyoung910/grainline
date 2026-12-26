@@ -39,8 +39,8 @@ export default function BlogReplyToggle({
 }) {
   // Toggle state for adding a level-2 reply to this level-1 comment
   const [showingRoot, setShowingRoot] = React.useState(false);
-  // Toggle state per level-2 reply id (for adding level-3 replies)
-  const [showingReplyId, setShowingReplyId] = React.useState<string | null>(null);
+  // Opening a sibling must not unmount a draft or a reply still posting.
+  const [openReplyIds, setOpenReplyIds] = React.useState<string[]>([]);
 
   if (replies.length === 0 && !isSignedIn) return null;
 
@@ -136,16 +136,17 @@ export default function BlogReplyToggle({
 
             {/* Reply button for level-2 (creates level-3) */}
             {isSignedIn && (
-              showingReplyId === r.id ? (
+              openReplyIds.includes(r.id) ? (
                 <BlogCommentForm
+                  key={meId}
                   slug={slug}
                   parentId={r.id}
                   placeholder="Write a reply…"
-                  onCancel={() => setShowingReplyId(null)}
+                  onCancel={() => setOpenReplyIds(ids => ids.filter(id => id !== r.id))}
                 />
               ) : (
                 <button
-                  onClick={() => setShowingReplyId(r.id)}
+                  onClick={() => setOpenReplyIds(ids => ids.includes(r.id) ? ids : [...ids, r.id])}
                   className="text-xs text-neutral-500 hover:text-neutral-700 hover:underline pl-10"
                 >
                   Reply
@@ -160,6 +161,7 @@ export default function BlogReplyToggle({
       {isSignedIn && (
         showingRoot ? (
           <BlogCommentForm
+            key={meId}
             slug={slug}
             parentId={parentId}
             placeholder="Write a reply…"

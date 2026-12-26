@@ -7,7 +7,7 @@ import { nearestMakerPoints } from "@/lib/makerMapPoints";
 import { publicSellerPath } from "@/lib/publicPaths";
 import MapFallback from "@/components/MapFallback";
 import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
-import { createMapPinElement } from "@/lib/mapPinElement";
+import { createMapPinElement, MAP_PIN_HEIGHT, MAP_PIN_WIDTH } from "@/lib/mapPinElement";
 import MakerMapCard from "@/components/MakerMapCard";
 import type { MakerMapCardCache } from "@/lib/makerMapCards";
 import { formatCityState } from "@/lib/locationDisplay";
@@ -276,8 +276,25 @@ export default function AllSellersMap({
     const sellersSourceReady = () =>
       Boolean(map.getSource("sellers")) && map.isSourceLoaded("sellers");
 
+    function updatePinTabStops() {
+      if (!markers.size) return;
+      // Source tiles extend beyond the map. Project the marker's wrapped
+      // position and keep even partially visible bottom-anchored pins reachable.
+      const { clientWidth, clientHeight } = map.getContainer();
+      for (const marker of markers.values()) {
+        const { x, y } = map.project(marker.getLngLat());
+        const visible = clientWidth > 0 && clientHeight > 0
+          && x > -MAP_PIN_WIDTH / 2 && x < clientWidth + MAP_PIN_WIDTH / 2
+          && y > 0 && y < clientHeight + MAP_PIN_HEIGHT;
+        const markerEl = marker.getElement();
+        if (markerEl.tabIndex === (visible ? 0 : -1)) continue;
+        if (visible) markerEl.setAttribute("tabindex", "0");
+        else markerEl.setAttribute("tabindex", "-1");
+      }
+    }
+
     function updateMarkers() {
-      if (!sellersSourceReady()) return;
+      if (!sellersSourceReady()) return updatePinTabStops();
 
       const features = map.querySourceFeatures("sellers", {
         filter: ["!", ["has", "point_count"]],
@@ -323,7 +340,6 @@ export default function AllSellersMap({
         const markerEl = marker.getElement();
         markerEl.style.cursor = "pointer";
         markerEl.setAttribute("role", "button");
-        markerEl.setAttribute("tabindex", "0");
         markerEl.setAttribute("aria-label", `Show maker details for ${nameText || "maker"}`);
         markerEl.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -347,6 +363,7 @@ export default function AllSellersMap({
         marker.remove();
         markers.delete(id);
       }
+      updatePinTabStops();
     }
 
     // Update markers when source data loads or viewport changes
@@ -427,7 +444,14 @@ export default function AllSellersMap({
               fallbackCity={selectedPin.city}
               fallbackState={selectedPin.state}
               cache={cardCache}
-              onClose={() => setSelectedPin(null)}
+              onClose={() => {
+                // Panning can replace a marker or move it out of view while
+                // the card stays open. Use the current pin or the map itself.
+                const pin = markersRef.current?.get(selectedPin.id)?.getElement();
+                const target = pin?.isConnected && pin.tabIndex >= 0 ? pin : mapRef.current?.getCanvas();
+                target?.focus({ preventScroll: true });
+                setSelectedPin(null);
+              }}
             />
           </div>
         )}

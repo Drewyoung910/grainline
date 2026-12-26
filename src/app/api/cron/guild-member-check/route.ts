@@ -54,6 +54,7 @@ export async function GET(request: NextRequest) {
 async function runGuildMemberCheckCron() {
   let revokedMember = 0;
   let failed = 0;
+  let recipientLookupFailed = 0;
 
   await runCronCursorPages({
     pageSize: SELLER_PAGE_SIZE,
@@ -65,7 +66,15 @@ async function runGuildMemberCheckCron() {
         const results = await Promise.all(
           batch.map(async (seller) => {
             try {
-              return await checkGuildMemberSeller(seller);
+              return await checkGuildMemberSeller(seller, (err) => {
+                // The revocation already committed. Keep its count and the existing failure alert.
+                failed++;
+                recipientLookupFailed++;
+                Sentry.captureException(err, {
+                  tags: { source: "cron_guild_member_check", sellerId: seller.id, code: getErrorCode(err), stage: "recipient_lookup" },
+                });
+                return null;
+              });
             } catch (err) {
               const code = getErrorCode(err);
               failed++;
@@ -79,7 +88,7 @@ async function runGuildMemberCheckCron() {
     },
   });
 
-  return { revokedMember, failed };
+  return { revokedMember, failed, ...(recipientLookupFailed > 0 ? { recipientLookupFailed } : {}) };
 }
 
 async function fetchGuildMemberBatch(cursorId: string | null) {
@@ -90,6 +99,7 @@ type GuildMemberSeller = SellerGuildMemberCronRow;
 
 async function checkGuildMemberSeller(
   seller: GuildMemberSeller,
+  onRecipientLookupError: (error: unknown) => null,
 ): Promise<number> {
   // Listing changes record when a Guild Member drops below five live
   // listings, but that follow-up only logs a failure. Re-sync it here first,
@@ -131,7 +141,7 @@ async function checkGuildMemberSeller(
   const emailRecipient = await userEmailDeliveryRecipient(prisma, {
     userId: revocation.sellerUserId,
     preferenceKey: "EMAIL_VERIFICATION_REJECTED",
-  });
+  }).catch(onRecipientLookupError);
   if (emailRecipient) {
     try {
       await sendGuildMemberRevokedEmail({

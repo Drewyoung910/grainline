@@ -124,6 +124,7 @@ export default async function NotificationsPage({
         <SegmentedControl
           label="Filter notifications"
           value={filter}
+          resetKey={`${filter}:${requestedPage}:${page}`}
           size="sm"
           linkScroll={false}
           options={FILTER_OPTIONS.map((option) => ({

@@ -25,7 +25,7 @@ import { isFinalRefundStatus } from "@/lib/orderPaymentPresentation";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
-import { claimSellerOrderRefund } from "@/lib/orderRefundClaimAuthority";
+import { claimSellerOrderRefund, SellerRefundConfirmationChanged } from "@/lib/orderRefundClaimAuthority";
 import {
   orderRefundProviderEvidence,
   type OrderRefundProviderEvidence,
@@ -41,19 +41,19 @@ import { markOrderRefundClaimAmbiguous } from "@/lib/orderRefundReconciliationAu
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { sellerRefundPreflight } from "@/lib/orderSellerRefundPreflightAuthority";
 
-const RefundSchema = z.object({
-  type: z.enum(["FULL", "PARTIAL"]).optional(),
-  amountCents: z.number().int().positive().optional().nullable(),
-  restoreStock: z
-    .array(
-      z.object({
-        listingId: z.string().min(1),
-        quantity: z.number().int().positive().max(99),
-      }),
-    )
-    .max(50)
-    .optional(),
-});
+// Previous clients used FULL for both actions. Distinct values also fail
+// closed if a new client reaches a server that only understands FULL.
+const reviewedTotal = {
+  expectedAmountCents: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  currency: z.string().regex(/^[a-z]{3}$/),
+};
+const RefundSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("CONFIRM_FULL"), ...reviewedTotal }),
+  z.strictObject({ type: z.literal("RETRY"), ...reviewedTotal }),
+  z.strictObject({ type: z.literal("FULL") }),
+  z.strictObject({ type: z.literal("PARTIAL"), amountCents: z.number().optional() }),
+]);
+
 const REFUND_BODY_MAX_BYTES = 16 * 1024;
 const REFUND_PROVIDER_RETRY_AFTER_SECONDS = 30;
 
@@ -126,27 +126,19 @@ export async function POST(
       );
     }
 
-    const type = "FULL" as const;
-    const requestedStockRestores = refundParsed.restoreStock ?? [];
-
-    if (type === "FULL" && requestedStockRestores.length > 0) {
+    if (refundParsed.type === "FULL") {
       return privateJson(
-        {
-          error:
-            "Full refunds restore eligible stock automatically. Do not provide restoreStock.",
-        },
-        { status: HTTP_STATUS.BAD_REQUEST },
+        { error: "Reload this order to review the refund before continuing." },
+        { status: HTTP_STATUS.CONFLICT },
       );
     }
 
+    const retry = refundParsed.type === "RETRY";
     const initialDecision = await sellerRefundPreflight({
       actorUserId: me.id,
       orderId,
     });
-    // PROCESSING may be this seller's own unconfirmed attempt, which is the retry
-    // the 503 below asks for. The claim replays only that; any other refund in
-    // progress returns no claim and gets the conflict below.
-    const initialConflict = initialDecision === "PROCESSING"
+    const initialConflict = initialDecision === "PROCESSING" && retry
       ? null
       : sellerRefundPreflightConflictResponse(initialDecision);
     if (initialConflict) {
@@ -156,13 +148,29 @@ export async function POST(
       );
     }
 
+    if (retry && initialDecision !== "PROCESSING") {
+      return privateJson(
+        { error: "There is no active refund to retry. Reload the order to check its status." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
+
     let refundClaim;
     try {
       refundClaim = await claimSellerOrderRefund({
         actorUserId: me.id,
         orderId,
+        intent: refundParsed.type,
+        expectedAmountCents: refundParsed.expectedAmountCents,
+        currency: refundParsed.currency,
       });
     } catch (error) {
+      if (error instanceof SellerRefundConfirmationChanged) {
+        return privateJson(
+          { error: "The refund details changed. Reload the order to check its status." },
+          { status: HTTP_STATUS.CONFLICT },
+        );
+      }
       // The shared Order constraint closes the final label/refund race after
       // both requests have loaded an eligible row. Prisma's pg adapter retains
       // SQLSTATE but not the CHECK name, so corroborate 23514 against fresh

@@ -55,7 +55,7 @@ export function caseResolutionSellerMessage(
   currency?: string | null,
 ) {
   if (resolution === "REFUND_FULL") {
-    return "Grainline resolved this case with a full refund to the buyer.";
+    return "Grainline approved a full refund for the buyer. Check the order for payment status.";
   }
 
   if (resolution === "REFUND_PARTIAL") {
@@ -63,8 +63,8 @@ export function caseResolutionSellerMessage(
       ? formatCaseRefundAmount(refundAmountCents, currency)
       : null;
     return amount
-      ? `Grainline resolved this case with a partial refund of ${amount} to the buyer.`
-      : "Grainline resolved this case with a partial refund to the buyer.";
+      ? `Grainline approved a partial refund of ${amount} for the buyer. Check the order for payment status.`
+      : "Grainline approved a partial refund for the buyer. Check the order for payment status.";
   }
 
   return "Grainline reviewed this case and dismissed it.";

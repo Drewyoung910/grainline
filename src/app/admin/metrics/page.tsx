@@ -1,7 +1,7 @@
 import Link from "next/link";
 import AdminPinGate from "@/components/AdminPinGate";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
-import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats";
+import { getCachedHomepageStats, HOMEPAGE_STATS_REVALIDATE_SECONDS, type HomepageStats } from "@/lib/homepageStats";
 import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { readSearchWeek, type SearchWeek } from "@/lib/searchCoverage";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
@@ -176,18 +176,22 @@ function ConnectCheck({ report }: { report: ScheduledReports["connect"] }) {
         </p>
       ) : (
         <>
-          <CheckCounts rows={[
-            ["Account checks completed", counts.refreshed],
-            ["Of those, charges disabled locally", counts.disabled],
-            ["Of those, status changed", counts.changed],
+          <p className="mt-2">
+            {counts.scanned === 0 ? "The check ran but scanned no connections." :
+              `Charge status verified for ${number.format(counts.refreshed)} of ${number.format(counts.scanned)} scanned connections.`}
+          </p>
+          {counts.scanned > 0 && <CheckCounts rows={[
+            ["Verified with charges disabled locally", counts.disabled],
+            ["Verified with a status change", counts.changed],
             ["Could not verify", counts.failed],
             ["Unsupported or missing connection", counts.skippedUnsupported],
-          ]} />
+          ]} />}
           {(counts.failed > 0 || counts.skippedUnsupported > 0) && (
             <p className="mt-1 text-amber-900">Some connections remain unverified. Check the Stripe Connect job logs.</p>
           )}
           <p className="mt-1 text-xs text-neutral-600">
-            Latest eligible six-hour check. Changed and disabled counts can overlap. This checks charges only. Payouts are separate.
+            Latest eligible six-hour check. {counts.scanned > 0 && "Changed and disabled counts can overlap. "}
+            This checks charges only. Payouts are separate.
           </p>
         </>
       )}
@@ -322,6 +326,12 @@ function ScheduledEmail({ report }: { report: ScheduledReports["batches"] }) {
             ]} />
           )}
         </>
+      )}
+      {(failed > 0 || unfinished > 0 || report.unusable > 0 || (totals && (totals.failed > 0 || totals.skipped > 0))) && (
+        <p className="mt-2 text-sm text-amber-900">
+          The provider may accept an email before the worker records the result.
+          Check the original job and provider records before resending.
+        </p>
       )}
       <p className="mt-2 text-xs text-neutral-600">
         Only completed scheduled runs have counts. Immediate sends are separate.
@@ -464,13 +474,16 @@ function ActivitySignals({ activity }: { activity: MarketplaceActivity | null })
 
 function HomepageCounts({ stats }: { stats: HomepageStats }) {
   const time = Date.parse(stats.measuredAt);
+  // A request can receive the prior reading while Next refreshes it.
+  const older = Date.now() - time >= HOMEPAGE_STATS_REVALIDATE_SECONDS * 1000;
   return (
     <>
       <p className="mt-1 text-sm text-neutral-600">
+        {older && <strong>Older snapshot. </strong>}
         {Number.isFinite(time)
           ? <>Read <time dateTime={stats.measuredAt}>{date.format(time)} at {new Date(time).toISOString().slice(11, 16)} UTC</time>. </>
           : "Read time unavailable. "}
-        Uses the homepage counts, refreshed about every five minutes.
+        {older ? "Reload to check for updated homepage counts." : "These counts are cached from the homepage."}
       </p>
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {measures.map(([key, title, hint]) => (

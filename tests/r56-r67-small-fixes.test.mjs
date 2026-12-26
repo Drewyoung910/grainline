@@ -35,7 +35,7 @@ describe("R56-R67 small audit follow-up guardrails", () => {
     assert.match(text, /disabled=\{locked \|\| submitting\}/);
     assert.match(text, /readOnly=\{locked\}/);
     assert.match(text, /if \(locked\) return;/);
-    assert.match(text, /disabled=\{submitting \|\| uploading \|\| locked\}/);
+    assert.match(text, /disabled=\{submitting \|\| uploading \|\| locked \|\| commentTooLong\}/);
     assert.match(text, /!locked && !submitting &&/);
     assert.match(text, /h-11 w-11/);
     assert.doesNotMatch(text, /h-6 w-6 rounded-full bg-black\/80/);

@@ -42,7 +42,8 @@ function fixture(t, config) {
     "next/navigation": { useRouter: () => ({ refresh: () => { refreshes += 1; } }) },
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
   })[config.export];
-  function render() { cursor = 0; tree = Component({ listingId: "listing", reviewedAt: "version-witness", reportId: "report" }); return tree; }
+  const props = { listingId: "listing", reviewedAt: "version-witness", reportId: "report" };
+  function render(next) { Object.assign(props, next); cursor = 0; tree = Component({ ...props }); return tree; }
   function button(label) {
     const found = nodes(tree).find(node => node.type === "button" && text(node) === label);
     assert.ok(found, `the actual ${label} button must be present`); return found;
@@ -64,7 +65,7 @@ function fixture(t, config) {
       else nodes(tree).find(node => node.type === "form").props.onSubmit({ preventDefault() {} });
       render();
     },
-    async respond({ ok = true, data = {}, network = false } = {}) {
+    async respond({ ok = true, data = config.name === "Resolve report" ? { ok: true } : {}, network = false } = {}) {
       const request = requests.at(-1); assert.ok(request);
       if (network) request.reject(new Error("fixture transport failure"));
       else request.resolve({ ok, json: async () => data });
@@ -128,3 +129,47 @@ for (const [data, message, kind] of [
     assert.deepEqual(f.toasts.at(-1), [message, kind]); assert.equal(f.refreshes(), 1);
   });
 }
+
+for (const config of cases.slice(0, 2)) {
+  test(`${config.name}: refreshing the same row never attaches an old reason to a new listing version`, async t => {
+    const f = fixture(t, config);
+    f.render({ reviewedAt: "new-version" });
+    assert.equal(f.field(config.fields[0]).props.value, "Original explanation");
+    assert.equal(f.button(config.submit).props.disabled, true);
+    assert.match(text(f.tree()), /listing changed/i);
+    // Even a form submit event that bypasses the button cannot send it.
+    nodes(f.tree()).find(node => node.type === "form").props.onSubmit({ preventDefault() {} });
+    assert.equal(f.requests.length, 0);
+    f.button("Cancel").props.onClick(); f.render();
+    f.button(config.open).props.onClick(); f.render();
+    assert.equal(f.edit(config.fields[0], "Current explanation"), true);
+    f.submit();
+    assert.deepEqual(JSON.parse(f.requests[0].options.body), {
+      ...config.body, reason: "Current explanation", reviewedAt: "new-version",
+    });
+    await f.respond();
+  });
+
+  test(`${config.name}: failed submission plus refreshed props preserves the prior draft without enabling a stale retry`, async t => {
+    const f = fixture(t, config);
+    f.render({ reviewedAt: "version-witness" });
+    f.submit();
+    f.render({ reviewedAt: "new-version" });
+    assert.deepEqual(JSON.parse(f.requests[0].options.body), config.body);
+    await f.respond({ ok: false, data: { error: "Review the updated listing" } });
+    assert.equal(f.field(config.fields[0]).props.value, "Original explanation");
+    assert.equal(f.button(config.submit).props.disabled, true);
+    assert.equal(f.button("Cancel").props.disabled, false);
+    assert.equal(f.requests.length, 1);
+  });
+}
+
+test("collapsing a rejection draft cannot rebind it to a different review version", t => {
+  const f = fixture(t, cases[0]);
+  f.button("Reject").props.onClick(); f.render();
+  f.render({ reviewedAt: "new-version" });
+  f.button("Reject").props.onClick(); f.render();
+  assert.equal(f.field(cases[0].fields[0]).props.value, "Original explanation");
+  assert.equal(f.button("Confirm reject").props.disabled, true);
+  assert.equal(f.requests.length, 0);
+});

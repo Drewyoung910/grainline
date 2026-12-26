@@ -6,11 +6,13 @@ export default function NewsletterSignup({ heading, subheading }: { heading?: st
   const [email, setEmail] = React.useState("");
   const [status, setStatus] = React.useState<"idle" | "loading" | "success" | "error">("idle");
   const [error, setError] = React.useState("");
+  const pending = React.useRef(false);
   const emailId = React.useId();
   const errorId = React.useId();
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (pending.current) return;
     setError("");
     const trimmed = email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
@@ -18,20 +20,30 @@ export default function NewsletterSignup({ heading, subheading }: { heading?: st
       setError("Please enter a valid email address.");
       return;
     }
+    pending.current = true;
     setStatus("loading");
     try {
       const res = await fetch("/api/newsletter", {
         method: "POST",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: trimmed }),
       });
       if (!res.ok) {
-        throw new Error(await readApiErrorMessage(res, "Something went wrong. Please try again."));
+        setError(await readApiErrorMessage(res, "Something went wrong. Please try again."));
+        setStatus("error");
+        return;
+      }
+      const result = await res.json();
+      if (result?.subscribed !== true || result.confirmationRequired !== true || result.error != null) {
+        throw new Error("Unexpected newsletter response");
       }
       setStatus("success");
-    } catch (err) {
+    } catch {
       setStatus("error");
-      setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+      setError("We couldn’t confirm your signup request. Check your email before trying again.");
+    } finally {
+      pending.current = false;
     }
   }
 
@@ -62,6 +74,7 @@ export default function NewsletterSignup({ heading, subheading }: { heading?: st
             type="email"
             placeholder="your@email.com"
             value={email}
+            disabled={status === "loading"}
             onChange={(e) => setEmail(e.target.value)}
             required
             aria-invalid={Boolean(error)}

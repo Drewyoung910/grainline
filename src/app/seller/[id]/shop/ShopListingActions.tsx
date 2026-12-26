@@ -13,6 +13,7 @@ import { ChevronRight } from "@/components/icons";
 
 interface Props {
   listingId: string;
+  listingTitle: string;
   status: string;
 }
 
@@ -24,7 +25,7 @@ const SHOP_WARNING_ACTION_CLASS = SHOP_ACTION_CLASS;
 const SHOP_SUCCESS_ACTION_CLASS = `${SHOP_ACTION_BASE} border-transparent bg-[#2C1F1A] text-[#FBF8F3] hover:bg-[#3A2A24]`;
 const SHOP_DANGER_ACTION_CLASS = `${SHOP_ACTION_BASE} border-stone-300 bg-white text-red-700 hover:border-red-300 hover:bg-red-50`;
 
-export default function ShopListingActions({ listingId, status }: Props) {
+export default function ShopListingActions({ listingId, listingTitle, status }: Props) {
   const [isPending, startTransition] = React.useTransition();
   const [toast, setToast] = React.useState<string | null>(null);
 
@@ -46,7 +47,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
   }
 
   return (
-    <div className="mt-1 flex flex-wrap gap-2 px-0.5">
+    <div role="group" aria-label={`Actions for ${listingTitle}`} className="mt-1 flex flex-wrap gap-2 px-0.5">
       {toast && (
         <span className="w-full text-xs text-neutral-500">{toast}</span>
       )}
@@ -192,7 +193,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() => {
-            if (!window.confirm("Withdraw this listing from review and move it back to drafts?")) return;
+            if (!window.confirm(`Withdraw “${listingTitle}” from review and move it back to drafts?`)) return;
             runAction(async () => {
               const result = await withdrawListingReviewAction(listingId);
               showToast(result.ok ? "Moved back to drafts." : (result.error ?? "Could not withdraw this listing."));
@@ -222,7 +223,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
           <button
             disabled={isPending}
             onClick={() => {
-              if (!window.confirm("Delete this listing? This action is permanent. Saved listings and back-in-stock subscriptions will be removed. Listings required for order, review, or conversation history will be retained only as an archived record.")) return;
+              if (!window.confirm(`Delete “${listingTitle}”? This action is permanent. Saved listings and back-in-stock subscriptions will be removed. Listings required for order, review, or conversation history will be retained only as an archived record.`)) return;
               runAction(async () => {
                 const result = await deleteListingAction(listingId);
                 showToast(

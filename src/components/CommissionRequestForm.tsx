@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { COMMISSION_DESCRIPTION_MIN_LENGTH, COMMISSION_TITLE_MIN_LENGTH } from "@/lib/customOrderRequestInput";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
 import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
@@ -24,7 +25,6 @@ export default function CommissionRequestForm({
   onSubmittingChange?: (submitting: boolean) => void;
   canPostLocal: boolean;
 }) {
-  const router = useRouter();
   const [title, setTitle] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [category, setCategory] = React.useState("");
@@ -39,7 +39,7 @@ export default function CommissionRequestForm({
   const [submitting, setSubmitting] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const errorRef = React.useRef<HTMLDivElement>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | React.ReactElement | null>(null);
   const fieldPrefix = React.useId();
   const titleId = `${fieldPrefix}-title`;
   const descriptionId = `${fieldPrefix}-description`;
@@ -79,7 +79,16 @@ export default function CommissionRequestForm({
         }),
       });
       if (res.status === 401) {
-        router.push("/sign-in?redirect_url=/commission/new");
+        // A link gives the buyer time to copy the draft and lets the page or
+        // dialog ask before discarding it. Never send draft fields to sign-in.
+        setError(
+          <>
+            Your request wasn’t posted. Copy your details before leaving this page.{" "}
+            <Link href={signInPathForRedirect("/commission/new")} prefetch={false} className="font-medium underline">
+              Sign in to start again
+            </Link>
+          </>,
+        );
         return;
       }
       if (!res.ok) {
@@ -97,7 +106,8 @@ export default function CommissionRequestForm({
   }
 
   const dirty = Boolean(
-    title || description || category || budgetMin || budgetMax || timeline || referenceImageUrls.length > 0 || uploading,
+    title || description || category || budgetMin || budgetMax || timeline || referenceImageUrls.length > 0 || uploading ||
+    scope === "local" || localCity || localState,
   );
   React.useEffect(() => {
     onDirtyChange?.(dirty);

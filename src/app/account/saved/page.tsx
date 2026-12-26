@@ -31,6 +31,7 @@ export const metadata: Metadata = {
 };
 
 const PAGE_SIZE = 24;
+const MAX_PAGE = 1000;
 
 export default async function SavedPage({
   searchParams,
@@ -51,7 +52,7 @@ export default async function SavedPage({
 
   const sp = await searchParams;
   const tab = sp.tab === "posts" ? "posts" : "listings";
-  const page = parseBoundedPositiveIntParam(sp.page, 1, 1000);
+  const page = parseBoundedPositiveIntParam(sp.page, 1, MAX_PAGE);
 
   const [listingTotal, postTotal] = await Promise.all([
     sellerOwnerSavedListingCount(me.id),
@@ -81,7 +82,13 @@ export default async function SavedPage({
           itemKeys={favorites.flatMap(({ listing }) => (
             listing ? [`listing:${listing.id}`] : []
           ))}
-          emptyMessage="Nothing saved yet. Tap the heart on anything you'd put in your house."
+          emptyMessage={
+            <>
+              <p className="font-medium text-neutral-900">No saved pieces to show right now</p>
+              <p className="mt-2 text-sm">Pieces marked sold and listings from shops on vacation are hidden.</p>
+              <Link href="/browse" className="btn btn-secondary btn-sm mt-4">Browse pieces</Link>
+            </>
+          }
           listClassName="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4"
           pagination={<Pagination page={listingPage} totalPages={totalPages} baseHref={tabHref("listings")} />}
         >
@@ -142,7 +149,13 @@ export default async function SavedPage({
         itemKeys={savedPosts.flatMap(({ blogPost }) => (
           blogPost ? [`post:${blogPost.slug}`] : []
         ))}
-        emptyMessage="No saved posts yet. Bookmark posts from the blog to read later."
+        emptyMessage={
+          <>
+            <p className="font-medium text-neutral-900">No saved posts to show right now</p>
+            <p className="mt-2 text-sm">Bookmark posts to read later. Unpublished posts won’t appear here.</p>
+            <Link href="/blog" className="btn btn-secondary btn-sm mt-4">Explore the blog</Link>
+          </>
+        }
         listClassName="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6"
         pagination={<Pagination page={postPage} totalPages={totalPages} baseHref={tabHref("posts")} />}
       >
@@ -216,21 +229,27 @@ function Pagination({
   baseHref: string;
 }) {
   if (totalPages <= 1) return null;
+  const lastPage = Math.min(MAX_PAGE, totalPages);
   return (
-    <div className="flex justify-center gap-2 mt-8">
+    <div className="flex flex-wrap justify-center gap-2 mt-8">
       {page > 1 && (
         <Link href={`${baseHref}&page=${page - 1}`} className="btn btn-secondary btn-sm">
           ← Previous
         </Link>
       )}
       <span className="rounded-md border border-neutral-200 px-4 py-2 text-sm bg-neutral-50 text-neutral-500">
-        Page {page} of {totalPages}
+        Page {page} of {lastPage}
       </span>
-      {page < totalPages && (
+      {page < lastPage && (
         <Link href={`${baseHref}&page=${page + 1}`} className="group btn btn-secondary btn-sm inline-flex items-center gap-1">
           Next
           <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
+      )}
+      {totalPages > MAX_PAGE && (
+        <p className="basis-full text-center text-sm text-neutral-600">
+          Showing the {(MAX_PAGE * PAGE_SIZE).toLocaleString("en-US")} most recent saves in this tab.
+        </p>
       )}
     </div>
   );

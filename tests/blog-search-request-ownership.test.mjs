@@ -217,6 +217,57 @@ test("dismissal cannot reopen the dropdown when an old request resolves", async 
   assert.equal(f.options().length, 0);
 });
 
+test("Enter after Escape submits the typed blog search even while the story fades", async t => {
+  const f = fixture(t, "type=guide"); await loadOak(f);
+  f.key("ArrowDown");
+  assert.ok(f.input().props["aria-activedescendant"]);
+  f.key("Escape");
+  assert.equal(f.input().props["aria-expanded"], false);
+  if (!f.key("Enter")) f.submit();
+  assert.deepEqual(f.navigations, ["/blog?type=guide&bq=oak&sort=relevant"]);
+});
+
+test("Escape retires the keyboard choice before the closing animation finishes", async t => {
+  const f = fixture(t); await loadOak(f);
+  f.key("ArrowDown"); f.key("Escape");
+  assert.equal(f.input().props["aria-activedescendant"], undefined);
+  assert.equal(f.options().some(option => option.props["aria-selected"]), false);
+  assert.equal(f.key("Home"), false);
+  assert.equal(f.key("End"), false);
+  assert.equal(f.key("Enter"), false);
+  assert.deepEqual(f.navigations, []);
+});
+
+for (const [arrow, slug] of [["ArrowDown", "oak-story"], ["ArrowUp", "walnut-story"]]) {
+  for (const timing of ["during", "after"]) {
+    test(`${arrow} selects the right cached story ${timing} dismissal`, async t => {
+      const f = fixture(t);
+      f.change("wood"); f.runTimers(300);
+      await f.respond(0, { suggestions: [oak, walnut] });
+      f.key(arrow); f.key("Escape");
+      if (timing === "after") {
+        f.runTimers(140);
+        assert.equal(f.options().length, 0);
+      }
+      f.key(arrow); f.runTimers(140);
+      assert.equal(f.key("Enter"), true);
+      assert.deepEqual(f.navigations, ["/blog/" + slug]);
+      assert.equal(f.requests.length, 1);
+    });
+  }
+}
+
+test("reopening cached popular topics selects only the requested topic", async t => {
+  const f = fixture(t, "type=guide");
+  f.focus(); await f.respond(0, { tags: ["joinery", "finishing"] });
+  f.key("ArrowDown"); f.key("Escape"); f.runTimers(140);
+  assert.equal(f.options().length, 0);
+  f.key("ArrowUp");
+  assert.equal(f.key("Enter"), true);
+  assert.deepEqual(f.navigations, ["/blog?type=guide&bq=finishing&sort=relevant"]);
+  assert.equal(f.requests.length, 1);
+});
+
 for (const key of ["ArrowDown", "ArrowUp"]) {
   test(`${key} reopens a completed list during its closing animation`, async t => {
     const f = fixture(t); await loadOak(f);

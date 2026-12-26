@@ -156,6 +156,43 @@ describe("account export payload", () => {
     assert.equal("deletedAt" in payload.account, false);
   });
 
+  it("marks UTC on the shop and private profile timestamps returned as JSON", () => {
+    const times = {
+      createdAt: "2026-11-01T01:30:00",
+      updatedAt: "2026-11-01T01:30:00.5",
+      foundingMakerAt: "2026-11-01T01:30:00.12",
+      vacationReturnDate: "2026-11-01T00:00:00",
+      verifiedAt: "2026-11-01T01:30:00.123",
+      guildMemberApprovedAt: "2026-11-01T01:30:00.123",
+      guildMasterAppliedAt: "2026-11-01T01:30:00.123",
+      guildMasterApprovedAt: "2026-11-01T01:30:00.123",
+      lastMetricCheckAt: "2026-11-01T01:30:00.123",
+      metricWarningSentAt: "2026-11-01T01:30:00.123",
+      listingsBelowThresholdSince: "2026-11-01T01:30:00.123",
+      publicMapExactConsentAt: "2026-11-01T01:30:00.123",
+    };
+    const sellerProfile = Object.freeze({ id: "shop", ...times, bio: times.createdAt });
+    const payload = buildAccountExportPayload(user(), collections({ sellerProfile }));
+    assert.deepEqual(Object.keys(payload.sellerProfile), Object.keys(sellerProfile));
+    assert.equal(payload.sellerProfile.bio, sellerProfile.bio);
+    for (const [key, value] of Object.entries(times)) {
+      assert.equal(payload.sellerProfile[key], `${value}Z`, key);
+    }
+  });
+
+  it("keeps explicit zones, Date objects, nulls and free text unchanged", () => {
+    const sellerProfile = {
+      verifiedAt: null,
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      updatedAt: "2026-01-01T00:00:00Z",
+      lastMetricCheckAt: "2026-03-01T00:00:00.000+00:00",
+      vacationReturnDate: "2026-05-01",
+      storyBody: "2026-01-01T00:00:00",
+    };
+    const payload = buildAccountExportPayload(user(), collections({ sellerProfile }));
+    assert.deepEqual(payload.sellerProfile, sellerProfile);
+  });
+
   it("keeps empty optional collections explicit", () => {
     const payload = buildAccountExportPayload(user(), collections(), new Date("2026-04-28T12:00:00.000Z"));
 

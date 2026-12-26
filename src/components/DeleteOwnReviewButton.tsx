@@ -4,7 +4,11 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
-export function DeleteOwnReviewButton({ reviewId, updatedAt }: { reviewId: string; updatedAt: string }) {
+export function DeleteOwnReviewButton({ reviewId, updatedAt, listingTitle }: {
+  reviewId: string;
+  updatedAt: string;
+  listingTitle: string;
+}) {
   const [loading, setLoading] = useState(false);
   const busyRef = useRef(false);
   const confirmedRef = useRef(false);
@@ -15,7 +19,7 @@ export function DeleteOwnReviewButton({ reviewId, updatedAt }: { reviewId: strin
 
   async function handleDelete() {
     if (busyRef.current || confirmedRef.current) return;
-    if (!confirm("Delete this review? This cannot be undone.")) return;
+    if (!confirm(`Delete your review of “${listingTitle}”? This cannot be undone.`)) return;
     busyRef.current = true;
     setError("");
     setLoading(true);
@@ -57,8 +61,10 @@ export function DeleteOwnReviewButton({ reviewId, updatedAt }: { reviewId: strin
       <button
         type="button"
         onClick={handleDelete}
-        disabled={loading}
-        className="text-xs font-medium text-red-600 hover:text-red-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+        aria-label={`${loading ? "Deleting" : "Delete"} your review of “${listingTitle}”`}
+        aria-disabled={loading}
+        aria-busy={loading}
+        className="text-xs font-medium text-red-600 hover:text-red-700 hover:underline aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       >
         {loading ? "Deleting…" : "Delete"}
       </button>

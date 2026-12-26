@@ -61,9 +61,9 @@ export default async function AllOrdersPage({
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Buyer</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Seller</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Total</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Quoted Ship</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Actual Ship</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Status</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Shipping quote</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Buyer shipping</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Fulfillment</th>
                   <th scope="col" className="px-4 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -132,7 +132,7 @@ export default async function AllOrdersPage({
                       </td>
                       <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                         <Link
-                          href={`/admin/orders/${order.id}`}
+                          href={`/admin/orders/${encodeURIComponent(order.id)}?orderPage=${safePage}`}
                           className="group inline-flex items-center gap-1 py-1.5 font-medium text-[#2C1F1A] hover:underline text-xs whitespace-nowrap"
                         >
                           View

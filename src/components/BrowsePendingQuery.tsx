@@ -7,6 +7,7 @@ import { browseQueryHref, createBrowsePendingQuery } from "@/lib/browsePendingQu
 type PendingQuery = {
   query: string;
   pendingParamsRef: React.RefObject<string>;
+  resetFilterDraftsRef: React.RefObject<(() => void) | null>;
   navigateQuery: (query: string, options?: { scroll?: boolean }) => void;
 };
 const Context = React.createContext<PendingQuery | null>(null);
@@ -17,6 +18,7 @@ export default function BrowsePendingQuery({ children }: { children: React.React
   const [isPending, startTransition] = React.useTransition();
   const [owner] = React.useState(() => createBrowsePendingQuery(committedQuery));
   const pendingParamsRef = React.useRef(committedQuery);
+  const resetFilterDraftsRef = React.useRef<(() => void) | null>(null);
   const [query, setQuery] = React.useState(committedQuery);
   const publish = React.useCallback((next: string) => {
     pendingParamsRef.current = next;
@@ -42,7 +44,7 @@ export default function BrowsePendingQuery({ children }: { children: React.React
     };
   }, [owner, publish]);
 
-  const value = React.useMemo(() => ({ query, pendingParamsRef, navigateQuery }), [query, navigateQuery]);
+  const value = React.useMemo(() => ({ query, pendingParamsRef, resetFilterDraftsRef, navigateQuery }), [query, navigateQuery]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

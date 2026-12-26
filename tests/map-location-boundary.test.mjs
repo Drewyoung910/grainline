@@ -158,6 +158,44 @@ test("approximate location retires cancelled, expired, and navigated-away callba
   assert.deepEqual(fixture.points, []);
 });
 
+test("Back and Forward cannot revive a map request at its original URL", t => {
+  const f = hookFixture(t);
+  const map = window.location.href;
+  const start = "https://grainline.test/map#main-content";
+  window.location.href = start;
+  f.result().detectLocation();
+  f.render();
+  for (const href of [map, start]) {
+    window.location.href = href;
+    window.dispatchEvent(new Event("popstate"));
+    f.render();
+  }
+  f.requests[0].success({ coords: { latitude: 30, longitude: -97 } });
+  f.render();
+  assert.deepEqual(f.points, []);
+  assert.equal(f.result().geoError, null);
+});
+
+test("a fresh map request can start immediately after Back and ignores an earlier denial", t => {
+  const f = hookFixture(t);
+  f.result().detectLocation();
+  f.render();
+  window.location.href = "https://grainline.test/map?near=38%2C-90&zoom=10";
+  window.dispatchEvent(new Event("popstate"));
+  f.render();
+  assert.equal(f.result().locating, false);
+  f.result().detectLocation();
+  f.render();
+  assert.equal(f.requests.length, 2);
+  f.requests[0].failure({ code: 1, PERMISSION_DENIED: 1 });
+  f.render();
+  assert.equal(f.result().locating, true);
+  assert.equal(f.result().geoError, null);
+  f.requests[1].success({ coords: { latitude: 30, longitude: -97 } });
+  f.render();
+  assert.deepEqual(f.points, [{ lat: "30.00", lng: "-97.00" }]);
+});
+
 test("approximate location accepts only finite bounded coordinates", t => {
   const fixture = hookFixture(t);
   for (const [latitude, longitude] of [[Infinity, 0], [91, 0], [0, -181]]) {

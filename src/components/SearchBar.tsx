@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { confirmDraftNavigation } from "@/hooks/useUnsavedChangesGuard";
 import SearchParamsListener from "@/components/SearchParamsListener";
 import { BookOpen, Clock, Grid, Package, Search, Sparkles, Store, Tag, X } from "@/components/icons";
 import MediaImage from "@/components/MediaImage";
@@ -413,11 +414,12 @@ export default function SearchBar({
     cancelSuggestions();
     const state = dropdownStateRef.current;
     if (!state.open || state.closing) return;
+    // The rows remain mounted for the fade, but Escape ends selection now.
+    setActiveIndex(-1);
     setClosing(true);
     closeTimerRef.current = window.setTimeout(() => {
       setOpen(false);
       setClosing(false);
-      setActiveIndex(-1);
       closeTimerRef.current = null;
     }, 140);
   }, [cancelSuggestions]);
@@ -585,11 +587,13 @@ export default function SearchBar({
       return;
     }
 
+    // After Escape, a new edit can offer both actions before the reply.
+    openDropdown();
     requestSuggestions(q);
   }
 
-  // Keep one stable "Search for" row while the matching remote results are
-  // loading. Do not briefly substitute popular categories or stale results.
+  // Both local actions keep their positions while suggestions load. A reply
+  // for the same query must preserve whichever one the shopper selected.
   function requestSuggestions(q: string) {
     setResolvedQuery(null);
     setNoMatches(false);
@@ -614,7 +618,6 @@ export default function SearchBar({
         setNoMatches(!data.partial && itemResults.length === 0 && blogResults.length === 0 && cats.length === 0);
         setResolvedQuery(q);
         openDropdown();
-        setActiveIndex(-1);
       } catch {
         // A timeout on the current request is a recoverable local fallback.
         // A superseded request owns neither the visible rows nor that fallback.
@@ -625,7 +628,6 @@ export default function SearchBar({
         setCategories([]);
         setNoMatches(false);
         setResolvedQuery(q);
-        setActiveIndex(-1);
       } finally {
         if (suggestionsAbortRef.current === controller) {
           suggestionsAbortRef.current = null;
@@ -649,7 +651,9 @@ export default function SearchBar({
   const waitingForResults = suggestionPhase === "waiting";
   const hasCurrentItems = suggestionPhase === "results";
   const options = React.useMemo<SearchOption[]>(() => {
-    if (!open) return [];
+    // Keep typed choices ready for the arrow that reopens a closed list.
+    // Empty input gets fresh history on open, so wait before selecting it.
+    if (!open && !query) return [];
     const prefix = query.toLowerCase();
     const recommended = (tags: string[]): SearchOption[] =>
       tags.map((tag) => ({
@@ -765,6 +769,9 @@ export default function SearchBar({
     }
   }
 
+  const listboxOpen = open && !closing;
+  const activeOption = listboxOpen && activeIndex >= 0 ? options[activeIndex] : null;
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
@@ -774,39 +781,36 @@ export default function SearchBar({
       closeDropdown();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (!open) {
+      if (!listboxOpen) {
         if (value.length === 0) void loadPopularTags();
         refreshSuggestionsForOpen();
         openDropdown();
+        if (!query) return;
       }
       setActiveIndex((index) => (options.length === 0 ? -1 : (index + 1) % options.length));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (!open) {
+      if (!listboxOpen) {
         refreshSuggestionsForOpen();
         openDropdown();
+        if (!query) return;
       }
       setActiveIndex((index) => (options.length === 0 ? -1 : (index <= 0 ? options.length - 1 : index - 1)));
-    } else if (e.key === "Home" && open && options.length > 0) {
+    } else if (e.key === "Home" && listboxOpen && options.length > 0) {
       e.preventDefault();
       setActiveIndex(0);
-    } else if (e.key === "End" && open && options.length > 0) {
+    } else if (e.key === "End" && listboxOpen && options.length > 0) {
       e.preventDefault();
       setActiveIndex(options.length - 1);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const activeOption = activeIndex >= 0 ? options[activeIndex] : null;
-      if (activeOption) {
-        chooseOption(activeOption);
-      } else {
-        submitSearch(value);
-      }
+      chooseOption(activeOption);
     }
   }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    submitSearch(value);
+    chooseOption(null);
   }
 
   function submitSearch(term: string) {
@@ -860,7 +864,12 @@ export default function SearchBar({
     router.push(blogPostPath(slug));
   }
 
-  function chooseOption(option: SearchOption) {
+  function chooseOption(option: SearchOption | null) {
+    if (option?.kind !== "clearRecent" && !confirmDraftNavigation()) return;
+    if (!option) {
+      submitSearch(value);
+      return;
+    }
     switch (option.kind) {
       case "clearRecent":
         clearRecentSearches();
@@ -912,7 +921,7 @@ export default function SearchBar({
     }
   }
 
-  const activeOptionId = activeIndex >= 0 && options[activeIndex]
+  const activeOptionId = activeOption
     ? `${searchListboxId}-${activeIndex}`
     : undefined;
   // Arrow keys can move the highlight past the edge of the list; keep the
@@ -984,7 +993,7 @@ export default function SearchBar({
             role="combobox"
             aria-label="Search Grainline"
             aria-autocomplete="list"
-            aria-expanded={open && !closing && showDropdown}
+            aria-expanded={listboxOpen && showDropdown}
             aria-controls={searchListboxId}
             aria-activedescendant={activeOptionId}
             autoFocus={autoFocus}
@@ -1024,7 +1033,7 @@ export default function SearchBar({
             closing ? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"
           }`}
         >
-          {(showRecommendationSkeleton || waitingForResults) && (
+          {showRecommendationSkeleton && (
             // Mirrors the loaded "Recommended searches" panel row for row (same
             // label, icon and row geometry), so nothing jumps when it arrives.
             <li role="presentation">

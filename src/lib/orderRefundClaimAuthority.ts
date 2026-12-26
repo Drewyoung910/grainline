@@ -135,9 +135,36 @@ function validateClaim(
   } satisfies OrderRefundClaim;
 }
 
+export class SellerRefundConfirmationChanged extends Error {}
+
+// The locked claim can acquire or replay even if preflight saw a different
+// state. Roll back any mismatch before commit and before contacting Stripe.
 export async function claimSellerOrderRefund(
+  input: {
+    actorUserId: string;
+    orderId: string;
+    intent: "CONFIRM_FULL" | "RETRY";
+    expectedAmountCents: number;
+    currency: string;
+  },
+  client: Pick<typeof prisma, "$transaction"> = prisma,
+) {
+  return client.$transaction(async (tx) => {
+    const claim = await acquireSellerClaim(input, tx);
+    if (claim && (
+      claim.action !== (input.intent === "RETRY" ? "replay" : "claimed")
+      || claim.refundAmountCents !== input.expectedAmountCents
+      || claim.currency !== input.currency
+    )) {
+      throw new SellerRefundConfirmationChanged();
+    }
+    return claim;
+  });
+}
+
+async function acquireSellerClaim(
   input: { actorUserId: string; orderId: string },
-  client: RefundClaimClient = prisma,
+  client: RefundClaimClient,
 ) {
   const rows = await client.$queryRaw<Array<{ claim: unknown }>>`
     SELECT public.grainline_seller_refund_claim(

@@ -13,6 +13,7 @@ import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { reviewRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { logSecurityEvent } from "@/lib/security";
 import { sanitizeRichText, truncateText } from "@/lib/sanitize";
+import { reviewTextLengthError } from "@/lib/reviewText";
 import { containsProfanity, containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { isFirstPartyMediaUrl } from "@/lib/urlValidation";
@@ -137,6 +138,10 @@ export async function POST(req: NextRequest) {
   });
   if (exists) return privateJson({ error: "Already reviewed" }, { status: 409 });
 
+  const storedComment = sanitizeRichText(comment ?? "");
+  const lengthError = reviewTextLengthError(storedComment);
+  if (lengthError) return privateJson({ error: lengthError }, { status: 400 });
+
   // The eligibility query is repeated under a parent Order row lock in the
   // write transaction below. OrderPaymentEvent inserts take the same lock, so
   // review creation and refund/dispute evidence have a deterministic winner.
@@ -169,7 +174,7 @@ export async function POST(req: NextRequest) {
           listingId,
           reviewerId: me.id,
           ratingX2,
-          comment: truncateText(sanitizeRichText(comment ?? ""), 2000),
+          comment: storedComment,
           verified: true,
         },
       });

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ChevronDown } from "@/components/icons";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
+import { addressLengthErrors } from "@/lib/checkoutAddress";
 import type { ShippingAddress } from "@/types/checkout";
 
 export type { ShippingAddress };
@@ -22,7 +23,9 @@ type FieldErrors = Partial<Record<keyof ShippingAddress, string>>;
 // write them; anything else is left exactly as entered.
 export function formatUsPhoneForInput(value: string): string {
   const digits = value.replace(/\D/gu, "");
-  const national = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  const hasUsPrefix = digits.length === 11 && digits.startsWith("1");
+  if (value.includes("+") && !hasUsPrefix) return value;
+  const national = hasUsPrefix ? digits.slice(1) : digits;
   if (national.length !== 10 || !/^[\d\s()+.-]+$/u.test(value.trim())) return value;
   return `(${national.slice(0, 3)}) ${national.slice(3, 6)}-${national.slice(6)}`;
 }
@@ -35,7 +38,9 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   const [state, setState] = useState(initialAddress?.state ?? "");
   const [postalCode, setPostalCode] = useState(initialAddress?.postalCode ?? "");
   const [phone, setPhone] = useState(formatUsPhoneForInput(initialAddress?.phone ?? ""));
-  const [saveAddress, setSaveAddress] = useState(true);
+  // A checkout draft can be a one-off destination or a recovered payment
+  // address. Ask before saving it to the account on Back or Change.
+  const [saveAddress, setSaveAddress] = useState(!initialAddress);
   // A failed read is not the same as "no saved address". Say so, offer a
   // retry, and don't default to overwriting an address we couldn't see.
   const [loadFailed, setLoadFailed] = useState(false);
@@ -52,7 +57,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     return () => { mountedRef.current = false; };
   }, []);
 
-  // `replace` (the Try again button) copies the saved address over every
+  // `replace` (a manual retry) copies the saved address over every
   // field, blank ones included, so a retry never mixes it with a draft typed
   // while the first read was failing.
   const loadSavedAddress = useCallback(async (signal: AbortSignal, replace = false): Promise<boolean> => {
@@ -79,6 +84,10 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
       ];
       // With no saved address there is nothing to replace the draft with.
       const hasSaved = fields.some(([value]) => typeof value === "string" && value);
+      if (replace && hasSaved) {
+        setErrors({});
+        setSaveError(null);
+      }
       for (const [value, set] of fields) {
         if (typeof value === "string" && value) set(value);
         else if (replace && hasSaved) set("");
@@ -108,11 +117,11 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSignedIn, loadSavedAddress]);
 
-  function validate(): FieldErrors {
-    const e: FieldErrors = {};
-    if (!name.trim()) e.name = "Full name is required";
-    if (!line1.trim()) e.line1 = "Address is required";
-    if (!city.trim()) e.city = "City is required";
+  function validate(address: ShippingAddress): FieldErrors {
+    const e: FieldErrors = addressLengthErrors(address);
+    if (!address.name) e.name = "Full name is required";
+    if (!address.line1) e.line1 = "Address is required";
+    if (!address.city) e.city = "City is required";
     if (!state || !STATE_CODES.has(state as typeof US_STATES[number]["code"])) e.state = "Select a state";
     if (!/^\d{5}(-\d{4})?$/.test(postalCode)) e.postalCode = "Enter a valid ZIP code";
     return e;
@@ -121,11 +130,6 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (savingRef.current) return;
-    const fieldErrors = validate();
-    setErrors(fieldErrors);
-    setSaveError(null);
-    if (Object.keys(fieldErrors).length > 0) return;
-
     const address: ShippingAddress = {
       name: name.trim(),
       line1: line1.trim(),
@@ -135,6 +139,10 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
       postalCode,
       phone: phone.trim(),
     };
+    const fieldErrors = validate(address);
+    setErrors(fieldErrors);
+    setSaveError(null);
+    if (Object.keys(fieldErrors).length > 0) return;
 
     if (isSignedIn && saveAddress) {
       savingRef.current = true;
@@ -173,15 +181,20 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     );
   }
 
+  const hasDraft = Boolean(name || line1 || line2 || city || state || postalCode || phone);
   return (
     <form noValidate onSubmit={handleSubmit} className="space-y-4">
       {loadFailed && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          <span>We couldn&apos;t load your saved address. Enter one below or try again.</span>
+          <span>We couldn&apos;t load your saved address. {hasDraft
+            ? "You can keep this address or replace it with your saved one."
+            : "Enter one below or try again."}</span>
           <button
             type="button"
+            disabled={saving}
             className="btn btn-secondary btn-sm"
             onClick={() => {
+              if (savingRef.current) return;
               setLoadFailed(false);
               setLoading(true);
               void loadSavedAddress(new AbortController().signal, true).then((loaded) => {
@@ -190,7 +203,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
               });
             }}
           >
-            Try again
+            {hasDraft ? "Replace with saved address" : "Try again"}
           </button>
         </div>
       )}
@@ -237,8 +250,11 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
           value={line2}
           onChange={(e) => setLine2(e.target.value)}
           placeholder="Apt, suite, etc."
+          aria-invalid={Boolean(errors.line2)}
+          aria-describedby={errors.line2 ? "sa-line2-error" : undefined}
           className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
         />
+        {errors.line2 && <p id="sa-line2-error" role="alert" className="text-sm text-red-600 mt-1">{errors.line2}</p>}
       </div>
 
       {/* City + State + ZIP row */}
@@ -309,8 +325,11 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
           placeholder="555-123-4567"
+          aria-invalid={Boolean(errors.phone)}
+          aria-describedby={errors.phone ? "sa-phone-error" : undefined}
           className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
         />
+        {errors.phone && <p id="sa-phone-error" role="alert" className="text-sm text-red-600 mt-1">{errors.phone}</p>}
       </div>
 
       {/* Save checkbox */}

@@ -4,6 +4,7 @@ import { userClerkGate } from "@/lib/userIdentityAccess";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { sanitizeRichText } from "@/lib/sanitize";
+import { reviewTextLengthError } from "@/lib/reviewText";
 import { containsProfanity, containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { filterVerifiedFirstPartyMediaUrlsForUser } from "@/lib/uploadPersistenceVerification";
@@ -125,6 +126,10 @@ export async function PATCH(
     return privateJson({ error: "Send one list of distinct photos." }, { status: HTTP_STATUS.BAD_REQUEST });
   }
 
+  const storedComment = comment == null || comment.trim() === "" ? null : sanitizeRichText(comment);
+  const lengthError = reviewTextLengthError(storedComment);
+  if (lengthError) return privateJson({ error: lengthError }, { status: HTTP_STATUS.BAD_REQUEST });
+
   const oldPhotos = !photos ? [] : await prisma.reviewPhoto.findMany({
     where: { reviewId: id },
     select: { id: true, url: true, sortOrder: true },
@@ -146,9 +151,7 @@ export async function PATCH(
   const updatedAt = await prisma.$transaction(async (tx) => {
     const now = Date.now();
     const nextVersion = new Date(Math.max(now, r.updatedAt.getTime() + 1));
-    const commentUpdate = hasCommentUpdate
-      ? { comment: comment == null || comment.trim() === "" ? null : sanitizeRichText(comment) }
-      : {};
+    const commentUpdate = hasCommentUpdate ? { comment: storedComment } : {};
     const write = await tx.review.updateMany({
       where: {
         id,

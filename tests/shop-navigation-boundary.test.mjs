@@ -15,6 +15,7 @@ async function renderShop(query, {
   total = 0,
   categoryCounts = [],
   listings = [],
+  ownerActions = [],
 } = {}) {
   const offsets = [];
   const sortLinks = {};
@@ -82,13 +83,73 @@ async function renderShop(query, {
     "@/components/ScrollFadeRow": { default: ({ children }) => children },
     "@/components/icons": { ChevronRight: () => null },
     "@/lib/avatarInitials": { avatarInitials: () => "O" },
-    "./ShopListingActions": { default: () => null },
+    "./ShopListingActions": { default: props => { ownerActions.push(props); return null; } },
     "./SortSelect": { default: SortSelect },
   });
 
   const tree = await Page({ params: { id: routeId }, searchParams: query });
   return { html: renderToStaticMarkup(tree), offsets, sortLinks };
 }
+
+const listings = [
+  { id: "a", title: "Maple desk", status: "DRAFT", photos: [] },
+  { id: "b", title: "Oak & ash lamp", status: "ACTIVE", photos: [] },
+  { id: "c", title: "Cherry box", status: "PENDING_REVIEW", photos: [] },
+];
+function nodes(tree) {
+  return Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
+}
+
+test("shop owner can verify each listing before cancelling Delete or Back to draft", async t => {
+  const ownerActions = [], prompts = [];
+  await renderShop({}, { listings, total: listings.length, ownerActions });
+  assert.deepEqual(ownerActions, []);
+  await renderShop({}, { owner: true, listings, total: listings.length, ownerActions });
+  const original = globalThis.window;
+  t.after(() => { if (original) globalThis.window = original; else delete globalThis.window; });
+  globalThis.window = { confirm: message => { prompts.push(message); return false; } };
+  const Actions = loadWithStubs("src/app/seller/[id]/shop/ShopListingActions.tsx", {
+    react: { useTransition: () => [false, () => assert.fail("cancelled action started")], useState: () => [null] },
+  }).default;
+  assert.equal(ownerActions.length, listings.length);
+  for (const props of ownerActions) {
+    const tree = Actions(props);
+    const listing = listings.find(l => l.id === props.listingId);
+    const withdraw = listing.status === "PENDING_REVIEW";
+    nodes(tree).find(n => n.type === "button" && n.props.children === (withdraw ? "Back to draft" : "Delete")).props.onClick();
+    assert.ok(prompts.at(-1).includes(listing.title));
+    assert.match(prompts.at(-1), withdraw ? /back to drafts/ : /permanent.*back-in-stock.*archived/);
+    assert.equal(tree.props.role, "group");
+    assert.ok(tree.props["aria-label"].includes(listing.title));
+  }
+});
+
+test("Workshop groups each row's actions by listing and identifies it in the confirmation", async () => {
+  const Page = loadWithStubs("src/app/dashboard/listings/(manage)/page.tsx", {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "owner" }) },
+    "@/lib/ensureSeller": { ensureSeller: async () => ({ me: { id: "owner" }, seller: { id: "maker" } }) },
+    "@/lib/workshopData": {
+      readWorkshopListingsPage: async () => ({ summary: {}, rows: listings, page: 1, totalPages: 1 }),
+    },
+    "@/lib/workshopQueue": {
+      parseWorkshopListingFilter: () => "all", WORKSHOP_LISTING_FILTERS: [],
+      workshopListingFilterCounts: () => ({ all: listings.length }),
+    },
+    "@/lib/queryParams": queryParams, "@/lib/stockNotificationAccess": { sellerStockNotificationCounts: async () => new Map() },
+    "@prisma/client": { ListingStatus: { SOLD: "SOLD", HIDDEN: "HIDDEN" } },
+    "@/components/InlineActionButton": { default: "inline" },
+  }).default;
+  const rows = nodes(await Page({})).filter(n => n.type === "li");
+  assert.equal(rows.length, listings.length);
+  rows.forEach((row, index) => {
+    const { title, status } = listings[index];
+    const action = nodes(row).find(n => n.type === "inline" && n.props.confirm);
+    assert.ok(action.props.confirm.includes(title));
+    assert.match(action.props.confirm, status === "PENDING_REVIEW" ? /back to drafts/ : /permanent.*back-in-stock.*archived/);
+    const group = nodes(row).find(n => n.props.role === "group" && n.props["aria-label"]?.includes(title));
+    assert.ok(nodes(group).includes(action));
+  });
+});
 
 test("shop pagination cannot emit a page beyond its accepted limit or preserve an invalid category", async () => {
   const { html, offsets } = await renderShop({

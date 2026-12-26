@@ -1,6 +1,7 @@
 import LocalDate from "@/components/LocalDate";
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { staffReviewNavigation, type StaffReviewParams } from "@/lib/staffReviewNavigation";
 import AdminOrderActions from "./AdminOrderActions";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { latestRefundLedgerEvent } from "@/lib/refundRouteState";
@@ -51,12 +52,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 export default async function AdminOrderDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<StaffReviewParams>;
 }) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
-  const { id } = await params;
+  const [{ id }, queue] = await Promise.all([params, searchParams]);
+  const { origin, queueHref, queueLabel } = staffReviewNavigation(queue, "orders");
   if (!/^[A-Za-z0-9._:-]{1,191}$/.test(id)) notFound();
 
   const order = await readStaffOrderDetail(
@@ -99,12 +103,12 @@ export default async function AdminOrderDetailPage({
     id: order.sellerProfileId ?? "legacy-order-seller",
     displayName: order.sellerDisplayName,
   }];
-  const externalRefund = latestRefundLedgerEvent(paymentEvents);
+  const refundEvent = latestRefundLedgerEvent(paymentEvents);
 
   return (
     <div className="max-w-4xl space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="font-display text-2xl font-semibold">
@@ -122,13 +126,18 @@ export default async function AdminOrderDetailPage({
               {fulfillmentStatusLabel(order.fulfillmentStatus)}
             </span>
             {order.fulfillmentMethod && ` · ${order.fulfillmentMethod}`}
+            {caseRecord && (
+              <Link className="ml-2 underline" href={`/admin/cases/${encodeURIComponent(caseRecord.id)}${origin}`}>
+                View Case
+              </Link>
+            )}
           </p>
         </div>
         <Link
-          href="/admin/orders"
+          href={queueHref}
           className="shrink-0 whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
         >
-          ← All orders
+          ← {queueLabel}
         </Link>
       </div>
 
@@ -253,26 +262,32 @@ export default async function AdminOrderDetailPage({
           </div>
           {order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS" ? (
             <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
-              <span>{order.sellerRefundState === "AMBIGUOUS" ? "Seller refund needs review" : "Seller refund processing"}</span>
+              <span>{order.sellerRefundState === "AMBIGUOUS" ? "Refund needs review" : "Refund processing"}</span>
               <span className="font-medium">{order.sellerRefundState === "AMBIGUOUS" ? "Manual review" : "Pending"}</span>
             </div>
           ) : order.sellerRefundState === "RECORDED" && order.sellerRefundId ? (
-            <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
-              <span>
-                Seller refund
-                <span className="ml-1 text-xs text-neutral-500 font-normal">
-                  ({order.sellerRefundId})
+            <div className="border-t border-neutral-100 pt-2 text-amber-700">
+              <div className="flex justify-between gap-2">
+                <span>Order refund amount</span>
+                <span className="font-medium">
+                  {order.sellerRefundAmountCents != null ? fmtMoney(order.sellerRefundAmountCents, currency) : "Amount unavailable"}
                 </span>
-              </span>
-              <span className="font-medium">
-                {order.sellerRefundAmountCents != null ? fmtMoney(order.sellerRefundAmountCents, currency) : "Amount unavailable"}
-              </span>
+              </div>
+              <div className="mt-1 text-xs text-neutral-600">
+                Saved refund reference <span className="break-all font-mono">{order.sellerRefundId}</span>
+              </div>
+              {order.sellerRefundAmountCents != null && (
+                <p className="mt-1 text-xs text-neutral-600">
+                  This amount can include multiple refunds.
+                  {hasCaseRefund && " The Case decision may already be included."}
+                </p>
+              )}
             </div>
           ) : null}
           {hasCaseRefund && caseRecord && (
             <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
               <span>
-                Case refund
+                Case decision
                 {caseRecord.resolution && (
                   <span className="ml-1 text-xs text-neutral-500 font-normal">
                     ({caseResolutionLabel(caseRecord.resolution)})
@@ -282,15 +297,15 @@ export default async function AdminOrderDetailPage({
               <span className="font-medium">{fmtMoney(caseRecord.refundAmountCents, currency)}</span>
             </div>
           )}
-          {order.sellerRefundState !== "RECORDED" && !hasCaseRefund && externalRefund && (
+          {order.sellerRefundState !== "RECORDED" && !hasCaseRefund && refundEvent && (
             <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
               <span>
-                External Stripe refund
+                Refund event
                 <span className="ml-1 text-xs text-neutral-500 font-normal">
-                  ({externalRefund.stripeObjectId ?? "refund event"})
+                  ({refundEvent.stripeObjectId ?? "refund event"})
                 </span>
               </span>
-              <span className="font-medium">{fmtMoney(externalRefund.amountCents, currency)}</span>
+              <span className="font-medium">{fmtMoney(refundEvent.amountCents, currency)}</span>
             </div>
           )}
         </div>

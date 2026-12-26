@@ -141,8 +141,12 @@ test("buyer receipt confirmation unlocks after an API failure so the buyer can r
 function imageRecropFixture({ fileFromUrl, isUploading = false, progress = 0 }) {
   const runtime = createHookRuntime();
   let tree;
+  let formBusy;
   let imageUrl = "https://example.test/image.jpg";
   const Component = compileComponent("src/components/ImageRecropButton.tsx", {
+    "@/hooks/useFormUploadBusy": {
+      useFormUploadBusy(busy) { formBusy = busy; return runtime.react.useRef(null); },
+    },
     react: runtime.react,
     "react/jsx-runtime": jsxRuntime,
     "@/components/ImageCropModal": { __esModule: true, default: "crop-modal" },
@@ -151,7 +155,7 @@ function imageRecropFixture({ fileFromUrl, isUploading = false, progress = 0 }) 
     },
     "@/lib/imageFileFromUrl": { fileFromUrl },
     "@/lib/uploadedFileUrl": { uploadedFileUrl: () => null },
-  });
+  }, { document: { querySelector: () => null } });
   const render = () => {
     runtime.beginRender(render);
     tree = Component({
@@ -168,6 +172,7 @@ function imageRecropFixture({ fileFromUrl, isUploading = false, progress = 0 }) 
   return {
     get button() { return tree.props.children[0]; },
     get modal() { return tree.props.children[2] || null; },
+    get formBusy() { return formBusy; },
     replaceImage(url) {
       imageUrl = url;
       render();
@@ -201,4 +206,95 @@ test("image recrop accessible names retain image context and expose busy progres
   assert.equal(loading.button.props["aria-label"], "Adjust gallery image 2: Loading...");
   resolveFile({});
   await open;
+});
+
+test("recropping holds the form from loading through editing and releases it on cancel or error", async () => {
+  const f = imageRecropFixture({ fileFromUrl: async () => ({ name: "photo.jpg" }) });
+  assert.equal(f.formBusy, false);
+  const opening = f.button.props.onClick();
+  assert.equal(f.formBusy, true);
+  await opening;
+  assert.equal(f.formBusy, true);
+  f.modal.props.onCancel();
+  assert.equal(f.formBusy, false);
+  const failure = imageRecropFixture({ fileFromUrl: async () => { throw new Error("offline"); } });
+  await failure.button.props.onClick();
+  assert.equal(failure.formBusy, false);
+  const upload = imageRecropFixture({ isUploading: true });
+  assert.equal(upload.formBusy, true);
+});
+
+function noteFixture(confirmClear = true) {
+  const state = createHookRuntime();
+  let tree, pending = false, done, respond;
+  const sent = [], prompts = [];
+  function useTransition() {
+    return [pending, async action => {
+      pending = true;
+      render();
+      done = action().finally(() => { pending = false; render(); });
+    }];
+  }
+  const Form = compileComponent("src/components/SellerNotesForm.tsx", {
+    react: { ...state.react, useTransition }, "react/jsx-runtime": jsxRuntime,
+  }, {
+    window: { confirm(message) { prompts.push(message); return confirmClear; } },
+    fetch: (_url, options) => {
+      sent.push(JSON.parse(options.body));
+      return new Promise(resolve => { respond = resolve; });
+    },
+    setTimeout() {},
+  });
+  function render() {
+    state.beginRender(render);
+    tree = Form({ orderId: "sample", initialNotes: "Existing packaging note" });
+  }
+  render();
+  return {
+    sent, prompts,
+    get input() { return tree.props.children[1].props; },
+    get buttons() { return tree.props.children[2].props.children; },
+    type(value) {
+      if (!this.input.disabled && !this.input.readOnly) this.input.onChange({ target: { value } });
+    },
+    async finish(ok) {
+      respond({ ok, json: () => ({ error: "Unable to save." }) });
+      await done;
+    },
+  };
+}
+
+test("clearing saved order notes keeps the separate unsaved draft", async () => {
+  const f = noteFixture();
+  f.type("Do not bend");
+  f.buttons[1].props.onClick();
+  assert.deepEqual(f.sent, [{ action: "update_notes", sellerNotes: null }]);
+  await f.finish(true);
+  assert.equal(f.input.value, "Do not bend");
+  assert.match(f.prompts[0], /saved seller notes/i);
+  assert.match(f.buttons[2].props.children, /cleared/i);
+  assert.equal(f.buttons[0].props.disabled, false);
+});
+
+test("an add response never erases text entered while it was pending", async () => {
+  const f = noteFixture();
+  f.type("Label the box");
+  f.buttons[0].props.onClick();
+  assert.match(f.sent[0].sellerNotes, /Label the box$/);
+  f.type("Mark fragile too");
+  const accepted = f.input.value === "Mark fragile too";
+  await f.finish(true);
+  assert.equal(f.input.value, accepted ? "Mark fragile too" : "");
+  assert.equal(Boolean(f.input.readOnly), false);
+});
+
+test("cancelled clear and refused writes preserve the unsaved text", async () => {
+  const f = noteFixture(false);
+  f.type("Ask before packing");
+  f.buttons[1].props.onClick();
+  assert.deepEqual(f.sent, []);
+  f.buttons[0].props.onClick();
+  await f.finish(false);
+  assert.equal(f.input.value, "Ask before packing");
+  assert.equal(f.buttons[0].props.disabled, false);
 });

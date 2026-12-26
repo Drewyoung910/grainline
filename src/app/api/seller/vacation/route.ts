@@ -22,6 +22,7 @@ import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 
 const VacationSchema = z.object({
   vacationMode: z.boolean(),
+  expectedVacationMode: z.boolean().optional(),
   vacationReturnDate: z.string().max(40).optional().nullable(),
   vacationMessage: z.string().max(200).optional().nullable(),
 });
@@ -105,13 +106,23 @@ export async function POST(req: Request) {
       return privateJson({ error: SHOP_TEXT_SLUR_MESSAGE }, { status: HTTP_STATUS.BAD_REQUEST });
     }
 
+    // An older form cannot tell us which mode the maker reviewed.
+    const stale = () => privateJson(
+      { error: "Your vacation settings may have changed. Reload this page before saving." },
+      { status: HTTP_STATUS.CONFLICT },
+    );
+    if (vacParsed.expectedVacationMode === undefined || vacParsed.expectedVacationMode !== seller.vacationMode) {
+      return stale();
+    }
+
     const updatedSeller = await sellerOwnerVacationUpdate(seller.userId, {
       sellerProfileId: seller.id,
+      expectedVacationMode: vacParsed.expectedVacationMode,
       vacationMode,
       vacationReturnDate,
       vacationMessage,
     });
-    if (!updatedSeller) throw new Error("Seller vacation update was not authorized");
+    if (!updatedSeller) return stale();
     revalidatePublicSellerVisibilityCaches();
 
     if (vacationMode) {

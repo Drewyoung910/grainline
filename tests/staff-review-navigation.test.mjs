@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as cursor from "../src/lib/caseMessageCursor.ts";
+import * as caseLabels from "../src/lib/caseLabels.ts";
+import * as navigation from "../src/lib/staffReviewNavigation.ts";
+import * as money from "../src/lib/money.ts";
+import * as queryParams from "../src/lib/queryParams.ts";
+import * as totals from "../src/lib/orderTotals.ts";
+
+const link = { default: ({ href, children }) => React.createElement("a", { href }, children) };
+const history = loadWithStubs("src/components/CaseMessageHistoryNav.tsx", { "next/link": link });
+const createdAt = new Date("2026-12-02T12:00:00Z");
+const order = {
+  id: "order:1", createdAt, paidAt: createdAt, buyerId: "buyer", sellerUserId: "seller",
+  items: [], itemCount: 0, chargedTotalCents: 1200, currency: "usd", fulfillmentStatus: "PENDING",
+  sellerRefundState: "NONE", refundClaimState: null, processingDeadline: null,
+  pickupReadyAt: null, pickedUpAt: null, estimatedDeliveryDate: null, shippedAt: null, deliveredAt: null,
+};
+const record = {
+  id: "case:1", createdAt, orderId: order.id, buyerId: "buyer", sellerId: "seller",
+  status: "IN_DISCUSSION", reason: "OTHER", messageCount: 52,
+};
+
+async function render(page, search, { visibleCase = record, staff = { id: "staff" }, thread } = {}) {
+  let panel;
+  const Page = loadWithStubs("src/app/admin/" + page + "/page.tsx", {
+    "next/link": link,
+    "@/lib/caseLabels": caseLabels,
+    "@/lib/staffReviewNavigation": navigation,
+    "@/lib/queryParams": queryParams,
+    "@/lib/money": money,
+    "@/lib/orderTotals": totals,
+    "@/lib/adminPageAccess": { requireAdminPageAccess: async () => staff },
+    "@/components/AdminPinGate": { default: () => "PIN required" },
+    "@/lib/caseStaffQueueAuthority": { getStaffCaseQueue: async () => ({
+      cases: [record], totalCount: 26, safePage: 2,
+    }) },
+    "@/lib/orderStaffReadAuthority": {
+      readStaffOrderPage: async () => ({ orders: [order], totalCount: 51, safePage: 3 }),
+      readStaffOrderDetail: async () => order,
+    },
+    "@/lib/orderPaymentEventReadAuthority": { staffOrderPaymentTimeline: async () => [] },
+    "@/lib/caseReadAuthority": {
+      getVisibleCaseById: async () => visibleCase,
+      getVisibleCaseByOrderId: async () => visibleCase,
+    },
+    "@/lib/caseMessageHistory": thread ?? { findCaseMessageHistoryPage: async (_actor, _id, before) => ({
+      olderCursor: before ? null : "older+messages", messages: [], isHistoricalPage: !!before,
+    }) },
+    "@/components/CaseMessageHistoryNav": history,
+    "@/components/CaseReplyBox": { default: ({ threadHref }) => React.createElement("a", { href: threadHref }, "Reply") },
+    "@/components/CaseResolutionPanel": { default: props => { panel = props; return null; } },
+  }).default;
+  const html = renderToStaticMarkup(await Page({
+    params: Promise.resolve({ id: page.startsWith("cases") ? record.id : order.id }),
+    searchParams: Promise.resolve(search),
+  }));
+  const links = [...html.matchAll(/href="([^"]+)"/gu)].map(match => match[1].replaceAll("&amp;", "&"));
+  return { links, panel, html };
+}
+
+test("Cases carry the displayed page and filter through the thread, history and order", async () => {
+  const { links } = await render("cases", { page: "6", status: "IN_DISCUSSION" });
+  const query = "?casePage=2&status=IN_DISCUSSION";
+  const detail = "/admin/cases/case%3A1" + query;
+  assert.ok(links.includes(detail));
+  const origin = { casePage: "2", status: "IN_DISCUSSION" };
+  const current = await render("cases/[id]", origin);
+  const back = "/admin/cases?page=2&status=IN_DISCUSSION";
+  assert.ok(current.links.includes(back));
+  assert.ok(current.links.includes(detail));
+  assert.ok(current.links.includes(detail + "&caseBefore=older%2Bmessages#case-thread"));
+  assert.equal(current.panel.queueHref, back);
+  const older = await render("cases/[id]", { ...origin, caseBefore: "older+messages" });
+  assert.ok(older.links.includes(back));
+  assert.ok(older.links.includes(detail + "#case-thread"));
+  assert.equal(older.panel, undefined);
+  assert.doesNotMatch(older.html, /Reply as Grainline Staff/);
+  assert.ok(older.links.includes("/admin/orders/order%3A1" + query));
+  const related = await render("orders/[id]", origin);
+  assert.ok(related.links.includes(back));
+  assert.ok(related.links.includes(detail));
+});
+
+for (const [list, key] of [["flagged", "flaggedPage"], ["orders", "orderPage"]]) {
+  test(list + " keeps the safe page across order and Case links", async () => {
+    const { links } = await render(list, { page: "900" });
+    const query = "?" + key + "=3";
+    assert.ok(links.includes("/admin/orders/order%3A1" + query));
+    const origin = { [key]: "3", status: "OPEN", caseBefore: "unrelated" };
+    const back = "/admin/" + list + "?page=3";
+    const related = await render("orders/[id]", origin);
+    assert.ok(related.links.includes(back));
+    assert.ok(related.links.includes("/admin/cases/case%3A1" + query));
+    const detail = await render("cases/[id]", { [key]: "3" });
+    assert.ok(detail.links.includes(back));
+    assert.equal(detail.panel.queueHref, back);
+  });
+}
+
+test("only current staff queues, bounded pages and known Case statuses survive", async () => {
+  const plain = await render("cases/[id]", {
+    casePage: ["2", "4"], labelPage: "3", refundPage: "1", returnUrl: "//example.test",
+  });
+  assert.ok(plain.links.includes("/admin/cases"));
+  assert.doesNotMatch(plain.html, /labelPage|casePage|refundPage|example\.test/);
+  const bounded = await render("cases/[id]", { casePage: "99999", status: "constructor" });
+  assert.ok(bounded.links.includes("/admin/cases?page=1000"));
+  assert.doesNotMatch(bounded.html, /status=constructor/);
+  const first = await render("orders/[id]", { orderPage: "1" }, { visibleCase: null });
+  assert.deepEqual(first.links, ["/admin/orders?page=1"]);
+  assert.equal((await render("orders/[id]", { flaggedPage: "1" }, { staff: null })).html, "PIN required");
+});
+
+test("successful resolution returns to the Case filter and a refused request stays put", async t => {
+  const { panel } = await render("cases/[id]", { casePage: "2", status: "IN_DISCUSSION" });
+  const visits = [];
+  const Panel = loadWithStubs("src/components/CaseResolutionPanel.tsx", {
+    "next/navigation": { useRouter: () => ({ push: href => visits.push(href) }) },
+    react: { useState: value => [value, () => {}] },
+  }).default;
+  const original = globalThis.window;
+  globalThis.window = { confirm: () => true };
+  t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
+  let ok = false;
+  t.mock.method(globalThis, "fetch", async () => ({ ok, text: async () => "{}" }));
+  const dismiss = Panel(panel).props.children[0].props.children.find(button =>
+    String(button.props.children).startsWith("Dismiss"));
+  await dismiss.props.onClick();
+  assert.deepEqual(visits, []);
+  ok = true;
+  await dismiss.props.onClick();
+  assert.deepEqual(visits, ["/admin/cases?page=2&status=IN_DISCUSSION"]);
+});
+
+test("staff can tell an older page from the latest reply without losing their queue", async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    id: "message-" + (101 - i), body: "Reply " + (101 - i) + ".", createdAt: new Date(createdAt.getTime() - i * 1000),
+    authorId: "buyer", authorKind: "BUYER", attachments: [],
+  }));
+  const thread = loadWithStubs("src/lib/caseMessageHistory.ts", {
+    "@/lib/caseMessageCursor": cursor,
+    "@/lib/caseMessagePageAuthority": {
+      listCaseMessagePage: async ({ cursor: before, limit }) =>
+        rows.filter(row => !before || row.createdAt < before.createdAt).slice(0, limit),
+    },
+  });
+  const origin = { flaggedPage: "4" };
+  let page = await render("cases/[id]", origin, { thread });
+  const base = "/admin/cases/case%3A1?flaggedPage=4";
+  assert.match(page.html, /id="case-thread"/);
+  assert.ok(page.links.includes("#case-latest-message"));
+  assert.match(page.html, /Reply 100\..*id="case-latest-message".*Reply 101\./);
+  assert.equal(page.panel.queueHref, "/admin/flagged?page=4");
+  for (const start of [2, 1]) {
+    const older = page.links.find(href => href.includes("caseBefore="));
+    assert.ok(older?.startsWith(base + "&caseBefore=") && older.endsWith("#case-thread"));
+    const caseBefore = new URL(older, "https://example.test").searchParams.get("caseBefore");
+    page = await render("cases/[id]", { ...origin, caseBefore }, { thread });
+    assert.match(page.html, /Viewing older messages.*Back to latest/);
+    assert.ok(page.html.indexOf("Back to latest") < page.html.indexOf("Reply " + start + "."));
+    assert.equal(page.links.filter(href => href === base + "#case-thread").length, 2);
+    assert.ok(page.links.includes("/admin/flagged?page=4"));
+    assert.doesNotMatch(page.html, /Reply as Grainline Staff|case-latest-message/);
+    assert.equal(page.panel, undefined);
+  }
+  assert.doesNotMatch(page.html, /View older messages/);
+});

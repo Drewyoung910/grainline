@@ -11,6 +11,7 @@ function loadPublishAction({
   auditError = null,
   backfillError = null,
   listingSearchRefreshError = null,
+  undeliveredCustomOrder = false,
 } = {}) {
   const events = [];
   const transitions = [];
@@ -28,9 +29,9 @@ function loadPublishAction({
     metaDescription: null,
     status: ListingStatus.DRAFT,
     updatedAt: new Date("2026-12-20T12:00:00.000Z"),
-    isPrivate: false,
-    reservedForUserId: null,
-    customOrderConversationId: null,
+    isPrivate: undeliveredCustomOrder,
+    reservedForUserId: undeliveredCustomOrder ? "buyer-1" : null,
+    customOrderConversationId: undeliveredCustomOrder ? "conversation-1" : null,
     photos: [{ url: "https://example.test/desk.jpg", altText: null }],
     variantGroups: [],
   };
@@ -134,7 +135,7 @@ function loadPublishAction({
       fanOutListingToFollowers: async () => {},
     },
     "@/lib/customOrderReadyLink": {
-      sendCustomOrderReadyLink: async () => ({ messageDelivered: true }),
+      sendCustomOrderReadyLink: async () => ({ messageDelivered: !undeliveredCustomOrder }),
     },
     "@/lib/serverErrorLogger": {
       logServerError: (_error, context) => loggedSources.push(context.source),
@@ -217,4 +218,51 @@ test("one committed cache refresh failure does not suppress the other listing su
   assert.ok(harness.events.includes("featured-cache"));
   assert.ok(harness.events.includes(`path:/listing/${LISTING_ID}`));
   assert.ok(harness.loggedSources.includes("listing_committed_cache_refresh"));
+});
+
+async function clickPublish(publish) {
+  let pending, message;
+  const toasts = [];
+  const Button = loadWithStubs("src/components/ResubmitButton.tsx", {
+    react: {
+      useState: () => [message, next => { message = next; }],
+      useTransition: () => [false, work => { pending = work(); }],
+    },
+    "@/app/seller/[id]/shop/actions": { publishListingAction: publish },
+    "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
+  }).default;
+  const tree = Button({ listingId: LISTING_ID, label: "Publish" });
+  tree.props.children[0].props.onClick();
+  await pending;
+  return { message, toasts };
+}
+
+test("a buyer notification warning survives removal of the Publish button on activation", async () => {
+  const harness = loadPublishAction({ approved: true, undeliveredCustomOrder: true });
+  let result;
+  const { message, toasts } = await clickPublish(async () => {
+    result = await harness.publish();
+    return result;
+  });
+  assert.deepEqual(harness.transitions, [ListingStatus.ACTIVE]);
+  assert.ok(result.warning);
+  assert.deepEqual(toasts, [[result.warning, "error"]]);
+  assert.equal(message, null);
+});
+
+test("a lost Publish reply leaves the result unconfirmed without resubmitting", async () => {
+  const harness = loadPublishAction({ approved: true });
+  const { message, toasts } = await clickPublish(async () => {
+    await harness.publish();
+    throw new Error("response lost");
+  });
+  assert.deepEqual(harness.transitions, [ListingStatus.ACTIVE]);
+  assert.match(message, /couldn't confirm.*Reload/);
+  assert.deepEqual(toasts, []);
+});
+
+test("an ordinary publish result or server refusal keeps its inline feedback", async () => {
+  const error = "Add stock before publishing this listing.";
+  assert.deepEqual(await clickPublish(async () => ({ error })), { message: error, toasts: [] });
+  assert.deepEqual(await clickPublish(async () => ({ status: "ACTIVE" })), { message: "Published.", toasts: [] });
 });

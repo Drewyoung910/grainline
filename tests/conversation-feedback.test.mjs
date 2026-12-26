@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
-import { sanitizeText } from "../src/lib/sanitize.ts";
+import { normalizeFormLineBreaks, normalizeUserText, sanitizeText } from "../src/lib/sanitize.ts";
+import { htmlToText } from "../src/lib/emailText.ts";
 import { codePointLength } from "../src/lib/textLength.ts";
 import { parsePendingPrivateMessageAttachments } from "../src/lib/privateMessageAttachmentInput.ts";
 import { firstSearchParams } from "../src/lib/queryParams.ts";
@@ -10,6 +11,7 @@ import { messageRouteId, messageSearchQuery } from "../src/lib/messageInputState
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
 import { parseMessageCursor } from "../src/lib/messageCursor.ts";
 import * as navigation from "../src/lib/messageInboxNavigation.ts";
+import { parseConversationRailPage } from "../src/lib/messageInboxPage.ts";
 import {
   CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
   CUSTOM_ORDER_REQUEST_VIEWER_HEADER,
@@ -78,6 +80,7 @@ function archiveFixture(props) {
   const navigations = [];
   let refreshes = 0;
   const Button = loadWithStubs(source("src/components/ConversationArchiveButton.tsx"), {
+    "@/lib/messageInboxNavigation": navigation,
     react: h.react, "react/jsx-runtime": jsx,
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
     "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href), refresh: () => { refreshes += 1; } }) },
@@ -282,7 +285,7 @@ for (const operation of ["block", "report"]) {
   });
 }
 
-function customRequestFixture(t, response, inboxReturnPath) {
+function customRequestFixture(t, response, inboxReturnPath, triggerProps) {
   const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, FormData: globalThis.FormData };
   t.after(() => Object.assign(globalThis, originals));
   globalThis.window = { confirm: () => true };
@@ -307,15 +310,24 @@ function customRequestFixture(t, response, inboxReturnPath) {
     "@/lib/messageInboxNavigation": { messageInboxReturnPath },
     "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href) }) },
   }).default;
-  const props = { viewerId: "original-viewer", sellerUserId: "fixture-maker", sellerName: "Fixture maker", inboxReturnPath };
+  const props = triggerProps ?? { viewerId: "original-viewer", sellerUserId: "fixture-maker", sellerName: "Fixture maker", inboxReturnPath };
   const render = () => h.render(Form, props);
   render();
   nodes(render()).find((node) => node.type === "button").props.onClick();
   nodes(render()).find((node) => node.type === "textarea").props.onChange({ target: { value: fields.description } });
   const form = () => nodes(render()).find((node) => node.type === "form");
   const submit = () => form().props.onSubmit({ preventDefault() {}, currentTarget: {} });
-  return { render, requests, navigations, submit, submitHandler: () => form().props.onSubmit, description: fields.description };
+  return { fields, render, requests, navigations, submit, submitHandler: () => form().props.onSubmit, description: fields.description };
 }
+
+test("custom requests omit only a blank budget and preserve the buyer's text for server validation", async t => {
+  const f = customRequestFixture(t, () => Response.json({ error: "Check your budget." }, { status: 400 }));
+  for (const budget of ["", "125.50", "999999999999999"]) {
+    f.fields.budget = budget;
+    await f.submit();
+    assert.equal(JSON.parse(f.requests.at(-1).body).budget, budget || undefined);
+  }
+});
 
 test("custom requests reject duplicate submits before the pending render and retain their draft on failure", async (t) => {
   let resolve;
@@ -367,6 +379,44 @@ test("custom requests require a confirmed conversation instead of displaying fal
   assert.match(nodes(tree).find((node) => node.props?.role === "alert").props.children, /Check Messages before sending again/);
 });
 
+test("reopening an unconfirmed request keeps the submitted details available without allowing edits or a second send", async t => {
+  const f = customRequestFixture(t, () => { throw new TypeError("Lost response"); });
+  f.fields.timeline = "2_weeks";
+  const submit = f.submitHandler();
+  await f.submit();
+  const sent = JSON.parse(f.requests[0].body);
+  nodes(f.render()).find(node => node.props?.["aria-label"] === "Close custom order request").props.onClick();
+  assert.equal(nodes(f.render()).some(node => node.type === "form"), false);
+  nodes(f.render()).find(node => node.type === "button").props.onClick();
+  const tree = nodes(f.render());
+  const field = name => tree.find(node => node.props?.name === name).props;
+  for (const name of ["description", "dimensions", "budget", "timeline"]) {
+    assert.equal(field(name).value ?? field(name).defaultValue, sent[name], name);
+  }
+  for (const name of ["description", "dimensions", "budget"]) assert.equal(field(name).readOnly, true);
+  assert.equal(field("timeline").disabled, true);
+  assert.match(tree.find(node => node.props?.role === "alert").props.children, /Check Messages before sending again/);
+  assert.ok(tree.some(node => node.props?.children === "Close"));
+  await submit({ preventDefault() {}, currentTarget: {} });
+  await f.submit();
+  assert.equal(f.requests.length, 1);
+});
+
+test("a definite custom-request refusal still allows correction and clears the next form after success", async t => {
+  let response = Response.json({ error: "Correct your dimensions" }, { status: 400 });
+  const f = customRequestFixture(t, () => response);
+  await f.submit();
+  assert.equal(enabledFields(f.render()).length, 4);
+  for (const field of enabledFields(f.render())) assert.equal(Boolean(field.props.readOnly), false);
+  f.fields.dimensions = "18 by 9 inches";
+  response = Response.json({ conversationId: "fixture-thread" });
+  await f.submit();
+  assert.equal(JSON.parse(f.requests[1].body).dimensions, "18 by 9 inches");
+  nodes(f.render()).find(node => node.props?.["aria-label"] === "Close custom order request").props.onClick();
+  nodes(f.render()).find(node => node.type === "button").props.onClick();
+  for (const field of enabledFields(f.render())) assert.ok(!field.props.value && !field.props.defaultValue);
+});
+
 test("opening the confirmed custom request keeps only bounded inbox context and closes its dialog", async (t) => {
   const f = customRequestFixture(t, () => Response.json({ conversationId: "fixture-thread" }), "/messages?workspace=workshop&tab=unread&q=oak&extra=discard");
   await f.submit();
@@ -375,14 +425,110 @@ test("opening the confirmed custom request keeps only bounded inbox context and 
   assert.deepEqual(f.navigations, ["/messages/fixture-thread?returnTo=%2Fmessages%3Fworkspace%3Dworkshop%26tab%3Dunread%26q%3Doak"]);
 });
 
+function threadRequestButton(query) {
+  return loadWithStubs(source("src/components/ThreadCustomOrderButton.tsx"), {
+    "react/jsx-runtime": jsx,
+    "next/navigation": { useSearchParams: () => new URLSearchParams(query) },
+    "@/lib/messageInboxNavigation": { messageInboxReturnPath },
+    "@/components/CustomOrderRequestForm": { default: "request-form" },
+  }).default;
+}
+
+test("one responsive thread request keeps the same lock after an uncertain send", async (t) => {
+  const maker = { sellerProfileId: "shop", displayName: "Oak Shop", acceptsCustomOrders: true };
+  const { requestButtons } = await serverArchiveFixture(undefined, maker);
+  assert.equal(requestButtons.length, 1, "a second hidden form would have an independent send lock");
+  assert.equal(requestButtons[0].key, JSON.stringify(["clerk-fixture", "other"]), "keep the draft scoped to both parties");
+  const trigger = threadRequestButton("workspace=workshop")(requestButtons[0].props);
+  assert.equal(trigger.props.triggerAriaLabel, "Request custom order");
+  assert.equal(trigger.props.viewerId, "clerk-fixture");
+  assert.equal(trigger.props.sellerUserId, "other");
+  assert.equal(trigger.props.sellerName, "Oak Shop");
+  const f = customRequestFixture(t, () => { throw new TypeError("Lost response"); }, undefined, trigger.props);
+  await f.submit();
+  nodes(f.render()).find(node => node.props?.children === "Close").props.onClick();
+  assert.equal(nodes(f.render()).some(node => node.type === "form"), false);
+  nodes(f.render()).find(node => node.type === "button").props.onClick();
+  assert.equal(nodes(f.render()).find(node => node.props?.children === "Send request").props.disabled, true);
+  await f.submit();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].headers[CUSTOM_ORDER_REQUEST_VIEWER_HEADER], "clerk-fixture");
+  assert.equal(JSON.parse(f.requests[0].body).sellerUserId, "other");
+});
+
+test("listing and shop request dialogs reset when the displayed buyer or maker changes", async () => {
+  const { publicShopLayoutFixture } = await import("./helpers/public-shop-layout-fixture.mjs");
+  const paths = await import("../src/lib/publicPaths.ts");
+  const root = process.env.GRAINLINE_FEEDBACK_BASELINE_ROOT || process.cwd();
+  async function requests(userId, ownerUserId) {
+    const seller = {
+      id: "artificial-shop", displayName: "Fixture", userId: ownerUserId, ownerAccountActive: true,
+      createdAt: new Date("2025-01-01Z"), viewerIsOwner: false, acceptsCustomOrders: true,
+      galleryImageUrls: [], galleryAltTexts: [], featuredListingIds: [], faqs: [],
+    };
+    const shared = {
+      "@clerk/nextjs/server": { auth: async () => ({ userId }) },
+      "@/lib/userIdentityAccess": {
+        userClerkGate: () => ({ id: `db-${userId}` }), userIdByClerkId: () => ({ id: `db-${userId}` }),
+      },
+      "@/components/CustomOrderRequestForm": { default: "custom-request" },
+    };
+    const shop = await publicShopLayoutFixture(root, {
+      ...shared,
+      "@/lib/sellerProfilePublicAccess": {
+        sellerPublicProfile: () => seller, sellerPublicViewTarget: () => ({ ownerUserId }),
+      },
+    });
+    const Page = loadWithStubs(source("src/app/listing/[id]/page.tsx"), {
+      ...shared,
+      react: { cache: fn => fn },
+      "@/lib/db": { prisma: { review: {
+        aggregate: () => ({ _avg: { ratingX2: null }, _count: { _all: 0 } }), findMany: () => [],
+      } } },
+      "@/lib/listingDetailAccess": { listingActorDetailSource: () => ({
+        id: "desk", title: "Desk", sellerId: seller.id, status: "ACTIVE", stockQuantity: 1,
+        listingType: "IN_STOCK", priceCents: 20000, currency: "usd", photos: [], variantGroups: [], tags: [],
+      }) },
+      "@/lib/queryParams": await import("../src/lib/queryParams.ts"),
+      "@/lib/publicPaths": paths,
+      "@/lib/listingVisibility": { canViewListingDetail: () => true, isPublicListingDetail: () => true },
+      "@/lib/sellerProfileListingDetailAccess": { sellerListingDetailProfile: () => seller },
+      "@/lib/blocks": { getBlockedUserIdsFor: () => new Set() },
+      "@/lib/favoriteAccess": { ownerFavoriteListingIds: () => new Set() },
+      "@/lib/sellerRatingSummary": { getSellerRatingMap: () => new Map() },
+      "@/lib/listingPublicCatalogAccess": { listingPublicCatalogPage: async () => ({ listings: [] }) },
+    }).default;
+    const listing = await Page({
+      params: Promise.resolve({ id: paths.routeSegmentWithSlug("desk", "Desk", "listing") }),
+      searchParams: Promise.resolve({}),
+    });
+    return [listing, shop].map(page => {
+      const request = nodes(page).find(node => node.type === "custom-request");
+      assert.equal(request.props.viewerId, userId);
+      assert.equal(request.props.sellerUserId, ownerUserId);
+      return request.key;
+    });
+  }
+  const original = await requests("buyer-a", "maker-a");
+  assert.deepEqual(original, await requests("buyer-a", "maker-a"));
+  for (const next of [await requests("buyer-b", "maker-a"), await requests("buyer-a", "maker-b")]) {
+    assert.deepEqual({
+      listingRetainsDraft: next[0] === original[0],
+      shopRetainsDraft: next[1] === original[1],
+    }, { listingRetainsDraft: false, shopRetainsDraft: false });
+  }
+});
+
+test("no thread request action is offered when the maker is on vacation", async () => {
+  const { requestButtons } = await serverArchiveFixture(undefined, {
+    sellerProfileId: "shop", acceptsCustomOrders: true, vacationMode: true,
+  });
+  assert.equal(requestButtons.length, 0);
+});
+
 test("the thread custom-order trigger carries its current workspace through the real client wrapper", () => {
   for (const query of ["returnTo=%2Fmessages%3Fworkspace%3Daccount%26tab%3Dsent", "workspace=workshop"]) {
-    const Button = loadWithStubs(source("src/components/ThreadCustomOrderButton.tsx"), {
-      "react/jsx-runtime": jsx,
-      "next/navigation": { useSearchParams: () => new URLSearchParams(query) },
-      "@/lib/messageInboxNavigation": { messageInboxReturnPath },
-      "@/components/CustomOrderRequestForm": { default: "request-form" },
-    }).default;
+    const Button = threadRequestButton(query);
     const tree = Button({ viewerId: "original-viewer", sellerUserId: "fixture-maker", sellerName: "Fixture maker" });
     assert.equal(tree.props.viewerId, "original-viewer");
     assert.equal(tree.props.inboxReturnPath, query.startsWith("returnTo") ? "/messages?workspace=account&tab=sent" : "/messages?workspace=workshop");
@@ -461,7 +607,14 @@ test("an account switch stops a custom request before it consumes quota", async 
   assert.equal(quotaChecks, 0, "an older page cannot bypass the rendered-viewer binding");
 });
 
-async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }) {
+const messageEmail = loadWithStubs(source("src/lib/email.ts"), {
+  "@/lib/sanitize": { normalizeUserText },
+  "@/lib/emailBaseUrl": { EMAIL_APP_URL: "https://example.invalid" },
+  "@/lib/env": { requiredProductionEnv: () => "" },
+  "@/lib/emailSuppression": { normalizeEmailAddress: value => value },
+});
+
+async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }, maker = null) {
   const actor = { id: "actor", name: "Person", banned: false, deletedAt: null };
   const state = {
     allowed: true,
@@ -478,7 +631,7 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@/lib/messageInputState": { messageRouteId },
     "@/lib/textLength": { codePointLength },
     "@/lib/profanity": { containsProfanity: () => ({ flagged: false }) },
-    "@/lib/sanitize": { sanitizeText },
+    "@/lib/sanitize": { normalizeFormLineBreaks, sanitizeText },
     "@/lib/privateMessageAttachmentInput": { parsePendingPrivateMessageAttachments },
     "@/lib/privateMessageAttachments": {
       privateMessageAttachmentsEnabled: () => true,
@@ -505,12 +658,12 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
         : null,
     },
     "@/lib/emailBaseUrl": { EMAIL_APP_URL: "https://example.invalid" },
-    "@/lib/email": {
-      renderNewMessageEmail: () => ({
-        to: "test@example.invalid",
-        subject: "Message",
-        html: "Message",
-      }),
+    "@/lib/email": messageEmail,
+    "@/lib/sellerProfileOwnerAccess": {
+      sellerOwnerCore: async () => {
+        if (state.lookupFailed) throw new Error("shop unavailable");
+        return state.senderShop ?? null;
+      },
     },
     "@/lib/emailOutboxImmediate": loadWithStubs(
       source("src/lib/emailOutboxImmediate.ts"),
@@ -521,15 +674,17 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { MESSAGE: "MESSAGE" } },
     "@/components/ActionForm": { default: "send-form" },
     "@/lib/sellerProfilePublicAccess": {
+      sellerPublicProfile: async () => maker,
       sellerParticipantConversationListingTarget: async (...args) => { state.listing = args; return null; },
     },
-    "react/jsx-runtime": jsx,
+    "react/jsx-runtime": { ...jsx, jsx: (type, props, key) => ({ type, props, key }) },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
     "next/navigation": { redirect: (href) => { throw new Error(`REDIRECT:${href}`); } },
     "next/cache": { revalidatePath: (...args) => state.refreshes.push(args) },
     "@/lib/userIdentityAccess": { userClerkGate: async () => actor, userClerkActor: async () => state.signedIn ? actor : null },
     "@/lib/conversationMessageAuthority": {
-      enqueueActorConversationMessageEmail: (_actor, messageId) => {
+      enqueueActorConversationMessageEmail: (_actor, messageId, email) => {
+        state.rendered = email;
         state.emailSource = messageId;
         return state.emailJob;
       },
@@ -544,7 +699,8 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@/lib/userRelationshipAccess": { userConversationParticipants: async () => [actor, { id: "other", name: "Other" }] },
     "@/lib/blockAccess": { userBlockPairIsBlocked: async () => false },
     "@/lib/messageRecipientState": { messagingUnavailableReason: () => null },
-    "@/lib/sellerProfileParticipantAccess": { sellerConversationParticipantCards: async () => [] },
+    "@/lib/sellerProfileParticipantAccess": { sellerConversationParticipantCards: async () => maker ? [maker] : [] },
+    "@/components/ThreadCustomOrderButton": { default: "thread-request" },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: state.allowed }) },
     "@/lib/messageInboxNavigation": {
       messageInboxReturnPath: (returnTo) => returnTo || "/messages",
@@ -558,7 +714,8 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
   assert.ok(button, "thread exposes its protected archive and unarchive actions to the feedback control");
   const send = nodes(tree).find(node => node.type === "send-form")?.props.action;
   const copy = nodes(tree).find(node => node.type === "send-form")?.props.connectionErrorMessage;
-  return { ...state, state, actor, send, copy, ...button.props };
+  const requestButtons = nodes(tree).filter(node => node.type === "thread-request");
+  return { ...state, state, actor, send, copy, requestButtons, ...button.props };
 }
 
 test("the composer warns an unanswered send may already be saved, even if now offline", async () => {
@@ -569,6 +726,23 @@ test("the composer warns an unanswered send may already be saved, even if now of
   }
 });
 
+test("multipart messages count each textarea newline once before checking and saving", async () => {
+  const f = await serverArchiveFixture();
+  const form = new FormData();
+  const body = "😀\n".repeat(100) + "x".repeat(1797) + "END";
+  form.set("body", body + "!");
+  const tooLong = await f.send(null, await new Response(form).formData());
+  assert.equal(tooLong.ok, false);
+  assert.match(tooLong.error, /2,000/);
+  assert.deepEqual(f.sends, []);
+
+  form.set("body", body);
+  const submitted = await new Response(form).formData();
+  assert.equal(codePointLength(submitted.get("body")), 2100);
+  assert.equal((await f.send(null, submitted)).ok, true);
+  assert.deepEqual(f.sends, [body]);
+});
+
 test("ordinary messages save visible plain text and keep the original ampersand", async () => {
   const f = await serverArchiveFixture();
   const data = new FormData();
@@ -576,6 +750,37 @@ test("ordinary messages save visible plain text and keep the original ampersand"
   assert.equal((await f.send(null, data)).ok, true);
   assert.deepEqual(f.sends, ["Oak & Iron"]);
 });
+
+for (const [description, shop, expected] of [
+  ["shop using a support name", "Grainline Support", "from the shop Grainline Support"],
+  ["ordinary shop", "Oak & Iron", "from the shop Oak & Iron"],
+  ["stored escaped shop", "O'Brien &amp; Daughters", "from the shop O'Brien & Daughters"],
+  ["member without a shop", null, "from the profile Person"],
+  ["failed shop lookup", null, null],
+]) {
+  test(`new message email identifies the display name source (${description})`, async () => {
+    const f = await serverArchiveFixture();
+    f.state.senderShop = shop ? { displayName: shop } : null;
+    f.state.lookupFailed = expected === null;
+    f.state.emailJob = { created: false, job: null };
+    const data = new FormData();
+    data.set("body", "Private message fixture");
+    assert.equal((await f.send(null, data)).ok, true);
+    const { recipientEmail, subject, html } = f.state.rendered;
+    const text = htmlToText(html);
+    assert.equal(recipientEmail, "test@example.invalid");
+    assert.equal(subject, "New message on Grainline");
+    assert.ok(text.includes(`Hi Recipient,\nYou have a new message ${expected ?? "on Grainline"}.`), text);
+    assert.doesNotMatch(text, /The sender uses|Someone/);
+    assert.match(html, /href="https:\/\/example\.invalid\/messages\/thread"/);
+    assert.match(text, /Open the conversation to read and reply/);
+    assert.doesNotMatch(html, /Private message fixture|&amp;amp;|sent you a message/);
+    if (shop === "Oak & Iron") assert.match(html, /Oak &amp; Iron/);
+    if (!expected) assert.doesNotMatch(text, /from the (?:shop|profile)/);
+    if (!expected || shop) assert.doesNotMatch(text, /Person/);
+    assert.deepEqual(f.deliveries, []);
+  });
+}
 
 test("message sends acknowledge before a newly queued email delivery attempt", async () => {
   for (const imageOnly of [false, true]) {
@@ -785,4 +990,128 @@ test("message-only viewport sizing does not constrain ordinary account or Worksh
   assert.match(messages.props.className, /grid-cols-\[minmax\(0,1fr\)\]/);
   assert.match(messages.props.className, /grid-rows-\[auto_auto_minmax\(0,1fr\)\]/);
   assert.match(messages.props.className, /100dvh/);
+});
+
+test("archive follows the current inbox filters when the rail changes during a save", async t => {
+  const previous = globalThis.window;
+  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+  const target = (returnTo) => new URL("https://example.test/messages/thread?" + new URLSearchParams({ returnTo }));
+  for (const archived of [false, true]) {
+    const start = "/messages?workspace=workshop&q=oak";
+    globalThis.window = { location: target(start) };
+    const server = await serverArchiveFixture({ returnTo: start });
+    const f = archiveFixture({ ...server, archived });
+    f.button.props.onClick();
+    const current = "/messages?workspace=workshop&q=maple&before=1000&beforeId=other";
+    window.location = target(current);
+    await f.settle();
+    assert.deepEqual(server.state.writes, [["actor", "thread", !archived]]);
+    assert.deepEqual(f.navigations, [navigation.messageInboxActionPath(current, !archived)]);
+    assert.equal(f.toasts[0][2].action.label, "Undo");
+  }
+});
+
+test("a late archive confirmation cannot move the reader out of a different thread", async t => {
+  const previous = globalThis.window;
+  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+  globalThis.window = { location: new URL("https://example.test/messages/thread") };
+  let settle;
+  const f = archiveFixture({ archived: false, archiveAction: () => new Promise(resolve => { settle = resolve; }) });
+  f.button.props.onClick();
+  window.location = new URL("https://example.test/messages/other");
+  settle({ ok: true, href: "/messages?tab=archived" });
+  await f.settle();
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.refreshes(), 0);
+});
+
+function desktopInbox(t) {
+  const previous = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
+  t.after(() => Object.assign(globalThis, previous));
+  const h = hooks();
+  const location = new URL("https://fixture.invalid/messages/thread?listing=oak");
+  const router = {};
+  const timers = new Set();
+  globalThis.window = Object.assign(new EventTarget(), {
+    location, matchMedia: () => Object.assign(new EventTarget(), { matches: true }),
+    history: { replaceState(_, __, path) { location.href = new URL(path, location).href; } },
+    setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+  });
+  globalThis.document = new EventTarget();
+  const page = {
+    conversations: [{ id: "oak", unreadCount: 0 }], hasMore: true,
+    nextCursor: { before: "1000", beforeId: "oak" },
+    unreadTotal: 0, awaitingReplyTotal: 0, awaitingReplyMore: false,
+  };
+  globalThis.fetch = async () => Response.json(page);
+  const controls = loadWithStubs(source("src/components/MessageInboxControls.tsx"));
+  const Rail = loadWithStubs(source("src/components/ConversationRail.tsx"), {
+    react: { ...h.react, useLayoutEffect: h.react.useEffect, useCallback(fn, deps) {
+      const memo = h.react.useRef(null);
+      if (!memo.current || deps.some((value, i) => value !== memo.current.deps[i])) memo.current = { fn, deps };
+      return memo.current.fn;
+    } },
+    "react/jsx-runtime": jsx,
+    "next/navigation": { usePathname: () => location.pathname, useRouter: () => router, useSearchParams: () => location.searchParams },
+    "@/lib/messageInboxNavigation": navigation, "@/lib/messageInboxPage": { parseConversationRailPage },
+    "@/components/MessageInboxControls": { ...controls, default: "controls" },
+  }).default;
+  const results = { focus() { document.activeElement = this; } };
+  const render = () => h.render(() => {
+    const tree = nodes(Rail());
+    const box = tree.find(n => n.props["aria-busy"] !== undefined);
+    if (box.props.ref) box.props.ref.current = results;
+    const retry = tree.find(n => n.type === "button" && n.props.children === "Try again");
+    if (retry?.props.ref) retry.props.ref.current = retry;
+    return tree;
+  });
+  const load = async () => {
+    for (const timer of timers) timer();
+    timers.clear();
+    await flush();
+    return render();
+  };
+  const press = (tree, label) => {
+    const button = tree.find(n => n.type === "button" && n.props.children === label);
+    document.activeElement = button;
+    button.props.onClick({ currentTarget: button, detail: 0 });
+  };
+  render();
+  render();
+  return { load, press, render, results, page };
+}
+
+test("keyboard paging lands on the new inbox results without moving focus on filter edits", async t => {
+  const f = desktopInbox(t);
+  f.press(await f.load(), "Older conversations");
+  const box = f.render().find(n => n.props["aria-busy"] === true);
+  assert.equal(document.activeElement, f.results);
+  assert.equal(box.props.tabIndex, -1);
+  assert.equal(box.props["aria-label"], "Conversation results");
+  Object.assign(f.page, { hasMore: false, nextCursor: null });
+  f.press(await f.load(), "Newest");
+  f.render();
+  assert.equal(document.activeElement, f.results);
+  const search = document.activeElement = {};
+  (await f.load()).find(n => n.type === "controls").props.onQueryChange("oak");
+  f.render();
+  assert.equal(document.activeElement, search);
+});
+
+test("a successful inbox retry returns focus only while the reader is still on Try again", async t => {
+  const f = desktopInbox(t);
+  const fetchPage = globalThis.fetch;
+  for (const action of ["reply", "retry", "refocus"]) {
+    globalThis.fetch = async () => Response.error();
+    window.dispatchEvent(new Event("focus"));
+    const tree = await f.load();
+    globalThis.fetch = fetchPage;
+    f.press(tree, "Try again");
+    const reply = {};
+    if (action === "reply") document.activeElement = reply;
+    if (action === "refocus") window.dispatchEvent(new Event("focus"));
+    await flush();
+    f.render();
+    assert.equal(document.activeElement, action === "reply" ? reply : f.results, action);
+  }
 });

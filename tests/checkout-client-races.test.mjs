@@ -1,4 +1,5 @@
 import * as handles from "../src/lib/checkoutSessionHandle.ts";
+import { cartItemExceedsLiveStock } from "../src/lib/stockMutationState.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -6,7 +7,7 @@ import test from "node:test";
 import ts from "typescript";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
-import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
+import { preferredAutomaticShippingRate, shippingQuoteLabel } from "../src/lib/shippingQuoteState.ts";
 import * as shippingRateBounds from "../src/lib/shippingRateBounds.ts";
 import { cartResumeGroup, heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
@@ -32,7 +33,8 @@ function bindSourceFunction(file, name, scope) {
   visit(tree);
   assert.ok(handler);
   const compiled = ts.transpileModule(handler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function(...Object.keys(scope), `${compiled}; return ${name};`)(...Object.values(scope));
+  const ports = { checkoutSignal, ...scope };
+  return new Function(...Object.keys(ports), `${compiled}; return ${name};`)(...Object.values(ports));
 }
 
 function bindSourceCallback(file, name, scope) {
@@ -63,8 +65,11 @@ function creationFixture(kind, response, ports = {}) {
   const scope = {
     checkoutViewerHeaders, viewerId: "viewer",
     setSelectedRate: record("rate"), setQuoteRevision: record("refresh"), setQuoteRevisions: record("refresh"),
+    setRequiresRateChoice: record("requireChoice"),
+    setRateReview: record("rateReview"),
     shippingAddress: { line1: "Fixture address", city: "Austin", state: "TX", postalCode: "78701" },
     selectedRate: { objectId: "fixture-rate", token: "fixture-token" },
+    priceCents: 5000, giftWrapAmountCents: 0,
     listingId: "fixture-piece", quantity: 1, giftNote: "", giftWrapping: false, selectedVariantOptionIds: [],
     creatingSessionRef: { current: false }, createSessionRequestRef: { current: 0 },
     ...handles, resumeFailed: false, resumingSession: false, rollbackNotice: null, rollbackSessionPromiseRef: { current: null },
@@ -75,7 +80,7 @@ function creationFixture(kind, response, ports = {}) {
     fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
     rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true }; },
     heldCheckout: null, hasBlockingCartChange: false,
-    groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", items: [{ listing: {} }] }],
+    groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", subtotalCents: 5000, items: [{ listing: {} }] }],
     selectedRates: { "fixture-maker": { objectId: "fixture-rate", token: "fixture-token" } }, giftBySeller: {},
     checkoutAttemptRef: { current: 0 }, newCheckoutGroupId: () => "fixture-group",
     effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
@@ -92,7 +97,106 @@ function creationFixture(kind, response, ports = {}) {
 
 const readySession = () => ({ ok: true, json: async () => ({ clientSecret: "cs_fixture_secret_fixture", sessionId: "cs_fixture" }) });
 
-import { checkoutViewerHeaders } from "../src/lib/checkoutRequest.ts";
+test("cart reviews each maker separately and rolls back earlier forms on a price change", async () => {
+  let requests = 0;
+  const f = creationFixture("cart", () => ++requests === 1 ? readySession()
+    : { ok: false, json: async () => ({ code: "PRICE_CHANGED", error: "Price changed" }) }, {
+    groups: ["a", "b"].map((sellerId, i) => ({
+      sellerId, sellerName: sellerId, subtotalCents: 3000 + i * 1000,
+      items: [{ listing: { offersGiftWrapping: true, giftWrappingPriceCents: 250 } }],
+    })),
+    selectedRates: { a: { objectId: "pickup" }, b: { objectId: "ground" } },
+    giftBySeller: { a: { giftWrapping: true } },
+    effectiveCartGiftSelection: gift => gift ?? { giftWrapping: false },
+  });
+  await f.proceed();
+  const reviews = f.calls.filter(([action]) => action === "fetch")
+    .map(([, , request]) => JSON.parse(request.body).reviewedAmounts);
+  assert.deepEqual(reviews, [{ itemsCents: 3000, wrapCents: 250 }, { itemsCents: 4000, wrapCents: 0 }]);
+  assert.ok(f.calls.some(([action]) => action === "load"));
+  assert.deepEqual(f.calls.find(([action]) => action === "rollback"), ["rollback", ["cs_fixture"]]);
+  assert.equal(f.calls.some(([action, step]) => action === "step" && step === "payment"), false);
+});
+
+for (const code of ["PRICE_CHANGED", "CART_CHANGED"]) {
+  for (const restored of [true, false]) {
+    test(`cart waits for the first maker's stock before reloading after ${code} (restored=${restored})`, async () => {
+      let requests = 0;
+      const cleanup = deferred();
+      const stockReads = [];
+      let stockQuantity = 0; // the first form holds the last unit
+      const f = creationFixture("cart", () => ++requests === 1 ? readySession()
+        : { ok: false, json: async () => ({ code, error: "Review the second piece" }) }, {
+        groups: ["a", "b"].map(sellerId => ({
+          sellerId, sellerName: sellerId, subtotalCents: 5000, items: [{ listing: {} }],
+        })),
+        selectedRates: { a: { objectId: "pickup" }, b: { objectId: "ground" } },
+        load: async () => stockReads.push(cartItemExceedsLiveStock({
+          listingType: "IN_STOCK", quantity: 1, stockQuantity,
+        })),
+        rollbackCheckoutSessions: async ids => {
+          f.calls.push(["rollback", ids]);
+          await cleanup.promise;
+          if (restored) stockQuantity++;
+          return { ok: restored };
+        },
+        applyFailedRollbackRecovery: () => { f.calls.push(["recovery"]); return "retry"; },
+      });
+      const pending = f.proceed();
+      await flush();
+      const premature = [...stockReads];
+      cleanup.resolve();
+      await pending;
+      assert.deepEqual(f.calls.filter(([action]) => action === "rollback"), [["rollback", ["cs_fixture"]]]);
+      assert.deepEqual(premature, [], "reading the held stock would mark the first piece unavailable");
+      assert.deepEqual(stockReads, restored ? [false] : []);
+      assert.equal(f.calls.some(([action]) => action === "recovery"), !restored);
+      assert.equal(f.calls.some(([action]) => action === "clearStorage"), restored);
+      assert.equal(f.calls.some(([action, step]) => action === "step" && step === "review"), restored);
+    });
+  }
+}
+
+for (const reason of ["not_restorable", "expire_failed", "already_completed", "already_paid"]) {
+  test(`price review delegates the first shop's ${reason} to existing rollback recovery`, async () => {
+    const file = "src/app/cart/page.tsx";
+    let requests = 0;
+    const events = [];
+    const rollback = bindSourceFunction(file, "rollbackCheckoutSessions", {
+      fetch: async () => ({ ok: true, json: async () => ({
+        results: [{ sessionId: "cs_fixture", status: "failed", reason }],
+      }) }),
+    });
+    const f = creationFixture("cart", () => ++requests === 1 ? readySession()
+      : { ok: false, json: async () => ({ code: "PRICE_CHANGED", error: "Review the price" }) }, {
+      groups: ["a", "b"].map(sellerId => ({ sellerId, items: [{ listing: {} }], subtotalCents: 5000 })),
+      selectedRates: { a: { objectId: "pickup" }, b: { objectId: "ground" } },
+      rollbackCheckoutSessions: rollback,
+      applyFailedRollbackRecovery: (result, forms) => {
+        const recover = bindSourceFunction(file, "applyFailedRollbackRecovery", {
+          ...f.scope,
+          setHeldCheckout: held => events.push(held),
+          setCompletedSessionIds: () => {},
+          replaceWithCompletedCheckout: ids => events.push(ids),
+        });
+        return recover(result, forms);
+      },
+    });
+    await f.proceed();
+    const cleared = reason === "not_restorable";
+    assert.equal(f.calls.some(([action]) => action === "load"), cleared);
+    assert.equal(f.calls.some(([action]) => action === "clearStorage"), cleared);
+    if (cleared) assert.deepEqual(events, [null]);
+    else if (reason === "already_paid") assert.deepEqual(events, [["cs_fixture"]]);
+    else {
+      assert.deepEqual(events[0].sessionIds, ["cs_fixture"]);
+      assert.equal(events[0].cleanupOnly, true);
+      assert.deepEqual(events[0].processing, reason === "already_completed" ? ["cs_fixture"] : undefined);
+    }
+  });
+}
+
+import { checkoutSignal, checkoutViewerHeaders } from "../src/lib/checkoutRequest.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
 
 function cartLoadFixture(response, ports = {}) {
@@ -101,6 +205,7 @@ function cartLoadFixture(response, ports = {}) {
   const scope = {
     checkoutViewerHeaders, anonymousCartLineKey, viewerId: "viewer",
     loadRequestRef: { current: 0 }, routeActiveRef: { current: true },
+    pendingRestoreRef: { current: null },
     setLoading: record("loading"), setError: record("error"), setCartLoadFailed: record("failed"),
     setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
     setCheckoutDisabledMessage: record("disabledMessage"), setItems: record("items"),
@@ -259,6 +364,73 @@ test("explicit restore retry only sends unchanged missing options from the faile
   assert.equal(f.calls.filter(([key]) => key === "error").at(-1)[1], null);
 });
 
+test("a passive refresh keeps only unresolved guest retries, including across a failed read", async () => {
+  const line = (id) => ({
+    lineKey: "oak:" + id, listingId: "oak", selectedVariantOptionIds: [id], quantity: 1, addedAt: 1,
+  });
+  const saved = ["a", "b", "c"].map(line);
+  const writes = [];
+  let local = saved;
+  let items = [];
+  let offline = false;
+  const f = cartLoadFixture(() => {
+    if (offline) throw new Error("Offline");
+    return { ok: true, json: async () => ({ items }) };
+  }, {
+    readAnonymousCartItems: () => local,
+    mergeAnonymousCartIntoAccount: async (_viewer, sent) => {
+      writes.push(sent);
+      return writes.length === 1
+        ? { retryableFailure: true, remainingItems: saved, errors: ["Restore unconfirmed"] }
+        : { mergedCount: 1, remainingItems: [], errors: [] };
+    },
+  });
+  const lastError = () => f.calls.filter(([key]) => key === "error").at(-1)[1];
+  await f.load("restore");
+  assert.deepEqual(lastError().retry, saved);
+  items = [{ listing: { id: "oak" }, selectedVariantOptionIds: ["b"] }];
+  local = [saved[0], saved[1], { ...saved[2], quantity: 2 }, line("new")];
+  await f.load();
+  assert.deepEqual(lastError(), { message: "Restore unconfirmed", retry: [saved[0]] });
+  offline = true;
+  await f.load();
+  assert.deepEqual(lastError(), { message: "Offline", retry: [saved[0]] });
+  offline = false;
+  items = [];
+  local = saved;
+  await f.load();
+  assert.deepEqual(lastError().retry, [saved[0]], "a resolved line cannot reappear when removed");
+  assert.deepEqual(writes, [saved]);
+  await f.load("restore", lastError().retry);
+  await f.load();
+  assert.equal(lastError(), null);
+  assert.deepEqual(writes, [saved, [saved[0]]]);
+});
+
+test("a lost verification read cannot offer unrelated guest items for restore", async () => {
+  const a = { listingId: "oak", lineKey: "oak:", quantity: 1, addedAt: 1 };
+  const b = { ...a, listingId: "pine", lineKey: "pine:" };
+  let local = [a];
+  let reads = 0;
+  const writes = [];
+  const f = cartLoadFixture(() => {
+    if (++reads === 2) throw new Error("Offline");
+    return { ok: true, json: async () => ({ items: [] }) };
+  }, {
+    readAnonymousCartItems: () => local,
+    mergeAnonymousCartIntoAccount: async (_viewer, sent) => {
+      writes.push(sent);
+      local = [a, b];
+      return { retryableFailure: true, remainingItems: [a], errors: ["Restore unconfirmed"] };
+    },
+  });
+  await f.load("restore");
+  const alert = f.calls.filter(([key]) => key === "error").at(-1)[1];
+  assert.deepEqual(alert, { message: "Offline", retry: [a] });
+  await f.load("restore", alert.retry);
+  assert.deepEqual(writes, [[a], [a]]);
+});
+
 test("a failed retry read never broadens the next retry to all browser items", async () => {
   const retry = [{ lineKey: "oak:", listingId: "oak", quantity: 1, addedAt: 1 }];
   const f = cartLoadFixture(() => { throw new Error("Offline"); });
@@ -290,6 +462,128 @@ test("refreshing after removal or payment cannot recreate a guest line whose res
   assert.equal(f.calls.filter(([name]) => name === "fetch").length, 3);
 });
 
+for (const delay of [false, true]) {
+  test("an observed guest restore stays removed on remount" + (delay ? " after a lost verification" : ""), async () => {
+    const oak = { listingId: "oak", lineKey: "oak:", quantity: 2, addedAt: 42, snapshot: { title: "Oak" } };
+    let local = [oak], account = [], reads = 0;
+    const sends = [];
+    const mount = () => cartLoadFixture(() => {
+      if (++reads === 2 && delay) throw new Error("Offline");
+      return { ok: true, json: async () => ({ items: account }) };
+    }, {
+      readAnonymousCartItems: () => local,
+      clearAnonymousCart: () => { local = []; return true; },
+      mergeAnonymousCartIntoAccount: async (_viewer, sent) => {
+        sends.push(sent);
+        account = [{ listing: { id: "oak" }, quantity: 2 }];
+        return { retryableFailure: true, remainingItems: sent, errors: ["Reply lost"] };
+      },
+    });
+    const first = mount();
+    await first.load("restore");
+    if (delay) {
+      assert.deepEqual(local, [oak]);
+      await first.load();
+    }
+    assert.equal(first.calls.filter(([k]) => k === "error").at(-1)[1], null, "verified items need no warning");
+    account = [];
+    await first.load();
+    await mount().load("restore");
+    assert.deepEqual(sends, [[oak]]);
+    assert.deepEqual(local, []);
+  });
+}
+
+test("a confirming read retains changed, unrequested and unconfirmed browser choices", async () => {
+  const guest = (id) => ({
+    listingId: id, lineKey: id + ":", quantity: 2, addedAt: 42, snapshot: { title: id },
+  });
+  const saved = ["confirmed", "replaced", "edited", "snapshot", "other", "missing"].map(guest);
+  const expected = [
+    { ...saved[1], addedAt: 44 }, { ...saved[2], quantity: 3 },
+    { ...saved[3], snapshot: { title: "New" } }, saved[4], saved[5], guest("new"),
+  ];
+  let local = saved, items = [];
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items }) }), {
+    readAnonymousCartItems: () => local,
+    writeAnonymousCartItems: remaining => { local = remaining; return true; },
+    mergeAnonymousCartIntoAccount: async () => {
+      local = [saved[0], ...expected];
+      items = local.filter(x => x.listingId !== "missing").map(x => ({
+        listing: { id: x.listingId }, quantity: x.listingId === "other" ? 1 : 2,
+      }));
+      return { retryableFailure: true, remainingItems: saved, errors: ["Reply lost"] };
+    },
+  });
+  await f.load("restore");
+  assert.deepEqual(local, expected);
+  assert.deepEqual(f.calls.filter(([k]) => k === "error").at(-1)[1].retry, [saved[5]]);
+});
+
+test("retry leaves a replaced guest snapshot alone even if the quantity returns to its old value", async () => {
+  const initial = { listingId: "oak", lineKey: "oak:", quantity: 2, addedAt: 42, snapshot: { priceCents: 500 } };
+  let local = [initial], attempts = 0;
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items: [] }) }), {
+    readAnonymousCartItems: () => local,
+    mergeAnonymousCartIntoAccount: async () => {
+      attempts++;
+      return { retryableFailure: true, remainingItems: [initial], errors: ["Reply lost"] };
+    },
+  });
+  await f.load("restore");
+  const retry = f.calls.filter(([k]) => k === "error").at(-1)[1].retry;
+  local = [{ ...initial, snapshot: { priceCents: 550 } }];
+  await f.load("restore", retry);
+  assert.equal(attempts, 1);
+  assert.equal(local[0].snapshot.priceCents, 550);
+});
+
+for (const confirmed of [true, false]) {
+  test("adding a different option keeps the first option's " + (confirmed ? "confirmation" : "retry"), async () => {
+    const { addAnonymousCartItem, readAnonymousCartItems, writeAnonymousCartItems } = await import("../src/lib/anonymousCart.ts");
+    let raw = null;
+    const storage = { getItem: () => raw, setItem: (_key, value) => { raw = value; } };
+    const add = (option, maxQuantity) => addAnonymousCartItem({
+      listingId: "piece", selectedVariantOptionIds: [option], quantity: 1,
+      snapshot: { title: "Desk", sellerId: "maker", sellerName: "Shop", priceCents: 1000, maxQuantity },
+    }, storage);
+    assert.ok(add("oak", 5).ok);
+    let items = [];
+    const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items }) }), {
+      readAnonymousCartItems: () => readAnonymousCartItems(storage),
+      writeAnonymousCartItems: rows => writeAnonymousCartItems(rows, storage),
+      mergeAnonymousCartIntoAccount: async (_viewer, sent) => {
+        assert.ok(add("ash", 4).ok);
+        if (confirmed) items = [{ listing: { id: "piece" }, selectedVariantOptionIds: ["oak"], quantity: 1 }];
+        return { retryableFailure: true, remainingItems: sent, errors: ["Reply lost"] };
+      },
+    });
+    await f.load("restore");
+    const local = readAnonymousCartItems(storage);
+    assert.deepEqual(local.map(item => item.lineKey), confirmed ? ["piece:ash"] : ["piece:oak", "piece:ash"]);
+    assert.ok(local.every(item => item.snapshot.maxQuantity === 4));
+    const alert = f.calls.filter(([k]) => k === "error").at(-1)[1];
+    if (confirmed) assert.equal(alert, null);
+    else assert.deepEqual(alert.retry?.map(x => x.lineKey), ["piece:oak"]);
+  });
+}
+
+test("an unavailable browser store warns without proposing another confirmed add", async () => {
+  const saved = [{ listingId: "oak", lineKey: "oak:", quantity: 2, addedAt: 42, snapshot: { title: "Oak" } }];
+  let items = [];
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items }) }), {
+    readAnonymousCartItems: () => saved,
+    clearAnonymousCart: () => false,
+    mergeAnonymousCartIntoAccount: async () => {
+      items = [{ listing: { id: "oak" }, quantity: 2 }];
+      return { retryableFailure: true, remainingItems: saved, errors: ["Reply lost"] };
+    },
+  });
+  await f.load("restore");
+  assert.match(f.calls.filter(([k]) => k === "error").at(-1)[1], /couldn't clear restored items/);
+  assert.deepEqual(f.calls.filter(([k]) => k === "items").at(-1)[1], items);
+});
+
 test("signed-out refresh still displays the saved browser cart", async () => {
   const saved = [{ id: "saved-line" }];
   const f = cartLoadFixture(() => ({ status: 401 }), { readAnonymousCartItems: () => saved });
@@ -306,9 +600,12 @@ for (const kind of ["single", "cart"]) {
     if (kind === "cart") {
       assert.deepEqual(refresh({ other: 2 }), { other: 2, "fixture-maker": 1 });
       assert.deepEqual(reset({ other: chosen, ...f.scope.selectedRates }), { other: chosen });
+      assert.deepEqual(f.calls.find(([action]) => action === "rateReview"),
+        ["rateReview", { sellerIds: ["fixture-maker"], message: "Choose again" }]);
     } else {
       assert.equal(refresh(5), 6);
       assert.equal(reset, null);
+      assert.deepEqual(f.calls.find(([action]) => action === "requireChoice"), ["requireChoice", true]);
     }
     assert.equal(f.calls.some(([action]) => action === "step"), false);
     assert.equal(f.calls.find(([action]) => action === "fetch")[2].headers["X-Checkout-Viewer"], "viewer");
@@ -472,6 +769,72 @@ for (const ok of [true, false]) {
     await first;
     assert.equal(f.calls.some(([name]) => ["recovery", "navigate", "clearStorage", "secrets", "step"].includes(name)), false);
     assert.deepEqual(f.calls.filter(([name]) => name === "error"), [["error", null]]);
+  });
+}
+
+// Resolve only the request deadline. The cart remains mounted and can retry.
+function stalledCartCheck(t, { readingBody = false, processing = false } = {}) {
+  const lifetime = new AbortController();
+  const deadline = new AbortController();
+  const events = [];
+  const delays = [];
+  t.after(() => lifetime.abort());
+  t.mock.method(AbortSignal, "timeout", ms => { delays.push(ms); return deadline.signal; });
+  const capture = key => value => events.push([key, value]);
+  const scope = {
+    routeActiveRef: { current: true }, resumeGenerationRef: { current: 0 },
+    heldCheckout: processing ? { processing: ["cs_processing"] } : null,
+    setCheckingHeldCheckout: capture("checking"), setResumingCheckout: capture("resuming"),
+    setHeldCheckout: capture("held"), setClientSecrets: capture("forms"),
+    setCurrentPaymentIndex: capture("index"), setStep: capture("step"),
+    setError: capture("error"), router: { replace: capture("navigate") },
+    fetch: async (_url, { signal }) => {
+      const wait = () => new Promise((_, reject) => signal.addEventListener("abort", () => {
+        // A body read can report AbortError even if the deadline fired.
+        reject(readingBody ? new DOMException("Body stopped", "AbortError") : signal.reason);
+      }, { once: true }));
+      return readingBody ? { status: 200, ok: true, json: wait } : wait();
+    },
+  };
+  return {
+    events, delays,
+    run: (name, options) => bindSourceFunction("src/app/cart/page.tsx", name, scope)(lifetime.signal, options),
+    async expire() {
+      await flush();
+      deadline.abort(new DOMException("Deadline", "TimeoutError"));
+      await flush();
+      assert.equal(lifetime.signal.aborted, false);
+    },
+  };
+}
+
+for (const requireVerification of [false, true]) {
+  test(`a stalled cart hold lookup releases loading and preserves required verification (${requireVerification})`, async t => {
+    const f = stalledCartCheck(t);
+    const result = f.run("findHeldCheckout", { requireVerification });
+    await f.expire();
+    assert.deepEqual(f.events, requireVerification ? [
+      ["held", { sellerIds: [], sessionIds: [], unverified: true }],
+      ["step", "review"], ["navigate", "/cart"], ["checking", false],
+    ] : [["checking", false]]);
+    assert.deepEqual(f.delays, [45_000]);
+    await result;
+  });
+}
+
+for (const processing of [false, true]) {
+  test(`a stalled cart resume body leaves payment unconfirmed and retry available (processing=${processing})`, async t => {
+    const f = stalledCartCheck(t, { readingBody: true, processing });
+    const result = f.run("resumeOpenCartCheckout");
+    await f.expire();
+    assert.deepEqual(f.events.at(-1), ["resuming", false]);
+    assert.deepEqual(f.delays, [45_000]);
+    assert.equal(await result, "failed");
+    assert.match(f.events.at(-2)[1], /timed out/i);
+    assert.deepEqual(f.events.slice(2, -2), processing ? [] : [
+      ["forms", []], ["index", 0], ["held", { sellerIds: [], sessionIds: [], unverified: true }],
+      ["step", "review"], ["navigate", "/cart"],
+    ]);
   });
 }
 
@@ -760,6 +1123,31 @@ function shippingFixture(t, oldResponse, nextRates) {
   };
   return { render, requests, selections, timers };
 }
+
+test("shipping choices keep service names distinct and show a separate transit estimate only once", async t => {
+  const rates = [["Express (2d)", null], ["Express (3d)", null], ["Express (2d)", 4]]
+    .map(([service, estDays], i) => ({
+      objectId: "quote-only:rate-" + i, carrier: "UPS", service, estDays,
+      label: shippingQuoteLabel("UPS " + service, estDays), amountCents: 1234, currency: "usd",
+      token: "fixture-" + i, expiresAt: Math.floor(Date.now() / 1000) + 1800,
+    }));
+  const f = shippingFixture(t, { ok: true, json: async () => ({ rates }) });
+  f.render("78701");
+  await flush();
+
+  function textParts(node) {
+    if (Array.isArray(node)) return node.flatMap(textParts);
+    if (typeof node === "string" || typeof node === "number") return [node];
+    return node?.props ? textParts(node.props.children) : [];
+  }
+  const tree = f.render("78701", f.selections.at(-1));
+  const labels = tree.props.children.flat().filter(node => node?.type === "label");
+  assert.deepEqual(labels.map(node => textParts(node).join(" ").replace(/\s+/gu, " ").trim()), [
+    "UPS Express (2d) $12.34",
+    "UPS Express (3d) $12.34",
+    "UPS Express (2d) In transit after shipping · 4 business days $12.34",
+  ]);
+});
 
 test("a late old-address quote cannot replace the newer shipping selection", async (t) => {
   const body = deferred();

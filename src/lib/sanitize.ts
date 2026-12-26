@@ -10,6 +10,12 @@ const EVENT_HANDLER_TEXT = /\bo\s*n\w+\s*=/gi;
 
 export { normalizeUserText, stripBidiControls };
 
+// A textarea uses LF, but multipart forms can send each newline as CRLF.
+// Restore the textarea value before counting, truncating or saving it.
+export function normalizeFormLineBreaks(input: string): string {
+  return input.replace(/\r\n?/g, "\n");
+}
+
 function stripHtmlTags(input: string): string {
   const output = sanitizeHtml(input, {
     allowedTags: [],

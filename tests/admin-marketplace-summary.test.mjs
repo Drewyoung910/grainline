@@ -136,7 +136,7 @@ async function render({ access = true, activity = async () => ({ state: "unavail
         return support(id);
       },
     },
-    "@/lib/homepageStats": { getCachedHomepageStats: async () => {
+    "@/lib/homepageStats": { HOMEPAGE_STATS_REVALIDATE_SECONDS: 300, getCachedHomepageStats: async () => {
       calls.push("public");
       if (!stats) throw new Error("internal details");
       return stats;
@@ -1070,6 +1070,30 @@ test("scheduled email distinguishes missing batches, idle workers and partial ou
   assert.doesNotMatch(html, /delivery rate|24 emails sent/i);
 });
 
+test("scheduled email warns against inferring a safe resend from incomplete local results", async () => {
+  const start = Date.UTC(2026, 11, 12, 23, 30);
+  const idle = { picked: 0, sent: 0, failed: 0, skipped: 0, deferred: 0, capped: 0 };
+  const complete = { start, end: start + 3600000, completed: 12, failed: 0, unfinished: 0,
+    missing: 0, unusable: 0, runsWithDeferrals: 0, totals: idle };
+  const show = async overrides => (await render({
+    read: async () => ({ state: "disabled" }), batches: async () => ({ ...complete, ...overrides }),
+  })).html.split("Scheduled email batches")[1];
+  const warning = /Check the original job and provider records before resending/;
+  for (const key of ["failed", "skipped"]) {
+    const html = await show({ totals: { ...idle, picked: 1, [key]: 1 } });
+    assert.match(html, /Provider acceptance recorded<\/dt><dd[^>]*>0</);
+    assert.match(html, warning);
+  }
+  for (const key of ["failed", "unfinished", "unusable"]) {
+    const html = await show({ completed: 11, [key]: 1 });
+    assert.match(html, /No jobs claimed in validated runs/);
+    assert.match(html, warning);
+  }
+  assert.match(await show({ completed: 0, failed: 12, totals: null }), warning);
+  assert.doesNotMatch(await show({}), warning);
+  assert.doesNotMatch(await show({ totals: { ...idle, picked: 3, sent: 1, deferred: 1, capped: 1 } }), warning);
+});
+
 test("refund workload has its own switch and rejects inconsistent or identifying rows", async t => {
   const key = "ADMIN_REFUND_WORKLOAD_ENABLED";
   const saved = process.env[key];
@@ -1229,10 +1253,59 @@ test("Stripe status distinguishes failed checks, missing coverage and disabled c
   assert.match(await show({ start: 0, failed: 1 }), /The check failed/);
   assert.match(await show({ start: 0, missing: 1 }), /No scheduled check/);
   assert.doesNotMatch(await show({ start: 0, unusable: 1 }), /disabled locally/);
-  const html = await show({ start: 0, counts: { refreshed: 3, disabled: 1, failed: 2, skippedUnsupported: 0, changed: 1 } });
+  const html = await show({ start: 0, counts: { scanned: 5, refreshed: 3, disabled: 1, failed: 2, skippedUnsupported: 0, changed: 1 } });
   assert.match(html, /00:17 UTC/);
+  assert.match(html, /Charge status verified for 3 of 5 scanned connections/);
   assert.match(html, /charges disabled locally<[^>]+><[^>]+>1</);
   assert.match(html, /Could not verify<[^>]+><[^>]+>2</);
   assert.match(html, /remain unverified/);
   assert.match(html, /Payouts are separate/);
+});
+
+test("a completed shop check with no connections differs from a scan that verified none", async () => {
+  const show = async counts => {
+    const scheduled = loadWithStubs("src/lib/adminScheduledRuns.ts", {
+      "@/lib/db": { prisma: { $queryRaw: async (_, _now, requests) => {
+        const { group_index } = JSON.parse(requests).find(row => row.job === "stripe-connect-reconcile");
+        return [{ group_index, slot: 0, state: "COMPLETED", counts }];
+      } } },
+    });
+    const { html } = await render({ read: async () => ({ state: "disabled" }),
+      connect: async () => (await scheduled.readScheduledReports()).connect });
+    return html.split("Shop payment status check")[1].split("Checkout safeguards")[0];
+  };
+  const idle = { scanned: 0, refreshed: 0, disabled: 0, failed: 0, skippedUnsupported: 0, changed: 0 };
+  const empty = await show(idle);
+  assert.match(empty, /scanned no connections/);
+  assert.doesNotMatch(empty, /0 of 0|charges disabled locally|unavailable/);
+  const failed = await show({ ...idle, scanned: 2, failed: 1, skippedUnsupported: 1 });
+  assert.match(failed, /Charge status verified for 0 of 2 scanned connections/);
+  assert.match(failed, /remain unverified/);
+  assert.doesNotMatch(failed, /scanned no connections/);
+  assert.match(await show({ ...idle, scanned: 2 }), /Payment status counts unavailable/);
+});
+
+test("cached marketplace totals keep their measurement time and flag older readings", async t => {
+  const now = Date.UTC(2027, 0, 1, 0, 3);
+  t.mock.method(Date, "now", () => now);
+  const show = async age => {
+    const { html, calls } = await render({
+      read: async () => ({ state: "disabled" }),
+      stats: { measuredAt: new Date(now - age).toISOString(), pieces: 321, makers: 0, members: 99, fulfilledOrders: 1 },
+    });
+    assert.equal(calls.filter(value => value === "public").length, 1);
+    return html.split('aria-labelledby="snapshot"')[1].split("</section>")[0];
+  };
+  const fresh = await show(299999);
+  assert.match(fresh, /Dec 31, 2026.*23:58 UTC.*>321</);
+  assert.doesNotMatch(fresh, /Older snapshot/);
+  for (const age of [300000, 12 * 3600000]) {
+    const old = await show(age);
+    assert.match(old, /Older snapshot/);
+    assert.match(old, /Reload to check/);
+    assert.ok(old.includes(new Date(now - age).toISOString()));
+    assert.match(old, />321</);
+    assert.match(old, />0</);
+    assert.doesNotMatch(old, /refreshed about every five minutes/);
+  }
 });

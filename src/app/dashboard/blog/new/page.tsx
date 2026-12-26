@@ -8,7 +8,7 @@ import { userClerkGate } from "@/lib/userIdentityAccess";
 import { BLOG_BODY_MAX_CHARS, blogFeaturedSelectionError, generateSlug, calculateReadingTime } from "@/lib/blog";
 import { BlogPostType, BlogAuthorType, Prisma } from "@prisma/client";
 import BlogPostForm from "@/components/BlogPostForm";
-import { normalizeBlogCoverImageUrl, normalizeBlogVideoUrl } from "@/lib/blogInput";
+import { normalizeBlogCoverImageUrl, normalizeBlogOptionalText, normalizeBlogVideoUrl } from "@/lib/blogInput";
 import { syncBlogPostDirectUploadReferences } from "@/lib/directUploadLifecycle";
 import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { normalizeTags } from "@/lib/tags";
@@ -90,10 +90,9 @@ export default async function NewBlogPostPage() {
     }
     const title = truncateText(fullTitle, 200);
     const body = truncateText(fullBody, BLOG_BODY_MAX_CHARS);
-    const materialDisclosure =
-      truncateText(sanitizeText(String(formData.get("materialDisclosure") ?? "").trim()), 500) || null;
-    const excerpt = truncateText(sanitizeText(String(formData.get("excerpt") ?? "").trim()), 200) || null;
-    const metaDescription = truncateText(sanitizeText(String(formData.get("metaDescription") ?? "").trim()), 160) || null;
+    const optionalText = normalizeBlogOptionalText(formData);
+    if (!optionalText.ok) return optionalText;
+    const { materialDisclosure, excerpt, metaDescription } = optionalText;
     let coverImageUrl: string | null = null;
     let videoUrl: string | null = null;
     try {

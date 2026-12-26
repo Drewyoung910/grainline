@@ -163,13 +163,15 @@ export default function LabelSection({
     setCheckStatus("We couldn’t confirm the label purchase. Check the order before retrying. Contact support if the status is unclear.");
   }
 
+  const checkoutShipping = "Shipping charged at checkout: " + fmtMoney(shippingAmountCents, currency);
+
   // --- Rate picker (after re-quote) ---
   if (rates) {
     return (
       <div className="space-y-3">
         <div className="text-sm font-medium text-neutral-800">Select a shipping rate</div>
         <p className="text-xs text-neutral-500">
-          Choose a current rate to purchase the label.
+          {checkoutShipping}. Choose a current rate to purchase the label.
         </p>
         <ul className="divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 bg-white">
           {rates.map((r) => (
@@ -233,12 +235,9 @@ export default function LabelSection({
       >
         {loading ? "Checking label…" : "Purchase Label"}
       </button>
-      {shippingAmountCents > 0 && (
-        <p className="text-xs text-neutral-500">
-          Estimated label cost: {fmtMoney(shippingAmountCents, currency)} (based on
-          shipping charged at checkout; actual cost may vary)
-        </p>
-      )}
+      <p className="text-xs text-neutral-500">
+        {checkoutShipping}. The label price may differ.
+      </p>
     </div>
   );
 }

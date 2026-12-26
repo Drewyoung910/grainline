@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const { emailPreferenceDefaultEnabled, isEmailNotificationEnabled } = await import("../src/lib/notificationEmailPreferences.ts");
 
@@ -66,6 +68,37 @@ describe("notification email preferences", () => {
     ]) {
       assert.match(sellerSettings, new RegExp(`type: "${key}"`));
     }
+  });
+
+  it("names Guild warnings and reinstatements on their own in-app and email switches", async () => {
+    const controls = new Map();
+    const Page = loadWithStubs("src/app/dashboard/seller/page.tsx", {
+      "@clerk/nextjs/server": { auth: () => ({ userId: "signed-in" }) },
+      "@/lib/ensureSeller": { ensureSeller: () => ({ seller: { id: "shop", userId: "maker" } }) },
+      "@/lib/ensureUser": { ensureUser: () => ({ id: "maker" }) },
+      "@/lib/listingOwnerAccess": { listingOwnerCounts: async () => ({ draftCount: 0 }) },
+      "@/lib/userRelationshipAccess": { userOwnerNotificationPreferences: () => ({
+        EMAIL_VERIFICATION_REJECTED: false, VERIFICATION_APPROVED: false,
+      }) },
+      "@/lib/notificationPreferenceKeys": loadWithStubs("src/lib/notificationPreferenceKeys.ts"),
+      "@/components/NotificationToggle": { NotificationToggle: ({ type, enabled, label }) => {
+        controls.set(type, { enabled, label });
+        return null;
+      } },
+    }).default;
+    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ section: "notifications" }) }));
+    for (const prefix of ["", "EMAIL_"]) {
+      const warnings = controls.get(prefix + "VERIFICATION_REJECTED");
+      const approvals = controls.get(prefix + "VERIFICATION_APPROVED");
+      assert.equal(warnings.enabled, prefix === "");
+      assert.equal(approvals.enabled, prefix === "EMAIL_");
+      assert.match(warnings.label, /warnings.*rejections.*revocations/i);
+      assert.match(approvals.label, /approvals.*reinstatements/i);
+      assert.equal(/email/i.test(warnings.label), prefix === "EMAIL_");
+      assert.equal(/email/i.test(approvals.label), prefix === "EMAIL_");
+    }
+    assert.match(html, /Guild Master badge is at risk/);
+    assert.match(html, /Guild Member badge is reinstated/);
   });
 
   it("honors new-message email preferences for text messages", () => {

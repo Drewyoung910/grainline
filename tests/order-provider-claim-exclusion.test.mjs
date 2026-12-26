@@ -58,7 +58,7 @@ describe("Order provider-claim exclusion", () => {
     assert.match(refundPreflight, /locked_order\."labelClaimStatus" IN/);
     assert.match(
       refundState,
-      /This order has a shipping label, so it can.t be refunded from here/,
+      /Contact support to check the shipping label status and any postage charges/,
     );
     assert.match(
       refundRoute,

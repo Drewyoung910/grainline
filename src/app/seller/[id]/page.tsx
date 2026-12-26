@@ -484,6 +484,8 @@ async function SellerPublicContent({
             {meId !== sellerUserId && (
               <>
                 <FollowButton
+                  key={`${userId}:${seller.id}`}
+                  viewerId={userId}
                   sellerProfileId={seller.id}
                   initialFollowing={isFollowing}
                   initialCount={followerCount}
@@ -502,6 +504,7 @@ async function SellerPublicContent({
                 {seller.acceptsCustomOrders && !seller.vacationMode && seller.acceptingNewOrders !== false && (
                   meId && userId ? (
                     <CustomOrderRequestForm
+                      key={JSON.stringify([userId, sellerUserId])}
                       viewerId={userId}
                       sellerUserId={sellerUserId}
                       sellerName={seller.displayName}

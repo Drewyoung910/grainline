@@ -4,17 +4,30 @@ import * as React from "react";
 import { useFormStatus } from "react-dom";
 import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import { FAQ_ANSWER_MAX_CHARS, FAQ_QUESTION_MAX_CHARS, SELLER_FAQ_LIMIT } from "@/lib/sellerProfileLimits";
+import { codePointLength } from "@/lib/textLength";
+import { normalizeUserText } from "@/lib/textNormalization";
 
 type SavedFaq = { id: string; question: string; answer: string };
 type NewFaq = { key: number; question: string; answer: string };
 
 const fieldClass = "w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm";
 
+// Check expanding symbols before Add turns the fields into a static row.
+// Save still validates the original text after server-side sanitization.
+function draftError(value: string, limit: number) {
+  if (!value.trim()) return null;
+  const length = codePointLength(normalizeUserText(value).trim());
+  if (!length) return "Enter visible text.";
+  return length > limit ? `Shorten it by ${(length - limit).toLocaleString("en-US")}.` : null;
+}
+
 /** FAQs are drafts until the profile is saved: adding or deleting one here
  * only changes what Save profile will send. Remounted (by key) after a save. */
 export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const questionRef = React.useRef<HTMLInputElement>(null);
+  const limitRef = React.useRef<HTMLParagraphElement>(null);
+  const focusAfterChange = React.useRef(false);
   const nextKey = React.useRef(0);
   const { pending } = useFormStatus();
   const [removed, setRemoved] = React.useState<string[]>([]);
@@ -25,21 +38,30 @@ export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
   const changed = () => notifyFormDraftChange(rootRef.current);
   const total = faqs.length - removed.length + added.length;
   const full = total >= SELLER_FAQ_LIMIT;
+  const started = Boolean(question.trim() || answer.trim());
   const typed = Boolean(question.trim() && answer.trim());
-  const questionOver = Array.from(question.trim()).length - FAQ_QUESTION_MAX_CHARS;
-  const answerOver = Array.from(answer.trim()).length - FAQ_ANSWER_MAX_CHARS;
-  const ready = typed && questionOver <= 0 && answerOver <= 0;
-  // One finished but not yet added still counts: Save profile means save it.
-  const toAdd = [...added, ...(typed && !full ? [{ question, answer }] : [])].map((faq) => ({ question: faq.question, answer: faq.answer }));
+  const questionError = draftError(question, FAQ_QUESTION_MAX_CHARS);
+  const answerError = draftError(answer, FAQ_ANSWER_MAX_CHARS);
+  const ready = typed && !questionError && !answerError;
+  // Send incomplete drafts too so whitespace cannot silently discard an answer.
+  const toAdd = [...added, ...(started ? [{ question, answer }] : [])].map((faq) => ({ question: faq.question, answer: faq.answer }));
+
+  // Adding the last FAQ swaps the fields for a limit notice. Wait until
+  // that change commits before moving focus in either direction.
+  React.useLayoutEffect(() => {
+    if (!focusAfterChange.current) return;
+    focusAfterChange.current = false;
+    (questionRef.current ?? limitRef.current)?.focus();
+  }, [added]);
 
   function add() {
     // Too long stays in the fields, where it can still be shortened.
-    if (!ready || full) return;
+    if (!ready || full || pending) return;
+    focusAfterChange.current = true;
     setAdded((current) => [...current, { key: nextKey.current++, question: question.trim(), answer: answer.trim() }]);
     setQuestion("");
     setAnswer("");
     changed();
-    questionRef.current?.focus();
   }
 
   return (
@@ -62,7 +84,7 @@ export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
                 </div>
                 <button
                   type="button"
-                  disabled={pending || (gone && full)}
+                  disabled={pending || (gone && (full || (started && total + 1 >= SELLER_FAQ_LIMIT)))}
                   onClick={() => {
                     setRemoved((current) => gone ? current.filter((id) => id !== faq.id) : [...current, faq.id]);
                     changed();
@@ -87,7 +109,8 @@ export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
               <button
                 type="button"
                 disabled={pending}
-                onClick={() => {
+                onClick={(event) => {
+                  focusAfterChange.current = event.detail === 0;
                   setAdded((current) => current.filter((other) => other.key !== faq.key));
                   changed();
                 }}
@@ -102,7 +125,7 @@ export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
       )}
 
       {full ? (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <p ref={limitRef} role="status" tabIndex={-1} className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           You can add up to {SELLER_FAQ_LIMIT} FAQs.
         </p>
       ) : (
@@ -113,30 +136,34 @@ export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
             <input
               ref={questionRef}
               id="profile-faq-question"
+              disabled={pending}
               autoComplete="off"
               aria-describedby="profile-faq-question-limit"
+              aria-invalid={questionError ? true : undefined}
               // Half a FAQ can't be saved, so the browser asks for the rest.
               required={Boolean(answer.trim())}
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                 event.preventDefault();
                 add();
               }}
               className={fieldClass}
               placeholder="e.g. Can you match an existing finish?"
             />
-            <p id="profile-faq-question-limit" className={`mt-1 text-xs ${questionOver > 0 ? "text-red-700" : "text-neutral-500"}`}>
-              Up to {FAQ_QUESTION_MAX_CHARS} characters.{questionOver > 0 && ` Shorten it by ${questionOver}.`}
+            <p id="profile-faq-question-limit" className={`mt-1 text-xs ${questionError ? "text-red-700" : "text-neutral-500"}`}>
+              Up to {FAQ_QUESTION_MAX_CHARS} characters. {questionError}
             </p>
           </div>
           <div>
             <label htmlFor="profile-faq-answer" className="mb-1 block text-xs text-neutral-600">Answer</label>
             <textarea
               id="profile-faq-answer"
+              disabled={pending}
               autoComplete="off"
               aria-describedby="profile-faq-answer-limit"
+              aria-invalid={answerError ? true : undefined}
               required={Boolean(question.trim())}
               rows={3}
               value={answer}
@@ -144,8 +171,8 @@ export default function ShopFaqEditor({ faqs }: { faqs: SavedFaq[] }) {
               className={fieldClass}
               placeholder="Your answer..."
             />
-            <p id="profile-faq-answer-limit" className={`mt-1 text-xs ${answerOver > 0 ? "text-red-700" : "text-neutral-500"}`}>
-              Up to {FAQ_ANSWER_MAX_CHARS.toLocaleString("en-US")} characters.{answerOver > 0 && ` Shorten it by ${answerOver.toLocaleString("en-US")}.`}
+            <p id="profile-faq-answer-limit" className={`mt-1 text-xs ${answerError ? "text-red-700" : "text-neutral-500"}`}>
+              Up to {FAQ_ANSWER_MAX_CHARS.toLocaleString("en-US")} characters. {answerError}
             </p>
           </div>
           <button type="button" onClick={add} disabled={!ready || pending} className="btn btn-sm btn-secondary">

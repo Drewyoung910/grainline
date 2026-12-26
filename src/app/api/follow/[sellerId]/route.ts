@@ -1,6 +1,7 @@
 // src/app/api/follow/[sellerId]/route.ts
 import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 import { createNotification } from "@/lib/notifications";
 import { NOTIFICATION_SOURCE_TYPES } from "@/lib/notificationSources";
 import {
@@ -81,6 +82,9 @@ export async function POST(
 
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Your account changed. Reload before changing who you follow." }, { status: 409 });
+  }
 
   const { success: rlOk, reset } = await safeRateLimit(followRatelimit, userId);
   if (!rlOk)
@@ -162,6 +166,9 @@ export async function DELETE(
 
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Your account changed. Reload before changing who you follow." }, { status: 409 });
+  }
 
   const { success: rlOk, reset } = await safeRateLimit(followRatelimit, userId);
   if (!rlOk)

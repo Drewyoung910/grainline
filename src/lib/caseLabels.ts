@@ -15,6 +15,11 @@ export const CASE_RESOLUTION_LABELS: Record<CaseResolution, string> = {
   DISMISSED: "Dismissed",
 };
 
+export function caseStatusFilter(value: unknown): CaseStatus | undefined {
+  return typeof value === "string" && Object.hasOwn(CASE_STATUS_LABELS, value)
+    ? value as CaseStatus : undefined;
+}
+
 export function caseStatusLabel(status: CaseStatus): string {
   return CASE_STATUS_LABELS[status] ?? "Unknown";
 }

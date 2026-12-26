@@ -133,6 +133,8 @@ export default async function AccountOrdersPage({
               paymentState,
               order.fulfillmentStatus,
             );
+            // A refund can hold a purchased label before dispatch.
+            const shipped = order.fulfillmentStatus === "SHIPPED" || order.fulfillmentStatus === "DELIVERED";
 
             return (
               <li key={order.id} className="card-section overflow-hidden">
@@ -208,7 +210,7 @@ export default async function AccountOrdersPage({
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-3">
-                    {order.labelTrackingNumber && (
+                    {shipped && order.labelTrackingNumber && (
                       <span className="text-xs text-neutral-500">
                         {order.labelCarrier} · {order.labelTrackingNumber}
                       </span>

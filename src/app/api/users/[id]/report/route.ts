@@ -120,17 +120,22 @@ export async function POST(
   // Nothing else tells staff that a report is waiting. The details stay in the
   // queue, behind the admin PIN.
   if (body.reason === "HARASSMENT" || body.reason === "INAPPROPRIATE") {
-    await sendRenderedEmail({
+    const messageId = await sendRenderedEmail({
       to: "abuse@thegrainline.com",
       subject: `New ${body.reason.toLowerCase()} report on Grainline`,
       html: `<p>A new report is waiting in the <a href="${EMAIL_APP_URL}/admin/reports">reports queue</a>.</p>`,
-    }).catch((emailError) => {
-      Sentry.captureException(emailError, {
-        level: "warning",
-        tags: { source: "user_report_staff_email" },
-        extra: { reportId: report.reportId },
+    }).catch(() => null);
+    if (!messageId) {
+      Sentry.withScope((scope) => {
+        // Keep the mailer's console diagnostics out of this report alert.
+        scope.addEventProcessor((event) => ({ ...event, breadcrumbs: [] }));
+        Sentry.captureMessage("Staff report email was not confirmed", {
+          level: "warning",
+          tags: { source: "user_report_staff_email" },
+          extra: { reportId: report.reportId },
+        });
       });
-    });
+    }
   }
 
   return privateJson({ ok: true });

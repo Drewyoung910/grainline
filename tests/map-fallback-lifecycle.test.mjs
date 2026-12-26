@@ -47,7 +47,12 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
     observe() {} disconnect() { this.disconnected = true; }
   };
   globalThis.IntersectionObserver = globalThis.ResizeObserver;
-  const element = () => ({ style: {}, setAttribute() {}, hasAttribute: () => false, addEventListener() {}, querySelector: () => null });
+  const element = () => ({
+    style: {}, attributes: {}, setAttribute(key, value) { this.attributes[key] = value; },
+    get tabIndex() { return Number(this.attributes.tabindex ?? -1); },
+    isConnected: true, hasAttribute: () => false, handlers: {},
+    addEventListener(key, handler) { this.handlers[key] = handler; }, querySelector: () => null,
+  });
   class MapPort {
     constructor(options) {
       if (failConstruction) throw new Error("map initialization failed");
@@ -69,9 +74,13 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
     resize() { this.resizes += 1; }
     remove() { this.removals += 1; }
   }
+  const markers = [];
   class MarkerPort {
-    setLngLat() { return this; } setPopup() { return this; } addTo() { return this; } remove() {}
-    getElement() { return element(); }
+    constructor({ element }) { this.element = element; markers.push(this); }
+    setLngLat(point) { this.point = point; return this; }
+    setPopup() { return this; } addTo() { return this; } remove() {}
+    getLngLat() { return this.point; }
+    getElement() { return this.element; }
   }
   const same = (a, b) => a && b && a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
   const hooks = {
@@ -103,7 +112,7 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
     react: hooks, "react/jsx-runtime": jsx,
     "@/lib/maplibreClient": { Map: MapPort, Marker: MarkerPort, NavigationControl: class {}, LngLatBounds: class { extend() { return this; } } },
     "@/lib/mapSupport": { ...actualSupport, maplibreSupported: () => support },
-    "@/lib/mapPinElement": { createMapPinElement: element },
+    "@/lib/mapPinElement": { ...loadWithStubs(source("src/lib/mapPinElement.ts")), createMapPinElement: element },
     "@/lib/publicPaths": { publicSellerPath: id => `/seller/${id}` },
     "@/lib/locationDisplay": { formatCityState: () => "Austin, TX" },
     "@/components/MapFallback": { default: "fallback" },
@@ -140,7 +149,8 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
   };
   cleanup = unmount;
   return {
-    maps, timers, frames, observers, render, unmount,
+    maps, markers, timers, frames, observers, render, unmount,
+    card: () => nodes(tree).find(node => node.type === "maker-card"),
     fallback: () => nodes(tree).find(node => node.type === "fallback"),
     change(next) { props = next; render(); },
     retry() {
@@ -152,6 +162,77 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
     failConstruction(value) { failConstruction = value; },
   };
 }
+
+for (const state of ["visible", "clipped", "removed", "replaced"]) {
+  test(`closing maker details returns to the visible pin or the map canvas (${state})`, t => {
+    const { points } = cases[0][1];
+    const f = fixture(t, "AllSellersMap", { points });
+    const map = f.maps[0], focus = [];
+    map.getCanvas = () => ({ focus: options => focus.push(["canvas", options]) });
+    map.getContainer = () => ({ clientWidth: 340, clientHeight: 360 });
+    map.project = () => ({ x: 170, y: 180 });
+    const features = () => points.map(point => ({
+      properties: point, geometry: { coordinates: [point.lng, point.lat] },
+    }));
+    map.querySourceFeatures = features;
+    map.emit("load");
+    map.emit("sourcedata", { sourceId: "sellers" });
+    f.markers[0].getElement().handlers.keydown({ key: "Enter", preventDefault() {}, stopPropagation() {} });
+    f.render();
+    if (state === "removed" || state === "replaced") map.querySourceFeatures = () => [];
+    if (state === "clipped") map.project = () => ({ x: 490, y: 180 });
+    map.emit("moveend");
+    if (state === "replaced") {
+      map.querySourceFeatures = features;
+      map.emit("moveend");
+    }
+    f.markers.forEach((pin, index) => {
+      pin.getElement().focus = options => focus.push([index, options]);
+    });
+    assert.deepEqual(focus, []);
+    f.card().props.onClose();
+    f.render();
+    assert.equal(f.card(), undefined);
+    const target = state === "visible" ? 0 : state === "replaced" ? 1 : "canvas";
+    assert.deepEqual(focus, [[target, { preventScroll: true }]]);
+  });
+}
+
+test("Tab skips fully clipped map pins and follows retained markers back into view", t => {
+  const points = [
+    { id: "oak", name: "Oak", lat: 31.80, lng: -96.60 },
+    { id: "elm", name: "Elm", lat: 31.80, lng: -96.38 },
+  ];
+  const f = fixture(t, "AllSellersMap", { points });
+  const map = f.maps[0];
+  // One source tile can extend beyond the viewport. The marker anchor is
+  // the bottom center, so the drawing can still be visible just off an edge.
+  map.querySourceFeatures = () => points.map(point => ({
+    properties: point, geometry: { coordinates: [point.lng, point.lat] },
+  }));
+  map.getContainer = () => ({ clientWidth: 340, clientHeight: 360 });
+  let offset = 0, y = 180;
+  map.project = ([lng]) => ({ x: (lng === points[0].lng ? 170 : 490) - offset, y });
+  const stops = () => f.markers.filter(pin => pin.getElement().attributes.tabindex === "0")
+    .map(pin => pin.getElement().attributes["aria-label"]);
+  map.emit("load");
+  map.emit("sourcedata", { sourceId: "sellers" });
+  assert.deepEqual(stops(), ["Show maker details for Oak"]);
+  offset = 320;
+  map.emit("moveend");
+  assert.deepEqual(stops(), ["Show maker details for Elm"]);
+  offset = 180; y = 370;
+  map.emit("moveend");
+  assert.equal(stops().length, 2);
+  y = 420;
+  map.isSourceLoaded = () => false;
+  map.emit("moveend");
+  assert.deepEqual(stops(), []);
+  y = 180;
+  map.emit("moveend");
+  assert.equal(stops().length, 2);
+  assert.equal(f.markers.length, 2);
+});
 
 test("an early resize or failed replacement cannot strand the list in an empty viewport", t => {
   const reports = [];

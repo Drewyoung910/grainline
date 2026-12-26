@@ -15,6 +15,9 @@ export default function FeaturedListingEditor({ listings, featuredIds }: {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const { pending } = useFormStatus();
   const [chosen, setChosen] = React.useState(featuredIds);
+  // A profile refresh can remove a listing while the saved IDs and editor key stay the same.
+  const available = chosen.filter((id) => listings.some((listing) => listing.id === id));
+  if (available.length !== chosen.length) setChosen(available);
   return (
     <div ref={rootRef} className="space-y-3">
       <input type="hidden" name="featuredListingIdsBefore" value={JSON.stringify(featuredIds)} />

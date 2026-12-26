@@ -136,6 +136,34 @@ describe("My Account recent-order status (#1256)", () => {
   const myAccountRow = orderRowRenderer(ACCOUNT_PAGE);
   const accountOrdersRow = orderRowRenderer(ACCOUNT_ORDERS_PAGE);
 
+  // A label can be bought during a refund and held for staff without dispatch.
+  const label = { labelCarrier: "UPS", labelTrackingNumber: "TRACK123" };
+
+  it("keeps a held label out of order history and preserves post-dispatch tracking", () => {
+    for (const sellerRefundAmountCents of [10000, 2500, null]) {
+      const order = summaryOrder({ ...label, sellerRefundAmountCents });
+      assert.doesNotMatch(accountOrdersRow(order), /UPS|TRACK123/);
+      for (const fulfillmentStatus of ["SHIPPED", "DELIVERED"]) {
+        assert.match(accountOrdersRow({ ...order, fulfillmentStatus }), /UPS · TRACK123/);
+      }
+    }
+  });
+
+  it("shows label tracking in the active order card only once shipped", () => {
+    const sf = parse(ACCOUNT_PAGE);
+    const line = smallest(
+      sf,
+      (node) => ts.isJsxElement(node) && node.openingElement.tagName.getText(sf) === "p"
+        && node.getText(sf).includes("onItsWay.id"),
+      "active order details",
+    );
+    const render = (fulfillmentStatus) => renderToStaticMarkup(run(`const __result = (${line});`, {
+      onItsWay: summaryOrder({ ...label, sellerRefundAmountCents: 2500, fulfillmentStatus }),
+    }));
+    assert.doesNotMatch(render("PENDING"), /UPS|TRACK123/);
+    assert.match(render("SHIPPED"), /UPS TRACK123/);
+  });
+
   it("keeps cumulative refunds unconfirmed in both account lists", () => {
     const order = summaryOrder({ sellerRefundAmountCents: 10000 });
     const outcomes = new Map([[order.id, { amountCents: 3000, status: "succeeded", currency: "usd" }]]);
@@ -301,7 +329,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
       && node.getText(sf).includes("Net total"),
     "receipt summary",
   );
-  const renderReceipt = (refundPending) => renderToStaticMarkup(run(
+  const renderReceipt = (refundPending, reportedWhilePending = false) => renderToStaticMarkup(run(
     `const __result = (${receiptSummary});`,
     {
       fmtMoney,
@@ -316,6 +344,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
       currency: "usd",
       total: 10000,
       refundPending,
+      reportedWhilePending,
     },
   ));
 
@@ -326,6 +355,14 @@ describe("buyer order detail refund presentation (#1257)", () => {
     assert.doesNotMatch(html, /Net total/);
     assert.doesNotMatch(html, /\$60\.00/);
     assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
+  });
+
+  it("identifies a reported refund without deducting it while the local decision is pending", () => {
+    const html = renderReceipt(true, true);
+    assert.match(html, /Reported refund/);
+    assert.match(html, /\$40\.00/);
+    assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
+    assert.doesNotMatch(html, /Refund pending|Refund issued|Net total|\$60\.00/);
   });
 
   it("shows a completed refund in the site's refund red with the net total", () => {
@@ -414,6 +451,54 @@ describe("order timeline processing window wording (#1257)", () => {
     estimatedDeliveryDate: new Date("2026-11-10T12:00:00Z"),
     ...extra,
   }));
+
+  for (const [method, status, first, last] of [
+    ["SHIPPING", "PENDING", "Awaiting shipment", "Delivery to follow"],
+    ["SHIPPING", "SHIPPED", "Shipped", "Awaiting delivery"],
+    ["SHIPPING", "DELIVERED", "Shipped", "Delivered"],
+    ["PICKUP", "PENDING", "Awaiting pickup notice", "Pickup to follow"],
+    ["PICKUP", "READY_FOR_PICKUP", "Ready for pickup", "Awaiting pickup"],
+    ["PICKUP", "PICKED_UP", "Ready for pickup", "Picked up"],
+  ]) {
+    it(`distinguishes completed and upcoming ${method} steps in text at ${status}`, () => {
+      const html = shipped({ fulfillmentMethod: method, fulfillmentStatus: status, estimatedDeliveryDate: null });
+      const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      assert.ok(text.endsWith(`${first} ${last}`), text);
+    });
+  }
+
+  it("does not predict an earlier step after the final handoff is recorded", () => {
+    const when = new Date("2026-11-09T12:00:00Z");
+    const delivered = shipped({ fulfillmentStatus: "PENDING", deliveredAt: when });
+    const collected = shipped({ fulfillmentMethod: "PICKUP", fulfillmentStatus: "PENDING", pickedUpAt: when });
+    assert.match(delivered, /Delivered/);
+    assert.match(collected, /Picked up/);
+    assert.doesNotMatch(delivered + collected, /Awaiting|to follow/);
+  });
+
+  it("retains the recorded pickup milestone without advertising further progress while paused", () => {
+    const html = shipped({
+      fulfillmentMethod: "PICKUP", fulfillmentStatus: "READY_FOR_PICKUP",
+      fulfillmentStopped: true, refundAmountCents: 150,
+    });
+    assert.match(html, /Previously marked ready for pickup/);
+    assert.doesNotMatch(html, /Awaiting pickup|Pickup to follow|Picked up/);
+    assert.match(html, /Refund issued/);
+  });
+
+  it("uses one day for single-day windows and keeps the supplied bounds", () => {
+    const renderWindow = (method, min, max) => shipped({
+      fulfillmentMethod: method, fulfillmentStatus: "PENDING",
+      processingTimeMinDays: min, processingTimeMaxDays: max,
+    });
+    for (const [method, verb] of [["SHIPPING", "Ships"], ["PICKUP", "Ready for pickup"]]) {
+      assert.ok(renderWindow(method, 1, 1).includes(`${verb} in 1 day<`));
+      assert.ok(renderWindow(method, null, 1).includes(`${verb} within 1 day<`));
+      assert.ok(renderWindow(method, 1, null).includes(`${verb} in 1 day or more<`));
+      assert.ok(renderWindow(method, 2, 2).includes(`${verb} in 2 days<`));
+      assert.ok(renderWindow(method, 1, 3).includes(`${verb} in 1-3 days<`));
+    }
+  });
 
   it("labels an estimate a late shipment went past as the original one", () => {
     const html = shipped({ fulfillmentStatus: "SHIPPED", shippedAt: new Date("2026-11-20T12:00:00Z"), estimateHasPassed: true });

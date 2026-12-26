@@ -1,12 +1,12 @@
 // Database reads for the Workshop sidebar, overview and Listings page. Kept in
 // one file so a change to how seller listings are read has one place to land.
 import { cache } from "react";
-import { ListingStatus, ListingType } from "@prisma/client";
+import type { ListingStatus } from "@prisma/client";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { readSellerOrderSummaryPage } from "@/lib/orderParticipantReadAuthority";
 import { ordersAwaitingFulfillment, workshopListingFilterStatus, type WorkshopListingFilter } from "@/lib/workshopQueue";
 import {
-  listingOwnerSummaryRows,
+  listingOwnerWorkshopPage,
   listingOwnerWorkshopSummary,
 } from "@/lib/listingOwnerAccess";
 
@@ -43,25 +43,16 @@ export async function readWorkshopListingAttention(actorUserId: string) {
   };
 }
 
-export async function readWorkshopListingFilterCounts(actorUserId: string) {
-  const summary = await readWorkshopListingSummary(actorUserId);
-  return {
-    statusCounts: summary.statusCounts,
-    inStock: summary.inStock,
-  };
-}
-
 export async function readWorkshopListingsPage(
   actorUserId: string,
   filter: WorkshopListingFilter,
-  page: number,
+  requestedPage: number,
 ) {
   const status = workshopListingFilterStatus(filter) as ListingStatus | null;
-  return listingOwnerSummaryRows(actorUserId, {
+  return listingOwnerWorkshopPage(actorUserId, {
     status: status ?? undefined,
-    listingType: filter === "stock" ? ListingType.IN_STOCK : undefined,
-    includeArchived: false,
-    skip: (page - 1) * WORKSHOP_LISTINGS_PAGE_SIZE,
-    take: WORKSHOP_LISTINGS_PAGE_SIZE,
+    inStockOnly: filter === "stock",
+    requestedPage,
+    pageSize: WORKSHOP_LISTINGS_PAGE_SIZE,
   });
 }

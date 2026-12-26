@@ -59,6 +59,7 @@ import {
   hasInvalidPublicCatalogPriceRange,
   isPublicCatalogTagCandidate,
 } from "@/lib/listingPublicCatalogFilter";
+import { listingReadinessLabel } from "@/lib/listingFulfillmentDays";
 import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 import { ChevronRight } from "@/components/icons";
 
@@ -84,7 +85,7 @@ type Search = {
 };
 
 function StarsInline({ value }: { value: number }) {
-  const pct = Math.max(0, Math.min(100, (value / 5) * 100));
+  const pct = Math.max(0, Math.min(100, value * 20));
   return (
     <span
       className="relative leading-none inline-block align-middle"
@@ -468,6 +469,28 @@ async function BrowseContent({
     && listings.length === Math.min(PAGE_SIZE, total);
   const filtered = activeFilterChips.length > 0;
 
+  // Keep a single live count under the heading across result and empty states.
+  // A rejected query or incomplete page cannot confirm the displayed total.
+  const activeFilterCount = activeFilterChips.length;
+  const expectedCards = Math.min(PAGE_SIZE, total - (clampedPage - 1) * PAGE_SIZE);
+  const resultCount = (
+    <p
+      role={listings.length === expectedCards ? "status" : undefined}
+      aria-atomic="true"
+      className={total === 0 ? "sr-only" : "text-sm text-neutral-500 mt-0.5"}
+    >
+      {!invalidPriceRange && (
+        <>
+          <RollingNumber value={total} /> {total === 1 ? "result" : "results"}
+          {activeFilterCount > 0 && (
+            <> · {activeFilterCount} filter{activeFilterCount !== 1 ? "s" : ""} active</>
+          )}
+          {totalPages > 1 && <span className="sr-only">. Page {clampedPage} of {totalPages}.</span>}
+        </>
+      )}
+    </p>
+  );
+
   // ── No results experience ──────────────────────────────────────────────────
   if (total === 0) {
     const featuredPage = await listingPublicCatalogPage(
@@ -497,9 +520,12 @@ async function BrowseContent({
           </div>
           <div className="flex-1 min-w-0 space-y-8">
             <div className="space-y-2">
-              <h1 className="font-display text-2xl font-semibold">
-                {priceError ? "Adjust your price filters" : q ? `No pieces found for "${q}"` : "No pieces found"}
-              </h1>
+              <div>
+                <h1 className="font-display text-2xl font-semibold">
+                  {priceError ? "Adjust your price filters" : q ? `No pieces found for "${q}"` : "No pieces found"}
+                </h1>
+                {resultCount}
+              </div>
               <p role={priceError ? "alert" : undefined} className="text-neutral-500 text-sm">
                 {priceError ?? "Try broadening your search or browse all makers."}
               </p>
@@ -613,8 +639,12 @@ async function BrowseContent({
     const img = l.photos[0]?.url ?? "/favicon.ico";
     const sellerName = l.seller.displayName ?? "Maker";
     const shop = sellerRatings.get(l.sellerId);
+    const displayedRating = shop ? Math.round(shop.avg * 10) / 10 : 0;
     const isInStock = l.listingType === "IN_STOCK";
     const outOfStock = l.status === "SOLD_OUT" || (isInStock && (l.stockQuantity ?? 0) <= 0);
+    const processingLabel = outOfStock || l.seller.acceptingNewOrders === false
+      ? null
+      : listingReadinessLabel(l);
 
     return (
       <div className="relative flex">
@@ -647,8 +677,8 @@ async function BrowseContent({
 
           {shop && shop.count > 0 && (
             <div className="flex items-center gap-1.5 text-xs text-neutral-600 mt-1">
-              <StarsInline value={shop.avg} />
-              <span>{(Math.round(shop.avg * 10) / 10).toFixed(1)}</span>
+              <StarsInline value={displayedRating} />
+              <span>{displayedRating.toFixed(1)}</span>
               <span className="text-neutral-500">({shop.count})</span>
             </div>
           )}
@@ -660,15 +690,13 @@ async function BrowseContent({
               ) : (
                 <span className="text-green-700">
                   In Stock{l.stockQuantity != null ? ` (${l.stockQuantity})` : ""}
-                  {l.shipsWithinDays != null ? ` · ships in ${l.shipsWithinDays}d` : ""}
+                  {processingLabel && ` · ${processingLabel}`}
                 </span>
               )
             ) : (
               <span>
                 Made to order
-                {l.processingTimeMaxDays != null
-                  ? ` · ${l.processingTimeMinDays ?? 1}–${l.processingTimeMaxDays}d`
-                  : ""}
+                {processingLabel && ` · ${processingLabel}`}
               </span>
             )}
           </div>
@@ -680,7 +708,6 @@ async function BrowseContent({
 
   // ── Page render ────────────────────────────────────────────────────────────
   if (measureSearch) await countSearchResults(total, filtered);
-  const activeFilterCount = activeFilterChips.length;
 
   return (
     <div className="bg-[#F7F5F0] min-h-[100svh]">
@@ -706,13 +733,7 @@ async function BrowseContent({
                   "Browse"
                 )}
               </h1>
-              <p className="text-sm text-neutral-500 mt-0.5">
-                {/* The count rolls to the new total when filters change. */}
-                <RollingNumber value={total} /> {total === 1 ? "result" : "results"}
-                {activeFilterCount > 0 && (
-                  <> · {activeFilterCount} filter{activeFilterCount !== 1 ? "s" : ""} active</>
-                )}
-              </p>
+              {resultCount}
             </div>
 
             <div className="flex flex-wrap items-center gap-3">

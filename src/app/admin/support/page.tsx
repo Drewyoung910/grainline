@@ -113,12 +113,17 @@ function RequestCard({
               <div>
                 <dt className="text-xs font-medium uppercase text-neutral-500">Order ID</dt>
                 <dd>
-                  <Link
-                    href={`/admin/orders/${request.orderId}`}
-                    className="font-mono text-xs font-medium text-neutral-700 underline underline-offset-2 hover:text-neutral-950"
-                  >
-                    {request.orderId}
-                  </Link>
+                  {/* Email and order pages show six or eight characters. Only link plausible full IDs. */}
+                  {/^[A-Za-z0-9][A-Za-z0-9._:-]{8,79}$/.test(request.orderId) ? (
+                    <Link
+                      href={`/admin/orders/${request.orderId}`}
+                      className="font-mono text-xs font-medium text-neutral-700 underline underline-offset-2 hover:text-neutral-950"
+                    >
+                      {request.orderId}
+                    </Link>
+                  ) : (
+                    <span className="font-mono text-xs wrap-anywhere">{request.orderId}</span>
+                  )}
                 </dd>
               </div>
             )}
@@ -274,12 +279,16 @@ export default async function AdminSupportPage({
     ACTIVE_PAGE_SIZE,
     20,
   );
-  const activeCount = supportState.activeCount;
-  const totalPages = Math.max(1, Math.ceil(activeCount / ACTIVE_PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(supportState.activeCount / ACTIVE_PAGE_SIZE));
   const page = Math.min(requestedPage, totalPages);
   if (page !== requestedPage) {
     supportState = await readSupportRequestStaffState(staff.id, page, ACTIVE_PAGE_SIZE, 20);
   }
+  // The fallback can see a different queue. Show the count and links for its rows.
+  const activeCount = supportState.activeCount;
+  // The staff reader accepts at most 1,000 pages. A link past that
+  // boundary would be clamped back to this same page.
+  const activePages = Math.min(1000, Math.ceil(activeCount / ACTIVE_PAGE_SIZE));
   const activeRequestRows = supportState.active;
   const recentlyClosedRows = supportState.recent;
   const closureLabels = await userStaffAdminLabels(getOrderStaffReadClient(), {
@@ -327,6 +336,9 @@ export default async function AdminSupportPage({
           <h1 className="font-display text-2xl font-semibold">Support Requests ({activeCount} open)</h1>
           <p className="mt-1 text-sm text-neutral-500">
             Open support and data requests are sorted by their 45-day deadlines. Times are in UTC.
+            {activeCount > activePages * ACTIVE_PAGE_SIZE && (
+              <> Only the first {(activePages * ACTIVE_PAGE_SIZE).toLocaleString("en-US")} open requests are available here.</>
+            )}
           </p>
         </div>
       </div>
@@ -342,12 +354,19 @@ export default async function AdminSupportPage({
         ))}
         {activeRequests.length === 0 && (
           <div className="rounded-lg border border-neutral-200 bg-white p-8 text-sm text-neutral-500">
-            No open support requests.
+            {activeCount === 0 ? "No open support requests." : (
+              <>
+                The queue changed.{" "}
+                <Link href="/admin/support" prefetch={false} className="underline underline-offset-2">
+                  Return to the earliest deadlines
+                </Link>
+              </>
+            )}
           </div>
         )}
       </section>
 
-      {totalPages > 1 && (
+      {activePages > 1 && activeRequests.length > 0 && (
         <nav className="mt-6 flex items-center justify-center gap-3 text-sm" aria-label="Open support request pagination">
           {page > 1 ? (
             <Link
@@ -359,8 +378,8 @@ export default async function AdminSupportPage({
           ) : (
             <span className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-neutral-500">← Previous</span>
           )}
-          <span className="text-neutral-500">Page {page} of {totalPages}</span>
-          {page < totalPages ? (
+          <span className="text-neutral-500">Page {page} of {activePages}</span>
+          {page < activePages ? (
             <Link
               href={`/admin/support?page=${page + 1}`}
               className="group btn btn-secondary btn-sm inline-flex items-center gap-1"

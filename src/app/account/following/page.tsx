@@ -27,6 +27,7 @@ export const metadata: Metadata = {
 };
 
 const PAGE_SIZE = 20;
+const MAX_PAGE = 1000;
 
 export default async function FollowingPage({
   searchParams,
@@ -40,9 +41,9 @@ export default async function FollowingPage({
   if (!me) redirect("/sign-in");
 
   const { page: pageParam } = await searchParams;
-  const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
+  const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, MAX_PAGE);
   const totalFollows = await sellerOwnerFollowingCount(me.id);
-  const totalPages = Math.max(1, Math.ceil(totalFollows / PAGE_SIZE));
+  const totalPages = Math.min(MAX_PAGE, Math.max(1, Math.ceil(totalFollows / PAGE_SIZE)));
   const page = Math.min(requestedPage, totalPages);
 
   const follows = await sellerOwnerFollowingPage(
@@ -68,18 +69,19 @@ export default async function FollowingPage({
       />
 
       <FollowingManagementSection
+        key={userId}
         initialTotal={totalFollows}
         sellerProfileIds={follows.map(({ sellerProfile }) => sellerProfile.id)}
         emptyState={(
           <div className="card-section p-10 text-center space-y-4">
-            <p className="text-neutral-500">You&apos;re not following any makers yet.</p>
+            <p className="text-neutral-500">No followed makers to show right now.</p>
             <Link href="/map" className="btn btn-sm btn-primary">
               Find Makers to Follow
             </Link>
           </div>
         )}
         pagination={totalPages > 1 ? (
-          <div className="mt-8 flex items-center justify-center gap-4">
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
             {page > 1 && (
               <Link
                 href={`/account/following?page=${page - 1}`}
@@ -98,6 +100,11 @@ export default async function FollowingPage({
               >
                 Next
               </Link>
+            )}
+            {totalFollows > MAX_PAGE * PAGE_SIZE && (
+              <p className="basis-full text-center text-sm text-neutral-600">
+                Showing your {(MAX_PAGE * PAGE_SIZE).toLocaleString("en-US")} most recent follows.
+              </p>
             )}
           </div>
         ) : null}
@@ -167,6 +174,8 @@ export default async function FollowingPage({
                 </div>
                 <div className="flex shrink-0 justify-end sm:pt-1">
                   <FollowButton
+                    key={`${userId}:${s.id}`}
+                    viewerId={userId}
                     sellerProfileId={s.id}
                     initialFollowing={true}
                     initialCount={s.followerCount}

@@ -4,6 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { isMissingDatabaseFunction } from "../src/lib/databaseErrors.ts";
+import * as history from "../src/lib/orderHistoryCursor.ts";
 
 const common = {
   "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
@@ -15,11 +16,15 @@ const common = {
   "@/lib/orderPaymentPresentation": await import("../src/lib/orderPaymentPresentation.ts"),
   "@/lib/orderTotals": await import("../src/lib/orderTotals.ts"),
   "@/lib/fulfillmentLabels": await import("../src/lib/fulfillmentLabels.ts"),
+  "@/lib/shippingRateBounds": await import("../src/lib/shippingRateBounds.ts"),
+  "@/components/LocalDate": loadWithStubs("src/components/LocalDate.tsx"),
   "@/lib/databaseErrors": { isMissingDatabaseFunction },
   "@/components/SegmentedControl": {
     __esModule: true,
     default: ({ options }) => React.createElement("nav", null,
-      options.map((option) => React.createElement("a", { key: option.value, href: option.href }, option.label))),
+      options.map((option) => React.createElement("a", {
+        key: option.value, href: option.href, "aria-label": option.ariaLabel,
+      }, option.label))),
   },
   "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "user-1" }) },
   "@/lib/sellerProfileOwnerAccess": {
@@ -97,7 +102,7 @@ function orderRow(overrides = {}) {
   };
 }
 
-async function renderTabbedSales({ tab, rows, outcome, counts = { ALL: 3, TO_SHIP: 1, SENT: 1, DONE: 1 } }) {
+async function renderTabbedSales({ tab, cursor, rows, outcome, counts = { ALL: 3, TO_SHIP: 1, SENT: 1, DONE: 1 } }) {
   const calls = [];
   const page = loadWithStubs("src/app/dashboard/sales/page.tsx", {
     ...common,
@@ -108,9 +113,9 @@ async function renderTabbedSales({ tab, rows, outcome, counts = { ALL: 3, TO_SHI
       readSellerOrderSummaryPage: async () => { throw new Error("predecessor list must not be used"); },
     },
     "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => outcome ? new Map([[rows[0].id, outcome]]) : new Map() },
-    "@/lib/orderHistoryCursor": { parseOrderHistoryCursor: () => null },
+    "@/lib/orderHistoryCursor": history,
   });
-  const content = page.default({ searchParams: Promise.resolve(tab ? { tab } : {}) }).props.children;
+  const content = page.default({ searchParams: Promise.resolve({ tab, cursor }) }).props.children;
   return { html: renderToStaticMarkup(await content.type(content.props)), calls };
 }
 
@@ -120,12 +125,105 @@ test("tabs show their counts and the requested tab is read from the database", a
   assert.match(html, /To ship \(1\)/);
   assert.match(html, /Sent \(1\)/);
   assert.match(html, /href="\/dashboard\/sales\?tab=done"/);
+  assert.match(html, /aria-label="To ship, 1 order"/);
+  assert.match(html, /1 order · Page 1 of 1/);
+  assert.match(html, /Walnut box/);
   assert.match(html, /Late: was due/);
+});
+
+test("a new order is visible even if the earlier tab count was zero", async () => {
+  for (const sent of [0, 1]) {
+    const { html } = await renderTabbedSales({
+      tab: "to-ship", rows: [orderRow()], counts: { ALL: sent, TO_SHIP: 0, SENT: sent, DONE: 0 },
+    });
+    assert.match(html, /Walnut box/);
+    assert.match(html, /href="\/dashboard\/sales\?tab=sent"/);
+    assert.doesNotMatch(html, /Nothing to ship|To ship \(0\)|To ship, 0 orders|0 orders · Page/);
+  }
+});
+
+test("a newly empty tab shows its empty state without the old count or pager", async () => {
+  const { html } = await renderTabbedSales({ tab: "to-ship", rows: [] });
+  assert.match(html, /Nothing to ship/);
+  assert.match(html, /href="\/dashboard\/sales\?tab=sent"/);
+  assert.doesNotMatch(html, /To ship \(1\)|To ship, 1 order|Page 1 of|Previous|Next/);
+});
+
+test("a bookmarked sales page keeps matching orders when a newer order shifts the page count", async () => {
+  // The bookmark was created with 26 orders, then 25 newer orders arrived.
+  const rows = Array.from({ length: 51 }, (_, i) => orderRow({
+    id: "order_" + i, createdAt: new Date(Date.UTC(2027, 0, 1) - i * 1000),
+  }));
+  const counts = { ALL: 51, TO_SHIP: 51, SENT: 0, DONE: 0 };
+  const readSecondPage = async boundary => {
+    const cursor = history.buildOrderHistoryCursor({
+      page: 2, direction: "older", boundary: history.orderListCursorFromRow(boundary),
+    });
+    const older = rows.filter(row => row.createdAt < boundary.createdAt).slice(0, 25);
+    return renderTabbedSales({ tab: "to-ship", cursor, counts, rows: older });
+  };
+  const stale = await readSecondPage(rows[49]);
+  assert.match(stale.html, /href="\/dashboard\/sales\/order_50"/);
+  assert.doesNotMatch(stale.html, /Page 2 of 3|>Next<|To ship \(51\)/);
+  assert.match(stale.html, /href="\/dashboard\/sales\?tab=to-ship"[^>]*>View the latest orders/);
+  const current = await readSecondPage(rows[24]);
+  assert.match(current.html, /51 orders · Page 2 of 3/);
+  assert.match(current.html, /tab=to-ship&amp;cursor=[^"]+"[^>]*>Next</);
+  assert.doesNotMatch(current.html, /View the latest orders/);
+});
+
+test("a stale second page returns to the first page of the same tab", async () => {
+  const cursor = history.buildOrderHistoryCursor({
+    page: 2, direction: "older", boundary: history.orderListCursorFromRow(orderRow()),
+  });
+  const counts = { ALL: 26, TO_SHIP: 26, SENT: 0, DONE: 0 };
+  const { html } = await renderTabbedSales({ tab: "to-ship", cursor, counts, rows: [orderRow({ id: "last" })] });
+  assert.match(html, /26 orders · Page 2 of 2/);
+  for (const remaining of [25, 26]) {
+    await assert.rejects(renderTabbedSales({
+      tab: "to-ship", cursor, rows: [], counts: { ...counts, ALL: remaining, TO_SHIP: remaining },
+    }), /redirect:\/dashboard\/sales\?tab=to-ship$/);
+  }
 });
 
 test("an unknown tab falls back to all orders", async () => {
   const { calls } = await renderTabbedSales({ tab: "bogus", rows: [orderRow()] });
   assert.equal(calls[0].group, "ALL");
+});
+
+test("the seller card shows the preparation cutoff without directing pickup orders to ship", async t => {
+  const shipBy = new Date("2027-01-01T00:15:00Z");
+  let now = shipBy.getTime();
+  t.mock.method(Date, "now", () => now);
+  const show = async (row, outcome) => (await renderTabbedSales({
+    tab: "to-ship", rows: [orderRow({ shipBy, ...row })], outcome,
+  })).html;
+  const pickup = { shippingTitle: "Local Pickup (Free)", shippingAmountCents: 0 };
+  const html = await show(pickup);
+  assert.match(html, /To ship \(1\)/); // The existing queue includes both methods.
+  assert.match(html, />To get ready</);
+  assert.match(html, /Ready by <time dateTime="2027-01-01T00:15:00.000Z">Dec 31, 2026, 6:15 PM/);
+  assert.doesNotMatch(html, /Ship by|>To ship<|was due/);
+  const shipping = await show({ shippingTitle: "Ground", shippingAmountCents: 0 });
+  assert.match(shipping, />To ship</);
+  assert.match(shipping, /Ship by .*6:15 PM/);
+  for (const shippingTitle of ["Parcel Pickup Point", null]) {
+    const uncertain = await show({ shippingTitle });
+    assert.doesNotMatch(uncertain, /Ship by|>To ship<|Ready for pickup|Local pickup/);
+  }
+  for (const [fulfillmentStatus, label] of [["READY_FOR_PICKUP", "Ready for pickup"], ["SHIPPED", "Shipped"]]) {
+    const sent = await renderTabbedSales({
+      tab: "sent", rows: [orderRow({ ...pickup, shipBy, fulfillmentStatus, listGroup: "SENT" })],
+    });
+    assert.ok(sent.html.includes(">" + label + "<"));
+    assert.doesNotMatch(sent.html, /Ready by|was due|Ship by|2027-01-01/);
+  }
+  now += 1;
+  assert.match(await show(pickup), /Preparation was due .*6:15 PM/);
+  assert.match(await show({ shippingTitle: "Ground" }), /Late: was due .*6:15 PM/);
+  const held = await show(pickup, { currency: "usd", amountCents: 1000, status: "pending" });
+  assert.match(held, /On hold/);
+  assert.doesNotMatch(held, /Ready by|>To get ready<|was due|2027-01-01/);
 });
 
 test("a shipped order shows no ship-by line, and an empty tab says so", async () => {

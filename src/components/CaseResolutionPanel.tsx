@@ -1,17 +1,20 @@
 // src/components/CaseResolutionPanel.tsx
 "use client";
+import type { StaffReviewHref } from "@/lib/staffReviewNavigation";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 
 export default function CaseResolutionPanel({
   caseId,
+  queueHref,
   currency,
   orderTotalCents,
   restorableItems = [],
   canRestoreStock = false,
 }: {
   caseId: string;
+  queueHref: StaffReviewHref;
   currency: string;
   orderTotalCents: number;
   restorableItems?: RestorableCaseRefundItem[];
@@ -67,7 +70,7 @@ export default function CaseResolutionPanel({
         setError(data.error ?? "Failed to resolve case");
         return;
       }
-      router.push("/admin/cases");
+      router.push(queueHref);
     } catch {
       setError("Network error. Check your connection and try again.");
     } finally {

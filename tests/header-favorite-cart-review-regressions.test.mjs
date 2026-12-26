@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const root = new URL("../", import.meta.url);
 const source = (path) => readFileSync(new URL(path, root), "utf8");
@@ -36,7 +37,7 @@ describe("header, favorite, cart, and review regressions", () => {
   it("confirms saved blog changes with the same durable toast system", () => {
     const savedPost = source("src/components/SaveBlogButton.tsx");
     assert.match(savedPost, /const next = !saved;\s*setSaved\(next\);/);
-    assert.match(savedPost, /setSaved\(!next\);\s*router\.push/);
+    assert.match(savedPost, /setSaved\(!next\);\s*if \(trigger\.isConnected && window\.location\.href === page\) router\.push/);
     assert.match(savedPost, /toast\(data\.saved \? "Post saved\." : "Removed from saved posts\.", "success"\)/);
     assert.match(savedPost, /aria-pressed=\{saved\}/);
     assert.match(savedPost, /onPointerUp=\{\(event\) => event\.currentTarget\.blur\(\)\}/);
@@ -69,4 +70,42 @@ describe("header, favorite, cart, and review regressions", () => {
     assert.match(cart, /space-y-2 border-t border-neutral-200\/60 py-4/);
     assert.match(cart, /h-11 w-full animate-pulse rounded-full/);
   });
+});
+
+it("desktop and mobile sign-in links keep filters while dropping location and stale payment fields", async () => {
+  const returns = await import("../src/lib/internalReturnUrl.ts");
+  const slots = [];
+  let cursor, pathname = "/browse";
+  const Header = loadWithStubs("src/components/Header.tsx", {
+    react: {
+      useState(initial) {
+        const i = cursor++;
+        if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
+        return [slots[i], value => { slots[i] = value; }];
+      },
+      useCallback: fn => fn, useId: () => "id", useRef: current => ({ current }),
+      useLayoutEffect() {}, useEffect() {},
+    },
+    "next/navigation": { usePathname: () => pathname },
+    "@clerk/nextjs": { useClerk: () => ({}), useUser: () => ({ isLoaded: true, isSignedIn: false }) },
+    "@/lib/internalReturnUrl": returns,
+    "@/components/SearchParamsListener": { default: "query-listener" },
+  }).default;
+  const collect = node => Array.isArray(node) ? node.flatMap(collect)
+    : node?.props ? [node, ...collect(node.props.children), ...collect(node.props.fallback)] : [];
+  function render() {
+    cursor = 0;
+    return collect(Header());
+  }
+  const initial = render();
+  const changeQuery = initial.find(n => n.type === "query-listener").props.onChange;
+  changeQuery("q=oak&lat=30&lng=-90&page=2&payment_intent_client_secret=private");
+  initial.find(n => n.props["aria-label"] === "Open menu").props.onClick();
+  const links = () => render().filter(n => n.props.href?.startsWith("/sign-in?"))
+    .map(n => new URL(n.props.href, "https://thegrainline.com").searchParams.get("redirect_url"));
+  assert.deepEqual(links(), ["/browse?q=oak&page=2", "/browse?q=oak&page=2"]);
+  pathname = "/checkout/success";
+  changeQuery("session_id=cs_a&session_ids=cs_b,cs_a&client_secret=private");
+  const receipt = "/checkout/success?session_id=cs_a&session_ids=cs_b";
+  assert.deepEqual(links(), [receipt, receipt]);
 });

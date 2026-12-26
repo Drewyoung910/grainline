@@ -9,6 +9,7 @@ import { preferredAutomaticShippingRate } from "@/lib/shippingQuoteState";
 import {
   SHIPPING_RATE_TOKEN_TTL_SECONDS,
   shippingRateExpiresAtIsTooFarFuture,
+  shippingServiceTitle,
 } from "@/lib/shippingRateBounds";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 
@@ -25,16 +26,15 @@ type QuoteRate = {
   expiresAt?: number;
 };
 
-// The signed rate name ends with an estimate like " (4d)"; the row shows the
-// estimate separately, so drop it from the name.
 function rateTitle(rate: SelectedShippingRate): string {
   if (rate.objectId === "pickup") return "Local pickup";
-  return rate.displayName.replace(/\s*\(\d+d\)$/u, "");
+  return shippingServiceTitle(rate);
 }
 
 type Props = {
   viewerId: string | null;
   quoteRevision?: number;
+  initialChoiceRequired?: boolean;
   sellerId: string;
   sellerDisplayName: string;
   address: ShippingAddress;
@@ -69,6 +69,7 @@ function toSelectedRate(r: QuoteRate): SelectedShippingRate {
 export default function ShippingRateSelector({
   viewerId,
   quoteRevision = 0,
+  initialChoiceRequired = false,
   sellerId,
   sellerDisplayName,
   address,
@@ -83,7 +84,7 @@ export default function ShippingRateSelector({
   const [errorMessage, setErrorMessage] = useState("Unable to get shipping rates. Check the address or try again before continuing.");
   const [warningMessage, setWarningMessage] = useState("");
   const [requestRevision, setRequestRevision] = useState(0);
-  const [hadSelection, setHadSelection] = useState(!!selectedRate);
+  const [hadSelection, setHadSelection] = useState(initialChoiceRequired || !!selectedRate);
   const selectedRateRef = useRef<SelectedShippingRate | null>(selectedRate);
 
   const quoteBodyStr = JSON.stringify(quoteBodyExtra ?? null);

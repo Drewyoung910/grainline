@@ -38,8 +38,14 @@ export async function readSellerOrderDetail(
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
   const orderId = normalizedOrderId(orderIdInput);
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT *
-      FROM public.grainline_order_seller_detail_v5(${actorUserId}, ${orderId})
+    SELECT d.*,
+      CASE WHEN d.label_status = 'PURCHASED' AND d.fulfillment_status IN ('SHIPPED', 'DELIVERED')
+        THEN COALESCE(public.grainline_order_seller_label_download(${actorUserId}, d.order_id)
+          ->> 'priorShipment' = 'true', false)
+        ELSE false END AS label_after_shipment
+      FROM public.grainline_order_seller_detail_v5(${actorUserId}, ${orderId}) AS d
   `);
-  return sellerOrderDetailFromRows(rows);
+  const detail = sellerOrderDetailFromRows(rows);
+  if (!detail) return null;
+  return { ...detail, labelAfterShipment: rows[0]?.label_after_shipment === true };
 }
