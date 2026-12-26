@@ -46,7 +46,10 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
         { status: HTTP_STATUS.CONFLICT },
       );
     case "refunded":
-      return privateJson({ error: "Refunded orders cannot be fulfilled." }, { status: 400 });
+      return privateJson(
+        { error: "Do not ship or hand over this order. Check the refund status and contact support if anything is unclear." },
+        { status: 400 },
+      );
     case "open_dispute":
       return privateJson(
         { error: "Resolve the open Stripe dispute before changing fulfillment." },

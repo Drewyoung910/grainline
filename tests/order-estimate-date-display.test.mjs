@@ -294,6 +294,17 @@ test("both participants see the pending full refund without premature fulfillmen
   }
 });
 
+test("a refund receipt alone does not establish how much was taken from the maker", async () => {
+  const fixture = order({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 500 });
+  const { html } = await detail("seller", fixture, null, {
+    amountCents: 500, currency: "usd", status: "succeeded",
+  });
+  assert.match(html, /Refund issued/);
+  assert.match(html, /\$5\.00/);
+  assert.doesNotMatch(html, /deducted from your Stripe balance/);
+  assert.match(html, /Check your Stripe balance/);
+});
+
 test("one successful refund cannot settle a different order amount", async () => {
   for (const kind of ["buyer", "seller"]) {
     for (const [local, provider] of [[5500, 1000], [1000, 5500]]) {

@@ -609,7 +609,7 @@ export default async function SellerOrderDetailPage({
                   ? "Stripe is still processing this refund. It is not final yet."
                   : sellerPrivate.manualStripeReconciliationNeeded
                   ? "This refund is recorded; staff may need to reconcile the connected-account transfer manually."
-                  : "This amount has been deducted from your Stripe balance."}
+                  : "Check your Stripe balance to see whether this refund affected your payout."}
               </p>
             </>
           )}
