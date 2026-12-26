@@ -23,6 +23,7 @@ type Props = {
   successTitle: string;
   successMessage: string;
   includeOrderField?: boolean;
+  showDeadline?: boolean;
 };
 
 function fieldClass() {
@@ -33,7 +34,10 @@ function formatDate(value: string | null) {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  return date.toLocaleString("en-US", {
+    month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+    timeZone: "UTC", timeZoneName: "short",
+  });
 }
 
 const DEFINITE_REJECTION_STATUSES = new Set([400, 401, 403, 413, 429]);
@@ -66,6 +70,7 @@ export default function SupportRequestForm({
   successTitle,
   successMessage,
   includeOrderField = true,
+  showDeadline = false,
 }: Props) {
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error" | "uncertain">("idle");
   const [error, setError] = useState("");
@@ -134,7 +139,7 @@ export default function SupportRequestForm({
     }
   }
 
-  const dueDate = formatDate(receipt?.slaDueAt ?? null);
+  const dueDate = showDeadline ? formatDate(receipt?.slaDueAt ?? null) : null;
 
   if (status === "success" && receipt) {
     return (

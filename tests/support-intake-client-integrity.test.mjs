@@ -19,7 +19,7 @@ function findButton(tree, type) {
     .find(Boolean);
 }
 
-function fixture(t, respond) {
+function fixture(t, respond, formProps = {}) {
   const slots = [];
   const cleanups = new Map();
   const effectDeps = new Map();
@@ -92,6 +92,7 @@ function fixture(t, respond) {
       submitLabel: "Send request",
       successTitle: "Request received",
       successMessage: "Recorded.",
+      ...formProps,
     });
   };
   const event = { preventDefault() {}, currentTarget: form };
@@ -120,6 +121,30 @@ test("accepts only the exact durable-intake receipt and closes same-tick duplica
   assert.match(result, /Request received/);
   assert.match(result, /request-123456/);
 });
+
+for (const [page, legal] of [["support", false], ["legal/data-request", true]]) {
+  test(`only data requests display the recorded deadline on /${page}`, async (t) => {
+    let props;
+    const Page = loadWithStubs(`src/app/${page}/page.tsx`, {
+      "@/components/SupportRequestForm": { default: input => { props = input; return null; } },
+      "next/link": { default: "a" },
+    }).default;
+    const html = renderToStaticMarkup(React.createElement(Page));
+    assert.equal(props.endpoint, legal ? "/api/legal/data-request" : "/api/support");
+    const f = fixture(t, () => Response.json({ ...RECEIPT, slaDueAt: "2027-01-03T00:20:00.000Z" }, { status: 202 }), props);
+    await f.send();
+    const receipt = renderToStaticMarkup(f.render());
+    assert.match(receipt, /request-123456/);
+    if (legal) {
+      assert.match(receipt, /Response deadline/);
+      assert.match(receipt, /January 3, 2027.*UTC/);
+    } else {
+      assert.doesNotMatch(receipt, /Response deadline|January|45 days/);
+      assert.match(html, /href="\/account\/orders"/);
+      assert.match(html, /does not open a Case or extend/i);
+    }
+  });
+}
 
 test("locks ambiguous outcomes until the person deliberately returns to the draft", async (t) => {
   const responses = [
