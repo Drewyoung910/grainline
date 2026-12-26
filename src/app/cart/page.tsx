@@ -1106,26 +1106,45 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       applyCheckoutAvailability(data);
 
-      // A lost reply may already be reflected in the account. Only retry
-      // missing options that still match the failed attempt in this browser.
-      function missing(saved: AnonymousCartItem[], account: CartItem[]) {
+      // Only a fresh account read after the attempt can confirm a lost reply.
+      // Retire that exact browser copy or a remount could undo a later removal.
+      let cleanupWarning: string | null = null;
+      function reconcile(saved: AnonymousCartItem[], account: CartItem[], phase: "before" | "after") {
         if (!Array.isArray(account)) throw new Error("We couldn't verify your cart.");
-        const present = new Set(account.map(item =>
-          anonymousCartLineKey(item.listing.id, item.selectedVariantOptionIds),
-        ));
-        const local = new Map(readAnonymousCartItems().map(item => [item.lineKey, item]));
-        return saved.filter(item => {
-          const current = local.get(item.lineKey);
-          return current && current.addedAt === item.addedAt
-            && current.quantity === item.quantity && !present.has(item.lineKey);
-        });
+        const present = new Map(account.map(item => [
+          anonymousCartLineKey(item.listing.id, item.selectedVariantOptionIds), item.quantity,
+        ] as const));
+        const current = readAnonymousCartItems();
+        const local = new Map(current.map(item => [item.lineKey, item]));
+        const missing: AnonymousCartItem[] = [];
+        const confirmed = new Set<AnonymousCartItem>();
+        // Adding a sibling option refreshes this display limit for every option.
+        const selection = (row: AnonymousCartItem) => JSON.stringify({ ...row.snapshot, maxQuantity: undefined });
+        for (const item of saved) {
+          const copy = local.get(item.lineKey);
+          if (!copy || copy.addedAt !== item.addedAt || copy.quantity !== item.quantity
+            || selection(copy) !== selection(item)) continue;
+          if (!present.has(item.lineKey)) {
+            missing.push(item);
+          } else if (phase === "after" && viewerId && item.addedAt > 0
+            && present.get(item.lineKey) === item.quantity) {
+            confirmed.add(copy);
+          }
+        }
+        if (confirmed.size) {
+          const keep = current.filter(item => !confirmed.has(item));
+          if (!(keep.length ? writeAnonymousCartItems(keep) : clearAnonymousCart())) {
+            cleanupWarning = "We couldn't clear restored items from this browser.";
+          }
+        }
+        return { missing, confirmed: confirmed.size };
       }
       const previous = pendingRestoreRef.current;
       const requested = previous?.retry ?? retry;
-      const toRestore = requested ? missing(requested, data.items) : anonymousItems;
+      const toRestore = requested ? reconcile(requested, data.items, "after").missing : anonymousItems;
       if (previous) {
         pendingRestoreRef.current = toRestore.length ? { ...previous, retry: toRestore } : null;
-        if (mode === "refresh") setError(pendingRestoreRef.current);
+        if (mode === "refresh" || cleanupWarning) setError(pendingRestoreRef.current ?? cleanupWarning);
       }
       // Refreshing after removal or payment must never add that line back.
       if (mode === "restore" && toRestore.length > 0) {
@@ -1139,7 +1158,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         // Verification can itself fail. Keep only the uncertain lines from
         // this attempt, even if more items arrive in the browser meanwhile.
         const message = mergeResult.errors[0] ?? "Saved cart items could not be restored right now.";
-        const uncertain = mergeResult.retryableFailure ? missing(mergeResult.remainingItems, data.items) : [];
+        const uncertain = mergeResult.retryableFailure ? reconcile(mergeResult.remainingItems, data.items, "before").missing : [];
         pendingRestoreRef.current = uncertain.length ? { message, retry: uncertain } : null;
         const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
         if (!refreshed.ok) {
@@ -1149,9 +1168,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         const refreshedData = await refreshed.json();
         if (isStale()) return;
         if (mergeResult.retryableFailure) {
-          const pending = missing(uncertain, refreshedData.items);
+          const { missing: pending, confirmed } = reconcile(uncertain, refreshedData.items, "after");
           pendingRestoreRef.current = pending.length ? { message, retry: pending } : null;
-          setError(pendingRestoreRef.current ?? message);
+          const verified = confirmed > 0 && confirmed === mergeResult.remainingItems.length
+            && !mergeResult.rejectedCount && !mergeResult.adjusted;
+          setError(pendingRestoreRef.current ?? cleanupWarning ?? (verified ? null : message));
         } else if (mergeResult.rejectedCount > 0) {
           setError(mergeResult.errors.join(" "));
         } else if (mergeResult.adjusted) {

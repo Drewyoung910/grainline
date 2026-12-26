@@ -462,6 +462,128 @@ test("refreshing after removal or payment cannot recreate a guest line whose res
   assert.equal(f.calls.filter(([name]) => name === "fetch").length, 3);
 });
 
+for (const delay of [false, true]) {
+  test("an observed guest restore stays removed on remount" + (delay ? " after a lost verification" : ""), async () => {
+    const oak = { listingId: "oak", lineKey: "oak:", quantity: 2, addedAt: 42, snapshot: { title: "Oak" } };
+    let local = [oak], account = [], reads = 0;
+    const sends = [];
+    const mount = () => cartLoadFixture(() => {
+      if (++reads === 2 && delay) throw new Error("Offline");
+      return { ok: true, json: async () => ({ items: account }) };
+    }, {
+      readAnonymousCartItems: () => local,
+      clearAnonymousCart: () => { local = []; return true; },
+      mergeAnonymousCartIntoAccount: async (_viewer, sent) => {
+        sends.push(sent);
+        account = [{ listing: { id: "oak" }, quantity: 2 }];
+        return { retryableFailure: true, remainingItems: sent, errors: ["Reply lost"] };
+      },
+    });
+    const first = mount();
+    await first.load("restore");
+    if (delay) {
+      assert.deepEqual(local, [oak]);
+      await first.load();
+    }
+    assert.equal(first.calls.filter(([k]) => k === "error").at(-1)[1], null, "verified items need no warning");
+    account = [];
+    await first.load();
+    await mount().load("restore");
+    assert.deepEqual(sends, [[oak]]);
+    assert.deepEqual(local, []);
+  });
+}
+
+test("a confirming read retains changed, unrequested and unconfirmed browser choices", async () => {
+  const guest = (id) => ({
+    listingId: id, lineKey: id + ":", quantity: 2, addedAt: 42, snapshot: { title: id },
+  });
+  const saved = ["confirmed", "replaced", "edited", "snapshot", "other", "missing"].map(guest);
+  const expected = [
+    { ...saved[1], addedAt: 44 }, { ...saved[2], quantity: 3 },
+    { ...saved[3], snapshot: { title: "New" } }, saved[4], saved[5], guest("new"),
+  ];
+  let local = saved, items = [];
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items }) }), {
+    readAnonymousCartItems: () => local,
+    writeAnonymousCartItems: remaining => { local = remaining; return true; },
+    mergeAnonymousCartIntoAccount: async () => {
+      local = [saved[0], ...expected];
+      items = local.filter(x => x.listingId !== "missing").map(x => ({
+        listing: { id: x.listingId }, quantity: x.listingId === "other" ? 1 : 2,
+      }));
+      return { retryableFailure: true, remainingItems: saved, errors: ["Reply lost"] };
+    },
+  });
+  await f.load("restore");
+  assert.deepEqual(local, expected);
+  assert.deepEqual(f.calls.filter(([k]) => k === "error").at(-1)[1].retry, [saved[5]]);
+});
+
+test("retry leaves a replaced guest snapshot alone even if the quantity returns to its old value", async () => {
+  const initial = { listingId: "oak", lineKey: "oak:", quantity: 2, addedAt: 42, snapshot: { priceCents: 500 } };
+  let local = [initial], attempts = 0;
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items: [] }) }), {
+    readAnonymousCartItems: () => local,
+    mergeAnonymousCartIntoAccount: async () => {
+      attempts++;
+      return { retryableFailure: true, remainingItems: [initial], errors: ["Reply lost"] };
+    },
+  });
+  await f.load("restore");
+  const retry = f.calls.filter(([k]) => k === "error").at(-1)[1].retry;
+  local = [{ ...initial, snapshot: { priceCents: 550 } }];
+  await f.load("restore", retry);
+  assert.equal(attempts, 1);
+  assert.equal(local[0].snapshot.priceCents, 550);
+});
+
+for (const confirmed of [true, false]) {
+  test("adding a different option keeps the first option's " + (confirmed ? "confirmation" : "retry"), async () => {
+    const { addAnonymousCartItem, readAnonymousCartItems, writeAnonymousCartItems } = await import("../src/lib/anonymousCart.ts");
+    let raw = null;
+    const storage = { getItem: () => raw, setItem: (_key, value) => { raw = value; } };
+    const add = (option, maxQuantity) => addAnonymousCartItem({
+      listingId: "piece", selectedVariantOptionIds: [option], quantity: 1,
+      snapshot: { title: "Desk", sellerId: "maker", sellerName: "Shop", priceCents: 1000, maxQuantity },
+    }, storage);
+    assert.ok(add("oak", 5).ok);
+    let items = [];
+    const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items }) }), {
+      readAnonymousCartItems: () => readAnonymousCartItems(storage),
+      writeAnonymousCartItems: rows => writeAnonymousCartItems(rows, storage),
+      mergeAnonymousCartIntoAccount: async (_viewer, sent) => {
+        assert.ok(add("ash", 4).ok);
+        if (confirmed) items = [{ listing: { id: "piece" }, selectedVariantOptionIds: ["oak"], quantity: 1 }];
+        return { retryableFailure: true, remainingItems: sent, errors: ["Reply lost"] };
+      },
+    });
+    await f.load("restore");
+    const local = readAnonymousCartItems(storage);
+    assert.deepEqual(local.map(item => item.lineKey), confirmed ? ["piece:ash"] : ["piece:oak", "piece:ash"]);
+    assert.ok(local.every(item => item.snapshot.maxQuantity === 4));
+    const alert = f.calls.filter(([k]) => k === "error").at(-1)[1];
+    if (confirmed) assert.equal(alert, null);
+    else assert.deepEqual(alert.retry?.map(x => x.lineKey), ["piece:oak"]);
+  });
+}
+
+test("an unavailable browser store warns without proposing another confirmed add", async () => {
+  const saved = [{ listingId: "oak", lineKey: "oak:", quantity: 2, addedAt: 42, snapshot: { title: "Oak" } }];
+  let items = [];
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items }) }), {
+    readAnonymousCartItems: () => saved,
+    clearAnonymousCart: () => false,
+    mergeAnonymousCartIntoAccount: async () => {
+      items = [{ listing: { id: "oak" }, quantity: 2 }];
+      return { retryableFailure: true, remainingItems: saved, errors: ["Reply lost"] };
+    },
+  });
+  await f.load("restore");
+  assert.match(f.calls.filter(([k]) => k === "error").at(-1)[1], /couldn't clear restored items/);
+  assert.deepEqual(f.calls.filter(([k]) => k === "items").at(-1)[1], items);
+});
+
 test("signed-out refresh still displays the saved browser cart", async () => {
   const saved = [{ id: "saved-line" }];
   const f = cartLoadFixture(() => ({ status: 401 }), { readAnonymousCartItems: () => saved });
