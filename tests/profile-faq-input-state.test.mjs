@@ -460,6 +460,23 @@ for (const [name, label] of [
   });
 }
 
+test("multipart profile fields retain the last line of the bio, story and all three policies", async () => {
+  const f = await fixture(), form = new FormData();
+  form.set("displayName", "Oak");
+  const short = "Oak\n".repeat(100) + "x".repeat(97) + "END";
+  const long = "Oak\n".repeat(100) + "x".repeat(1597) + "END";
+  const fields = { bio: short, storyBody: long, shippingPolicy: long, returnPolicy: long, customOrderPolicy: long };
+  for (const [name, text] of Object.entries(fields)) form.set(name, text);
+  const submitted = await new Response(form).formData();
+  assert.equal(submitted.get("returnPolicy").length, 2100);
+  assert.deepEqual(await f.form.props.action(null, submitted), { ok: true });
+  for (const [name, text] of Object.entries(fields)) assert.equal(f.profileInputs[0][name], text, name);
+
+  form.set("customOrderPolicy", long + "!");
+  assert.equal((await f.form.props.action(null, await new Response(form).formData())).ok, false);
+  assert.equal(f.profileInputs.length, 1);
+});
+
 test("the Profile form refuses a normalized tagline over 140 and accepts the exact boundary", async () => {
   const f = await fixture();
   const form = new FormData();

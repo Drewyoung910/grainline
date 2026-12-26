@@ -1,7 +1,7 @@
 import type { Category } from "@prisma/client";
 import { CATEGORY_VALUES } from "./categories.ts";
 import { parseJsonArrayField } from "./formJson.ts";
-import { sanitizeRichText, sanitizeText } from "./sanitize.ts";
+import { normalizeFormLineBreaks, sanitizeRichText, sanitizeText } from "./sanitize.ts";
 import { codePointLength } from "./textLength.ts";
 import { MAX_MANUAL_STOCK_QUANTITY } from "./stockMutationState.ts";
 import { DEFAULT_MAX_TAGS, normalizeTags } from "./tags.ts";
@@ -16,9 +16,9 @@ export function listingTextInput(
   { includeMetaDescription = true } = {},
 ): Result<{ title: string; description: string; metaDescription: string | null }> {
   const title = sanitizeText(String(form.get("title") ?? "").trim());
-  const description = sanitizeRichText(String(form.get("description") ?? "").trim());
+  const description = sanitizeRichText(normalizeFormLineBreaks(String(form.get("description") ?? "")).trim());
   const metaDescription = includeMetaDescription
-    ? sanitizeText(String(form.get("metaDescription") ?? "").trim()) || null
+    ? sanitizeText(normalizeFormLineBreaks(String(form.get("metaDescription") ?? "")).trim()) || null
     : null;
   for (const [label, value, limit] of [
     ["Title", title, 150],

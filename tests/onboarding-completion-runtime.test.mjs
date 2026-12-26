@@ -170,6 +170,21 @@ test("a stale earlier-step save fails before mutating profile data", async () =>
   ]);
 });
 
+test("shop setup saves both full-length policies through multipart FormData", async () => {
+  const f = setup({ step: 2 }), form = new FormData();
+  const text = "line\n".repeat(100) + "x".repeat(1497) + "END";
+  form.set("returnPolicy", text);
+  form.set("shippingPolicy", text);
+  form.set("customOrderPolicy", text + "!");
+  const submitted = await new Response(form).formData();
+  assert.equal(submitted.get("shippingPolicy").length, 2100);
+  assert.deepEqual(await f.actions.saveStep2(submitted, "seller"), { ok: true });
+  const saved = f.calls.find(row => row.kind === "step-two").input;
+  assert.equal(saved.returnPolicy, text);
+  assert.equal(saved.shippingPolicy, text);
+  assert.equal(Object.hasOwn(saved, "customOrderPolicy"), false);
+});
+
 test("step two cannot be invoked directly before the profile step", async () => {
   const { actions, calls } = setup({ step: 1 });
   const result = await actions.saveStep2(new FormData(), "seller");

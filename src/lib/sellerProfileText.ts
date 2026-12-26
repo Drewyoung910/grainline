@@ -1,4 +1,4 @@
-import { sanitizeRichText, sanitizeText, truncateText } from "./sanitize";
+import { normalizeFormLineBreaks, sanitizeRichText, sanitizeText, truncateText } from "./sanitize";
 
 export const SELLER_PROFILE_TEXT_LIMITS = {
   bio: 500,
@@ -22,7 +22,7 @@ export function readSellerTagline(form: FormData) {
 
 function sanitizedProfileText(value: FormDataEntryValue | null | undefined) {
   const raw = typeof value === "string" ? value.trim() : "";
-  return raw ? sanitizeRichText(raw) || null : null;
+  return raw ? sanitizeRichText(normalizeFormLineBreaks(raw)) || null : null;
 }
 
 export function cleanSellerProfileRichText(

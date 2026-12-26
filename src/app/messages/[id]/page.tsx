@@ -33,7 +33,7 @@ import BlockReportButton from "@/components/BlockReportButton";
 import MessageThreadBackLink from "@/components/MessageThreadBackLink";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { messagingUnavailableReason } from "@/lib/messageRecipientState";
-import { sanitizeText } from "@/lib/sanitize";
+import { normalizeFormLineBreaks, sanitizeText } from "@/lib/sanitize";
 import { codePointLength } from "@/lib/textLength";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -221,7 +221,7 @@ export default async function ThreadPage({
     const { success: rlOk } = await safeRateLimit(messageRatelimit, me.id);
     if (!rlOk) return { ok: false, error: "You're sending messages too quickly. Please wait a moment." };
 
-    const rawBody = String(formData.get("body") ?? "").trim();
+    const rawBody = normalizeFormLineBreaks(String(formData.get("body") ?? "")).trim();
     // Never shorten a message silently: say so and let the sender trim it.
     if (codePointLength(rawBody) > 2000) {
       return { ok: false, error: "Messages can be up to 2,000 characters. Please shorten it and try again." };

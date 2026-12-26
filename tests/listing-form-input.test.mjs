@@ -186,6 +186,25 @@ test("private custom listing creation shares category and inventory transport va
   assert.doesNotMatch(source, /parseInt\(String\(formData\.get\("stockQuantity"\)/u);
 });
 
+test("listing descriptions use textarea line endings after a multipart round trip", async () => {
+  const meta = "Oak\n".repeat(30) + "x".repeat(37) + "END";
+  for (const size of [2000, 4998, 5000, 5001]) {
+    const description = "Oak\n".repeat(100) + "x".repeat(size - 403) + "END";
+    const fields = form([["description", description], ["metaDescription", meta]]);
+    const submitted = await new Response(fields).formData();
+    assert.equal(submitted.get("description").length, size + 100);
+    const parsed = listingTextInput(submitted);
+    if (size > 5000) {
+      assert.equal(parsed.ok, false);
+      assert.match(parsed.error, /Description/);
+    } else {
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.value.description, description);
+      assert.equal(parsed.value.metaDescription, meta);
+    }
+  }
+});
+
 test("listing text keeps full code points, optional clears and existing sanitization", () => {
   const title = "🪵".repeat(150);
   const fields = form([["title", title], ["description", " <b>Oak</b> "], ["metaDescription", " "]]);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
-import { normalizeUserText, sanitizeText } from "../src/lib/sanitize.ts";
+import { normalizeFormLineBreaks, normalizeUserText, sanitizeText } from "../src/lib/sanitize.ts";
 import { htmlToText } from "../src/lib/emailText.ts";
 import { codePointLength } from "../src/lib/textLength.ts";
 import { parsePendingPrivateMessageAttachments } from "../src/lib/privateMessageAttachmentInput.ts";
@@ -631,7 +631,7 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@/lib/messageInputState": { messageRouteId },
     "@/lib/textLength": { codePointLength },
     "@/lib/profanity": { containsProfanity: () => ({ flagged: false }) },
-    "@/lib/sanitize": { sanitizeText },
+    "@/lib/sanitize": { normalizeFormLineBreaks, sanitizeText },
     "@/lib/privateMessageAttachmentInput": { parsePendingPrivateMessageAttachments },
     "@/lib/privateMessageAttachments": {
       privateMessageAttachmentsEnabled: () => true,
@@ -724,6 +724,23 @@ test("the composer warns an unanswered send may already be saved, even if now of
     assert.match(copy, /confirm/i);
     assert.match(copy, /check the conversation/i);
   }
+});
+
+test("multipart messages count each textarea newline once before checking and saving", async () => {
+  const f = await serverArchiveFixture();
+  const form = new FormData();
+  const body = "😀\n".repeat(100) + "x".repeat(1797) + "END";
+  form.set("body", body + "!");
+  const tooLong = await f.send(null, await new Response(form).formData());
+  assert.equal(tooLong.ok, false);
+  assert.match(tooLong.error, /2,000/);
+  assert.deepEqual(f.sends, []);
+
+  form.set("body", body);
+  const submitted = await new Response(form).formData();
+  assert.equal(codePointLength(submitted.get("body")), 2100);
+  assert.equal((await f.send(null, submitted)).ok, true);
+  assert.deepEqual(f.sends, [body]);
 });
 
 test("ordinary messages save visible plain text and keep the original ampersand", async () => {
