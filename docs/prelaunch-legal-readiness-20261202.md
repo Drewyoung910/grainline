@@ -178,6 +178,8 @@ Closure evidence:
   and security owner;
 - end-to-end deletion/export proof covering Clerk, Stripe limits, R2, legacy UploadThing, Resend,
   Sentry, OpenAI, Upstash, Neon, backups, logs, and legal holds;
+- counsel review of Privacy §4.9 for administrator access to a named shop’s retained view totals
+  and activity dates, including whether §12 requires advance notice before the report is released;
 - precise-location consent and revocation proof;
 - state-law request identity verification, appeal, authorized-agent, and response-SLA runbook;
 - incident matrix using current deadlines by affected jurisdiction, plus insurer and provider notice

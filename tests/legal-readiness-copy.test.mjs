@@ -61,8 +61,16 @@ test("the legal release blocker remains explicit until a new package ships", asy
   ]);
 
   assert.match(terms, /Last Updated: December 2, 2026/);
-  assert.match(privacy, /Last Updated: December 14, 2026/);
+  assert.match(privacy, /Last Updated: December 26, 2026/);
   assert.match(version, /CURRENT_TERMS_VERSION = "2026-06-14"/);
   assert.match(readiness, /Accepted legal version does not identify the displayed text/);
   assert.match(readiness, /Do not change\s+only the TypeScript constant/);
+});
+
+test("Privacy 4.9 separates other makers from authorized administrators", async () => {
+  const privacy = (await read("src/app/privacy/page.tsx")).replace(/\s+/g, " ");
+  const section = privacy.split("4.9 Data Visible Between Sellers")[1]?.split("</section>")[0];
+  assert.match(section, /Detailed seller analytics .* are not shown to other Makers\./);
+  assert.match(section, /Authorized Grainline administrators can see a shop&apos;s view totals and activity dates/);
+  assert.doesNotMatch(section, /visible only to the individual Maker/);
 });
