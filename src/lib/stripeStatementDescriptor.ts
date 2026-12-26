@@ -12,5 +12,7 @@ export function stripeStatementDescriptorSuffix(displayName: string | null | und
     .slice(0, MAX_STATEMENT_DESCRIPTOR_SUFFIX_LENGTH)
     .trim();
 
-  return normalized || DEFAULT_STATEMENT_DESCRIPTOR_SUFFIX;
+  // Stripe needs at least one letter here. A shop called "1776" would otherwise
+  // send digits only, which Stripe can refuse at checkout.
+  return /[A-Z]/.test(normalized) ? normalized : DEFAULT_STATEMENT_DESCRIPTOR_SUFFIX;
 }

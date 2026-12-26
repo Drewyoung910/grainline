@@ -537,6 +537,11 @@ export async function unbanUser({ userId, adminId, reason }: {
     limit: 1,
   })
   const capabilityBanMetadata = readBanAuditMetadata(latestBanForCapability?.metadata)
+  if (sellerRestore && capabilityBanMetadata.previousSellerProfile) {
+    // The ban forced vacation on. Stripe decides whether the shop can take payments,
+    // but vacation is the maker's own choice, so put back what they had.
+    sellerRestore.vacationMode = capabilityBanMetadata.previousSellerProfile.vacationMode
+  }
   if (seller && !seller.stripeAccountId) {
     // No Stripe account to read, and the ban forced vacation on. Put back what the
     // maker had, or they stay hidden with no sign of why.

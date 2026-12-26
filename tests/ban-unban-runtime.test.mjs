@@ -12,6 +12,7 @@ function fixture({
   seller = { id: "seller", stripeAccountId: null, chargesEnabled: false, vacationMode: true },
   banMetadata = {},
   stripeFails = false,
+  stripeAccount = { charges_enabled: true, details_submitted: true, requirements: {} },
 } = {}) {
   const state = { transactions: 0, transitions: [], commissionRestores: [], audits: [] };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -36,7 +37,7 @@ function fixture({
         accounts: {
           retrieve: async () => {
             if (stripeFails) throw new Error("stripe down");
-            return { charges_enabled: true, details_submitted: true, requirements: {} };
+            return stripeAccount;
           },
         },
       },
@@ -175,4 +176,46 @@ test("a manual unban reopens the commission requests the ban closed", async () =
   assert.equal(capabilityId, "commission-capability");
   assert.equal(targetUserId, "user");
   assert.deepEqual(previousRequests, [{ id: "commission", status: "OPEN" }]);
+});
+
+const paidSeller = { id: "seller", stripeAccountId: "acct_1", chargesEnabled: false, vacationMode: true };
+
+test("a maker with Stripe who chose vacation before the ban stays on vacation after an unban", async () => {
+  const subject = fixture({
+    seller: paidSeller,
+    banMetadata: {
+      previousSellerProfile: { id: "seller", chargesEnabled: true, vacationMode: true },
+    },
+  });
+  await subject.unban();
+  assert.equal(subject.state.transitions[0].next.chargesEnabled, true);
+  assert.equal(subject.state.transitions[0].next.vacationMode, true);
+});
+
+test("a maker whose Stripe account is paused is not put on a vacation they never chose", async () => {
+  const subject = fixture({
+    seller: paidSeller,
+    stripeAccount: { charges_enabled: false, details_submitted: true, requirements: {} },
+    banMetadata: {
+      previousSellerProfile: { id: "seller", chargesEnabled: true, vacationMode: false },
+    },
+  });
+  await subject.unban();
+  assert.equal(subject.state.transitions[0].next.chargesEnabled, false);
+  assert.equal(subject.state.transitions[0].next.vacationMode, false);
+});
+
+test("an old ban with no saved vacation setting still follows Stripe", async () => {
+  const open = fixture({ seller: paidSeller });
+  await open.unban();
+  assert.equal(open.state.transitions[0].next.chargesEnabled, true);
+  assert.equal(open.state.transitions[0].next.vacationMode, false);
+
+  const paused = fixture({
+    seller: paidSeller,
+    stripeAccount: { charges_enabled: false, details_submitted: true, requirements: {} },
+  });
+  await paused.unban();
+  assert.equal(paused.state.transitions[0].next.chargesEnabled, false);
+  assert.equal(paused.state.transitions[0].next.vacationMode, true);
 });
