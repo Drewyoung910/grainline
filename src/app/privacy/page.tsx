@@ -35,7 +35,7 @@ export default function PrivacyPage() {
 
       {/* Header */}
       <div className="mb-10">
-        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 14, 2026" />
+        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 26, 2026" />
 
         <div className="mt-8 max-w-3xl rounded-lg border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed March 30, 2026. This document
@@ -509,8 +509,9 @@ export default function PrivacyPage() {
             express interest in a Commission Request); your follower count (publicly visible on your
             profile); and your shop&apos;s reviews, ratings, and active listings (publicly visible).
             Additionally, if you purchase from another Maker, your name and review will be visible to
-            that Maker. Detailed seller analytics (views, clicks, conversion data) are visible only
-            to the individual Maker.
+            that Maker. Detailed seller analytics (views, clicks, conversion data) are not shown
+            to other Makers. Authorized Grainline administrators can see a shop&apos;s view totals
+            and activity dates to support Makers and run the Platform.
           </p>
         </section>
 
