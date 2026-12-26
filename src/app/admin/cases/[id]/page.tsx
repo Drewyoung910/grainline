@@ -1,11 +1,12 @@
 // src/app/admin/cases/[id]/page.tsx
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { staffReviewNavigation, type StaffReviewParams } from "@/lib/staffReviewNavigation";
 import CaseResolutionPanel from "@/components/CaseResolutionPanel";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
-import CaseMessageHistoryNav from "@/components/CaseMessageHistoryNav";
+import CaseMessageHistoryNav, { CaseMessageHistoryStart } from "@/components/CaseMessageHistoryNav";
 import LocalDate from "@/components/LocalDate";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -35,9 +36,9 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-xl border border-neutral-200 bg-white">
+    <section id={id} className="scroll-mt-28 rounded-xl border border-neutral-200 bg-white">
       <div className="border-b border-neutral-100 px-5 py-3">
         <h2 className="text-sm font-semibold text-neutral-700">{title}</h2>
       </div>
@@ -92,11 +93,12 @@ export default async function AdminCaseDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ caseBefore?: string | string[] }>;
+  searchParams: Promise<StaffReviewParams & { caseBefore?: string | string[] }>;
 }) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
-  const [{ id }, { caseBefore }] = await Promise.all([params, searchParams]);
+  const [{ id }, { caseBefore, ...queue }] = await Promise.all([params, searchParams]);
+  const { origin, queueHref, queueLabel } = staffReviewNavigation(queue, "cases");
   if (!/^[A-Za-z0-9._:-]{1,191}$/.test(id)) notFound();
 
   const visibleCase = await getVisibleCaseById({
@@ -149,11 +151,12 @@ export default async function AdminCaseDetailPage({
   const canRestoreRefundStock = refundMayRestoreStock(caseRecord.order);
 
   const deadline = fmtDeadline(caseRecord.sellerRespondBy);
+  const threadHref = `/admin/cases/${encodeURIComponent(caseRecord.id)}${origin}`;
 
   return (
     <div className="max-w-4xl space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="font-display text-2xl font-semibold">
@@ -167,10 +170,10 @@ export default async function AdminCaseDetailPage({
           </p>
         </div>
         <Link
-          href="/admin/cases"
+          href={queueHref}
           className="shrink-0 whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
         >
-          ← All cases
+          ← {queueLabel}
         </Link>
       </div>
 
@@ -196,7 +199,7 @@ export default async function AdminCaseDetailPage({
               label="Order ID"
               value={
                 <Link
-                  href={`/admin/orders/${caseRecord.order.id}`}
+                  href={`/admin/orders/${encodeURIComponent(caseRecord.order.id)}${origin}`}
                   className="font-mono font-medium text-[#2C1F1A] hover:underline"
                 >
                   #{caseRecord.order.id.slice(-8)}
@@ -258,7 +261,12 @@ export default async function AdminCaseDetailPage({
       </Section>
 
       {/* Message thread */}
-      <Section title="Case Thread">
+      <Section id="case-thread" title="Case Thread">
+        <CaseMessageHistoryStart
+          baseHref={threadHref}
+          isHistoricalPage={caseMessageHistory.isHistoricalPage}
+          messageCount={caseMessageHistory.messages.length}
+        />
         {caseMessageHistory.messages.length === 0 ? (
           caseMessageHistory.isHistoricalPage ? (
             <p className="text-sm text-neutral-500">No older messages found.</p>
@@ -275,7 +283,11 @@ export default async function AdminCaseDetailPage({
                 sellerId: caseRecord.sellerId,
               });
               return (
-                <li key={msg.id} className="py-3 space-y-1">
+                <li
+                    key={msg.id}
+                    id={!caseMessageHistory.isHistoricalPage && msg === caseMessageHistory.messages.at(-1) ? "case-latest-message" : undefined}
+                    className="scroll-mt-28 py-3 space-y-1"
+                  >
                   <div className="flex items-center gap-2 text-xs text-neutral-500">
                     <span
                       className={`font-medium ${
@@ -302,7 +314,8 @@ export default async function AdminCaseDetailPage({
           </ul>
         )}
         <CaseMessageHistoryNav
-          baseHref={`/admin/cases/${caseRecord.id}`}
+          anchor="#case-thread"
+          baseHref={threadHref}
           olderCursor={caseMessageHistory.olderCursor}
           isHistoricalPage={caseMessageHistory.isHistoricalPage}
         />
@@ -321,7 +334,7 @@ export default async function AdminCaseDetailPage({
             </p>
             <CaseReplyBox
               key={caseRecord.id}
-              threadHref={`/admin/cases/${caseRecord.id}`}
+              threadHref={threadHref}
               caseId={caseRecord.id}
               attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
             />
@@ -337,6 +350,7 @@ export default async function AdminCaseDetailPage({
             Stripe.
           </p>
           <CaseResolutionPanel
+            queueHref={queueHref}
             caseId={caseRecord.id}
             currency={currency}
             orderTotalCents={orderTotalCents(caseRecord.order)}

@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { CaseStatus } from "@prisma/client";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
-import { caseStatusLabel } from "@/lib/caseLabels";
+import { CASE_STATUS_LABELS, caseStatusFilter, caseStatusLabel } from "@/lib/caseLabels";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { redirect } from "next/navigation";
 import { getStaffCaseQueue } from "@/lib/caseStaffQueueAuthority";
@@ -12,14 +12,7 @@ import { ChevronRight } from "@/components/icons";
 
 const PAGE_SIZE = 25;
 
-const VALID_STATUSES: CaseStatus[] = [
-  "OPEN",
-  "IN_DISCUSSION",
-  "PENDING_CLOSE",
-  "UNDER_REVIEW",
-  "RESOLVED",
-  "CLOSED",
-];
+const VALID_STATUSES = Object.keys(CASE_STATUS_LABELS) as CaseStatus[];
 
 const REASON_LABELS: Record<string, string> = {
   NOT_RECEIVED: "Item not received",
@@ -62,17 +55,14 @@ function CaseStatusBadge({ status }: { status: CaseStatus }) {
 export default async function AdminCasesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; status?: string }>;
+  searchParams: Promise<{ page?: string; status?: string | string[] }>;
 }) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
   const { page: pageParam, status: statusParam } = await searchParams;
   const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
 
-  const statusFilter =
-    statusParam && VALID_STATUSES.includes(statusParam as CaseStatus)
-      ? (statusParam as CaseStatus)
-      : undefined;
+  const statusFilter = caseStatusFilter(statusParam);
 
   const queue = await getStaffCaseQueue({
     actorUserId: staff.id,
@@ -88,6 +78,8 @@ export default async function AdminCasesPage({
   // terminal queue also sorts by resolution date, so its last page differs.
   const activeFilter = statusFilter && statusFilter !== "CLOSED" && statusFilter !== "RESOLVED";
   const lastPage = Math.min(totalPages, 1000);
+  const origin = new URLSearchParams({ casePage: String(safePage) });
+  if (statusFilter) origin.set("status", statusFilter);
   const cases = queue.cases;
   const nowMs = Date.now();
 
@@ -217,7 +209,7 @@ export default async function AdminCasesPage({
                     </td>
                     <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                       <Link
-                        href={`/admin/cases/${c.id}`}
+                        href={`/admin/cases/${encodeURIComponent(c.id)}?${origin.toString()}`}
                         className="group inline-flex items-center gap-1 py-1.5 font-medium text-[#2C1F1A] hover:underline text-xs whitespace-nowrap"
                       >
                         View

@@ -7,6 +7,7 @@ import * as totals from "../src/lib/orderTotals.ts";
 import * as refunds from "../src/lib/refundRouteState.ts";
 import * as eventLabels from "../src/lib/orderPaymentEventLabels.ts";
 import * as caseLabels from "../src/lib/caseLabels.ts";
+import * as navigation from "../src/lib/staffReviewNavigation.ts";
 import * as fulfillment from "../src/lib/fulfillmentLabels.ts";
 
 const at = new Date("2026-11-05T12:00:00Z");
@@ -15,7 +16,7 @@ const first = {
   eventType: "REFUND", status: "succeeded", amountCents: 300, currency: "usd", createdAt: at,
 };
 const recorded = { sellerRefundState: "RECORDED", sellerRefundId: "re_first", sellerRefundAmountCents: 300 };
-const partial = { resolution: "REFUND_PARTIAL", refundAmountCents: 300 };
+const partial = { id: "case", resolution: "REFUND_PARTIAL", refundAmountCents: 300 };
 
 async function render(refund, events, decision = null) {
   const order = {
@@ -38,9 +39,10 @@ async function render(refund, events, decision = null) {
     "@/lib/refundRouteState": refunds,
     "@/lib/orderPaymentEventLabels": eventLabels,
     "@/lib/caseLabels": caseLabels,
+    "@/lib/staffReviewNavigation": navigation,
     "@/lib/fulfillmentLabels": fulfillment,
   });
-  const tree = await page.default({ params: Promise.resolve({ id: order.id }) });
+  const tree = await page.default({ params: Promise.resolve({ id: order.id }), searchParams: Promise.resolve({}) });
   const text = renderToStaticMarkup(tree).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   const [summary, history] = text.split("Stripe Payment Events");
   assert.match(summary, /Total \$11\.50/);

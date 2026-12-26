@@ -132,7 +132,7 @@ export default async function AllOrdersPage({
                       </td>
                       <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                         <Link
-                          href={`/admin/orders/${order.id}`}
+                          href={`/admin/orders/${encodeURIComponent(order.id)}?orderPage=${safePage}`}
                           className="group inline-flex items-center gap-1 py-1.5 font-medium text-[#2C1F1A] hover:underline text-xs whitespace-nowrap"
                         >
                           View

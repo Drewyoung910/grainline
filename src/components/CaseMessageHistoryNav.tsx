@@ -52,7 +52,7 @@ export default function CaseMessageHistoryNav({
       ) : null}
       {olderCursor ? (
         <Link
-          href={`${baseHref}?caseBefore=${encodeURIComponent(olderCursor)}${anchor}`}
+          href={`${baseHref}${baseHref.includes("?") ? "&" : "?"}caseBefore=${encodeURIComponent(olderCursor)}${anchor}`}
           className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
         >
           View older messages

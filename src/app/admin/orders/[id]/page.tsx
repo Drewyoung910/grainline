@@ -1,6 +1,7 @@
 import LocalDate from "@/components/LocalDate";
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { staffReviewNavigation, type StaffReviewParams } from "@/lib/staffReviewNavigation";
 import AdminOrderActions from "./AdminOrderActions";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { latestRefundLedgerEvent } from "@/lib/refundRouteState";
@@ -51,12 +52,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 export default async function AdminOrderDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<StaffReviewParams>;
 }) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
-  const { id } = await params;
+  const [{ id }, queue] = await Promise.all([params, searchParams]);
+  const { origin, queueHref, queueLabel } = staffReviewNavigation(queue, "orders");
   if (!/^[A-Za-z0-9._:-]{1,191}$/.test(id)) notFound();
 
   const order = await readStaffOrderDetail(
@@ -104,7 +108,7 @@ export default async function AdminOrderDetailPage({
   return (
     <div className="max-w-4xl space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="font-display text-2xl font-semibold">
@@ -122,13 +126,18 @@ export default async function AdminOrderDetailPage({
               {fulfillmentStatusLabel(order.fulfillmentStatus)}
             </span>
             {order.fulfillmentMethod && ` · ${order.fulfillmentMethod}`}
+            {caseRecord && (
+              <Link className="ml-2 underline" href={`/admin/cases/${encodeURIComponent(caseRecord.id)}${origin}`}>
+                View Case
+              </Link>
+            )}
           </p>
         </div>
         <Link
-          href="/admin/orders"
+          href={queueHref}
           className="shrink-0 whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
         >
-          ← All orders
+          ← {queueLabel}
         </Link>
       </div>
 
