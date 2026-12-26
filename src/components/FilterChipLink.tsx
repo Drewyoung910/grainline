@@ -23,6 +23,7 @@ export default function FilterChipLink({
       href={href}
       removeKeys={removeKeys}
       removeTag={removeTag}
+      clearFilterDrafts={variant === "clear"}
       aria-label={variant === "clear" ? "Clear all filters" : `Remove filter: ${label}`}
       onPointerUp={(event) => event.currentTarget.blur()}
       className={variant === "clear"

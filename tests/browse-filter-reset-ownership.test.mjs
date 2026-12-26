@@ -54,6 +54,7 @@ function fixture(t, { mobile = false, query = "", mount } = {}) {
   const pendingParamsRef = { current: query };
   const queryContext = {
     get query() { return pendingParamsRef.current; }, pendingParamsRef,
+    resetFilterDraftsRef: { current: null },
     navigateQuery(next, options) { pendingParamsRef.current = owner.request(next); dirty = true; navigations.push([pendingQueries.browseQueryHref(next), options]); },
   };
   const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
@@ -148,9 +149,12 @@ function fixture(t, { mobile = false, query = "", mount } = {}) {
     input: name => nodes(tree).find(node => node.type === "input" && node.props.name === name),
     alerts: () => nodes(tree).filter(node => node.props?.role === "alert").map(text),
     route(query) { searchParams = new URLSearchParams(query); pendingParamsRef.current = owner.synchronize(query); render(); },
-    removeChip(removeKeys = [], removeTag, extras = {}) {
+    clearAll(extras) {
+      return this.removeChip(["category", "type", "ships", "rating", "lat", "lng", "radius", "min", "max", "tag"], undefined, extras, "clear");
+    },
+    removeChip(removeKeys = [], removeTag, extras = {}, variant = "chip") {
       const oldQuery = pendingQueries.editBrowseQuery(searchParams.toString(), { removeKeys, removeTag });
-      let link = Chip({ href: pendingQueries.browseQueryHref(oldQuery), label: "test", removeKeys, removeTag });
+      let link = Chip({ href: pendingQueries.browseQueryHref(oldQuery), label: "test", removeKeys, removeTag, variant });
       if (link.type === QueryLink) link = QueryLink(link.props);
       const event = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false,
         preventDefault() { this.defaultPrevented = true; }, ...extras };
@@ -555,9 +559,46 @@ test("shared query: an unrelated committed URL retires old pending choices", t =
 
 test("shared query: clear-all removals compose with a quick following sidebar choice", t => {
   const f = fixture(t, { query: "q=desk&tag=walnut&rating=4&min=50" });
-  f.removeChip(["tag", "rating", "min", "max", "category", "type", "ships", "lat", "lng", "radius"]);
+  f.clearAll();
   f.click("oak");
   assert.deepEqual(Object.fromEntries(params(f.navigations.at(-1)[0])), { q: "desk", tag: "oak" });
+});
+
+test("Clear all cannot reapply a typed price on the next sidebar choice", t => {
+  const f = fixture(t, { query: "q=desk&tag=walnut&rating=4&view=list" });
+  f.price("min", "100"); f.price("max", "250");
+  f.clearAll();
+  f.click("oak");
+  assert.deepEqual(Object.fromEntries(params(f.navigations.at(-1)[0])), { q: "desk", view: "list", tag: "oak" });
+  assert.equal(f.input("min").props.value, "");
+  assert.equal(f.input("max").props.value, "");
+});
+
+test("Clear all discards invalid prices and a detected point without a radius", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4" });
+  f.click("Use my location"); f.succeed();
+  f.price("min", "200000"); f.submitDesktop();
+  assert.equal(f.alerts().length, 1);
+  f.clearAll(); f.route("");
+  assert.deepEqual(f.alerts(), []);
+  assert.equal(f.input("min").props.value, "");
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), false);
+});
+
+test("Clear all retires pending location detection before navigation settles", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4" });
+  f.click("Use my location"); f.clearAll(); f.succeed();
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), false);
+});
+
+test("modified and prevented Clear all clicks leave the current sidebar draft alone", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4" });
+  f.price("max", "250"); f.click("Use my location");
+  f.clearAll({ metaKey: true }); f.clearAll({ defaultPrevented: true });
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.input("max").props.value, "250");
+  f.succeed();
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), true);
 });
 
 test("shared query: prevented chip removal has no query or navigation side effect", t => {
