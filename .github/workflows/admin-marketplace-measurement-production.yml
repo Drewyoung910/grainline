@@ -203,6 +203,17 @@ jobs:
         run: npx prisma migrate deploy
         env:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      # Both checks must see only the installed migrations. Restoring the four
+      # held sources first would add pending migrations and uninstalled objects.
+      - name: Check installed migration status
+        run: npx prisma migrate status
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Audit the installed catalog grants
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
       - name: Restore held migration sources even on failure
         if: always()
         shell: bash
