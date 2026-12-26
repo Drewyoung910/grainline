@@ -45,20 +45,25 @@ export function optionPriceCents(option: VariantOptionData): number {
   return parseVariantPrice(option.priceDraft) ?? 0;
 }
 
+// Only untouched new rows are optional. Clearing a saved label is not a
+// removal request, even for an in-stock option with no price adjustment.
+export function variantOptionHasInput(option: VariantOptionData): boolean {
+  return Boolean(option.id || option.label.trim() || option.priceDraft?.trim()
+    || option.priceAdjustCents !== 0 || !option.inStock);
+}
+
+export function variantGroupHasInput(group: VariantGroupData): boolean {
+  return Boolean(group.id || group.name.trim() || group.options.some(variantOptionHasInput));
+}
+
 export function serializeVariantGroups(groups: VariantGroupData[], isMadeToOrder: boolean) {
-  return groups
-    // Ignore only a completely untouched group. Preserve partially completed
-    // groups so the server can refuse them instead of silently saving a
-    // different set of options than the maker entered.
-    .filter((group) => group.name.trim() || group.options.some((option) => option.label.trim()))
-    .map((group) => ({
-      name: group.name.trim(),
-      options: group.options
-        .map((option) => ({
-          label: option.label.trim(),
-          priceAdjustCents: optionPriceCents(option),
-          inStock: isMadeToOrder ? true : option.inStock,
-        }))
-        .filter((option) => option.label),
-    }));
+  return groups.filter(variantGroupHasInput).map((group) => ({
+    name: group.name.trim(),
+    options: group.options.filter(variantOptionHasInput).map((option) => ({
+      label: option.label.trim(),
+      // Let listingVariantInput reject an invalid draft before the write.
+      priceAdjustCents: isVariantPriceDraftInvalid(option) ? null : optionPriceCents(option),
+      inStock: isMadeToOrder ? true : option.inStock,
+    })),
+  }));
 }

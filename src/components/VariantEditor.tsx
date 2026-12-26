@@ -6,6 +6,8 @@ import {
   isVariantPriceDraftInvalid,
   optionPriceCents,
   serializeVariantGroups,
+  variantGroupHasInput,
+  variantOptionHasInput,
   VARIANT_PRICE_INPUT_PATTERN,
   type VariantGroupData,
   type VariantOptionData,
@@ -159,11 +161,7 @@ export default function VariantEditor({
                 Group name
               </label>
               {(() => {
-                // A group with options but no name would be dropped on save
-                // and the listing would sell at the base price, so the
-                // browser refuses to submit until it has a name.
-                const nameMissing =
-                  !group.name.trim() && group.options.some((option) => option.label.trim());
+                const nameMissing = !group.name.trim() && variantGroupHasInput(group);
                 return (
                   <>
                     <input
@@ -174,8 +172,6 @@ export default function VariantEditor({
                       placeholder="e.g. Size, Wood Type, Finish"
                       maxLength={50}
                       required={nameMissing}
-                      // required alone accepts a name of only spaces, which
-                      // the save then drops: ask for a visible character.
                       pattern={nameMissing ? ".*\\S.*" : undefined}
                       title={nameMissing ? "Name this group, or remove it." : undefined}
                       aria-invalid={nameMissing || undefined}
@@ -213,6 +209,11 @@ export default function VariantEditor({
             {group.options.map((opt, oi) => {
               const key = priceKey(gi, oi);
               const optionLabel = `${variantLabel("option", oi, opt.label)} in ${variantLabel("group", gi, group.name)}`;
+              const labelMissing = !opt.label.trim() && variantOptionHasInput(opt);
+              const labelError = group.options.length === 1
+                ? "Name this option or remove the group."
+                : "Name this option or remove it.";
+              const labelErrorId = `${baseId}-group-${gi}-option-${oi}-label-error`;
               const priceInvalid = focusedPriceKey !== key && isVariantPriceDraftInvalid(opt);
               const priceErrorId = `${baseId}-group-${gi}-option-${oi}-price-error`;
               return (
@@ -226,6 +227,11 @@ export default function VariantEditor({
                       type="text"
                       value={opt.label}
                       onChange={(e) => updateOption(gi, oi, "label", e.target.value)}
+                      required={labelMissing}
+                      pattern={labelMissing ? ".*\\S.*" : undefined}
+                      title={labelMissing ? labelError : undefined}
+                      aria-invalid={labelMissing || undefined}
+                      aria-describedby={labelMissing ? labelErrorId : undefined}
                       placeholder="Option name"
                       maxLength={50}
                       className="flex-1 border border-neutral-200 bg-white rounded-md px-3 py-1.5 text-sm"
@@ -287,6 +293,11 @@ export default function VariantEditor({
                       </svg>
                     </button>
                   </div>
+                  {labelMissing && (
+                    <p id={labelErrorId} className="mt-1 text-xs text-red-600">
+                      {labelError}
+                    </p>
+                  )}
                   {priceInvalid && (
                     <p id={priceErrorId} role="alert" className="mt-1 text-xs text-red-600">
                       Enter an amount like 25, -5.50 or 1,250.00.

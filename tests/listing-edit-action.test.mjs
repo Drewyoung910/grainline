@@ -12,6 +12,7 @@ import * as listingPackageInput from "../src/lib/listingPackageInput.ts";
 import * as listingInput from "../src/lib/listingFormInput.ts";
 import * as stockMutation from "../src/lib/listingStockMutation.ts";
 import * as listingVariants from "../src/lib/listingVariants.ts";
+import * as variantState from "../src/lib/variantEditorState.ts";
 import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -176,7 +177,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve({}) });
   const action = findNode(tree, node => typeof node.props?.action === "function").props.action;
   const field = name => renderToStaticMarkup(findNode(tree, node => node.props?.name === name));
-  return { action, field, statusWrites, contentUpdates, reviewedTitles };
+  return { tree, action, field, statusWrites, contentUpdates, reviewedTitles };
 }
 
 const baseListing = {
@@ -342,6 +343,66 @@ const inStockForm = { ...validForm, listingType: "IN_STOCK", stockQuantity: "0" 
 
 const draft = { ...soldOutInStock, status: ListingStatus.DRAFT, stockQuantity: 4 };
 const publishForm = { ...inStockForm, stockQuantity: "4", title: "Finished desk", publish: "true" };
+
+test("clearing a saved option name cannot silently remove it on edit", async () => {
+  const listing = { ...draft, variantGroups: [{ id: "wood", name: "Wood", sortOrder: 0, options: [
+    { id: "oak", label: "Oak", sortOrder: 0, inStock: true, priceAdjustCents: 0 },
+    { id: "ash", label: "Ash", sortOrder: 1, inStock: false, priceAdjustCents: 250 },
+  ] }] };
+  const { action, tree, contentUpdates } = await loadEditAction({ listing });
+  const { initialVariantGroups, listingType } = findNode(tree, node => node.props?.initialVariantGroups).props;
+  const state = [];
+  let index;
+  const Editor = loadWithStubs("src/components/VariantEditor.tsx", {
+    "@/lib/variantEditorState": variantState,
+    react: {
+      useCallback: fn => fn, useEffect() {}, useRef: current => ({ current }), useId: () => "id",
+      useState(initial) {
+        const i = index++;
+        if (!(i in state)) state[i] = initial;
+        return [state[i], update => { state[i] = typeof update === "function" ? update(state[i]) : update; }];
+      },
+    },
+  }).default;
+  function field(matches) {
+    index = 0;
+    return findNode(Editor({ initialGroups: initialVariantGroups, listingType }), matches).props;
+  }
+  const submit = () => action(null, formWith({ ...inStockForm,
+    variantGroupsJson: field(node => node.props?.name === "variantGroupsJson").value,
+  }));
+  const oak = () => field(node => node.props?.id === "id-group-0-option-0-label");
+  oak().onChange({ target: { value: "  " } });
+  const result = await submit();
+  assert.equal(result.ok, false);
+  assert.match(result.error, /option 1 in group 1/);
+  assert.deepEqual(contentUpdates, []);
+  assert.equal(oak().required, true);
+  assert.equal(new RegExp(oak().pattern, "v").test("  "), false);
+  const errorId = oak()["aria-describedby"];
+  assert.ok(errorId && field(node => node.props?.id === errorId));
+  field(node => node.props?.title === "Remove option").onClick({ detail: 1 });
+  await assert.rejects(submit(), /edit\?saved=1/);
+  assert.deepEqual(contentUpdates[0].variantGroups, [{
+    name: "Wood", options: [{ label: "Ash", priceAdjustCents: 250, inStock: false }],
+  }]);
+});
+
+test("unnamed options with a price or stock edit must be completed before listing creation", async () => {
+  for (const edit of [{ priceDraft: "12" }, { inStock: false }]) {
+    const { action, writes } = await loadCreateAction("new");
+    const option = { label: "Oak", priceAdjustCents: 0, inStock: true };
+    const variantGroupsJson = JSON.stringify(variantState.serializeVariantGroups([
+      { name: "Wood", options: [option, { ...option, label: "", ...edit }] },
+    ], false));
+    const result = await action(null, formWith({ ...inStockForm, variantGroupsJson,
+      saveAsDraft: "true", imageUrls: "synthetic", stockQuantity: "2",
+    }));
+    assert.equal(result.ok, false);
+    assert.deepEqual(writes, []);
+    assert.match(result.error, /option 2 in group 1/);
+  }
+});
 
 for (const competingSave of ["before publish read", "during review"]) {
   test(`a competing draft save ${competingSave} stops publication of the edited listing`, async () => {
