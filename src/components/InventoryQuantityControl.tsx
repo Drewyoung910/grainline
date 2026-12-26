@@ -3,7 +3,7 @@ import * as React from "react";
 import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import { useRouter } from "next/navigation";
 import { useFormStatus } from "react-dom";
-import { acknowledgeInventoryStockAttempt, prepareInventoryStockAttempt, readInventoryStockAttempt, restoreRecoveredInventoryStockAttempt, type InventoryStockAttempt } from "@/lib/inventoryStockAttempt";
+import { acknowledgeInventoryStockAttempt, prepareInventoryStockAttempt, readInventoryStockAttempt, restoreRecoveredInventoryStockAttempt, type ConfirmedInventoryStockState, type InventoryStockAttempt } from "@/lib/inventoryStockAttempt";
 
 // The cart's quantity stepper, with a number that can also be typed.
 const STEP_CLASS =
@@ -22,6 +22,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
   const expectedQuantityRef = React.useRef(listing.stockQuantity ?? 0);
   const [pendingAttempt, setPendingAttempt] = React.useState(false);
   const [journalReady, setJournalReady] = React.useState(false);
+  const [manualStockAvailable, setManualStockAvailable] = React.useState(true);
   // Keep the pending attempt this view created or recovered so a retry
   // reuses its mutation id even after another view clears the journal.
   const pendingStockRef = React.useRef<InventoryStockAttempt | null>(null);
@@ -80,22 +81,20 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
         if (res.status === 409 && data?.mutationNotApplied === true) {
           // Only an engine-serialized, absent-receipt rejection permits a new
           // attempt. A timeout, generic error or mismatched result never does.
-          const currentQuantity = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
+          const currentState = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
           pendingStockRef.current = null;
           setPendingAttempt(false);
-          expectedQuantityRef.current = currentQuantity;
-          setQty(String(currentQuantity));
+          applyCurrentStockState(currentState);
           router.refresh();
         }
         throw new Error(data?.error || "Save failed");
       }
       const data: unknown = await res.json().catch(() => null);
-      const committedQuantity = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
+      const currentState = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
       pendingStockRef.current = null;
       setPendingAttempt(false);
-      expectedQuantityRef.current = committedQuantity;
-      setQty(String(committedQuantity));
-      setSaved(true);
+      applyCurrentStockState(currentState);
+      setSaved(currentState.kind === "IN_STOCK");
       router.refresh();
       setTimeout(() => setSaved(false), 2000);
     } catch (e) {
@@ -104,6 +103,15 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
       savingRef.current = false;
       setSaving(false);
     }
+  }
+
+  function applyCurrentStockState(state: ConfirmedInventoryStockState) {
+    if (state.kind === "NO_MANUAL_STOCK") {
+      setManualStockAvailable(false);
+      return;
+    }
+    expectedQuantityRef.current = state.quantity;
+    setQty(String(state.quantity));
   }
 
   const locked = saving || pendingAttempt || !journalReady || contentPending;
@@ -116,6 +124,10 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
     setSaved(false);
     setError(null);
   };
+
+  if (!manualStockAvailable) {
+    return <span role="status" className="text-xs text-neutral-600">Listing type changed. Refreshing inventory…</span>;
+  }
 
   return (
       <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">

@@ -34,7 +34,7 @@ function fixture({ signedIn = true, initialSubscribed = false } = {}) {
     listingId: "piece",
     listingTitle: "Chair",
     initialSubscribed,
-    signedIn,
+    viewerId: signedIn ? "viewer" : null,
   });
   return { control, stateWrites, toasts, pushes };
 }

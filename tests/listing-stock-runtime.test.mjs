@@ -227,13 +227,42 @@ test("replay never reapplies an adjustment after a later checkout or independent
   assert.equal(replay.status, 200);
   const receipt = await replay.json();
   assert.equal(receipt.stockQuantity, 10);
-  assert.equal(receipt.currentStockQuantity, 7);
+  assert.deepEqual(receipt.currentStockState, { kind: "IN_STOCK", quantity: 7 });
   assert.equal(await quantity(), 7);
   await route()(attempt({ quantity: 12, expectedQuantity: 7 }));
   const later = await (await route()(input)).json();
   assert.equal(later.stockQuantity, 10);
-  assert.equal(later.currentStockQuantity, 12);
+  assert.deepEqual(later.currentStockState, { kind: "IN_STOCK", quantity: 12 });
   assert.equal(await quantity(), 12);
+});
+test("a replay acknowledges that a later listing-type change removed manual stock", async () => {
+  await reset(); const input = attempt(); await route()(input);
+  await db.exec('UPDATE "Listing" SET "listingType"=\'MADE_TO_ORDER\', "stockQuantity"=NULL');
+  const replay = await route()(input);
+  assert.equal(replay.status, 200);
+  const receipt = await replay.json();
+  assert.equal(receipt.stockQuantity, 10);
+  assert.deepEqual(receipt.currentStockState, { kind: "NO_MANUAL_STOCK" });
+  assert.equal(await quantity(), null);
+});
+test("a fresh stock request cannot edit a made-to-order listing", async () => {
+  await reset();
+  await db.exec('UPDATE "Listing" SET "listingType"=\'MADE_TO_ORDER\', "stockQuantity"=NULL');
+  const response = await route()(attempt());
+  assert.equal(response.status, 409);
+  const body = await response.json();
+  assert.equal(body.mutationNotApplied, true);
+  assert.deepEqual(body.currentStockState, { kind: "NO_MANUAL_STOCK" });
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM "SystemAuditLog"')).rows[0].n, 0);
+});
+test("an expired unknown request confirms that manual stock is no longer available", async () => {
+  await reset();
+  await db.exec('UPDATE "Listing" SET "listingType"=\'MADE_TO_ORDER\', "stockQuantity"=NULL');
+  const response = await route()(attempt({ issuedAt: Date.now() - receipts.STOCK_MUTATION_WINDOW_MS }));
+  assert.equal(response.status, 409);
+  const body = await response.json();
+  assert.equal(body.mutationNotApplied, true);
+  assert.deepEqual(body.currentStockState, { kind: "NO_MANUAL_STOCK" });
 });
 test("receipt corruption fails closed without applying another adjustment", async () => {
   await reset(); const input = attempt(); await route()(input);

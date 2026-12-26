@@ -30,8 +30,8 @@ import { logServerError } from "@/lib/serverErrorLogger";
 import { logSystemActionOrThrow } from "@/lib/systemAudit";
 import { z } from "zod";
 import {
-  applyListingStockMutation, prepareListingStockMutation, recordListingStockMutation,
-  StockMutationConflict, StockMutationExpired,
+  applyListingStockMutation, currentInventoryStockState, prepareListingStockMutation, recordListingStockMutation,
+  StockMutationConflict, StockMutationNotApplied,
 } from "@/lib/listingStockMutation";
 import { withDbUserContext } from "@/lib/dbUserContext";
 import { userEmailDeliveryRecipients } from "@/lib/userEmailDeliveryAccess";
@@ -98,9 +98,6 @@ export async function PATCH(
     // Ownership check
     const listing = await listingOwnerActionState(me.id, id);
     if (!listing) return privateJson({ error: "Not found" }, { status: 404 });
-    if (listing.listingType !== "IN_STOCK") {
-      return privateJson({ error: "Only IN_STOCK listings have quantity" }, { status: 400 });
-    }
 
     const applyDelta = expectedQuantity != null;
     const stockDelta = applyDelta ? quantity - expectedQuantity : 0;
@@ -118,10 +115,14 @@ export async function PATCH(
         if (saved.updated.id !== id) throw new StockMutationConflict("Saved stock result does not match this listing.");
         // The receipt proves the original adjustment. The locked row is the
         // baseline for the maker's next edit after any later sale or change.
-        return { ...saved, currentStockQuantity: mutation.listing.stockQuantity };
+        return { ...saved, currentStockState: currentInventoryStockState(mutation.listing) };
       }
       if (mutation.listing.listingType !== "IN_STOCK") {
-        throw new StockMutationConflict("Listing type changed. Refresh inventory before adjusting stock.");
+        throw new StockMutationNotApplied(
+          "This stock save was not applied because the listing type changed. Refresh inventory before saving again.",
+          stockParsed.mutationId,
+          currentInventoryStockState(mutation.listing),
+        );
       }
       const committed = await applyListingStockMutation(tx, {
         listingId: id,
@@ -179,12 +180,18 @@ export async function PATCH(
         backInStockAuthoritySourceId: restockAuthoritySourceId,
       };
       await recordListingStockMutation(tx, mutation, result);
-      return { ...result, currentStockQuantity: committed.stockQuantity };
+      return {
+        ...result,
+        currentStockState: currentInventoryStockState({
+          listingType: "IN_STOCK",
+          stockQuantity: committed.stockQuantity,
+        }),
+      };
     });
     if (!outcome) return privateJson({ error: "Not found" }, { status: 404 });
     const {
       updated,
-      currentStockQuantity,
+      currentStockState,
       lowStockAuthoritySourceId,
       backInStockAuthoritySourceId,
     } = outcome;
@@ -305,11 +312,11 @@ export async function PATCH(
       });
     }
 
-    return privateJson({ ...updated, currentStockQuantity, mutationId: stockParsed.mutationId });
+    return privateJson({ ...updated, currentStockState, mutationId: stockParsed.mutationId });
   } catch (err) {
-    if (err instanceof StockMutationExpired) return privateJson({
+    if (err instanceof StockMutationNotApplied) return privateJson({
       error: err.message, mutationNotApplied: true, mutationId: err.mutationId,
-      stockQuantity: err.stockQuantity ?? 0,
+      currentStockState: err.currentStockState,
     }, { status: 409 });
     if (err instanceof StockMutationConflict) return privateJson({ error: err.message }, { status: 409 });
     const accountResponse = accountAccessErrorResponse(err);

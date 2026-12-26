@@ -18,11 +18,16 @@ test("reload and changed live stock preserve the exact pending request", () => {
 test("lost, malformed, legacy and foreign acknowledgements retain retry state", () => {
   const store = storage(); const first = prepareInventoryStockAttempt(store, "k", 10, 5);
   for (const response of [null, {}, { stockQuantity: 10 }, { mutationId: "wrong", stockQuantity: 10 },
-    { mutationId: first.mutationId, stockQuantity: null }, { mutationId: first.mutationId, stockQuantity: NaN }]) {
+    { mutationId: first.mutationId, currentStockState: null },
+    { mutationId: first.mutationId, currentStockState: { kind: "IN_STOCK", quantity: NaN } },
+    { mutationId: first.mutationId, currentStockState: { kind: "NO_MANUAL_STOCK", quantity: 0 } }]) {
     assert.throws(() => acknowledgeInventoryStockAttempt(store, "k", first.mutationId, response));
     assert.deepEqual(readInventoryStockAttempt(store, "k"), first);
   }
-  assert.equal(acknowledgeInventoryStockAttempt(store, "k", first.mutationId, { mutationId: first.mutationId, stockQuantity: 7 }), 7);
+  assert.deepEqual(acknowledgeInventoryStockAttempt(store, "k", first.mutationId, {
+    mutationId: first.mutationId,
+    currentStockState: { kind: "IN_STOCK", quantity: 7 },
+  }), { kind: "IN_STOCK", quantity: 7 });
   assert.equal(readInventoryStockAttempt(store, "k"), null);
   assert.notEqual(prepareInventoryStockAttempt(store, "k", 12, 7).mutationId, first.mutationId);
 });
@@ -51,17 +56,32 @@ test("both screens share the explicit stock control; content save cannot submit 
   assert.match(readFileSync("src/app/api/listings/[id]/stock/adjustments/route.ts", "utf8"), /export \{ PATCH \} from "\.\.\/route"/);
 });
 
-test("a stock retry keeps the receipt quantity separate from the next adjustment baseline", () => {
+test("a stock retry confirms either a current quantity or removal of manual stock", () => {
   const store = storage();
   const first = prepareInventoryStockAttempt(store, "k", 10, 5);
-  const receipt = { mutationId: first.mutationId, stockQuantity: 10 };
-  for (const currentStockQuantity of [null, -1, 3.5, "7", 1_000_001]) {
-    assert.throws(() => acknowledgeInventoryStockAttempt(store, "k", first.mutationId, { ...receipt, currentStockQuantity }));
+  const receipt = { mutationId: first.mutationId };
+  for (const quantity of [null, -1, 3.5, "7", 1_000_001]) {
+    assert.throws(() => acknowledgeInventoryStockAttempt(store, "k", first.mutationId, {
+      ...receipt,
+      currentStockState: { kind: "IN_STOCK", quantity },
+    }));
     assert.deepEqual(readInventoryStockAttempt(store, "k"), first);
   }
-  const current = acknowledgeInventoryStockAttempt(store, "k", first.mutationId, { ...receipt, currentStockQuantity: 0 });
-  assert.equal(current, 0);
-  const next = prepareInventoryStockAttempt(store, "k", 2, current);
+  const current = acknowledgeInventoryStockAttempt(store, "k", first.mutationId, {
+    ...receipt,
+    currentStockState: { kind: "IN_STOCK", quantity: 0 },
+  });
+  assert.deepEqual(current, { kind: "IN_STOCK", quantity: 0 });
+  const next = prepareInventoryStockAttempt(store, "k", 2, current.quantity);
   assert.equal(next.expectedQuantity, 0);
   assert.notEqual(next.mutationId, first.mutationId);
+
+  const otherStore = storage();
+  const other = prepareInventoryStockAttempt(otherStore, "other", 4, 2);
+  const madeToOrder = acknowledgeInventoryStockAttempt(otherStore, "other", other.mutationId, {
+    mutationId: other.mutationId,
+    currentStockState: { kind: "NO_MANUAL_STOCK" },
+  });
+  assert.deepEqual(madeToOrder, { kind: "NO_MANUAL_STOCK" });
+  assert.equal(readInventoryStockAttempt(otherStore, "other"), null);
 });

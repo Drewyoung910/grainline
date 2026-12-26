@@ -406,7 +406,7 @@ describe("client async guardrails", () => {
     assert.match(feed, /fetch\(url, \{ cache: "no-store", signal: controller\.signal \}\)/);
     assert.match(feed, /requestId !== feedRequestRef\.current/);
     assert.match(feed, /controller\.signal\.aborted/);
-    assert.match(feed, /error instanceof DOMException && error\.name === "AbortError"/);
+    assert.match(feed, /catch \{[\s\S]*!mountedRef\.current \|\| requestId !== feedRequestRef\.current/);
     assert.match(feed, /feedAbortRef\.current\?\.abort\(\)/);
   });
 

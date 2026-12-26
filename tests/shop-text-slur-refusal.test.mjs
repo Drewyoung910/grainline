@@ -31,7 +31,7 @@ function load(path, exportName, { mediaVerification = { ok: true } } = {}) {
   });
   const seller = {
     id: "seller", userId: "user", sellerProfileId: "seller", displayName: "Shop",
-    onboardingStep: 1, chargesEnabled: true, _count: { listings: 0 }, galleryImageUrls: [],
+    onboardingStep: 2, chargesEnabled: true, _count: { listings: 0 }, galleryImageUrls: [],
   };
   const dependencies = {
     zod: require("zod"),

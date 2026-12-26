@@ -142,7 +142,7 @@ export default async function NotificationsPage({
         <ul className="divide-y divide-neutral-100 card-section overflow-hidden">
           {notifications.map((n) => {
             const { Icon, color } = notificationIcon(n.type);
-            const path = safeNotificationPath(n.link);
+            const path = safeNotificationPath(n.link, n.type);
             const rowContent = (
               <>
                 {/* Unread: espresso dot and bold title. Read rows step back

@@ -182,15 +182,39 @@ describe("structured email outbox renderer", () => {
     }
   });
 
+  it("anchors shipped-order estimate visibility to the durable job time", () => {
+    const beforeEstimate = renderStructuredEmailOutboxClaim(claim(
+      "order_shipped",
+      payloads.order_shipped,
+      { createdAt: new Date("2026-10-25T12:00:00.000Z") },
+    ));
+    assert.match(beforeEstimate.html, /Estimated delivery/);
+
+    const afterEstimate = renderStructuredEmailOutboxClaim(claim(
+      "order_shipped",
+      payloads.order_shipped,
+      { createdAt: new Date("2026-11-03T12:00:00.000Z") },
+    ));
+    assert.doesNotMatch(afterEstimate.html, /Estimated delivery/);
+  });
+
   it("derives the case-message destination from a closed recipient-side enum", () => {
     const buyer = renderStructuredEmailOutboxClaim(claim("case_message", payloads.case_message));
     assert.equal(viewConversationUrl(buyer.html).pathname, "/dashboard/orders/order-1");
+    assert.equal(viewConversationUrl(buyer.html).hash, "#case-thread");
 
     const seller = renderStructuredEmailOutboxClaim(claim("case_message", {
       ...payloads.case_message,
       recipientSide: "SELLER",
     }));
     assert.equal(viewConversationUrl(seller.html).pathname, "/dashboard/sales/order-1");
+    assert.equal(viewConversationUrl(seller.html).hash, "#case-thread");
+
+    const opened = renderStructuredEmailOutboxClaim(claim("case_opened", payloads.case_opened));
+    assert.match(opened.html, /\/dashboard\/sales\/order-1#case-status/);
+
+    const resolved = renderStructuredEmailOutboxClaim(claim("case_resolved", payloads.case_resolved));
+    assert.match(resolved.html, /\/dashboard\/orders\/order-1#case-thread/);
 
     assert.throws(
       () => renderStructuredEmailOutboxClaim(claim("case_message", {

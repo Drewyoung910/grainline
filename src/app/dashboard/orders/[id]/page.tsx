@@ -664,7 +664,7 @@ export default async function BuyerOrderDetailPage({
 
       {/* ── Case section ── */}
       {activeCase && caseMessageHistory ? (
-        <section className="card-section space-y-0">
+        <section id="case-thread" className="scroll-mt-28 card-section space-y-0">
           <div className="flex items-center gap-3 border-b border-neutral-100 bg-white px-4 py-3">
             <div className="text-sm font-semibold">Case</div>
             <CaseStatusBadge status={activeCase.status} />
