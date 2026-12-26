@@ -111,7 +111,7 @@ test("Browse never announces a result count for rejected prices or incomplete ca
   const invalid = await browse({ q: "desk", min: "30", max: "10" }, 3);
   const beyond = await browse({ q: "desk", min: "30", max: "10", page: "501" }, 12001);
   assert.equal(nodes(beyond.tree).some(n => n.type?.name === "Pager"), false);
-  assert.deepEqual(beyond.queries.map(q => q.limit), [4], "only the featured fallback runs");
+  assert.deepEqual(beyond.queries, [], "invalid filters cannot fall back to unrelated listings");
   const partial = await browse({ q: "desk" }, 3, { missingCard: true });
   for (const { tree } of [invalid, beyond, partial]) {
     assert.equal(statusRegions(tree).some(region => /\d+ results?/.test(region.text)), false);

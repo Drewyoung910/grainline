@@ -108,7 +108,7 @@ describe("public query determinism", () => {
       listingPublicCatalogAuthority,
       /CASE WHEN sort_filter = 'price_asc' THEN candidate\."priceCents" END ASC NULLS LAST,[\s\S]*CASE WHEN sort_filter = 'price_desc' THEN candidate\."priceCents" END DESC NULLS LAST/,
     );
-    assert.match(browse, /listingPublicCatalogPage\(\s*meDbId,\s*\{ sort: "popular" \},\s*0,\s*4/);
+    assert.match(browse, /listingPublicCatalogPage\(\s*meDbId,\s*\{ \.\.\.explicitFilters, sort: "popular" \},\s*0,\s*4/);
     assert.match(browse, /const featured = await hydrateSellerCards\(meDbId, \[\.\.\.featuredPage\.listings\]\)/);
 
     for (const text of [sellerShop]) {

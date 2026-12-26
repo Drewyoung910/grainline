@@ -22,15 +22,20 @@ function text(tree) {
 // Actual async Browse page, price parser, range helper and rendered branches.
 // Auth, public catalog/projections and JSX are explicit ports; no database or
 // browser is used and no claim is made about actual catalog authorization.
-async function render(query, { total = 0 } = {}) {
+async function render(query, { total = 0, popularTags = [], featured = [], viewer = null } = {}) {
   const calls = [];
+  const observations = [];
   const money = loadWithStubs(source("src/lib/money.ts"));
   const Component = loadWithStubs(source("src/app/browse/page.tsx"), {
     react: { Suspense: "Suspense" }, "react/jsx-runtime": jsx,
     "next/link": { default: "a" },
     "next/navigation": { redirect: href => { throw new Error(`Unexpected redirect: ${href}`); } },
     "@prisma/client": { ListingType: { IN_STOCK: "IN_STOCK", MADE_TO_ORDER: "MADE_TO_ORDER" } },
-    "@clerk/nextjs/server": { auth: async () => ({ userId: null }) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: viewer ? "clerk-id" : null }) },
+    "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: viewer }) },
+    "@/lib/favoriteAccess": { ownerFavoriteListingIds: async () => new Set() },
+    "@/lib/searchCoverage": { countSearchResults: async (...args) => observations.push(args) },
+    "@/components/BrowseQueryLink": { default: "query-link" },
     "@/lib/db": { prisma: {} },
     "@/lib/categories": loadWithStubs(source("src/lib/categories.ts")),
     "@/lib/queryParams": loadWithStubs(source("src/lib/queryParams.ts")),
@@ -46,15 +51,24 @@ async function render(query, { total = 0 } = {}) {
     "@/lib/locationDisplay": display,
     "@/lib/cityCatalog": { citiesWithPieces: async () => [area] },
     "@/components/BrowseAreaPicker": { default: "area-picker" },
-    "@/lib/popularTags": { getPopularListingTags: async () => [] },
+    "@/lib/popularTags": { getPopularListingTags: async () => popularTags },
+    "@/lib/searchWordForms": { searchWordForms: word => [word] },
+    "@/lib/searchSuggestionResults": { humanizeSearchTag: tag => tag },
     "@/lib/sellerRatingSummary": { getSellerRatingMap: async () => new Map() },
-    "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: async () => [] },
+    "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: async (_, ids) =>
+      ids.map(listingId => ({ listingId, sellerProfileId: "maker" })) },
     "@/lib/tags": { normalizeTags: values => [...values] },
     "@/lib/sanitize": { normalizeDisplayNameForLookup: value => value },
     "@/lib/listingPublicCatalogAccess": {
       listingPublicCatalogPage: async (viewer, filter, offset, limit) => {
         calls.push({ viewer, filter, offset, limit });
-        return { total, listings: [], categoryCounts: [] };
+        // The primary text has no match. Simulate the popular read with two
+        // hard bounds and assert the entire catalog request separately.
+        const listings = limit === 4 ? featured.filter(row =>
+          (filter.maxPriceCents === undefined || row.priceCents <= filter.maxPriceCents)
+          && (filter.locationRadiusMiles === undefined || row.miles <= filter.locationRadiusMiles)
+        ).map(row => ({ ...row, sellerId: "maker" })) : [];
+        return { total: limit === 4 ? listings.length : total, listings, categoryCounts: [] };
       },
     },
     "@/components/FilterSidebar": { default: "filter-sidebar" },
@@ -69,7 +83,7 @@ async function render(query, { total = 0 } = {}) {
   assert.ok(content, "execute the actual server content under its normal Suspense wrapper");
   const tree = await content.type(content.props);
   return {
-    calls, tree,
+    calls, tree, observations,
     heading: text(nodes(tree).find(node => node.type === "h1")),
     alerts: nodes(tree).filter(node => node.props?.role === "alert").map(text),
     chips: nodes(tree).filter(node => node.type === "filter-chip"),
@@ -88,10 +102,11 @@ for (const [price, expected] of [
   test(`linked price: ${JSON.stringify(price)} has an editable validation state, not an altered query`, async () => {
     const query = { q: "desk", view: "list", rating: "4.5", tag: ["oak", "desk"], ...price };
     const before = structuredClone(query);
-    const f = await render(query);
+    const f = await render(query, { popularTags: ["bowl"] });
     assert.equal(f.heading, "Adjust your price filters"); assert.deepEqual(f.alerts, [expected]);
-    assert.equal(f.calls.length, 1, "only the separately labeled popular fallback may run");
-    assert.deepEqual(f.calls[0].filter, { sort: "popular" }); assert.equal(f.calls[0].limit, 4);
+    assert.deepEqual(f.calls, [], "a rejected price cannot authorize featured listings");
+    assert.doesNotMatch(text(f.tree), /Featured listings|Try searching for/);
+    assert.deepEqual(f.observations, []);
     assert.deepEqual(query, before, "do not rewrite linked criteria");
     assert.ok(nodes(f.tree).some(node => node.type === "filter-sidebar"));
     assert.ok(nodes(f.tree).some(node => node.type === "mobile-filters"));
@@ -115,6 +130,7 @@ for (const [price, expected, label] of [
   test(`linked price: valid ${JSON.stringify(price)} queries and displays exact original amounts`, async () => {
     const f = await render({ q: "desk", ...price });
     assert.deepEqual(f.calls[0].filter, { query: "desk", normalizedSellerQuery: "desk", ...expected, sort: "relevant" });
+    assert.deepEqual(f.calls[1].filter, { ...expected, sort: "popular" });
     assert.deepEqual(f.alerts, []); assert.equal(f.heading, 'No pieces found for "desk"');
     assert.equal(f.chips.find(node => node.props.removeKeys.includes("min"))?.props.label, label);
   });
@@ -138,6 +154,65 @@ test("linked price: unfiltered empty Browse retains its ordinary no-results expl
 
 const area = { slug: "austin-tx", name: "Austin", state: "TX", lat: 0.12, lng: -0.24 };
 const nearby = { area: area.slug, lat: "0.12", lng: "-0.24", radius: "50" };
+test("empty search suggestions drop only text matching and honor every explicit filter", async () => {
+  const query = {
+    ...nearby, q: "tray", tag: ["oak", "maple"], category: "KITCHEN", type: "IN_STOCK", ships: "3",
+    min: "19", max: "49.95", rating: "4.5", sort: "price_asc", view: "list",
+  };
+  const f = await render(query, { viewer: "buyer", popularTags: ["tray", "bowl"], featured: [
+    { id: "over", priceCents: 4996, miles: 1 }, { id: "far", priceCents: 2100, miles: 51 },
+    { id: "inside", priceCents: 4995, miles: 50 },
+  ] });
+  assert.deepEqual(nodes(f.tree).filter(n => n.type?.name === "GridCard").map(n => n.props.l.id), ["inside"]);
+  assert.deepEqual(f.calls[0].filter.partialTagMatches, ["tray"]);
+  assert.deepEqual(f.calls[1], { viewer: "buyer", offset: 0, limit: 4, filter: {
+    sort: "popular", selectedTags: ["oak", "maple"], category: "KITCHEN", listingType: "IN_STOCK",
+    shipsWithinDays: 3, minPriceCents: 1900, maxPriceCents: 4995, minimumSellerRating: 4.5,
+    locationLat: area.lat, locationLng: area.lng, locationRadiusMiles: 50,
+  } });
+  assert.deepEqual(f.observations, [[0, true]]);
+  assert.equal(f.heading, 'No pieces found for "tray"');
+  assert.ok(nodes(f.tree).some(n => n.props?.href === "/browse" && text(n) === "Browse all listings"));
+});
+
+test("suggested searches change only the text and reset the page", async () => {
+  const f = await render({ ...nearby, q: "tray", max: "49.95", tag: ["oak", "maple"], page: "2" },
+    { popularTags: ["bowl"] });
+  const suggestion = nodes(f.tree).find(n => n.type === "query-link" && text(n) === "bowl");
+  assert.deepEqual(suggestion?.props.changes, { q: "bowl" });
+  const params = new URL(suggestion.props.href, "https://example.test").searchParams;
+  assert.deepEqual(params.getAll("tag"), ["oak", "maple"]);
+  params.delete("tag");
+  assert.deepEqual(Object.fromEntries(params), { ...nearby, max: "49.95", q: "bowl" });
+
+  // A newer filter edit can still be pending when the suggestion is clicked.
+  const query = "q=tray&max=49.95&page=2";
+  const links = [];
+  const QueryLink = loadWithStubs("src/components/BrowseQueryLink.tsx", {
+    "next/link": { default: "a" }, "react/jsx-runtime": jsx,
+    "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => ({
+      query, pendingParamsRef: { current: "q=tray&max=35&page=2" }, navigateQuery: q => links.push(q),
+    }) },
+    "@/lib/browsePendingQuery": loadWithStubs("src/lib/browsePendingQuery.ts"),
+    "@/lib/photoMotion": { isPlainClick: () => true },
+  }).default;
+  const link = QueryLink(suggestion.props);
+  assert.equal(link.props.href, "/browse?q=bowl&max=49.95");
+  link.props.onClick({ preventDefault() {} });
+  assert.deepEqual(links, ["q=bowl&max=35"]);
+});
+
+test("plain searches retain featured cards and filters alone cannot widen an empty result", async () => {
+  const options = { featured: [{ id: "piece", priceCents: 5500, miles: 1 }], popularTags: ["bowl"] };
+  const plain = await render({ q: "tray" }, options);
+  assert.deepEqual(plain.calls[1].filter, { sort: "popular" });
+  assert.match(text(plain.tree), /Featured listings/);
+  assert.deepEqual(plain.observations, [[0, false]]);
+  const onlyFilters = await render({ max: "29" }, options);
+  assert.equal(onlyFilters.calls.length, 1);
+  assert.doesNotMatch(text(onlyFilters.tree), /Featured listings|Try searching for/);
+});
+
 for (const total of [0, 2]) {
   test("a verified city can be changed or removed even with " + total + " results", async () => {
     const f = await render({

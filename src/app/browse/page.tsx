@@ -301,14 +301,7 @@ async function BrowseContent({
     }
   }
 
-  const catalogFilter: ListingPublicCatalogFilter = {
-    ...(q ? {
-      query: q,
-      ...(normalizedDisplayNameQuery
-        ? { normalizedSellerQuery: normalizedDisplayNameQuery }
-        : {}),
-      ...(partialTagMatches.length > 0 ? { partialTagMatches } : {}),
-    } : {}),
+  const explicitFilters: ListingPublicCatalogFilter = {
     ...(selectedTags.length > 0 ? { selectedTags } : {}),
     ...(boundedMinCents !== undefined ? { minPriceCents: boundedMinCents } : {}),
     ...(boundedMaxCents !== undefined ? { maxPriceCents: boundedMaxCents } : {}),
@@ -322,6 +315,16 @@ async function BrowseContent({
       locationLat: latFilter!,
       locationLng: lngFilter!,
       locationRadiusMiles: radiusFilter!,
+    } : {}),
+  };
+  const catalogFilter: ListingPublicCatalogFilter = {
+    ...explicitFilters,
+    ...(q ? {
+      query: q,
+      ...(normalizedDisplayNameQuery
+        ? { normalizedSellerQuery: normalizedDisplayNameQuery }
+        : {}),
+      ...(partialTagMatches.length > 0 ? { partialTagMatches } : {}),
     } : {}),
     sort,
   };
@@ -389,9 +392,9 @@ async function BrowseContent({
 
   // Build removable filters before the empty-results return too; otherwise a
   // visitor can see that filters caused zero results but cannot remove them.
-  function currentBrowseParams() {
+  function currentBrowseParams(query = q) {
     const p = new URLSearchParams();
-    if (q) p.set("q", q);
+    if (query) p.set("q", query);
     if (min) p.set("min", min);
     if (max) p.set("max", max);
     if (sort !== (q ? "relevant" : "newest")) p.set("sort", sort);
@@ -518,12 +521,11 @@ async function BrowseContent({
 
   // ── No results experience ──────────────────────────────────────────────────
   if (total === 0) {
-    const featuredPage = await listingPublicCatalogPage(
-      meDbId,
-      { sort: "popular" },
-      0,
-      4,
-    );
+    // Suggestions can replace the search words, but must honor every selected filter.
+    const showSuggestions = !invalidPriceRange && (Boolean(q) || !filtered);
+    const featuredPage = showSuggestions
+      ? await listingPublicCatalogPage(meDbId, { ...explicitFilters, sort: "popular" }, 0, 4)
+      : { listings: [] };
     const featured = await hydrateSellerCards(meDbId, [...featuredPage.listings]);
     const [featuredFavorites, featuredRatings] = await Promise.all([
       meDbId && featured.length > 0
@@ -559,18 +561,19 @@ async function BrowseContent({
             {areaPicker}
             {activeFiltersRow}
 
-            {visiblePopularTags.length > 0 && (
+            {showSuggestions && visiblePopularTags.length > 0 && (
               <div>
                 <div className="font-medium mb-2">Try searching for:</div>
                 <div className="flex flex-wrap gap-2">
                   {visiblePopularTags.slice(0, 3).map((t) => (
-                    <Link
+                    <BrowseQueryLink
                       key={t}
-                      href={`/browse?q=${encodeURIComponent(t)}`}
+                      href={`/browse?${currentBrowseParams(t)}`}
+                      changes={{ q: t }}
                       className="rounded-full bg-[#EFEAE0] px-3 py-1 text-sm font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors"
                     >
                       {humanizeSearchTag(t)}
-                    </Link>
+                    </BrowseQueryLink>
                   ))}
                 </div>
               </div>
@@ -578,7 +581,9 @@ async function BrowseContent({
 
             {featured.length > 0 && (
               <div>
-                <div className="font-medium mb-3">Featured listings</div>
+                <div className="font-medium mb-3">
+                  {filtered ? "Featured listings within your filters" : "Featured listings"}
+                </div>
                 <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-8">
                   {featured.map((listing) => (
                     <GridCard key={listing.id} l={listing} />
