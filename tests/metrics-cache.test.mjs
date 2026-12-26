@@ -27,7 +27,8 @@ describe("seller metrics cache freshness", () => {
 
     assert.match(source, /const SELLER_METRICS_LOCK_NAMESPACE = 913344/);
     assert.match(source, /return prisma\.\$transaction\(/);
-    assert.match(source, /calculateSellerMetricsInTransaction\(sellerProfileId, periodMonths, tx, reviewRating\)/);
+    assert.match(source, /calculateSellerMetricsInTransaction\(sellerProfileId, periodMonths, tx\)/);
+    assert.match(source, /await db\.sellerRatingSummary\.findUniqueOrThrow\(/);
     assert.match(source, /SELECT pg_advisory_xact_lock\(\$\{SELLER_METRICS_LOCK_NAMESPACE\}, hashtext\(\$\{sellerProfileId\}\)\)/);
     assert.match(source, /await db\.sellerMetrics\.upsert/);
     assert.doesNotMatch(source, /await prisma\.sellerMetrics\.upsert/);

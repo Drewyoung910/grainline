@@ -9,7 +9,7 @@ import { isSellerMetricsFresh } from "@/lib/metricsFreshness";
 import { getSellerMessageResponseMetrics } from "@/lib/conversationMessageAuthority";
 import { getCaseSellerActiveCount } from "@/lib/caseSellerAggregateAuthority";
 import { readOrderSellerMetricsFacts } from "@/lib/orderSellerMetricsAuthority";
-import { refreshSellerRatingSummary, type SellerRating } from "@/lib/sellerRatingSummary";
+import { refreshSellerRatingSummary } from "@/lib/sellerRatingSummary";
 
 const SELLER_METRICS_LOCK_NAMESPACE = 913344;
 const SELLER_PROFILE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
@@ -53,9 +53,10 @@ export async function calculateSellerMetrics(
   sellerProfileId: string,
   periodMonths = 3
 ): Promise<SellerMetricsResult> {
-  const reviewRating = await readCurrentReviewRating(sellerProfileId);
+  // Refresh separately so Listing updates release their locks before the metrics work.
+  await refreshSellerRatingSummary(sellerProfileId);
   return prisma.$transaction(
-    (tx) => calculateSellerMetricsInTransaction(sellerProfileId, periodMonths, tx, reviewRating),
+    (tx) => calculateSellerMetricsInTransaction(sellerProfileId, periodMonths, tx),
     { maxWait: 10_000, timeout: 30_000 },
   );
 }
@@ -100,20 +101,11 @@ export async function getFreshSellerMetrics(
   return refreshSellerMetricsAfterCacheMiss(sellerProfileId, periodMonths);
 }
 
-// Never count reviews through the Listing relation here. Listing row security
-// hides sold, hidden, custom and vacation listings from this role, so their
-// reviews would vanish and cost makers their Guild badge.
-// Runs before the metrics transaction because it can update the shop's Listing
-// rows, and those locks must not be held while the other metrics are read.
-function readCurrentReviewRating(sellerProfileId: string) {
-  return refreshSellerRatingSummary(sellerProfileId);
-}
-
 async function refreshSellerMetricsAfterCacheMiss(
   sellerProfileId: string,
   periodMonths: number,
 ): Promise<SellerMetricsResult> {
-  const reviewRating = await readCurrentReviewRating(sellerProfileId);
+  await refreshSellerRatingSummary(sellerProfileId);
   return prisma.$transaction(
     async (tx) => {
       await lockSellerMetricsRefresh(tx, sellerProfileId);
@@ -132,7 +124,7 @@ async function refreshSellerMetricsAfterCacheMiss(
         return cachedSellerMetricsToResult(metrics);
       }
 
-      return calculateSellerMetricsWithoutLock(sellerProfileId, periodMonths, tx, reviewRating);
+      return calculateSellerMetricsWithoutLock(sellerProfileId, periodMonths, tx);
     },
     { maxWait: 10_000, timeout: 30_000 },
   );
@@ -151,10 +143,9 @@ async function calculateSellerMetricsInTransaction(
   sellerProfileId: string,
   periodMonths: number,
   db: Prisma.TransactionClient,
-  reviewRating: SellerRating,
 ): Promise<SellerMetricsResult> {
   await lockSellerMetricsRefresh(db, sellerProfileId);
-  return calculateSellerMetricsWithoutLock(sellerProfileId, periodMonths, db, reviewRating);
+  return calculateSellerMetricsWithoutLock(sellerProfileId, periodMonths, db);
 }
 
 async function readSellerMetricsIdentity(
@@ -192,7 +183,6 @@ async function calculateSellerMetricsWithoutLock(
   sellerProfileId: string,
   periodMonths: number,
   db: Prisma.TransactionClient,
-  reviewRating: SellerRating,
 ): Promise<SellerMetricsResult> {
   const now = new Date();
   const periodStart = metricsPeriodStart(now, periodMonths);
@@ -215,9 +205,19 @@ async function calculateSellerMetricsWithoutLock(
       getSellerMessageResponseMetrics(seller.userId, periodStart, db),
     ]);
 
-  // Average rating (all-time)
-  const reviewCount = reviewRating.count;
-  const averageRating = reviewCount > 0 ? reviewRating.avg : 0;
+  // Another request may have committed a newer rating while we waited for
+  // the metrics lock. Read the current summary here. Joining through Listing
+  // would omit reviews on sold, hidden, private and vacation listings.
+  const { reviewCount, averageRating } = await db.sellerRatingSummary.findUniqueOrThrow({
+    where: { sellerProfileId },
+    select: { reviewCount: true, averageRating: true },
+  });
+  if (
+    !Number.isSafeInteger(reviewCount) || reviewCount < 0
+    || !Number.isFinite(averageRating) || averageRating < 0 || averageRating > 5
+  ) {
+    throw new Error("Seller rating summary is invalid");
+  }
 
   // Completed sales (all-time)
   if (!orderFacts || orderFacts.sellerProfileId !== sellerProfileId) {
