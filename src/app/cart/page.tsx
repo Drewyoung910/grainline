@@ -1047,7 +1047,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
-  async function load() {
+  async function load(mode: "refresh" | "restore" = "refresh") {
     if (!routeActiveRef.current) return;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
@@ -1079,7 +1079,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       applyCheckoutAvailability(data);
 
-      if (anonymousItems.length > 0) {
+      // A guest restore may have committed even if its reply was lost.
+      // Refreshing after removal or payment must never add that line back.
+      if (mode === "restore" && anonymousItems.length > 0) {
         const mergeResult = await mergeAnonymousCartIntoAccount(viewerId, anonymousItems, isStale);
         // A restore already sent may have committed even after this load
         // became obsolete. Notify counts, but don't overwrite the new page.
@@ -1137,7 +1139,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   });
   React.useEffect(() => {
     // Use the same current loader as cross-tab updates, once on mount.
-    void crossTabStateRef.current.load();
+    void crossTabStateRef.current.load("restore");
   }, []);
   React.useEffect(() => {
     if (!("BroadcastChannel" in window)) return;
@@ -1446,7 +1448,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         title="We couldn't load your cart"
         description="Your items are still saved. Check your connection and try again."
       >
-        <button type="button" className="btn btn-primary" onClick={() => void load()}>
+        <button type="button" className="btn btn-primary" onClick={() => void load("restore")}>
           Try again
         </button>
       </CartEmptyState>

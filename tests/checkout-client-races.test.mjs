@@ -136,7 +136,7 @@ test("an invalidated cart body cannot start restoring the guest snapshot it capt
     readAnonymousCartItems: () => [{ id: "saved-before-invalidation" }],
     mergeAnonymousCartIntoAccount: async () => { f.calls.push(["merge"]); return {}; },
   });
-  const first = f.load();
+  const first = f.load("restore");
   await flush();
   f.scope.loadRequestRef.current += 1;
   const beforeLateBody = structuredClone(f.calls);
@@ -151,7 +151,7 @@ test("a saved-cart restore may settle and notify, but its obsolete result cannot
     readAnonymousCartItems: () => [{ id: "saved-line" }],
     mergeAnonymousCartIntoAccount: () => restored.promise,
   });
-  const first = f.load();
+  const first = f.load("restore");
   await flush();
   f.scope.loadRequestRef.current += 1;
   const beforeRestoreSettles = f.calls.length;
@@ -163,7 +163,7 @@ test("a saved-cart restore may settle and notify, but its obsolete result cannot
 test("a cart response arriving after departure cannot write state or start a guest restore", async () => {
   const response = deferred();
   const f = cartLoadFixture(() => response.promise, { readAnonymousCartItems: () => [{ id: "saved-line" }] });
-  const first = f.load();
+  const first = f.load("restore");
   await flush();
   f.scope.routeActiveRef.current = false;
   const beforeDeparture = structuredClone(f.calls);
@@ -222,11 +222,40 @@ test("the current saved-cart restore still reports retryable errors and reads th
     readAnonymousCartItems: () => [{ id: "saved-line" }],
     mergeAnonymousCartIntoAccount: async () => ({ mergedCount: 1, rejectedCount: 0, retryableFailure: true, errors: ["Some pieces need another try"] }),
   });
-  await f.load();
+  await f.load("restore");
   assert.equal(f.calls.filter(([name]) => name === "fetch").length, 2);
   assert.deepEqual(f.calls.filter(([name]) => name === "items"), [["items", restored.items]]);
   assert.equal(f.calls.some(([name, message]) => name === "error" && message === "Some pieces need another try"), true);
   assert.deepEqual(f.calls.slice(-2), [["loading", false], ["loaded", true]]);
+});
+
+test("refreshing after removal or payment cannot recreate a guest line whose restore reply was lost", async () => {
+  const saved = { id: "saved-line", quantity: 2 };
+  let account = [];
+  let attempts = 0;
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items: account }) }), {
+    readAnonymousCartItems: () => [saved],
+    mergeAnonymousCartIntoAccount: async () => {
+      attempts++;
+      account = [saved];
+      return { mergedCount: 0, rejectedCount: 0, retryableFailure: true, errors: ["Restore unconfirmed"] };
+    },
+  });
+  await f.load("restore");
+  assert.deepEqual(account, [saved]);
+  account = [];
+  await f.load();
+  assert.equal(attempts, 1);
+  assert.deepEqual(account, []);
+  assert.deepEqual(f.calls.filter(([name]) => name === "items").at(-1), ["items", []]);
+  assert.equal(f.calls.filter(([name]) => name === "fetch").length, 3);
+});
+
+test("signed-out refresh still displays the saved browser cart", async () => {
+  const saved = [{ id: "saved-line" }];
+  const f = cartLoadFixture(() => ({ status: 401 }), { readAnonymousCartItems: () => saved });
+  await f.load();
+  assert.deepEqual(f.calls.filter(([name]) => name === "items"), [["items", saved]]);
 });
 
 for (const kind of ["single", "cart"]) {
