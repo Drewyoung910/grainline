@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { carrierChoiceChanged, needsCarrierPolicyCheck } from "./shippingQuoteState.ts";
+import { carrierChoiceChanged, isPickupRateObjectId } from "./shippingQuoteState.ts";
 import { prisma } from "@/lib/db";
 
 type SellerShippingClient = Pick<Prisma.TransactionClient, "$queryRaw">;
@@ -97,7 +97,7 @@ export async function checkoutCarrierChoiceChanged(
   selected: { objectId: string; carrier: string },
   client: SellerShippingClient = prisma,
 ) {
-  if (!needsCarrierPolicyCheck(selected.objectId)) return false;
+  if (isPickupRateObjectId(selected.objectId)) return false;
   const rows = await client.$queryRaw<Pick<SellerShippingQuoteState,
     "preferredCarriers" | "useCalculatedShipping" | "shippingFlatRateCents">[]>`
     SELECT "preferredCarriers", "useCalculatedShipping", "shippingFlatRateCents"

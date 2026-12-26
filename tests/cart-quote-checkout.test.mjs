@@ -326,6 +326,58 @@ for (const mode of ["cart", "single"]) {
   });
 
   for (const token of [shippingToken, separateToken]) {
+    for (const freeShippingOverCents of [null, 10000]) {
+      const price = freeShippingOverCents ? "free" : "flat";
+      test(`${mode} rejects an old ${price} quote after switching to calculated shipping (unit plan ${token === separateToken})`, async () => {
+        const item = line("oak", 2);
+        const fields = mode === "single"
+          ? { listingId: item.listingId, quantity: 2, selectedVariantOptionIds: ["oak"] } : {};
+        const path = mode === "single" ? "checkout/single" : "checkout-seller";
+        const primary = { shippingFlatRateCents: 795, freeShippingOverCents, useCalculatedShipping: false };
+        const calculated = { ...primary, useCalculatedShipping: true, preferredCarriers: ["UPS"] };
+        Object.assign(item.listing.seller, { shippingFlatRateCents: 795, freeShippingOverCents });
+        const getRate = async (seller, lookup = separatePlan.lookup) =>
+          (await quote([item], { mode, ...fields }, { token, seller, lookup })).rates[0];
+        const old = await getRate(primary);
+        const live = await getRate(calculated);
+        assert.equal(old.amountCents, freeShippingOverCents ? 0 : 795);
+        assert.equal(live.carrier, "UPS");
+        assert.ok(live.amountCents > old.amountCents);
+        const pay = async (rate, existingLock = null) => {
+          const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
+            cartItems: [item], listingOverrides: item.listing, shippingToken: token, carrierPolicy: calculated,
+            existingLock, payloadHash: () => "same-payload",
+          });
+          const response = await f.post({ ...fields, selectedRate: { ...rate, displayName: rate.label },
+            reviewedAmounts: { itemsCents: 10000, wrapCents: 0 } });
+          return { status: response.status, body: await response.json(), state: f.state };
+        };
+        const stale = await pay(old);
+        assert.equal(stale.status, 400);
+        assert.equal(stale.body.code, "SHIPPING_CHANGED");
+        assert.deepEqual([stale.state.lockReads, stale.state.reservations, stale.state.createCalls], [1, 0, 0]);
+        assert.deepEqual(stale.state.policyReads[0].values,
+          ["buyer", "seller", mode === "cart" ? "cart" : null, mode === "single" ? "chair" : null]);
+        assert.doesNotMatch(stale.state.policyReads[0].sql, /shipFrom|SELECT \*|stripeAccount/i);
+
+        const backup = await getRate(calculated, () => ({ rates: [] }));
+        assert.equal(backup.objectId, old.objectId);
+        assert.equal(backup.amountCents, old.amountCents);
+        assert.notEqual(backup.carrier, old.carrier);
+        const relabeled = await pay({ ...old, carrier: backup.carrier });
+        assert.equal(relabeled.status, 400);
+        assert.deepEqual([relabeled.state.lockReads, relabeled.state.policyReads.length], [0, 0]);
+        const accepted = await pay(backup);
+        assert.equal(accepted.status, 200);
+        assert.equal(accepted.state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, old.amountCents);
+
+        const resumed = await pay(old, { state: "ready", payloadHash: "same-payload",
+          sessionId: "cs_test_ready", clientSecret: "cs_test_ready_secret_abcdefghijklmno" });
+        assert.equal(resumed.body.reused, true);
+        assert.deepEqual([resumed.state.policyReads.length, resumed.state.reservations, resumed.state.createCalls], [0, 0, 0]);
+      });
+    }
+
     test(`${mode} rechecks maker pricing before payment (unit plan ${token === separateToken})`, async () => {
       const item = line("oak", 2);
       const fields = mode === "single"
@@ -347,11 +399,12 @@ for (const mode of ["cart", "single"]) {
         Object.assign(item.listing.seller, current);
         const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
           cartItems: [item], listingOverrides: item.listing, shippingToken: token,
+          carrierPolicy: { ...current, useCalculatedShipping: backup, preferredCarriers: [] },
         });
         const response = await f.post({ ...fields, selectedRate: { ...choice, displayName: choice.label },
           reviewedAmounts: { itemsCents: 10000, wrapCents: 0 } });
         assert.equal(response.status, accepted ? 200 : 400);
-        assert.equal(f.state.policyReads.length, 0);
+        assert.equal(f.state.policyReads.length, Number(accepted));
         if (accepted) {
           assert.equal(f.state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, choice.amountCents);
         } else {
@@ -416,11 +469,13 @@ for (const mode of ["cart", "single"]) {
     const pay = async (choice, expectedStatus) => {
       const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
         cartItems: [item], listingOverrides: item.listing, shippingToken: separateToken,
+        carrierPolicy: { ...item.listing.seller, useCalculatedShipping: false, preferredCarriers: [] },
       });
       const res = await f.post({ ...fields, selectedRate: { ...choice, displayName: choice.label },
         reviewedAmounts: { itemsCents: 10000, wrapCents: 0 } });
       assert.equal(res.status, expectedStatus, JSON.stringify(await res.json()));
       if (expectedStatus === 200) {
+        assert.equal(f.state.policyReads.length, Number(choice.objectId !== "pickup"));
         const charge = f.state.shippingOptions[0].shipping_rate_data;
         assert.equal(charge.fixed_amount.amount, choice.amountCents);
         assert.equal(charge.metadata.objectId, choice.objectId);
