@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
@@ -12,9 +13,15 @@ export default function ProfileWorkshopUploader({
   initialUrl?: string | null;
 }) {
   const [url, setUrl] = useState<string | null>(initialUrl ?? null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  function updateUrl(next: string) {
+    if (next === url) return;
+    setUrl(next);
+    notifyFormDraftChange(rootRef.current);
+  }
 
   return (
-    <div className="space-y-3">
+    <div ref={rootRef} className="space-y-3">
       {url ? (
         <div className="relative overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-sm">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -29,7 +36,7 @@ export default function ProfileWorkshopUploader({
               endpoint="galleryImage"
               cropAspect={3 / 2}
               filename="workshop-photo.jpg"
-              onCropped={(newUrl) => setUrl(newUrl)}
+              onCropped={updateUrl}
               className="rounded-md bg-white/95 px-3 py-1.5 text-xs font-medium text-neutral-900 shadow-sm ring-1 ring-neutral-200 hover:bg-white disabled:opacity-50"
             />
           </div>
@@ -54,7 +61,7 @@ export default function ProfileWorkshopUploader({
         }}
         onClientUploadComplete={(files) => {
           const newUrl = uploadedFileUrl(files[0]) || null;
-          if (newUrl) setUrl(newUrl);
+          if (newUrl) updateUrl(newUrl);
         }}
         onUploadError={(e) => emitToast(e.message, "error")}
       />

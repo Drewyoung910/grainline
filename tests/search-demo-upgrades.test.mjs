@@ -99,6 +99,21 @@ describe("smart search", () => {
     }
   });
 
+  it("never truncates a split price to its first digits", () => {
+    for (const amount of ["$1 200", "$1\u202f200", "$1, 200", "$1,20", "$1.200"]) {
+      const smart = parseSmartSearch(`oak table under ${amount} in stock`);
+      for (const url of [smart.href, smart.enterHref]) {
+        const values = params(url);
+        assert.equal(values.max, undefined, amount);
+        assert.equal(values.q, `oak table under ${amount.replace(/\s+/g, " ")}`);
+        assert.equal(values.type, "IN_STOCK");
+      }
+    }
+    const valid = parseSmartSearch("oak table under $1,200 in stock");
+    assert.equal(params(valid.href).max, "1200");
+    assert.equal(params(valid.enterHref).max, "1200");
+  });
+
   it("ignores prices it cannot honor", () => {
     const smart = parseSmartSearch("walnut table under 99999999");
     assert.equal(new URL(smart.href, "https://example.test").searchParams.has("max"), false);

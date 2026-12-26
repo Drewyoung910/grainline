@@ -14,6 +14,16 @@ import { usePhotoViewerMotion } from "@/lib/usePhotoViewerMotion";
 
 type Photo = { id: string; url: string; altText?: string | null };
 
+function revealThumbnail(list: HTMLDivElement, next: HTMLButtonElement) {
+  const nextEnd = next.offsetLeft + next.offsetWidth;
+  if (next.offsetLeft < list.scrollLeft || nextEnd > list.scrollLeft + list.clientWidth) {
+    list.scrollTo({
+      left: Math.max(0, next.offsetLeft - 8),
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  }
+}
+
 export default function ListingGallery({
   photos,
   title,
@@ -139,10 +149,7 @@ export default function ListingGallery({
       const next = thumbnailRefs.current.get(activeIndex);
       if (!next) return;
       setThumbnailIndicator({ left: next.offsetLeft, width: next.offsetWidth });
-      const nextEnd = next.offsetLeft + next.offsetWidth;
-      if (next.offsetLeft < list.scrollLeft || nextEnd > list.scrollLeft + list.clientWidth) {
-        list.scrollTo({ left: Math.max(0, next.offsetLeft - 8), behavior: "smooth" });
-      }
+      revealThumbnail(list, next);
     };
 
     measure();
@@ -441,6 +448,18 @@ export default function ListingGallery({
                 else thumbnailRefs.current.delete(i);
               }}
               onClick={() => showPhoto(i)}
+              onKeyDown={(event) => {
+                if (lightboxOpen || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const index = (i + (event.key === "ArrowRight" ? 1 : -1) + photos.length) % photos.length;
+                showPhoto(index);
+                const button = thumbnailRefs.current.get(index);
+                button?.focus({ preventScroll: true });
+                if (index === activeIndex && button && thumbnailListRef.current) {
+                  revealThumbnail(thumbnailListRef.current, button);
+                }
+              }}
               aria-current={i === activeIndex ? "true" : undefined}
               className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-md border transition-colors ${
                 i === activeIndex && !thumbnailIndicator

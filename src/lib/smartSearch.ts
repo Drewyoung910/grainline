@@ -56,6 +56,8 @@ function budgetIn(term: string): { dollars: number; phrase: string; certain: boo
   if (!match) return null;
   const hasDollarSign = match[1] === "$";
   const after = term.slice(match.index + match[0].length);
+  // A split amount like "$1 200" must never silently become a $1 ceiling.
+  if (/^(?:\s+|[,.]\s*)\d/.test(after)) return null;
   if (!hasDollarSign && MEASUREMENT_AFTER.test(after)) return null;
   const dollars = Math.ceil(Number(match[2].replace(/,/g, "") + (match[3] ?? "")));
   if (!Number.isSafeInteger(dollars) || dollars <= 0 || dollars > MAX_PRICE_DOLLARS) return null;
