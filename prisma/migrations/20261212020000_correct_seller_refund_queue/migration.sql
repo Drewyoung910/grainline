@@ -33,11 +33,13 @@ SET search_path = pg_catalog
 AS $grainline_order_seller_list_group$
   SELECT CASE
     WHEN o."fulfillmentStatus" IN ('DELIVERED', 'PICKED_UP') THEN 'DONE'
-    -- Match the seller summary and its bounded payment lookup. A local
-    -- amount alone is conclusive only in the absence of a provider row.
+    -- Match the seller summary and its bounded payment lookup. The Order
+    -- total is authoritative when present. For older/reconciled rows without
+    -- that total, add each distinct provider refund once rather than treating
+    -- only the latest partial refund as the total.
     WHEN total.cents > 0
       AND COALESCE(o."sellerRefundAmountCents", refund."amountCents", 0) >= total.cents
-      AND (refund.id IS NULL OR pg_catalog.lower(refund.status) = 'succeeded')
+      AND (refund.event_count = 0 OR refund.all_succeeded)
       THEN 'DONE'
     WHEN o."fulfillmentStatus" = 'PENDING' THEN 'TO_SHIP'
     WHEN o."fulfillmentStatus" IN ('SHIPPED', 'READY_FOR_PICKUP') THEN 'SENT'
@@ -49,11 +51,32 @@ AS $grainline_order_seller_list_group$
       + COALESCE(o."giftWrappingPriceCents", 0)::bigint + o."taxAmountCents"::bigint AS cents
   ) total
   LEFT JOIN LATERAL (
-    SELECT p.id, p.status, p."amountCents"
-      FROM public."OrderPaymentEvent" p
-     WHERE p."orderId" = o.id AND p."eventType" = 'REFUND'
-       AND (p.status IS NULL OR pg_catalog.lower(p.status) NOT IN ('failed','canceled','cancelled'))
-     ORDER BY p."createdAt" DESC, p.id DESC LIMIT 1
+    SELECT
+      pg_catalog.count(*)::bigint AS event_count,
+      COALESCE(pg_catalog.sum(latest."amountCents"), 0)::bigint AS "amountCents",
+      COALESCE(pg_catalog.bool_and(
+        COALESCE(pg_catalog.lower(latest.status) = 'succeeded', false)
+      ), false) AS all_succeeded
+    FROM (
+      SELECT DISTINCT ON (COALESCE(payment."stripeObjectId", payment.id))
+        payment.id,
+        payment.status,
+        payment."amountCents",
+        payment."createdAt"
+      FROM public."OrderPaymentEvent" AS payment
+      WHERE payment."orderId" = o.id
+        AND payment."eventType" = 'REFUND'
+        AND payment."amountCents" IS NOT NULL
+        AND payment."amountCents" > 0
+        AND (
+          payment.status IS NULL
+          OR pg_catalog.lower(payment.status) NOT IN ('failed','canceled','cancelled')
+        )
+      ORDER BY
+        COALESCE(payment."stripeObjectId", payment.id),
+        payment."createdAt" DESC,
+        payment.id DESC
+    ) AS latest
   ) refund ON true
   WHERE o.id = p_order_id;
 $grainline_order_seller_list_group$;

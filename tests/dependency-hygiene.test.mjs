@@ -188,6 +188,19 @@ describe("dependency hygiene guardrails", () => {
     assert.deepEqual(installs, [["node_modules/source-map-js", "1.2.2"]]);
   });
 
+  it("resolves every HTML parser consumer to the reviewed denial-of-service patch", () => {
+    const pkg = json("package.json");
+    const lock = json("package-lock.json");
+    // sanitize-html runs this parser on text that people submit.
+    for (const [name, version] of [["domutils", "4.1.2"], ["htmlparser2", "12.0.0"]]) {
+      assert.equal(pkg.overrides?.[name], version);
+      const installs = Object.entries(lock.packages ?? {})
+        .filter(([path]) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`))
+        .map(([path, entry]) => [path, entry.version]);
+      assert.deepEqual(installs, [[`node_modules/${name}`, version]]);
+    }
+  });
+
   it("does not reintroduce stale marked ambient types", () => {
     const pkg = json("package.json");
     const lock = source("package-lock.json");

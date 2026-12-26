@@ -547,6 +547,24 @@ it("draft reconciles participant reads, queue and fulfillment against the same r
     await db.exec("BEGIN");
     assert.equal((await ship()).outcome, "changed");
     await db.exec("ROLLBACK");
+    await db.exec("BEGIN");
+    await db.exec(`UPDATE public."Order"
+      SET "sellerRefundId"=NULL, "sellerRefundAmountCents"=NULL,
+          "itemsSubtotalCents"=1300, "shippingAmountCents"=0,
+          "giftWrappingPriceCents"=0, "taxAmountCents"=0
+      WHERE id='shipping-order'`);
+    await db.exec('TRUNCATE public."OrderPaymentEvent"');
+    await event("1", "re_partial_one", "succeeded", 400);
+    await event("2", "re_partial_one", "succeeded", 400);
+    await event("3", "re_partial_two", "succeeded", 600);
+    assert.equal(await group(), "TO_SHIP");
+    await db.exec(`UPDATE public."Order" SET "itemsSubtotalCents"=1000
+      WHERE id='shipping-order'`);
+    assert.equal(await group(), "DONE");
+    await db.exec(`UPDATE public."OrderPaymentEvent" SET status=NULL
+      WHERE id='3'`);
+    assert.equal(await group(), "TO_SHIP");
+    await db.exec("ROLLBACK");
     await db.exec(readFileSync("docs/rls-drafts/order-refund-evidence.sql", "utf8"));
     await assert.rejects(asRuntime(db, "SELECT * FROM public.grainline_order_refund_evidence('shipping-order')"), /permission denied/i);
     await assert.rejects(asRuntime(db, 'SELECT * FROM public."OrderPaymentEvent"'), /permission denied/i);
