@@ -9,7 +9,7 @@ import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 const require = createRequire(import.meta.url);
 const path = "src/app/api/orders/[id]/fulfillment/route.ts";
 
-function route() {
+function route(result) {
   const state = { finalized: [], logged: 0 };
   const stub = () => new Proxy(function () {}, {
     get: (_target, key) => (key === "then" ? undefined : stub()),
@@ -47,7 +47,7 @@ function route() {
     "@/lib/orderFulfillmentFinalization": {
       finalizeSellerOrderFulfillment: async (input) => {
         state.finalized.push(input);
-        return { outcome: "changed", orderId: input.orderId, action: input.action };
+        return result ?? { outcome: "changed", orderId: input.orderId, action: input.action };
       },
     },
   };
@@ -74,6 +74,17 @@ function route() {
     }), params),
   };
 }
+
+test("manual tracking waits for an active label purchase without issuing a success receipt", async () => {
+  const subject = route({ outcome: "conflict", reason: "label_claim_active" });
+  const response = await subject.postJson({
+    action: "shipped", trackingCarrier: "USPS", trackingNumber: "MANUAL123",
+  });
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /label purchase.*contact support/i);
+  assert.equal(response.headers.get("X-Grainline-Receipt"), null);
+  assert.equal(subject.state.logged, 0);
+});
 
 test("tracking on a pickup step is the client's mistake, not a server error", async () => {
   const subject = route();
