@@ -71,21 +71,64 @@ test("the real scheduled batch and UTC key round-trip without disclosing errors 
   assert.equal((await readEmailBatches()).totals.sent, 3);
   t.mock.timers.setTime(end + minute);
   assert.deepEqual(await readEmailBatches(), {
-    start, end, completed: 2, failed: 1, unfinished: 1, unusable: 0, missing: 8, runsWithDeferrals: 1,
+    start, end, completed: 2, freshness: { latest: "reported", trailingGaps: 0 }, failed: 1, unfinished: 1, unusable: 0, missing: 8, runsWithDeferrals: 1,
+    runsWithQuotaHolds: 1, consecutiveFull: 1, batchLimit: 50,
+    latestFailedRun: start + 5 * minute, latestFailedAttempt: start,
     totals: { picked: 56, sent: 52, failed: 1, skipped: 1, capped: 1, deferred: 1 },
   });
   assert.doesNotMatch(JSON.stringify(projected), /private|subject|customerId|98765432|email-outbox|error/);
   assert.ok(projected.filter(row => row.state !== "COMPLETED").every(row => row.counts === null));
   await add(4, { ...zero, picked: 10, capped: 10 });
-  assert.equal((await readEmailBatches()).runsWithDeferrals, 1);
+  const held = await readEmailBatches();
+  assert.equal(held.runsWithDeferrals, 1);
+  assert.equal(held.runsWithQuotaHolds, 2);
   await add(5, { ...zero, picked: 10, deferred: 10 });
   assert.equal((await readEmailBatches()).runsWithDeferrals, 2);
+});
+
+test("a later idle batch cannot erase either kind of email failure", async t => {
+  t.mock.method(Date, "now", () => end + minute);
+  await db.exec('TRUNCATE "CronRun"');
+  await add(10, { ...zero, picked: 2, failed: 1, sent: 1 });
+  await add(8, { ...zero, picked: 2, sent: 2 }, "FAILED");
+  await add(1, zero, "FAILED");
+  await add(2, { ...zero, picked: 2, failed: 2 });
+  await add(9, { ...zero, failed: 1 });
+  await add(11, zero);
+  const report = await readEmailBatches();
+  assert.equal(report.latestFailedRun, start + 40 * minute);
+  assert.equal(report.latestFailedAttempt, start + 50 * minute);
+  assert.equal(report.totals.sent, 1);
+  assert.equal(report.totals.failed, 3);
+  assert.equal(report.unusable, 1);
+  assert.equal(report.freshness.trailingGaps, 0);
+});
+
+test("only contiguous full batches through the last slot indicate current pressure", async t => {
+  t.mock.method(Date, "now", () => end + minute);
+  await db.exec('TRUNCATE "CronRun"');
+  const full = { ...zero, picked: 50, capped: 50 };
+  for (const i of [10, 7, 8]) await add(i, full);
+  assert.equal((await readEmailBatches()).consecutiveFull, 0);
+  await add(11, { ...zero, picked: 50, sent: 50 });
+  assert.equal((await readEmailBatches()).consecutiveFull, 2);
+  for (const [state, result] of [["FAILED", full], ["COMPLETED", { ...full, sent: 1 }],
+    ["COMPLETED", { ...zero, picked: 49, sent: 49 }]]) {
+    await add(9, result, state);
+    const report = await readEmailBatches();
+    assert.equal(report.consecutiveFull, 2);
+    assert.equal(report.runsWithQuotaHolds, 3);
+    await db.query('DELETE FROM "CronRun" WHERE bucket=$1', ["2026-12-13T00:15"]);
+  }
+  await add(9, full);
+  assert.equal((await readEmailBatches()).consecutiveFull, 5);
 });
 
 test("only a reconciled completed result can mean zero work", async t => {
   t.mock.method(Date, "now", () => end + minute);
   await db.exec('TRUNCATE "CronRun"');
   const missing = await readEmailBatches();
+  assert.deepEqual(missing.freshness, { latest: "missing", trailingGaps: 12 });
   assert.equal(missing.missing, 12);
   assert.equal(missing.totals, null);
   for (let i = 0; i < 12; i++) await add(i, zero);
@@ -100,6 +143,7 @@ test("only a reconciled completed result can mean zero work", async t => {
     { ...zero, failed: null }, { ...zero, capped: undefined }]) {
     await db.query('UPDATE "CronRun" SET result=$1 WHERE bucket=$2', [JSON.stringify(result), "2026-12-12T23:30"]);
     const partial = await readEmailBatches();
+    assert.deepEqual(partial.freshness, { latest: "reported", trailingGaps: 0 });
     assert.equal(partial.completed, 11);
     assert.equal(partial.unusable, 1);
     assert.equal(partial.runsWithDeferrals, 2);
@@ -113,6 +157,17 @@ test("only a reconciled completed result can mean zero work", async t => {
     assert.equal(invalid.unusable, 1);
     assert.equal(invalid.totals, null);
     await db.exec('TRUNCATE "CronRun"');
+  }
+  // Insert out of order to separate recency from the order of SQL results.
+  await add(8, zero);
+  await add(3, zero);
+  await add(10, zero, "FAILED");
+  assert.deepEqual((await readEmailBatches()).freshness, { latest: "missing", trailingGaps: 3 });
+  for (const [state, elapsed, latest] of [["RUNNING", null, "unfinished"], ["FAILED", 1, "failed"],
+    ["COMPLETED", -1, "unusable"], ["COMPLETED", 1, "reported"]]) {
+    await add(11, zero, state, "email-outbox", elapsed);
+    assert.deepEqual((await readEmailBatches()).freshness, { latest, trailingGaps: latest === "reported" ? 0 : 3 });
+    await db.query('DELETE FROM "CronRun" WHERE bucket=$1', ["2026-12-13T00:25"]);
   }
   await db.exec('DROP TABLE "CronRun"');
   assert.equal(await readEmailBatches(), null);

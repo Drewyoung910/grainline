@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { isLikelyBotUserAgent } from "@/lib/botUserAgent";
-import { incrementCounter, readCounters } from "@/lib/weeklyCounters";
+import { type CounterGap, incrementCounter, readCounters } from "@/lib/weeklyCounters";
 
 // Resolve headers during render. Only a fixed field crosses into after().
 // React can repeat a render, so deduplicate the same outcome within a request.
@@ -27,7 +27,7 @@ export const countSearchResults = cache(async (total: number, filtered: boolean)
 
 type Bands = { empty: number; few: number; many: number };
 export type SearchWeek =
-  | { state: "disabled" | "unavailable" | "incomplete" | "withheld" }
+  | CounterGap
   | { state: "available"; start: number; total: number; overall: Bands;
       split: { plain: Bands; filtered: Bands } | null };
 
@@ -42,7 +42,7 @@ export async function readSearchWeek(): Promise<SearchWeek> {
   const { start, total, counts } = week;
   const { empty, few, many, filteredEmpty, filteredFew, filteredMany } = counts;
   const overall = { empty: empty + filteredEmpty, few: few + filteredFew, many: many + filteredMany };
-  if (total < 100 || sparse(overall)) return { state: "withheld" };
+  if (total < 100 || sparse(overall)) return { state: "withheld", start };
   const plain = { empty, few, many };
   const filtered = { empty: filteredEmpty, few: filteredFew, many: filteredMany };
   const split = sparse(plain) || sparse(filtered) ? null : { plain, filtered };

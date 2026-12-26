@@ -1,5 +1,5 @@
 import "server-only";
-import { incrementCounter, quoteFailures, quoteFields, readCounters } from "@/lib/weeklyCounters";
+import { type CounterGap, incrementCounter, quoteFailures, quoteFields, readCounters } from "@/lib/weeklyCounters";
 
 // No per-request keys. A single fixed field records the final response,
 // even if the same request tried several carriers and then a fallback.
@@ -10,7 +10,7 @@ export function countQuoteOutcome(outcome: QuoteOutcome) {
 }
 
 export type QuoteWeek =
-  | { state: "disabled" | "unavailable" | "incomplete" | "withheld" }
+  | CounterGap
   | { state: "available"; start: number; total: number; noOption: number;
       counts: Record<QuoteOutcome, number> | null };
 
@@ -23,7 +23,7 @@ export async function readQuoteWeek(): Promise<QuoteWeek> {
   const noOption = quoteFailures.reduce((sum, field) => sum + counts[field], 0);
   // These are requests, never unique people. Withhold the entire split
   // when a small cell could otherwise be derived from a subtotal.
-  if (total < 100 || noOption < 10 || total - noOption < 10) return { state: "withheld" };
+  if (total < 100 || noOption < 10 || total - noOption < 10) return { state: "withheld", start };
   const sparse = quoteFields.some(field => counts[field] > 0 && counts[field] < 10);
   return { state: "available", start, total, noOption, counts: sparse ? null : counts };
 }

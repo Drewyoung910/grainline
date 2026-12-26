@@ -81,7 +81,7 @@ test("a missing, shared or malformed counter configuration cannot use checkout R
     process.env.QUOTE_REDIS_REST_URL = url;
     process.env.QUOTE_REDIS_REST_TOKEN = token;
     countQuoteOutcome("pickup");
-    assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+    assert.deepEqual(await readQuoteWeek(), { state: "unavailable", start: monday - 7 * day });
     assert.equal(tasks.length, 0);
     assert.equal(requests.length, 0);
   }
@@ -96,7 +96,7 @@ test("no counter tasks or reads if the checkout store cannot be identified", asy
     process.env.UPSTASH_REDIS_REST_URL = url;
     process.env.UPSTASH_REDIS_REST_TOKEN = token;
     countQuoteOutcome("carrier");
-    assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+    assert.deepEqual(await readQuoteWeek(), { state: "unavailable", start: monday - 7 * day });
   }
   assert.equal(tasks.length, 0);
   assert.equal(requests.length, 0);
@@ -129,7 +129,7 @@ test("scheduling and storage failures stay isolated and ambiguous writes are nev
   countQuoteOutcome("error");
   await tasks[0]();
   assert.equal(fetch.mock.callCount(), 1);
-  assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+  assert.deepEqual(await readQuoteWeek(), { state: "unavailable", start: monday - 7 * day });
   assert.equal(fetch.mock.callCount(), 2);
   tasks.push = () => { throw new Error("shutdown"); };
   assert.doesNotThrow(() => countQuoteOutcome("seller"));
@@ -171,12 +171,12 @@ test("withholds sparse complements, entire small weeks, and ambiguous or corrupt
   const { readQuoteWeek, days } = fixture(t);
   for (const row of days) row.splice(0, 8, null, null, null, null, null, null, null, 13);
   days[0][0] = 9;
-  assert.deepEqual(await readQuoteWeek(), { state: "withheld" });
+  assert.deepEqual(await readQuoteWeek(), { state: "withheld", start: monday - 7 * day });
   for (const row of days) row.splice(0, 8, 10, null, null, null, null, null, null, null);
   for (const [yes, no] of [[89, 10], [91, 9], [100, 0]]) {
     days[0][0] = yes - 60;
     days[0][7] = no || null;
-    assert.deepEqual(await readQuoteWeek(), { state: "withheld" });
+    assert.deepEqual(await readQuoteWeek(), { state: "withheld", start: monday - 7 * day });
   }
   days[0][0] = 30;
   days[0][7] = 10;
@@ -187,12 +187,12 @@ test("withholds sparse complements, entire small weeks, and ambiguous or corrupt
   });
   for (const bad of [0, -1, 1.2, "other", Number.MAX_SAFE_INTEGER]) {
     days[0][4] = bad;
-    assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+    assert.deepEqual(await readQuoteWeek(), { state: "unavailable", start: monday - 7 * day });
   }
   days[0].fill(null);
-  assert.deepEqual(await readQuoteWeek(), { state: "incomplete" });
+  assert.deepEqual(await readQuoteWeek(), { state: "incomplete", start: monday - 7 * day });
   days.pop();
-  assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+  assert.deepEqual(await readQuoteWeek(), { state: "unavailable", start: monday - 7 * day });
 });
 
 test("search has a separate switch, excludes privacy signals and never writes to checkout Redis", async t => {
@@ -223,7 +223,7 @@ test("search has a separate switch, excludes privacy signals and never writes to
   counters.incrementCounter("quote-health", "many");
   process.env.QUOTE_REDIS_REST_URL = process.env.UPSTASH_REDIS_REST_URL;
   await countSearchResults(1, false);
-  assert.deepEqual(await readSearchWeek(), { state: "unavailable" });
+  assert.deepEqual(await readSearchWeek(), { state: "unavailable", start: monday - 7 * day });
   assert.equal(tasks.length, 0);
   assert.equal(requests.length, 0);
 });
@@ -271,15 +271,15 @@ test("weekly search reports suppress small differences, incomplete days and malf
   days[0] = [19, 10, 10, 1, 10, 10];
   assert.deepEqual(await readSearchWeek(), { state: "available", start, total: 120, overall, split: null });
   days[0] = [9, 10, 10, null, 10, 10];
-  assert.deepEqual(await readSearchWeek(), { state: "withheld" });
+  assert.deepEqual(await readSearchWeek(), { state: "withheld", start: monday - 7 * day });
   days[0] = [null, null, 39, null, null, null];
-  assert.deepEqual(await readSearchWeek(), { state: "withheld" });
+  assert.deepEqual(await readSearchWeek(), { state: "withheld", start: monday - 7 * day });
   days[0][2] = 40;
   assert.equal((await readSearchWeek()).overall.empty, 0);
   days[0] = [null, null, null, null, null, null];
-  assert.deepEqual(await readSearchWeek(), { state: "incomplete" });
+  assert.deepEqual(await readSearchWeek(), { state: "incomplete", start: monday - 7 * day });
   days[0][0] = -1;
-  assert.deepEqual(await readSearchWeek(), { state: "unavailable" });
+  assert.deepEqual(await readSearchWeek(), { state: "unavailable", start: monday - 7 * day });
 });
 
 test("package reasons count once toward no option and never disclose a rare group", async t => {
@@ -294,5 +294,19 @@ test("package reasons count once toward no option and never disclose a rare grou
     days[0][column] = 9;
     assert.equal((await readQuoteWeek()).counts, null);
     days[0][column] = before;
+  }
+});
+
+test("a missing day never masks a malformed later day or exposes partial counts", async t => {
+  const { days, readQuoteWeek, readSearchWeek } = fixture(t);
+  process.env.SEARCH_COVERAGE_ENABLED = "true";
+  const start = monday - 7 * day;
+  for (const [read, width] of [[readQuoteWeek, fields.length], [readSearchWeek, 6]]) {
+    days.fill(Array(width).fill(null));
+    assert.deepEqual(await read(), { state: "incomplete", start });
+    days[2] = [1, ...Array(width - 1).fill(null)];
+    assert.deepEqual(await read(), { state: "incomplete", start });
+    days[6] = [-1, ...Array(width - 1).fill(null)];
+    assert.deepEqual(await read(), { state: "unavailable", start });
   }
 });

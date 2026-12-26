@@ -72,46 +72,57 @@ export function incrementCounter<S extends Series>(series: S, outcome: Outcome<S
   }
 }
 
+// Carry the requested period through every enabled state, without returning
+// partial totals, observed dates or a reason that identifies a small group.
+export type CounterGap =
+  | { state: "disabled" }
+  | { state: "unavailable" | "withheld" | "incomplete"; start: number };
+
 // Read the previous complete UTC week only. Callers must apply their
 // reporting thresholds before exposing any figures to an administrator.
 export async function readCounters<S extends Series>(series: S): Promise<
-  | { state: "disabled" | "unavailable" | "incomplete" }
+  | CounterGap
   | { state: "available"; start: number; total: number; counts: Record<Outcome<S>, number> }
 > {
   if (!enabled(series)) return { state: "disabled" };
   type Field = Outcome<S>;
   const outcomes: readonly Field[] = seriesFields[series];
+  const today = Math.floor(Date.now() / day) * day;
+  const start = today - (7 + (new Date(today).getUTCDay() + 6) % 7) * day;
   try {
-    const today = Math.floor(Date.now() / day) * day;
-    const start = today - (7 + (new Date(today).getUTCDay() + 6) % 7) * day;
     const config = counterConfig();
-    if (!config) return { state: "unavailable" };
+    if (!config) return { state: "unavailable", start };
     const pipeline = store(config).pipeline();
     for (let offset = 0; offset < 7; offset++) {
       pipeline.hmget(key(series, start + offset * day), ...outcomes);
     }
     const rows = await pipeline.exec<(Record<Field, unknown> | null)[]>();
-    if (rows.length !== 7) return { state: "unavailable" };
+    if (rows.length !== 7) return { state: "unavailable", start };
     const counts = Object.fromEntries(outcomes.map(field => [field, 0])) as Record<Field, number>;
     let total = 0;
+    let complete = true;
     for (const row of rows) {
       // No observations could mean no traffic, a partial rollout or an outage.
-      if (row === null) return { state: "incomplete" };
+      if (row === null) {
+        complete = false;
+        continue;
+      }
       const before = total;
       for (const outcome of outcomes) {
         const value = row[outcome];
         if (value === null) continue;
         if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-          return { state: "unavailable" };
+          return { state: "unavailable", start };
         }
         counts[outcome] += value;
         total += value;
       }
-      if (before === total) return { state: "incomplete" };
+      if (before === total) complete = false;
     }
-    if (!Number.isSafeInteger(total)) return { state: "unavailable" };
+    if (!Number.isSafeInteger(total)) return { state: "unavailable", start };
+    if (!complete) return { state: "incomplete", start };
     return { state: "available", start, total, counts };
   } catch {
-    return { state: "unavailable" };
+    return { state: "unavailable", start };
   }
 }

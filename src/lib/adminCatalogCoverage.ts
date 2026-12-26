@@ -13,7 +13,7 @@ type Counts = {
 function coverage(rows: Counts[]) {
   if (rows.length !== 1) return null;
   const { totalCount, categoryCounts, requests } = rows[0];
-  if (typeof totalCount !== "bigint" || totalCount < 0n ||
+  if (typeof totalCount !== "bigint" || totalCount < 0n || totalCount > BigInt(Number.MAX_SAFE_INTEGER) ||
       !Array.isArray(categoryCounts) || !requests ||
       Object.keys(requests).length !== CATEGORY_VALUES.length) return null;
 
@@ -28,15 +28,27 @@ function coverage(rows: Counts[]) {
   if (remaining < 0n || CATEGORY_VALUES.some(key =>
     !Number.isSafeInteger(requests[key]) || requests[key] < 0)) return null;
 
-  return CATEGORY_VALUES.map(key => ({
+  const categories = CATEGORY_VALUES.map(key => ({
     key,
     label: CATEGORY_LABELS[key],
     listings: listings.get(key) ?? 0,
     requests: requests[key],
   }));
+  // These are public briefs, not distinct shoppers or unfilled orders.
+  const namedRequests = categories.reduce((total, row) => total + row.requests, 0);
+  if (!Number.isSafeInteger(namedRequests)) return null;
+  const requestsWithoutListings = categories.reduce((total, row) =>
+    row.listings === 0 ? total + row.requests : total, 0);
+  // Newest has no relevance cap. Only null categories are absent from
+  // the groups, and both counts come from the same catalog result.
+  return { categories, total: Number(totalCount), unassigned: Number(remaining), namedRequests, requestsWithoutListings };
 }
 
-export async function readCatalogCoverage() {
+export type CatalogListingType = "IN_STOCK" | "MADE_TO_ORDER";
+
+export async function readCatalogCoverage(listingType?: CatalogListingType) {
+  if (listingType !== undefined && listingType !== "IN_STOCK" && listingType !== "MADE_TO_ORDER") return null;
+  const filter = JSON.stringify({ sort: "newest", includeCategoryCounts: true, listingType });
   try {
     // Both existing public authorities see the same anonymous snapshot.
     // Zero page size skips product and photo payloads. No relevance cap.
@@ -51,7 +63,7 @@ export async function readCatalogCoverage() {
            FROM pg_catalog.unnest(pg_catalog.enum_range(NULL::public."Category")) AS categories(category)
           ) AS requests
         FROM public.grainline_listing_public_catalog_page(
-          '{"sort":"newest","includeCategoryCounts":true}'::jsonb, 0, 0
+          ${filter}::jsonb, 0, 0
         ) AS catalog
         WHERE NULLIF(pg_catalog.current_setting('app.user_id', true), '') IS NULL
       `;

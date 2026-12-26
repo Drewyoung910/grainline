@@ -95,7 +95,7 @@ test("scheduled UTC week reads only disjoint outcomes, including historical summ
   assert.equal((await readCaseBatches()).totals.resolved, 51);
   t.mock.timers.setTime(boundary);
   assert.deepEqual(await readCaseBatches(), {
-    start: latest - 6 * day, latest, completed: 3, failed: 1, unfinished: 1, unusable: 0, missing: 2, limited: 1,
+    start: latest - 6 * day, latest, latestFailedRun: latest - 2 * day + 490 * 60000, completed: 3, freshness: { latest: "reported", trailingGaps: 0 }, failed: 1, unfinished: 1, unusable: 0, missing: 2, limited: 1,
     noticeRuns: 2, noticeIssues: 2,
     totals: { resolved: 2, responseDue: 504, inactive: 506 },
   });

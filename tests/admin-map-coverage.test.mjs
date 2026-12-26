@@ -31,6 +31,7 @@ test("map snapshot stays aligned with both public feeds and exposes national tot
     { code: null, home: 1, full: 4 },
   ] }], queries);
   assert.deepEqual(data, {
+    moreShopsOnFullMap: 1,
     home: { shops: 200, states: 2, singleShopStates: 1, unmatched: 1 },
     full: { shops: 205, states: 3, singleShopStates: 1, unmatched: 4 },
   });
@@ -47,7 +48,7 @@ test("map snapshot stays aligned with both public feeds and exposes national tot
 
 test("map report separates zero eligible shops from unavailable or inconsistent results", async () => {
   const zero = { shops: 0, states: 0, singleShopStates: 0, unmatched: 0 };
-  assert.deepEqual(await report([{ groups: [] }]), { home: zero, full: zero });
+  assert.deepEqual(await report([{ groups: [] }]), { home: zero, full: zero, moreShopsOnFullMap: 0 });
   const row = { code: "TX", home: 1, full: 1 };
   for (const rows of [new Error("timeout"), [], [{ groups: [] }, { groups: [] }], [{}]]) {
     assert.equal(await report(rows), null);

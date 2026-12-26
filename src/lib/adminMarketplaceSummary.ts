@@ -157,7 +157,8 @@ export async function readShopCohorts(actorId: string) {
         ORDER BY week_start DESC
       `;
     }, { maxWait: 1000, timeout: 3000 });
-    if (valid(rows, Date.now())) return { state: "available", rows } as const;
+    const asOf = Date.now();
+    if (valid(rows, asOf)) return { state: "available", rows, asOf } as const;
   } catch {
     // No fallback to the ordinary runtime, previous request data or an owner.
   }

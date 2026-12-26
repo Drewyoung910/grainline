@@ -101,8 +101,9 @@ test("actual scheduled job keys and results count each check once across retries
   t.mock.timers.tick(60000);
   assert.equal((await readCheckoutChecks()).paid, 1);
   t.mock.timers.tick(1);
-  assert.deepEqual(await readCheckoutChecks(), { start, end, completed: 3, failed: 1, unfinished: 1, missing: 90,
-    unusable: 1, busy: 2, limited: 1, timedOut: 0, paid: 2, unpaid: 2, errors: 1, latestPaid: end - slot,
+  assert.deepEqual(await readCheckoutChecks(), { start, end, latestFailedRun: start + 2 * slot, completed: 3, freshness: { latest: "reported", trailingGaps: 0 }, failed: 1, unfinished: 1, missing: 90,
+    unusable: 1, busy: 2, limited: 1, timedOut: 0, paid: 2, unpaid: 2, errors: 1, latestRepairError: end - slot, latestMissingPaymentDetail: null, latestPaid: end - slot,
+    causes: { covered: 1, retrieveFailed: 1, expireFailed: 0, unknownState: 0, repairFailed: 1, budgetSkipped: 0 },
     paidChecks: { covered: 1, unverified: 1, latestUnverified: end - slot } });
   assert.doesNotMatch(JSON.stringify(projected), /private|456789|errors|checkout-stock|terminalPrune/);
   assert.ok(projected.filter(row => row.state !== "COMPLETED").every(row => row.counts === null));
@@ -152,7 +153,9 @@ test("scheduled postage retries reconcile worker output across the UTC day bound
   await add(last - 94, saved.counts, "FAILED", name);
   await add(last - 96, saved.counts, "COMPLETED", name);
   assert.deepEqual((await scheduled.readScheduledReports()).retries, {
-    start: now - 86400000, end: now, completed: 1, failed: 1, unfinished: 0, missing: 39, unusable: 7,
+    start: now - 86400000, end: now, latestFailedRun: now - 86400000, completed: 1, freshness: { latest: "reported", trailingGaps: 0 }, failed: 1, unfinished: 0, missing: 39, unusable: 7,
+    latestOtherFailure: now - 30 * 60_000, latestReview: now - 30 * 60_000,
+    latestUnconfirmed: now - 30 * 60_000,
     totals: { attempted: 4, finalized: 1, failed: 2, manualReview: 1, skipped: 1 },
   });
   assert.doesNotMatch(JSON.stringify(projected), /orderId|123456789|private|message|clawback/);
@@ -210,9 +213,25 @@ test("actual dispute worker summaries use :05/:35 keys and count manual review o
     { finalized: undefined, reversed: 1 }, { skipped: -1, finalized: 3 }];
   for (const [i, patch] of bad.entries()) await store("2026-12-31T1" + i + ":05", { ...saved.counts, ...patch });
   assert.deepEqual((await scheduled.readScheduledReports()).disputes, {
-    start: midnight - 86400000, end: midnight, completed: 2, failed: 0, unfinished: 0, missing: 41, unusable: 5,
+    start: midnight - 86400000, end: midnight, latestFailedRun: null, completed: 2, freshness: { latest: "reported", trailingGaps: 0 }, failed: 0, unfinished: 0, missing: 41, unusable: 5,
+    latestOtherFailure: midnight - 25 * 60_000, latestReview: midnight - 25 * 60_000,
+    latestUnconfirmed: midnight - 25 * 60_000,
     totals: { attempted: 6, finalized: 3, failed: 2, manualReview: 1, skipped: 1 },
   });
+  await store("2026-12-31T23:05", { scanned: 1, finalized: 0, failed: 1, manualReview: 1, skipped: 0 });
+  await db.query(`DELETE FROM "CronRun" WHERE id = $1`, [name + ":" + saved.bucket]);
+  const earlier = (await scheduled.readScheduledReports()).disputes;
+  await db.query('UPDATE "CronRun" SET status = $1 WHERE id = $2', ["FAILED", name + ":2026-12-31T23:05"]);
+  assert.equal((await scheduled.readScheduledReports()).disputes.latestFailedRun, midnight - 55 * 60_000);
+  assert.equal(earlier.latestReview, midnight - 55 * 60_000);
+  assert.equal(earlier.latestUnconfirmed, null);
+  assert.equal(earlier.latestOtherFailure, null);
+  await store("2026-12-31T21:35", { scanned: 1, finalized: 0, failed: 1, manualReview: 0, skipped: 0 });
+  await store("2026-12-31T22:05", { scanned: 1, finalized: 1, failed: 0, manualReview: 0, skipped: 0 });
+  const mixed = (await scheduled.readScheduledReports()).disputes;
+  assert.equal(mixed.latestOtherFailure, midnight - 145 * 60_000);
+  assert.equal(mixed.latestFailedRun, midnight - 55 * 60_000);
+  assert.equal(earlier.freshness.trailingGaps, 1);
   assert.doesNotMatch(JSON.stringify(projected), /private|recoveryId|123456789|dispute|reversed/);
 });
 
@@ -229,6 +248,8 @@ test("one snapshot isolates job fields and invalid results across simultaneous w
   assert.equal(reads, 1);
   assert.equal(snapshot.checks.paid, 1);
   assert.equal(snapshot.retries.totals.finalized, 1);
+  assert.equal(snapshot.retries.latestUnconfirmed, null);
+  assert.equal(snapshot.retries.latestReview, null);
   assert.equal(snapshot.batches.unusable, 1);
   assert.equal(snapshot.batches.totals, null);
   assert.equal(snapshot.caseBatches.missing, 7);
@@ -334,6 +355,7 @@ test("unconfirmed checks preserve confirmed alerts and distinguish unmeasured hi
   await add(7, { ...warning, paidCheckFailed: 1, repairFailed: 3 });
   const old = await readCheckoutChecks();
   assert.equal(old.paidChecks, null);
+  assert.equal(old.latestMissingPaymentDetail, start + 7 * slot);
   assert.equal(old.paid, 8);
   assert.equal(old.errors, 8);
   await add(8, { ...warning, paidCheckFailed: 0 });
@@ -343,6 +365,8 @@ test("unconfirmed checks preserve confirmed alerts and distinguish unmeasured hi
   const mixed = await readCheckoutChecks();
   assert.equal(mixed.paid, 11);
   assert.equal(mixed.errors, 11);
+  assert.equal(mixed.latestMissingPaymentDetail, start + 7 * slot);
+  assert.equal(mixed.latestRepairError, start + 11 * slot);
   assert.deepEqual(mixed.paidChecks, { covered: 3, unverified: 2, latestUnverified: start + 11 * slot });
 });
 
@@ -364,6 +388,27 @@ test("count interrupted windows once without losing payment warnings or treating
   assert.equal(report.paidChecks.unverified, 9);
 });
 
+test("repair causes require a complete partition without suppressing payment alerts", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: end + 60_000 });
+  await db.exec('TRUNCATE "CronRun"');
+  const warning = { ...quiet, scanned: 7, paidWithoutOrder: 1, manualReview: 1, failed: 6,
+    retrieveFailed: 2, expireFailed: 1, unknownState: 1, repairFailed: 1, budgetSkipped: 1, paidCheckFailed: 1 };
+  const invalid = [{ expireFailed: undefined }, { unknownState: "1" }, { retrieveFailed: 1 },
+    { scanned: 6 }, { retrieveFailed: -1, unknownState: 4 }, { unknownState: 1.5, expireFailed: 0.5 }];
+  for (const [i, detail] of invalid.entries()) await add(i, { ...warning, ...detail });
+  const old = await readCheckoutChecks();
+  assert.equal(old.causes, null);
+  assert.equal(old.paid, invalid.length);
+  await add(12, warning);
+  await add(13, { ...warning, retrieveFailed: 6, expireFailed: 0, unknownState: 0,
+    repairFailed: 0, budgetSkipped: 0, paidCheckFailed: 0 });
+  const report = await readCheckoutChecks();
+  assert.equal(report.errors, 8);
+  assert.equal(report.latestPaid, start + 13 * slot);
+  assert.deepEqual(report.causes, { covered: 2, retrieveFailed: 2, expireFailed: 1,
+    unknownState: 1, repairFailed: 1, budgetSkipped: 1 });
+});
+
 test("unavailable, malformed, empty and idle windows stay distinct", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: end + 60000 });
   await db.exec('TRUNCATE "CronRun"');
@@ -377,6 +422,7 @@ test("unavailable, malformed, empty and idle windows stay distinct", async t => 
   const report = await readCheckoutChecks();
   assert.equal(report.completed, 1);
   assert.equal(report.unusable, bad.length + 2);
+  assert.equal(report.latestRepairError, null);
   assert.equal(report.latestPaid, null);
   assert.equal(report.busy, 0);
   await db.exec('DROP TABLE "CronRun"');
