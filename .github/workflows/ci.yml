@@ -149,6 +149,9 @@ jobs:
           mv prisma/migrations/20261222020000_prepare_admin_marketplace_activity \
             "$RUNNER_TEMP/admin-marketplace-activity"
           echo "ADMIN_MARKETPLACE_ACTIVITY_MIGRATION_PATH=$RUNNER_TEMP/admin-marketplace-activity/migration.sql" >> "$GITHUB_ENV"
+          mv prisma/migrations/20261226010000_accept_external_refunds_in_seller_queue \
+            "$RUNNER_TEMP/external-refund-queue"
+          echo "EXTERNAL_REFUND_QUEUE_MIGRATION_PATH=$RUNNER_TEMP/external-refund-queue/migration.sql" >> "$GITHUB_ENV"
           mv prisma/migrations/20261212020000_correct_seller_refund_queue "$RUNNER_TEMP/seller-refund-queue"
           mv prisma/migrations/20261212010000_prepare_usability_read_projections \
             "$RUNNER_TEMP/usability-read-projections"
@@ -7390,6 +7393,9 @@ jobs:
           mv "$RUNNER_TEMP/admin-marketplace-activity" \
             prisma/migrations/20261222020000_prepare_admin_marketplace_activity
           echo "ADMIN_MARKETPLACE_ACTIVITY_MIGRATION_PATH=" >> "$GITHUB_ENV"
+          mv "$RUNNER_TEMP/external-refund-queue" \
+            prisma/migrations/20261226010000_accept_external_refunds_in_seller_queue
+          echo "EXTERNAL_REFUND_QUEUE_MIGRATION_PATH=" >> "$GITHUB_ENV"
           mv "$RUNNER_TEMP/seller-refund-queue" prisma/migrations/20261212020000_correct_seller_refund_queue
           mv "$RUNNER_TEMP/usability-read-projections" \
             prisma/migrations/20261212010000_prepare_usability_read_projections
