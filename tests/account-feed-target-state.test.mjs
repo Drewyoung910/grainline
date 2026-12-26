@@ -90,6 +90,9 @@ function fixture(t, query = "broadcast=old-update") {
 }
 const empty = { items: [], nextCursor: null, hasMore: false };
 const listing = { kind: "listing", id: "oak", title: "Oak table", date: "2026-12-08T00:00:00Z" };
+const update = { kind: "broadcast", id: "new-update" };
+const firstPage = "/api/account/feed?limit=20";
+const cards = f => nodes(f.tree()).filter(node => node.props?.item).map(node => node.props.item.id);
 
 test("linked feed retains its skeleton until the initial response arrives", t => {
   const f = fixture(t); assert.equal(f.tree().type, "feed-skeleton");
@@ -116,11 +119,109 @@ for (const message of [undefined, "There have been no updates in the past 90 day
     assert.doesNotMatch(f.text(), /Shop update unavailable|That shop update/);
   });
 }
-test("clearing or changing the target on an already empty feed updates the explanation without refetching", async t => {
+test("clearing the target on an already empty feed updates the explanation without refetching", async t => {
   const f = fixture(t); await f.respond(0, empty); assert.match(f.text(), /Shop update unavailable/);
   f.query(""); assert.match(f.text(), /Your feed is empty/); assert.doesNotMatch(f.text(), /That shop update/);
-  f.query("broadcast=another-update"); assert.match(f.text(), /Shop update unavailable/);
   assert.equal(f.requests.length, 1);
+});
+test("a new link on an empty feed checks the first page once, even after exhaustion", async t => {
+  const f = fixture(t, "");
+  await f.respond(0, empty);
+  f.query("broadcast=new-update");
+  f.query("broadcast=new-update&other=1");
+  assert.deepEqual(f.requests.map(request => request.url), [firstPage, firstPage]);
+  assert.match(f.text(), /Finding that shop update/);
+  assert.doesNotMatch(f.text(), /unavailable|isn't in your feed|Your feed is empty/);
+  await f.respond(1, { ...empty, items: [update] });
+  assert.deepEqual(cards(f), [update.id]);
+  assert.doesNotMatch(f.text(), /Finding that|isn't in your feed/);
+  f.query("");
+  f.query("broadcast=new-update");
+  assert.equal(f.requests.length, 2, "a loaded update needs no refresh");
+});
+test("a failed refresh keeps exhausted cards and Retry starts at the top", async t => {
+  const f = fixture(t);
+  await f.respond(0, { ...empty, items: [listing] });
+  f.query("broadcast=new-update");
+  assert.equal(f.requests.length, 2);
+  assert.deepEqual(cards(f), [listing.id]);
+  assert.doesNotMatch(f.text(), /isn't in your feed|all caught up/);
+  await f.respond(1, null, false);
+  assert.match(f.text(), /Failed to load feed.*Retry/);
+  assert.doesNotMatch(f.text(), /isn't in your feed|all caught up/);
+  assert.deepEqual(cards(f), [listing.id]);
+  assert.equal(f.requests.length, 2);
+  const retry = nodes(f.tree()).find(node => node.type === "button" && text(node) === "Retry");
+  retry.props.onClick(); retry.props.onClick(); f.render();
+  assert.deepEqual(f.requests.map(request => request.url), [firstPage, firstPage, firstPage]);
+  await f.respond(2, { items: [listing], hasMore: true, nextCursor: "fresh:cursor" });
+  assert.deepEqual(cards(f), [listing.id], "the replacement page must not duplicate cards");
+  assert.equal(f.requests[3].url, firstPage + "&cursor=fresh%3Acursor");
+  await f.respond(3, { ...empty, items: [update] });
+  assert.deepEqual(cards(f), [listing.id, update.id]);
+  assert.doesNotMatch(f.text(), /Finding that|isn't in your feed|Failed to load feed/);
+});
+test("a new link supersedes in-flight history and late data cannot overwrite the fresh feed", async t => {
+  const f = fixture(t);
+  await f.respond(0, { items: [listing], hasMore: true, nextCursor: "old" });
+  assert.equal(f.requests[1].url, firstPage + "&cursor=old");
+  let finishOldPage;
+  f.requests[1].resolve({ ok: true, json: () => new Promise(resolve => { finishOldPage = resolve; }) });
+  await new Promise(resolve => setImmediate(resolve));
+  f.query("broadcast=new-update");
+  assert.equal(f.requests[1].options.signal.aborted, true);
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.requests[2].url, firstPage);
+  assert.deepEqual(cards(f), [listing.id]);
+  await f.respond(2, { ...empty, items: [update] });
+  finishOldPage({ ...empty, items: [listing] });
+  await new Promise(resolve => setImmediate(resolve)); f.render();
+  assert.deepEqual(cards(f), [update.id]);
+  assert.doesNotMatch(f.text(), /Failed to load feed|isn't in your feed|Finding that/);
+  assert.equal(f.requests.length, 3);
+});
+test("a new link resets the page budget and never retries a previous search cursor", async t => {
+  const f = fixture(t);
+  const page = n => ({ items: [{ ...listing, id: `item-${n}` }], hasMore: true, nextCursor: `page-${n + 1}` });
+  for (let n = 0; n <= 10; n++) await f.respond(n, page(n));
+  assert.equal(f.requests.length, 11);
+  f.query("broadcast=new-update");
+  assert.equal(f.requests[11]?.url, firstPage);
+  await f.respond(11, null, false);
+  nodes(f.tree()).find(node => node.type === "button" && text(node) === "Retry").props.onClick();
+  f.render();
+  assert.equal(f.requests[12]?.url, firstPage);
+  for (let n = 0; n <= 10; n++) await f.respond(12 + n, page(n));
+  assert.equal(f.requests.length, 23);
+  assert.equal(cards(f).length, 11);
+  assert.match(f.text(), /isn't among the latest posts/);
+});
+test("reopening a link during the initial load supersedes the pending first page", async t => {
+  const f = fixture(t, "");
+  f.query("broadcast=new-update");
+  assert.equal(f.requests[0].options.signal.aborted, true);
+  f.query("");
+  assert.equal(f.requests.length, 2);
+  f.query("broadcast=new-update");
+  assert.equal(f.requests[1].options.signal.aborted, true);
+  assert.deepEqual(f.requests.map(request => request.url), [firstPage, firstPage, firstPage]);
+  await f.respond(2, { ...empty, items: [update] });
+  assert.deepEqual(cards(f), [update.id]);
+  assert.doesNotMatch(f.text(), /Failed to load feed|isn't in your feed|Finding that/);
+});
+test("choosing a loaded card or clearing the link cancels a pending refresh", async t => {
+  const f = fixture(t, "");
+  await f.respond(0, { ...empty, items: [update] });
+  for (const query of ["broadcast=new-update", ""]) {
+    f.query("broadcast=unseen");
+    const refresh = f.requests.at(-1);
+    f.query(query);
+    assert.equal(refresh.options.signal.aborted, true);
+    await new Promise(resolve => setImmediate(resolve)); f.render();
+    assert.deepEqual(cards(f), [update.id]);
+    assert.doesNotMatch(f.text(), /Finding that|Loading more|Failed to load feed/);
+  }
+  assert.equal(f.requests.length, 3);
 });
 test("a nonempty exhausted feed uses the same unavailable explanation alongside its cards", async t => {
   const f = fixture(t); await f.respond(0, { ...empty, items: [listing] });

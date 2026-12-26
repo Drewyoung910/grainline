@@ -59,8 +59,8 @@ function parseFeedPage(value: unknown, previousCursor: string | null): FeedPage 
 
 export default function FeedClient() {
   const [items, setItems] = useState<FeedItem[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(true);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMoreHistory, setHasMoreHistory] = useState(true);
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -70,16 +70,30 @@ export default function FeedClient() {
   // into view once.
   const searchParams = useSearchParams();
   const targetBroadcastId = searchParams.get("broadcast") || null;
+  const targetFound = !!targetBroadcastId &&
+    items.some((item) => item.kind === "broadcast" && item.id === targetBroadcastId);
   const [scrolledTargetId, setScrolledTargetId] = useState<string | null>(null);
   const [targetPagesSearched, setTargetPagesSearched] = useState(0);
   const [searchedTargetId, setSearchedTargetId] = useState(targetBroadcastId);
+  // Each new unseen link supersedes any pending refresh, even after Back
+  // and reopening the same link while the first page is still loading.
+  const [refreshId, setRefreshId] = useState(0);
   if (searchedTargetId !== targetBroadcastId) {
     setSearchedTargetId(targetBroadcastId);
     setTargetPagesSearched(0);
     setScrolledTargetId(null);
+    if (targetBroadcastId && !targetFound) {
+      setRefreshId(id => id + 1);
+    } else if (refreshId && !initialLoading) {
+      setRefreshId(0);
+      setLoading(false);
+      setError(null);
+    }
   }
-  const targetFound = !!targetBroadcastId &&
-    items.some((item) => item.kind === "broadcast" && item.id === targetBroadcastId);
+  // A new notification can be newer than every loaded card. Keep the old
+  // pagination intact until page one succeeds, including across Retry.
+  const cursor = refreshId ? null : nextCursor;
+  const hasMore = !!refreshId || hasMoreHistory;
   const targetSearchExhausted = !hasMore || targetPagesSearched >= MAX_TARGET_SEARCH_PAGES;
   const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -104,10 +118,15 @@ export default function FeedClient() {
       const data = parseFeedPage(await res.json(), cursor);
       if (!mountedRef.current || requestId !== feedRequestRef.current) return;
       if (controller.signal.aborted || !data) throw new Error("Invalid or stalled feed page");
-      if (!cursor) setEmptyMessage(typeof data.message === "string" ? data.message : null);
-      setItems((prev) => [...prev, ...data.items]);
-      setCursor(data.nextCursor);
-      setHasMore(data.hasMore);
+      if (!cursor) {
+        setEmptyMessage(typeof data.message === "string" ? data.message : null);
+        setItems(data.items);
+        setRefreshId(0);
+      } else {
+        setItems((prev) => [...prev, ...data.items]);
+      }
+      setNextCursor(data.nextCursor);
+      setHasMoreHistory(data.hasMore);
     } catch {
       if (!mountedRef.current || requestId !== feedRequestRef.current) return;
       setError("Failed to load feed. Please try again.");
@@ -120,20 +139,31 @@ export default function FeedClient() {
     }
   }, [hasMore, cursor]);
 
+  const cancelRequest = useCallback(() => {
+    feedRequestRef.current += 1;
+    feedAbortRef.current?.abort();
+    feedAbortRef.current = null;
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      feedRequestRef.current += 1;
-      feedAbortRef.current?.abort();
-      feedAbortRef.current = null;
+      cancelRequest();
     };
-  }, []);
+  }, [cancelRequest]);
 
   // Load first batch on mount
   useEffect(() => {
     loadMore();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!refreshId) return;
+    cancelRequest();
+    loadMore();
+    return cancelRequest;
+  }, [refreshId, cancelRequest, loadMore]);
 
   // Intersection observer for infinite scroll
   useEffect(() => {
@@ -155,10 +185,11 @@ export default function FeedClient() {
 
   // The linked update may be older than the loaded pages: keep going.
   useEffect(() => {
+    if (searchedTargetId !== targetBroadcastId || refreshId) return;
     if (!targetBroadcastId || targetFound || initialLoading || loading || error || targetSearchExhausted) return;
     setTargetPagesSearched((n) => n + 1);
     loadMore();
-  }, [targetBroadcastId, targetFound, initialLoading, loading, error, targetSearchExhausted, loadMore]);
+  }, [searchedTargetId, targetBroadcastId, refreshId, targetFound, initialLoading, loading, error, targetSearchExhausted, loadMore]);
 
   const unavailableTargetMessage = targetBroadcastId && !targetFound && !loading && targetSearchExhausted
     ? hasMore
