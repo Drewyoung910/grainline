@@ -25,14 +25,14 @@ const limits = loadWithStubs(source("src/lib/sellerProfileLimits.ts"));
 // saver, not extracted copies. Auth, rate admission, owner reads/writes and
 // cache invalidation are explicit non-live ports; this is not database-policy
 // or native form proof.
-async function fixture({ avatar = false, SubmitButton } = {}) {
+async function fixture({ avatar = false, SubmitButton, bio, storyBody } = {}) {
   const session = { userId: "clerk-fixture" }, admission = { success: true };
   const writes = [], profileWrites = [], profileInputs = [], invalidations = [], rates = [], ownerReads = [];
   const cleared = [], expired = [];
   let atLimit = false;
   const privateAccess = {
     sellerOwnerProfileEditorState: async () => ({
-      displayName: "Oak", faqs: [], featuredListingIds: [], avatarImageUrl: avatar ? "https://example.test/avatar" : null,
+      displayName: "Oak", bio, storyBody, faqs: [], featuredListingIds: [], avatarImageUrl: avatar ? "https://example.test/avatar" : null,
     }),
     clearSellerOwnerAvatar: async (tx, input) => cleared.push([tx.userId, input.sellerProfileId]),
     updateSellerOwnerProfile: async (tx, input) => { profileInputs.push(input); profileWrites.push(tx.userId); return { duplicateDisplayName: false }; },
@@ -459,6 +459,16 @@ for (const [name, label] of [
     assert.equal(f.profileInputs[2][name], null);
   });
 }
+
+test("older line endings count once when a maker first opens the profile editor", async () => {
+  const f = await fixture({ bio: "Oak\r\nshop", storyBody: "First\r\nSecond\r\nThird" });
+  const CharCounter = loadWithStubs(source("src/components/CharCounter.tsx")).default;
+  for (const [name, count] of [["bio", "8 / 500"], ["storyBody", "18 / 2000"]]) {
+    const field = nodes(f.form).find(node => node.props.name === name);
+    const html = renderToStaticMarkup(React.createElement(CharCounter, field.props));
+    assert.ok(html.includes(count + "</p>"), name);
+  }
+});
 
 test("multipart profile fields retain the last line of the bio, story and all three policies", async () => {
   const f = await fixture(), form = new FormData();

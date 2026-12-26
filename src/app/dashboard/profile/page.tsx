@@ -19,7 +19,7 @@ import CharCounter from "@/components/CharCounter";
 import FeaturedListingEditor from "@/components/FeaturedListingEditor";
 import ShopFaqEditor from "@/components/ShopFaqEditor";
 import RemoveAvatarButton from "./RemoveAvatarButton";
-import { normalizeDisplayNameForLookup, sanitizeText, sanitizeUserName, truncateText } from "@/lib/sanitize";
+import { normalizeDisplayNameForLookup, normalizeFormLineBreaks, sanitizeText, sanitizeUserName, truncateText } from "@/lib/sanitize";
 import { containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import {
   filterVerifiedFirstPartyMediaUrlsForUser,
@@ -528,7 +528,7 @@ export default async function ProfilePage({
               name="bio"
               maxLength={500}
               rows={4}
-              defaultValue={fullSeller.bio ?? ""}
+              defaultValue={normalizeFormLineBreaks(fullSeller.bio ?? "")}
               placeholder="Tell buyers a bit about yourself and your craft."
               className={textareaClass}
             />
@@ -552,7 +552,7 @@ export default async function ProfilePage({
               name="storyBody"
               maxLength={2000}
               rows={8}
-              defaultValue={fullSeller.storyBody ?? ""}
+              defaultValue={normalizeFormLineBreaks(fullSeller.storyBody ?? "")}
               placeholder="Share your full story with buyers..."
               className={textareaClass}
             />

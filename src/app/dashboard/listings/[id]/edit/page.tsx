@@ -12,7 +12,7 @@ import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
 import TagsInput from "@/components/TagsInput";
 import { ListingStatus, type ListingType } from "@prisma/client";
-import { sanitizeText, truncateText } from "@/lib/sanitize";
+import { normalizeFormLineBreaks, sanitizeText, truncateText } from "@/lib/sanitize";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingEditBlockReason } from "@/lib/listingEditState";
 import {
@@ -641,6 +641,8 @@ export default async function EditListingPage(props: {
     );
   }
 
+  const description = normalizeFormLineBreaks(listing.description ?? "");
+
   // Publish button is shown on not-yet-public statuses only — for ACTIVE
   // listings the Save flow already runs AI re-review on edits, so no
   // separate Publish/Resubmit button is needed (and shouldn't be visible —
@@ -697,8 +699,8 @@ export default async function EditListingPage(props: {
         <div>
           <label htmlFor="listing-description" className="block text-sm font-medium text-neutral-700 mb-1">Description</label>
           <CharCounter id="listing-description" name="description" rows={4}
-            maxLength={Math.max(listing.isPrivate ? 5000 : 2000, listing.description?.length ?? 0)}
-            defaultValue={listing.description ?? ""}
+            maxLength={Math.max(listing.isPrivate ? 5000 : 2000, description.length)}
+            defaultValue={description}
           />
         </div>
 
@@ -714,7 +716,7 @@ export default async function EditListingPage(props: {
             name="metaDescription"
             maxLength={160}
             rows={2}
-            defaultValue={listing.metaDescription ?? ""}
+            defaultValue={normalizeFormLineBreaks(listing.metaDescription ?? "")}
             placeholder="Briefly describe your piece for Google search results (160 chars max)"
           />
         </div>

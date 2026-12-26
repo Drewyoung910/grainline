@@ -235,6 +235,17 @@ test("short and long private listings can both grow to the custom form limits an
   }
 });
 
+test("older line endings do not inflate listing counters or the public edit limit", async () => {
+  for (const [isPrivate, size, limit] of [[false, 2000, 2000], [false, 2300, 2300], [true, 4900, 5000]]) {
+    const description = "Oak\r\n".repeat(100) + "x".repeat(size - 400);
+    const listing = { ...baseListing, isPrivate, description, metaDescription: "A\r\nB" };
+    const { field } = await loadEditAction({ listing });
+    assert.match(field("description"), new RegExp('maxLength="' + limit + '"', "i"));
+    assert.ok(field("description").includes(size + " / " + limit + "</p>"));
+    assert.match(field("metaDescription"), /3 \/ 160<\/p>/);
+  }
+});
+
 async function loadCreateAction(kind) {
   const writes = [];
   const Page = loadWithStubs(`src/app/dashboard/listings/${kind}/page.tsx`, {
