@@ -198,7 +198,12 @@ export default async function SellerOrderDetailPage({
     paymentState,
     status,
   );
-  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  // A label bought during a refund can be retained for staff without dispatch.
+  // Match the pending reprint check in sellerLabelDownload.
+  const labelReviewHold = status === "PENDING" && order.labelStatus === "PURCHASED"
+    && order.reviewNeeded && sellerRefundState !== "NONE";
+  const fulfillmentHold = refundHold || labelReviewHold;
+  const fulfillmentStopped = fulfillmentHold || (suppressActiveFulfillment && status !== "SHIPPED");
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
@@ -242,7 +247,7 @@ export default async function SellerOrderDetailPage({
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {refundHold ? "On hold" : suppressActiveFulfillment
+            {fulfillmentHold ? "On hold" : suppressActiveFulfillment
               ? orderPaymentPresentationLabel(paymentState, conflict)
               : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
@@ -254,7 +259,9 @@ export default async function SellerOrderDetailPage({
       </header>
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
-        {refundHold ? (
+        {labelReviewHold ? (
+          "Postage was purchased, but the order is still on hold. Do not use this label or buy another one. Contact support."
+        ) : refundHold ? (
           claimPending ? "Fulfillment is on hold. Check the refund status before shipping or handing over this order." : "Refund confirmation is pending. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
@@ -666,7 +673,7 @@ export default async function SellerOrderDetailPage({
               </div>
             );
           })()}
-          {!refundHold && !suppressActiveFulfillment && order.processingDeadline &&
+          {!fulfillmentHold && !suppressActiveFulfillment && order.processingDeadline &&
             !["SHIPPED", "DELIVERED", "PICKED_UP"].includes(status) && (() => {
             const overdue = order.processingDeadline < now;
             return (
@@ -730,7 +737,7 @@ export default async function SellerOrderDetailPage({
       )}
 
       {/* Actions */}
-      {!refundHold && !suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
+      {!fulfillmentHold && !suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
         <section className="card-section p-4 space-y-3">
           <div className="font-medium">Fulfillment actions</div>
 
@@ -770,7 +777,7 @@ export default async function SellerOrderDetailPage({
                     currency={currency}
                   />
 
-                  {status === "PENDING" && !caseUnresolved && <div className="border-t border-neutral-100 pt-3 space-y-2">
+                  {status === "PENDING" && order.labelStatus !== "PURCHASED" && !caseUnresolved && <div className="border-t border-neutral-100 pt-3 space-y-2">
                     <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide">
                       Already shipped? Enter tracking manually
                     </div>

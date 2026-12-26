@@ -410,6 +410,23 @@ test("a refund review pauses fulfillment without hiding an existing case or its 
   }
 });
 
+test("a purchased label under refund review cannot be reprinted or replaced with manual tracking before dispatch", async () => {
+  const render = async (changes = {}) => (await detail("seller", order({
+    fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null,
+    labelStatus: "PURCHASED", labelCarrier: "UPS", labelTrackingNumber: "postage-receipt",
+    sellerRefundState: "RECORDED", sellerRefundAmountCents: 500, reviewNeeded: true,
+    ...changes,
+  }), null, { status: "succeeded", amountCents: 500, currency: "usd" })).html;
+  const held = await render();
+  assert.doesNotMatch(held, /Download Label|api\/orders\/order-fixture\/label|Enter tracking manually/);
+  assert.match(held, /Do not use this label/);
+  const released = await render({ reviewNeeded: false });
+  assert.match(released, /Download Label/);
+  assert.doesNotMatch(released, /Enter tracking manually|Do not use this label/);
+  assert.match(await render({ fulfillmentStatus: "SHIPPED", shippedAt: new Date("2026-11-05T12:00:00Z") }), /Download Label/);
+  assert.match(await render({ labelStatus: null, reviewNeeded: false }), /Enter tracking manually/);
+});
+
 test("held sales keep tracking without inviting the maker to print the original label", async () => {
   const render = async (changes = {}, outcome, activeCase) => (await detail("seller",
     order({ labelStatus: "PURCHASED", labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture", ...changes }),
