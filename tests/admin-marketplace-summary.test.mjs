@@ -1253,12 +1253,36 @@ test("Stripe status distinguishes failed checks, missing coverage and disabled c
   assert.match(await show({ start: 0, failed: 1 }), /The check failed/);
   assert.match(await show({ start: 0, missing: 1 }), /No scheduled check/);
   assert.doesNotMatch(await show({ start: 0, unusable: 1 }), /disabled locally/);
-  const html = await show({ start: 0, counts: { refreshed: 3, disabled: 1, failed: 2, skippedUnsupported: 0, changed: 1 } });
+  const html = await show({ start: 0, counts: { scanned: 5, refreshed: 3, disabled: 1, failed: 2, skippedUnsupported: 0, changed: 1 } });
   assert.match(html, /00:17 UTC/);
+  assert.match(html, /Charge status verified for 3 of 5 scanned connections/);
   assert.match(html, /charges disabled locally<[^>]+><[^>]+>1</);
   assert.match(html, /Could not verify<[^>]+><[^>]+>2</);
   assert.match(html, /remain unverified/);
   assert.match(html, /Payouts are separate/);
+});
+
+test("a completed shop check with no connections differs from a scan that verified none", async () => {
+  const show = async counts => {
+    const scheduled = loadWithStubs("src/lib/adminScheduledRuns.ts", {
+      "@/lib/db": { prisma: { $queryRaw: async (_, _now, requests) => {
+        const { group_index } = JSON.parse(requests).find(row => row.job === "stripe-connect-reconcile");
+        return [{ group_index, slot: 0, state: "COMPLETED", counts }];
+      } } },
+    });
+    const { html } = await render({ read: async () => ({ state: "disabled" }),
+      connect: async () => (await scheduled.readScheduledReports()).connect });
+    return html.split("Shop payment status check")[1].split("Checkout safeguards")[0];
+  };
+  const idle = { scanned: 0, refreshed: 0, disabled: 0, failed: 0, skippedUnsupported: 0, changed: 0 };
+  const empty = await show(idle);
+  assert.match(empty, /scanned no connections/);
+  assert.doesNotMatch(empty, /0 of 0|charges disabled locally|unavailable/);
+  const failed = await show({ ...idle, scanned: 2, failed: 1, skippedUnsupported: 1 });
+  assert.match(failed, /Charge status verified for 0 of 2 scanned connections/);
+  assert.match(failed, /remain unverified/);
+  assert.doesNotMatch(failed, /scanned no connections/);
+  assert.match(await show({ ...idle, scanned: 2 }), /Payment status counts unavailable/);
 });
 
 test("cached marketplace totals keep their measurement time and flag older readings", async t => {

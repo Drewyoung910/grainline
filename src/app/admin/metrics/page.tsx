@@ -176,18 +176,22 @@ function ConnectCheck({ report }: { report: ScheduledReports["connect"] }) {
         </p>
       ) : (
         <>
-          <CheckCounts rows={[
-            ["Account checks completed", counts.refreshed],
-            ["Of those, charges disabled locally", counts.disabled],
-            ["Of those, status changed", counts.changed],
+          <p className="mt-2">
+            {counts.scanned === 0 ? "The check ran but scanned no connections." :
+              `Charge status verified for ${number.format(counts.refreshed)} of ${number.format(counts.scanned)} scanned connections.`}
+          </p>
+          {counts.scanned > 0 && <CheckCounts rows={[
+            ["Verified with charges disabled locally", counts.disabled],
+            ["Verified with a status change", counts.changed],
             ["Could not verify", counts.failed],
             ["Unsupported or missing connection", counts.skippedUnsupported],
-          ]} />
+          ]} />}
           {(counts.failed > 0 || counts.skippedUnsupported > 0) && (
             <p className="mt-1 text-amber-900">Some connections remain unverified. Check the Stripe Connect job logs.</p>
           )}
           <p className="mt-1 text-xs text-neutral-600">
-            Latest eligible six-hour check. Changed and disabled counts can overlap. This checks charges only. Payouts are separate.
+            Latest eligible six-hour check. {counts.scanned > 0 && "Changed and disabled counts can overlap. "}
+            This checks charges only. Payouts are separate.
           </p>
         </>
       )}
