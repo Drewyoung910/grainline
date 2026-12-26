@@ -509,7 +509,9 @@ function interruptedCart(fault) {
     removeItem: () => { raw = null; },
   };
   const ports = {
+    storage,
     readAnonymousCartItems: () => guest.readAnonymousCartItems(storage),
+    tryReadAnonymousCartItems: () => guest.tryReadAnonymousCartItems(storage),
     writeAnonymousCartItems: rows => guest.writeAnonymousCartItems(rows, storage),
     clearAnonymousCart: () => guest.clearAnonymousCart(storage),
   };
@@ -539,6 +541,62 @@ function interruptedCart(fault) {
   return { mount, posts, account, piece, ...ports, block: () => { blocked = true; } };
 }
 
+for (const change of ["discard", "quantity", "replace", "sibling", "unchanged"]) {
+  test("a delayed stock fallback respects another tab's cart choice: " + change, async () => {
+    const cart = interruptedCart("unsent");
+    const rowBefore = cart.piece("oak");
+    cart.writeAnonymousCartItems([{ ...rowBefore, lineKey: "oak:red", selectedVariantOptionIds: ["red"],
+      snapshot: { ...rowBefore.snapshot, listingType: "IN_STOCK", maxQuantity: 2 },
+    }]);
+    const reply = deferred(), started = deferred(), posts = [];
+    const fetch = async (url, init) => {
+      if (url === "/api/cart") {
+        const items = [{ listing: { id: "oak" }, selectedVariantOptionIds: ["other"], quantity: 1 }];
+        if (cart.account.has("oak")) items.push({ listing: { id: "oak" }, selectedVariantOptionIds: ["red"], quantity: cart.account.get("oak") });
+        return Response.json({ items });
+      }
+      assert.equal(url, "/api/cart/add");
+      const { listingId, quantity } = JSON.parse(init.body).restore;
+      posts.push(quantity);
+      if (posts.length === 1) {
+        started.resolve();
+        return reply.promise;
+      }
+      cart.account.set(listingId, quantity);
+      return Response.json({ ok: true });
+    };
+    const merge = bindSourceFunction("src/app/cart/page.tsx", "mergeAnonymousCartIntoAccount",
+      { ...guestMerge, ...cart, checkoutViewerHeaders, fetch });
+    const mount = () => cartLoadFixture(null, { ...cart, fetch, mergeAnonymousCartIntoAccount: merge });
+    const loading = mount().load("restore");
+    await Promise.race([started.promise, loading]);
+    const [row] = cart.readAnonymousCartItems();
+    assert.equal(row.restorePending, true);
+    if (change === "discard") {
+      const b = mount();
+      await b.load("restore");
+      const choice = b.calls.filter(([name]) => name === "error").at(-1)[1];
+      assert.ok(choice.review);
+      await b.load("discard", choice.retry);
+      assert.deepEqual(cart.readAnonymousCartItems(), []);
+    } else if (change === "quantity") {
+      cart.writeAnonymousCartItems([{ ...row, quantity: 1 }]);
+    } else if (change === "replace") {
+      cart.writeAnonymousCartItems([{ ...row, addedAt: row.addedAt + 1 }]);
+    } else if (change === "sibling") {
+      const sibling = { ...cart.piece("oak"), lineKey: "oak:other", selectedVariantOptionIds: ["other"], quantity: 1 };
+      cart.writeAnonymousCartItems([{ ...row, snapshot: { ...row.snapshot, maxQuantity: 3 } }, sibling]);
+    }
+    const before = cart.readAnonymousCartItems();
+    reply.resolve(Response.json({ addable: 1, inCart: 1, lineInCart: 0 }, { status: 400 }));
+    await loading;
+    const valid = change === "unchanged" || change === "sibling";
+    assert.deepEqual(posts, valid ? [2, 1] : [2]);
+    assert.equal(cart.account.get("oak"), valid ? 1 : undefined);
+    assert.deepEqual(cart.readAnonymousCartItems(), valid ? before.slice(1) : before);
+  });
+}
+
 for (const fault of ["lost", "leave", "unsent"]) {
   test("a remount asks before replaying an uncertain guest choice after " + fault, async () => {
     const cart = interruptedCart(fault);
@@ -555,6 +613,53 @@ for (const fault of ["lost", "leave", "unsent"]) {
     assert.equal(cart.posts.length, fault === "unsent" ? 2 : 1);
     assert.deepEqual(cart.readAnonymousCartItems(), []);
     assert.equal(next.alert(), null);
+  });
+}
+
+test("discard keeps the review open if it cannot verify the saved cart", async () => {
+  const cart = interruptedCart("unsent");
+  await cart.mount(true).load("restore");
+  const next = cart.mount();
+  await next.load("restore");
+  const before = next.alert();
+  assert.ok(before.review);
+  const read = cart.storage.getItem;
+  cart.storage.getItem = () => { throw Error("Storage unavailable"); };
+  await next.load("discard", before.retry);
+  const warning = next.alert();
+  assert.ok(warning?.review);
+  assert.match(warning.message, /read your saved cart/);
+  assert.deepEqual(warning.retry, before.retry);
+  cart.storage.getItem = read;
+  assert.deepEqual(cart.readAnonymousCartItems(), before.retry);
+  await next.load("discard", warning.retry);
+  assert.equal(next.alert(), null);
+  assert.deepEqual(cart.readAnonymousCartItems(), []);
+  assert.deepEqual(cart.posts, ["oak"]);
+});
+
+for (const method of ["removeItem", "setItem"]) {
+  test("discard keeps retry available when storage refuses " + method, async () => {
+    const cart = interruptedCart("unsent");
+    await cart.mount(true).load("restore");
+    const page = cart.mount();
+    await page.load("restore");
+    const requested = page.alert().retry;
+    if (method === "setItem") cart.writeAnonymousCartItems([...requested, cart.piece("pine")]);
+    const before = cart.readAnonymousCartItems();
+    const original = cart.storage[method];
+    cart.storage[method] = () => { throw Error("Write refused"); };
+    await page.load("discard", requested);
+    const warning = page.alert();
+    assert.deepEqual(cart.readAnonymousCartItems(), before);
+    assert.ok(warning?.review);
+    assert.match(warning.message, /discard/i);
+    assert.deepEqual(warning.retry, requested);
+    cart.storage[method] = original;
+    await page.load("discard", warning.retry);
+    assert.equal(page.alert(), null);
+    assert.deepEqual(cart.readAnonymousCartItems(), before.slice(1));
+    assert.deepEqual(cart.posts, ["oak"]);
   });
 }
 

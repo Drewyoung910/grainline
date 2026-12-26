@@ -107,12 +107,17 @@ export function anonymousCartLineKey(listingId: string, selectedVariantOptionIds
 }
 
 export function readAnonymousCartItems(storage: CartStorage | null = getBrowserStorage()): AnonymousCartItem[] {
-  if (!storage) return [];
+  return tryReadAnonymousCartItems(storage) ?? [];
+}
+
+// A failed read cannot confirm that another tab already discarded the items.
+export function tryReadAnonymousCartItems(storage: CartStorage | null = getBrowserStorage()): AnonymousCartItem[] | null {
+  if (!storage) return null;
   try {
     const raw = storage.getItem(ANONYMOUS_CART_KEY);
-    if (!raw) return [];
+    if (raw === null) return [];
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return null;
     return parsed.flatMap((item): AnonymousCartItem[] => {
       if (!item || typeof item !== "object") return [];
       const data = item as Record<string, unknown>;
@@ -133,7 +138,7 @@ export function readAnonymousCartItems(storage: CartStorage | null = getBrowserS
       }];
     }).slice(0, MAX_ANONYMOUS_CART_LINES);
   } catch {
-    return [];
+    return null;
   }
 }
 

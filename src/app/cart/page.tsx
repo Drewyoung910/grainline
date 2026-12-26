@@ -22,6 +22,7 @@ import {
   canRestoreAnonymousCartItem,
   clearAnonymousCart,
   readAnonymousCartItems,
+  tryReadAnonymousCartItems,
   updateAnonymousCartItem,
   writeAnonymousCartItems,
   type AnonymousCartItem,
@@ -351,6 +352,16 @@ async function mergeAnonymousCartIntoAccount(
       };
     };
     return addAnonymousCartItemWithStockFallback(item, async (quantity) => {
+      // A smaller quantity is a new request. While the first one waited,
+      // another tab could have discarded or replaced this pending choice.
+      if (quantity !== item.quantity && !readAnonymousCartItems().some(
+        row => row.restorePending && sameGuestChoice(row, item),
+      )) {
+        return {
+          ok: false, status: 409, error: "Your saved cart changed. Check it again.",
+          addable: null, inCart: 0, lineInCart: 0,
+        };
+      }
       const attempt = await add(quantity);
       return {
         ok: attempt.res.ok,
@@ -1131,7 +1142,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         const present = new Map(account.map(item => [
           anonymousCartLineKey(item.listing.id, item.selectedVariantOptionIds), item.quantity,
         ] as const));
-        const current = readAnonymousCartItems();
+        const current = phase === "discard" ? tryReadAnonymousCartItems() : readAnonymousCartItems();
+        if (!current) throw new Error("We couldn't read your saved cart. Try discarding the items again.");
         const local = new Map(current.map(item => [item.lineKey, item]));
         const missing: AnonymousCartItem[] = [];
         const confirmed = new Set<AnonymousCartItem>();
@@ -1167,10 +1179,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       if (mode === "discard") {
         if (previous?.review && retry) {
           reconcile(retry, data.items, "discard");
-          if (!cleanupWarning) pendingRestoreRef.current = null;
+          pendingRestoreRef.current = cleanupWarning
+            ? { ...previous, message: "We couldn't discard the saved items. Try again." }
+            : null;
         }
         setItems(data.items);
-        setError(cleanupWarning ?? pendingRestoreRef.current);
+        setError(pendingRestoreRef.current);
         return;
       }
       // If a restore was interrupted, an absent row can mean either an unsent
