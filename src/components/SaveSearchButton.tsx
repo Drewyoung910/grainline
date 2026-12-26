@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
+import { useBrowsePendingQuery } from "@/components/BrowsePendingQuery";
 import { useToast } from "@/components/Toast";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { parseMoneyInputToCents } from "@/lib/money";
@@ -11,7 +12,9 @@ import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
   const searchParams = useSearchParams();
   const searchKey = searchParams.toString();
-  const [state, setState] = React.useState<"idle" | "saving" | "saved">("idle");
+  const { query, pendingParamsRef } = useBrowsePendingQuery();
+  const [status, setState] = React.useState<"idle" | "saving" | "saved">("idle");
+  const state = new URLSearchParams(query).toString() === searchKey ? status : "updating";
   const activeSearchKey = React.useRef(searchKey);
   const activeRequest = React.useRef<object | null>(null);
   const { toast } = useToast();
@@ -25,7 +28,9 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
   }, [searchKey, signedIn]);
 
   async function save() {
-    if (state !== "idle" || activeRequest.current) return;
+    // Filter controls publish the next selection before the URL or button updates.
+    const stillSelected = () => new URLSearchParams(pendingParamsRef.current).toString() === searchKey;
+    if (state !== "idle" || activeRequest.current || !stillSelected()) return;
     if (!signedIn) {
       window.location.href = signInPathForRedirect(window.location.pathname + window.location.search);
       return;
@@ -100,31 +105,31 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
       });
       if (!isCurrent()) return;
       if (res.status === 401) {
-        // Signed out since the page loaded: sign in and return to this search.
-        window.location.href = signInPathForRedirect(window.location.pathname + window.location.search);
-        return;
-      }
-      if (!res.ok) {
-        let message = "Couldn’t save this search.";
-        try {
-          const data = (await res.json()) as { error?: string };
-          if (data.error) message = data.error;
-        } catch {
-          // keep generic message
-        }
-        if (isCurrent()) {
+        if (stillSelected()) {
+          window.location.href = signInPathForRedirect(window.location.pathname + window.location.search);
+        } else {
           activeRequest.current = null;
-          toast(message, "error");
           setState("idle");
         }
         return;
       }
-      if (isCurrent()) setState("saved");
+      // A successful HTTP status alone cannot confirm a saved row.
+      const data = await res.json().catch(() => null);
+      if (!isCurrent()) return;
+      if (res.ok && data?.ok === true && typeof data.id === "string" && data.id.trim()) {
+        setState("saved");
+        return;
+      }
+      activeRequest.current = null;
+      setState("idle");
+      if (!stillSelected()) return;
+      const message = typeof data?.error === "string" && data.error ? data.error : "Couldn’t save this search.";
+      toast(res.ok ? "Couldn’t confirm the save. Try again." : message, "error");
     } catch {
       if (isCurrent()) {
         activeRequest.current = null;
         setState("idle");
-        toast("Network error. Please try again.", "error");
+        if (stillSelected()) toast("Network error. Please try again.", "error");
       }
     }
   }
@@ -135,7 +140,7 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
       onClick={save}
       onPointerUp={(event) => event.currentTarget.blur()}
       aria-disabled={state !== "idle"}
-      aria-busy={state === "saving" || undefined}
+      aria-busy={state === "saving" || state === "updating" || undefined}
       data-state={state}
       className={`btn btn-sm btn-secondary gap-1.5 transition-[background-color,border-color,box-shadow,scale] ${
         state === "saving" ? "opacity-60" : ""
@@ -158,7 +163,7 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
       >
         <path d="M6.5 4h11a1 1 0 0 1 1 1v15l-6.5-4-6.5 4V5a1 1 0 0 1 1-1z" />
       </svg>
-      {state === "saving" ? "Saving…" : state === "saved" ? "Saved" : "Save search"}
+      {state === "updating" ? "Updating…" : state === "saving" ? "Saving…" : state === "saved" ? "Saved" : "Save search"}
     </button>
   );
 }

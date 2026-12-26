@@ -8,7 +8,7 @@ import { BookOpen, Clock, Grid, Package, Search, Sparkles, Store, Tag, X } from 
 import MediaImage from "@/components/MediaImage";
 import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
-import { readSuggestionJson } from "@/lib/searchSuggestionState";
+import { canSuggest, readSuggestionJson } from "@/lib/searchSuggestionState";
 import { areaChoices, publicAreas, selectedAreaHref, type Area } from "@/lib/searchAreas";
 import { formatCurrencyCents } from "@/lib/money";
 import {
@@ -591,8 +591,9 @@ export default function SearchBar({
 
     cancelSuggestions();
 
-    if (q.length < 2) {
+    if (!canSuggest(q)) {
       setResolvedQuery(null);
+      setAreas([]);
       setItems([]);
       setBlogs([]);
       setCategories([]);
@@ -791,7 +792,7 @@ export default function SearchBar({
   // Text can be in the box with no answer for it: arriving on a results page,
   // choosing a recent search, or reopening after the last request was cancelled.
   function refreshSuggestionsForOpen() {
-    if (query.length >= 2 && resolvedQuery !== query) {
+    if (waitingForResults) {
       cancelSuggestions();
       requestSuggestions(query);
     }

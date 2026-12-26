@@ -43,6 +43,7 @@ function normalizeHref(value: unknown): string | null {
   // Reject inherited Browse state such as location, paging, sorting or tags.
   const params = new URL(value, "https://browse.invalid").searchParams;
   const allowed = new Set(["q", "category", "max", "type"]);
+  if (params.has("max")) allowed.add("min");
   for (const key of params.keys()) {
     if (!allowed.delete(key)) return null;
   }

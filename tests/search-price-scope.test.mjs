@@ -93,3 +93,55 @@ for (const term of [
     assert.equal(parseSmartSearch(term), null);
   });
 }
+
+test("both explicit dollar endpoints survive with their cents on both routes", () => {
+  for (const text of [
+    "oak desk between $500 and $1,250.50 in stock",
+    "in stock oak desk from $500 to $1250.50",
+    "oak desk $500–$1,250.50, ready to ship",
+    "$500-$1250.50 oak desk in stock",
+  ]) {
+    const smart = parseSmartSearch(text);
+    assert.equal(smart?.explicitFilter, true, text);
+    assert.ok(smart.chips.includes("$500–$1,250.50"));
+    const bounds = { min: "500", max: "1250.50", type: "IN_STOCK", q: "oak desk" };
+    const params = href => Object.fromEntries(new URL(href, "https://example.test").searchParams);
+    assert.deepEqual(params(smart.enterHref), bounds);
+    assert.deepEqual(params(smart.href), { ...bounds, category: "FURNITURE" });
+  }
+});
+
+test("a price range alone can include the exact endpoints and nothing else", () => {
+  for (const [text, min, max] of [
+    ["$25-$50", "25", "50"],
+    ["$0.01 to $100,000", "0.01", "100000"],
+    ["between $49.90 and $49.9", "49.90", "49.90"],
+    ["$50.01 — $50.02", "50.01", "50.02"],
+  ]) {
+    const smart = parseSmartSearch(text);
+    assert.equal(smart?.explicitFilter, true, text);
+    assert.equal(smart.href, smart.enterHref);
+    assert.deepEqual(Object.fromEntries(new URL(smart.href, "https://example.test").searchParams), { min, max });
+  }
+});
+
+test("never take either endpoint of an ambiguous or malformed range", () => {
+  for (const phrase of [
+    "between 24 and 36 inches", "from 5 to 8 feet", "24-36", "$24-$36 inches", "$24 x $36",
+    "between $80 and $50", "$25-$100,000.01", "$0-$1", "$10-$40.999", "$10-$40k", "$50-$1,25",
+    "$50..-$75", "$50--$75", "$5,0-$75", "1 $10-$40", "$10-$4 000", "$10-$40.", "$10-$40%",
+    "not between $5 and $10", "without $10-$45", "no more than $20 to $30", "or $50-$100",
+    "between $10 and $20 or $50", "under $50-$100", "from $50 to 100", "$50 or less or $70",
+    "between $50 to $100", "between $50 and $100 or more", "$50 to $100 and under $200",
+    "$500-$550 per month", "$50-$100 CAD", "shipping $50-$100", "$50-$100 including tax",
+  ]) {
+    const text = "oak desk " + phrase;
+    const parsed = parseSmartSearch(text);
+    if (!parsed) continue;
+    for (const href of [parsed.href, parsed.enterHref]) {
+      const params = new URL(href, "https://example.test").searchParams;
+      assert.equal(params.get("q"), text, text);
+      assert.equal(params.has("min") || params.has("max"), false, text);
+    }
+  }
+});

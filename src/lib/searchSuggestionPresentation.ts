@@ -1,3 +1,5 @@
+import { canSuggest } from "./searchSuggestionState.ts";
+
 export type SearchSuggestionPhase = "recommendations" | "waiting" | "results" | "empty" | "fallback";
 
 // Do not paint a temporary fallback list while the first live recommendation
@@ -34,8 +36,9 @@ export function searchSuggestionPhase({
   noMatches: boolean;
 }): SearchSuggestionPhase {
   if (query.length === 0) return "recommendations";
-  if (query.length >= 2 && resolvedQuery !== query) return "waiting";
-  if (resolvedQuery === query && hasItems) return "results";
-  if (resolvedQuery === query && noMatches && query.length >= 2) return "empty";
+  if (!canSuggest(query)) return "fallback";
+  if (resolvedQuery !== query) return "waiting";
+  if (hasItems) return "results";
+  if (noMatches) return "empty";
   return "fallback";
 }

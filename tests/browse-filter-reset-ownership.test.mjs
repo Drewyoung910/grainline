@@ -236,6 +236,10 @@ for (const mobile of [false, true]) {
     ["100000.01", "", "Prices cannot exceed $100,000."],
     ["", "$200,000", "Prices cannot exceed $100,000."],
     ["500", "100", "Minimum price cannot exceed maximum price."],
+    ["", "12,50", "Enter a price like $1,250 or 49.99."],
+    ["1 2", "", "Enter a price like $1,250 or 49.99."],
+    ["", "1$2", "Enter a price like $1,250 or 49.99."],
+    ["$", "", "Enter a price like $1,250 or 49.99."],
   ]) {
     test(`filter limits: ${mobile ? "mobile" : "desktop"} refuses ${min || "open"}–${max || "open"} without navigating`, t => {
       const f = fixture(t, { mobile, query: "q=desk&view=list" });
@@ -274,6 +278,7 @@ test("filter limits: blank, zero and exact-boundary prices remain valid", () => 
   for (const pair of [["", ""], ["0", ""], [".50", "$1,250"], ["100000", "100000"]]) {
     assert.equal(prices.browsePriceRangeError(...pair), null);
   }
+  assert.equal(prices.cleanBrowsePriceInput(" $ 1,250.99 "), "1250.99");
   assert.match(prices.browsePriceRangeError("9".repeat(400), ""), /\$100,000/);
   assert.match(prices.browsePriceRangeError("1.234", ""), /Enter a price/);
 });

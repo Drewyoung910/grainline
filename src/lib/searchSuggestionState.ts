@@ -4,11 +4,19 @@ export const SEARCH_SUGGESTION_QUERY_MAX_CHARS = 80;
 export const LISTING_FUZZY_SUGGESTION_MIN_SIMILARITY = 0.35;
 export const BLOG_FUZZY_SUGGESTION_MIN_SIMILARITY = 0.25;
 
+function suggestionText(raw: string | null | undefined) {
+  return normalizeSearchQueryParameter(raw).replace(/\s+/g, " ").trim();
+}
+
+// Browse accepts longer queries. Never attach a truncated prefix's results
+// to the full phrase, or count one supplementary character as two.
+export function canSuggest(query: string): boolean {
+  const length = Array.from(suggestionText(query)).length;
+  return length >= 2 && length <= SEARCH_SUGGESTION_QUERY_MAX_CHARS;
+}
+
 export function normalizeSearchSuggestionQuery(raw: string | null | undefined) {
-  const normalized = normalizeSearchQueryParameter(raw)
-    .replace(/\s+/g, " ")
-    .trim();
-  return Array.from(normalized)
+  return Array.from(suggestionText(raw))
     .slice(0, SEARCH_SUGGESTION_QUERY_MAX_CHARS)
     .join("");
 }

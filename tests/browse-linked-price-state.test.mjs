@@ -169,3 +169,17 @@ test("label only a verified center and use the actual chosen distance", async ()
   const f = await render({ ...nearby, radius: "25" });
   assert.equal(f.chips.find(node => node.props.removeKeys.includes("lat")).props.label, "Shops within 25 mi of Austin, TX");
 });
+
+test("removing a typed range keeps the chosen city, stock and product", async () => {
+  const text = "tray between $19.01 and $99.90 in stock in Austin";
+  const href = areas.selectedAreaHref(text, areas.areaChoices(text, [area])[0], [area]);
+  const f = await render(Object.fromEntries(new URL(href, "https://example.test").searchParams));
+  assert.deepEqual(f.alerts, []);
+  assert.equal(f.calls[0].filter.minPriceCents, 1901);
+  assert.equal(f.calls[0].filter.maxPriceCents, 9990);
+  const price = f.chips.find(node => node.props.removeKeys.includes("min"));
+  assert.equal(price.props.label, "$19.01–$99.90");
+  assert.deepEqual(price.props.removeKeys, ["min", "max"]);
+  const cleared = new URL(price.props.href, "https://example.test").searchParams;
+  assert.deepEqual(Object.fromEntries(cleared), { ...nearby, type: "IN_STOCK", q: "tray" });
+});

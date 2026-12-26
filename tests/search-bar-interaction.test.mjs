@@ -452,6 +452,41 @@ for (const [text, target] of [
 }
 
 const austin = { slug: "austin-tx", name: "Austin", state: "TX", lat: 0.12, lng: -0.24 };
+const rangeTerm = "walnut bowl $19.01–$25.90 in stock";
+for (const action of ["Enter", "Smart row", "literal row", "city row"]) {
+  test("explicit price range via " + action, async t => {
+    const f = fixture(t, { mobile: action !== "Enter", search: "?q=old&min=4&max=44&tag=ash&page=2" });
+    const input = action === "city row" ? rangeTerm + " in Austin" : rangeTerm;
+    f.change(input);
+    if (action === "city row") {
+      f.tick(150);
+      await f.answer({ areas: [austin] });
+    }
+    if (action === "Enter") f.key("Enter");
+    else {
+      const index = action === "literal row" ? 0 : action === "Smart row" ? 1 : -1;
+      f.role("option").at(index).children.props.onMouseDown({ preventDefault() {} });
+    }
+    const bounds = { q: "walnut bowl", min: "19.01", max: "25.90", type: "IN_STOCK" };
+    const expected = action === "literal row" ? { q: input }
+      : action === "Smart row" ? { ...bounds, category: "KITCHEN" }
+      : action === "city row" ? { ...bounds, lat: "0.12", lng: "-0.24", radius: "50", area: austin.slug }
+      : bounds;
+    assert.equal(f.pushed.length, 1);
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams), expected);
+    assert.deepEqual(recent.loadRecentSearches(), action === "city row" ? [] : [{ term: input, href: f.pushed[0] }]);
+  });
+}
+
+test("an explicit minimum only replays as part of a range, never with inherited filters", () => {
+  const stored = href => recent.loadRecentSearches({ getItem: () => JSON.stringify([{ term: "bowl", href }]) })[0].href;
+  const range = "/browse?q=bowl&min=25&max=50";
+  assert.equal(stored(range), range);
+  for (const url of ["/browse?min=25", range + "&min=25", range + "&page=3", range + "&lat=12"]) {
+    assert.equal(stored(url), null);
+  }
+});
+
 const areaTerm = "walnut bowl under $49.95 in stock in Austin";
 for (const mobile of [false, true]) {
   test("explicit city starts fresh and keeps typed constraints " + (mobile ? "phone" : "desktop"), async t => {
@@ -514,4 +549,51 @@ test("a city cannot override a declined draft or survive new typing", async t =>
   f.tick(150);
   await f.answer({ areas: [austin] });
   assert.equal(f.role("option").length, 1);
+});
+
+for (const [name, text] of [
+  ["one code point", "🪵"],
+  ["longer than the suggestion limit", "a".repeat(80) + " + oak"],
+  ["expanded by normalization", "a".repeat(78) + "ﬃ"],
+  ["at the Browse limit", "x".repeat(200)],
+]) {
+  test("literal search stays usable without a prefix lookup for input " + name, t => {
+    const f = fixture(t);
+    f.change(text);
+    f.tick(150);
+    assert.equal(f.pending.length, 0);
+    assert.ok(!f.role("listbox")[0]["aria-busy"]);
+    f.key("Escape");
+    f.tick(200);
+    f.key("ArrowDown");
+    f.tick(150);
+    assert.equal(f.pending.length, 0);
+    assert.ok(!f.role("listbox")[0]["aria-busy"]);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=" + encodeURIComponent(text)]);
+  });
+}
+
+test("a longer search cancels the old reply and can return to the Austin limit", async t => {
+  const f = fixture(t, { mobile: true });
+  const term = "a".repeat(80 - areaTerm.length) + areaTerm;
+  f.change(term);
+  f.tick(150);
+  assert.equal(f.pending.length, 1);
+  f.change(term + " style");
+  f.tick(150);
+  assert.equal(f.pending[0].signal.aborted, true);
+  await f.answer({ areas: [austin], ...matches });
+  assert.equal(f.pending.length, 0);
+  assert.equal(f.role("option").length, 2);
+  f.change(term);
+  f.tick(150);
+  await f.answer({ areas: [austin] });
+  assert.equal(f.role("option").length, 3);
+  f.key("ArrowUp");
+  f.key("Enter");
+  const params = new URL(f.pushed[0], "https://grainline.test").searchParams;
+  assert.equal(params.get("area"), austin.slug);
+  assert.equal(params.get("max"), "49.95");
+  assert.equal(params.get("type"), "IN_STOCK");
 });
