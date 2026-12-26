@@ -85,6 +85,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "@/lib/caseMessagingState": await import("../src/lib/caseMessagingState.ts"),
     "@/lib/caseLabels": await import("../src/lib/caseLabels.ts"),
     "@/components/CaseReplyBox": { default: () => "Write a reply" },
+    "@/components/OpenCaseForm": { default: () => "Open case fixture" },
     "@/components/CaseUnderReview": {
       default: loadWithStubs(
         source("src/components/CaseUnderReview.tsx"),
@@ -253,6 +254,27 @@ test("default label purchase affordance remains unactivated and unchanged", () =
 
 test("non-purchased terminal labels still do not offer purchase", () => {
   assert.equal(labelHtml(null, false, null, "DELIVERED"), "");
+});
+
+test("buyer sees a paused handoff and retains Case access on a deauthorized pending order", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+  const pending = { fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null };
+  const ordinary = await detail("buyer", order(pending));
+  assert.match(ordinary.html, /Your maker is on it/);
+  assert.doesNotMatch(ordinary.html, /Open case fixture/);
+  for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
+    const paused = order({ ...pending, fulfillmentMethod, deauthorizedCaseAccess: true, reviewNeeded: true });
+    const { html, timelineHtml } = await detail("buyer", paused);
+    assert.match(html, /Fulfillment is paused/);
+    assert.match(html, /Open case fixture/);
+    assert.doesNotMatch(html, /Preparing|Your maker is on it|Estimated delivery:/);
+    assert.doesNotMatch(timelineHtml, /Ships in|Ready for pickup/);
+  }
+  const refunded = await detail("buyer", order({
+    ...pending, deauthorizedCaseAccess: true, sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500,
+  }), undefined, { amountCents: 5500, currency: "usd", status: "pending" });
+  assert.match(refunded.html, /Refund processing/);
+  assert.doesNotMatch(refunded.html, /Fulfillment is paused|Open case fixture/);
 });
 
 test("both participants see the pending full refund without premature fulfillment prompts", async () => {
