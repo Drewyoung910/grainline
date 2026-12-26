@@ -752,9 +752,10 @@ test("ordinary messages save visible plain text and keep the original ampersand"
 });
 
 for (const [description, shop, expected] of [
-  ["shop using a support name", "Grainline Support", "shop name “Grainline Support”"],
-  ["ordinary shop", "O'Brien &amp; Daughters", "shop name “O'Brien & Daughters”"],
-  ["member without a shop", null, "profile name “Person”"],
+  ["shop using a support name", "Grainline Support", "from the shop Grainline Support"],
+  ["ordinary shop", "Oak & Iron", "from the shop Oak & Iron"],
+  ["stored escaped shop", "O'Brien &amp; Daughters", "from the shop O'Brien & Daughters"],
+  ["member without a shop", null, "from the profile Person"],
   ["failed shop lookup", null, null],
 ]) {
   test(`new message email identifies the display name source (${description})`, async () => {
@@ -769,12 +770,13 @@ for (const [description, shop, expected] of [
     const text = htmlToText(html);
     assert.equal(recipientEmail, "test@example.invalid");
     assert.equal(subject, "New message on Grainline");
-    assert.match(text, /Hi Recipient, you have a new message on Grainline\./);
+    assert.ok(text.includes(`Hi Recipient,\nYou have a new message ${expected ?? "on Grainline"}.`), text);
+    assert.doesNotMatch(text, /The sender uses|Someone/);
     assert.match(html, /href="https:\/\/example\.invalid\/messages\/thread"/);
     assert.match(text, /Open the conversation to read and reply/);
     assert.doesNotMatch(html, /Private message fixture|&amp;amp;|sent you a message/);
-    if (expected) assert.ok(text.includes(expected), text);
-    else assert.doesNotMatch(text, /shop name|profile name/);
+    if (shop === "Oak & Iron") assert.match(html, /Oak &amp; Iron/);
+    if (!expected) assert.doesNotMatch(text, /from the (?:shop|profile)/);
     if (!expected || shop) assert.doesNotMatch(text, /Person/);
     assert.deepEqual(f.deliveries, []);
   });

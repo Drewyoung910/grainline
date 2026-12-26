@@ -1182,12 +1182,12 @@ export function renderNewMessageEmail(opts: {
 }) {
   const { recipientEmail, recipientName, senderName, senderNameKind, conversationUrl } = opts;
   const name = recipientName || "there";
-  const sender = senderNameKind && senderName
-    ? ` The sender uses the ${senderNameKind === "shop" ? "shop" : "profile"} name “${esc(senderName)}”.`
-    : "";
+  const source = senderNameKind && senderName
+    ? `from the ${senderNameKind === "shop" ? "shop" : "profile"} <strong>${esc(senderName)}</strong>`
+    : "on Grainline";
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, you have a new message on Grainline.${sender}</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)},<br>You have a new message ${source}.</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">Open the conversation to read and reply.</p>
     ${btn("View Conversation", conversationUrl)}
   `;
