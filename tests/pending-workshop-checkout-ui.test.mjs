@@ -1033,6 +1033,35 @@ test("a receipt in transit never offers a fresh checkout on the just-paid cart",
   assert.ok(f.view().some(node => node.props?.href === "/account/orders" && node.props.prefetch === false));
 });
 
+test("a single completed shop stays off the payment form until the receipt opens", async t => {
+  const f = await cartPayment(t, ["a"]);
+  f.panel().onComplete();
+  const receipt = "/checkout/success?session_id=cs_a&session_ids=cs_a";
+  assert.deepEqual(f.paths, [receipt]);
+  assert.ok(f.view().some(node => node.props?.href === receipt));
+  assert.equal(f.panel(), undefined);
+});
+
+test("finishing the last cart form keeps the receipt reachable if navigation stalls", async t => {
+  const f = await cartPayment(t, ["a", "b"], ["cs_paid"]);
+  f.panel().onComplete();
+  assert.equal(f.view().some(node => node.props?.href?.startsWith("/checkout/success")), false);
+  const last = f.panel();
+  last.onComplete();
+  last.onComplete();
+  assert.equal(f.paths.length, 1);
+  const receipt = f.view().find(node => node.props?.href === f.paths[0]);
+  assert.ok(receipt, "the completed cart needs a link to the same receipt");
+  const query = new URL(receipt.props.href, "https://example.invalid").searchParams;
+  assert.equal(query.get("session_id"), "cs_b");
+  assert.equal(query.get("session_ids"), "cs_paid,cs_a,cs_b");
+  assert.equal(receipt.props.replace, true);
+  assert.equal(receipt.props.prefetch, false);
+  assert.ok(f.view().some(node => node.props?.href === "/account/orders"));
+  assert.equal(f.panel(), undefined);
+  assert.equal(f.button("Back to shipping"), undefined);
+});
+
 test("cart accepts each active form once and keeps earlier payments", async t => {
   const f = await cartPayment(t, ["a", "b"], ["cs_paid"]);
   assert.equal(f.button("Back to shipping"), undefined);

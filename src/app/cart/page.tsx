@@ -2706,18 +2706,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                 if (currentPaymentIndex < clientSecrets.length - 1) {
                   setCurrentPaymentIndex((prev) => prev + 1);
                 } else {
-                  // All payments complete — clean up and redirect
-                  clearCartSessionStorage({ includeAddress: true });
-                  clearCartGiftNotes();
                   const sessionIds = [
                     ...Array.from(completedSessionIds),
                     ...clientSecrets.map((entry) => entry.sessionId),
                   ];
-                  const params = new URLSearchParams({
-                    session_id: sessionIds[sessionIds.length - 1],
-                    session_ids: sessionIds.join(","),
-                  });
-                  router.replace(`/checkout/success?${params.toString()}`);
+                  // Earlier forms in this checkout also appear in completedSessionIds.
+                  replaceWithCompletedCheckout([...new Set(sessionIds)]);
                 }
               }}
             />
