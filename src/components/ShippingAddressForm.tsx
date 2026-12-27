@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ChevronDown } from "@/components/icons";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
+import { checkoutSignal } from "@/lib/checkoutRequest";
 import { addressLengthErrors } from "@/lib/checkoutAddress";
 import type { ShippingAddress } from "@/types/checkout";
 
@@ -147,19 +148,29 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     if (isSignedIn && saveAddress) {
       savingRef.current = true;
       setSaving(true);
+      const unconfirmed = "We couldn't confirm this address was saved. Try again or uncheck save to continue.";
       try {
         const res = await fetch("/api/account/shipping-address", {
           method: "PUT",
+          redirect: "error",
+          signal: checkoutSignal("standard"),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(address),
         });
+        if (!mountedRef.current) return;
         if (!res.ok) {
           setSaveError("We couldn't save this address. Try again or uncheck save to continue.");
           return;
         }
+        const result = await res.json().catch(() => null);
+        if (result?.ok !== true) {
+          if (mountedRef.current) setSaveError(unconfirmed);
+          return;
+        }
       } catch (err) {
+        if (!mountedRef.current) return;
         console.error("Failed to save shipping address:", err);
-        setSaveError("We couldn't save this address. Try again or uncheck save to continue.");
+        setSaveError(unconfirmed);
         return;
       } finally {
         savingRef.current = false;

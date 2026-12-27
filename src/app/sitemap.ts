@@ -6,6 +6,7 @@ import { BlogPostType } from "@prisma/client";
 import { CATEGORY_VALUES } from "@/lib/categories";
 import { publicBlogPostWhere } from "@/lib/blogVisibility";
 import { publicListingWhere } from "@/lib/listingVisibility";
+import { firstPartyMediaKey } from "@/lib/urlValidation";
 import { publicBlogAuthorPath, publicListingPath, publicSellerPath, publicSellerShopPath, publicTagPath } from "@/lib/publicPaths";
 import { getPopularListingTags } from "@/lib/popularTags";
 import {
@@ -38,6 +39,14 @@ const BLOG_TYPE_SITEMAP_FILTERS = [
   BlogPostType.BEHIND_THE_BUILD,
   BlogPostType.WOOD_EDUCATION,
 ] as const;
+
+// Next inserts each image URL directly into XML. Only publish canonical
+// display files from the public listing uploader, never pre-crop originals.
+function sitemapPhoto(url: string): boolean {
+  if (url.length > 512 || !/^https:\/\/[a-zA-Z0-9.-]+\/[a-zA-Z0-9_./-]+$/u.test(url)) return false;
+  const key = firstPartyMediaKey(url);
+  return !!key && /^listingImage\/[\w-]+\/[\w-]+\.(?:jpe?g|png|webp)$/u.test(key) && new URL(url).href === url;
+}
 
 function assertSitemapEntryLimit(entries: MetadataRoute.Sitemap, source: string) {
   if (entries.length > SITEMAP_ENTRY_LIMIT) {
@@ -137,18 +146,31 @@ export default async function sitemap(
 
     const listings = await prisma.listing.findMany({
       where: publicListingWhere(),
-      select: { id: true, title: true, updatedAt: true },
+      select: {
+        id: true,
+        title: true,
+        updatedAt: true,
+        photos: {
+          select: { url: true },
+          orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+          take: 3,
+        },
+      },
       orderBy: { id: "asc" },
       skip: chunk.rowSkip,
       take: chunk.rowTake,
     });
 
-    return listings.map((l) => ({
-      url: `${BASE_URL}${publicListingPath(l.id, l.title)}`,
-      lastModified: l.updatedAt,
-      changeFrequency: "weekly",
-      priority: 0.8,
-    }));
+    return listings.map((l) => {
+      const images = [...new Set(l.photos.map((photo) => photo.url).filter(sitemapPhoto))];
+      return {
+        url: `${BASE_URL}${publicListingPath(l.id, l.title)}`,
+        lastModified: l.updatedAt,
+        changeFrequency: "weekly" as const,
+        priority: 0.8,
+        ...(images.length ? { images } : {}),
+      };
+    });
   }
 
   const staticRoutes: MetadataRoute.Sitemap = [

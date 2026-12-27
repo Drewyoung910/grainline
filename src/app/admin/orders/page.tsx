@@ -7,7 +7,7 @@ import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
-import { readStaffOrderPage } from "@/lib/orderStaffReadAuthority";
+import { readStaffOrderDetail, readStaffOrderPage } from "@/lib/orderStaffReadAuthority";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { ChevronRight } from "@/components/icons";
 import { publicSellerPath } from "@/lib/publicPaths";
@@ -22,12 +22,72 @@ function fmtMoney(cents: number | null | undefined, currency = DEFAULT_CURRENCY)
 export default async function AllOrdersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string | string[]; orderId?: string | string[] }>;
 }) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
-  const { page: pageParam } = await searchParams;
+  const { page: pageParam, orderId } = await searchParams;
   const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
+  const submitted = typeof orderId === "string" ? orderId.trim() : "";
+  const reference = submitted.replace(/^#/, "");
+  const searching = Array.isArray(orderId) || submitted !== "";
+  // The queue displays an eight-character suffix. Only a full ID can use
+  // the exact staff reader without guessing which order the person meant.
+  const valid = /^[A-Za-z0-9][A-Za-z0-9._:-]{8,190}$/.test(reference);
+  const heading = (page: number) => (
+    <>
+      <h1 className="mb-4 font-display text-2xl font-semibold">All Orders</h1>
+      <form action="/admin/orders" method="get" role="search" className="mb-5">
+        <input type="hidden" name="page" value={page} />
+        <label htmlFor="order-lookup" className="block text-sm font-medium">Full order ID</label>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <input
+            id="order-lookup"
+            name="orderId"
+            type="search"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-describedby="order-lookup-hint"
+            className="min-w-0 flex-1 basis-52 rounded-lg border border-neutral-300 px-3 py-2 text-base sm:text-sm"
+            defaultValue={valid ? reference : ""}
+            pattern={String.raw`\s*#?[A-Za-z0-9][A-Za-z0-9._:\-]{8,190}\s*`}
+            title="Enter the full order ID from a Case or support request."
+            required
+          />
+          <button className="btn btn-primary" type="submit">Find order</button>
+          {searching && <Link className="btn btn-secondary" href={`/admin/orders?page=${page}`}>Clear</Link>}
+        </div>
+        <p className="mt-1 text-xs text-neutral-600" id="order-lookup-hint">
+          Copy the full ID from a Case or support request. The table shows only the last eight characters.
+        </p>
+      </form>
+    </>
+  );
+
+  if (searching) {
+    const order = valid
+      ? await readStaffOrderDetail(staff.id, reference, getOrderStaffReadClient())
+      : null;
+    return (
+      <div>
+        {heading(requestedPage)}
+        {!valid ? (
+          <p role="alert">Enter the full order ID from a Case or support request.</p>
+        ) : order?.id === reference ? (
+          <Link
+            href={`/admin/orders/${encodeURIComponent(reference)}?orderPage=${requestedPage}`}
+            prefetch={false}
+            className="font-medium underline underline-offset-4"
+          >
+            View order #{reference.slice(-8)}
+          </Link>
+        ) : (
+          <p role="status">No order found. Check the full order ID and try again.</p>
+        )}
+      </div>
+    );
+  }
 
   const result = await readStaffOrderPage(
     staff.id,
@@ -42,7 +102,7 @@ export default async function AllOrdersPage({
 
   return (
     <div>
-      <h1 className="mb-1 font-display text-2xl font-semibold">All Orders</h1>
+      {heading(safePage)}
       <p className="text-sm text-neutral-500 mb-6">{total} orders total</p>
 
       {total === 0 ? (

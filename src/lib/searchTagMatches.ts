@@ -26,7 +26,7 @@ const products = [
   "desk organizer", "desk pad", "table runner", "bookend", "rolling pin", "spoon", "spatula",
   "butcher block", "salad bowl", "dining set", "rocking chair", "adirondack chair", "armchair",
   "sideboard", "credenza", "headboard", "footstool", "jewelry dish", "earring", "bracelet",
-  "necklace", "ring", "candle holder", "wall clock", "wall art",
+  "necklace", "ring", "candle holder", "wall clock", "wall art", "laptop stand", "dj booth",
 ];
 const names = new Set(products.flatMap(product => [product, productPlural(product)]));
 

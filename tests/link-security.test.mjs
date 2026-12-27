@@ -56,7 +56,7 @@ describe("link security", () => {
     assert.match(recentlyViewed, /new URLSearchParams\(\{ ids: ids\.join\(","\) \}\)/);
     assert.doesNotMatch(recentlyViewed, /ids=\$\{ids\.join\(","\)\}/);
 
-    assert.match(searchBar, /new URLSearchParams\(\{ category \}\)/);
+    // search-bar-interaction.test.mjs checks the destination with reserved characters in a category.
     assert.match(searchBar, /encodeURIComponent\(slug\)/);
     assert.doesNotMatch(searchBar, /category=\$\{option\.value\}/);
     assert.doesNotMatch(searchBar, /\/blog\/\$\{slug\}/);

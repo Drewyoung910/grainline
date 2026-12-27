@@ -498,6 +498,7 @@ export default function BuyNowCheckoutModal({
           selectedRate,
           giftNote: giftNote || "",
           giftWrapping,
+          reviewedTitle: listingTitle,
           reviewedAmounts: { itemsCents: priceCents * quantity, wrapCents: giftWrapAmountCents },
           selectedVariantOptionIds,
         }),

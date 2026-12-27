@@ -25,6 +25,10 @@ const buyerReceiptForm = loadWithStubs(source("src/components/BuyerReceiptConfir
   "@/components/ConfirmButton": loadWithStubs(source("src/components/ConfirmButton.tsx")),
 });
 
+const PrintOptions = loadWithStubs(source("src/components/BuyerPrintOptions.tsx"), {
+  react: { ...React, useState: () => [false, () => {}] },
+}).default;
+
 const sellerRefundPanel = loadWithStubs(source("src/components/SellerRefundPanel.tsx"), {
   "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
   "@/lib/money": money,
@@ -124,6 +128,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "@/lib/orderItemSnapshot": snapshot, "@/lib/orderTotals": totals,
     "@/lib/orderPaymentPresentation": payment, "@/lib/orderReceiptOfferState": receiptOffer,
     "@/lib/orderReviewHolds": await import("../src/lib/orderReviewHolds.ts"),
+    "@/components/BuyerPrintOptions": { default: PrintOptions },
     "@/components/BuyerReceiptConfirmationForm": buyerReceiptForm,
     "@/components/FulfillmentActionForm": { default: ({ action }) => `Form: ${action}` },
     "@/lib/caseCreateState": caseWindow, "@/lib/fulfillmentLabels": fulfillment,
@@ -152,8 +157,137 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
   const html = renderToStaticMarkup(tree);
   assert.deepEqual(reads, [[actor, fixtureOrder.id]]);
   assert.deepEqual(fixtureOrder, before, "display must not rewrite the stored estimate or order");
-  return { timelineHtml, html, checks, props: timeline.props, actions: nodes(tree).find(node => node.props?.canEscalate)?.props };
+  const print = nodes(tree).find(node => node.type === PrintOptions)?.props;
+  return { timelineHtml, html, checks, print, props: timeline.props, actions: nodes(tree).find(node => node.props?.canEscalate)?.props };
 }
+
+function previews(print) {
+  const [receipt, gift] = nodes(PrintOptions(print)).filter(node => node.type === "button");
+  const saved = globalThis.window;
+  const tabs = [];
+  try {
+    globalThis.window = { open(url, target) {
+      assert.equal(url, "about:blank");
+      assert.equal(target, "_blank");
+      const tab = { text: [], prints: 0, print() { this.prints++; } };
+      const doc = tab.document = { documentElement: {}, createElement() {
+        return { ownerDocument: doc, append() {}, set textContent(value) { if (value) tab.text.push(value); },
+          addEventListener(type, handler) { assert.equal(type, "click"); tab.printAction = handler; } };
+      } };
+      doc.head = doc.createElement();
+      doc.body = doc.createElement();
+      tabs.push(tab);
+      return tab;
+    } };
+    receipt.props.onClick();
+    gift.props.onClick();
+    assert.equal(tabs.length, 2);
+    for (const tab of tabs) {
+      assert.equal(tab.opener, null);
+      tab.printAction();
+      assert.equal(tab.prints, 1);
+    }
+    globalThis.window.open = () => null;
+    gift.props.onClick();
+    assert.equal(tabs.length, 2);
+    return tabs;
+  } finally {
+    if (saved === undefined) delete globalThis.window;
+    else globalThis.window = saved;
+  }
+}
+
+test("buyer print previews isolate the receipt from the price-free gift insert", async () => {
+  const item = order().items[0];
+  const fixture = order({
+    reviewNeeded: false, taxAmountCents: 300, giftWrappingPriceCents: 100, giftNote: "Secret note",
+    items: [{ ...item, priceCents: 2000, quantity: 2, listingLinkAvailable: false,
+      snapshot: { ...item.snapshot, title: "Tray <img> $20 for Alex", sellerName: "Oak & Ash $12" },
+      selectedVariants: [{ groupName: "Name", optionLabel: "Sam $11", priceAdjustCents: 1100 },
+        { groupName: "Size", optionLabel: "Large", priceAdjustCents: 0 }] },
+    { ...item, id: "second", priceCents: 1000, selectedVariants: null,
+      snapshot: { ...item.snapshot, title: "Spoon", sellerName: "Oak & Ash $12" } }],
+  });
+  const { print } = await detail("buyer", fixture);
+  assert.ok(print);
+  assert.deepEqual(print.items, [
+    { title: "Tray <img> $20 for Alex", maker: "Oak & Ash $12", options: "Name: Sam $11 · Size: Large", quantity: "2 × $20.00", amount: "$40.00" },
+    { title: "Spoon", maker: "Oak & Ash $12", options: "", quantity: "1 × $10.00", amount: "$10.00" },
+  ]);
+  const [receipt, gift] = previews(print);
+  assert.deepEqual(receipt.text.slice(5, -2), [
+    "Tray <img> $20 for Alex", "Maker: Oak & Ash $12", "Name: Sam $11 · Size: Large", "2 × $20.00", "$40.00",
+    "Spoon", "Maker: Oak & Ash $12", "1 × $10.00", "$10.00",
+    "Items subtotal", "$50.00", "Delivery", "$5.00", "Tax", "$3.00", "Gift wrapping", "$1.00", "Order total (USD)", "$59.00",
+  ]);
+  assert.deepEqual(gift.text.slice(1, -2), [
+    "Grainline", "A gift for you", "3 handmade pieces", "For help with this gift, please ask the sender to check their order.",
+  ]);
+  assert.doesNotMatch(gift.text.join(" "), /\$|Alex|Sam|Maker|Oak|Secret|order-fixture|tracking-fixture|Fixture street/);
+});
+
+test("buyer print date matches the viewer’s local order day across UTC midnight", async () => {
+  const LocalDate = loadWithStubs(source("src/components/LocalDate.tsx"), {
+    react: { ...React, useSyncExternalStore: (_subscribe, snapshot) => snapshot() },
+  }).default;
+  for (const iso of ["2026-11-01T01:15:00Z", "2026-11-01T23:15:00Z"]) {
+    const createdAt = new Date(iso);
+    const { print } = await detail("buyer", order({ reviewNeeded: false, createdAt, paidAt: createdAt }));
+    const [receipt] = previews(print);
+    assert.equal(receipt.text[4], `Placed ${LocalDate({ date: createdAt, dateOnly: true }).props.children}`);
+  }
+});
+
+test("buyer print explains confirmed refunds separately from unconfirmed refunds", async () => {
+  for (const [delta, outcome, reason] of [
+    ...[100, 5500].map(amount => [{ sellerRefundState: "RECORDED", sellerRefundAmountCents: amount }, null, "because this order has a refund"]),
+    [{ sellerRefundState: "AMBIGUOUS" }, null, "while the refund status is unconfirmed"],
+    [{ sellerRefundState: "PROCESSING" }, { status: "succeeded", amountCents: 100, currency: "usd" }, "while the refund status is unconfirmed"],
+    [{}, { status: "succeeded", amountCents: 100, currency: "cad" }, "while the refund status is unconfirmed"],
+    [{}, { status: "pending", amountCents: 100, currency: "usd" }, "while the refund status is unconfirmed"],
+  ]) {
+    const result = await detail("buyer", order({ reviewNeeded: false, ...delta }), undefined, outcome);
+    assert.equal(result.print, undefined);
+    assert.ok(result.html.includes(`The printable receipt and gift insert are unavailable ${reason}.`));
+  }
+});
+
+test("buyer print explains support reviews and open Cases without mislabeling other holds", async () => {
+  const thread = { id: "case", reason: "DAMAGED", createdAt: new Date("2026-11-05"), status: "OPEN" };
+  for (const [delta, activeCase, reason] of [
+    [{ reviewNeeded: true }, null, "while Grainline reviews this order"],
+    [{}, thread, "while this order has an open Case"],
+    [{}, { ...thread, status: "IN_DISCUSSION" }, "while this order has an open Case"],
+    [{}, { ...thread, status: "PENDING_CLOSE" }, "while this order has an open Case"],
+    [{}, { ...thread, status: "UNDER_REVIEW" }, "while Grainline reviews this order"],
+    [{ paidAt: null }, null, null],
+    [{ itemsSubtotalCents: 4500 }, null, null],
+    [{}, { ...thread, status: "CLOSED" }, null],
+    [{}, { ...thread, status: "RESOLVED", resolution: "DISMISSED" }, null],
+  ]) {
+    const result = await detail("buyer", order({ reviewNeeded: false, ...delta }), undefined, null, activeCase);
+    assert.equal(Boolean(result.print), ["CLOSED", "RESOLVED"].includes(activeCase?.status));
+    if (reason) assert.ok(result.html.includes(`The printable receipt and gift insert are unavailable ${reason}.`));
+    else assert.doesNotMatch(result.html, /The printable receipt and gift insert are unavailable/);
+  }
+});
+
+test("buyer print previews need a paid, consistent receipt without a refund or open review", async () => {
+  const view = async (delta, outcome, thread) =>
+    (await detail("buyer", order({ reviewNeeded: false, ...delta }), undefined, outcome, thread)).print;
+  assert.ok(await view({}));
+  for (const delta of [
+    { paidAt: null }, { reviewNeeded: true }, { fulfillmentStatus: "CANCELLED" }, { items: [] },
+    { itemsSubtotalCents: 4500 }, { sellerRefundState: "AMBIGUOUS" }, { sellerRefundState: "PROCESSING" },
+    { sellerRefundState: "RECORDED", sellerRefundAmountCents: 100 },
+  ]) assert.equal(await view(delta), undefined);
+  for (const status of ["failed", "pending", "succeeded"]) {
+    assert.equal(await view({}, { status, currency: "usd", amountCents: 5500 }), undefined);
+  }
+  const thread = { id: "case", reason: "DAMAGED", createdAt: new Date("2026-11-05"), status: "OPEN" };
+  assert.equal(await view({}, null, thread), undefined);
+  assert.equal(await view({}, null, { ...thread, status: "RESOLVED", resolution: "REFUND_PARTIAL", refundAmountCents: 50 }), undefined);
+});
 
 test("a delisted piece keeps the buyer’s locked review and maker reply readable on the delivered order", async () => {
   const html = await reviewDetail();
@@ -783,6 +917,24 @@ test("review evidence holds partial refunds without claiming payment or promptin
   }
 });
 
+for (const minutes of [30, -1]) {
+  test("seller Case reply deadline stays precise at " + minutes + " minutes left", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 12, 16, 0, 23) });
+    const deadline = new Date(Date.now() + minutes * 60_000);
+    const activeCase = { id: "case", status: "OPEN", reason: "OTHER", sellerRespondBy: deadline };
+    const render = async unavailable => (await detail("seller", order(), null, undefined, activeCase, unavailable)).html;
+    const html = await render(false);
+    const expected = deadline.toLocaleString("en-US", {
+      month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+      second: "2-digit", timeZone: "America/Chicago", timeZoneName: "short",
+    });
+    assert.ok(html.includes('Reply deadline: <time dateTime="' + deadline.toISOString() + '">' + expected + '</time>'));
+    assert.doesNotMatch(html, /0 hours remaining|Deadline has passed remaining/);
+    assert.match(html, /Write a reply/);
+    assert.doesNotMatch(await render(true), /Reply deadline:|Write a reply/);
+  });
+}
+
 for (const actor of ["buyer", "seller"]) {
   test(`${actor} action panel keeps escalation when replies are unavailable, even after marking resolved`, async () => {
     const panel = async (status, marked, unavailable, historical = false, unlock = "2099") => {
@@ -1000,3 +1152,93 @@ for (const role of ["buyer", "seller"]) {
     assert.match(await result(undefined), /Fully refunded/);
   });
 }
+
+test("buyer Case deadline follows the actual shipment, handoff and pending exception", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+  const render = async changes => (await detail("buyer", order(changes))).html;
+  const early = await render({ estimatedDeliveryDate: new Date("2026-11-22T18:15:09Z") });
+  assert.match(early, /estimated delivery date of .*<time dateTime="2026-11-22T18:15:09.000Z"/);
+  assert.doesNotMatch(early, /Submit your case by|Open case fixture/);
+  assert.match(await render({}), /Submit your case by <time dateTime="2026-12-10T12:00:00.000Z"/);
+  const receipt = new Date("2026-11-12T14:00:23Z");
+  for (const terminal of [
+    { fulfillmentStatus: "DELIVERED", deliveredAt: receipt },
+    { fulfillmentStatus: "PICKED_UP", fulfillmentMethod: "PICKUP", pickedUpAt: receipt, shippedAt: null },
+  ]) {
+    const html = await render(terminal);
+    const expected = new Date("2026-12-12T14:00:23Z").toLocaleString("en-US", {
+      month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+      second: "2-digit", timeZone: "America/Chicago", timeZoneName: "short",
+    });
+    assert.ok(html.includes('Submit your case by <time dateTime="2026-12-12T14:00:23.000Z">' + expected + '</time>'));
+    assert.match(html, /Open case fixture/);
+  }
+  const pending = { fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null };
+  assert.match(await render(pending), /Submit your case by .*Open case fixture/);
+  const exempt = await render({ ...pending, deauthorizedCaseAccess: true, estimatedDeliveryDate: new Date("2026-10-01") });
+  assert.match(exempt, /Open case fixture/);
+  assert.doesNotMatch(exempt, /Submit your case by|closed on/);
+  const noClock = await render({ estimatedDeliveryDate: null });
+  assert.match(noClock, /Open case fixture/);
+  assert.doesNotMatch(noClock, /Submit your case by|closed on/);
+});
+
+test("buyer Case deadline changes from available to closed on a fresh read after the cutoff", async t => {
+  const cutoff = new Date("2026-12-10T12:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: cutoff });
+  const at = await detail("buyer", order());
+  assert.match(at.html, /Submit your case by .*Open case fixture/);
+  t.mock.timers.setTime(cutoff.getTime() + 1);
+  const after = await detail("buyer", order());
+  assert.match(after.html, /closed on <time dateTime="2026-12-10T12:00:00.000Z">.*href="\/support"/);
+  assert.doesNotMatch(after.html, /Submit your case by|Open case fixture/);
+});
+
+test("buyer Case deadline never advises waiting beyond an early pickup or delivery window", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+  const handoff = new Date("2026-11-10T12:00:00Z");
+  for (const terminal of [
+    { fulfillmentStatus: "DELIVERED", deliveredAt: handoff },
+    { fulfillmentStatus: "PICKED_UP", fulfillmentMethod: "PICKUP", pickedUpAt: handoff, shippedAt: null },
+  ]) {
+    for (const days of [14, 30, 47]) {
+      const estimatedDeliveryDate = new Date(handoff.getTime() + days * 86_400_000);
+      const { html } = await detail("buyer", order({ ...terminal, estimatedDeliveryDate }));
+      assert.doesNotMatch(html, /Open case fixture/);
+      assert.match(html, /The case deadline is <time dateTime="2026-12-10T12:00:00.000Z"/);
+      assert.match(html, /href="\/support"[^>]*>Contact support now/i);
+      assert.equal(html.includes("You can open a case on eligible orders after"), days < 30);
+      assert.equal(html.includes("Don’t wait for that date"), days >= 30);
+    }
+  }
+});
+
+test("buyer Case deadline stays unknown when a label masks an exception or the estimate is missing", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+  const pending = { fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null };
+  for (const changes of [
+    { caseOpenLabelBlocked: true },
+    { caseOpenLabelBlocked: true, estimatedDeliveryDate: new Date("2026-10-01") },
+    { estimatedDeliveryDate: null },
+  ]) {
+    const { html } = await detail("buyer", order({ ...pending, ...changes }));
+    assert.match(html, changes.caseOpenLabelBlocked ? /shipping status prevents/ : /no estimated delivery date/);
+    assert.match(html, /href="\/support"[^>]*>Contact support now.*does not open a case or extend the deadline/);
+    assert.doesNotMatch(html, /closed on|The case deadline is|Open case fixture|Submit your case by/);
+  }
+});
+
+test("buyer Case deadline advice stays out of unpaid, pending refund, active and changed Case views", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+  const live = { id: "case", reason: "OTHER", status: "IN_DISCUSSION" };
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, caseOpenLabelBlocked: true });
+  const stale = await detail("buyer", pending, null, null, live, false, false, "UNDER_REVIEW");
+  assert.match(stale.html, /This case changed while the order was loading/);
+  for (const { html } of [stale, await detail("buyer", pending, null, null, live),
+    await detail("buyer", { ...pending, paidAt: null }),
+    await detail("buyer", { ...pending, sellerRefundState: "PROCESSING" }),
+    await detail("buyer", pending, null, { status: "pending", amountCents: 5500, currency: "usd" }),
+  ]) {
+    assert.doesNotMatch(html, /shipping status prevents|Submit your case by|The case deadline is|Open case fixture/);
+  }
+});

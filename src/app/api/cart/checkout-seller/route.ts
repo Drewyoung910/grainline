@@ -42,7 +42,7 @@ import { logSecurityEvent } from "@/lib/security";
 import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrderState";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 import { ownerCartForCheckoutSeller } from "@/lib/cartOwnerAccess";
-import { cartPriceReviewState } from "@/lib/cartPriceReviewState";
+import { cartPriceReviewState, cartReviewChanged, reviewedCartSchema } from "@/lib/cartPriceReviewState";
 import {
   cartQuantitiesByListing,
   exceedsPrivateCommissionLimit,
@@ -81,6 +81,7 @@ import {
 const CheckoutSellerSchema = z.object({
   sellerId: z.string().min(1),
   checkoutGroupId: z.string().uuid(),
+  reviewedCart: reviewedCartSchema.optional(),
   shippingAddress: z.object({
     name: z.string().min(1).max(100),
     line1: z.string().min(1).max(200),
@@ -109,6 +110,10 @@ const CheckoutSellerSchema = z.object({
   }),
   giftNote: z.string().max(200).optional().nullable(),
   giftWrapping: z.boolean().optional().default(false),
+  reviewedTitles: z.array(z.object({
+    id: z.string().min(1).max(191),
+    title: z.string().min(1).max(300), // At most 150 code points, up to two UTF-16 units each.
+  })).min(1).max(50).optional(),
   reviewedAmounts: z.object({
     itemsCents: z.number().int().nonnegative(),
     wrapCents: z.number().int().nonnegative(),
@@ -206,8 +211,15 @@ export async function POST(req: Request) {
       return privateJson({ error: "Buyer email required for tax calculation" }, { status: HTTP_STATUS.BAD_REQUEST });
     }
 
-    // Load cart (filter items to this seller)
+    // Another tab can change an earlier shop after its rate was checked.
+    // Older clients omit this check. Only the owner cart supplies order lines.
     const cart = await ownerCartForCheckoutSeller(me.id);
+    if (body.reviewedCart && (!cart || cartReviewChanged(body.reviewedCart, cart.items))) {
+      return privateJson(
+        { code: "CART_CHANGED", error: "Your cart changed. Review your items before paying." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
     if (!cart) return privateJson({ error: "Cart is empty" }, { status: HTTP_STATUS.BAD_REQUEST });
 
     const cartSellerCount = new Set(cart.items.map((it) => it.listing.sellerId)).size;
@@ -617,6 +629,19 @@ export async function POST(req: Request) {
         { code: "PRICE_CHANGED", error: "The item or gift wrapping price changed. Review your cart before paying." },
         { status: HTTP_STATUS.CONFLICT },
       );
+    }
+
+    // A reapproved title edit need not change the price version. Compare only
+    // before a new attempt, and keep building payment details from the seller read.
+    if (body.reviewedTitles) {
+      const titles = new Map(body.reviewedTitles.map(({ id, title }) => [id, title]));
+      if (titles.size !== body.reviewedTitles.length || titles.size !== sellerItems.length ||
+          sellerItems.some(item => titles.get(item.id) !== item.listing.title)) {
+        return privateJson(
+          { code: "CART_CHANGED", error: "An item changed. Review your cart before paying." },
+          { status: HTTP_STATUS.CONFLICT },
+        );
+      }
     }
 
     checkoutPayloadHashValue = payloadHash;

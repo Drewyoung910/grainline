@@ -98,6 +98,6 @@ describe("case create state", () => {
     assert.match(buyerOrderPage, /\(deliveryPassed \|\| order\.deauthorizedCaseAccess \|\| order\.sellerUserId === null \|\| order\.reviewNeeded\)/);
     assert.match(buyerOrderPage, /!caseWindowClosed/);
     assert.match(buyerOrderPage, /!hasRefund/);
-    assert.match(buyerOrderPage, /caseWindowClosedMessage\(caseWindowClosedAt\)/);
+    assert.match(buyerOrderPage, /closed on <LocalDate date=\{caseWindowClosedAt\} precise/);
   });
 });

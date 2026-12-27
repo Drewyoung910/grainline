@@ -81,3 +81,36 @@ test("the last supported page retains the full count without a looping Next link
     assert.equal(html.includes("Only the first 50,000 open requests"), count > 50000);
   }
 });
+
+test("deadline warnings cover the final 24 hours on open work only", async t => {
+  const now = Date.UTC(2026, 11, 17);
+  const day = 86_400_000;
+  t.mock.method(Date, "now", () => now);
+  const row = (id, offset, status, provider = false) => ({
+    id, status, email: "owner@example.test", message: "Synthetic request",
+    kind: provider ? "DATA_REQUEST" : "SUPPORT", topic: provider ? "provider-deletion" : "other",
+    createdAt: new Date(now - 44 * day), slaDueAt: new Date(now + offset), emailSentAt: new Date(now),
+  });
+  const active = [
+    row("late", -1, "OPEN"), row("now", 0, "IN_PROGRESS"),
+    row("tomorrow", day, "OPEN"), row("later", day + 1, "IN_PROGRESS", true),
+  ];
+  const recent = [row("done", 1, "CLOSED"), row("past", -1, "CLOSED", true)];
+  const Page = loadWithStubs("src/app/admin/support/page.tsx", {
+    "@/lib/adminPageAccess": { requireAdminPageAccess: async () => ({ id: "staff", role: "EMPLOYEE" }) },
+    "@/lib/queryParams": loadWithStubs("src/lib/queryParams.ts"),
+    "@/lib/supportRequest": loadWithStubs("src/lib/supportRequest.ts"),
+    "@/lib/userStaffAccess": { userStaffAdminLabels: async () => [] },
+    "@/lib/supportRequestAccess": { readSupportRequestStaffState: async () => ({
+      activeCount: active.length, active, recent,
+    }) },
+  }).default;
+  const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+  const cards = html.match(/<article [\s\S]*?<\/article>/g) ?? [];
+  assert.equal(cards.length, 6);
+  assert.deepEqual(cards.map(card => card.match(/overdue|Due within 24 hours/g) ?? []), [
+    ["overdue"], ["Due within 24 hours"], ["Due within 24 hours"], [], [], [],
+  ]);
+  assert.match(cards[2], /2026-12-18T00:00:00.000Z.*UTC/);
+  assert.match(cards[3], /Internal follow-up/);
+});

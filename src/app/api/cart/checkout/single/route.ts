@@ -103,6 +103,7 @@ const CheckoutSingleSchema = z.object({
   }),
   giftNote: z.string().max(200).optional().nullable(),
   giftWrapping: z.boolean().optional().default(false),
+  reviewedTitle: z.string().min(1).max(300).optional(), // 150 code points, up to two UTF-16 units each.
   reviewedAmounts: z.object({
     itemsCents: z.number().int().nonnegative(),
     wrapCents: z.number().int().nonnegative(),
@@ -456,6 +457,15 @@ export async function POST(req: Request) {
     if (checkoutPriceChanged(body.reviewedAmounts, itemsSubtotalCents, giftWrapCents)) {
       return privateJson(
         { code: "PRICE_CHANGED", error: "The item or gift wrapping price changed. Review the updated listing before paying." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
+
+    // A reapproved title can change without a price change. Keep existing
+    // attempts recoverable and derive the payment item from the seller read.
+    if (body.reviewedTitle !== undefined && body.reviewedTitle !== listing.title) {
+      return privateJson(
+        { code: "LISTING_CHANGED", error: "This listing changed while checkout was starting. Review it and try again." },
         { status: HTTP_STATUS.CONFLICT },
       );
     }

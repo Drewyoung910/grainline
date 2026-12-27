@@ -18,6 +18,7 @@ import CopyReference from "@/components/CopyReference";
 import LocalDate from "@/components/LocalDate";
 import { ArrowLeft, Truck, Gift } from "@/components/icons";
 import OrderTimeline from "@/components/OrderTimeline";
+import BuyerPrintOptions from "@/components/BuyerPrintOptions";
 import BuyerReceiptConfirmationForm from "@/components/BuyerReceiptConfirmationForm";
 import { caseStatusLabel } from "@/lib/caseLabels";
 import { fulfillmentStatusLabel, recordedFulfillmentMethod } from "@/lib/fulfillmentLabels";
@@ -30,7 +31,6 @@ import {
   suppressActiveFulfillmentForPaymentState,
 } from "@/lib/orderPaymentPresentation";
 import {
-  caseWindowClosedMessage,
   caseWindowClosesAt,
   isOrderCaseWindowClosed,
 } from "@/lib/caseCreateState";
@@ -50,6 +50,7 @@ import { getCaseMessagePreflight } from "@/lib/caseMessagePreflightAuthority";
 import {
   historicalProcessingTimeDays,
 } from "@/lib/orderItemSnapshot";
+import type { ParticipantOrderItem } from "@/lib/orderParticipantDetailState";
 import { readBuyerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { canOfferBuyerReceiptConfirmation } from "@/lib/orderReceiptOfferState";
 import ListBackLink from "@/components/ListBackLink";
@@ -65,6 +66,11 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
   return formatCurrencyCents(cents, currency);
+}
+
+function selectedOptions(item: ParticipantOrderItem) {
+  if (!Array.isArray(item.selectedVariants)) return "";
+  return item.selectedVariants.map(v => `${v.groupName}: ${v.optionLabel}`).join(" · ");
 }
 
 function Badge({ children }: { children: React.ReactNode }) {
@@ -282,6 +288,15 @@ export default async function BuyerOrderDetailPage({
     && order.caseOpenLabelBlocked && order.reviewNeeded && !pendingMakerUnavailable;
   const fulfillmentStopped = deauthorizedPendingCaseAccess || pendingMakerUnavailable
     || refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  // Reuse the buyer receipt snapshot only when its rows and payment status agree.
+  const canPrintOrder = paymentState === "PAID" && order.paidAt != null
+    && order.sellerRefundState === "NONE" && !hasRefund && !conflict
+    && !fulfillmentStopped && order.reviewNeeded === false
+    && (!activeCase || activeCase.status === "RESOLVED" || activeCase.status === "CLOSED")
+    && ["PENDING", "READY_FOR_PICKUP", "PICKED_UP", "SHIPPED", "DELIVERED"].includes(order.fulfillmentStatus)
+    && Number.isSafeInteger(total) && total > 0 && total === itemsSubtotal + shipping + tax + giftWrapping
+    && historicalItems.length > 0
+    && historicalItems.reduce((sum, item) => sum + item.priceCents * item.quantity, 0) === itemsSubtotal;
   const buyerStatus = deauthorizedPendingCaseAccess
     ? "On hold"
     : pendingMakerUnavailable
@@ -292,6 +307,16 @@ export default async function BuyerOrderDetailPage({
     (activeCase.status === "OPEN" ||
       activeCase.status === "IN_DISCUSSION" ||
       activeCase.status === "PENDING_CLOSE");
+  let printUnavailableReason: string | null = null;
+  if (paymentState === "PARTIALLY_REFUNDED" || paymentState === "FULLY_REFUNDED") {
+    printUnavailableReason = "because this order has a refund";
+  } else if (refundPending) {
+    printUnavailableReason = "while the refund status is unconfirmed";
+  } else if (order.reviewNeeded || activeCase?.status === "UNDER_REVIEW") {
+    printUnavailableReason = "while Grainline reviews this order";
+  } else if (caseOpen) {
+    printUnavailableReason = "while this order has an open Case";
+  }
   const caseReplyUnavailableReason =
     caseMessagePreflight?.recipientUnavailableReason ?? null;
   const caseReplyUnavailableMessage = caseReplyUnavailableReason
@@ -319,6 +344,13 @@ export default async function BuyerOrderDetailPage({
 
   const deliveryInFuture =
     order.estimatedDeliveryDate != null && order.estimatedDeliveryDate >= now;
+  // Early receipt starts the closing clock even while the form waits for the estimate.
+  const estimateOutlastsWindow = isTerminal && order.estimatedDeliveryDate != null
+    && caseWindowClosedAt != null && order.estimatedDeliveryDate >= caseWindowClosedAt;
+  const canShowCaseTiming = order.paidAt != null && order.sellerRefundState === "NONE" && !hasRefund;
+  // The buyer projection masks the pending-order exemption while a label blocks filing.
+  const needsCaseHelp = canShowCaseTiming && (order.caseOpenLabelBlocked ||
+    (!caseWindowClosed && (estimateOutlastsWindow || (status === "PENDING" && !order.estimatedDeliveryDate))));
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
       <ListBackLink href="/account/orders" alsoFrom={BUYER_ORDER_LISTS} className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
@@ -445,6 +477,7 @@ export default async function BuyerOrderDetailPage({
         <ul className="divide-y divide-neutral-100">
           {historicalItems.map((it) => {
             const img = it.snapshot.imageUrls[0];
+            const options = selectedOptions(it);
             return (
               <li key={it.id} className="flex items-center gap-3 px-4 py-3">
                 {img ? (
@@ -469,11 +502,7 @@ export default async function BuyerOrderDetailPage({
                   <div className="text-xs text-neutral-500">
                     Maker: {it.snapshot.sellerName}
                   </div>
-                  {it.selectedVariants && Array.isArray(it.selectedVariants) && (it.selectedVariants as { groupName: string; optionLabel: string }[]).length > 0 && (
-                    <p className="text-xs text-neutral-500 mt-0.5">
-                      {(it.selectedVariants as { groupName: string; optionLabel: string }[]).map((v) => `${v.groupName}: ${v.optionLabel}`).join(" · ")}
-                    </p>
-                  )}
+                  {options && <p className="text-xs text-neutral-500 mt-0.5">{options}</p>}
                   <div className="mt-1 text-sm text-neutral-700">
                     {fmtMoney(it.priceCents, currency)} × {it.quantity}
                   </div>
@@ -546,6 +575,31 @@ export default async function BuyerOrderDetailPage({
             </div>
           </div>
         </div>
+        {!canPrintOrder && printUnavailableReason && (
+          <p className="border-t border-neutral-100 px-4 py-3 text-sm text-neutral-600 print:hidden">
+            The printable receipt and gift insert are unavailable {printUnavailableReason}.
+          </p>
+        )}
+        {canPrintOrder && (
+          <BuyerPrintOptions
+            reference={order.id}
+            currency={currency.toUpperCase()}
+            placed={order.createdAt.toISOString()}
+            pieceCount={historicalItems.reduce((count, item) => count + item.quantity, 0)}
+            items={historicalItems.map(item => ({
+              title: item.snapshot.title,
+              maker: item.snapshot.sellerName,
+              options: selectedOptions(item),
+              quantity: `${item.quantity} × ${fmtMoney(item.priceCents, currency)}`,
+              amount: fmtMoney(item.priceCents * item.quantity, currency),
+            }))}
+            subtotal={fmtMoney(itemsSubtotal, currency)}
+            delivery={fmtMoney(shipping, currency)}
+            tax={fmtMoney(tax, currency)}
+            wrap={giftWrapping > 0 ? fmtMoney(giftWrapping, currency) : null}
+            total={fmtMoney(total, currency)}
+          />
+        )}
       </section>
 
       {method === "PICKUP" ? (
@@ -839,12 +893,33 @@ export default async function BuyerOrderDetailPage({
           )}
         </section>
       ) : canOpenCase ? (
-        <section>
+        <section className="space-y-2">
+          {caseWindowClosedAt && !deauthorizedPendingCaseAccess && (
+            <p className="text-sm text-neutral-700">
+              Submit your case by <LocalDate date={caseWindowClosedAt} precise />.
+            </p>
+          )}
           <OpenCaseForm key={order.id} orderId={order.id} allowNotReceived={!isTerminal} />
         </section>
-      ) : caseWindowClosed ? (
+      ) : needsCaseHelp ? (
+        <div className="space-y-1 rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">
+          <p>
+            {order.caseOpenLabelBlocked
+              ? "The shipping status prevents opening a case here right now."
+              : estimateOutlastsWindow
+                ? "The estimated date falls on or after the case deadline. Don’t wait for that date."
+                : "This order has no estimated delivery date, so the case form isn’t available yet."}
+            {" "}<Link href="/support" className="underline hover:text-neutral-900">Contact support now</Link>.
+          </p>
+          {!order.caseOpenLabelBlocked && caseWindowClosedAt && (
+            <p>The case deadline is <LocalDate date={caseWindowClosedAt} precise />.</p>
+          )}
+          <p>A support request does not open a case or extend the deadline.</p>
+        </div>
+      ) : canShowCaseTiming && caseWindowClosed && caseWindowClosedAt ? (
         <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
-          {caseWindowClosedMessage(caseWindowClosedAt)}
+          The case window for this order closed on <LocalDate date={caseWindowClosedAt} precise />.{" "}
+          <Link href="/support" className="underline hover:text-neutral-900">Contact support</Link> if you still need help.
         </div>
       ) : claimPending ? (
         <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
@@ -852,12 +927,16 @@ export default async function BuyerOrderDetailPage({
           <Link href="/support" className="underline hover:text-neutral-900">contact support</Link>.
         </div>
       ) : !isTerminal || deliveryInFuture ? (
-        deliveryInFuture && !hasRefund && order.paidAt != null && !order.caseOpenLabelBlocked ? (
+        deliveryInFuture && !hasRefund && order.paidAt != null && order.sellerRefundState === "NONE" && !order.caseOpenLabelBlocked ? (
           <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
             You can open a case on eligible orders after the estimated delivery date of{" "}
             <span className="font-medium">
-              <LocalDate date={order.estimatedDeliveryDate!} />
-            </span>. If you need help sooner,{" "}
+              <LocalDate date={order.estimatedDeliveryDate!} precise />
+            </span>.{" "}
+            {isTerminal && caseWindowClosedAt && (
+              <>The case deadline is <LocalDate date={caseWindowClosedAt} precise />.{" "}</>
+            )}
+            If you need help sooner,{" "}
             <Link href="/support" className="underline hover:text-neutral-900">contact support now</Link>.
           </div>
         ) : messageHref ? (

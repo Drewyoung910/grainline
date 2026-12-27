@@ -12,7 +12,7 @@ const subscribe = () => () => {};
 const getClientSnapshot = () => true;
 const getServerSnapshot = () => false;
 
-function formatDate(parsed: Date, dateOnly: boolean, timeZone?: string) {
+function formatDate(parsed: Date, dateOnly: boolean, precise: boolean, timeZone?: string) {
   return dateOnly
     ? parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone })
     : parsed.toLocaleString("en-US", {
@@ -21,11 +21,16 @@ function formatDate(parsed: Date, dateOnly: boolean, timeZone?: string) {
         year: "numeric",
         hour: "numeric",
         minute: "2-digit",
+        ...(precise ? { second: "2-digit", timeZoneName: "short" } as const : {}),
         timeZone,
       });
 }
 
-export default function LocalDate({ date, dateOnly = false }: { date: string | Date; dateOnly?: boolean }) {
+export default function LocalDate({ date, dateOnly = false, precise = false }: {
+  date: string | Date;
+  dateOnly?: boolean;
+  precise?: boolean;
+}) {
   const isClient = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
   const parsed = new Date(date);
   if (Number.isNaN(parsed.getTime())) return null;
@@ -34,7 +39,7 @@ export default function LocalDate({ date, dateOnly = false }: { date: string | D
   // suppressHydrationWarning covers engine-level Intl spacing differences.
   return (
     <time dateTime={parsed.toISOString()} suppressHydrationWarning>
-      {formatDate(parsed, dateOnly, isClient ? undefined : SERVER_TIME_ZONE)}
+      {formatDate(parsed, dateOnly, precise, isClient ? undefined : SERVER_TIME_ZONE)}
     </time>
   );
 }

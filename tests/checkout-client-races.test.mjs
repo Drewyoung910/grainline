@@ -70,7 +70,7 @@ function creationFixture(kind, response, ports = {}) {
     shippingAddress: { line1: "Fixture address", city: "Austin", state: "TX", postalCode: "78701" },
     selectedRate: { objectId: "fixture-rate", token: "fixture-token" },
     priceCents: 5000, giftWrapAmountCents: 0,
-    listingId: "fixture-piece", quantity: 1, giftNote: "", giftWrapping: false, selectedVariantOptionIds: [],
+    listingId: "fixture-piece", listingTitle: "Bench", quantity: 1, giftNote: "", giftWrapping: false, selectedVariantOptionIds: [],
     creatingSessionRef: { current: false }, createSessionRequestRef: { current: 0 },
     ...handles, resumeFailed: false, resumingSession: false, rollbackNotice: null, rollbackSessionPromiseRef: { current: null },
     rollbackEstablishedSession: async id => { calls.push(["rollback", [id]]); return "restored"; },
@@ -103,7 +103,7 @@ test("cart reviews each maker separately and rolls back earlier forms on a price
     : { ok: false, json: async () => ({ code: "PRICE_CHANGED", error: "Price changed" }) }, {
     groups: ["a", "b"].map((sellerId, i) => ({
       sellerId, sellerName: sellerId, subtotalCents: 3000 + i * 1000,
-      items: [{ listing: { offersGiftWrapping: true, giftWrappingPriceCents: 250 } }],
+      items: [{ id: sellerId + "-line", quantity: 1, priceVersion: 2, listing: { offersGiftWrapping: true, giftWrappingPriceCents: 250 } }],
     })),
     selectedRates: { a: { objectId: "pickup" }, b: { objectId: "ground" } },
     giftBySeller: { a: { giftWrapping: true } },
@@ -111,8 +111,15 @@ test("cart reviews each maker separately and rolls back earlier forms on a price
   });
   await f.proceed();
   const reviews = f.calls.filter(([action]) => action === "fetch")
-    .map(([, , request]) => JSON.parse(request.body).reviewedAmounts);
-  assert.deepEqual(reviews, [{ itemsCents: 3000, wrapCents: 250 }, { itemsCents: 4000, wrapCents: 0 }]);
+    .map(([, , request]) => JSON.parse(request.body));
+  assert.equal(reviews.length, 2);
+  for (const request of reviews) {
+    assert.deepEqual(request.reviewedCart, [
+      { id: "a-line", quantity: 1, priceVersion: 2 },
+      { id: "b-line", quantity: 1, priceVersion: 2 },
+    ]);
+  }
+  assert.deepEqual(reviews.map(request => request.reviewedAmounts), [{ itemsCents: 3000, wrapCents: 250 }, { itemsCents: 4000, wrapCents: 0 }]);
   assert.ok(f.calls.some(([action]) => action === "load"));
   assert.deepEqual(f.calls.find(([action]) => action === "rollback"), ["rollback", ["cs_fixture"]]);
   assert.equal(f.calls.some(([action, step]) => action === "step" && step === "payment"), false);

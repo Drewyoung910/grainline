@@ -2,11 +2,14 @@
 import LocalDate from "@/components/LocalDate";
 import Link from "next/link";
 import type { CaseStatus } from "@prisma/client";
+import { auth } from "@clerk/nextjs/server";
+import { adminActionRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
 import { CASE_STATUS_LABELS, caseStatusFilter, caseStatusLabel } from "@/lib/caseLabels";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { redirect } from "next/navigation";
+import { getVisibleCaseById } from "@/lib/caseReadAuthority";
 import { getStaffCaseQueue } from "@/lib/caseStaffQueueAuthority";
 import { ChevronRight } from "@/components/icons";
 
@@ -55,11 +58,11 @@ function CaseStatusBadge({ status }: { status: CaseStatus }) {
 export default async function AdminCasesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; status?: string | string[] }>;
+  searchParams: Promise<{ page?: string; status?: string | string[]; lookup?: string | string[] }>;
 }) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
-  const { page: pageParam, status: statusParam } = await searchParams;
+  const { page: pageParam, status: statusParam, lookup } = await searchParams;
   const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
 
   const statusFilter = caseStatusFilter(statusParam);
@@ -88,6 +91,33 @@ export default async function AdminCasesPage({
     params.set("page", String(p));
     if (statusFilter) params.set("status", statusFilter);
     return `?${params.toString()}`;
+  }
+
+  const queueHref = "/admin/cases" + pagerHref(safePage);
+  const detailOrigin = origin.toString();
+  const staffId = staff.id;
+
+  // POST keeps pasted text out of the URL until the staff reader confirms an exact match.
+  async function findCase(data: FormData) {
+    "use server";
+    const { userId } = await auth();
+    if (!userId) redirect("/");
+    const { success } = await safeRateLimit(adminActionRatelimit, userId);
+    if (!success) redirect(queueHref + "&lookup=limited");
+
+    const viewer = await requireAdminPageAccess();
+    if (!viewer || viewer.id !== staffId) redirect(queueHref);
+
+    const values = data.getAll("caseId");
+    const raw = values.length === 1 ? values[0] : null;
+    const id = typeof raw === "string" ? raw.trim().replace(/^#/, "") : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{8,190}$/.test(id)) redirect(queueHref + "&lookup=invalid");
+
+    const record = await getVisibleCaseById({ actorUserId: viewer.id, caseId: id });
+    if (!record?.actsAsStaff || record.id !== id || (statusFilter && record.status !== statusFilter)) {
+      redirect(queueHref + "&lookup=missing");
+    }
+    redirect("/admin/cases/" + encodeURIComponent(record.id) + "?" + detailOrigin);
   }
 
   function filterHref(s?: string) {
@@ -129,6 +159,36 @@ export default async function AdminCasesPage({
           </Link>
         ))}
       </div>
+
+      <form action={findCase} role="search" className="mb-5">
+        <label htmlFor="case-lookup" className="block text-sm font-medium">Full Case ID</label>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <input
+            id="case-lookup"
+            name="caseId"
+            type="search"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-describedby="case-lookup-hint"
+            className="min-w-0 flex-1 basis-52 rounded-lg border border-neutral-300 px-3 py-2 text-base sm:text-sm"
+            required
+          />
+          <button className="btn btn-primary" type="submit">Find Case</button>
+        </div>
+        <p id="case-lookup-hint" className="mt-1 text-xs text-neutral-600">
+          Search all pages{statusFilter ? " in the selected status" : ""}. The table shows only the last eight characters.
+        </p>
+        {lookup === "invalid" && <p role="alert" className="mt-1 text-sm text-red-700">Enter the full Case ID.</p>}
+        {lookup === "limited" && (
+          <p role="alert" className="mt-1 text-sm text-red-700">Case lookup is temporarily unavailable. Please try again shortly.</p>
+        )}
+        {lookup === "missing" && (
+          <p role="status" className="mt-1 text-sm">
+            No matching Case. Check the ID{statusFilter ? " or switch to All" : ""}.
+          </p>
+        )}
+      </form>
 
       {totalPages > lastPage && (
         <p className="mb-3 text-sm text-amber-900">

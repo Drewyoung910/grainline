@@ -55,14 +55,18 @@ function replySubject(request: SupportRequestStaffRow) {
 
 function RequestCard({
   request,
+  checkedAt,
   canViewUsers,
   canSendThroughGrainline,
 }: {
   request: SupportRequestRow;
+  checkedAt: number;
   canViewUsers: boolean;
   canSendThroughGrainline: boolean;
 }) {
-  const overdue = request.status !== "CLOSED" && request.slaDueAt.getTime() < Date.now();
+  const remaining = request.slaDueAt.getTime() - checkedAt;
+  const overdue = request.status !== "CLOSED" && remaining < 0;
+  const dueSoon = request.status !== "CLOSED" && remaining >= 0 && remaining <= 86_400_000;
   const providerDeletion = isProviderDeletion(request);
   const emailState = providerDeletion
     ? { label: "Internal follow-up", tone: "neutral", message: null }
@@ -85,6 +89,11 @@ function RequestCard({
             {overdue && (
               <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">
                 overdue
+              </span>
+            )}
+            {dueSoon && (
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
+                Due within 24 hours
               </span>
             )}
             <span className="text-xs text-neutral-500" title={request.id}>#{request.id.slice(-8)}</span>
@@ -329,6 +338,7 @@ export default async function AdminSupportPage({
   const canSendTo = (request: SupportRequestStaffRow) =>
     staff.role === "ADMIN" && sendableEmails.has(normalizeEmailAddress(request.email) ?? "");
 
+  const checkedAt = Date.now();
   return (
     <main className="mx-auto max-w-7xl">
       <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -348,6 +358,7 @@ export default async function AdminSupportPage({
           <RequestCard
             key={request.id}
             request={request}
+            checkedAt={checkedAt}
             canViewUsers={staff.role === "ADMIN"}
             canSendThroughGrainline={canSendTo(request)}
           />
@@ -406,6 +417,7 @@ export default async function AdminSupportPage({
             <RequestCard
               key={request.id}
               request={request}
+              checkedAt={checkedAt}
               canViewUsers={staff.role === "ADMIN"}
               canSendThroughGrainline={canSendTo(request)}
             />

@@ -17,6 +17,7 @@ import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
 import CopyReference from "@/components/CopyReference";
 import SellerRefundPanel from "@/components/SellerRefundPanel";
+import { sellerNotesVersion } from "@/lib/orderFulfillmentAuthority";
 import SellerNotesForm from "@/components/SellerNotesForm";
 import FulfillmentActionForm from "@/components/FulfillmentActionForm";
 import { sellerRefundPreflightConflictResponse } from "@/lib/refundRouteState";
@@ -371,14 +372,9 @@ export default async function SellerOrderDetailPage({
               {REASON_LABELS[activeCase.reason] ?? activeCase.reason}
             </span>
           </div>
-          {!caseReplyUnavailableMessage && (
-            <div>
-              Respond by:{" "}
-              <span className="font-medium">
-                {activeCase.sellerRespondBy
-                  ? `${fmtTimeRemaining(activeCase.sellerRespondBy, now)} remaining`
-                  : "—"}
-              </span>
+          {!caseReplyUnavailableMessage && activeCase.sellerRespondBy && (
+            <div className="font-medium">
+              Reply deadline: <LocalDate date={activeCase.sellerRespondBy} precise />
             </div>
           )}
         </div>
@@ -878,14 +874,19 @@ export default async function SellerOrderDetailPage({
       </SellerOrderActions>
 
       {/* Seller notes */}
-      <section className="card-section p-4 space-y-3">
+      <section id="seller-notes" className="scroll-mt-28 card-section p-4 space-y-3">
         <div className="font-medium">Seller notes</div>
         {order.buyerDataPurgedAt ? (
           <p className="text-sm text-neutral-500">
             Seller notes were removed under the retention policy.
           </p>
         ) : (
-          <SellerNotesForm orderId={order.id} initialNotes={order.sellerNotes ?? ""} />
+          <SellerNotesForm
+            key={order.id}
+            orderId={order.id}
+            initialNotes={order.sellerNotes ?? ""}
+            initialVersion={sellerNotesVersion(order.id, order.sellerNotes)}
+          />
         )}
       </section>
 

@@ -635,7 +635,7 @@ function shipping(t, request, initialAddress = address) {
   const f = fixture(t, "src/components/ShippingAddressForm.tsx", {
     isSignedIn: true, initialAddress,
     onConfirm: (value) => confirmations.push(value), onBack: () => { back += 1; },
-  }, request, { "@/lib/usStates": states, "@/lib/checkoutAddress": checkoutAddress });
+  }, request, { "@/lib/usStates": states, "@/lib/checkoutAddress": checkoutAddress, "@/lib/checkoutRequest": checkoutRequest });
   f.render();
   const saveBox = () => nodes(f.render()).find((node) => node.props?.type === "checkbox").props;
   return { ...f, confirmations, backCount: () => back,
@@ -729,7 +729,8 @@ test("a fresh checkout keeps the usual save default and respects an opt-out", as
 
 test("a failed saved-address read leaves saving off until a successful retry", async (t) => {
   let attempts = 0;
-  const f = shipping(t, async () => response(address, ++attempts === 1 ? 503 : 200), null);
+  const f = shipping(t, async req => req.method === "PUT"
+    ? response({ ok: true }) : response(address, ++attempts === 1 ? 503 : 200), null);
   await flush();
   assert.equal(f.saveBox().checked, false);
   nodes(f.render()).find((node) => node.props?.children === "Try again").props.onClick();
@@ -843,7 +844,7 @@ test("pending address fields are locked but Back remains available", async (t) =
 
 test("a refused address save keeps the address and permits a deliberate retry", async (t) => {
   let requests = 0;
-  const f = shipping(t, async () => response({}, ++requests === 1 ? 500 : 200));
+  const f = shipping(t, async () => ++requests === 1 ? response({}, 500) : response({ ok: true }));
   f.optIn();
   await f.submit();
   assert.deepEqual(f.confirmations, []);
@@ -851,6 +852,56 @@ test("a refused address save keeps the address and permits a deliberate retry", 
   assert.ok(enabledFields(f.render()).length > 0);
   await f.submit();
   assert.deepEqual(f.confirmations, [address]);
+});
+
+for (const body of ['{"ok":false}', '{"ok":"true"}', '{}', '{"ok":']) {
+  test(`an unconfirmed address save keeps the draft and permits opting out – ${body}`, async t => {
+    const f = shipping(t, async () => new Response(body));
+    f.optIn();
+    await f.submit();
+    assert.deepEqual(f.confirmations, []);
+    const error = nodes(f.render()).find(n => n.props?.id === "sa-save-error");
+    assert.equal(error.props.role, "alert");
+    assert.match(error.props.children, /confirm/i);
+    f.saveBox().onChange({ target: { checked: false } });
+    await f.submit();
+    assert.deepEqual(f.confirmations, [address]);
+    assert.equal(f.requests.length, 1);
+  });
+}
+
+test("an interrupted address save needs an explicit retry before advancing", async t => {
+  t.mock.method(console, "error", () => {});
+  let requests = 0;
+  const f = shipping(t, async () => {
+    if (++requests === 1) throw new DOMException("Timed out", "TimeoutError");
+    return response({ ok: true });
+  });
+  f.optIn();
+  await f.submit();
+  assert.deepEqual(f.confirmations, []);
+  assert.match(nodes(f.render()).find(n => n.props?.id === "sa-save-error").props.children, /confirm/i);
+  assert.equal(requests, 1);
+  await f.submit();
+  assert.equal(requests, 2);
+  assert.deepEqual(f.confirmations, [address]);
+});
+
+test("a late address reply cannot advance checkout after Back while reading confirmation", async t => {
+  const pending = deferred();
+  const f = shipping(t, async () => ({ ok: true, json: () => pending.promise }));
+  f.optIn();
+  const saving = f.submit();
+  await flush();
+  assert.deepEqual(f.confirmations, []);
+  assert.equal(f.requests[0].redirect, "error");
+  assert.ok(f.requests[0].signal instanceof AbortSignal);
+  f.unmount();
+  const writes = f.writes.length;
+  pending.resolve({ ok: true });
+  await saving;
+  assert.deepEqual(f.confirmations, []);
+  assert.equal(f.writes.length, writes);
 });
 
 test("invalid address input still refuses the save before any request", async (t) => {
@@ -863,7 +914,7 @@ test("invalid address input still refuses the save before any request", async (t
   assert.equal(nodes(f.render()).find((node) => node.props?.id === "sa-name-error").props.children, "Full name is required");
 });
 
-async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], shippingRequest = null, cartRows = items => items, viewerId = "buyer") {
+async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], shippingRequest = null, cartRows = items => items, viewerId = "buyer", resumeResponse = null) {
   const previous = globalThis.window;
   const previousDocument = globalThis.document;
   globalThis.window = new EventTarget();
@@ -886,6 +937,7 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
       if (url === "/api/cart/checkout/resume?open=1") return response({ clientSecrets: [], processingSessions: [], completedSessionIds: [] });
       if (url !== "/api/cart/checkout/rollback") return shippingRequest(url, JSON.parse(init.body), init.headers);
     }
+    if (url === "/api/cart/checkout/resume" && resumeResponse) return resumeResponse();
     if (url === "/api/cart/checkout/resume") return response({
       clientSecrets, completedSessionIds, processingSessions: [], shippingAddress: { city: "Austin" },
     });
@@ -922,7 +974,7 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
   const button = label => view().find(node => node.type === "button" && String(node.props.children).includes(label))?.props;
   view();
   await flush();
-  if (!shippingRequest) assert.equal(panel().sellerName, sellers[0]);
+  if (!shippingRequest && !resumeResponse) assert.equal(panel().sellerName, sellers[0]);
   paths.length = 0;
   return { view, button, panel, paths, requests, pending, writes: h.writes, changeStep: step => { query = "step=" + step; } };
 }
@@ -1135,13 +1187,24 @@ async function reservationReply(flow, body, headers) {
   const route = single ? "src/app/api/cart/checkout/single/route.ts" : "src/app/api/cart/checkout-seller/route.ts";
   const { post, state } = checkoutRouteFixture(source(route), {
     createSession: () => ({ id: "cs_a", client_secret: "cs_a_secret_mock" }),
+    // The second-shop reservation failure must follow the full-cart review.
+    cartItems: single ? undefined : ["a", "b"].map(id => ({
+      id, listingId: id, quantity: 1, priceCents: 5000, priceVersion: 1, selectedVariantOptionIds: [],
+      listing: {
+        id, sellerId: id, title: "Tray", status: "ACTIVE", isPrivate: false, reservedForUserId: null,
+        listingType: "IN_STOCK", stockQuantity: 1, currency: "usd", priceCents: 5000, priceVersion: 1,
+        variantGroups: [], photos: [],
+        seller: { id, userId: "maker-" + id, displayName: id, chargesEnabled: true,
+          stripeAccountSupported: true, offersGiftWrapping: false, allowLocalPickup: true },
+      },
+    })),
     reserveError: firstShop ? null : new Prisma.PrismaClientKnownRequestError("Raw query failed. Message: " + message, {
       code: "P2010", clientVersion: "test", meta: { driverAdapterError: { name: "DriverAdapterError", cause } },
     }),
     listingOverrides: single
-      ? { id: "box", priceCents: 1900, stockQuantity: 2,
+      ? { id: "box", title: "Box", priceCents: 1900, stockQuantity: 2,
           seller: { offersGiftWrapping: true, giftWrappingPriceCents: 250, allowLocalPickup: true } }
-      : { id: body.sellerId, sellerId: body.sellerId, seller: { id: body.sellerId, allowLocalPickup: true } },
+      : undefined,
   });
   assert.equal(new Headers(headers).get("X-Checkout-Viewer"), "clerk");
   const reply = await post(body, headers);
@@ -1157,7 +1220,7 @@ for (const [code, lookup, refusal] of [
   ["LISTING_CHANGED", "wrong status", { status: 400, error: "Not enough stock available for this item." }],
   ["PRICE_CHANGED", "clear"], ["PRICE_CHANGED", "held"],
   ["LISTING_CHANGED", "clear"], ["LISTING_CHANGED", "held"], ["LISTING_CHANGED", "unverified"],
-  ["LISTING_CHANGED", "reservation"],
+  ["LISTING_CHANGED", "reservation"], ["LISTING_CHANGED", "retitled"],
 ]) {
   const title = refusal ? `Buy Now rejects listing review for ${lookup}`
     : `Buy Now review after ${code} with ${lookup} lookup`;
@@ -1211,6 +1274,19 @@ for (const [code, lookup, refusal] of [
       assert.equal(submitted.giftNote, "Enjoy");
       assert.deepEqual(submitted.shippingAddress, { ...address, name: "Fixture" });
       post.resolve(await reservationReply("single", submitted, request.headers));
+    } else if (lookup === "retitled") {
+      assert.ok(view().some(node => node.props.children === "Box"));
+      const { post: single, state } = checkoutRouteFixture(source("src/app/api/cart/checkout/single/route.ts"), {
+        listingOverrides: { id: "box", title: "Small box", priceCents: 1900, stockQuantity: 2,
+          seller: { offersGiftWrapping: true, giftWrappingPriceCents: 250, allowLocalPickup: true } },
+      });
+      const request = f.requests.find(entry => entry.url === "/api/cart/checkout/single");
+      const reply = await single(submitted, request.headers);
+      assert.equal(reply.status, 409);
+      assert.equal((await reply.clone().json()).code, "LISTING_CHANGED");
+      assert.deepEqual([state.lockAcquisitions, state.reservations, state.createCalls], [0, 0, 0]);
+      assert.equal(submitted.reviewedTitle, props.listingTitle);
+      post.resolve(reply);
     } else post.resolve(response(payload, refusal?.status ?? 409));
     await preparing;
     view();
@@ -1355,6 +1431,14 @@ function mountRates(t, getProps) {
   return { view, unmount: h.unmount };
 }
 
+// A sibling such as the conditional order link can leave false next to
+// the message. Compare the text React displays, not the raw children array.
+function cartAlertText(child) {
+  if (typeof child === "string" || typeof child === "number") return String(child);
+  if (Array.isArray(child)) return child.map(cartAlertText).join("");
+  return child?.props ? cartAlertText(child.props.children) : "";
+}
+
 for (const action of ["Change", "Back to address", "Cart", "different ZIP", "cancel", "fresh"]) {
   test(`cart shipping review after returning to the address via ${action}`, async t => {
     const posts = [];
@@ -1379,7 +1463,7 @@ for (const action of ["Change", "Back to address", "Cart", "different ZIP", "can
     const confirm = value => f.view().find(n => n.type === "address-form").props.onConfirm(value);
     const shop = id => f.view().find(n => n.type === "rate-picker" && n.props.sellerId === id).props;
     const proceed = () => f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props;
-    const asked = () => f.view().some(n => n.props.role === "alert" && n.props.children === "Choose again");
+    const asked = () => f.view().some(n => n.props.role === "alert" && cartAlertText(n) === "Choose again");
     confirm(address);
     for (const id of ["a", "b"]) shop(id).onSelect({ objectId: "pickup", token: id + "-old", amountCents: 0 });
     if (action !== "fresh") {
@@ -1473,6 +1557,7 @@ for (const scenario of ["first maker", "different ZIP", "second maker", "snapsho
         ] });
       }
       assert.equal(url, "/api/cart/checkout-seller");
+      if (snapshot) assert.deepEqual(request.reviewedTitles, [{ id: sellerId, title: "Tray" }]);
       posts.push(selectedRate.token);
       if (snapshot) return reservationReply("cart", request, headers);
       if (sellerId !== changed) return response({ sessionId: "cs_a", clientSecret: "cs_a_secret_mock" });
@@ -1504,6 +1589,11 @@ for (const scenario of ["first maker", "different ZIP", "second maker", "snapsho
     confirm(address);
     const first = mount();
     await flush();
+    if (snapshot) {
+      const titles = f.view().filter(n => n.type === "li" && Array.isArray(n.props.children))
+        .map(n => n.props.children.join("")).filter(text => text === "1 × Tray");
+      assert.equal(titles.length, 2);
+    }
     assert.deepEqual(choices(), ["aflat1", "bflat1"]);
     first.forEach(pickup);
     assert.deepEqual(choices(), ["apickup1", "bpickup1"]);
@@ -1551,7 +1641,7 @@ for (const scenario of ["first maker", "different ZIP", "second maker", "snapsho
       assert.equal(f.panel(), undefined);
       assert.equal(f.paths.at(-1), "/cart");
     }
-    const alert = () => f.view().find(n => n.props.role === "alert")?.props.children;
+    const alert = () => f.view().filter(n => n.props.role === "alert").map(cartAlertText)[0];
     assert.ok(alert().includes(message));
     if (commission) {
       assert.equal(f.button("Continue to address").disabled, true);
@@ -2110,4 +2200,21 @@ test("newsletter refusal keeps retry guidance and an explicit resubmit can succe
   assert.deepEqual(JSON.parse(f.requests[1].body), { email: "second@example.test" });
   assert.match(f.notice("status"), /Check your email to confirm your subscription/);
   assert.equal(f.notice("alert"), undefined);
+});
+
+test("an earlier receipt lets the buyer return to review without starting or cancelling a payment", async t => {
+  let reads = 0;
+  const f = await cartPayment(t, ["a"], [], null, undefined, "buyer", () => {
+    reads++;
+    return response({ clientSecrets: [], processingSessions: [], completedSessionIds: ["cs_old"], checkoutSource: "history" });
+  });
+  assert.ok(f.view().some(n => n.props?.href?.startsWith("/checkout/success?")));
+  assert.equal(f.button("Continue to address"), undefined);
+  f.button("Return to cart").onClick();
+  await flush();
+  assert.equal(reads, 2);
+  assert.equal(f.button("Continue to address").disabled, false);
+  assert.equal(f.panel(), undefined);
+  assert.deepEqual(f.requests, []);
+  assert.deepEqual(f.paths, ["/cart"]);
 });

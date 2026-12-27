@@ -171,7 +171,11 @@ test("empty-body fulfillment redirects are inspected through headers without JSO
   const route = createRouteRequest(binding, bypass, async () =>
     new Response(null, { status: 303, headers: { location } }));
   const response = await route("/api/orders/ord_1/fulfillment", "synthetic-jwt", {
-    body: { action: "update_notes", sellerNotes: "synthetic note" },
+    body: {
+      action: "edit_notes",
+      noteEntry: "synthetic note",
+      notesVersion: createHash("sha256").update(JSON.stringify(["ord_1", null])).digest("hex"),
+    },
     expectJson: false,
     method: "POST",
   });

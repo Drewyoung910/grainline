@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { after } from "next/server";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import CharCounter, { InputCharCounter } from "@/components/CharCounter";
@@ -16,6 +17,7 @@ import TagsInput from "@/components/TagsInput";
 import { ListingStatus, type ListingType } from "@prisma/client";
 import { normalizeFormLineBreaks, sanitizeText, truncateText } from "@/lib/sanitize";
 import { publicListingPath } from "@/lib/publicPaths";
+import { listingRestockNotice } from "@/lib/listingActionState";
 import { listingEditBlockReason } from "@/lib/listingEditState";
 import {
   listingDimensions,
@@ -67,6 +69,12 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 type SaveResult = { ok: boolean; error?: string; savedRevisions?: string[] };
 type EditContext = { status: ListingStatus; listingType: ListingType; stockQuantity: number | null; mutationId: string; issuedAt: number; revision: string };
+
+function packageReviewPath(page: number, draft: boolean, from: unknown) {
+  const filter = from === "all" ? "all" : draft ? "draft" : "active";
+  const status = filter === "all" ? "" : `status=${filter}&`;
+  return `/dashboard/listings?${status}setup=packages&page=${page}#workshop-listings-results`;
+}
 
 function queueCheckoutSessionExpiryForListing(listingId: string, sellerId: string, source: string) {
   after(() =>
@@ -652,6 +660,23 @@ async function saveListing(listingId: string, stockContext: EditContext, formDat
   const finalStatus = final?.status ?? listing.status;
   const finalTitle = final?.title ?? updatedListing.title;
 
+  // Only a confirmed save in the same editable state returns to the checklist.
+  // Publishing, an intervening sale and review decisions keep their usual destinations.
+  const setup = formData.get("setup");
+  if (!wantsPublish && final?.status === listing.status && (
+    (setup === "packages" && final.status === ListingStatus.ACTIVE) ||
+    (setup === "draft-package" && final.status === ListingStatus.DRAFT)
+  )) {
+    revalidatePath("/dashboard/onboarding");
+    revalidatePath("/dashboard/listings");
+    const rawPage = formData.get("packagePage");
+    if (setup === "draft-package" && rawPage === null) {
+      redirect(`/dashboard/listings/${listingId}/edit?saved=1&setup=draft-package#package`);
+    }
+    const page = parseBoundedPositiveIntParam(typeof rawPage === "string" ? rawPage : null, 1, 10_000);
+    redirect(packageReviewPath(page, setup === "draft-package", formData.get("from")));
+  }
+
   if (
     finalStatus === ListingStatus.ACTIVE ||
     finalStatus === ListingStatus.SOLD ||
@@ -723,7 +748,12 @@ export default async function EditListingPage(props: {
     );
   }
 
+  const draftPackage = sp.setup === "draft-package" && listing.status === ListingStatus.DRAFT;
+  const reviewingPackage = draftPackage || (sp.setup === "packages" && listing.status === ListingStatus.ACTIVE);
+  const fromSetup = draftPackage && sp.packagePage === undefined;
+  const reviewPage = parseBoundedPositiveIntParam(sp.packagePage, 1, 10_000);
   const description = normalizeFormLineBreaks(listing.description ?? "");
+  const restockNotice = listingRestockNotice(listing);
 
   // Publish button is shown on not-yet-public statuses only — for ACTIVE
   // listings the Save flow already runs AI re-review on edits, so no
@@ -866,8 +896,12 @@ export default async function EditListingPage(props: {
           minDays={listing.processingTimeMinDays}
           maxDays={listing.processingTimeMaxDays}
           stockQuantity={listing.stockQuantity}
-          stockQuantityEditor={listing.listingType === "IN_STOCK"
-            ? <InventoryQuantityControl key={JSON.stringify([userId, listing.id])} listing={listing} actorScope={userId} /> : undefined}
+          stockQuantityEditor={listing.listingType === "IN_STOCK" ? (
+            <>
+              {restockNotice && <p className="mb-2 text-sm text-neutral-600">{restockNotice}</p>}
+              <InventoryQuantityControl key={JSON.stringify([userId, listing.id])} listing={listing} actorScope={userId} />
+            </>
+          ) : undefined}
           shipsWithinDays={listing.shipsWithinDays}
           category={listing.category}
           initialVariantGroups={listing.variantGroups.map((g) => ({
@@ -882,6 +916,26 @@ export default async function EditListingPage(props: {
             }))}
         />
 
+        {reviewingPackage && (
+          <section id="package" className="scroll-mt-28 rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm">
+            <input type="hidden" name="setup" value={draftPackage ? "draft-package" : "packages"} />
+            {!fromSetup && <input type="hidden" name="packagePage" value={reviewPage} />}
+            {!fromSetup && sp.from === "all" && <input type="hidden" name="from" value="all" />}
+            {fromSetup && savedFlag === "1" && <p role="status" className="mb-2 text-green-800">Draft changes saved.</p>}
+            <h2 className="font-medium">Check the package for {listing.title}</h2>
+            <p className="mt-1">
+              {draftPackage
+                ? "Save changes to keep this piece in drafts. Publishing is a separate choice."
+                : "Saving applies all your edits and may send this piece for review."}
+            </p>
+            <Link
+              href={fromSetup ? "/dashboard/onboarding" : packageReviewPath(reviewPage, draftPackage, sp.from)}
+              className="mt-2 inline-block underline underline-offset-4"
+            >
+              {fromSetup ? "Return to setup without saving further changes" : "Return to listings without saving"}
+            </Link>
+          </section>
+        )}
         <ListingPackageFields
           initialValues={{
             lengthIn: storedPackageDimensionCmToIn(listing.packagedLengthCm),
@@ -892,7 +946,7 @@ export default async function EditListingPage(props: {
         />
         {!listing.isPrivate && (
           <Suspense fallback={null}>
-            <ListingDeliveryHint sellerId={listing.sellerId} userId={actor.id} listing={listing} />
+            <ListingDeliveryHint sellerId={listing.sellerId} userId={actor.id} listing={listing} review={reviewingPackage} />
           </Suspense>
         )}
 
@@ -916,7 +970,7 @@ export default async function EditListingPage(props: {
             pendingLabel="Saving..."
             className={`btn ${canPublishFromEdit ? "btn-secondary" : "btn-primary"} flex-1 disabled:cursor-default`}
           >
-            Save changes
+            {reviewingPackage && !fromSetup ? "Save and return to listings" : "Save changes"}
           </SubmitButton>
           {canPublishFromEdit && (
             <span className="flex-1" title={publishDisabledTitle}>

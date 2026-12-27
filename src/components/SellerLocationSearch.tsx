@@ -8,13 +8,16 @@ import {
 
 export default function SellerLocationSearch({
   onSelect,
+  onRemovePin,
 }: {
+  onRemovePin?: () => void;
   onSelect: (location: SellerLocationSearchResult) => void;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SellerLocationSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   // Each search gets a number; editing the box or searching again makes an
   // older answer stale, so "Austin" results can't appear for "Chicago".
@@ -63,6 +66,7 @@ export default function SellerLocationSearch({
           Find a US city and state or ZIP code
         </label>
         <input
+          ref={inputRef}
           id="pickup-location-search"
           type="search"
           value={query}
@@ -103,6 +107,29 @@ export default function SellerLocationSearch({
         Enter a US city and state or ZIP code only. Leave out your street address.
       </p>
       <p role="status" className={message ? "text-sm text-neutral-600" : "sr-only"}>{message}</p>
+      {onRemovePin && (
+        <div className="text-sm">
+          <button
+            type="button"
+            className="min-h-11 font-medium underline underline-offset-4"
+            aria-describedby="pickup-remove-help"
+            onClick={(event) => {
+              searchIdRef.current += 1;
+              setLoading(false);
+              setResults([]);
+              setQuery("");
+              setMessage("");
+              onRemovePin();
+              if (event.detail === 0) inputRef.current?.focus();
+            }}
+          >
+            Remove pickup pin
+          </button>
+          <p id="pickup-remove-help" className="text-xs text-neutral-600">
+            Save settings to remove the pin and radius. City, state and local pickup are separate settings.
+          </p>
+        </div>
+      )}
       {results.length > 0 && (
         <div className="overflow-hidden rounded-md border border-neutral-200 bg-white">
           {results.map((result) => (

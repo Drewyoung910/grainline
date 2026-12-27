@@ -397,6 +397,7 @@ type CheckoutRollbackResult = {
 };
 
 type ResumeCheckoutResult =
+  | "held"
   | "resumed"
   | "processing"
   | "absent"
@@ -793,7 +794,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
   async function resumeOpenCartCheckout(
     lifetime: AbortSignal,
+    displayedForms: readonly ClientSecretEntry[] = [],
+    returnToCart = false,
   ): Promise<ResumeCheckoutResult> {
+    const expectedIds = () => heldCheckout?.reviewSessionIds ?? heldCheckout?.sessionIds ??
+      displayedForms.map(entry => entry.sessionId);
     // Leaving the cart is silent. A deadline while still here must unlock
     // status retry without reopening a payment form.
     const signal = checkoutSignal("standard", lifetime);
@@ -835,19 +840,75 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       if (priorPayments.some(id => !confirmed.has(id) && !pending.has(id))) {
         throw new Error("We couldn’t confirm the earlier payment. Check your orders before paying again.");
       }
+      // Every prior payment matched above. The current group still needs
+      // a verified lock or an open form to resolve an ambiguous older reply.
+      const activeGroup = group.checkoutSource === "active" || resumedSecrets.length > 0;
+      const unbound = heldCheckout?.recentProcessing && !activeGroup;
       if (resumedProcessingSessions.length > 0) {
         setClientSecrets([]);
         setCurrentPaymentIndex(0);
         setCompletedSessionIds(new Set(resumedCompletedIds));
-        setHeldCheckout(heldCheckoutFromResume(group));
+        const hold = heldCheckoutFromResume(group);
+        const expected = expectedIds();
+        const recentProcessing = unbound ||
+          (!activeGroup && !priorPayments.length &&
+            !expected.some(id => confirmed.has(id) || pending.has(id)));
+        // A processing response may omit another shop whose line disappeared.
+        const missing = expected.filter(id => !confirmed.has(id) && !hold?.sessionIds.includes(id) &&
+          !group.expiredSessionIds?.includes(id));
+        setHeldCheckout(hold && (recentProcessing || missing.length) ? {
+          ...hold, sellerIds: [], sessionIds: [], unverified: true, recentProcessing,
+          reviewSessionIds: [...hold.sessionIds, ...missing],
+        } : hold);
         setStep("review");
         router.replace("/cart", { scroll: false });
         return "processing";
       }
       if (resumedSecrets.length === 0 && resumedCompletedIds.length > 0) {
-        // Replace, or Back from the receipt lands here and bounces straight back.
-        replaceWithCompletedCheckout(resumedCompletedIds);
-        return "resumed";
+        // With no visible seller lock the reader can return a different recent
+        // checkout. A bare link has no session ID. Keep its receipt available
+        // without claiming success, erasing gifts, or reopening payment.
+        const expected = expectedIds();
+        const expired = new Set(group.expiredSessionIds);
+        const matched = priorPayments.length > 0 || expected.some(id => confirmed.has(id));
+        const settled = expected.every(id => confirmed.has(id) || expired.has(id));
+        if (matched && settled && !unbound) {
+          replaceWithCompletedCheckout(resumedCompletedIds);
+          return "resumed";
+        }
+        if (!expected.length || !settled || unbound) {
+          const params = new URLSearchParams({
+            session_id: resumedCompletedIds[resumedCompletedIds.length - 1],
+            session_ids: resumedCompletedIds.join(","),
+          });
+          const recentReceipt = `/checkout/success?${params.toString()}`;
+          // An old payment URL has no session ID. Only dismiss the same
+          // history after a second verified read and an explicit buyer action.
+          const canReturnToCart = group.checkoutSource === "history" && !expected.length &&
+            !priorPayments.length && !unbound;
+          if (returnToCart && canReturnToCart && heldCheckout?.canReturnToCart &&
+              heldCheckout.recentReceipt === recentReceipt) {
+            setHeldCheckout(null);
+            setStep("review");
+            router.replace("/cart", { scroll: false });
+            return "absent";
+          }
+          setClientSecrets([]);
+          setCurrentPaymentIndex(0);
+          setHeldCheckout({
+            sellerIds: [], sessionIds: [], unverified: true,
+            reviewSessionIds: expected.filter(id => !expired.has(id)),
+            processing: heldCheckout?.processing,
+            recentProcessing: unbound,
+            recentReceipt,
+            ...(canReturnToCart ? { canReturnToCart: true } : {}),
+          });
+          setStep("review");
+          router.replace("/cart", { scroll: false });
+          return "failed";
+        }
+        // Every expected session was verified expired and unpaid. The
+        // historical payment isn't ours. Fall through to the absent state.
       }
       if (!data.shippingAddress && resumedSecrets.length > 0) {
         setClientSecrets([]);
@@ -873,9 +934,20 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         setStep("review");
         router.replace("/cart", { scroll: false });
         setError(
-          "That checkout is no longer available. Review your cart and start checkout again.",
+          "That checkout is no longer available. Check your orders before paying again.",
         );
         return "absent";
+      }
+      if (returnToCart) {
+        // A different tab may have started checkout since the first read.
+        // Recover its controls without opening a payment form on this click.
+        setClientSecrets([]);
+        setCurrentPaymentIndex(0);
+        setCompletedSessionIds(new Set(resumedCompletedIds));
+        setHeldCheckout(heldCheckoutFromResume(group));
+        setStep("review");
+        router.replace("/cart", { scroll: false });
+        return "held";
       }
       setShippingAddress(data.shippingAddress);
       setClientSecrets(resumedSecrets);
@@ -891,7 +963,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       if (!heldCheckout?.processing) {
         setClientSecrets([]);
         setCurrentPaymentIndex(0);
-        setHeldCheckout({ sellerIds: [], sessionIds: [], unverified: true });
+        const expected = expectedIds();
+        setHeldCheckout({
+          sellerIds: [], sessionIds: [], unverified: true,
+          ...(expected.length ? { reviewSessionIds: expected } : {}),
+        });
         setStep("review");
         router.replace("/cart", { scroll: false });
       }
@@ -2010,6 +2086,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     let refusedSeller: string | null = null;
     let reviewChanged = false;
     try {
+      const reviewedCart = groups.flatMap(group =>
+        group.items.map(({ id, quantity, priceVersion }) => ({ id, quantity, priceVersion })),
+      );
       for (const g of groups) {
         // Left the cart or went back: stop opening sessions; the check below
         // rolls back the ones already opened.
@@ -2029,10 +2108,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           body: JSON.stringify({
             sellerId: g.sellerId,
             checkoutGroupId,
+            reviewedCart,
             shippingAddress,
             selectedRate: rate,
             giftNote: gift.giftNote,
             giftWrapping: gift.giftWrapping,
+            reviewedTitles: g.items.map(({ id, listing }) => ({ id, title: listing.title })),
             reviewedAmounts: {
               itemsCents: g.subtotalCents,
               wrapCents: gift.giftWrapping ? (g.items[0]?.listing.giftWrappingPriceCents ?? 0) : 0,
@@ -2271,6 +2352,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
         >
+          {step === "review" && items.length === 0 && !heldCheckout && typeof error === "string" && (
+            <Link href="/account/orders" prefetch={false} className="mr-2 underline">View orders</Link>
+          )}
           {typeof error === "string" ? error : (
             <>
               {error.message}
@@ -2312,9 +2396,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       {step === "review" && (
         <>
           {heldCheckout && (
-            <div className="flex flex-col gap-3 rounded-xl bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-xl bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <span>
-                {heldCheckout.unverified
+                {heldCheckout.recentReceipt
+                  ? "We found a recent receipt but couldn’t verify this checkout. Check your orders before paying again."
+                  : heldCheckout.unverified
                   ? "We couldn’t verify every payment. Check your orders before paying again."
                   : heldCheckout.cleanupOnly
                   ? heldCheckout.processing
@@ -2322,7 +2408,22 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                     : "Checkout cleanup needs another try before you can change this cart."
                   : "You have a checkout in progress. Your pieces are held for you until it finishes or expires."}
               </span>
-              <div className="flex shrink-0 flex-wrap gap-2">
+              <div className="flex max-w-full flex-wrap gap-2">
+                {heldCheckout.recentReceipt && (
+                  <Link href={heldCheckout.recentReceipt} replace prefetch={false} className="btn btn-secondary btn-sm">
+                    View recent receipt
+                  </Link>
+                )}
+                {heldCheckout.canReturnToCart && (
+                  <button
+                    type="button"
+                    disabled={holdControlsBusy}
+                    onClick={() => void resumeOpenCartCheckout(routeSignal(), [], true)}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    Return to cart
+                  </button>
+                )}
                 {(heldCheckout.unverified || heldCheckout.processing) && (
                   <Link href="/dashboard/orders" className="btn btn-secondary btn-sm">View orders</Link>
                 )}
@@ -2578,6 +2679,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               <h3 className="text-sm font-medium text-neutral-900">
                 Order summary
               </h3>
+              <ul className="space-y-1 text-sm text-neutral-700">
+                {items.map(item => (
+                  <li key={item.id} className="[overflow-wrap:anywhere]">
+                    {item.quantity} × {item.listing.title}
+                  </li>
+                ))}
+              </ul>
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between">
                   <span className="text-neutral-600">Items</span>
@@ -2747,7 +2855,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                   and if nothing is left it goes to the receipt. */}
               <button
                 type="button"
-                onClick={() => void resumeOpenCartCheckout(routeSignal())}
+                onClick={() => void resumeOpenCartCheckout(routeSignal(), clientSecrets)}
                 aria-busy={resumingCheckout || undefined}
                 disabled={resumingCheckout}
                 className="btn btn-secondary btn-sm"

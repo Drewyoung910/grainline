@@ -11,6 +11,7 @@ import ClickTracker from "@/components/ClickTracker";
 import ListingCard from "@/components/ListingCard";
 import GuildBadge from "@/components/GuildBadge";
 import FoundingMakerBadge from "@/components/FoundingMakerBadge";
+import PublicShareButton from "@/components/PublicShareButton";
 import FollowButton from "@/components/FollowButton";
 import LocalDate from "@/components/LocalDate";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
@@ -244,6 +245,8 @@ export default async function SellerShopPage({
     ? await ownerFavoriteListingIds(meId, listings.map((listing) => listing.id))
     : new Set<string>();
 
+  // An owner's inventory can be visible before the public shop is available.
+  const publicShop = isOwner ? await getSellerProfileForShopPage(null, seller.id) : seller;
   const avatarSrc = seller.avatarImageUrl ?? seller.ownerImageUrl ?? null;
 
   return (
@@ -302,7 +305,7 @@ export default async function SellerShopPage({
         </div>
 
         {/* Its own row on phones, so it cannot squeeze the shop name. */}
-        <div className="flex w-full items-center gap-3 sm:w-auto sm:shrink-0">
+        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
           {!isOwner && (
             <FollowButton
               key={`${userId}:${seller.id}`}
@@ -312,6 +315,9 @@ export default async function SellerShopPage({
               initialCount={followerCount}
               size="sm"
             />
+          )}
+          {!statusFilter && publicShop?.acceptingNewOrders && !publicShop.vacationMode && (
+            <PublicShareButton label="Share shop" url={`https://thegrainline.com${publicSellerShopPath(publicShop.id, publicShop.displayName)}`} />
           )}
           <Link
             href={publicSellerPath(seller.id, seller.displayName)}

@@ -127,7 +127,7 @@ export function endsWithOriginWord(text: string) {
   return /(?:made|crafted|carved|turned|built|manufactured)$/iu.test(text.trimEnd());
 }
 
-function budgetIn(term: string): { cents: number; keywords: string; certain: boolean } | null {
+function budgetIn(term: string): { cents: number; keywords: string; certain: boolean; currencyOnly: boolean } | null {
   // "$50 or less" and "under $50 or less" describe the same ceiling.
   // Keep the original words when this is a range or another qualifier.
   if (CEILING_SUFFIX.test(term)) {
@@ -159,13 +159,17 @@ function budgetIn(term: string): { cents: number; keywords: string; certain: boo
   if (cents === null || cents === 0) return null;
   if (!hasDollarSign && cents <= OLDEST_AGE_PHRASE * 100 && AGE_WORDS.test(term)) return null;
   const certain = hasDollarSign || BUDGET_ENDS_HERE.test(after);
-  // Remove only a trailing price unit on a named product. Leave the location
-  // words for the explicit nearby choice, and preserve ambiguous names like USD.
-  // Preserve the separator if removal could create a manufacturing origin.
-  const rest = certain && /\p{L}/u.test(before) && !endsWithOriginWord(cleanSearchWords(before))
-    ? after.replace(/^\s+(?:dollars|each)(?=$|\s+(?:in|near)\s)/i, "")
-    : after;
-  return { cents, keywords: before + " " + rest, certain };
+  // Keep the currency in names such as "USD coin holder" and "Bucks
+  // County". A terminal unit, including before a city, belongs to the price.
+  const named = /\p{L}/u.test(before);
+  let rest = after;
+  if (certain && !endsWithOriginWord(cleanSearchWords(before))) {
+    rest = after.replace(/^\s+(?:dollars|bucks|usd)(?:\s+(?:each|apiece))?,?(?=$|\s+(?:in|near)\s)/i, "");
+    if (named) rest = rest.replace(/^\s+(?:each|apiece),?(?=$|\s+(?:in|near)\s)/i, "");
+    if (!before.trim()) rest = rest.replace(/^\s+dollars(?=\s+\p{L})/iu, "");
+  }
+  const currencyOnly = !before.trim() && rest !== after && !rest.trim();
+  return { cents, keywords: before + " " + rest, certain, currencyOnly };
 }
 
 export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}): SmartSearch | null {
@@ -240,8 +244,10 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
 
   const query = cleanSearchWords(remaining);
   // A named product with an explicit filter needs no guessed category.
-  // A selected city supplies context even when only a single filter remains.
-  if (!range && chips.length < 2 && !(explicitFilter && (allowFilterOnly || /\p{L}/u.test(query)))) return null;
+  // A selected city or explicit currency can stand on its own. A bare
+  // number such as "under 200" still needs a product.
+  const hasContext = allowFilterOnly || budget?.currencyOnly || /\p{L}/u.test(query);
+  if (!range && chips.length < 2 && !(explicitFilter && hasContext)) return null;
   if (query) params.set("q", query);
   const enterParams = new URLSearchParams(params);
   enterParams.delete("category");

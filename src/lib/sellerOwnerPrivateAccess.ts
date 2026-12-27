@@ -737,17 +737,21 @@ export async function recordSellerOwnerGuildMasterApplication(
   return { count: rows[0].applied ? 1 : 0 };
 }
 
+function sellerOwnerShopSettingsRows(client: DbUserContextTransactionClient, sellerProfileId: string) {
+  return client.$queryRaw<SellerOwnerShopSettingsStateRow[]>`
+    SELECT *
+      FROM public.grainline_seller_owner_shop_settings_state(
+        ${sellerProfileId}::text
+      )
+  `;
+}
+
 export async function sellerOwnerShopSettingsState(
   sellerProfileId: string,
   userId: string,
 ) {
   return withDbUserContext(userId, async (client) => {
-    const rows = await client.$queryRaw<SellerOwnerShopSettingsStateRow[]>`
-      SELECT *
-        FROM public.grainline_seller_owner_shop_settings_state(
-          ${sellerProfileId}::text
-        )
-    `;
+    const rows = await sellerOwnerShopSettingsRows(client, sellerProfileId);
     if (rows.length === 0) return null;
     if (rows.length !== 1) {
       throw new Error("Seller owner Shop Settings authority returned multiple results");
@@ -869,6 +873,7 @@ export async function updateSellerOwnerMetroAssignment(
     sellerProfileId: string;
     metroId: string | null;
     cityMetroId: string | null;
+    expectedLocation: { lat: number; lng: number; city: string | null; state: string | null } | null;
   },
 ) {
   const rows = await client.$queryRaw<Array<{ sellerProfileId: unknown }>>`
@@ -881,6 +886,18 @@ export async function updateSellerOwnerMetroAssignment(
   `;
   if (rows.length !== 1 || rows[0]?.sellerProfileId !== input.sellerProfileId) {
     throw new Error("Seller owner metro-assignment authority returned an invalid result");
+  }
+  // The update holds the shop row until this transaction finishes. Recheck
+  // the lookup inputs under that lock. A throw rolls back only this late
+  // assignment, not the earlier settings save. A direct clear needs no lookup.
+  const expected = input.expectedLocation;
+  if (expected) {
+    const current = await sellerOwnerShopSettingsRows(client, input.sellerProfileId);
+    if (current.length !== 1 || current[0]?.sellerProfileId !== input.sellerProfileId
+      || current[0].lat !== expected.lat || current[0].lng !== expected.lng
+      || current[0].city !== expected.city || current[0].state !== expected.state) {
+      throw new Error("Cannot confirm the shop location after metro lookup");
+    }
   }
   return Object.freeze({ sellerProfileId: rows[0].sellerProfileId });
 }

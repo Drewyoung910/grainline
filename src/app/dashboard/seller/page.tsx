@@ -206,6 +206,7 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
           sellerProfileId: seller.id,
           metroId: null,
           cityMetroId: null,
+          expectedLocation: null,
         });
       }
     });
@@ -221,6 +222,7 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   // non-fatal because the saved pickup coordinates remain authoritative.
   if (location.lat != null && location.lng != null) {
     try {
+      const expectedLocation = { lat: location.lat, lng: location.lng, city, state };
       const { findOrCreateMetro } = await import("@/lib/geo-metro");
       const { metroId, cityMetroId } = await findOrCreateMetro(
         location.lat,
@@ -232,6 +234,7 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
           sellerProfileId: seller.id,
           metroId,
           cityMetroId,
+          expectedLocation,
         }),
       );
       revalidateFooterMetrosCache();

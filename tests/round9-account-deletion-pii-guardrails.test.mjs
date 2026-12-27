@@ -77,7 +77,9 @@ describe("Round 9 account deletion PII guardrails", () => {
     const salesPage = source("src/app/dashboard/sales/[orderId]/page.tsx");
 
     assert.doesNotMatch(retention, /WHERE "buyerDataPurgedAt" IS NULL/);
-    assert.match(fulfillment, /truncateText\(sanitizeText\(payload\.sellerNotes\), 2000\) \|\| null/);
+    assert.match(fulfillment, /payload\.noteEntry === null \? null : sanitizeText\(normalizeFormLineBreaks\(payload\.noteEntry\)\)/);
+    assert.match(fulfillment, /Array\.from\(sellerNotes\)\.length > 2000/);
+    assert.doesNotMatch(fulfillment, /truncateText\(sanitizeText\(payload\./);
     assert.match(fulfillment, /updateSellerOrderNotes\(\{/);
     assert.match(
       authority,

@@ -14,6 +14,12 @@ export type HeldCheckout = Readonly<{
   processing?: readonly string[];
   // The server could not verify the group, so there are no safe cancel IDs.
   unverified?: boolean;
+  // Evidence for the next status check only. Never offer these IDs for cancellation.
+  reviewSessionIds?: readonly string[];
+  recentReceipt?: string;
+  canReturnToCart?: boolean;
+  // An unbound processing result cannot prove its own identity on retry.
+  recentProcessing?: boolean;
 }>;
 
 type Session = { sellerId: string; sessionId: string };
@@ -36,18 +42,29 @@ function isForm(entry: unknown): entry is Form {
 // offer the same payment twice. Validate before choosing any recovery action.
 export function cartResumeGroup(data: unknown) {
   if (!data || typeof data !== "object") return null;
-  const { clientSecrets, completedSessionIds, processingSessions, error, code } =
-    data as Record<string, unknown>;
+  const {
+    clientSecrets, completedSessionIds, processingSessions, expiredSessionIds = [],
+    checkoutSource, error, code,
+  } = data as Record<string, unknown>;
   if (error != null || code != null ||
       !Array.isArray(clientSecrets) || !clientSecrets.every(isForm) ||
       !Array.isArray(completedSessionIds) || !completedSessionIds.every(isCheckoutSessionId) ||
+      !Array.isArray(expiredSessionIds) || !expiredSessionIds.every(isCheckoutSessionId) ||
       !Array.isArray(processingSessions) || !processingSessions.every(isSession)) return null;
 
+  if (checkoutSource !== undefined &&
+      ((!processingSessions.length && !completedSessionIds.length) ||
+        (checkoutSource !== "active" && checkoutSource !== "history") ||
+        (checkoutSource === "history" && clientSecrets.length))) return null;
   const held = [...clientSecrets, ...processingSessions];
-  const ids = [...completedSessionIds, ...held.map(entry => entry.sessionId)];
+  const ids = [...completedSessionIds, ...expiredSessionIds, ...held.map(entry => entry.sessionId)];
   if (new Set(ids).size !== ids.length ||
       new Set(held.map(entry => entry.sellerId)).size !== held.length) return null;
-  return { clientSecrets, completedSessionIds, processingSessions };
+  return {
+    clientSecrets, completedSessionIds, processingSessions,
+    ...(expiredSessionIds.length ? { expiredSessionIds } : {}),
+    ...(checkoutSource !== undefined ? { checkoutSource } : {}),
+  };
 }
 
 export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
