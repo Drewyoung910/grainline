@@ -1,6 +1,6 @@
 import { MAX_LISTING_PRICE_CENTS } from "./listingPrice.ts";
 import { parseMoneyInputToCents } from "./money.ts";
-import { parseSmartSearch } from "./smartSearch.ts";
+import { endsWithOriginWord, parseSmartSearch } from "./smartSearch.ts";
 import { normalizeUsState } from "./usStates.ts";
 import { formatCityState } from "./locationDisplay.ts";
 import { SEARCH_SUGGESTION_QUERY_MAX_CHARS } from "./searchSuggestionState.ts";
@@ -41,7 +41,7 @@ export function areaRequest(raw: string, applied?: URLSearchParams) {
   const found = /^(?:(.+)\s+)?(?:in|near)\s+([^,]+?)(?:\s*,\s*([^,]+))?$/iu.exec(text);
   if (!found) return null;
   const words = found[1]?.trim() ?? "";
-  if ((words && !/[\p{L}\p{N}]/u.test(words)) || /(?:made|crafted|carved|turned|built|manufactured)$/iu.test(words)) return null;
+  if ((words && !/[\p{L}\p{N}]/u.test(words)) || endsWithOriginWord(words)) return null;
   if (/\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y)?|pick[ -]?up)\b/iu.test(words)) return null;
   // "48 in. wide in Austin" has one city. Ignore the unit only while
   // checking for a second location. Preserve the original search words.

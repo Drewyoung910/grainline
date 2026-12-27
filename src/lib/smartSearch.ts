@@ -104,6 +104,12 @@ function ceilingWording(term: string) {
 }
 
 // The budget in cents, or null when the words only look like one.
+// Keep the price parser and the nearby picker in agreement on phrases
+// such as “hand turned near Austin”, including “handmade in Austin”.
+export function endsWithOriginWord(text: string) {
+  return /(?:made|crafted|carved|turned|built|manufactured)$/iu.test(text.trimEnd());
+}
+
 function budgetIn(term: string): { cents: number; keywords: string; certain: boolean } | null {
   // "$50 or less" and "under $50 or less" describe the same ceiling.
   // Keep the original words when this is a range or another qualifier.
@@ -138,7 +144,8 @@ function budgetIn(term: string): { cents: number; keywords: string; certain: boo
   const certain = hasDollarSign || BUDGET_ENDS_HERE.test(after);
   // Remove only a trailing price unit on a named product. Leave the location
   // words for the explicit nearby choice, and preserve ambiguous names like USD.
-  const rest = certain && /\p{L}/u.test(before)
+  // Preserve the separator if removal could create a manufacturing origin.
+  const rest = certain && /\p{L}/u.test(before) && !endsWithOriginWord(before)
     ? after.replace(/^\s+(?:dollars|each)(?=$|\s+(?:in|near)\s)/i, "")
     : after;
   return { cents, keywords: before + " " + rest, certain };

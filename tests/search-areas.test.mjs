@@ -226,6 +226,11 @@ test("a city change cannot override pending filters, infer a different place or 
 });
 
 for (const [term, expected] of [
+  // Keep the existing separator when stripping it would turn a product
+  // description into a manufacturing origin before the picker sees it.
+  ["oak bowls hand turned under $75 each in stock near Austin", { q: "oak bowls hand turned each", max: "75", type: "IN_STOCK" }],
+  ["cutting boards ready made under $50 each in Austin", { q: "cutting boards ready made each", max: "50" }],
+  ["walnut flags hand carved under 100 dollars in Austin", { q: "walnut flags hand carved dollars", max: "100" }],
   ["lamp under 75 dollars in Austin", { q: "lamp", max: "75" }],
   ["cutting board under $50 each near Austin", { q: "cutting board", max: "50" }],
   ["cutting board under $49.95 each in stock in Austin", { q: "cutting board", max: "49.95", type: "IN_STOCK" }],
