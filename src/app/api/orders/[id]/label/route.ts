@@ -210,7 +210,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (preflight.outcome === "conflict") return conflictResponse(preflight.reason);
 
     const selectedRateId = payload.rateObjectId ?? null;
-    if (!selectedRateId && !preflight.storedRateUsable) {
+    // After a rejection the stored rate ID can refer to a different price
+    // than the checkout amount. Only buy an explicitly selected quote.
+    if (!selectedRateId) {
       const { rates, shipmentId } = await shippoRatesMultiPiece({
         from: {
           ...preflight.shipFrom,

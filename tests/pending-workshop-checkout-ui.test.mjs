@@ -893,18 +893,19 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
     return requests.length === 1 ? pending.promise
       : response({ results: requests.at(-1).map(sessionId => ({ sessionId, status: "restored" })) });
   });
+  let query = shippingRequest ? "step=address" : "step=payment";
   const router = { replace: path => paths.push(path), push: path => paths.push(path) };
   const Wrapper = loadWithStubs(source("src/app/cart/page.tsx"), {
     react: { ...h.react, useLayoutEffect: h.react.useEffect, useReducer: () => [0, () => {}] },
     "react/jsx-runtime": jsx, "react-dom": { flushSync: fn => fn() },
     "next/dynamic": { default: () => "payment-panel" },
-    "next/navigation": { useRouter: () => router, useSearchParams: () => new URLSearchParams(shippingRequest ? "step=address" : "step=payment") },
+    "next/navigation": { useRouter: () => router, useSearchParams: () => new URLSearchParams(query) },
     "@clerk/nextjs": { useUser: () => ({ isLoaded: true, user: { id: "buyer" } }) },
     "@/components/Toast": { useToast: () => ({}) },
     "@/components/ShippingRateSelector": { default: "rate-picker" },
     "@/components/ShippingAddressForm": { default: "address-form" },
     "@/lib/anonymousCart": { readAnonymousCartItems: () => [] },
-    "@/lib/cartSessionStorage": { restoreCartGifts: () => ({}), clearCartSessionStorage() {}, clearCartGiftNotes() {} },
+    "@/lib/cartSessionStorage": await import("../src/lib/cartSessionStorage.ts"),
     "@/lib/useQuantitySteps": { useQuantitySteps: () => ({ drafts: new Map() }) },
     "@/lib/checkoutRequest": checkoutRequest, "@/lib/checkoutSessionHandle": handles,
     "@/lib/cartCheckoutHold": await import("../src/lib/cartCheckoutHold.ts"),
@@ -921,7 +922,7 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
   await flush();
   if (!shippingRequest) assert.equal(panel().sellerName, sellers[0]);
   paths.length = 0;
-  return { view, button, panel, paths, requests, pending, writes: h.writes };
+  return { view, button, panel, paths, requests, pending, writes: h.writes, changeStep: step => { query = "step=" + step; } };
 }
 
 test("cart Back retires the active form before a late completion can advance to a cancelling shop", async t => {
@@ -1027,10 +1028,31 @@ test("a receipt in transit never offers a fresh checkout on the just-paid cart",
   assert.equal(f.paths.length, 2, "the address step overtook receipt navigation");
   assert.equal(address, undefined);
   assert.equal(f.panel(), undefined);
+  assert.match(f.view().find(n => n.props?.role === "status").props.children, /before paying again/i);
   const retry = f.view().find(node => node.props?.href === f.paths[1]);
   assert.equal(retry?.props.replace, true);
   assert.equal(retry.props.prefetch, false);
   assert.ok(f.view().some(node => node.props?.href === "/account/orders" && node.props.prefetch === false));
+});
+
+test("a late shipping URL cannot overtake a completed cart receipt", async t => {
+  const f = await cartPayment(t, ["a"]);
+  f.panel().onComplete();
+  const receipt = "/checkout/success?session_id=cs_a&session_ids=cs_a";
+  f.changeStep("shipping");
+  f.view();
+  await flush();
+  assert.deepEqual(f.paths, [receipt]);
+  assert.deepEqual(f.requests, []);
+  assert.equal(f.panel(), undefined);
+  assert.ok(f.view().some(node => node.props?.href === receipt));
+});
+
+test("normal completion offers the receipt without a repeat-payment warning", async t => {
+  const f = await cartPayment(t, ["a"]);
+  f.panel().onComplete();
+  const status = f.view().find(n => n.props?.role === "status");
+  assert.equal(status.props.children, "Opening your receipt…");
 });
 
 test("a single completed shop stays off the payment form until the receipt opens", async t => {
@@ -1060,6 +1082,26 @@ test("finishing the last cart form keeps the receipt reachable if navigation sta
   assert.ok(f.view().some(node => node.props?.href === "/account/orders"));
   assert.equal(f.panel(), undefined);
   assert.equal(f.button("Back to shipping"), undefined);
+});
+
+test("the last cart payment clears the saved gift draft even when receipt navigation stalls", async t => {
+  const f = await cartPayment(t);
+  const { CART_GIFTS_KEY, saveCartGifts, restoreCartGifts } = await import("../src/lib/cartSessionStorage.ts");
+  const store = new Map();
+  window.sessionStorage = {
+    getItem: key => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+    removeItem: key => store.delete(key),
+  };
+  const drafts = { b: { giftNote: "Happy birthday", giftWrapping: false } };
+  saveCartGifts("buyer", drafts);
+  f.panel().onComplete();
+  assert.equal(f.panel().sellerName, "b");
+  assert.deepEqual(restoreCartGifts("buyer"), drafts);
+  f.panel().onComplete();
+  assert.equal(f.paths.length, 1);
+  assert.equal(store.has(CART_GIFTS_KEY), false);
+  assert.deepEqual(restoreCartGifts("buyer"), {});
 });
 
 test("cart accepts each active form once and keeps earlier payments", async t => {

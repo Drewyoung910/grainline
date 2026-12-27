@@ -128,7 +128,7 @@ export default function LabelSection({
   }
 
   async function purchaseLabel(rateObjectId?: string) {
-    // Even a first click can purchase immediately using a stored rate.
+    // The initial request asks for rates. Only an explicit choice can buy postage.
     if (!actions.begin()) return;
     setLoading(true);
     try {
@@ -176,7 +176,7 @@ export default function LabelSection({
         return;
       }
     } catch {
-      // A lost reply can mean a label was purchased. Keep competing writes paused.
+      // A lost purchase reply can hide a completed purchase. Keep competing writes paused.
     } finally {
       setLoading(false);
     }

@@ -632,7 +632,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   const resumeGenerationRef = React.useRef(0);
   const [rollingBackCheckout, setRollingBackCheckout] = React.useState(false);
   const [resumingCheckout, setResumingCheckout] = React.useState(false);
-  const [receiptPath, setReceiptPath] = React.useState<string | null>(null);
+  const [receipt, setReceipt] = React.useState<{ path: string; recovered: boolean } | null>(null);
   const clientSecretsRef = React.useRef<ClientSecretEntry[]>([]);
   // The step entrance plays when the step changes, not on a reload. The main
   // element is keyed by step, so the entrance is part of that step's first
@@ -686,7 +686,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     [],
   );
 
-  function replaceWithCompletedCheckout(sessionIds: string[]) {
+  function replaceWithCompletedCheckout(sessionIds: string[], source: "recovery" | "form" = "recovery") {
     clearCartSessionStorage({ includeAddress: true });
     clearCartGiftNotes();
     setHeldCheckout(null);
@@ -697,7 +697,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     const path = `/checkout/success?${params.toString()}`;
     // Another navigation can interrupt replace and leave this cart mounted.
     // Keep the confirmed receipt available without reopening the old lines.
-    setReceiptPath(path);
+    setReceipt({ path, recovered: source === "recovery" });
     router.replace(path);
   }
 
@@ -1019,7 +1019,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   const urlStep = searchParams.get("step");
   const lastUrlStepRef = React.useRef(urlStep);
   React.useEffect(() => {
-    if (lastUrlStepRef.current === urlStep) return;
+    // A stale step URL can arrive while the receipt navigation is pending.
+    if (receipt || lastUrlStepRef.current === urlStep) return;
     lastUrlStepRef.current = urlStep;
     const stepFromUrl: CheckoutStep =
       urlStep === "address" || urlStep === "shipping" || urlStep === "payment"
@@ -1046,10 +1047,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
     setStep(stepFromUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlStep]);
+  }, [urlStep, receipt]);
 
   // Safety guards
   React.useEffect(() => {
+    if (receipt) return;
     if (step === "shipping" && !shippingAddress) {
       setStep("address");
       router.replace("/cart?step=address", { scroll: false });
@@ -1063,13 +1065,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       router.replace("/cart?step=shipping", { scroll: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, shippingAddress, clientSecrets, resumingCheckout]);
+  }, [step, shippingAddress, clientSecrets, resumingCheckout, receipt]);
 
   // Do not let a deep link or stale client-side navigation send someone
   // through address and rate selection when new Checkout Sessions are closed.
   // Existing sessions remain resumable and payable.
   React.useEffect(() => {
     if (
+      receipt ||
       newCheckoutEnabled !== false ||
       step === "review" ||
       heldCheckout ||
@@ -1084,6 +1087,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     clientSecrets.length,
     heldCheckout,
     newCheckoutEnabled,
+    receipt,
     resumingCheckout,
     router,
     step,
@@ -1521,12 +1525,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
   }
 
-  if (receiptPath) {
+  if (receipt) {
     return (
       <main className="mx-auto max-w-3xl space-y-4 px-4 py-10">
-        <p role="status">Check your receipt or orders before paying again.</p>
+        <p role="status">
+          {receipt.recovered ? "Check your receipt or orders before paying again." : "Opening your receipt…"}
+        </p>
         <div className="flex flex-wrap gap-3">
-          <Link href={receiptPath} replace prefetch={false} className="btn btn-primary">View receipt</Link>
+          <Link href={receipt.path} replace prefetch={false} className="btn btn-primary">View receipt</Link>
           <Link href="/account/orders" prefetch={false} className="btn btn-secondary">View orders</Link>
         </div>
       </main>
@@ -2711,7 +2717,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                     ...clientSecrets.map((entry) => entry.sessionId),
                   ];
                   // Earlier forms in this checkout also appear in completedSessionIds.
-                  replaceWithCompletedCheckout([...new Set(sessionIds)]);
+                  replaceWithCompletedCheckout([...new Set(sessionIds)], "form");
                 }
               }}
             />

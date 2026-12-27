@@ -8,7 +8,7 @@ import * as payment from "../src/lib/orderPaymentPresentation.ts";
 
 // The Case becomes visible as resolved after the initial Order read. Its
 // payment event has already been recorded, but may still be pending.
-async function render(role, amountCents, status) {
+async function render(role, amountCents, status, { messages = [], resolvedAt, isHistoricalPage = false } = {}) {
   const order = {
     id: "order", buyerId: "buyer", sellerUserId: "seller", currency: "usd",
     createdAt: new Date("2026-11-01"), paidAt: new Date("2026-11-01"),
@@ -28,7 +28,7 @@ async function render(role, amountCents, status) {
     reads.push("case");
     if (status === undefined) return null;
     return {
-      id: "case", status: "RESOLVED", reason: "OTHER", refundAmountCents: amountCents,
+      id: "case", buyerId: "buyer", sellerId: "seller", resolvedAt, status: "RESOLVED", reason: "OTHER", refundAmountCents: amountCents,
       resolution: amountCents === 5500 ? "REFUND_FULL" : "REFUND_PARTIAL",
     };
   };
@@ -53,7 +53,9 @@ async function render(role, amountCents, status) {
     "@/lib/orderParticipantDetailAuthority": { readBuyerOrderDetail: readOrder, readSellerOrderDetail: readOrder },
     "@/lib/orderPaymentEventReadAuthority": { buyerRefundOutcomes: readPayment, sellerRefundOutcomes: readPayment },
     "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: readCase },
-    "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages: [] }) },
+    "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages, isHistoricalPage }) },
+    "@/lib/caseMessageAuthor": await import("../src/lib/caseMessageAuthor.ts"),
+    "@/components/CaseDecisionReview": loadWithStubs("src/components/CaseDecisionReview.tsx"),
     "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ status: "RESOLVED" }) },
     "@/lib/caseLabels": await import("../src/lib/caseLabels.ts"),
     "@/lib/money": money,
@@ -68,6 +70,22 @@ async function render(role, amountCents, status) {
 }
 
 for (const role of ["buyer", "seller"]) {
+  test(`${role} order shows one re-review route only beside the latest staff decision`, async () => {
+    const resolvedAt = new Date("2026-11-05T12:00:00Z");
+    const decision = {
+      id: "case_resolution_message_current", authorKind: "STAFF", authorId: "staff",
+      createdAt: resolvedAt, attachments: [], body: "Current decision",
+    };
+    const old = { ...decision, id: "case_resolution_message_old", createdAt: new Date("2026-11-04"), body: "Old decision" };
+    const { html } = await render(role, 5500, "succeeded", { resolvedAt, messages: [old, decision] });
+    assert.equal(html.split("one re-review").length - 1, 1);
+    assert.ok(html.indexOf("Current decision") >= 0 && html.indexOf("Current decision") < html.indexOf("one re-review"));
+    assert.match(html, /mailto:legal@thegrainline\.com/);
+    const historical = await render(role, 5500, "succeeded", { resolvedAt, messages: [decision], isHistoricalPage: true });
+    assert.match(historical.html, /Current decision/);
+    assert.doesNotMatch(historical.html, /one re-review|mailto:legal@/);
+  });
+
   for (const amount of [5500, 1500]) {
     test(`${role} keeps a ${amount}-cent Case refund pending when it arrives during the page read`, async () => {
       const { html, reads } = await render(role, amount, "pending");

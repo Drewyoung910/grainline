@@ -200,6 +200,18 @@ describe("My Account recent-order status (#1256)", () => {
     });
   }
 
+  it("My Account distinguishes a full refund with unknown status from a pending or confirmed refund", () => {
+    const order = summaryOrder({ sellerRefundAmountCents: 10000 });
+    const badge = status => statusBadge(myAccountRow(order, new Map([
+      [order.id, { status, amountCents: 10000, currency: "usd" }],
+    ])));
+    for (const status of [null, "refunded", "requires_action"]) {
+      assert.equal(badge(status), "Refund status unconfirmed");
+    }
+    assert.equal(badge("pending"), "Refund processing");
+    assert.equal(badge("succeeded"), "Fully refunded");
+  });
+
   it("keeps cumulative refunds unconfirmed in both account lists", () => {
     const order = summaryOrder({ sellerRefundAmountCents: 10000 });
     const outcomes = new Map([[order.id, { amountCents: 3000, status: "succeeded", currency: "usd" }]]);

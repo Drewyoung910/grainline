@@ -429,12 +429,13 @@ describe("shipping quote state helpers", () => {
     assert.match(selector, />\s*Retry\s*</);
   });
 
-  it("forces seller label purchase to re-quote quote-only rates with full order recipient data", () => {
+  it("requires full-address re-quoting for every label request without a selected rate", () => {
     const labelRoute = readFileSync("src/app/api/orders/[id]/label/route.ts", "utf8");
 
     assert.match(labelRoute, /isPickupRateObjectId,[\s\S]*isQuoteOnlyRateObjectId,[\s\S]*from "@\/lib\/shippingQuoteState"/);
     assert.match(labelRoute, /!isQuoteOnlyRateObjectId\(value\)/);
-    assert.match(labelRoute, /!selectedRateId && !preflight\.storedRateUsable/);
+    assert.match(labelRoute, /if \(!selectedRateId\) \{\s*const \{ rates, shipmentId \} = await shippoRatesMultiPiece\(/);
+    assert.doesNotMatch(labelRoute, /preflight\.storedRateUsable/);
     assert.match(labelRoute, /replaceSellerLabelQuote\(\{/);
     assert.match(labelRoute, /to: \{[\s\S]*\.\.\.preflight\.shipTo/);
   });

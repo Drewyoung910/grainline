@@ -6,7 +6,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import * as shippoRateEvidence from "../src/lib/shippoRateEvidence.ts";
-import { isShippoObjectId } from "../src/lib/shippingQuoteState.ts";
+import { isShippoObjectId, safeProviderShippingCents } from "../src/lib/shippingQuoteState.ts";
 
 const require = createRequire(import.meta.url);
 const path = "src/app/api/orders/[id]/label/route.ts";
@@ -15,9 +15,9 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready", claim, carrier, record, quote } = {}) {
+function fixture({ blocked = [], preflight = "ready", stored = false, claim, carrier, record, quote } = {}) {
   const spent = [];
-  const state = { quotes: 0, claims: 0, preflights: 0, records: [] };
+  const state = { quotes: 0, claims: 0, preflights: 0, records: [], selected: [], offers: [], transactions: [] };
   const purchaseLimiter = { name: "purchase" };
   const requestLimiter = { name: "request" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -53,16 +53,24 @@ function fixture({ blocked = [], preflight = "ready", claim, carrier, record, qu
       },
     },
     "@/lib/orderLabelAuthority": {
-      sellerLabelPreflight: async () => (state.preflights += 1, preflight === "conflict"
-        ? { outcome: "conflict", reason: "active_case" }
+      sellerLabelPreflight: async () => (state.preflights += 1, preflight !== "ready"
+        ? { outcome: "conflict", reason: preflight === "conflict" ? "active_case" : preflight }
         : {
-        outcome: "ready", currency: "usd", storedRateUsable: false,
+        outcome: "ready", currency: "usd", storedRateUsable: stored,
+        storedRateObjectId: stored ? "express1" : null, storedRateAmountCents: 900,
         packageWeightGrams: 500, packageLengthCm: 10, packageWidthCm: 10, packageHeightCm: 10,
         shipFrom: { ...address, phone: "5125550100" }, shipTo: address,
       }),
-      replaceSellerLabelQuote: async () => ({ outcome: "stored" }),
-      claimSellerLabelPurchase: async () => {
+      replaceSellerLabelQuote: async ({ rates }) => {
+        state.offers.push(...rates);
+        return { outcome: "stored" };
+      },
+      claimSellerLabelPurchase: async ({ rateObjectId }) => {
+        state.selected.push(rateObjectId);
         state.claims += 1;
+        if (stored && rateObjectId === null) {
+          return { outcome: "claimed", claimId: "second", claimGeneration: 2, rateObjectId: "express1", amountCents: 900, currency: "usd" };
+        }
         return claim ?? { outcome: "conflict", reason: "rate_expired" };
       },
       isValidProviderLabelUrl: () => true,
@@ -75,14 +83,26 @@ function fixture({ blocked = [], preflight = "ready", claim, carrier, record, qu
           rates: [{ objectId: "rate", amount: 900, currency: "USD", provider: "USPS", servicelevel_name: "Ground" }],
         };
       },
-      classifyShippoTransactionStatus: status => status === "ERROR" ? "REJECTED" : "AMBIGUOUS",
+      classifyShippoTransactionStatus: status => status === "SUCCESS" ? "SUCCESS" : status === "ERROR" ? "REJECTED" : "AMBIGUOUS",
       normalizeShippoRateCurrency: (value) => value.toLowerCase(),
       shippoCredentialTestMode: () => true,
-      shippoRequest: async () => carrier,
+      shippoRequest: async (path, options) => {
+        if (path === "/transactions/") {
+          const { rate } = JSON.parse(options.body);
+          state.transactions.push(rate);
+          if (rate === "express1") {
+            return {
+              status: "ERROR", test: true, object_id: "old", metadata: "second",
+              rate: { object_id: rate, amount: "12.00", currency: "USD" },
+            };
+          }
+        }
+        return carrier;
+      },
     },
     "@/lib/shippoRateEvidence": shippoRateEvidence,
     "@/lib/shippingQuoteState": {
-      isShippoObjectId,
+      isShippoObjectId, safeProviderShippingCents,
       isPickupRateObjectId: () => false,
       isQuoteOnlyRateObjectId: () => false,
       MAX_PROVIDER_SHIPPING_CENTS: 500_000,
@@ -221,4 +241,51 @@ test("only a committed claim release invites another carrier-label attempt", asy
   assert.equal(heldResponse.status, 502);
   assert.match((await heldResponse.json()).error, /unclear.*reconcile/);
   assert.equal(held.state.records[0].outcome, "REJECTED");
+});
+
+test("a retained label rate never buys postage before a fresh selection", async () => {
+  // A released rate can outlive its claim alongside the checkout price.
+  const subject = fixture({
+    stored: true,
+    quote: { shipmentId: "new", rates: [{ objectId: "ground2", amount: 815, currency: "USD", provider: "UPS" }] },
+    claim: { outcome: "claimed", claimId: "second", claimGeneration: 2, rateObjectId: "ground2", amountCents: 815, currency: "usd" },
+    carrier: {
+      status: "SUCCESS", test: true, metadata: "second", object_id: "tx", label_url: "https://example.test/label",
+      rate: { object_id: "ground2", amount: "8.15", currency: "USD", provider: "UPS" },
+    },
+    record: { outcome: "recorded", orderId: "order" },
+  });
+  const quote = await subject.post({});
+  assert.deepEqual(subject.state.transactions, []);
+  assert.equal(quote.status, 202);
+  const { requiresRateSelection, rates } = await quote.json();
+  assert.equal(requiresRateSelection, true);
+  assert.deepEqual(rates, subject.state.offers.map(row => ({ ...row })));
+  assert.deepEqual(rates.map(row => [row.objectId, row.amountCents]), [["ground2", 815]]);
+  assert.deepEqual(subject.state.selected, []);
+  assert.deepEqual(subject.spent, ["request"]);
+  const bought = await subject.post({ rateObjectId: rates[0].objectId });
+  assert.equal(bought.status, 200);
+  assert.equal((await bought.json()).order.labelStatus, "PURCHASED");
+  assert.equal(subject.state.quotes, 1);
+  assert.deepEqual(subject.state.selected, ["ground2"]);
+  assert.deepEqual(subject.state.transactions, ["ground2"]);
+  assert.deepEqual(subject.state.records.map(r => [r.outcome, r.amountCents]), [["SUCCESS", 815]]);
+  assert.deepEqual(subject.spent, ["request", "request", "purchase"]);
+});
+
+test("no new rate, an expired explicit choice and an active claim never buy the stored rate", async () => {
+  const empty = fixture({ stored: true, quote: { shipmentId: "new", rates: [] } });
+  const failed = await empty.post({ rateObjectId: null });
+  assert.equal(empty.state.claims, 0);
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).code, "LABEL_RATES_UNAVAILABLE");
+  const stale = fixture({ stored: true });
+  assert.equal((await stale.post({ rateObjectId: "expired" })).status, 409);
+  assert.deepEqual(stale.state.selected, ["expired"]);
+  const held = fixture({ stored: true, preflight: "label_claim_active" });
+  assert.equal((await held.post({})).status, 409);
+  assert.equal(held.state.quotes, 0);
+  assert.equal(held.state.claims, 0);
+  for (const subject of [empty, stale, held]) assert.deepEqual(subject.state.transactions, []);
 });
