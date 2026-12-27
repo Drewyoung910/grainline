@@ -167,16 +167,12 @@ export function parseOrderLabelAmbiguousReconciliationConfig(
   const evidencePath = path.resolve(
     required(env, "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_EVIDENCE_PATH"),
   );
-  // Generation numbers repeat across orders. Keep the original one-shot
-  // filename valid, and allow a private file per claim and inspection.
-  const stem = `order-label-ambiguous-reconciliation-${expectedCommit}-${claimGeneration}`;
-  const identity = sha256(claimId);
-  const file = path.basename(evidencePath);
-  const legacyName = file === stem + ".json";
-  const attempt = file.match(/-([1-9][0-9]{0,5})\.json$/)?.[1];
+  const expectedEvidencePath = path.join(
+    path.resolve(evidenceDirectory),
+    `order-label-ambiguous-reconciliation-${expectedCommit}-${claimGeneration}.json`,
+  );
   if (
-    path.dirname(evidencePath) !== path.resolve(evidenceDirectory)
-    || (!legacyName && (!attempt || file !== `${stem}-${identity}-${attempt}.json`))
+    evidencePath !== expectedEvidencePath
     || evidenceExists(evidencePath)
     || evidenceExists(`${evidencePath}.next`)
   ) {
