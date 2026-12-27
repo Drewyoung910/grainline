@@ -29,7 +29,7 @@ function params(href) {
 describe("smart search", () => {
   it("turns words into the real Browse parameters", () => {
     const smart = parseSmartSearch("walnut desk under 900");
-    assert.deepEqual([...smart.chips], ["Walnut", "Furniture", "Under $900"]);
+    assert.deepEqual([...smart.chips], ["Walnut", "Furniture", "Up to $900"]);
     assert.deepEqual(params(smart.href), { category: "FURNITURE", max: "900", q: "walnut desk" });
     assert.equal(smart.explicitFilter, true);
   });
@@ -42,7 +42,7 @@ describe("smart search", () => {
 
   it("keeps an unsigned budget immediately before in stock", () => {
     const smart = parseSmartSearch("walnut bowl under 50 in stock");
-    assert.deepEqual([...smart.chips], ["Walnut", "Kitchen", "Under $50", "Ready to ship"]);
+    assert.deepEqual([...smart.chips], ["Walnut", "Kitchen", "Up to $50", "In stock"]);
     assert.deepEqual(params(smart.href), {
       category: "KITCHEN",
       max: "50",
@@ -650,4 +650,10 @@ describe("explicit requests and literal search", () => {
       }
     });
   }
+});
+
+it("availability promises stock without a shipping cutoff", () => {
+  const smart = parseSmartSearch("lamp in stock");
+  assert.deepEqual([...smart.chips], ["In stock"]);
+  assert.deepEqual(params(smart.href), { type: "IN_STOCK", q: "lamp" });
 });

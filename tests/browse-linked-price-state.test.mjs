@@ -128,7 +128,7 @@ for (const [price, expected, label] of [
   [{ min: "0", max: "100000" }, { minPriceCents: 0, maxPriceCents: 10000000 }, "$0.00–$100,000.00"],
   [{ min: ".50", max: "1250.25" }, { minPriceCents: 50, maxPriceCents: 125025 }, "$0.50–$1,250.25"],
   [{ min: "100000" }, { minPriceCents: 10000000 }, "$100,000.00 and up"],
-  [{ max: "49.99" }, { maxPriceCents: 4999 }, "Under $49.99"],
+  [{ max: "49.99" }, { maxPriceCents: 4999 }, "Up to $49.99"],
 ]) {
   test(`linked price: valid ${JSON.stringify(price)} queries and displays exact original amounts`, async () => {
     const f = await render({ q: "desk", ...price });
@@ -282,4 +282,15 @@ test("removing a typed range keeps the chosen city, stock and product", async ()
   assert.deepEqual(price.props.removeKeys, ["min", "max"]);
   const cleared = new URL(price.props.href, "https://example.test").searchParams;
   assert.deepEqual(Object.fromEntries(cleared), { ...nearby, type: "IN_STOCK", q: "tray" });
+});
+
+test("a saved maximum uses the same inclusive wording as the Browse chip", () => {
+  const { savedSearchLabel, savedSearchHref } = loadWithStubs("src/lib/savedSearchPresentation.ts", {
+    "@/lib/listingAvailabilityFilter": loadWithStubs("src/lib/listingAvailabilityFilter.ts"),
+    "@/lib/money": loadWithStubs("src/lib/money.ts"),
+    "@/lib/browseSortOptions": loadWithStubs("src/lib/browseSortOptions.ts"),
+  });
+  const search = { maxPrice: 4999, listingType: null, shipsWithinDays: null, tags: [] };
+  assert.equal(savedSearchLabel(search), "up to $49.99");
+  assert.equal(savedSearchHref(search), "/browse?max=49.99");
 });

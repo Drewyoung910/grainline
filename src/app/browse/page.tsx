@@ -436,7 +436,7 @@ async function BrowseContent({
     : appliedMinLabel
       ? `${appliedMinLabel} and up`
       : appliedMaxLabel
-        ? `Under ${appliedMaxLabel}`
+        ? `Up to ${appliedMaxLabel}`
         : "";
   const locationKeys = ["lat", "lng", "radius", "area"];
   const activeFilterChips: Array<{ key: string; label: string; href: string; removeKeys: string[]; removeTag?: string }> = [

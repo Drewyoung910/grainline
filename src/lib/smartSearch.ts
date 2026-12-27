@@ -82,14 +82,19 @@ function priceRangeIn(term: string) {
   return min && max && min <= max ? { min, max, keywords } : null;
 }
 
+// Normalize the same explicit suffix before checking alternatives and parsing the amount.
+function ceilingWording(term: string) {
+  const words = term.replace(CEILING_SUFFIX, "$1");
+  return words === term || words.match(PRICE_PHRASE) ? words : words.replace("$", "under $");
+}
+
 // The budget in cents, or null when the words only look like one.
 function budgetIn(term: string): { cents: number; keywords: string; certain: boolean } | null {
   // "$50 or less" and "under $50 or less" describe the same ceiling.
   // Keep the original words when this is a range or another qualifier.
   if (CEILING_SUFFIX.test(term)) {
     if (/\b(?:over|above|at least|more than) \$/i.test(term) && !/\bno more than \$/i.test(term)) return null;
-    term = term.replace(CEILING_SUFFIX, "$1");
-    if (!term.match(PRICE_PHRASE)) term = term.replace("$", "under $");
+    term = ceilingWording(term);
   }
   // Browse filters a single item's USD price. Other totals and currencies stay literal.
   // Free shipping is a separate request. Retain the words in the text search.
@@ -122,15 +127,20 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
   const term = raw.replace(/\s+/g, " ").trim();
   const range = priceRangeIn(term);
   if (!range && !term.includes(" ")) return null;
-  const wording = term.replace(CEILING_SUFFIX, "$1");
+  const wording = ceilingWording(term);
   const ambiguous = AMBIGUOUS.test(wording);
   if (ambiguous) {
     // Preserve product alternatives before a dollar cap and independent
     // “no …” attributes. Keep negated or competing filters literal.
     const limit = [...wording.matchAll(PRICE_PHRASE)].find(match => match[1] === "$");
-    if (!limit || READY_PHRASE.test(term) || MADE_PHRASE.test(term)) return null;
+    if (!limit) return null;
     const before = wording.slice(0, limit.index).trim().replace(/(\p{L}) or (?=\p{L})/giu, "$1 ");
-    const after = wording.slice(limit.index + limit[0].length);
+    const end = limit.index + limit[0].length;
+    const after = wording.slice(end);
+    // A positive availability phrase may immediately follow the price.
+    // Leave competing, negated or repeated availability literal.
+    const suffix = READY_PHRASE.exec(wording) ?? MADE_PHRASE.exec(wording);
+    if (suffix && (suffix.index !== end || suffix[0] !== after)) return null;
     // An initial “No knots” can describe a following product. “No tables
     // under $400” has no separate product phrase, so leave it unfiltered.
     if (/^no .*\b(?:priced|costing|for|at|are|is)$/i.test(before)) return null;
@@ -162,6 +172,7 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
   }
 
   const budget = range ? null : budgetIn(keywords);
+  if (ambiguous && !budget?.certain) return null;
   if (range) {
     params.set("min", (range.min / 100).toFixed(2).replace(/\.00$/, ""));
     params.set("max", (range.max / 100).toFixed(2).replace(/\.00$/, ""));
@@ -171,14 +182,14 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
     remaining = range.keywords;
   } else if (budget) {
     params.set("max", (budget.cents / 100).toFixed(2).replace(/\.00$/, ""));
-    chips.push(`Under ${formatCurrencyCents(budget.cents, DEFAULT_CURRENCY).replace(/\.00$/, "")}`);
+    chips.push(`Up to ${formatCurrencyCents(budget.cents, DEFAULT_CURRENCY).replace(/\.00$/, "")}`);
     if (budget.certain) explicitFilter = true;
     remaining = budget.keywords;
   }
 
   if (availability) {
     params.set("type", ready ? "IN_STOCK" : "MADE_TO_ORDER");
-    chips.push(ready ? "Ready to ship" : "Made to order");
+    chips.push(ready ? "In stock" : "Made to order");
     explicitFilter = true;
   }
 

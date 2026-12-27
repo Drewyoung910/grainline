@@ -53,7 +53,7 @@ for (const [term, q] of [
   test("keep the requested product text without inventing a qualifier: " + term, () => {
     const smart = parseSmartSearch(term);
     assert.deepEqual(Object.fromEntries(new URL(smart.enterHref, "https://example.test").searchParams), { q, max: "50" });
-    if (/\b(?:or oak|no oak)\b/.test(term)) assert.deepEqual(smart.chips, ["Under $50"]);
+    if (/\b(?:or oak|no oak)\b/.test(term)) assert.deepEqual(smart.chips, ["Up to $50"]);
   });
 }
 
@@ -143,5 +143,64 @@ test("never take either endpoint of an ambiguous or malformed range", () => {
       assert.equal(params.get("q"), text, text);
       assert.equal(params.has("min") || params.has("max"), false, text);
     }
+  }
+});
+
+test("an independent availability choice after a dollar cap preserves the cap and the product text", () => {
+  for (const [q, suffix, type] of [
+    ["No knots walnut table", "in stock", "IN_STOCK"],
+    ["table or desk", "made to order", "MADE_TO_ORDER"],
+    ["desk with no drawers", "ready-to-ship", "IN_STOCK"],
+  ]) {
+    const smart = parseSmartSearch(q + " under $399.95 " + suffix);
+    assert.ok(smart?.explicitFilter);
+    for (const href of [smart.href, smart.enterHref]) {
+      const params = new URL(href, "https://example.test").searchParams;
+      assert.deepEqual(Object.fromEntries(params), { max: "399.95", type, q });
+    }
+  }
+});
+
+test("a final availability phrase must not turn conflicting text into a filter", () => {
+  for (const term of [
+    "No tables under $400 in stock", "No knots walnut table under $400 not in stock",
+    "No knots walnut table not under $400 in stock", "No knots walnut table under $400 or in stock",
+    "No knots walnut table under $400 in stock or made to order", "not in stock under $400 in stock",
+    "No knots walnut table shipping under $400 in stock", "No knots walnut table under $400k in stock",
+    "No knots walnut table under $400 or $500 in stock", "No knots walnut table under $400 in stock only",
+    "No knots walnut table under $400 in stock in stock", "No knots walnut table in stock under $400 in stock",
+    "No knots walnut table under 400 in stock", "No knots walnut table under $400 CAD in stock",
+  ]) {
+    assert.equal(parseSmartSearch(term), null, term);
+  }
+});
+
+test("product alternatives retain a single explicit or-less budget", () => {
+  for (const [text, q, type] of [
+    ["table or desk $500 or less", "table or desk", null],
+    ["table or desk $500 or less in stock", "table or desk", "IN_STOCK"],
+    ["desk with no drawers $500 USD or less", "desk with no drawers", null],
+    ["no knots walnut table $500 or less", "no knots walnut table", null],
+  ]) {
+    const smart = parseSmartSearch(text);
+    assert.ok(smart?.explicitFilter, text);
+    for (const href of [smart.href, smart.enterHref]) {
+      const params = new URL(href, "https://example.test").searchParams;
+      assert.deepEqual(Object.fromEntries(params), { max: "500", q, ...(type ? { type } : {}) });
+    }
+  }
+});
+
+test("an or-less suffix does not resolve conflicting prices or stock", () => {
+  for (const text of [
+    "table or desk $500 or $700", "table or desk $500 or less than 100",
+    "table or desk $500 or less in stock or made to order", "table or desk not $500 or less",
+    "table or desk above $500 or less", "table or desk shipping $500 or less",
+    "table or desk 500 or less", "table or desk $500 or less, delivery",
+    "table or desk $500 or less not in stock", "table or desk $500 to $700 or less",
+    "table or desk $500 or less in stock and another", "table or desk $500 or less or more",
+    "No tables $500 or less", "No knots walnut table not $500 or less",
+  ]) {
+    assert.equal(parseSmartSearch(text), null, text);
   }
 });
