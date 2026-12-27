@@ -405,6 +405,39 @@ describe("Refund evidence integrity", () => {
     await rejectsReconciliationRequired(inspect(one(refund({ amount: 100 })), refund()), /evidence drifted/);
   });
 
+  it("does not infer no effect for a failed refund when the listed reversal disappears", async () => {
+    await rejectsReconciliationRequired(
+      inspect(one(refund({ transfer_reversal: refund().transfer_reversal.id })), refund({ status: "failed", transfer_reversal: null })),
+      /evidence drifted/,
+    );
+  });
+
+  const listed = refund({ charge: "ch_claim" });
+  for (const [field, change] of Object.entries({
+    id: { transfer_reversal: { ...listed.transfer_reversal, id: "trr_other" } },
+    amount: { transfer_reversal: { ...listed.transfer_reversal, amount: 1174 } },
+    currency: { transfer_reversal: { ...listed.transfer_reversal, currency: "eur" } },
+    charge: { charge: { id: "ch_other" } },
+  })) {
+    it(`refuses a changed refund or reversal ${field} across retrieval`, async () => {
+      await rejectsReconciliationRequired(inspect(one(listed), { ...listed, ...change }), /evidence drifted/);
+    });
+  }
+
+  it("keeps a known source reversal attached across retrieval", async () => {
+    const listed = refund({ transfer_reversal: null, source_transfer_reversal: "trr_source" });
+    await rejectsReconciliationRequired(
+      inspect(one(listed), { ...listed, source_transfer_reversal: null }), /evidence drifted/,
+    );
+  });
+
+  it("accepts expansion of the same charge and transfer reversal", async () => {
+    const listed = refund({ charge: "ch_claim", transfer_reversal: refund().transfer_reversal.id });
+    const result = await inspect(one(listed), refund({ charge: { id: "ch_claim" } }));
+    assert.equal(result.disposition, "USABLE_REFUND");
+    assert.equal(result.providerResult.accountingEvidence.transferReversalAmountCents, 1175);
+  });
+
   it("permits a pending refund to settle between list and retrieval", async () => {
     const result = await inspect(one(refund({ status: "pending", transfer_reversal: null })),
       refund({ payment_intent: { id: "pi_claim" } }));

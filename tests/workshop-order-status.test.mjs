@@ -17,7 +17,7 @@ const row = (extra = {}) => ({
 });
 const event = (amountCents, status = "succeeded") => ({ amountCents, status, currency: "usd" });
 
-async function show(rows, refunds = new Map(), { fail = false, openCases = 0 } = {}) {
+async function show(rows, refunds = new Map(), { fail = false, openCases = 0, readCases = () => openCases } = {}) {
   const count = [];
   const data = loadWithStubs("src/lib/workshopData.ts", {
     react: { cache: f => f },
@@ -52,7 +52,7 @@ async function show(rows, refunds = new Map(), { fail = false, openCases = 0 } =
     }) },
     "@/lib/sellerDeliveryReadiness": { sellerDeliveryReady: () => true },
     "@/lib/stripeConnectV2State": { hasSupportedStripeLink: () => true },
-    "@/lib/caseSellerAggregateAuthority": { getCaseSellerActiveCount: () => openCases },
+    "@/lib/caseSellerAggregateAuthority": { getCaseSellerActiveCount: readCases },
     "@/lib/conversationMessageAuthority": { countActorUnreadMessages: () => 0 },
     "@/lib/fulfillmentLabels": labels, "@/lib/money": money, "@/lib/orderTotals": totals,
     "@/lib/workshopData": data, "@/lib/workshopQueue": workshop,
@@ -128,4 +128,63 @@ test("a truncated preview cannot establish that a postage-sized refund returned 
   const complete = await one(row({ itemsSubtotalCents: 0 }), event(200));
   assert.match(complete.recent, /Partially refunded/);
   assert.match(complete.recent, /\$12\.00/);
+});
+
+test("Workshop keeps the seller's pending orders distinct from possible Case holds", async () => {
+  // Only the shop-wide count reaches the page. It cannot distinguish a
+  // chargeback on a pending order from a Case on an older, delivered order.
+  const cases = [
+    { shop: "shop", order: "held", status: "UNDER_REVIEW" },
+    { shop: "shop", order: "sent", status: "IN_DISCUSSION" },
+    { shop: "shop", order: "older", status: "OPEN" },
+    { shop: "another", order: "elsewhere", status: "OPEN" },
+  ];
+  const orders = [row({ id: "plain" }), row({ id: "held", shippingTitle: "Local Pickup" }),
+    row({ id: "sent", fulfillmentStatus: "DELIVERED" })];
+  const lookups = [];
+  const { attention, recent } = await show(orders, new Map(), {
+    readCases: shop => {
+      lookups.push(shop);
+      return cases.filter(c => c.shop === shop).length;
+    },
+  });
+  assert.deepEqual(lookups, ["shop"]);
+  assert.match(attention, /3 open cases/);
+  assert.match(attention, /2 pending orders/);
+  assert.match(attention, /Check for holds before shipping or pickup/);
+  assert.doesNotMatch(attention, /to fulfill|elsewhere|All caught up/);
+  for (const id of ["plain", "held"]) assert.ok(attention.includes('href="/dashboard/sales/' + id + '"'));
+  assert.equal(recent.split(">Pending<").length - 1, 4);
+  assert.match(recent, /Delivered/);
+  assert.doesNotMatch(recent, /To ship|To get ready|On hold/);
+});
+
+test("Workshop keeps order links and payment evidence when the Case count fails", async () => {
+  const result = await one(row(), event(200), {
+    readCases: () => { throw new Error("Case count unavailable"); },
+  });
+  assert.match(result.attention, /Some updates couldn/);
+  assert.match(result.attention, /1 pending order/);
+  assert.match(result.attention, /href="\/dashboard\/sales\/order-one"/);
+  assert.doesNotMatch(result.attention, /All caught up|to fulfill|open case/);
+  assert.match(result.recent, /Partially refunded/);
+  assert.doesNotMatch(result.recent, /To ship|On hold/);
+});
+
+test("Workshop keeps the newest-50 warning and real holds separate from open Cases", async () => {
+  const orders = Array.from({ length: 50 }, (_, i) => row({ id: "n-" + i }));
+  const refunds = new Map([["n-0", event(1200, "pending")], ["n-1", event(1200)]]);
+  const { attention, recent } = await show(orders, refunds, { openCases: 1 });
+  assert.match(attention, /48\+ pending orders/);
+  assert.match(attention, /href="\/dashboard\/sales\/n-49"/);
+  assert.doesNotMatch(attention, /to fulfill|href="\/dashboard\/sales\/n-[01]"/);
+  assert.match(recent, /On hold/);
+  assert.match(recent, /Fully refunded/);
+});
+
+test("Workshop keeps ordinary fulfillment prompts if only another shop has a Case", async () => {
+  const result = await one(row(), null, { readCases: shop => shop === "another" ? 1 : 0 });
+  assert.match(result.attention, /1 order to fulfill/);
+  assert.match(result.recent, /To ship/);
+  assert.doesNotMatch(result.attention, /open case|pending order/);
 });

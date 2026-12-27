@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { useToast } from "@/components/Toast";
 import { useDialogFocus } from "@/lib/dialogFocus";
@@ -9,6 +10,7 @@ import { useOutsidePress } from "@/hooks/useOutsidePress";
 import { ChevronDown, MoreHorizontal } from "@/components/icons";
 
 type Props = {
+  viewerId: string | null;
   targetUserId: string;
   targetName: string;
   initialBlocked?: boolean;
@@ -35,7 +37,7 @@ const MENU_WIDTH = 264;
 const MENU_MARGIN = 8;
 const MENU_MIN_SPACE = 240;
 
-export default function BlockReportButton({ targetUserId, targetName, initialBlocked = false, targetType, targetId, afterBlockHref, appearance = "icon" }: Props) {
+export default function BlockReportButton({ viewerId, targetUserId, targetName, initialBlocked = false, targetType, targetId, afterBlockHref, appearance = "icon" }: Props) {
   const router = useRouter();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
@@ -52,6 +54,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   }, [status]);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
+  const attached = useRef(false);
   const [menuPos, setMenuPos] = useState<{
     top?: number;
     bottom?: number;
@@ -80,7 +83,9 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   useDialogFocus(open, dialogRef, handleClose);
 
   useEffect(() => {
+    attached.current = true;
     setMounted(true);
+    return () => { attached.current = false; };
   }, []);
 
   useEffect(() => {
@@ -165,6 +170,9 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       handleClose();
       // Cached search suggestions may name this person; let them reload.
       window.dispatchEvent(new Event("grainline:blocks-changed"));
+      // A completed block still invalidates cached results. Its page may
+      // have gone away before the server confirmed it.
+      if (!attached.current) return;
       let unblockUsed = false;
       toast(nowBlocked ? `Blocked ${targetName}` : `Unblocked ${targetName}`, "success", nowBlocked ? {
         action: {
@@ -209,7 +217,12 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   }
 
   async function updateBlock(nextBlocked: boolean) {
-    const res = await fetch(`/api/users/${targetUserId}/block`, { method: nextBlocked ? "POST" : "DELETE" });
+    if (!viewerId) throw new Error("Refresh before changing blocked users.");
+    const res = await fetch(`/api/users/${targetUserId}/block`, {
+      method: nextBlocked ? "POST" : "DELETE",
+      redirect: "error",
+      headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
+    });
     if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not update block settings."));
     const result: { ok?: unknown; blocked?: unknown } = await res.json();
     if (result.ok !== true || result.blocked !== nextBlocked) {
@@ -223,9 +236,11 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     setStatus("loading");
     setError(null);
     try {
+      if (!viewerId) throw new Error("Refresh before reporting.");
       const res = await fetch(`/api/users/${targetUserId}/report`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        redirect: "error",
+        headers: { "Content-Type": "application/json", [RENDERED_ACCOUNT_HEADER]: viewerId },
         body: JSON.stringify({ reason: reportReason, details: reportDetails || undefined, ...(targetType ? { targetType } : {}), ...(targetId ? { targetId } : {}) }),
       });
       if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not submit report."));
@@ -233,6 +248,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       if (result?.ok !== true) {
         throw new Error("Couldn't confirm your report. Check with support before sending again.");
       }
+      if (!attached.current) return;
       // Sent: start the next report fresh. A failed send keeps the draft.
       setReportReason("SPAM");
       setReportDetails("");

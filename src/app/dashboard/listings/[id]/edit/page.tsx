@@ -56,6 +56,7 @@ import {
   listingOwnerActionState,
   listingOwnerAiReviewContext,
   listingOwnerEditor,
+  readListingOwnerEditor,
   listingOwnerTransition,
   updateListingOwnerContent,
 } from "@/lib/listingOwnerAccess";
@@ -64,7 +65,8 @@ import { withDbUserContext } from "@/lib/dbUserContext";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
-type SaveResult = { ok: boolean; error?: string };
+type SaveResult = { ok: boolean; error?: string; savedRevisions?: string[] };
+type EditContext = { status: ListingStatus; listingType: ListingType; mutationId: string; issuedAt: number; revision: string };
 
 function queueCheckoutSessionExpiryForListing(listingId: string, sellerId: string, source: string) {
   after(() =>
@@ -180,17 +182,39 @@ function parsePhotoManifestField(
 // compare-and-set, which closes the gap between that read and the write.
 function editorRevision(listing: NonNullable<Awaited<ReturnType<typeof listingOwnerEditor>>>) {
   const { stockQuantity: _quantity, updatedAt: _timestamp, ...content } = listing;
+  // The last sale or a restock changes availability, not the maker's edits.
+  if (content.listingType === "IN_STOCK" && content.status === ListingStatus.SOLD_OUT) {
+    content.status = ListingStatus.ACTIVE;
+  }
   return createHash("sha256").update(JSON.stringify(content)).digest("hex");
 }
 
 async function updateListing(
   listingId: string,
-  stockContext: { listingType: ListingType; mutationId: string; issuedAt: number; revision: string },
-  _prev: unknown,
+  stockContext: EditContext,
+  previous: unknown,
   formData: FormData
 ): Promise<SaveResult> {
   "use server";
 
+  // A refresh can race another editor. Previous form state can only narrow
+  // the bound revision check, never replace it or grant access to a new row.
+  const savedRevisions = previous && typeof previous === "object" && "savedRevisions" in previous
+    && Array.isArray(previous.savedRevisions) && previous.savedRevisions.length <= 2
+    && previous.savedRevisions.every(value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value))
+    ? previous.savedRevisions : undefined;
+  if (savedRevisions && !savedRevisions.includes(stockContext.revision)) {
+    return { ok: false, savedRevisions, error: staleEditMessage };
+  }
+  const result = await saveListing(listingId, stockContext, formData);
+  // Validation errors replace useActionState as well. Keep the guard until
+  // the next committed save supplies its own revision or redirects.
+  return savedRevisions && !result.savedRevisions ? { ...result, savedRevisions: [stockContext.revision] } : result;
+}
+
+const staleEditMessage = "This listing changed since you opened it. Copy your edits, then refresh to review the newer version.";
+
+async function saveListing(listingId: string, stockContext: EditContext, formData: FormData): Promise<SaveResult> {
   const { userId } = await auth();
   if (!userId) return { ok: false, error: "Not signed in" };
   const { success: rlOk } = await safeRateLimit(listingMutationRatelimit, userId);
@@ -284,8 +308,13 @@ async function updateListing(
   const blockReason = listingEditBlockReason(listing);
   if (blockReason) return { ok: false, error: blockReason };
 
-  if (editorRevision(listing) !== stockContext.revision) {
-    return { ok: false, error: "This listing changed since you opened it. Copy your edits, then refresh to review the newer version." };
+  // Converting the listing type is an inventory mutation, unlike a content save.
+  const changingType = listingType !== stockContext.listingType;
+  if (
+    editorRevision(listing) !== stockContext.revision ||
+    (changingType && listing.status !== stockContext.status)
+  ) {
+    return { ok: false, error: staleEditMessage };
   }
 
   const photoManifest = parsePhotoManifestField(formData.get("photoManifestJson"), listing.photos, userId);
@@ -338,7 +367,9 @@ async function updateListing(
   // photos route used to flip status mid-edit). The seller controls
   // when review runs by clicking Save. Bypassing review by skipping
   // Save isn't possible because Save is the only way to commit edits.
+  const wantsPublish = formData.get("publish") === "true";
   let updatedListing: {
+    savedEditor: Awaited<ReturnType<typeof listingOwnerEditor>>;
     title: string;
     updatedAt: Date;
     requiresReview: boolean;
@@ -416,7 +447,12 @@ async function updateListing(
 
       if (modeMutation) await recordListingStockMutation(tx, modeMutation, { listingType, stockQuantity });
 
-      return updated;
+      // Capture generated photo and option IDs under the same row lock. A
+      // post-publication read could already contain somebody else's edits.
+      const savedEditor = wantsPublish && !updated.requiresReview
+        ? await readListingOwnerEditor(tx, listingId)
+        : null;
+      return { ...updated, savedEditor };
     });
     if (updatedListing.requiresReview && listing.status === ListingStatus.ACTIVE) {
       queueCheckoutSessionExpiryForListing(listingId, listing.sellerId, "listing_edit_pending_review");
@@ -565,7 +601,6 @@ async function updateListing(
   // that need the publish flow to transition to ACTIVE). For ACTIVE/SOLD_OUT
   // source listings the Save branch above already runs AI re-review, so no
   // Publish button is shown on those statuses.
-  const wantsPublish = formData.get("publish") === "true";
   if (wantsPublish && !updatedListing.requiresReview && (
     listing.status === ListingStatus.DRAFT ||
     listing.status === ListingStatus.HIDDEN ||
@@ -574,11 +609,25 @@ async function updateListing(
     // Another tab can save a new draft before publication reads the listing.
     const { publishListingAction } = await import("@/app/seller/[id]/shop/actions");
     const publishResult = await publishListingAction(listingId, updatedListing.updatedAt.getTime());
-    if ("error" in publishResult) {
-      return { ok: false, error: publishResult.error };
-    }
-    if (publishResult.warning) {
-      return { ok: false, error: publishResult.warning };
+    const error = "error" in publishResult ? publishResult.error : publishResult.warning;
+    if (error) {
+      // The save committed. Refresh the bound action and stock controls,
+      // leaving ActionForm mounted to restore edits made during the request.
+      const saved = updatedListing.savedEditor;
+      if (!saved) return { ok: false, error };
+      const expected = "error" in publishResult
+        ? saved
+        : { ...saved, status: publishResult.status, rejectionReason: null };
+      const savedRevisions = [editorRevision(expected)];
+      // Photo descriptions are best-effort after activation. Allow just the
+      // reviewed fill or the original photos, never an arbitrary later edit.
+      if ("photoFills" in publishResult && publishResult.photoFills?.length) {
+        const fills = new Map(publishResult.photoFills.map(fill => [fill.id, fill.altText]));
+        const photos = saved.photos.map(p => ({ ...p, altText: fills.get(p.id) ?? p.altText }));
+        savedRevisions.push(editorRevision({ ...expected, photos }));
+      }
+      revalidatePath(`/dashboard/listings/${listingId}/edit`);
+      return { ok: false, error, savedRevisions };
     }
   }
 
@@ -710,7 +759,11 @@ export default async function EditListingPage(props: {
       )}
 
       <ActionForm action={updateListing.bind(null, id, {
-        listingType: listing.listingType, mutationId: randomUUID(), issuedAt: Date.now(), revision: editorRevision(listing),
+        status: listing.status,
+        listingType: listing.listingType,
+        mutationId: randomUUID(),
+        issuedAt: Date.now(),
+        revision: editorRevision(listing),
       })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
         {/* Section order intentionally mirrors the create-listing page:
             Title, Description, Meta, Materials, Product dimensions, Price,
@@ -844,6 +897,7 @@ export default async function EditListingPage(props: {
           <h2 className="text-lg font-semibold">Photos</h2>
 
           <EditPhotoGrid
+            key={canPublishFromEdit ? "unpublished" : "published"}
             photos={listing.photos.map((p) => ({ id: p.id, url: p.url, originalUrl: p.originalUrl, altText: p.altText }))}
             maxPhotos={10}
           />

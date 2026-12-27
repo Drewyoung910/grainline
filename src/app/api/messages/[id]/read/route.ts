@@ -1,3 +1,4 @@
+import { renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 import { auth } from "@clerk/nextjs/server";
 import {
   getActorConversation,
@@ -21,6 +22,11 @@ export async function POST(
   const { id } = await params;
   const { userId } = await auth();
   if (!userId) return privateJson({ ok: false }, { status: 401 });
+
+  // Either participant could now be signed in to this conversation.
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ ok: false, error: "Refresh before marking this conversation read." }, { status: 409 });
+  }
 
   let me: Awaited<ReturnType<typeof ensureUserByClerkId>>;
   try {

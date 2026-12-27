@@ -202,3 +202,24 @@ test("a canonical-slug redirect with status remains viewer-specific and temporar
     });
   }
 });
+
+test("empty shop filters clear together while preserving the selected sort", async () => {
+  for (const owner of [false, true]) {
+    for (const filters of [{ tag: "oak" }, { category: "DECOR", tag: "oak", status: "DRAFT" }]) {
+      const { html } = await renderShop({ ...filters, sort: "popular", page: "3" }, { owner });
+      assert.match(html, /No pieces match these filters/);
+      assert.match(html, /href="\/seller\/oak\/shop\?sort=popular"[^>]*>View all listings/);
+      assert.doesNotMatch(html, /Create a listing|No pieces listed yet/);
+    }
+  }
+});
+
+test("the first-listing prompt is reserved for a genuinely empty owner shop", async () => {
+  assert.match((await renderShop({}, { owner: true })).html, /Create a listing/);
+  assert.match((await renderShop({})).html, /No pieces listed yet/);
+  for (const owner of [false, true]) {
+    const { html } = await renderShop({}, { total: 1, owner });
+    assert.match(html, /results changed/);
+    assert.doesNotMatch(html, /Create a listing|No pieces listed yet/);
+  }
+});

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
+import * as privateResponse from "../src/lib/privateResponse.ts";
+import * as originGuard from "../src/lib/requestOriginGuard.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { normalizeFormLineBreaks, normalizeUserText, sanitizeText } from "../src/lib/sanitize.ts";
 import { htmlToText } from "../src/lib/emailText.ts";
@@ -70,6 +73,7 @@ function hooks() {
       for (const effect of effects) effect();
       return tree;
     },
+    unmount() { for (const slot of slots) slot?.cleanup?.(); },
     async settle() { await Promise.all(transitions); await flush(); },
   };
 }
@@ -153,7 +157,7 @@ function blockFixture(t, response, errorReader = async () => "Unavailable") {
   globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent: (event) => events.push(event.type), setTimeout: () => 1, clearTimeout() {} };
   globalThis.document = Object.assign(new EventTarget(), { body: {} });
   const requests = [];
-  globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(options.method); };
+  globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(options.method, url, options); };
   const h = hooks();
   const toasts = [];
   const navigations = [];
@@ -162,10 +166,11 @@ function blockFixture(t, response, errorReader = async () => "Unavailable") {
     react: h.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: (tree) => tree },
     "@/lib/dialogFocus": { useDialogFocus() {} },
     "@/lib/apiError": { readApiErrorMessage: errorReader },
+    "@/lib/renderedAccountPrecondition": renderedAccount,
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
     "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href), refresh() {} }) },
   }).default;
-  const props = { targetUserId: "fixture-user", targetName: "Fixture maker", afterBlockHref: "/browse" };
+  const props = { viewerId: "clerk-original", targetUserId: "fixture-user", targetName: "Fixture maker", afterBlockHref: "/browse" };
   const render = () => h.render(Button, props);
   render();
   let tree = render();
@@ -175,6 +180,84 @@ function blockFixture(t, response, errorReader = async () => "Unavailable") {
   assert.ok(block);
   return { ...h, block, render, requests, toasts, navigations, events };
 }
+
+function blockRouteFixture(t) {
+  const state = { actor: "original", writes: [], after: [] };
+  const route = loadWithStubs(source("src/app/api/users/[id]/block/route.ts"), {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-" + state.actor }) },
+    "@/lib/ensureUser": { ensureUser: async () => ({ id: state.actor }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "@/lib/privateResponse": privateResponse,
+    "@/lib/requestOriginGuard": originGuard,
+    "@/lib/renderedAccountPrecondition": renderedAccount,
+    "@/lib/blockMutationAccess": {
+      async createUserBlock(me, target) { state.writes.push(["create", me, target]); return true; },
+      async deleteUserBlock(me, target) { state.writes.push(["delete", me, target]); return 1; },
+    },
+    "next/server": { after: (callback) => state.after.push(callback) },
+  });
+  const button = blockFixture(t, (method, url, options) =>
+    route[method](new Request(new URL(url, "https://example.invalid"), options), {
+      params: Promise.resolve({ id: "fixture-user" }),
+    }));
+  return { state, button };
+}
+
+test("an old block menu cannot block or expire checkouts for a different account", async (t) => {
+  const { state, button } = blockRouteFixture(t);
+  state.actor = "third";
+  await button.block.props.onClick();
+  assert.deepEqual(state.writes, []);
+  assert.equal(state.after.length, 0);
+  assert.deepEqual(button.toasts, []);
+  assert.deepEqual(button.navigations, []);
+});
+
+test("a block that finishes after leaving the old page cannot redirect or show its toast", async (t) => {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  const button = blockFixture(t, () => pending);
+  const result = button.block.props.onClick();
+  button.unmount();
+  resolve(Response.json({ ok: true, blocked: true }));
+  await result;
+  assert.deepEqual(button.navigations, []);
+  assert.deepEqual(button.toasts, []);
+  assert.deepEqual(button.events, ["grainline:blocks-changed"]);
+});
+
+test("Unblock still works after navigation but never removes another account's block", async (t) => {
+  for (const actor of ["original", "third"]) {
+    const { state, button } = blockRouteFixture(t);
+    await button.block.props.onClick();
+    assert.deepEqual(button.navigations, ["/browse"]);
+    button.unmount();
+    state.actor = actor;
+    button.toasts[0][2].action.onClick();
+    await flush();
+    const expected = [["create", "original", "fixture-user"]];
+    if (actor === "original") expected.push(["delete", "original", "fixture-user"]);
+    assert.deepEqual(state.writes, expected);
+    assert.equal(state.after.length, 1);
+    assert.equal(button.toasts[1][1], actor === "original" ? "success" : "error");
+  }
+});
+
+test("blocked account settings refuse a stale viewer before removing a block", async () => {
+  const writes = [];
+  const { unblockUser } = loadWithStubs(source("src/app/account/blocked/actions.ts"), {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-current" }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "current" }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "@/lib/blockMutationAccess": { deleteUserBlock: async (...args) => writes.push(args) },
+    "next/cache": { revalidatePath: (path) => writes.push(path) },
+  });
+  assert.equal((await unblockUser("target", "previous")).ok, false);
+  assert.equal((await unblockUser("target")).ok, false);
+  assert.deepEqual(writes, []);
+  assert.equal((await unblockUser("target", "current")).ok, true);
+  assert.deepEqual(writes, [["current", "target"], "/account/blocked"]);
+});
 
 test("dismissing a report consumes the outside click without trapping later input", (t) => {
   const f = blockFixture(t, () => { throw new Error("should not write"); });
@@ -224,6 +307,7 @@ test("report double clicks send once and leave the dialog open until confirmatio
   const first = send.props.onClick();
   const second = send.props.onClick();
   assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].headers[renderedAccount.RENDERED_ACCOUNT_HEADER], "clerk-original");
   nodes(f.render()).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
   assert.equal(nodes(f.render()).some((node) => node.props?.role === "dialog"), true);
   resolve({ ok: true, json: async () => ({ ok: true }) });
@@ -616,7 +700,11 @@ const messageEmail = loadWithStubs(source("src/lib/email.ts"), {
 
 async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }, maker = null) {
   const actor = { id: "actor", name: "Person", banned: false, deletedAt: null };
+  const other = { id: "other", name: "Other" };
+  const people = new Map([["clerk-fixture", actor], ["clerk-other", other]]);
   const state = {
+    clerkId: "clerk-fixture",
+    rateChecks: [],
     allowed: true,
     deferred: [],
     deliveries: [],
@@ -678,30 +766,36 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
       sellerParticipantConversationListingTarget: async (...args) => { state.listing = args; return null; },
     },
     "react/jsx-runtime": { ...jsx, jsx: (type, props, key) => ({ type, props, key }) },
-    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: state.clerkId }) },
     "next/navigation": { redirect: (href) => { throw new Error(`REDIRECT:${href}`); } },
     "next/cache": { revalidatePath: (...args) => state.refreshes.push(args) },
-    "@/lib/userIdentityAccess": { userClerkGate: async () => actor, userClerkActor: async () => state.signedIn ? actor : null },
+    "@/lib/userIdentityAccess": {
+      userClerkGate: async (_db, id) => people.get(id) ?? null,
+      userClerkActor: async (_db, id) => state.signedIn ? people.get(id) ?? null : null,
+    },
     "@/lib/conversationMessageAuthority": {
       enqueueActorConversationMessageEmail: (_actor, messageId, email) => {
         state.rendered = email;
         state.emailSource = messageId;
         return state.emailJob;
       },
-      sendActorOrdinaryMessage: async (_actor, _thread, { body }) => {
+      sendActorOrdinaryMessage: async (sender, _thread, { body }) => {
         state.sends.push(body);
-        return { messageId: "sent", recipientId: "other" };
+        return { messageId: "sent", recipientId: sender === actor.id ? other.id : actor.id };
       },
       getActorConversation: async () => ({ id: "thread", userAId: "actor", userBId: "other", contextListingId: null }),
       listLatestActorMessages: async () => [],
       setActorConversationArchived: async (...args) => { state.writes.push(args); return state.writable; },
     },
-    "@/lib/userRelationshipAccess": { userConversationParticipants: async () => [actor, { id: "other", name: "Other" }] },
+    "@/lib/userRelationshipAccess": { userConversationParticipants: async () => [actor, other] },
     "@/lib/blockAccess": { userBlockPairIsBlocked: async () => false },
     "@/lib/messageRecipientState": { messagingUnavailableReason: () => null },
     "@/lib/sellerProfileParticipantAccess": { sellerConversationParticipantCards: async () => maker ? [maker] : [] },
     "@/components/ThreadCustomOrderButton": { default: "thread-request" },
-    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: state.allowed }) },
+    "@/lib/ratelimit": { safeRateLimit: async (_limiter, id) => {
+      state.rateChecks.push(id);
+      return { success: state.allowed };
+    } },
     "@/lib/messageInboxNavigation": {
       messageInboxReturnPath: (returnTo) => returnTo || "/messages",
       messageInboxActionPath: (returnTo, archived) => `${returnTo}${archived ? "&tab=archived" : ""}`,
@@ -742,6 +836,24 @@ test("multipart messages count each textarea newline once before checking and sa
   assert.equal((await f.send(null, submitted)).ok, true);
   assert.deepEqual(f.sends, [body]);
 });
+
+for (const action of ["send", "archiveAction", "unarchiveAction"]) {
+  test(`a stale thread cannot run ${action} as the other participant`, async () => {
+    const f = await serverArchiveFixture();
+    const form = new FormData();
+    if (action === "send") form.set("body", "😀\n".repeat(100) + "x".repeat(1800));
+    const submitted = await new Response(form).formData();
+    if (action === "send") assert.equal(codePointLength(submitted.get("body")), 2100);
+    f.state.clerkId = "clerk-other";
+    const result = await f[action](null, submitted);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /account changed.*refresh/i);
+    assert.deepEqual(f.rateChecks, []);
+    assert.deepEqual(f.sends, []);
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.refreshes, []);
+  });
+}
 
 test("ordinary messages save visible plain text and keep the original ampersand", async () => {
   const f = await serverArchiveFixture();
@@ -1045,20 +1157,26 @@ function desktopInbox(t) {
   };
   globalThis.fetch = async () => Response.json(page);
   const controls = loadWithStubs(source("src/components/MessageInboxControls.tsx"));
+  const viewer = { user: { id: "original-viewer" } };
+  const account = loadWithStubs(source("src/lib/renderedAccountPrecondition.ts"));
   const Rail = loadWithStubs(source("src/components/ConversationRail.tsx"), {
     react: { ...h.react, useLayoutEffect: h.react.useEffect, useCallback(fn, deps) {
       const memo = h.react.useRef(null);
       if (!memo.current || deps.some((value, i) => value !== memo.current.deps[i])) memo.current = { fn, deps };
       return memo.current.fn;
     } },
-    "react/jsx-runtime": jsx,
+    "react/jsx-runtime": { ...jsx, jsx: (type, props, key) => ({ type, props, key }) },
+    "@clerk/nextjs": { useUser: () => viewer },
+    "@/lib/renderedAccountPrecondition": account,
+    "@/components/ConversationListItem": { default: "row" },
     "next/navigation": { usePathname: () => location.pathname, useRouter: () => router, useSearchParams: () => location.searchParams },
     "@/lib/messageInboxNavigation": navigation, "@/lib/messageInboxPage": { parseConversationRailPage },
     "@/components/MessageInboxControls": { ...controls, default: "controls" },
   }).default;
   const results = { focus() { document.activeElement = this; } };
   const render = () => h.render(() => {
-    const tree = nodes(Rail());
+    const root = Rail();
+    const tree = nodes(typeof root.type === "function" ? root.type(root.props) : root);
     const box = tree.find(n => n.props["aria-busy"] !== undefined);
     if (box.props.ref) box.props.ref.current = results;
     const retry = tree.find(n => n.type === "button" && n.props.children === "Try again");
@@ -1078,8 +1196,61 @@ function desktopInbox(t) {
   };
   render();
   render();
-  return { load, press, render, results, page };
+  return { load, press, render, results, page, viewer, Rail, header: account.RENDERED_ACCOUNT_HEADER };
 }
+
+test("inbox rails send the rendered viewer and reset on account changes", async t => {
+  const f = desktopInbox(t);
+  let request;
+  globalThis.fetch = async (url, options) => {
+    request = { url, ...options };
+    return Response.json(f.page);
+  };
+  await f.load();
+  assert.equal(request.headers?.[f.header], "original-viewer");
+  assert.equal(request.redirect, "error");
+  assert.doesNotMatch(request.url, /original-viewer/);
+  assert.equal(f.Rail().key, "original-viewer");
+  f.viewer.user = { id: "next-viewer" };
+  assert.equal(f.Rail().key, "next-viewer");
+  f.viewer.user = null;
+  assert.equal(typeof f.Rail().type, "string");
+});
+
+test("access refusals clear private rows and counts, but transient failures preserve the same page", async t => {
+  const f = desktopInbox(t);
+  f.page.unreadTotal = 4;
+  const ok = globalThis.fetch;
+  for (const status of [503, 429, 401, 403, 409]) {
+    globalThis.fetch = ok;
+    window.dispatchEvent(new Event("focus"));
+    assert.ok((await f.load()).some(n => n.type === "row"));
+    globalThis.fetch = async () => new Response(null, { status });
+    window.dispatchEvent(new Event("focus"));
+    const tree = await f.load();
+    const keep = status === 503 || status === 429;
+    assert.equal(tree.some(n => n.type === "row"), keep, String(status));
+    assert.equal(tree.find(n => n.type === "controls").props.unreadTotal, keep ? 4 : 0);
+    assert.equal(tree.some(n => n.props.children === "Older conversations"), keep);
+  }
+});
+
+test("superseded replies cannot hide a refreshed page or refill a refused rail", async t => {
+  const f = desktopInbox(t);
+  await f.load();
+  for (const latestOk of [true, false]) {
+    let resolve;
+    globalThis.fetch = () => new Promise(done => { resolve = done; });
+    window.dispatchEvent(new Event("focus"));
+    const denied = () => new Response(null, { status: 409 });
+    globalThis.fetch = async () => latestOk ? Response.json(f.page) : denied();
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    resolve(latestOk ? denied() : Response.json(f.page));
+    await flush();
+    assert.equal(f.render().some(n => n.type === "row"), latestOk);
+  }
+});
 
 test("keyboard paging lands on the new inbox results without moving focus on filter edits", async t => {
   const f = desktopInbox(t);
@@ -1114,4 +1285,48 @@ test("a successful inbox retry returns focus only while the reader is still on T
     f.render();
     assert.equal(document.activeElement, action === "reply" ? reply : f.results, action);
   }
+});
+
+test("starting a conversation requires the account that reviewed the recipient and listing", async () => {
+  let viewer = "buyer";
+  let banned = false;
+  const calls = [];
+  const { default: NewConversation } = loadWithStubs(source("src/app/messages/new/page.tsx"), {
+    "react/jsx-runtime": jsx,
+    "@clerk/nextjs/server": { auth: async () => ({ userId: viewer }) },
+    "next/navigation": { redirect: url => { throw new Error("redirect " + url); } },
+    "@/components/ActionForm": { default: "start-form" },
+    "@/lib/messageInputState": { messageRouteId },
+    "@/lib/userIdentityAccess": { userClerkGate: async (_, id) => ({ id: "local-" + id, banned }) },
+    "@/lib/userRelationshipAccess": { userRelationshipTargetState: async () => ({ id: "maker" }) },
+    "@/lib/blockAccess": { userBlockPairIsBlocked: async () => false },
+    "@/lib/conversationStartState": { canStartConversationWith: () => true },
+    "@/lib/sellerProfilePublicAccess": {
+      sellerParticipantConversationListingTarget: async () => ({ id: "table", title: "Table" }),
+    },
+    "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
+    "@/lib/ratelimit": { safeRateLimit: async (_, id) => {
+      calls.push(["rate", id]);
+      return { success: true };
+    } },
+    "@/lib/conversationStartAccess": { startConversationForUser: async (...args) => {
+      calls.push(["start", ...args]);
+      return { ok: true, conversationId: "thread" };
+    } },
+  });
+  const tree = await NewConversation({ searchParams: Promise.resolve({ to: "maker", listing: "table" }) });
+  const submit = nodes(tree).find(node => node.type === "start-form").props.action;
+  viewer = "other";
+  const stale = await submit();
+  assert.equal(stale.ok, false);
+  assert.match(stale.error, /account changed/i);
+  viewer = null;
+  assert.match((await submit()).error, /sign in/i);
+  viewer = "buyer";
+  banned = true;
+  assert.match((await submit()).error, /not available/i);
+  assert.deepEqual(calls, []);
+  banned = false;
+  await assert.rejects(submit, /redirect \/messages\/thread\?listing=table/);
+  assert.deepEqual(calls, [["rate", "local-buyer"], ["start", "local-buyer", "maker", "table"]]);
 });

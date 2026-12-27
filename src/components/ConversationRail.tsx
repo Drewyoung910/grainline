@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { useUser } from "@clerk/nextjs";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import MessageInboxControls, { messageInboxHref, type MessageInboxTab } from "@/components/MessageInboxControls";
@@ -15,6 +17,11 @@ const REFRESH_AFTER_SEND_MS = 500;
 // a conversation never blanks it, and it refreshes when the thread changes,
 // after sending and when the tab regains focus.
 export default function ConversationRail() {
+  const { user } = useUser();
+  return user ? <ViewerRail key={user.id} viewerId={user.id} /> : <div aria-hidden="true" className="hidden lg:block" />;
+}
+
+function ViewerRail({ viewerId }: { viewerId: string }) {
   const pathname = usePathname();
   const searchQuery = useSearchParams().toString();
   const router = useRouter();
@@ -62,7 +69,15 @@ export default function ConversationRail() {
       const params = new URL(inboxReturnPath, window.location.origin).searchParams;
       params.delete("workspace");
       const suffix = params.toString();
-      const res = await fetch(`/api/messages/inbox${suffix ? `?${suffix}` : ""}`, { cache: "no-store", signal: controller.signal });
+      const res = await fetch(`/api/messages/inbox${suffix ? `?${suffix}` : ""}`, {
+        cache: "no-store",
+        signal: controller.signal,
+        redirect: "error",
+        headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
+      });
+      if (controller.signal.aborted) return;
+      // Retain same-page data across transient failures only.
+      if ([401, 403, 409].includes(res.status)) setPage(null);
       if (!res.ok) throw new Error(`Inbox failed (${res.status})`);
       const data: unknown = await res.json();
       if (controller.signal.aborted) return;
@@ -74,7 +89,7 @@ export default function ConversationRail() {
     } catch {
       if (!controller.signal.aborted) setFailedPath(inboxReturnPath);
     }
-  }, [contextReady, inboxReturnPath]);
+  }, [contextReady, inboxReturnPath, viewerId]);
 
   React.useEffect(() => {
     const delay = query ? 220 : 0;

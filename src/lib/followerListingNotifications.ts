@@ -39,7 +39,8 @@ export async function fanOutListingToFollowers({
   );
   if (!publicListing) return;
   const sellerUserId = publicListing.seller.userId;
-  const sellerDisplay = publicListing.seller.displayName ?? sellerDisplayName ?? "A maker you follow";
+  const shopName = publicListing.seller.displayName ?? sellerDisplayName;
+  const sellerDisplay = shopName ?? "A maker you follow";
   const listingPath = publicListingPath(publicListing.id, publicListing.title);
   const listingUrl = `${EMAIL_APP_URL}${listingPath}`;
   const listingPrice = formatCurrencyCents(publicListing.priceCents, publicListing.currency);
@@ -92,6 +93,7 @@ export async function fanOutListingToFollowers({
       const email = renderNewListingFromFollowedMakerEmail({
         to: recipient.email,
         makerName: sellerDisplay,
+        namedShop: Boolean(shopName),
         listingTitle: publicListing.title,
         listingPrice,
         listingUrl,

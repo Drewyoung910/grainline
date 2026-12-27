@@ -732,6 +732,8 @@ export default async function ListingPage({
               </Link>
               {meId && !isOwnListing && sellerUserId && (
                 <BlockReportButton
+                  key={JSON.stringify([userId, sellerUserId, listing.id])}
+                  viewerId={userId}
                   targetUserId={sellerUserId}
                   targetName={listing.seller.displayName ?? "this maker"}
                   targetType="LISTING"
@@ -895,9 +897,11 @@ export default async function ListingPage({
         listingId={listingId}
         listingTitle={listing.title}
         meId={meId}
+        viewerId={userId}
         sellerName={sellerName}
         sellerAvatarUrl={sellerAvatar}
         viewerIsSeller={viewerIsSeller}
+        viewerIsStaff={!!me && me.role !== "USER"}
         initialSort={sortKey}
         initialPage={reviewPage}
         sellerPreview={isPreview && viewerIsSeller}

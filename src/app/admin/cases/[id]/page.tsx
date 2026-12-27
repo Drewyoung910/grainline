@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { staffReviewNavigation, type StaffReviewParams } from "@/lib/staffReviewNavigation";
 import CaseResolutionPanel from "@/components/CaseResolutionPanel";
+import CaseThreadActivity from "@/components/CaseThreadActivity";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
@@ -261,104 +262,106 @@ export default async function AdminCaseDetailPage({
       </Section>
 
       {/* Message thread */}
-      <Section id="case-thread" title="Case Thread">
-        <CaseMessageHistoryStart
-          baseHref={threadHref}
-          isHistoricalPage={caseMessageHistory.isHistoricalPage}
-          messageCount={caseMessageHistory.messages.length}
-        />
-        {caseMessageHistory.messages.length === 0 ? (
-          caseMessageHistory.isHistoricalPage ? (
-            <p className="text-sm text-neutral-500">No older messages found.</p>
-          ) : (
-            <CaseInitialSummary description={caseRecord.description} />
-          )
-        ) : (
-          <ul className="divide-y divide-neutral-100 -my-1">
-            {caseMessageHistory.messages.map((msg) => {
-              const label = caseMessageAuthorLabel({
-                authorKind: msg.authorKind,
-                authorId: msg.authorId,
-                buyerId: caseRecord.buyerId,
-                sellerId: caseRecord.sellerId,
-              });
-              return (
-                <li
-                    key={msg.id}
-                    id={!caseMessageHistory.isHistoricalPage && msg === caseMessageHistory.messages.at(-1) ? "case-latest-message" : undefined}
-                    className="scroll-mt-28 py-3 space-y-1"
-                  >
-                  <div className="flex items-center gap-2 text-xs text-neutral-500">
-                    <span
-                      className={`font-medium ${
-                        label === "Grainline Staff"
-                          ? "text-purple-700"
-                          : label === "Buyer"
-                          ? "text-neutral-800"
-                          : "text-neutral-700"
-                      }`}
-                    >
-                      {label}
-                    </span>
-                    <span>·</span>
-                    <span>{msg.createdAt.toLocaleString("en-US")}</span>
-                  </div>
-                  <p className="text-sm text-neutral-800 whitespace-pre-wrap">{msg.body}</p>
-                  <CaseMessageAttachments
-                    caseId={caseRecord.id}
-                    attachments={msg.attachments}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <CaseMessageHistoryNav
-          anchor="#case-thread"
-          baseHref={threadHref}
-          olderCursor={caseMessageHistory.olderCursor}
-          isHistoricalPage={caseMessageHistory.isHistoricalPage}
-        />
-
-        {isActive && !caseMessageHistory.isHistoricalPage && (
-          <div className="mt-4 border-t border-neutral-100 pt-4">
-            <p className="text-xs font-medium text-neutral-500 mb-2">
-              Reply as Grainline Staff
-            </p>
-            <p className="mb-3 text-sm text-neutral-700">
-              The buyer and maker can both see this reply and its attachments. Keep
-              internal payment details private.
-              {caseRecord.status === "UNDER_REVIEW"
-                ? " They cannot reply here during review. Direct questions to support."
-                : null}
-            </p>
-            <CaseReplyBox
-              key={caseRecord.id}
-              threadHref={threadHref}
-              caseId={caseRecord.id}
-              attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
-            />
-          </div>
-        )}
-      </Section>
-
-      {/* Resolution */}
-      {isActive && !caseMessageHistory.isHistoricalPage && (
-        <Section title="Resolve Case">
-          <p className="text-sm text-neutral-600 mb-4">
-            Resolving will close the case. Full and partial refunds are processed immediately via
-            Stripe.
-          </p>
-          <CaseResolutionPanel
-            queueHref={queueHref}
-            caseId={caseRecord.id}
-            currency={currency}
-            orderTotalCents={orderTotalCents(caseRecord.order)}
-            restorableItems={restorableRefundItems}
-            canRestoreStock={canRestoreRefundStock}
+      <CaseThreadActivity key={`${caseRecord.id}:${caseMessageHistory.isHistoricalPage}`}>
+        <Section id="case-thread" title="Case Thread">
+          <CaseMessageHistoryStart
+            baseHref={threadHref}
+            isHistoricalPage={caseMessageHistory.isHistoricalPage}
+            messageCount={caseMessageHistory.messages.length}
           />
+          {caseMessageHistory.messages.length === 0 ? (
+            caseMessageHistory.isHistoricalPage ? (
+              <p className="text-sm text-neutral-500">No older messages found.</p>
+            ) : (
+              <CaseInitialSummary description={caseRecord.description} />
+            )
+          ) : (
+            <ul className="divide-y divide-neutral-100 -my-1">
+              {caseMessageHistory.messages.map((msg) => {
+                const label = caseMessageAuthorLabel({
+                  authorKind: msg.authorKind,
+                  authorId: msg.authorId,
+                  buyerId: caseRecord.buyerId,
+                  sellerId: caseRecord.sellerId,
+                });
+                return (
+                  <li
+                      key={msg.id}
+                      id={!caseMessageHistory.isHistoricalPage && msg === caseMessageHistory.messages.at(-1) ? "case-latest-message" : undefined}
+                      className="scroll-mt-28 py-3 space-y-1"
+                    >
+                    <div className="flex items-center gap-2 text-xs text-neutral-500">
+                      <span
+                        className={`font-medium ${
+                          label === "Grainline Staff"
+                            ? "text-purple-700"
+                            : label === "Buyer"
+                            ? "text-neutral-800"
+                            : "text-neutral-700"
+                        }`}
+                      >
+                        {label}
+                      </span>
+                      <span>·</span>
+                      <span>{msg.createdAt.toLocaleString("en-US")}</span>
+                    </div>
+                    <p className="text-sm text-neutral-800 whitespace-pre-wrap">{msg.body}</p>
+                    <CaseMessageAttachments
+                      caseId={caseRecord.id}
+                      attachments={msg.attachments}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <CaseMessageHistoryNav
+            anchor="#case-thread"
+            baseHref={threadHref}
+            olderCursor={caseMessageHistory.olderCursor}
+            isHistoricalPage={caseMessageHistory.isHistoricalPage}
+          />
+
+          {isActive && !caseMessageHistory.isHistoricalPage && (
+            <div className="mt-4 border-t border-neutral-100 pt-4">
+              <p className="text-xs font-medium text-neutral-500 mb-2">
+                Reply as Grainline Staff
+              </p>
+              <p className="mb-3 text-sm text-neutral-700">
+                The buyer and maker can both see this reply and its attachments. Keep
+                internal payment details private.
+                {caseRecord.status === "UNDER_REVIEW"
+                  ? " They cannot reply here during review. Direct questions to support."
+                  : null}
+              </p>
+              <CaseReplyBox
+                key={caseRecord.id}
+                threadHref={threadHref}
+                caseId={caseRecord.id}
+                attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
+              />
+            </div>
+          )}
         </Section>
-      )}
+
+        {/* Resolution */}
+        {isActive && !caseMessageHistory.isHistoricalPage && (
+          <Section title="Resolve Case">
+            <p className="text-sm text-neutral-600 mb-4">
+              Resolving will close the case. Full and partial refunds are processed immediately via
+              Stripe.
+            </p>
+            <CaseResolutionPanel
+              queueHref={queueHref}
+              caseId={caseRecord.id}
+              currency={currency}
+              orderTotalCents={orderTotalCents(caseRecord.order)}
+              restorableItems={restorableRefundItems}
+              canRestoreStock={canRestoreRefundStock}
+            />
+          </Section>
+        )}
+      </CaseThreadActivity>
 
       {/* Resolution summary (if resolved) */}
       {!isActive && caseRecord.resolution && (

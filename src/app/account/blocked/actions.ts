@@ -8,6 +8,7 @@ import { deleteUserBlock } from "@/lib/blockMutationAccess";
 
 export async function unblockUser(
   blockedId: string,
+  renderedUserId: string,
   _prevState?: unknown,
   _formData?: FormData,
 ): Promise<{ ok: boolean; error?: string }> {
@@ -19,6 +20,9 @@ export async function unblockUser(
   }
 
   const me = await ensureUserByClerkId(userId);
+  if (renderedUserId !== me.id) {
+    return { ok: false, error: "Your account changed. Refresh before unblocking." };
+  }
 
   await deleteUserBlock(me.id, blockedId);
 

@@ -1,3 +1,4 @@
+import { checkoutAccountConflict } from "@/lib/checkoutRequest";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import {
@@ -68,6 +69,9 @@ export async function GET(req: Request) {
         { error: "Sign in required" },
         { status: HTTP_STATUS.UNAUTHORIZED },
       );
+
+    const accountConflict = checkoutAccountConflict(req, userId);
+    if (accountConflict) return accountConflict;
 
     // The cart asks this on every load, so it must not spend checkout attempts
     // or look up finished sessions at Stripe.

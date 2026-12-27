@@ -545,6 +545,8 @@ async function SellerPublicContent({
             {meId && meId !== sellerUserId && (
               <span className="ml-auto">
                 <BlockReportButton
+                  key={JSON.stringify([userId, sellerUserId, seller.id])}
+                  viewerId={userId}
                   targetUserId={sellerUserId}
                   targetName={seller.displayName ?? "this maker"}
                   targetType="SELLER_PROFILE"

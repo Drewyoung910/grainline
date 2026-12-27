@@ -544,6 +544,73 @@ function unfinishedCart(id, state, count = 2) {
 }
 
 for (const state of ["open", "expired"]) {
+  test("shop-specific checkout status keeps the earlier payment separate – " + state, async () => {
+    const r = await receiptFixture("same", {
+      override: id => unfinishedCart(id, state),
+      readOrders: recorded,
+    });
+    assert.deepEqual(r.reads, [["cs_other"]]);
+    assert.match(r.text, /1\s+payment\s+confirmed/);
+    assert.match(r.text, /CENTS:50000/);
+    assert.doesNotMatch(r.text, /CENTS:10000|CENTS:60000|No completed payment was found for this attempt/);
+    assert.match(r.text, state === "open" ? /One shop’s checkout is still open/ : /One shop’s checkout has expired/);
+    assert.match(r.text, /No payment was confirmed for that shop/);
+    assert.match(r.text, /confirms payment for 1 of 2 shops/);
+    assert.ok(!nodes(r.tree).some(n => n.type === "processing-refresh" || n.props?.href === "/cart"));
+  });
+}
+
+test("visible receipt totals require recorded orders even when a shop has been paid", async () => {
+  const r = await receiptFixture("same", {
+    override: id => unfinishedCart(id, "expired"),
+    readOrders: () => [],
+  });
+  assert.deepEqual(r.reads, [["cs_other"], ["cs_other"]]);
+  assert.match(r.text, /1\s+payment\s+confirmed/);
+  assert.doesNotMatch(r.text, /Amounts shown|CENTS:|has been paid/);
+  assert.ok(nodes(r.tree).some(n => n.type === "processing-refresh"));
+});
+
+test("confirmed shop coverage never assumes how an omitted checkout ended", async () => {
+  const r = await receiptFixture("same", {
+    partial: "1", override: id => directSession(id, false, 3),
+  });
+  assert.deepEqual(r.lookups, []);
+  assert.deepEqual(r.reads, [["cs_primary", "cs_other"]]);
+  assert.match(r.text, /confirms payment for 2 of 3 shops/);
+  assert.match(r.text, /CENTS:60000/);
+  assert.match(r.text, /Amounts shown cover only/);
+  assert.doesNotMatch(r.text, /unpaid|expired|processing|pay the remaining/i);
+  assert.ok(!nodes(r.tree).some(n => n.type === "processing-refresh" || n.props?.href === "/cart"));
+});
+
+test("partial receipts cannot imply an uncounted shop still needs payment", async () => {
+  const r = await receiptFixture("same", { extras: "", override: id => directSession(id) });
+  assert.deepEqual(r.reads, [["cs_primary"]]);
+  assert.match(r.text, /Check your orders before paying again/);
+  assert.doesNotMatch(r.text, /unpaid|expired|processing/i);
+  assert.ok(nodes(r.tree).some(n => n.props?.href === "/cart"));
+});
+
+test("unverified shop metadata cannot produce a count of confirmed shops", async () => {
+  for (const kind of ["legacy", "foreign", "mismatch", "malformed"]) {
+    const r = await receiptFixture("same", {
+      partial: "1",
+      override(id) {
+        if (kind === "legacy") return {};
+        const s = directSession(id, false, 3);
+        if (kind === "malformed") delete s.metadata.checkoutReservationId;
+        if (id === "cs_other" && kind === "foreign") s.metadata.buyerId = "other";
+        if (id === "cs_other" && kind === "mismatch") s.amount_total = 1;
+        return s;
+      },
+    });
+    assert.doesNotMatch(r.text, /confirms payment for .* shops/);
+    if (kind === "mismatch") assert.doesNotMatch(r.text, /Amounts shown|CENTS:/);
+  }
+});
+
+for (const state of ["open", "expired"]) {
   for (const kind of ["single", "no previous ID", "prior paid", "delayed", "foreign", "bad charge", "limited"]) {
     test("original cart status for " + state + " with " + kind, async () => {
       const single = kind === "single";

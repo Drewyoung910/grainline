@@ -1,5 +1,6 @@
 // src/app/api/messages/inbox/route.ts
 // The newest conversations for the desktop list beside an open thread.
+import { renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 import { auth } from "@clerk/nextjs/server";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { countActorUnreadMessages, listActorConversationInbox } from "@/lib/conversationMessageAuthority";
@@ -19,6 +20,9 @@ const SNIPPET_LENGTH = 120;
 export async function GET(request: Request) {
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Sign in required" }, { status: 401 });
+  if (!renderedAccountIsCurrent(request, userId)) {
+    return privateJson({ error: "Your account changed. Refresh to load your inbox." }, { status: 409 });
+  }
 
   const { success, reset } = await safeRateLimit(messageInboxRatelimit, userId);
   if (!success) return privateResponse(rateLimitResponse(reset, "Too many message reads."));

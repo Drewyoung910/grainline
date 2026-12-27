@@ -258,7 +258,7 @@ export async function POST(req: NextRequest) {
         await sendNewReviewEmail({
           sellerEmail: sellerRecipient.email,
           sellerName: sellerRecipient.name ?? "there",
-          buyerName: me.name ?? "A buyer",
+          buyerName: me.name ?? null,
           listingTitle: listing.title,
           rating: ratingX2 / 2,
           reviewPreview: truncateText(comment ?? "", 200),

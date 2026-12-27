@@ -198,7 +198,8 @@ describe("client async guardrails", () => {
     const authority = source("docs/rls-drafts/checkout-stock-reservation-authority.sql")
       .replace(/\s+/g, " ");
 
-    assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*cache: "no-store",\s*signal,?\s*\},?\s*\)/);
+    assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*cache: "no-store",\s*headers: checkoutViewerHeaders\(viewerId\),\s*signal,?\s*\},?\s*\)/);
+    assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume\?open=1",\s*\{\s*cache: "no-store",\s*headers: checkoutViewerHeaders\(viewerId\),\s*signal,?\s*\},?\s*\)/);
     assert.match(cartPage, /urlStep === "payment"[\s\S]*?resumeOpenCartCheckout\(controller\.signal\)/);
     assert.match(cartPage, /setShippingAddress\(data\.shippingAddress\)/);
     assert.match(cartPage, /setClientSecrets\(resumedSecrets\)/);

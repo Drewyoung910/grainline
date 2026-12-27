@@ -64,14 +64,15 @@ export default function AdminOrderActions({
   const [reviewState, reviewAction] = useActionState(markReviewed.bind(null, orderId), initialState);
   const [labelState, labelAction] = useActionState(recordLabelVoided.bind(null, orderId), initialState);
   const [noteState, noteAction] = useActionState(appendNote.bind(null, orderId), initialState);
-  const [refundState, refundAction] = useActionState(
+  const [refundState, refundAction] = useActionState<RefundReconciliationActionState, FormData>(
     reconcileAmbiguousOrderRefund.bind(null, orderId),
     initialState,
   );
-  const canRecordLabelVoided =
-    labelStatus === "PURCHASED" &&
+  const noLabelRetry =
     labelClawbackStatus !== "RETRY_PENDING" &&
     labelClawbackStatus !== "RETRYING";
+  const canRecordLabelVoided = labelStatus === "PURCHASED" && noLabelRetry;
+  const canMarkReviewed = noLabelRetry && labelClawbackStatus !== "MANUAL_REVIEW";
 
   useEffect(() => {
     if (noteState.ok) noteRef.current?.form?.reset();
@@ -79,6 +80,12 @@ export default function AdminOrderActions({
 
   return (
     <div className="space-y-5">
+      {/* A successful release can remove the claim form in this same refresh. */}
+      {reviewNeeded && refundState.checkoutReleaseNotice && (
+        <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          {refundState.checkoutReleaseNotice}
+        </p>
+      )}
       {canReconcileRefundClaim && refundClaimState && (
         <div className="space-y-3 rounded-lg border border-red-200 bg-red-50 p-4">
           <div>
@@ -115,12 +122,17 @@ export default function AdminOrderActions({
               className="w-full rounded-md border border-red-200 bg-white px-3 py-2 text-sm"
             />
             <SubmitButton>Inspect Stripe and reconcile exact claim</SubmitButton>
-            <ActionMessage state={refundState} />
+            {!refundState.checkoutReleaseNotice && <ActionMessage state={refundState} />}
           </form>
         </div>
       )}
 
-      {reviewNeeded && (
+      {reviewNeeded && !canMarkReviewed && (
+        <p className="text-sm text-amber-900">
+          This review must stay open while the shipping label cost is unresolved.
+        </p>
+      )}
+      {reviewNeeded && canMarkReviewed && (
         <div className="space-y-2">
           <p className="text-sm text-neutral-600">
             Once you have resolved the review note, mark this order as reviewed.

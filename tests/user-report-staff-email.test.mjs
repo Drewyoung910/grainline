@@ -4,13 +4,14 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 import { beforeBreadcrumb, beforeSend } from "../src/lib/sentryFilter.ts";
 
 const require = createRequire(import.meta.url);
 const path = "src/app/api/users/[id]/report/route.ts";
 
 // Actual route with isolated ports.
-async function report(reason, outcome = "accepted") {
+async function report(reason, outcome = "accepted", viewer = "clerk") {
   const state = { reports: 0, emails: [], alerts: [] };
   const crumb = beforeBreadcrumb({ category: "console", message: "provider details 555-0102" });
   let processEvent = (event) => event;
@@ -30,6 +31,7 @@ async function report(reason, outcome = "accepted") {
       captureException: (error, context) => state.alerts.push({ error: error.message, ...context }),
     },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@/lib/renderedAccountPrecondition": renderedAccount,
     "@/lib/userReportAccess": {
       USER_REPORT_TARGET_TYPES: [
         "LISTING",
@@ -79,12 +81,23 @@ async function report(reason, outcome = "accepted") {
   const response = await exports.POST(
     new Request("https://example.test/api/users/reported/report", {
       method: "POST",
+      headers: viewer ? { [renderedAccount.RENDERED_ACCOUNT_HEADER]: viewer } : {},
       body: JSON.stringify({ reason, details: "private report details" }),
     }),
     { params: Promise.resolve({ id: "reported" }) },
   );
   return { status: response.status, ...state };
 }
+
+test("a stale or missing viewer cannot send report details under the current account", async () => {
+  for (const viewer of ["another", null]) {
+    const result = await report("HARASSMENT", "accepted", viewer);
+    assert.equal(result.reports, 0);
+    assert.deepEqual(result.emails, []);
+    assert.deepEqual(result.alerts, []);
+    assert.equal(result.status, 409);
+  }
+});
 
 test("a harassment or inappropriate report emails abuse@ without its details", async () => {
   for (const reason of ["HARASSMENT", "INAPPROPRIATE"]) {

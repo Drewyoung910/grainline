@@ -135,8 +135,10 @@ async function SalesContent({
   // A maker can have a real order before finishing setup, because publishing only
   // needs Stripe. Show the setup panel only when Stripe is off and there is
   // nothing to fulfil.
-  const total = await countSellerOrders(me.id);
-  if (!sellerPrivate.onboardingComplete && !seller.chargesEnabled && total === 0) {
+  const setupTotal = !sellerPrivate.onboardingComplete && !seller.chargesEnabled
+    ? await countSellerOrders(me.id)
+    : null;
+  if (setupTotal === 0) {
     return (
       <main className="mx-auto max-w-4xl p-8 space-y-6">
         <header>
@@ -191,10 +193,10 @@ async function SalesContent({
     cursor: historyCursor?.boundary ?? null,
     direction: historyCursor?.direction ?? "older",
   } as const;
+  const groupTotal = groupCounts ? groupCounts[group] : (setupTotal ?? await countSellerOrders(me.id));
   const orderPage = groupCounts
     ? await readSellerOrderGroupPage({ ...pageInput, group })
     : await readSellerOrderSummaryPage(pageInput);
-  const groupTotal = groupCounts ? groupCounts[group] : total;
   const totalPages = Math.max(1, Math.ceil(groupTotal / PAGE_SIZE));
   const orders = orderPage.rows;
   if (historyCursor && (page > totalPages || (groupTotal > 0 && orders.length === 0))) {

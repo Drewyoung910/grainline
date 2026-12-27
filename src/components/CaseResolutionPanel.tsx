@@ -1,6 +1,7 @@
 // src/components/CaseResolutionPanel.tsx
 "use client";
 import type { StaffReviewHref } from "@/lib/staffReviewNavigation";
+import { useCaseThread } from "@/components/CaseThreadActivity";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
@@ -21,7 +22,9 @@ export default function CaseResolutionPanel({
   canRestoreStock?: boolean;
 }) {
   const router = useRouter();
+  const { activity, change, hint } = useCaseThread();
   const [loading, setLoading] = useState(false);
+  const blocked = loading || activity !== "idle";
   const [error, setError] = useState<string | null>(null);
   const [showPartial, setShowPartial] = useState(false);
   const [partialAmount, setPartialAmount] = useState("");
@@ -46,7 +49,11 @@ export default function CaseResolutionPanel({
     } else {
       confirmation = "Dismiss this case in the seller's favor without a refund? This resolves the case.";
     }
-    if (!window.confirm(confirmation)) return;
+    if (!change(["idle"], "decision")) return;
+    if (!window.confirm(confirmation)) {
+      change(["decision"], "idle");
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -74,6 +81,7 @@ export default function CaseResolutionPanel({
     } catch {
       setError("Network error. Check your connection and try again.");
     } finally {
+      change(["decision"], "idle");
       setLoading(false);
     }
   }
@@ -114,27 +122,28 @@ export default function CaseResolutionPanel({
       <div className="flex flex-wrap gap-2">
         <button
           onClick={() => resolve("REFUND_FULL")}
-          disabled={loading}
+          disabled={blocked}
           className="btn btn-danger btn-sm"
         >
           Full Refund
         </button>
         <button
           onClick={() => setShowPartial((v) => !v)}
-          disabled={loading}
+          disabled={blocked}
           className="btn btn-warning btn-sm"
         >
           Partial Refund
         </button>
         <button
           onClick={() => resolve("DISMISSED")}
-          disabled={loading}
+          disabled={blocked}
           className="btn btn-success btn-sm"
         >
           Dismiss in Seller&apos;s Favor
         </button>
       </div>
 
+      {hint && <p role="status" className="text-sm text-neutral-700">{hint}</p>}
       {showPartial && (
         <form onSubmit={handlePartialSubmit} className="space-y-3">
           <div className="flex items-center gap-2">
@@ -153,7 +162,7 @@ export default function CaseResolutionPanel({
                 setError(null);
               }}
               className="w-28 rounded-md border border-neutral-200 px-2 py-1 text-sm"
-              disabled={loading}
+              disabled={blocked}
             />
           </div>
 
@@ -187,7 +196,7 @@ export default function CaseResolutionPanel({
                       }}
                       placeholder="0"
                       className="w-20 rounded-md border border-neutral-200 bg-white px-2 py-1 text-sm"
-                      disabled={loading}
+                      disabled={blocked}
                     />
                   </label>
                 ))}
@@ -197,7 +206,7 @@ export default function CaseResolutionPanel({
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={blocked}
             className="btn btn-warning-solid btn-sm"
           >
             {loading ? "Processing…" : "Issue partial refund"}

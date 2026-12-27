@@ -46,6 +46,24 @@ describe("names with an ampersand or apostrophe", () => {
     );
   });
 
+  it("identifies the shop before a staff-like alias on fresh follower notices", async () => {
+    const { htmlToText } = await import("../src/lib/emailText.ts");
+    const shop = { to: "buyer@example.test", makerName: "Grainline Staff", namedShop: true };
+    const listing = email.renderNewListingFromFollowedMakerEmail({
+      ...shop, listingTitle: "Desk", listingPrice: "$80", listingUrl: "https://example.test/listing/desk",
+    });
+    const update = email.renderSellerBroadcastEmail({ ...shop, message: "Shop hours" });
+    assert.equal(listing.subject, "New listing from the shop Grainline Staff on Grainline");
+    assert.equal(update.subject, "Update from the shop Grainline Staff on Grainline");
+    for (const mail of [listing, update]) {
+      assert.match(htmlToText(mail.html), /The shop Grainline Staff/);
+      assert.equal(mail.to, shop.to);
+    }
+    const escaped = email.renderSellerBroadcastEmail({ ...shop, makerName: stored, message: "Shop hours" });
+    assert.equal(escaped.subject, "Update from the shop O'Brien & Daughters on Grainline");
+    assert.match(escaped.html, /O&#039;Brien &amp; Daughters/);
+  });
+
   it("does not show a literal &amp; in the body", () => {
     const { html } = email.renderBackInStockEmail({
       buyer: { email: "a@example.com" },
@@ -90,6 +108,25 @@ describe("order confirmation address and pickup", () => {
     assert.match(html, /Bea Buyer, 1 Main St, Apt 4B, Round Rock, TX 78664/);
     assert.match(html, /we confirmed your order/);
     assert.doesNotMatch(html, /is being prepared/);
+  });
+
+  it("distinguishes a late first confirmation from a current checkout estimate", () => {
+    const render = (recordedAt, isPickup = false) => email.renderOrderConfirmedBuyerEmail({
+      order,
+      buyer: { email: "a@example.com" },
+      seller: { displayName: "Shop" },
+      items,
+      isPickup,
+      recordedAt,
+    }).html;
+    const onTime = new Date("2026-12-01T23:59:59.999Z");
+    const late = new Date("2026-12-02T00:00:00.000Z");
+    assert.match(render(onTime), /Estimated delivery:/);
+    assert.match(render(late), /Original estimate:/);
+    assert.doesNotMatch(render(late), /Estimated delivery:/);
+    assert.doesNotMatch(render(late, true), /Estimated delivery:|Original estimate:/);
+    // Structured v1 omits the initial-render timestamp and retains its original label.
+    assert.match(render(undefined), /Estimated delivery:/);
   });
 
   it("does not describe a pickup order as shipping, to the buyer or the maker", () => {
@@ -270,5 +307,39 @@ describe("refund after a checkout we could not complete", () => {
       orderId: "order-1",
     });
     assert.match(subject, /Refund started/);
+  });
+});
+
+describe("first-render sender labels", () => {
+  const recipient = {
+    recipientEmail: "reader@example.test", caseLink: "https://example.test/dashboard/orders/abc123",
+    orderId: "abc123", messageSnippet: "private text", senderName: "Grainline Staff",
+  };
+
+  it("distinguishes participants from staff even with identical display names", async () => {
+    const { htmlToText } = await import("../src/lib/emailText.ts");
+    for (const participantRole of ["maker", "buyer"]) {
+      const mail = email.renderCaseMessageEmail({ ...recipient, participantRole });
+      assert.equal(mail.subject, "New message in your case (Order #ABC123)");
+      assert.ok(htmlToText(mail.html).includes("the " + participantRole + " Grainline Staff"));
+      assert.doesNotMatch(mail.html, /private text/);
+      assert.match(mail.html, /orders\/abc123#case-thread/);
+    }
+    const staff = email.renderCaseMessageEmail({ ...recipient, fromStaff: true });
+    assert.equal(staff.subject, "Grainline Staff sent a message in your case (Order #ABC123)");
+  });
+
+  it("labels the custom request buyer without putting their name in the subject", async () => {
+    const { htmlToText } = await import("../src/lib/emailText.ts");
+    const mail = email.renderCustomOrderRequestEmail({
+      seller: { email: "maker@example.test" }, buyerName: "Oak &amp; Iron <Staff>",
+      description: "private design", conversationId: "thread",
+    });
+    assert.equal(mail.subject, "New custom order request");
+    assert.equal(mail.to, "maker@example.test");
+    assert.ok(htmlToText(mail.html).includes("the buyer Oak & Iron wants something made"));
+    assert.match(mail.html, /Oak &amp; Iron &lt;Staff&gt;/);
+    assert.doesNotMatch(mail.html, /private design/);
+    assert.match(mail.html, /\/messages\/thread/);
   });
 });

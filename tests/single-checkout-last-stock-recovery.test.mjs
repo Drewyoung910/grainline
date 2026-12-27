@@ -1,3 +1,4 @@
+import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -19,6 +20,7 @@ function singleResumeRouteFixture({
   const state = { listingReads: 0, privateReads: 0, blockReads: 0 };
   const path = "src/app/api/cart/checkout/single/resume/route.ts";
   const dependencies = {
+    "@/lib/checkoutRequest": checkoutRequest,
     "@clerk/nextjs/server": {
       auth: async () => ({ userId: "clerk-buyer" }),
     },
@@ -91,10 +93,11 @@ function singleResumeRouteFixture({
   );
   return {
     state,
-    get: () =>
+    get: (headers) =>
       exports.GET(
         new Request(
           `https://example.test/api/cart/checkout/single/resume?listingId=${expected.listingId}`,
+          { headers },
         ),
       ),
   };
@@ -349,6 +352,17 @@ describe("single-checkout last-stock recovery", () => {
         processingSessionId: null,
       },
     );
+  });
+
+  it("Buy Now resume rejects another viewer before opening an existing payment", async () => {
+    const open = singleResumeRouteFixture({ session });
+    const stale = await open.get(checkoutRequest.checkoutViewerHeaders("previous"));
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, "ACCOUNT_CHANGED");
+    assert.deepEqual(open.state, { listingReads: 0, privateReads: 0, blockReads: 0 });
+    const current = await open.get(checkoutRequest.checkoutViewerHeaders("clerk-buyer"));
+    assert.equal(current.status, 200);
+    assert.equal((await current.json()).sessionId, lock.sessionId);
   });
 
   it("returns terminal state before mutable listing gates but keeps every gate for open payment", async () => {

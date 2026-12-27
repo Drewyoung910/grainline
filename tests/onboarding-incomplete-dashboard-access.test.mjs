@@ -46,7 +46,8 @@ describe("onboarding-incomplete dashboard access", () => {
     const sales = source("src/app/dashboard/sales/page.tsx");
     assert.match(sales, /const seller = await sellerOwnerCore\(me\.id\)/);
     assert.match(sales, /const sellerPrivate = await sellerOwnerPrivateState\(me\.id, seller\.sellerProfileId\)/);
-    assert.match(sales, /if \(!sellerPrivate\.onboardingComplete && !seller\.chargesEnabled && total === 0\)/);
+    assert.match(sales, /const setupTotal = !sellerPrivate\.onboardingComplete && !seller\.chargesEnabled\s*\? await countSellerOrders\(me\.id\)\s*: null/);
+    assert.match(sales, /if \(setupTotal === 0\)/);
     assert.match(sales, /Connect Stripe to start accepting orders/);
 
     const salesDetail = source("src/app/dashboard/sales/[orderId]/page.tsx");

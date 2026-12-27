@@ -1,10 +1,11 @@
+import { caseThreadActivity } from "./helpers/case-thread-activity.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as apiError from "../src/lib/apiError.ts";
 
-function fixture(t, respond, actor = "buyer") {
+function fixture(t, respond, actor = "buyer", pendingClose = false, marked = false) {
   const hooks = [], requests = [], prompts = [];
   let i, refreshes = 0, accept = true;
   const original = globalThis.window;
@@ -15,6 +16,7 @@ function fixture(t, respond, actor = "buyer") {
     return respond(requests.length);
   });
   const Actions = loadWithStubs("src/components/CaseParticipantActions.tsx", {
+    "@/components/CaseThreadActivity": caseThreadActivity(),
     "@/lib/apiError": apiError,
     "next/navigation": { useRouter: () => ({ refresh: () => refreshes++ }) },
     react: {
@@ -28,7 +30,7 @@ function fixture(t, respond, actor = "buyer") {
   }).default;
   function render() {
     i = 0;
-    return Actions({ caseId: "case", actor, threadHref: actor === "buyer" ? "/dashboard/orders/order" : "/dashboard/sales/order", pendingClose: false, canMark: true, marked: false, canEscalate: true });
+    return Actions({ caseId: "case", actor, threadHref: actor === "buyer" ? "/dashboard/orders/order" : "/dashboard/sales/order", pendingClose, canMark: true, marked, canEscalate: true });
   }
   function buttons(node = render()) {
     if (Array.isArray(node)) return node.flatMap(buttons);
@@ -154,5 +156,45 @@ for (const [actor, path] of [["buyer", "orders"], ["seller", "sales"]]) {
     assert.ok(f.html().includes(`href="/dashboard/${path}/order" target="_blank" rel="noopener noreferrer"`));
     await original[1].onClick();
     assert.equal(f.requests.length, 1);
+  });
+}
+
+for (const actor of ["buyer", "seller"]) {
+  for (const [name, response] of [
+    ["conflict", () => Response.json({}, { status: 409 })],
+    ["lost response", () => { throw new Error("offline"); }],
+    ["unrelated acknowledgment", () => Response.json({ ...escalate, caseId: "other" })],
+    ["definite rejection", () => Response.json({ error: "Refused" }, { status: 403 })],
+  ]) {
+    test(actor + " pending objection keeps its deadline and help after " + name, async t => {
+      const f = fixture(t, response, actor, true, name === "conflict");
+      const send = f.buttons().at(-1);
+      await send.onClick();
+      assert.equal(f.requests[0].url, "/api/cases/case/escalate");
+      const html = f.html();
+      assert.match(html, /7 days of inactivity/);
+      assert.ok(html.includes('href="/support" target="_blank" rel="noopener noreferrer"'));
+      assert.match(html, /support request does not extend the deadline/i);
+      assert.doesNotMatch(html, /The case changed\.|sent to staff for review/);
+      if (name === "definite rejection") {
+        assert.equal(f.refreshes(), 0);
+        assert.match(html, /Refused/);
+        assert.ok(f.buttons().every(button => !button.disabled));
+      } else {
+        assert.equal(f.refreshes(), 1);
+        assert.match(html, /Refresh case/);
+        assert.doesNotMatch(html, /Mark Resolved|Escalate to Staff/);
+        await send.onClick();
+        assert.equal(f.requests.length, 1);
+      }
+    });
+  }
+
+  test(actor + " pending objection removes deadline and fallback on confirmed handoff", async t => {
+    const f = fixture(t, () => Response.json(escalate), actor, true, true);
+    assert.match(f.html(), /7 days of inactivity/);
+    await f.buttons()[0].onClick();
+    assert.match(f.html(), /Case sent to staff for review/);
+    assert.doesNotMatch(f.html(), /7 days of inactivity|href="\/support"/);
   });
 }

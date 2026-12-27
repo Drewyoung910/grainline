@@ -22,6 +22,7 @@ import {
   canRestoreAnonymousCartItem,
   clearAnonymousCart,
   readAnonymousCartItems,
+  tryReadAnonymousCartItems,
   updateAnonymousCartItem,
   writeAnonymousCartItems,
   type AnonymousCartItem,
@@ -37,6 +38,7 @@ import {
   addAnonymousCartItemWithStockFallback,
   mergeAnonymousCartItemsToAccount,
   remainingGuestLines,
+  sameGuestChoice,
 } from "@/lib/anonymousCartMerge";
 import { notifyCartUpdated } from "@/lib/cartEvents";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
@@ -312,6 +314,20 @@ async function mergeAnonymousCartIntoAccount(
 }> {
   let adjusted = false;
   const result = await mergeAnonymousCartItemsToAccount(items, async (item) => {
+    // A reply can arrive after unmount. Persist the uncertainty before sending,
+    // without saving an account identifier or overwriting a newer guest choice.
+    if (isStale()) throw new Error("Cart changed during restore.");
+    const current = readAnonymousCartItems();
+    const copy = current.find(row => sameGuestChoice(row, item));
+    if (!copy || copy.restorePending !== item.restorePending) {
+      return { ok: false, status: 409, error: "Your saved cart changed. Check it again." };
+    }
+    if (!copy.restorePending) {
+      copy.restorePending = true;
+      if (!writeAnonymousCartItems(current)) {
+        return { ok: false, status: 503, error: "We couldn't update the saved cart on this device." };
+      }
+    }
     const add = async (quantity: number) => {
       if (isStale()) throw new Error("Cart changed during restore.");
       const res = await fetch("/api/cart/add", {
@@ -336,6 +352,16 @@ async function mergeAnonymousCartIntoAccount(
       };
     };
     return addAnonymousCartItemWithStockFallback(item, async (quantity) => {
+      // A smaller quantity is a new request. While the first one waited,
+      // another tab could have discarded or replaced this pending choice.
+      if (quantity !== item.quantity && !readAnonymousCartItems().some(
+        row => row.restorePending && sameGuestChoice(row, item),
+      )) {
+        return {
+          ok: false, status: 409, error: "Your saved cart changed. Check it again.",
+          addable: null, inCart: 0, lineInCart: 0,
+        };
+      }
       const attempt = await add(quantity);
       return {
         ok: attempt.res.ok,
@@ -485,7 +511,7 @@ async function rollbackCheckoutSessions(
   };
 }
 
-type RestoreFailure = { message: string; retry: AnonymousCartItem[] };
+type RestoreFailure = { message: string; retry: AnonymousCartItem[]; review?: boolean };
 
 function CartPage({ viewerId }: { viewerId: string | null }) {
   const searchParams = useSearchParams();
@@ -772,6 +798,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     try {
       const res = await fetch("/api/cart/checkout/resume", {
         cache: "no-store",
+        headers: checkoutViewerHeaders(viewerId),
         signal,
       });
       if (generation !== resumeGenerationRef.current) return "aborted";
@@ -878,6 +905,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       const signal = checkoutSignal("standard", lifetime);
       const res = await fetch("/api/cart/checkout/resume?open=1", {
         cache: "no-store",
+        headers: checkoutViewerHeaders(viewerId),
         signal,
       });
       if (signal?.aborted) throw signal.reason;
@@ -1073,7 +1101,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
-  async function load(mode: "refresh" | "restore" = "refresh", retry?: AnonymousCartItem[]) {
+  async function load(mode: "refresh" | "restore" | "discard" = "refresh", retry?: AnonymousCartItem[]) {
     if (!routeActiveRef.current) return;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
@@ -1109,23 +1137,30 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       // Only a fresh account read after the attempt can confirm a lost reply.
       // Retire that exact browser copy or a remount could undo a later removal.
       let cleanupWarning: string | null = null;
-      function reconcile(saved: AnonymousCartItem[], account: CartItem[], phase: "before" | "after") {
+      function reconcile(saved: AnonymousCartItem[], account: CartItem[], phase: "before" | "after" | "resume" | "discard") {
         if (!Array.isArray(account)) throw new Error("We couldn't verify your cart.");
         const present = new Map(account.map(item => [
           anonymousCartLineKey(item.listing.id, item.selectedVariantOptionIds), item.quantity,
         ] as const));
-        const current = readAnonymousCartItems();
+        const current = phase === "discard" ? tryReadAnonymousCartItems() : readAnonymousCartItems();
+        if (!current) throw new Error("We couldn't read your saved cart. Try discarding the items again.");
         const local = new Map(current.map(item => [item.lineKey, item]));
         const missing: AnonymousCartItem[] = [];
         const confirmed = new Set<AnonymousCartItem>();
-        // Adding a sibling option refreshes this display limit for every option.
-        const selection = (row: AnonymousCartItem) => JSON.stringify({ ...row.snapshot, maxQuantity: undefined });
         for (const item of saved) {
           const copy = local.get(item.lineKey);
-          if (!copy || copy.addedAt !== item.addedAt || copy.quantity !== item.quantity
-            || selection(copy) !== selection(item)) continue;
-          if (!present.has(item.lineKey)) {
-            missing.push(item);
+          if (!copy || !sameGuestChoice(copy, item)) continue;
+          if ((phase === "resume" || phase === "discard") && !copy.restorePending) continue;
+          if (phase === "discard") {
+            confirmed.add(copy);
+          } else if (!present.has(item.lineKey)) {
+            missing.push(copy);
+          } else if (phase === "resume" && viewerId) {
+            // The account already has this option. Never POST it a second time.
+            if (present.get(item.lineKey) !== item.quantity) {
+              cleanupWarning = "Some quantities changed to match your account cart. Check them before paying.";
+            }
+            confirmed.add(copy);
           } else if (phase === "after" && viewerId && item.addedAt > 0
             && present.get(item.lineKey) === item.quantity) {
             confirmed.add(copy);
@@ -1141,13 +1176,41 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       const previous = pendingRestoreRef.current;
       const requested = previous?.retry ?? retry;
-      const toRestore = requested ? reconcile(requested, data.items, "after").missing : anonymousItems;
-      if (previous) {
-        pendingRestoreRef.current = toRestore.length ? { ...previous, retry: toRestore } : null;
-        if (mode === "refresh" || cleanupWarning) setError(pendingRestoreRef.current ?? cleanupWarning);
+      if (mode === "discard") {
+        if (previous?.review && retry) {
+          reconcile(retry, data.items, "discard");
+          pendingRestoreRef.current = cleanupWarning
+            ? { ...previous, message: "We couldn't discard the saved items. Try again." }
+            : null;
+        }
+        setItems(data.items);
+        setError(pendingRestoreRef.current);
+        return;
+      }
+      // If a restore was interrupted, an absent row can mean either an unsent
+      // draft or a deliberate removal on another device. Only the buyer knows.
+      const resumed = mode === "restore" && !requested ? anonymousItems.filter(item => item.restorePending) : [];
+      const waiting = resumed.length ? reconcile(resumed, data.items, "resume").missing : [];
+      const toRestore = requested
+        ? reconcile(requested, data.items, previous?.review ? "resume" : "after").missing
+        : anonymousItems.filter(item => !item.restorePending);
+      function pending(lines: AnonymousCartItem[], message: string): RestoreFailure | null {
+        if (waiting.length) return {
+          message: [message, cleanupWarning, "These items are saved on this device but missing from your account cart."].filter(Boolean).join(" "),
+          retry: [...waiting, ...lines], review: true,
+        };
+        return lines.length ? { message, retry: lines } : null;
+      }
+      if (previous || waiting.length || cleanupWarning) {
+        pendingRestoreRef.current = previous
+          ? (toRestore.length ? { ...previous, retry: toRestore } : null)
+          : pending([], "");
+        if (mode === "refresh" || cleanupWarning || waiting.length || (previous?.review && !retry)) {
+          setError(pendingRestoreRef.current ?? cleanupWarning);
+        }
       }
       // Refreshing after removal or payment must never add that line back.
-      if (mode === "restore" && toRestore.length > 0) {
+      if (mode === "restore" && toRestore.length > 0 && (!previous?.review || retry)) {
         const mergeResult = await mergeAnonymousCartIntoAccount(viewerId, toRestore, isStale);
         // A restore already sent may have committed even after this load
         // became obsolete. Notify counts, but don't overwrite the new page.
@@ -1157,9 +1220,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         if (isStale()) return;
         // Verification can itself fail. Keep only the uncertain lines from
         // this attempt, even if more items arrive in the browser meanwhile.
-        const message = mergeResult.errors[0] ?? "Saved cart items could not be restored right now.";
+        const adjustment = mergeResult.adjusted
+          ? "Some quantities changed to match available stock or your account cart. Check them before paying."
+          : "";
+        const notice = [...mergeResult.errors, adjustment].filter(Boolean).join(" ");
+        const message = notice || "Saved cart items could not be restored right now.";
         const uncertain = mergeResult.retryableFailure ? reconcile(mergeResult.remainingItems, data.items, "before").missing : [];
-        pendingRestoreRef.current = uncertain.length ? { message, retry: uncertain } : null;
+        pendingRestoreRef.current = pending(uncertain, notice || (uncertain.length ? message : ""));
         const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
         if (!refreshed.ok) {
           const data = await refreshed.json().catch(() => ({}));
@@ -1168,15 +1235,15 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         const refreshedData = await refreshed.json();
         if (isStale()) return;
         if (mergeResult.retryableFailure) {
-          const { missing: pending, confirmed } = reconcile(uncertain, refreshedData.items, "after");
-          pendingRestoreRef.current = pending.length ? { message, retry: pending } : null;
+          const { missing, confirmed } = reconcile(uncertain, refreshedData.items, "after");
           const verified = confirmed > 0 && confirmed === mergeResult.remainingItems.length
             && !mergeResult.rejectedCount && !mergeResult.adjusted;
+          pendingRestoreRef.current = pending(missing, verified ? "" : message);
           setError(pendingRestoreRef.current ?? cleanupWarning ?? (verified ? null : message));
-        } else if (mergeResult.rejectedCount > 0) {
-          setError(mergeResult.errors.join(" "));
-        } else if (mergeResult.adjusted) {
-          setError("Some quantities changed to match available stock or your account cart. Check them before paying.");
+        } else if (waiting.length) {
+          setError(pendingRestoreRef.current);
+        } else if (notice) {
+          setError(notice);
         }
         applyCheckoutAvailability(refreshedData);
         setItems(refreshedData.items || []);
@@ -1189,7 +1256,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       if (isStale()) return;
       const message = (e as Error).message || "Failed to load cart";
       const remaining = pendingRestoreRef.current?.retry ?? retry;
-      setError(remaining ? { message, retry: remaining } : message);
+      setError(remaining ? { ...pendingRestoreRef.current, message, retry: remaining } : message);
       setCartLoadFailed(!remaining);
     } finally {
       if (!isStale()) {
@@ -2184,11 +2251,24 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           {typeof error === "string" ? error : (
             <>
               {error.message}
+              {error.review && <ul className="my-2">
+                {error.retry.map(item => <li key={item.lineKey}>
+                  {item.quantity} × {item.snapshot.title} {item.snapshot.variantLabels?.join(", ")}
+                </li>)}
+              </ul>}
               {step === "review" && !heldCheckout && (
-                <button type="button" className="btn btn-secondary ml-2" disabled={cartBusy}
-                  onClick={() => void load("restore", error.retry)}>
-                  Try again
-                </button>
+                <>
+                  <button type="button" className="btn btn-secondary ml-2" disabled={cartBusy}
+                    onClick={() => void load("restore", error.retry)}>
+                    {error.review ? "Restore saved items" : "Try again"}
+                  </button>
+                  {error.review && (
+                    <button type="button" className="btn btn-secondary ml-2" disabled={cartBusy}
+                      onClick={() => void load("discard", error.retry)}>
+                      Discard saved items
+                    </button>
+                  )}
+                </>
               )}
             </>
           )}

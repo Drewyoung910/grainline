@@ -22,6 +22,8 @@ export type AnonymousCartItem = {
   quantity: number;
   selectedVariantOptionIds: string[];
   addedAt: number;
+  // A restore started, but this browser still has its original copy.
+  restorePending?: true;
   snapshot: AnonymousCartSnapshot;
 };
 
@@ -105,12 +107,17 @@ export function anonymousCartLineKey(listingId: string, selectedVariantOptionIds
 }
 
 export function readAnonymousCartItems(storage: CartStorage | null = getBrowserStorage()): AnonymousCartItem[] {
-  if (!storage) return [];
+  return tryReadAnonymousCartItems(storage) ?? [];
+}
+
+// A failed read cannot confirm that another tab already discarded the items.
+export function tryReadAnonymousCartItems(storage: CartStorage | null = getBrowserStorage()): AnonymousCartItem[] | null {
+  if (!storage) return null;
   try {
     const raw = storage.getItem(ANONYMOUS_CART_KEY);
-    if (!raw) return [];
+    if (raw === null) return [];
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return null;
     return parsed.flatMap((item): AnonymousCartItem[] => {
       if (!item || typeof item !== "object") return [];
       const data = item as Record<string, unknown>;
@@ -124,13 +131,14 @@ export function readAnonymousCartItems(storage: CartStorage | null = getBrowserS
         listingId,
         quantity: normalizeQuantity(data.quantity),
         selectedVariantOptionIds,
+        ...(data.restorePending === true ? { restorePending: true as const } : {}),
         // Legacy rows need a stable identity across the two reads of a restore.
         addedAt: Number.isFinite(Number(data.addedAt)) ? Number(data.addedAt) : 0,
         snapshot,
       }];
     }).slice(0, MAX_ANONYMOUS_CART_LINES);
   } catch {
-    return [];
+    return null;
   }
 }
 

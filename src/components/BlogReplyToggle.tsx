@@ -30,12 +30,14 @@ export default function BlogReplyToggle({
   replies,
   isSignedIn,
   meId,
+  viewerId,
 }: {
   slug: string;
   parentId: string;
   replies: Reply[];
   isSignedIn: boolean;
   meId?: string | null;
+  viewerId: string | null;
 }) {
   // Toggle state for adding a level-2 reply to this level-1 comment
   const [showingRoot, setShowingRoot] = React.useState(false);
@@ -76,6 +78,8 @@ export default function BlogReplyToggle({
                   {meId && meId !== r.authorId && (
                     <span className="ml-auto">
                       <BlockReportButton
+                        key={JSON.stringify([viewerId, r.authorId, r.id])}
+                        viewerId={viewerId}
                         targetUserId={r.authorId}
                         targetName={r.authorName ?? "this user"}
                         targetType="BLOG_COMMENT"
@@ -118,6 +122,8 @@ export default function BlogReplyToggle({
                           {meId && meId !== r3.authorId && (
                             <span className="ml-auto">
                               <BlockReportButton
+                                key={JSON.stringify([viewerId, r3.authorId, r3.id])}
+                                viewerId={viewerId}
                                 targetUserId={r3.authorId}
                                 targetName={r3.authorName ?? "this user"}
                                 targetType="BLOG_COMMENT"

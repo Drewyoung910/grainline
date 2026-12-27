@@ -14,6 +14,7 @@ import * as listingInput from "../src/lib/listingFormInput.ts";
 import * as stockMutation from "../src/lib/listingStockMutation.ts";
 import * as listingVariants from "../src/lib/listingVariants.ts";
 import * as variantState from "../src/lib/variantEditorState.ts";
+import { planPhotoAltTextBackfill } from "../src/lib/photoAltTextBackfillState.ts";
 import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -37,16 +38,23 @@ function formWith(fields) {
   return form;
 }
 
-async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, competingSave, renderOnly }) {
+async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, competingSave, renderOnly, generatedAlt }) {
   const statusWrites = [];
   const newer = {};
+  let refreshEditor = false;
   const contentUpdates = [];
   const reviewedTitles = [];
   let currentTitle = listing.title;
+  let currentPhotos = listing.photos;
   let currentStatus = listing.status;
   let currentUpdatedAt = listing.updatedAt;
   function saveOtherDraft() {
     currentTitle = "Unfinished sample";
+    currentUpdatedAt = new Date(currentUpdatedAt.getTime() + 1);
+  }
+  function changeStock(status, quantity) {
+    currentStatus = status;
+    currentStock = quantity;
     currentUpdatedAt = new Date(currentUpdatedAt.getTime() + 1);
   }
   const client = {
@@ -67,12 +75,16 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   const ownerState = () => ({
     ...listing,
     title: currentTitle,
+    photos: currentPhotos,
     status: currentStatus,
     stockQuantity: currentStock,
     updatedAt: currentUpdatedAt,
   });
   const ports = {
     "node:crypto": crypto,
+    "next/cache": { revalidatePath: path => {
+      if (path === `/dashboard/listings/${listing.id}/edit`) refreshEditor = true;
+    } },
     "@prisma/client": { ListingStatus },
     "@/components/CharCounter": loadWithStubs("src/components/CharCounter.tsx"),
     "next/navigation": {
@@ -95,6 +107,11 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     },
     "@/lib/listingOwnerAccess": {
       listingOwnerEditor: async () => ({ ...ownerState(), ...newer }),
+      readListingOwnerEditor: async (tx, id) => {
+        assert.equal(tx, client);
+        assert.equal(id, listing.id);
+        return ownerState();
+      },
       listingOwnerActionState: async () => ownerState(),
       listingOwnerAiReviewContext: async () => ({
         sellerProfileId: listing.sellerId,
@@ -143,19 +160,25 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     "@/lib/listingMaterials": listingMaterials,
     "@/lib/listingPackageInput": listingPackageInput,
     "@/lib/listingFormInput": listingInput,
-    "@/lib/listingStockMutation": { ...stockMutation, lockListingStock: async () => listing, ...stock },
+    "@/lib/listingStockMutation": { ...stockMutation, lockListingStock: async () => ownerState(), ...stock },
     "@/lib/listingVariants": listingVariants,
     "@/lib/money": money,
     "@/lib/sanitize": sanitize,
     "@/lib/categories": { CATEGORY_VALUES: [] },
     "@/lib/stockMutationState": { MAX_MANUAL_STOCK_QUANTITY: 9999 },
-    "@/lib/photoAltTextBackfill": { backfillEmptyAltTexts: async () => {} },
+    "@/lib/photoAltTextBackfillState": { planPhotoAltTextBackfill },
+    "@/lib/photoAltTextBackfill": {
+      backfillEmptyAltTexts: async () => {
+        if (generatedAlt) currentPhotos = currentPhotos.map(p => ({ ...p, altText: p.altText || generatedAlt }));
+      },
+    },
+    "@/lib/customOrderReadyLink": { sendCustomOrderReadyLink: async () => ({ messageDelivered: false }) },
     "@/lib/publicPaths": { publicListingPath: (id) => `/listing/${id}` },
     "@/lib/ai-review": {
       reviewListingWithAI: async ({ title }) => {
         reviewedTitles.push(title);
         if (competingSave === "during review") saveOtherDraft();
-        return { approved: aiApproved, flags: [], confidence: 0.99, reason: "", altTexts: [] };
+        return { approved: aiApproved, flags: [], confidence: 0.99, reason: "", altTexts: generatedAlt ? [generatedAlt] : [] };
       },
     },
   };
@@ -179,9 +202,19 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   });
   const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve(renderOnly ?? {}) });
   if (renderOnly) return tree;
-  const action = findNode(tree, node => typeof node.props?.action === "function").props.action;
+  const actionFor = rendered => findNode(rendered, node => typeof node.props?.action === "function").props.action;
+  let bound = actionFor(tree);
+  // Next re-renders the editor for this path and React preserves the
+  // useActionState result when swapping in the freshly bound action.
+  async function action(previous, form) {
+    if (refreshEditor) {
+      refreshEditor = false;
+      bound = actionFor(await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve({}) }));
+    }
+    return bound(previous, form);
+  }
   const field = name => renderToStaticMarkup(findNode(tree, node => node.props?.name === name));
-  return { tree, action, field, statusWrites, contentUpdates, reviewedTitles, newer };
+  return { tree, action, field, statusWrites, contentUpdates, reviewedTitles, newer, changeStock, saveOtherDraft };
 }
 
 const baseListing = {
@@ -654,6 +687,106 @@ test("an older listing edit still saves against the latest timestamp after a sto
   assert.equal(contentUpdates[0].expectedUpdatedAt.getTime(), 1);
 });
 
+for (const [event, before, after, quantity] of [
+  ["last piece sells", ListingStatus.ACTIVE, ListingStatus.SOLD_OUT, 0],
+  ["piece is restocked", ListingStatus.SOLD_OUT, ListingStatus.ACTIVE, 1],
+]) {
+  test(`the maker can save after the ${event} without overwriting inventory`, async () => {
+    const harness = await loadEditAction({ listing: { ...soldOutInStock, status: before, stockQuantity: 1 - quantity } });
+    harness.changeStock(after, quantity);
+    await assert.rejects(harness.action(null, formWith(inStockForm)), /redirect:.*saved=1/);
+    assert.equal(harness.contentUpdates.length, 1);
+    const [write] = harness.contentUpdates;
+    assert.equal(write.expectedStatus, after);
+    assert.equal(write.expectedUpdatedAt.getTime(), 1);
+    assert.equal(write.stockQuantity, null);
+    assert.equal(harness.statusWrites[0].data.status, after);
+  });
+}
+
+test("a sale never authorizes overwriting a competing edit or visibility change", async () => {
+  for (const change of [{ priceCents: 11000 }, { status: ListingStatus.HIDDEN }]) {
+    const harness = await loadEditAction({ listing: { ...soldOutInStock, status: ListingStatus.ACTIVE, stockQuantity: 1 } });
+    harness.changeStock(ListingStatus.SOLD_OUT, 0);
+    Object.assign(harness.newer, change);
+    const result = await harness.action(null, formWith(inStockForm));
+    assert.match(result.error, /changed since you opened/);
+    assert.deepEqual(harness.contentUpdates, []);
+  }
+});
+
+test("a sale still requires review before converting inventory to made-to-order", async () => {
+  const harness = await loadEditAction({
+    listing: { ...soldOutInStock, status: ListingStatus.ACTIVE, stockQuantity: 1 },
+    stock: { prepareListingStockMutation: async () => assert.fail("stale stock conversion") },
+  });
+  harness.changeStock(ListingStatus.SOLD_OUT, 0);
+  const result = await harness.action(null, formWith({
+    ...validForm, processingTimeMinDays: "3", processingTimeMaxDays: "8",
+  }));
+  assert.match(result.error, /changed since you opened/);
+  assert.deepEqual(harness.contentUpdates, []);
+});
+
+test("a published custom piece with a notification warning accepts further edits after photo descriptions are filled", async () => {
+  const harness = await loadEditAction({
+    listing: { ...draft, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" },
+    generatedAlt: "A walnut desk",
+  });
+  const warning = await harness.action(null, formWith(publishForm));
+  assert.match(warning.error, /live, but the buyer was not notified/);
+  assert.equal(harness.statusWrites[0].data.status, ListingStatus.ACTIVE);
+  const refreshed = [{ ...draft.photos[0], altText: "A walnut desk" }];
+  await assert.rejects(harness.action(warning, formWith({
+    ...inStockForm, photoManifestJson: JSON.stringify(refreshed),
+  })), /redirect:.*saved=1/);
+  assert.equal(harness.contentUpdates[1].expectedStatus, ListingStatus.ACTIVE);
+  assert.equal(harness.contentUpdates[1].photos[0].altText, "A walnut desk");
+  assert.equal(harness.contentUpdates[1].photos[0].id, draft.photos[0].id);
+});
+
+test("an automatic photo fill does not authorize overwriting a different photo description", async () => {
+  const harness = await loadEditAction({
+    listing: { ...draft, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" },
+    generatedAlt: "A walnut desk",
+  });
+  const warning = await harness.action(null, formWith(publishForm));
+  assert.match(warning.error, /buyer was not notified/);
+  harness.newer.photos = [{ ...draft.photos[0], altText: "An edit by another tab" }];
+  const result = await harness.action(warning, formWith(inStockForm));
+  assert.match(result.error, /changed since you opened/);
+  assert.equal(harness.contentUpdates.length, 1);
+});
+
+test("a refused publish preserves the saved draft revision through further edits and validation errors", async () => {
+  const harness = await loadEditAction({ listing: { ...draft, stockQuantity: 0 } });
+  const refused = await harness.action(null, formWith(publishForm));
+  assert.match(refused.error, /Add stock/);
+  assert.equal(harness.contentUpdates[0].title, publishForm.title);
+  const invalid = await harness.action(refused, formWith({ ...inStockForm, price: "" }));
+  assert.equal(invalid.ok, false);
+  assert.equal(harness.contentUpdates.length, 1);
+  const edited = { ...inStockForm, title: "Another edit", description: "Keep this draft" };
+  await assert.rejects(harness.action(invalid, formWith(edited)), /redirect:.*edit[?]saved=1/);
+  assert.equal(harness.contentUpdates.length, 2);
+  const second = harness.contentUpdates[1];
+  assert.equal(second.expectedUpdatedAt.getTime(), 1);
+  assert.equal(second.title, edited.title);
+  assert.equal(second.description, edited.description);
+  assert.equal(second.stockQuantity, null);
+  assert.deepEqual(harness.statusWrites, []);
+});
+
+test("a refused publish does not authorize a later save over a competing draft", async () => {
+  const harness = await loadEditAction({ listing: { ...draft, stockQuantity: 0 } });
+  const refused = await harness.action(null, formWith(publishForm));
+  assert.match(refused.error, /Add stock/);
+  harness.saveOtherDraft();
+  const result = await harness.action(refused, formWith(inStockForm));
+  assert.match(result.error, /changed since you opened/);
+  assert.equal(harness.contentUpdates.length, 1);
+});
+
 for (const competingSave of ["before publish read", "during review"]) {
   test(`a competing draft save ${competingSave} stops publication of the edited listing`, async () => {
     const harness = await loadEditAction({ listing: draft, competingSave });
@@ -662,6 +795,9 @@ for (const competingSave of ["before publish read", "during review"]) {
     assert.match(result.error, /changed/i);
     assert.equal(harness.contentUpdates.length, 1);
     assert.deepEqual(harness.reviewedTitles, competingSave === "during review" ? ["Finished desk"] : []);
+    const retry = await harness.action(result, formWith(inStockForm));
+    assert.match(retry.error, /changed since you opened/);
+    assert.equal(harness.contentUpdates.length, 1);
     assert.deepEqual(harness.statusWrites, []);
   });
 }

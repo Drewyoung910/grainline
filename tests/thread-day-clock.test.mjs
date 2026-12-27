@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 import * as messageBodies from "../src/lib/messageBodies.ts";
 import * as privateInput from "../src/lib/privateMessageAttachmentInput.ts";
 import * as staffPresentation from "../src/lib/staffThreadMessagePresentation.ts";
@@ -96,6 +97,7 @@ function fixture(t, now, zone = "America/Chicago") {
   const Thread = loadWithStubs(source("src/components/ThreadMessages.tsx"), {
     react: hooks, "react/jsx-runtime": jsx, "next/link": { default: "link" },
     "@/lib/inboxTime": inboxTime, "@/components/MessageTime": timeModule,
+    "@/lib/renderedAccountPrecondition": renderedAccount,
     "@/lib/messageBodies": messageBodies, "@/lib/staffThreadMessagePresentation": staffPresentation,
     "@/lib/privateMessageAttachmentInput": privateInput,
     "@/lib/avatarInitials": { avatarInitials: () => "M" }, "@/lib/urlValidation": { isTrustedMediaUrl: () => false },
@@ -134,7 +136,7 @@ function fixture(t, now, zone = "America/Chicago") {
   }
   const f = {
     timers, streams, requests,
-    thread: (initial, { liveUpdates = true, phase = "client", initialHasMoreBefore = false } = {}) => mount(Thread, { initial, convoId: "conversation-fixture", meId: "buyer", otherUser: { name: "Maker" }, liveUpdates, initialHasMoreBefore }, phase),
+    thread: (initial, { viewerId = "clerk-buyer", meId = "buyer", liveUpdates = true, phase = "client", initialHasMoreBefore = false } = {}) => mount(Thread, { initial, viewerId, convoId: "conversation-fixture", meId, otherUser: { name: "Maker" }, liveUpdates, initialHasMoreBefore }, phase),
     time: (date, phase = "client") => mount(timeModule.default, { date }, phase),
     advance(ms) {
       const target = Date.now() + ms;
@@ -583,4 +585,35 @@ test("the newest saved own custom request carries Sent until a newer reply repla
   h.props.reviewParticipants = [{ id: "buyer", authorLabel: "Buyer", align: "left" }];
   h.render();
   assert.deepEqual(sent(), []);
+});
+
+test("an old thread's late read result cannot resume its queue after remount", async t => {
+  const f = fixture(t, "2026-12-08T05:59:30Z");
+  const pending = [];
+  globalThis.fetch = (url, init) => new Promise(resolve => pending.push({ url, init, resolve }));
+  const emit = (id, extra = {}) => f.streams.at(-1).onmessage({ data: JSON.stringify({
+    type: "messages", messages: [{ ...initialMessage("2026-12-08T05:40:00Z", id), ...extra }],
+  }) });
+  const previous = f.thread([], { viewerId: "clerk-buyer" });
+  emit("a");
+  emit("b");
+  assert.equal(pending.length, 1);
+  previous.unmount();
+  assert.equal(pending[0].init.signal.aborted, true);
+  const current = f.thread([], { viewerId: "clerk-maker", meId: "maker" });
+  emit("c", { senderId: "buyer", recipientId: "maker" });
+  assert.equal(pending.length, 2);
+  pending[0].resolve(new Response());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending.length, 2, "abandoned reads must not be retried");
+  pending[1].resolve(new Response());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending[1].init.signal.aborted, false);
+  current.unmount();
+  for (const [i, expected] of ["clerk-buyer", "clerk-maker"].entries()) {
+    const { url, init } = pending[i];
+    assert.equal(url, "/api/messages/conversation-fixture/read");
+    assert.equal(init.redirect, "error");
+    assert.equal(new Headers(init.headers).get(renderedAccount.RENDERED_ACCOUNT_HEADER), expected);
+  }
 });

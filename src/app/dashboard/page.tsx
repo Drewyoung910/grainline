@@ -298,7 +298,7 @@ async function DashboardPageContent({
           <ul className="divide-y divide-neutral-100">
             {orderQueue.recent.map((order) => {
               const refund = orderQueue.refundOutcomes.get(order.id) ?? null;
-              const summary = workshopOrderSummary(order, refund);
+              const summary = workshopOrderSummary(order, refund, openCases);
               const item = order.items[0];
               const extraItems = order.itemCount - 1;
               return (

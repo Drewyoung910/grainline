@@ -66,6 +66,7 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
     off(event, listener) { this.handlers.set(event, (this.handlers.get(event) ?? []).filter(fn => fn !== listener)); return this; }
     once(event, callback) { const once = data => { this.off(event, once); callback(data); }; return this.on(event, once); }
     emit(event, data) { for (const fn of [...(this.handlers.get(event) ?? [])]) fn(data); }
+    isStyleLoaded() { return false; }
     addControl() {} fitBounds() {} addLayer() {} easeTo() {}
     addSource(id, data) { this.sources.set(id, data); }
     getSource(id) { return this.sources.get(id); }
@@ -76,7 +77,8 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
   }
   const markers = [];
   class MarkerPort {
-    constructor({ element }) { this.element = element; markers.push(this); }
+    constructor(options) { this.element = options.element ?? element(); markers.push(this); }
+    on() { return this; }
     setLngLat(point) { this.point = point; return this; }
     setPopup() { return this; } addTo() { return this; } remove() {}
     getLngLat() { return this.point; }
@@ -283,6 +285,20 @@ test("a wrapped viewport reports each visible maker once in nearest-first order"
   map.emit("moveend");
   assert.deepEqual(reports.at(-1), ["east", "west"]);
   assert.equal(points[1].lng, -179.8);
+});
+
+test("LocationPicker releases a failed map before the search-only fallback", t => {
+  const f = fixture(t, "LocationPicker", {});
+  const map = f.maps[0];
+  map.options.container.matches = () => false;
+  map.emit("error", { tile: {} });
+  assert.equal(map.removals, 0);
+  map.emit("error", { error: new Error("style request unavailable") });
+  assert.equal(map.removals, 1);
+  f.render();
+  assert.doesNotMatch(f.fallback().props.message, /WebGL|unsupported|device/u);
+  f.unmount();
+  assert.equal(map.removals, 1);
 });
 
 for (const [name, props, move] of cases) {

@@ -36,6 +36,7 @@ export type RefundReconciliationActionState = {
   ok: boolean;
   error?: string;
   message?: string;
+  checkoutReleaseNotice?: string;
 };
 
 const REASON_MIN_CHARS = 10;
@@ -184,6 +185,13 @@ export async function reconcileAmbiguousOrderRefund(
     if (reconciled.orderId !== orderId) throw new Error("Refund order changed during reconciliation");
     if (decision.action === "CONFIRMED_NO_PROVIDER_EFFECT") {
       refreshAdminOrders(orderId);
+      if (preparedClaim.source === "BLOCKED_CHECKOUT") {
+        return {
+          ok: true,
+          checkoutReleaseNotice:
+            "Releasing this claim did not refund the buyer. A later checkout event may retry the refund. Verify the buyer’s refund before marking this order reviewed.",
+        };
+      }
       return {
         ok: true,
         message:

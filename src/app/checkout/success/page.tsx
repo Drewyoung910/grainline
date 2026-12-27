@@ -144,14 +144,17 @@ export default async function CheckoutSuccessPage({
   // Signing in comes back to the whole group, not just the primary session.
   const others = requestedSessionIds.filter((id) => id !== sessionId);
   const me = await ensureUserForPage(receipt.path);
-  const receiptNotice = (missingShops = false, showOrderLink = false) => partial || missingShops ? (
+  const receiptNotice = ({
+    missingShops = false, showOrderLink = false, recorded = false, coverage = "",
+  } = {}) => partial || missingShops ? (
     <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
       This may be a partial receipt. {truncatedCount > 0 && (
         <>{truncatedCount} additional checkout {truncatedCount === 1 ? "session was" : "sessions were"} omitted. </>
       )}
-      Amounts shown cover only the orders listed here.{" "}
+      {coverage && <>{coverage}{" "}</>}
+      {recorded && "Amounts shown cover only the orders listed here. "}
       {missingShops && "Each maker is paid separately. "}
-      {partial && showOrderLink && "Check your orders before paying again. "}
+      {showOrderLink && "Check your orders before paying again. "}
       {showOrderLink && (
         <Link href="/account/orders" prefetch={false} className="underline underline-offset-4">See all orders</Link>
       )}
@@ -328,7 +331,15 @@ export default async function CheckoutSuccessPage({
   const pendingPaymentOrOrder = pendingCount > 0 || primaryPending;
   const needsRefresh = pendingPaymentOrOrder || (groupCheckAllowed && !unfinishedCart && unconfirmedCount > 0);
   const showStatus = groupConflict || historyUnavailable || pendingPaymentOrOrder || unconfirmedCount > 0 || !!unfinishedCart;
-  const notice = receiptNotice(missingShops, !showStatus);
+  const notice = receiptNotice({
+    missingShops,
+    showOrderLink: !showStatus,
+    recorded: orders.length > 0,
+    // Count only verified payments. A missing shop could be paid elsewhere.
+    coverage: missingShops && cartSource && !groupConflict && !historyUnavailable && !chargeMismatch && !unconfirmedCount
+      ? `This page confirms payment for ${sessionIds.length} of ${cartSource.shops} shops.`
+      : "",
+  });
   // Keep checking a known pending payment even if optional history failed.
   // Never poll a failed receipt read or encourage a retry on a mismatch.
   const checks = chargeMismatch ? null
@@ -342,7 +353,11 @@ export default async function CheckoutSuccessPage({
   );
   const status = showStatus ? (
     <div className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-      {unfinishedCart && <p>{unpaidTitle(unfinishedCart)}. No completed payment was found for this attempt.</p>}
+      {unfinishedCart && (
+        <p>{unfinishedCart === "open"
+          ? "One shop’s checkout is still open."
+          : "One shop’s checkout has expired."} No payment was confirmed for that shop.</p>
+      )}
       {groupConflict && <p>We couldn’t match all the checkout details. Check your orders for other payments.</p>}
       {historyUnavailable && <p>We couldn’t check the other shops. Check your orders before paying again.</p>}
       {primaryPending && <p>One payment is unconfirmed. It’s excluded from this receipt.</p>}

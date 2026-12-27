@@ -341,6 +341,7 @@ export default function BuyNowCheckoutModal({
       `/api/cart/checkout/single/resume?listingId=${encodeURIComponent(listingId)}`,
       {
         cache: "no-store",
+        headers: checkoutViewerHeaders(viewerId),
         redirect: "error",
         signal: controller.signal,
       },
@@ -427,6 +428,7 @@ export default function BuyNowCheckoutModal({
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [
     resumeRevision,
+    viewerId,
     isOpen,
     isSignedIn,
     listingId,

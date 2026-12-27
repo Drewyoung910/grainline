@@ -1,5 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import * as Sentry from "@sentry/nextjs";
+import { renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 import { ensureUser } from "@/lib/ensureUser";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
@@ -42,6 +43,9 @@ export async function POST(
 
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Your account changed. Refresh before reporting." }, { status: 409 });
+  }
 
   let me: Awaited<ReturnType<typeof ensureUser>>;
   try {

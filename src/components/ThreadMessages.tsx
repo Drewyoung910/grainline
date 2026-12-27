@@ -1,5 +1,6 @@
 "use client";
 
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import * as React from "react";
 import { calendarDaysBetween } from "@/lib/inboxTime";
 import { useMessageDay } from "@/components/MessageTime";
@@ -220,6 +221,7 @@ function ReviewAuthorLabel({
 
 export default function ThreadMessages({
   convoId,
+  viewerId,
   meId,
   initial,
   initialHasMoreBefore = false,
@@ -231,6 +233,7 @@ export default function ThreadMessages({
   reviewParticipants,
 }: {
   convoId: string;
+  viewerId: string;
   meId: string;
   initial: Msg[];
   initialHasMoreBefore?: boolean;
@@ -307,6 +310,8 @@ export default function ThreadMessages({
         const requested = state.requested;
         const response = await fetch(`/api/messages/${convoId}/read`, {
           method: "POST",
+          redirect: "error",
+          headers: { [RENDERED_ACCOUNT_HEADER]: viewerId },
           signal: controller.signal,
         });
         if (!response.ok || controller.signal.aborted || readRequestRef.current !== state) return;
@@ -321,7 +326,7 @@ export default function ThreadMessages({
         if (state.controller === controller) state.controller = null;
       }
     }
-  }, [convoId]);
+  }, [convoId, viewerId]);
 
   const queueLiveInboundRead = React.useCallback((fresh: Msg[]) => {
     if (

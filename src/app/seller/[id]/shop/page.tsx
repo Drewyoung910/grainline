@@ -401,14 +401,14 @@ export default async function SellerShopPage({
       {/* ── Grid ────────────────────────────────────────────────────── */}
       {listings.length === 0 ? (
         <div className="card-section p-8 text-center text-neutral-500 sm:p-12">
-          {isOwner && statusFilter ? (
+          {total > 0 || category || tag || statusFilter ? (
             <div>
-              <p>{`No ${STATUS_TABS.find((t) => t.value === statusFilter)?.label.toLowerCase() ?? ""} listings.`}</p>
-              <Link href={shopUrl({ status: null, page: 1 })} className="btn btn-secondary btn-sm mt-4">
+              <p>{total > 0 ? "These results changed while you were browsing." : "No pieces match these filters."}</p>
+              <Link href={shopUrl({ status: null, category: null, tag: null })} className="btn btn-secondary btn-sm mt-4">
                 View all listings
               </Link>
             </div>
-          ) : isOwner && !category ? (
+          ) : isOwner ? (
             <div>
               <p>{"Nothing listed yet. An empty bench doesn't sell much."}</p>
               <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm group mt-4 inline-flex items-center gap-1">
@@ -416,8 +416,6 @@ export default async function SellerShopPage({
                 <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
             </div>
-          ) : category ? (
-            `No pieces in ${CATEGORY_LABELS[category] ?? category} yet.`
           ) : (
             "No pieces listed yet."
           )}
