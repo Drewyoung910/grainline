@@ -226,6 +226,9 @@ test("a city change cannot override pending filters, infer a different place or 
 });
 
 for (const [term, expected] of [
+  ["lamp under 75 dollars in Austin", { q: "lamp", max: "75" }],
+  ["cutting board under $50 each near Austin", { q: "cutting board", max: "50" }],
+  ["cutting board under $49.95 each in stock in Austin", { q: "cutting board", max: "49.95", type: "IN_STOCK" }],
   ["under $500 in Austin", { max: "500" }],
   ["under $49.95 near Austin, TX", { max: "49.95" }],
   ["desk under $100 daily in stock in Austin", { q: "desk under $100 daily", type: "IN_STOCK" }],

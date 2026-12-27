@@ -472,6 +472,8 @@ test("typed actions stay ahead of loading feedback on mobile", async t => {
 
 for (const [text, target] of [
   ["walnut desk not in stock", "/browse?q=walnut%20desk%20not%20in%20stock"],
+  ["lamp under 75 dollars", "/browse?max=75&q=lamp"],
+  ["cutting board under $50 each", "/browse?max=50&q=cutting+board"],
   ["lamp under $50", "/browse?max=50&q=lamp"],
   ["No knots walnut table under $400", "/browse?max=400&q=No+knots+walnut+table"],
   ["table or desk under $500 in stock", "/browse?max=500&type=IN_STOCK&q=table+or+desk"],
@@ -565,6 +567,18 @@ test("a typed area and price remain explicit choices ahead of a similar maker", 
     q: "Oak Hollow", max: "50", area: austin.slug, lat: "0.12", lng: "-0.24", radius: "50",
   });
 });
+
+for (const [text, target] of [
+  ["lamp under 75 dollars", "/browse?max=75&q=lamp"],
+  ["cutting board under $50 each", "/browse?category=KITCHEN&max=50&q=cutting+board"],
+]) {
+  test("Smart row keeps the price unit out of the product: " + text, t => {
+    const f = fixture(t, { mobile: true });
+    f.change(text);
+    f.role("option")[1].children.props.onMouseDown({ preventDefault() {} });
+    assert.deepEqual(f.pushed, [target]);
+  });
+}
 
 const rangeTerm = "walnut bowl $19.01–$25.90 in stock";
 for (const action of ["Enter", "Smart row", "literal row", "city row"]) {

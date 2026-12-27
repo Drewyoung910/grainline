@@ -135,7 +135,13 @@ function budgetIn(term: string): { cents: number; keywords: string; certain: boo
   });
   if (cents === null || cents === 0) return null;
   if (!hasDollarSign && cents <= OLDEST_AGE_PHRASE * 100 && AGE_WORDS.test(term)) return null;
-  return { cents, keywords: before + " " + after, certain: hasDollarSign || BUDGET_ENDS_HERE.test(after) };
+  const certain = hasDollarSign || BUDGET_ENDS_HERE.test(after);
+  // Remove only a trailing price unit on a named product. Leave the location
+  // words for the explicit nearby choice, and preserve ambiguous names like USD.
+  const rest = certain && /\p{L}/u.test(before)
+    ? after.replace(/^\s+(?:dollars|each)(?=$|\s+(?:in|near)\s)/i, "")
+    : after;
+  return { cents, keywords: before + " " + rest, certain };
 }
 
 export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}): SmartSearch | null {

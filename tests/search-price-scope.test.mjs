@@ -44,6 +44,14 @@ for (const text of [
 }
 
 for (const [term, q] of [
+  ["lamp under 50 dollars", "lamp"],
+  ["cutting board under $50 each", "cutting board"],
+  ["Each sign under $50", "Each sign"],
+  ["USD coin holder under $50", "USD coin holder"],
+  ["lamp under $50 USD", "lamp USD"],
+  ["lamp under $50 bucks", "lamp bucks"],
+  ["shelf under $50 each with brackets", "shelf each with brackets"],
+  ["shelf under $50 24 inches wide", "shelf 24 inches wide"],
   ["tray under $50 USD or less", "tray"],
   ["desk under $50 with no drawers", "desk with no drawers"],
   ["desk with free shipping under $50", "desk with free shipping"],
