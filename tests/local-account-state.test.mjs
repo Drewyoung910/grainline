@@ -14,6 +14,8 @@ const {
   clearCartCheckoutSecrets,
   clearCartSessionStorage,
   readCartSessionJson,
+  restoreCartGifts,
+  saveCartGifts,
   writeCartSessionJson,
 } = await import("../src/lib/cartSessionStorage.ts");
 const {
@@ -72,6 +74,59 @@ describe("local account state cleanup", () => {
       cartSessionStorage: storage,
     });
     assert.equal(storage.getItem(CART_GIFTS_KEY), null);
+  });
+
+  it("restores gift drafts only for their buyer and adopts an anonymous draft once", () => {
+    const storage = memoryStorage();
+    const valid = { giftNote: "Happy birthday", giftWrapping: true };
+
+    // Legacy values have no trustworthy owner and are discarded.
+    writeCartSessionJson(CART_GIFTS_KEY, { seller_1: valid }, storage);
+    assert.deepEqual(restoreCartGifts("buyer_a", storage), {});
+    assert.equal(storage.getItem(CART_GIFTS_KEY), null);
+
+    saveCartGifts("buyer_a", { seller_1: valid }, storage);
+    assert.deepEqual(restoreCartGifts("buyer_a", storage), { seller_1: valid });
+    assert.deepEqual(restoreCartGifts("buyer_b", storage), {});
+    assert.equal(storage.getItem(CART_GIFTS_KEY), null);
+
+    saveCartGifts(null, { seller_1: valid }, storage);
+    assert.deepEqual(restoreCartGifts("buyer_a", storage), { seller_1: valid });
+    assert.deepEqual(restoreCartGifts("buyer_b", storage), {});
+  });
+
+  it("drops malformed gift choices without retaining invalid private text", () => {
+    const storage = memoryStorage();
+    const valid = { giftNote: "Keep", giftWrapping: false };
+    writeCartSessionJson(CART_GIFTS_KEY, {
+      owner: "buyer_a",
+      drafts: {
+        valid: { ...valid, ignoredPrivateText: "remove me" },
+        missing: null,
+        long: { giftNote: "x".repeat(201), giftWrapping: true },
+        coerced: { giftNote: "No", giftWrapping: "false" },
+      },
+    }, storage);
+
+    assert.deepEqual(restoreCartGifts("buyer_a", storage), { valid });
+    assert.deepEqual(readCartSessionJson(CART_GIFTS_KEY, null, storage), {
+      owner: "buyer_a",
+      drafts: { valid },
+    });
+
+    saveCartGifts("buyer_a", {}, storage);
+    assert.equal(storage.getItem(CART_GIFTS_KEY), null);
+  });
+
+  it("fails closed when tab storage is unavailable", () => {
+    const blockedStorage = {
+      getItem() { throw new Error("blocked"); },
+      setItem() { throw new Error("blocked"); },
+      removeItem() { throw new Error("blocked"); },
+    };
+    const draft = { seller_1: { giftNote: "Private", giftWrapping: false } };
+    assert.doesNotThrow(() => saveCartGifts("buyer_a", draft, blockedStorage));
+    assert.deepEqual(restoreCartGifts("buyer_a", blockedStorage), {});
   });
 
   it("clears anonymous cart and all cart session PII on sign-out cleanup", () => {
@@ -139,6 +194,9 @@ describe("local account state cleanup", () => {
     assert.match(cartPage, /LOCAL_ACCOUNT_STATE_CLEARED_EVENT/);
     assert.match(cartPage, /addEventListener\(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, resetCart\)/);
     assert.ok(cartPage.includes('<CartPage key={`${accountRevision}:${viewerId ?? ""}`}'));
+    assert.match(cartPage, /restoreCartGifts\(viewerId\)/);
+    assert.match(cartPage, /saveCartGifts\(viewerId, drafts\)/);
+    assert.doesNotMatch(cartPage, /readCartSessionJson<Record<string, CartGiftSelection>>/);
   });
 
   it("clears cart session state when the authenticated browser user changes", () => {
