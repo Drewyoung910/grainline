@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as areas from "../src/lib/searchAreas.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { safeInternalPath } from "../src/lib/internalReturnUrl.ts";
 import * as recent from "../src/lib/recentSearches.ts";
 import * as smart from "../src/lib/smartSearch.ts";
 import * as results from "../src/lib/searchSuggestionResults.ts";
@@ -84,7 +85,7 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse", sea
     "next/navigation": { usePathname: () => pathname, useRouter: () => ({ push: url => pushed.push(url) }) },
     "@/components/SearchParamsListener": { default: "query-listener" },
     "@/hooks/useUnsavedChangesGuard": guard,
-    "@/lib/searchAreas": areas,
+    "@/lib/searchAreas": areas, "@/lib/internalReturnUrl": { safeInternalPath },
     "@/lib/smartSearch": smart, "@/lib/recentSearches": recent,
     "@/lib/searchSuggestionPresentation": presentation, "@/lib/searchSuggestionResults": results,
     "@/lib/searchSuggestionState": requests, "@/lib/localAccountState": { LOCAL_ACCOUNT_STATE_CLEARED_EVENT },
@@ -177,28 +178,41 @@ for (const [action, expected] of [
   });
 }
 
-for (const action of ["pointer", "keyboard"]) {
+for (const action of ["pointer", "keyboard", "native button click"]) {
   test(`phone search dismisses only after an accepted category choice by ${action}`, async t => {
-    let allowed = false, dismissals = 0;
+    let allowed = false, dismissals = 0, prompts = 0;
     const f = fixture(t, { mobile: true, onNavigate: () => dismissals++ });
     window.history = { state: null };
-    window.confirm = () => allowed;
+    window.confirm = () => { prompts++; return allowed; };
     f.guard.useUnsavedChangesGuard({ isDirty: () => true, message: "Discard this draft?" });
     f.change("furn");
     f.tick(150);
     await f.answer({ categories: [{ value: "FURNITURE", label: "Furniture" }] });
     if (action === "keyboard") f.key("ArrowUp");
     const choose = () => {
-      if (action === "keyboard") f.key("Enter");
-      else f.role("option").at(-1).children.props.onMouseDown({ preventDefault() {} });
+      if (action === "keyboard") return f.key("Enter");
+      const button = f.role("option").at(-1).children;
+      assert.equal(button.type, "button");
+      assert.equal(button.props.type, "button");
+      if (action === "pointer") {
+        const down = new Event("mousedown", { cancelable: true });
+        button.props.onMouseDown(down);
+        assert.equal(down.defaultPrevented, true);
+        f.render();
+      }
+      // Enter or Space on a focused button, and synthetic activation, can
+      // produce a click with no preceding mousedown. Model that click once.
+      f.role("option").at(-1).children.props.onClick?.({ detail: action === "pointer" ? 1 : 0 });
     };
     choose();
+    assert.equal(prompts, 1);
     assert.deepEqual(f.pushed, []);
     assert.equal(dismissals, 0);
     assert.equal(f.input().value, "furn");
     assert.equal(f.input()["aria-expanded"], true);
     allowed = true;
     choose();
+    assert.equal(prompts, 2);
     assert.deepEqual(f.pushed, ["/browse?category=FURNITURE"]);
     assert.equal(dismissals, 1);
   });
@@ -351,13 +365,35 @@ test("clearing recent searches stays on the page without asking to discard a dra
   assert.deepEqual(f.pushed, []);
 });
 
-test("Enter during the Escape fade cannot activate Clear recent searches", t => {
+test("a Clear recent button click returns focus without reviving stale suggestions", async t => {
+  const f = fixture(t, { history: true });
+  f.change("desk");
+  f.tick(150);
+  f.change("");
+  assert.equal(f.pending[0].signal.aborted, true);
+
+  const focus = t.mock.fn(() => f.input().onFocus());
+  f.input().ref.current = { focus };
+  f.role("option")[1].children.props.onClick({ detail: 0 });
+  f.render();
+  assert.equal(focus.mock.callCount(), 1);
+  assert.deepEqual(focus.mock.calls[0].arguments, [{ preventScroll: true }]);
+
+  await f.answer(matches);
+  assert.deepEqual(recent.loadRecentSearches(), []);
+  assert.equal(f.input()["aria-expanded"], true);
+  assert.deepEqual(f.role("option").map(row => row["aria-label"]), ["Search for wood"]);
+  assert.deepEqual(f.pushed, []);
+});
+
+test("Enter and a button click during the Escape fade cannot activate Clear recent searches", t => {
   const f = fixture(t, { history: true });
   f.key("ArrowDown");
   f.key("ArrowDown");
   assert.equal(f.role("option")[1]["aria-selected"], true);
   f.key("Escape");
   assert.equal(f.input()["aria-expanded"], false);
+  f.role("option")[1].children.props.onClick?.({ detail: 0 });
   f.key("Enter");
   assert.deepEqual(recent.loadRecentSearches().map(entry => entry.term), ["old search"]);
 });
@@ -436,8 +472,13 @@ test("typed actions stay ahead of loading feedback on mobile", async t => {
 
 for (const [text, target] of [
   ["walnut desk not in stock", "/browse?q=walnut%20desk%20not%20in%20stock"],
+  ["lamp under 75 dollars", "/browse?max=75&q=lamp"],
+  ["cutting board under $50 each", "/browse?max=50&q=cutting+board"],
   ["lamp under $50", "/browse?max=50&q=lamp"],
   ["No knots walnut table under $400", "/browse?max=400&q=No+knots+walnut+table"],
+  ["table or desk under $500 in stock", "/browse?max=500&type=IN_STOCK&q=table+or+desk"],
+  ["table or desk $500 or less", "/browse?max=500&q=table+or+desk"],
+  ["No knots walnut table under $400 in stock", "/browse?max=400&type=IN_STOCK&q=No+knots+walnut+table"],
   ["table or desk under $500", "/browse?max=500&q=table+or+desk"],
   ["under $900 free shipping", "/browse?max=900&q=free+shipping"],
   ["lamp made to order", "/browse?type=MADE_TO_ORDER&q=lamp"],
@@ -452,6 +493,128 @@ for (const [text, target] of [
 }
 
 const austin = { slug: "austin-tx", name: "Austin", state: "TX", lat: 0.12, lng: -0.24 };
+const makerItems = results.buildSearchSuggestionItems({
+  listingTitles: Array.from({ length: 4 }, (_, i) => ({ id: "sign" + i, title: "Oak Hollow sign " + i })),
+  tags: [], makers: [{ id: "signs", displayName: "East Oak Hollow" }, { id: "oak", displayName: "Oak Hollow" }],
+  fuzzyListingTitles: [{ id: "red", title: "Oak Hollowed" }, { id: "blue", title: "Oak Hollowing" }],
+});
+const menu = f => f.role("option").map(row => row.children.props.children.props.option);
+test("search actions and same-name pieces have distinct option names", async t => {
+  const f = fixture(t);
+  await new Promise(resolve => setImmediate(resolve));
+  f.render();
+  function checkName(index, expected) {
+    assert.ok(index >= 0);
+    const row = f.role("option")[index];
+    assert.equal(row["aria-label"], expected);
+    assert.equal(row.children.props["aria-label"], expected);
+  }
+  const recommended = menu(f).findIndex(o => o.kind === "tag" && o.label === "wood");
+  checkName(recommended, "Search for wood");
+
+  f.change("walnut"); f.tick(150);
+  await f.answer({ items: results.buildSearchSuggestionItems({
+    listingTitles: [
+      { id: "plain", title: "walnut bowl" },
+      { id: "rich", title: "walnut bowl", detail: { priceCents: 4500, currency: "USD", makerName: "Oak" } },
+    ],
+    tags: ["walnut-bowl"], makers: [], fuzzyListingTitles: [],
+  }) });
+  const options = menu(f);
+  checkName(options.findIndex(o => o.item?.type === "listing" && !o.item.detail), "View piece walnut bowl");
+  checkName(options.findIndex(o => o.item?.type === "tag"), "Search for walnut bowl");
+  // Rich rows already expose the maker and price through their content.
+  checkName(options.findIndex(o => o.item?.detail), undefined);
+});
+
+for (const mobile of [false, true]) {
+  test("exact maker is easy to select alongside six pieces on " + (mobile ? "phone" : "desktop"), async t => {
+    let closed = 0;
+    const f = fixture(t, { mobile, onNavigate: () => closed++ });
+    f.change("oak  HOLLOW");
+    f.tick(150);
+    await f.answer({ items: makerItems });
+    const options = menu(f);
+    assert.equal(options[0].kind, "query");
+    assert.equal(options[1].item.href, "/seller/oak--oak-hollow");
+    assert.equal(options[2].item.href, "/listing/sign0--oak-hollow-sign-0");
+    assert.equal(options.filter(o => o.item?.type === "maker").length, 2);
+    assert.equal(options.length, 9);
+    assert.equal(f.role("option")[1]["aria-label"], "View maker Oak Hollow");
+    if (mobile) f.role("option")[1].children.props.onMouseDown({ preventDefault() {} });
+    else { f.key("ArrowDown"); f.key("ArrowDown"); f.key("Enter"); }
+    assert.deepEqual(f.pushed, ["/seller/oak--oak-hollow"]);
+    assert.equal(closed, 1);
+  });
+}
+test("plain Enter still browses products for an exact maker", async t => {
+  const f = fixture(t);
+  f.change("Oak Hollow"); f.tick(150); await f.answer({ items: makerItems });
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=Oak%20Hollow"]);
+});
+test("a typed area and price remain explicit choices ahead of a similar maker", async t => {
+  const f = fixture(t, { mobile: true });
+  f.change("Oak Hollow under $50 in Austin"); f.tick(150);
+  await f.answer({ items: makerItems, areas: [austin] });
+  const options = menu(f);
+  assert.deepEqual(options.slice(0, 3).map(o => o.kind), ["query", "smart", "area"]);
+  assert.equal(options[3].item.type, "listing");
+  f.role("option")[2].children.props.onMouseDown({ preventDefault() {} });
+  const target = new URL(f.pushed[0], "https://example.test");
+  assert.equal(target.pathname, "/browse");
+  assert.deepEqual(Object.fromEntries(target.searchParams), {
+    q: "Oak Hollow", max: "50", area: austin.slug, lat: "0.12", lng: "-0.24", radius: "50",
+  });
+});
+
+for (const [text, target] of [
+  ["lamp under 75 dollars", "/browse?max=75&q=lamp"],
+  ["cutting board under $50 each", "/browse?category=KITCHEN&max=50&q=cutting+board"],
+]) {
+  test("Smart row keeps the price unit out of the product: " + text, t => {
+    const f = fixture(t, { mobile: true });
+    f.change(text);
+    f.role("option")[1].children.props.onMouseDown({ preventDefault() {} });
+    assert.deepEqual(f.pushed, [target]);
+  });
+}
+
+const rangeTerm = "walnut bowl $19.01–$25.90 in stock";
+for (const action of ["Enter", "Smart row", "literal row", "city row"]) {
+  test("explicit price range via " + action, async t => {
+    const f = fixture(t, { mobile: action !== "Enter", search: "?q=old&min=4&max=44&tag=ash&page=2" });
+    const input = action === "city row" ? rangeTerm + " in Austin" : rangeTerm;
+    f.change(input);
+    if (action === "city row") {
+      f.tick(150);
+      await f.answer({ areas: [austin] });
+    }
+    if (action === "Enter") f.key("Enter");
+    else {
+      const index = action === "literal row" ? 0 : action === "Smart row" ? 1 : -1;
+      f.role("option").at(index).children.props.onMouseDown({ preventDefault() {} });
+    }
+    const bounds = { q: "walnut bowl", min: "19.01", max: "25.90", type: "IN_STOCK" };
+    const expected = action === "literal row" ? { q: input }
+      : action === "Smart row" ? { ...bounds, category: "KITCHEN" }
+      : action === "city row" ? { ...bounds, lat: "0.12", lng: "-0.24", radius: "50", area: austin.slug }
+      : bounds;
+    assert.equal(f.pushed.length, 1);
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams), expected);
+    assert.deepEqual(recent.loadRecentSearches(), action === "city row" ? [] : [{ term: input, href: f.pushed[0] }]);
+  });
+}
+
+test("an explicit minimum only replays as part of a range, never with inherited filters", () => {
+  const stored = href => recent.loadRecentSearches({ getItem: () => JSON.stringify([{ term: "bowl", href }]) })[0].href;
+  const range = "/browse?q=bowl&min=25&max=50";
+  assert.equal(stored(range), range);
+  for (const url of ["/browse?min=25", range + "&min=25", range + "&page=3", range + "&lat=12"]) {
+    assert.equal(stored(url), null);
+  }
+});
+
 const areaTerm = "walnut bowl under $49.95 in stock in Austin";
 for (const mobile of [false, true]) {
   test("explicit city starts fresh and keeps typed constraints " + (mobile ? "phone" : "desktop"), async t => {
@@ -515,3 +678,109 @@ test("a city cannot override a declined draft or survive new typing", async t =>
   await f.answer({ areas: [austin] });
   assert.equal(f.role("option").length, 1);
 });
+
+for (const [name, text] of [
+  ["one code point", "🪵"],
+  ["longer than the suggestion limit", "a".repeat(80) + " + oak"],
+  ["expanded by normalization", "a".repeat(78) + "ﬃ"],
+  ["at the Browse limit", "x".repeat(200)],
+]) {
+  test("literal search stays usable without a prefix lookup for input " + name, t => {
+    const f = fixture(t);
+    f.change(text);
+    f.tick(150);
+    assert.equal(f.pending.length, 0);
+    assert.ok(!f.role("listbox")[0]["aria-busy"]);
+    f.key("Escape");
+    f.tick(200);
+    f.key("ArrowDown");
+    f.tick(150);
+    assert.equal(f.pending.length, 0);
+    assert.ok(!f.role("listbox")[0]["aria-busy"]);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=" + encodeURIComponent(text)]);
+  });
+}
+
+test("a longer search cancels the old reply and can return to the Austin limit", async t => {
+  const f = fixture(t, { mobile: true });
+  const term = "a".repeat(80 - areaTerm.length) + areaTerm;
+  f.change(term);
+  f.tick(150);
+  assert.equal(f.pending.length, 1);
+  f.change(term + " style");
+  f.tick(150);
+  assert.equal(f.pending[0].signal.aborted, true);
+  await f.answer({ areas: [austin], ...matches });
+  assert.equal(f.pending.length, 0);
+  assert.equal(f.role("option").length, 2);
+  f.change(term);
+  f.tick(150);
+  await f.answer({ areas: [austin] });
+  assert.equal(f.role("option").length, 3);
+  f.key("ArrowUp");
+  f.key("Enter");
+  const params = new URL(f.pushed[0], "https://grainline.test").searchParams;
+  assert.equal(params.get("area"), austin.slug);
+  assert.equal(params.get("max"), "49.95");
+  assert.equal(params.get("type"), "IN_STOCK");
+});
+
+test("area choice ignores the stale cheap query and keeps the current stock and price", async t => {
+  const f = fixture(t);
+  f.change("table or desk under $25 in stock in Austin");
+  f.tick(150);
+  f.change("table or desk under $500 in stock in Austin");
+  f.tick(150);
+  await f.answer({ areas: [austin] });
+  assert.equal(menu(f).some(option => option.kind === "area"), false);
+  await f.answer({ areas: [austin] });
+  assert.equal(menu(f).at(-1).kind, "area");
+  f.key("ArrowUp");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?max=500&type=IN_STOCK&q=table+or+desk&lat=0.12&lng=-0.24&radius=50&area=austin-tx"]);
+  assert.deepEqual(recent.loadRecentSearches(), []);
+});
+
+for (const action of ["ordinary Enter", "explicit area", "literal row"]) {
+  test("alternative range via " + action, async t => {
+    const f = fixture(t);
+    const term = "table or desk $50 to $500";
+    const input = action === "explicit area" ? term + " in Austin" : term;
+    f.change(input);
+    if (action === "explicit area") {
+      f.tick(150);
+      await f.answer({ areas: [austin] });
+      f.key("ArrowUp");
+    }
+    if (action === "literal row") f.key("ArrowDown");
+    f.key("Enter");
+    const bounds = { q: "table or desk", min: "50", max: "500" };
+    const expected = action === "literal row" ? { q: input }
+      : action === "explicit area" ? { ...bounds, lat: "0.12", lng: "-0.24", radius: "50", area: austin.slug }
+      : bounds;
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams), expected);
+  });
+}
+
+for (const action of ["plain", "literal", "hover", "click"]) {
+  test("a newly mounted row under a resting pointer preserves intent: " + action, async t => {
+    const f = fixture(t);
+    f.change(term);
+    f.tick(150);
+    if (action === "literal") f.key("ArrowDown");
+    const href = "/listing/wood--walnut-desk";
+    await f.answer({ items: [{ type: "listing", label: "Walnut desk", href }] });
+    const button = f.role("option").at(-1).children.props;
+    // A result mounting below a stationary pointer generates enter without move.
+    button.onMouseEnter?.({});
+    f.render();
+    if (action === "hover") {
+      button.onMouseMove?.({});
+      f.render();
+    }
+    if (action === "click") button.onMouseDown({ preventDefault() {} });
+    else f.key("Enter");
+    assert.deepEqual(f.pushed, [action === "plain" ? direct : action === "literal" ? plain : href]);
+  });
+}

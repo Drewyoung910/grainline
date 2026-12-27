@@ -15,7 +15,7 @@ describe("public card media styling", () => {
     const pagerStart = browse.indexOf("// ── Pager component", emptyStart);
     const emptyState = browse.slice(emptyStart, pagerStart);
 
-    assert.match(emptyState, /const featuredPage = await listingPublicCatalogPage\(/);
+    assert.match(emptyState, /const featuredPage = showSuggestions\s*\? await listingPublicCatalogPage\(/);
     assert.match(emptyState, /const featured = await hydrateSellerCards\(meDbId, \[\.\.\.featuredPage\.listings\]\)/);
     assert.match(emptyState, /featuredFavorites/);
     assert.match(emptyState, /featuredRatings/);

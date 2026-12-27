@@ -1,4 +1,6 @@
-import { parseSmartSearch } from "./smartSearch.ts";
+import { MAX_LISTING_PRICE_CENTS } from "./listingPrice.ts";
+import { parseMoneyInputToCents } from "./money.ts";
+import { endsWithOriginWord, parseSmartSearch } from "./smartSearch.ts";
 import { normalizeUsState } from "./usStates.ts";
 import { formatCityState } from "./locationDisplay.ts";
 import { SEARCH_SUGGESTION_QUERY_MAX_CHARS } from "./searchSuggestionState.ts";
@@ -33,23 +35,39 @@ export function publicAreas(input: unknown): Area[] {
     slugs.get(area.slug) === 1 && labels.get(key(formatCityState(area.name, area.state))) === 1);
 }
 
-export function areaRequest(raw: string) {
+export function areaRequest(raw: string, applied?: URLSearchParams) {
   const text = raw.normalize("NFKC").trim();
   if (Array.from(text).length > SEARCH_SUGGESTION_QUERY_MAX_CHARS || /[\p{Cc}\p{Cf}]/u.test(text)) return null;
-  const found = /^(.+)\s+(?:in|near)\s+([^,]+?)(?:\s*,\s*([^,]+))?$/iu.exec(text);
+  const found = /^(?:(.+)\s+)?(?:in|near)\s+([^,]+?)(?:\s*,\s*([^,]+))?$/iu.exec(text);
   if (!found) return null;
-  const words = found[1].trim();
-  if (!/[\p{L}\p{N}]/u.test(words) || /(?:made|crafted|carved|turned|built|manufactured)$/iu.test(words)) return null;
+  const words = found[1]?.trim() ?? "";
+  if ((words && !/[\p{L}\p{N}]/u.test(words)) || endsWithOriginWord(words)) return null;
   if (/\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y)?|pick[ -]?up)\b/iu.test(words)) return null;
-  if (/\b(?:not|except|outside|without|or|near|in(?! stock\b))\b/i.test(words)) return null;
+  // "48 in. wide in Austin" has one city. Ignore the unit only while
+  // checking for a second location. Preserve the original search words.
+  const locationText = words.replace(/\b\d+(?:\.\d+)?\s+in\.?(?=\s+(?:wide|tall|long|high|deep)\b)/gi, "inches");
+  if (/\b(?:not|except|outside|without|near|in(?! stock\b))\b/i.test(locationText)) return null;
+  // An accepted product alternative or "$X or less" can precede a city.
+  // Keep unresolved alternatives out of the nearby choices.
+  if (!words || (/\bor\b/i.test(words) && !parseSmartSearch(words, { allowFilterOnly: true })?.explicitFilter)) {
+    // Enter may have moved the only filter out of q. Only the Browse picker
+    // has an explicit city and the remaining filters to verify this case.
+    if (!applied) return null;
+    const prices = applied.getAll("max");
+    const types = applied.getAll("type");
+    const capped = prices.length === 1 && (parseMoneyInputToCents(prices[0], { maxCents: MAX_LISTING_PRICE_CENTS }) ?? 0) > 0;
+    const hasType = types.length === 1 && (types[0] === "IN_STOCK" || types[0] === "MADE_TO_ORDER");
+    if (!words && !capped && !hasType) return null;
+    if (words && (!capped || !/^\p{L}+\s+or\s+\p{L}+$/iu.test(words))) return null;
+  }
   const place = key(found[2]);
   const qualifier = normalizeUsState(found[3]);
   if (!place || place === "stock" || (found[3] && !qualifier)) return null;
   return { words, place, qualifier };
 }
 
-export function areaChoices(raw: string, catalog: readonly Area[]): Choice[] {
-  const request = areaRequest(raw);
+export function areaChoices(raw: string, catalog: readonly Area[], applied?: URLSearchParams): Choice[] {
+  const request = areaRequest(raw, applied);
   if (!request) return [];
   const { words, place, qualifier } = request;
   const options: Choice[] = [];
@@ -68,6 +86,36 @@ export function areaParams(area: Area) {
   return { lat: area.lat.toFixed(2), lng: area.lng.toFixed(2), radius: "50", area: area.slug };
 }
 
+function areaSearchParams(words: string) {
+  const smart = parseSmartSearch(words, { allowFilterOnly: true });
+  return smart?.explicitFilter
+    ? new URL(smart.enterHref, "https://browse.invalid").searchParams
+    : new URLSearchParams({ q: words });
+}
+
+// Enter can beat the city suggestions. If the buyer then picks that city
+// on Browse, use the same search terms without replacing any pending filters.
+export function browseAreaChanges(pending: string, area: Area): Record<string, string | null> {
+  const location = areaParams(area);
+  const current = new URLSearchParams(pending);
+  const queries = current.getAll("q");
+  if (queries.length !== 1) return location;
+  const [choice] = areaChoices(queries[0], [area], current);
+  if (!choice) return location;
+
+  const typed = areaSearchParams(choice.words);
+  if (((typed.has("min") || typed.has("max")) && (current.has("min") || current.has("max")))
+    || (typed.has("type") && (current.has("type") || current.has("ships")))) {
+    return { ...location, q: choice.words };
+  }
+  const changes: Record<string, string | null> = { ...location, q: typed.get("q") };
+  for (const key of ["min", "max", "type"]) {
+    if (typed.has(key)) changes[key] = typed.get(key);
+  }
+  if (!changes.q && current.get("sort") === "relevant") changes.sort = null;
+  return changes;
+}
+
 // Only after an explicit selection. Start fresh with Enter's typed filters,
 // without inferring a category or saving the location in Recent Searches.
 export function selectedAreaHref(raw: string, picked: Choice | null, catalog: readonly Area[]): string | null {
@@ -75,10 +123,7 @@ export function selectedAreaHref(raw: string, picked: Choice | null, catalog: re
   const choice = areaChoices(raw, catalog).find(row => row.slug === picked.slug && row.label === picked.label);
   const area = catalog.find(row => row.slug === choice?.slug);
   if (!choice || !area) return null;
-  const smart = parseSmartSearch(choice.words, { allowFilterOnly: true });
-  const query = smart?.explicitFilter
-    ? new URL(smart.enterHref, "https://browse.invalid").searchParams
-    : new URLSearchParams({ q: choice.words });
+  const query = areaSearchParams(choice.words);
   for (const [key, value] of Object.entries(areaParams(area))) query.set(key, value);
   return "/browse?" + query.toString();
 }

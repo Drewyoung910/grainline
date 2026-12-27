@@ -20,6 +20,7 @@ function fixture(t, initial = "q=oak", signedIn = true) {
   const requests = [], toasts = [], writesAfterUnmount = [];
   const slots = [], effects = [];
   let query = new URLSearchParams(initial), props = { signedIn }, cursor = 0, dirty = false, closed = false, tree;
+  const pendingParamsRef = { current: query.toString() };
   const location = { pathname: "/browse", search: `?${initial}`, href: "" };
   globalThis.window = { location };
   globalThis.fetch = (url, options) => {
@@ -49,6 +50,9 @@ function fixture(t, initial = "q=oak", signedIn = true) {
   const Component = loadWithStubs(source("src/components/SaveSearchButton.tsx"), {
     react: hooks, "react/jsx-runtime": jsx,
     "next/navigation": { useSearchParams: () => query },
+    "@/components/BrowsePendingQuery": {
+      useBrowsePendingQuery: () => ({ query: pendingParamsRef.current, pendingParamsRef }),
+    },
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
     "@/lib/internalReturnUrl": loadWithStubs(source("src/lib/internalReturnUrl.ts")),
     "@/lib/money": loadWithStubs(source("src/lib/money.ts")),
@@ -79,13 +83,17 @@ function fixture(t, initial = "q=oak", signedIn = true) {
     requests, toasts, location, writesAfterUnmount, render, close,
     state: () => tree.props["data-state"],
     click() { const pending = tree.props.onClick(); render(); return pending; },
+    select(next, commitRender = true) {
+      pendingParamsRef.current = next;
+      if (commitRender) render();
+    },
     navigate(next, nextSignedIn = props.signedIn) {
       query = new URLSearchParams(next); props = { signedIn: nextSignedIn };
-      location.search = `?${next}`; render();
+      pendingParamsRef.current = next; location.search = `?${next}`; render();
     },
   };
 }
-const ok = () => ({ ok: true, status: 200 });
+const ok = (existing = false) => Response.json({ ok: true, id: "saved-id", existing });
 const failure = message => ({ ok: false, status: 400, json: async () => ({ error: message }) });
 
 for (const [query, expected] of [
@@ -221,4 +229,62 @@ test("guest and expired sessions return to filters without passing a location to
     const url = new URL(f.location.href, "https://grainline.local");
     assert.equal(url.searchParams.get("redirect_url"), "/browse?q=oak&tag=desk&tag=chair");
   }
+});
+
+test("a successful status needs a confirmed saved row before the bookmark fills", async t => {
+  const f = fixture(t);
+  for (const reply of [new Response("<html>Sign in</html>"), Response.json({ ok: true }),
+    Response.json({ ok: false, id: "wrong" }), Response.json({ ok: true, id: " " })]) {
+    const pending = f.click();
+    f.requests.at(-1).resolve(reply); await pending; f.render();
+    assert.equal(f.state(), "idle");
+    assert.match(f.toasts.at(-1)[0], /confirm/);
+  }
+  const retry = f.click();
+  f.requests.at(-1).resolve(ok(true)); await retry; f.render();
+  assert.equal(f.state(), "saved");
+});
+
+test("a changed filter prevents saving old criteria even before the next render", async t => {
+  const f = fixture(t, "q=oak");
+  f.select("q=oak&max=500", false);
+  f.click(); await flush();
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.state(), "updating");
+  assert.equal(f.render().props["aria-disabled"], true);
+  assert.equal(f.render().props["aria-busy"], true);
+  f.navigate("q=oak&max=500");
+  const pending = f.click();
+  assert.equal(JSON.parse(f.requests[0].options.body).maxPrice, 50000);
+  f.requests[0].resolve(ok()); await pending; f.render();
+  assert.equal(f.state(), "saved");
+});
+
+for (const outcome of ["success", "refusal", "offline", "401"]) {
+  test(`an earlier ${outcome} cannot announce, redirect or claim a pending selection`, async t => {
+    const f = fixture(t);
+    const pending = f.click();
+    f.select("q=oak&category=FURNITURE");
+    if (outcome === "offline") f.requests[0].reject(new Error("offline"));
+    else f.requests[0].resolve(outcome === "401" ? { status: 401 } : outcome === "success" ? ok() : failure("Old selection"));
+    await pending; f.render();
+    assert.deepEqual(f.toasts, []); assert.equal(f.location.href, "");
+    assert.equal(f.state(), "updating");
+    f.select("q=oak"); // Navigation was interrupted. Restore the confirmed original only.
+    assert.equal(f.state(), outcome === "success" ? "saved" : "idle");
+    f.navigate("q=oak&category=FURNITURE");
+    assert.equal(f.state(), "idle");
+  });
+}
+
+test("late confirmation for an old save cannot complete a new save after Back", async t => {
+  const f = fixture(t), body = deferred(), pending = f.click();
+  f.requests[0].resolve({ status: 200, ok: true, json: () => body.promise });
+  await flush(); f.render(); assert.equal(f.state(), "saving");
+  f.navigate("q=desk"); f.navigate("q=oak");
+  const next = f.click();
+  body.resolve({ ok: true, id: "previous" }); await pending; f.render();
+  assert.equal(f.state(), "saving"); assert.deepEqual(f.toasts, []);
+  f.requests[1].resolve(ok()); await next; f.render();
+  assert.equal(f.state(), "saved");
 });

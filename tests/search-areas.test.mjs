@@ -1,5 +1,6 @@
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { parseSmartSearch } from "../src/lib/smartSearch.ts";
 import * as areaTools from "../src/lib/searchAreas.ts";
 import * as display from "../src/lib/locationDisplay.ts";
 import * as pending from "../src/lib/browsePendingQuery.ts";
@@ -100,8 +101,7 @@ test("filters without product words still apply only after choosing an area", ()
   });
 });
 
-test("a Browse-only city change uses pending filters and Back restores the earlier center", () => {
-  const initial = "q=oak&lat=0&lng=0&radius=25&area=round-rock-tx&tag=oak&page=3";
+function browsePicker(initial) {
   const owner = pending.createBrowsePendingQuery(initial);
   const pendingParamsRef = { current: initial };
   const pushed = [];
@@ -121,6 +121,12 @@ test("a Browse-only city change uses pending filters and Back restores the earli
   const select = label.props.children[1];
   assert.equal(select.type, "select");
   const choose = value => select.props.onChange({ currentTarget: { value } });
+  return { owner, pushed, pendingParamsRef, choose };
+}
+
+test("a Browse-only city change uses pending filters and Back restores the earlier center", () => {
+  const initial = "q=oak&lat=0&lng=0&radius=25&area=round-rock-tx&tag=oak&page=3";
+  const { owner, pushed, pendingParamsRef, choose } = browsePicker(initial);
   choose("absent");
   assert.deepEqual(pushed, []);
   const changed = initial + "&category=KITCHEN&tag=maple&min=5&max=49.95&type=IN_STOCK&ships=2&rating=4&sort=newest&view=list";
@@ -155,3 +161,197 @@ for (const [words, expected] of [
     });
   });
 }
+
+test("the explicit area keeps validated product alternatives and exact budgets", () => {
+  for (const [term, expected] of [
+    ["table or desk under $500 in stock in Austin", { q: "table or desk", max: "500", type: "IN_STOCK" }],
+    ["No knots walnut table $400 or less near Austin", { q: "No knots walnut table", max: "400" }],
+    ["table or desk $399.95 or less near Austin", { q: "table or desk", max: "399.95" }],
+  ]) {
+    const [choice] = areaChoices(term, areas);
+    assert.ok(choice, term);
+    assert.equal(selectedAreaHref(term, null, areas), null);
+    const href = new URL(selectedAreaHref(term, choice, areas), "https://browse.invalid");
+    assert.deepEqual(Object.fromEntries(href.searchParams), {
+      ...expected, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+  }
+});
+
+test("a conflicting place or price is never resolved by an alternative product", () => {
+  for (const term of [
+    "table or desk under $500 not in Austin", "table or desk under $500 in Austin or Portland",
+    "table or desk near Portland or in Austin", "table or desk under $500 in Portland near Austin",
+    "table or desk under $500 or $600 in Austin", "desk under $400 or more near Austin",
+    "desk under $400 or less shipped near Austin", "desk under $400 or less outside Austin",
+  ]) {
+    assert.deepEqual(areaChoices(term, areas), [], term);
+  }
+});
+
+for (const [term, expected] of [
+  ["Table or desk under $244.99 in stock in Austin", { q: "Table or desk", max: "244.99", type: "IN_STOCK" }],
+  ["Table or desk $244.99 to $245.01 in stock in Austin", { q: "Table or desk", min: "244.99", max: "245.01", type: "IN_STOCK" }],
+  ["Walnut Table in Austin", { q: "Walnut Table" }],
+  ["under $245 in Austin", { max: "245" }],
+]) {
+  test("matching city chosen on Browse after Enter: " + term, () => {
+    const { pendingParamsRef, choose, pushed } = browsePicker("q=old");
+    pendingParamsRef.current = new URLSearchParams({ q: term, page: "3", view: "list", rating: "4" }) + "&tag=oak&tag=elm";
+    choose("austin-tx");
+    const next = new URLSearchParams(pushed[0]);
+    assert.deepEqual(next.getAll("tag"), ["oak", "elm"]);
+    next.delete("tag");
+    assert.deepEqual(Object.fromEntries(next), {
+      ...expected, view: "list", rating: "4", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+  });
+}
+
+test("a city change cannot override pending filters, infer a different place or change maker provenance", () => {
+  for (const [q, rest, expected] of [
+    ["tray under $500 in Austin", { max: "49.95" }, "tray under $500"],
+    ["tray made to order in Austin", { ships: "2" }, "tray made to order"],
+    ["in stock in Austin", { type: "MADE_TO_ORDER" }, "in stock"],
+    ["oak in Portland", {}, "oak in Portland"],
+    ["oak made in Austin", {}, "oak made in Austin"],
+    ["oak near Austin", { max: "40", category: "KITCHEN", sort: "price_asc" }, "oak"],
+  ]) {
+    const { choose, pushed } = browsePicker(new URLSearchParams({ q, ...rest }).toString());
+    choose("austin-tx");
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(pushed[0])), {
+      q: expected, ...rest, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+  }
+});
+
+for (const [term, expected] of [
+  // Keep the existing separator when stripping it would turn a product
+  // description into a manufacturing origin before the picker sees it.
+  ["oak bowls hand turned under $75 each in stock near Austin", { q: "oak bowls hand turned each", max: "75", type: "IN_STOCK" }],
+  ["oak bowls hand turned in stock, under $75 each near Austin", { q: "oak bowls hand turned each", max: "75", type: "IN_STOCK" }],
+  ["cutting boards ready made under $50 each in Austin", { q: "cutting boards ready made each", max: "50" }],
+  ["walnut flags hand carved under 100 dollars in Austin", { q: "walnut flags hand carved dollars", max: "100" }],
+  ["lamp under 75 dollars in Austin", { q: "lamp", max: "75" }],
+  ["cutting board under $50 each near Austin", { q: "cutting board", max: "50" }],
+  ["cutting board under $49.95 each in stock in Austin", { q: "cutting board", max: "49.95", type: "IN_STOCK" }],
+  ["under $500 in Austin", { max: "500" }],
+  ["under $49.95 near Austin, TX", { max: "49.95" }],
+  ["desk under $100 daily in stock in Austin", { q: "desk under $100 daily", type: "IN_STOCK" }],
+  ["desk $50-$100 annually in stock near Austin", { q: "desk $50-$100 annually", type: "IN_STOCK" }],
+  ["table or desk under $500 in Austin", { q: "table or desk", max: "500" }],
+  ["Table OR desk under $500 near Austin Texas", { q: "Table OR desk", max: "500" }],
+  ["in stock in Austin", { type: "IN_STOCK" }],
+  ["made to order in Austin", { type: "MADE_TO_ORDER" }],
+]) {
+  test("Browse city after the actual Enter filter split: " + term, () => {
+    const smart = parseSmartSearch(term);
+    assert.ok(smart?.explicitFilter);
+    const initial = new URL(smart.enterHref, "https://browse.invalid").searchParams;
+    assert.equal(initial.has("area"), false);
+    const { choose, pushed } = browsePicker(initial.toString());
+    choose("austin-tx");
+    const result = Object.fromEntries(new URLSearchParams(pushed[0]));
+    assert.deepEqual(result, { ...expected, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx" });
+    const direct = selectedAreaHref(term, areaChoices(term, areas)[0], areas);
+    assert.deepEqual(result, Object.fromEntries(new URL(direct, "https://browse.invalid").searchParams));
+  });
+}
+
+test("a picked city respects a revised price and drops relevance only with empty keywords", () => {
+  for (const q of ["table or desk in Austin", "in Austin"]) {
+    const { choose, pushed, pendingParamsRef } = browsePicker("q=old&max=500");
+    pendingParamsRef.current = new URLSearchParams({ q, min: "100", max: "250", sort: "relevant", page: "2" }) + "&tag=oak&tag=elm";
+    choose("austin-tx");
+    const next = new URLSearchParams(pushed[0]);
+    assert.deepEqual(next.getAll("tag"), ["oak", "elm"]);
+    next.delete("tag");
+    assert.deepEqual(Object.fromEntries(next), {
+      ...(q.startsWith("table") ? { q: "table or desk", sort: "relevant" } : {}),
+      min: "100", max: "250", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+  }
+});
+
+test("only a matching Browse selection with the necessary filter can consume a residual city", () => {
+  for (const q of ["in Austin", "table or desk in Austin"]) {
+    assert.deepEqual(areaChoices(q, areas), []);
+    for (const search of ["", "&max=0", "&max=no", "&max=50&max=90", "&max=200000", "&type=other", "&type=IN_STOCK&type=MADE_TO_ORDER"]) {
+      const { choose, pushed } = browsePicker(new URLSearchParams({ q }) + search);
+      choose("austin-tx");
+      assert.equal(new URLSearchParams(pushed[0]).get("q"), q);
+    }
+  }
+  for (const q of ["table made in Austin", "made in Austin", "not in Austin", "table or desk not in Austin",
+    "table or desk outside Austin", "delivered in Austin", "in Austin, MN", "in Portland",
+    "in Austin or Portland", "table or desk near Portland in Austin", "table or desk in Austin style"]) {
+    const { choose, pushed } = browsePicker(new URLSearchParams({ q, max: "500" }).toString());
+    choose("austin-tx");
+    assert.equal(new URLSearchParams(pushed[0]).get("q"), q);
+  }
+});
+
+for (const words of [
+  "Oak table under 47.875 inches wide", "Oak table less than 48-inch wide",
+  "Oak table under 48” wide", "Alder cabinet under 4' wide", "Alder cabinet under 4’ wide",
+]) {
+  test("a size stays in the search and never competes with a separate price: " + words, () => {
+    for (const budget of ["", " under $499.95"]) {
+      const raw = words + budget + " in stock in Austin";
+      const smart = parseSmartSearch(raw);
+      const nearby = selectedAreaHref(raw, areaChoices(raw, areas)[0], areas);
+      assert.ok(smart && nearby);
+      for (const [href, local] of [[smart.enterHref, false], [smart.href, false], [nearby, true]]) {
+        const params = new URL(href, "https://example.test").searchParams;
+        assert.equal(params.get("max"), budget ? "499.95" : null);
+        assert.equal(params.get("type"), "IN_STOCK");
+        assert.equal(params.get("area"), local ? "austin-tx" : null);
+        assert.equal(params.get("q"), local ? words : words + " in Austin");
+      }
+    }
+  });
+}
+
+test("recognizing a precise dimension still refuses a fractional-cent ceiling", () => {
+  const raw = "Oak table under 47.875 inches wide under $499.955 in stock in Austin";
+  const smart = parseSmartSearch(raw);
+  const nearby = selectedAreaHref(raw, areaChoices(raw, areas)[0], areas);
+  assert.ok(smart && nearby);
+  for (const href of [smart.enterHref, smart.href, nearby]) {
+    const params = new URL(href, "https://example.test").searchParams;
+    assert.equal(params.get("max"), null);
+    assert.ok(params.get("q").includes("$499.955"));
+  }
+});
+
+for (const size of ["48 in. wide", "48 in wide", "24 in. tall", "10 IN long", "12 in. high", "16 in deep"]) {
+  test("an inch measurement keeps the explicit city choice for " + size, () => {
+    const words = "oak cabinet under " + size;
+    const term = words + " under $499.95 in stock in Austin";
+    const choices = areaChoices(term, areas);
+    assert.equal(choices.length, 1);
+    const href = selectedAreaHref(term, choices[0], areas);
+    const expected = { q: words, max: "499.95", type: "IN_STOCK", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx" };
+    assert.deepEqual(Object.fromEntries(new URL(href, "https://browse.invalid").searchParams), expected);
+
+    const enter = new URL(parseSmartSearch(term).enterHref, "https://browse.invalid").searchParams;
+    assert.equal(enter.has("area"), false);
+    assert.equal(enter.get("q"), words + " in Austin");
+    const { choose, pushed } = browsePicker(enter.toString());
+    choose("austin-tx");
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(pushed[0])), expected);
+  });
+}
+
+test("measurements cannot resolve conflicting cities, shipping or origin", () => {
+  for (const q of [
+    "table 48 in. wide made in Austin",
+    "table 48 in wide in Portland near Austin",
+    "table 48 in. wide not in Austin",
+    "table 48 in. wide ships in Austin",
+    "table in wide style near Austin",
+    "table 48 in Portland in Austin",
+    "table 48 in. wide in Austin or Round Rock",
+    "table 48 in. wide near Austin in Austin",
+  ]) assert.deepEqual(areaChoices(q, areas), [], q);
+});

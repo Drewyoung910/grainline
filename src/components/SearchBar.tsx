@@ -8,7 +8,7 @@ import { BookOpen, Clock, Grid, Package, Search, Sparkles, Store, Tag, X } from 
 import MediaImage from "@/components/MediaImage";
 import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
-import { readSuggestionJson } from "@/lib/searchSuggestionState";
+import { canSuggest, readSuggestionJson } from "@/lib/searchSuggestionState";
 import { areaChoices, publicAreas, selectedAreaHref, type Area } from "@/lib/searchAreas";
 import { formatCurrencyCents } from "@/lib/money";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@/lib/recentSearches";
 import {
   humanizeSearchTag,
+  isExactMakerName,
   parseSearchSuggestionDetail,
   type SearchSuggestionItem,
   type SearchSuggestionItemType,
@@ -48,7 +49,7 @@ type SuggestionsResponse = {
   blogs?: BlogResult[];
   categories?: CategoryResult[];
 };
-type SuggestionSection = "Pieces" | "Suggestions" | "Makers" | "Tags" | "Recently added";
+type SuggestionSection = "Pieces" | "Suggestions" | "Makers" | "Matching makers" | "Tags" | "Recently added";
 type SearchOption =
   | { kind: "recent"; key: string; section: "Recent"; label: string; href: string | null }
   | { kind: "clearRecent"; key: string; section: "Recent"; label: string }
@@ -224,6 +225,16 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
 
   searchRecommendationRequest = request;
   return request;
+}
+
+function searchOptionLabel(option: SearchOption): string | undefined {
+  if (option.kind === "tag") return `Search for ${humanizeSearchTag(option.label)}`;
+  if (option.kind !== "item") return undefined;
+  const { item } = option;
+  if (item.type === "maker") return `View maker ${item.label}`;
+  if (item.type === "tag" || item.type === "search") return `Search for ${item.label}`;
+  // Keep the maker, location and price in the accessible name of detailed pieces.
+  return item.detail ? undefined : `View piece ${item.label}`;
 }
 
 function SearchOptionContent({ option, query }: { option: SearchOption; query: string }) {
@@ -591,8 +602,9 @@ export default function SearchBar({
 
     cancelSuggestions();
 
-    if (q.length < 2) {
+    if (!canSuggest(q)) {
       setResolvedQuery(null);
+      setAreas([]);
       setItems([]);
       setBlogs([]);
       setCategories([]);
@@ -742,7 +754,16 @@ export default function SearchBar({
       );
       return [...searchRows, ...recommended(matching.slice(0, 5))];
     }
-    // Pieces and shops first, then categories, then stories.
+    // Preserve the shopper's search and filter choices. Offer an exact
+    // maker destination before similarly named pieces without selecting it.
+    const exact = items.filter(item => item.type === "maker" && isExactMakerName(query, item.label));
+    const itemRow = (item: SearchSuggestionItem): SearchOption => ({
+      kind: "item",
+      key: `${item.type}:${item.href}`,
+      section: exact.includes(item) ? "Matching makers" : ITEM_SECTIONS[item.type],
+      item,
+      label: item.label,
+    });
     return [
       ...searchRows,
       ...areaChoices(query, areas).flatMap((choice): SearchOption[] => {
@@ -751,16 +772,9 @@ export default function SearchBar({
           kind: "area", key: "area:" + choice.slug, section: "Search", label: choice.label, href,
         }] : [];
       }),
+      ...exact.map(itemRow),
       ...ITEM_SECTION_ORDER.flatMap((type) =>
-        items
-          .filter((item) => item.type === type)
-          .map((item) => ({
-            kind: "item" as const,
-            key: `${item.type}:${item.href}`,
-            section: ITEM_SECTIONS[type],
-            item,
-            label: item.label,
-          })),
+        items.filter(item => item.type === type && !exact.includes(item)).map(itemRow),
       ),
       ...categories.map((cat) => ({
         kind: "category" as const,
@@ -791,7 +805,7 @@ export default function SearchBar({
   // Text can be in the box with no answer for it: arriving on a results page,
   // choosing a recent search, or reopening after the last request was cancelled.
   function refreshSuggestionsForOpen() {
-    if (query.length >= 2 && resolvedQuery !== query) {
+    if (waitingForResults) {
       cancelSuggestions();
       requestSuggestions(query);
     }
@@ -914,6 +928,7 @@ export default function SearchBar({
         clearRecentSearches();
         setRecentSearches([]);
         setActiveIndex(-1);
+        inputRef.current?.focus({ preventScroll: true });
         return;
       case "area":
         closeDropdown();
@@ -1112,21 +1127,25 @@ export default function SearchBar({
               <li
                 id={`${searchListboxId}-${index}`}
                 role="option"
+                aria-label={searchOptionLabel(option)}
                 aria-selected={activeIndex === index}
                 className={staggerItems ? "search-option-in" : undefined}
                 style={{ "--search-option-index": Math.min(index, 8) } as React.CSSProperties}
               >
                 <button
                   type="button"
+                  aria-label={searchOptionLabel(option)}
                   tabIndex={-1}
-                  onMouseEnter={() => setActiveIndex(index)}
+                  // An arriving row can fire mouseenter under a stationary cursor.
+                  onMouseMove={() => setActiveIndex(index)}
+                  onClick={(e) => { if (listboxOpen && e.detail === 0) chooseOption(option); }}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     chooseOption(option);
                   }}
-                  className={`min-h-11 w-full rounded-xl px-3.5 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-[#F0EBE2]/70 ${
-                    activeIndex === index ? "bg-[#F0EBE2]/70" : ""
-                  } ${option.kind === "smart" ? "my-1 grid gap-2 bg-[#F7F5F0] hover:bg-[#F0EBE2]" : "flex items-center gap-3"}`}
+                  className={`min-h-11 w-full rounded-xl px-3.5 py-2.5 text-left text-[15px] transition-colors duration-150 ${
+                    activeIndex === index ? "bg-[#F0EBE2]/70" : option.kind === "smart" ? "bg-[#F7F5F0]" : ""
+                  } ${option.kind === "smart" ? "my-1 grid gap-2" : "flex items-center gap-3"}`}
                 >
                   <SearchOptionContent option={option} query={query} />
                 </button>

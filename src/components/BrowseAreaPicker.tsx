@@ -3,7 +3,7 @@
 import { useBrowsePendingQuery } from "@/components/BrowsePendingQuery";
 import { editBrowseQuery } from "@/lib/browsePendingQuery";
 import { formatCityState } from "@/lib/locationDisplay";
-import { areaParams, type Area } from "@/lib/searchAreas";
+import { browseAreaChanges, type Area } from "@/lib/searchAreas";
 
 export default function BrowseAreaPicker({ areas }: { areas: readonly Area[] }) {
   const { pendingParamsRef, navigateQuery } = useBrowsePendingQuery();
@@ -17,7 +17,9 @@ export default function BrowseAreaPicker({ areas }: { areas: readonly Area[] }) 
         onChange={event => {
           const city = areas.find(area => area.slug === event.currentTarget.value);
           if (city) {
-            navigateQuery(editBrowseQuery(pendingParamsRef.current, { changes: areaParams(city) }), { scroll: false });
+            const pending = pendingParamsRef.current;
+            const changes = browseAreaChanges(pending, city);
+            navigateQuery(editBrowseQuery(pending, { changes }), { scroll: false });
           }
         }}
       >

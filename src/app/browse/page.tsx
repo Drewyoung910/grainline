@@ -30,7 +30,7 @@ import { formatCityState } from "@/lib/locationDisplay";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
-import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
+import { humanizeSearchTag, isExactMakerName } from "@/lib/searchSuggestionResults";
 import { normalizeDisplayNameForLookup } from "@/lib/sanitize";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { browsePriceRangeError } from "@/lib/browsePriceInput";
@@ -301,14 +301,7 @@ async function BrowseContent({
     }
   }
 
-  const catalogFilter: ListingPublicCatalogFilter = {
-    ...(q ? {
-      query: q,
-      ...(normalizedDisplayNameQuery
-        ? { normalizedSellerQuery: normalizedDisplayNameQuery }
-        : {}),
-      ...(partialTagMatches.length > 0 ? { partialTagMatches } : {}),
-    } : {}),
+  const explicitFilters: ListingPublicCatalogFilter = {
     ...(selectedTags.length > 0 ? { selectedTags } : {}),
     ...(boundedMinCents !== undefined ? { minPriceCents: boundedMinCents } : {}),
     ...(boundedMaxCents !== undefined ? { maxPriceCents: boundedMaxCents } : {}),
@@ -323,6 +316,16 @@ async function BrowseContent({
       locationLng: lngFilter!,
       locationRadiusMiles: radiusFilter!,
     } : {}),
+  };
+  const catalogFilter: ListingPublicCatalogFilter = {
+    ...explicitFilters,
+    ...(q ? {
+      query: q,
+      ...(normalizedDisplayNameQuery
+        ? { normalizedSellerQuery: normalizedDisplayNameQuery }
+        : {}),
+      ...(partialTagMatches.length > 0 ? { partialTagMatches } : {}),
+    } : {}),
     sort,
   };
 
@@ -331,7 +334,11 @@ async function BrowseContent({
     boundedMinCents,
     boundedMaxCents,
   );
-  let catalogPage: ListingPublicCatalogPage = invalidPriceRange
+  // Never drop a selected tag and silently broaden a shopper's search.
+  const invalidTag = selectedTags.find(tag => !isPublicCatalogTagCandidate(tag));
+  const invalidFilters = invalidPriceRange || invalidTag !== undefined;
+
+  let catalogPage: ListingPublicCatalogPage = invalidFilters
     ? Object.freeze({ total: 0, listings: Object.freeze([]), categoryCounts: Object.freeze([]) })
     : await listingPublicCatalogPage(
       meDbId,
@@ -352,7 +359,7 @@ async function BrowseContent({
   }
   const listings = await hydrateSellerCards(meDbId, [...catalogPage.listings]);
 
-  const visiblePopularTags = popularTags.slice(0, 12);
+  const visiblePopularTags = popularTags.filter(isPublicCatalogTagCandidate).slice(0, 12);
 
   // Saved set for current user
   let savedSet = new Set<string>();
@@ -389,9 +396,9 @@ async function BrowseContent({
 
   // Build removable filters before the empty-results return too; otherwise a
   // visitor can see that filters caused zero results but cannot remove them.
-  function currentBrowseParams() {
+  function currentBrowseParams(query = q) {
     const p = new URLSearchParams();
-    if (q) p.set("q", q);
+    if (query) p.set("q", query);
     if (min) p.set("min", min);
     if (max) p.set("max", max);
     if (sort !== (q ? "relevant" : "newest")) p.set("sort", sort);
@@ -433,7 +440,7 @@ async function BrowseContent({
     : appliedMinLabel
       ? `${appliedMinLabel} and up`
       : appliedMaxLabel
-        ? `Under ${appliedMaxLabel}`
+        ? `Up to ${appliedMaxLabel}`
         : "";
   const locationKeys = ["lat", "lng", "radius", "area"];
   const activeFilterChips: Array<{ key: string; label: string; href: string; removeKeys: string[]; removeTag?: string }> = [
@@ -487,7 +494,7 @@ async function BrowseContent({
 
   // Use the requested page before clamping. Never count invalid input,
   // inconsistent seller cards or the featured suggestions as search results.
-  const measureSearch = q && !invalidPriceRange && (rawParams.page === undefined || rawParams.page === "1")
+  const measureSearch = q && !invalidFilters && (rawParams.page === undefined || rawParams.page === "1")
     && listings.length === Math.min(PAGE_SIZE, total);
   const filtered = activeFilterChips.length > 0;
 
@@ -501,7 +508,7 @@ async function BrowseContent({
       aria-atomic="true"
       className={total === 0 ? "sr-only" : "text-sm text-neutral-500 mt-0.5"}
     >
-      {!invalidPriceRange && (
+      {!invalidFilters && (
         <>
           <RollingNumber value={total} /> {total === 1 ? "result" : "results"}
           {activeFilterCount > 0 && (
@@ -518,12 +525,15 @@ async function BrowseContent({
 
   // ── No results experience ──────────────────────────────────────────────────
   if (total === 0) {
-    const featuredPage = await listingPublicCatalogPage(
-      meDbId,
-      { sort: "popular" },
-      0,
-      4,
-    );
+    const filterError = priceError ?? (invalidTag ? `The “${humanizeSearchTag(invalidTag)}” tag isn’t supported. Remove it to update your filters.` : null);
+    const heading = priceError ? "Adjust your price filters"
+      : invalidTag ? "Adjust your tag filters"
+      : q ? `No pieces found for "${q}"` : "No pieces found";
+    // Suggestions can replace the search words, but must honor every selected filter.
+    const showSuggestions = !invalidFilters && (Boolean(q) || !filtered);
+    const featuredPage = showSuggestions
+      ? await listingPublicCatalogPage(meDbId, { ...explicitFilters, sort: "popular" }, 0, 4)
+      : { listings: [] };
     const featured = await hydrateSellerCards(meDbId, [...featuredPage.listings]);
     const [featuredFavorites, featuredRatings] = await Promise.all([
       meDbId && featured.length > 0
@@ -547,30 +557,31 @@ async function BrowseContent({
             <div className="space-y-2">
               <div>
                 <h1 className="font-display text-2xl font-semibold">
-                  {priceError ? "Adjust your price filters" : q ? `No pieces found for "${q}"` : "No pieces found"}
+                  {heading}
                 </h1>
                 {resultCount}
               </div>
-              <p role={priceError ? "alert" : undefined} className="text-neutral-500 text-sm">
-                {priceError ?? "Try broadening your search or browse all makers."}
+              <p role={filterError ? "alert" : undefined} className="text-neutral-500 text-sm">
+                {filterError ?? "Try broadening your search or browse all makers."}
               </p>
             </div>
 
             {areaPicker}
             {activeFiltersRow}
 
-            {visiblePopularTags.length > 0 && (
+            {showSuggestions && visiblePopularTags.length > 0 && (
               <div>
                 <div className="font-medium mb-2">Try searching for:</div>
                 <div className="flex flex-wrap gap-2">
                   {visiblePopularTags.slice(0, 3).map((t) => (
-                    <Link
+                    <BrowseQueryLink
                       key={t}
-                      href={`/browse?q=${encodeURIComponent(t)}`}
+                      href={`/browse?${currentBrowseParams(t)}`}
+                      changes={{ q: t }}
                       className="rounded-full bg-[#EFEAE0] px-3 py-1 text-sm font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors"
                     >
                       {humanizeSearchTag(t)}
-                    </Link>
+                    </BrowseQueryLink>
                   ))}
                 </div>
               </div>
@@ -578,7 +589,9 @@ async function BrowseContent({
 
             {featured.length > 0 && (
               <div>
-                <div className="font-medium mb-3">Featured listings</div>
+                <div className="font-medium mb-3">
+                  {filtered ? "Featured listings within your filters" : "Featured listings"}
+                </div>
                 <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-8">
                   {featured.map((listing) => (
                     <GridCard key={listing.id} l={listing} />
@@ -596,6 +609,11 @@ async function BrowseContent({
       </div>
     );
   }
+
+  // Only link a profile already visible on this filtered page. Two
+  // distinct shops with the same displayed name are ambiguous.
+  const named = q ? listings.filter(l => isExactMakerName(q, l.seller.displayName)) : [];
+  const maker = named.length && named.every(l => l.sellerId === named[0].sellerId) ? named[0] : null;
 
   // ── Pager component ────────────────────────────────────────────────────────
   const Pager = () => totalPages <= 1 ? null : (
@@ -760,6 +778,14 @@ async function BrowseContent({
                 )}
               </h1>
               {resultCount}
+              {maker && (
+                <Link
+                  href={publicSellerPath(maker.sellerId, maker.seller.displayName)}
+                  className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4 [overflow-wrap:anywhere]"
+                >
+                  View maker {maker.seller.displayName}
+                </Link>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-3">

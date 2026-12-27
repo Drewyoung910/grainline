@@ -1,3 +1,5 @@
+import { normalizeTag } from "./tags.ts";
+
 // One owner per mounted Browse page, never a module-global user/query cache.
 // An earlier requested URL can settle while a later choice is still pending;
 // only that final target, a different navigation or browser history retires it.
@@ -37,6 +39,12 @@ export function browseQueryHref(query: string) {
   return query ? `/browse?${query}` : "/browse";
 }
 
+// Compare like the server does, but keep every other URL value intact.
+export function withoutBrowseTag(tags: string[], tag: string) {
+  const key = normalizeTag(tag);
+  return tags.filter(value => normalizeTag(value) !== key);
+}
+
 export function editBrowseQuery(query: string, {
   changes = {}, removeKeys = [], removeTag,
 }: {
@@ -51,7 +59,7 @@ export function editBrowseQuery(query: string, {
   if (!layoutOnly) params.delete("page");
   for (const key of removeKeys) params.delete(key);
   if (removeTag !== undefined) {
-    const remaining = params.getAll("tag").filter(tag => tag !== removeTag);
+    const remaining = withoutBrowseTag(params.getAll("tag"), removeTag);
     params.delete("tag");
     for (const tag of remaining) params.append("tag", tag);
   }

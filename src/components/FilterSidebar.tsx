@@ -8,6 +8,7 @@ import {
   normalizeBrowseCategory,
 } from "@/lib/categories";
 import { normalizeTags } from "@/lib/tags";
+import { withoutBrowseTag } from "@/lib/browsePendingQuery";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import SegmentedControl from "@/components/SegmentedControl";
 import { ChevronDown } from "@/components/icons";
@@ -192,11 +193,9 @@ export default function FilterSidebar({ popularTags, areaName }: { popularTags: 
     const current = params.getAll("tag");
     params.delete("tag");
     params.delete("page");
-    if (current.includes(tag)) {
-      current.filter((t) => t !== tag).forEach((t) => params.append("tag", t));
-    } else {
-      [...current, tag].forEach((t) => params.append("tag", t));
-    }
+    const remaining = withoutBrowseTag(current, tag);
+    if (remaining.length === current.length) remaining.push(tag);
+    for (const t of remaining) params.append("tag", t);
     return `/browse?${params.toString()}`;
   }
 
@@ -355,7 +354,7 @@ export default function FilterSidebar({ popularTags, areaName }: { popularTags: 
             <button
               ref={categoryButtonRef}
               type="button"
-              aria-labelledby={`${baseId}-category`}
+              aria-labelledby={`${baseId}-category ${baseId}-category-value`}
               aria-haspopup="true"
               aria-expanded={categoryOpen && !categoryClosing}
               aria-controls={categoryOpen ? `${baseId}-category-options` : undefined}
@@ -373,7 +372,7 @@ export default function FilterSidebar({ popularTags, areaName }: { popularTags: 
               }}
               className="flex h-10 w-full items-center justify-between rounded-md border border-neutral-200 bg-white px-3 text-left text-[14.5px] font-medium text-neutral-900 shadow-[0_5px_18px_-14px_rgba(44,31,26,0.8)] transition-[background-color,border-color,box-shadow] hover:border-neutral-200 hover:bg-[#F3EEE5]"
             >
-              <span className="truncate">{pendingCategory ? CATEGORY_LABELS[pendingCategory] : "All categories"}</span>
+              <span id={`${baseId}-category-value`} className="truncate">{pendingCategory ? CATEGORY_LABELS[pendingCategory] : "All categories"}</span>
               <ChevronDown aria-hidden="true" size={16} className={`shrink-0 text-neutral-500 transition-transform duration-300 ${categoryOpen && !categoryClosing ? "rotate-180" : ""}`} />
             </button>
             {categoryOpen && (

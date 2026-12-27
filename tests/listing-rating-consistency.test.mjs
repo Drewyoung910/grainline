@@ -7,6 +7,9 @@ import * as jsonLd from "../src/lib/json-ld.ts";
 import * as choices from "../src/lib/listingVariantSelection.ts";
 import * as fulfillment from "../src/lib/listingFulfillmentDays.ts";
 import * as money from "../src/lib/money.ts";
+import * as tagNames from "../src/lib/tags.ts";
+import * as tagFilter from "../src/lib/listingPublicCatalogFilter.ts";
+import * as suggestions from "../src/lib/searchSuggestionResults.ts";
 import * as urls from "../src/lib/publicPaths.ts";
 import * as pagination from "../src/lib/queryParams.ts";
 
@@ -39,6 +42,7 @@ async function renderRatings(piece, otherPieces = [], { listing, seller } = {}) 
   };
   const deps = {
     react: { ...React, cache: (fn) => fn },
+    "next/link": { default: "a" },
     "next/navigation": { useSearchParams: () => new URLSearchParams() },
     "@clerk/nextjs/server": { auth: () => ({ userId: null }) },
     "@/lib/db": { prisma },
@@ -47,6 +51,9 @@ async function renderRatings(piece, otherPieces = [], { listing, seller } = {}) 
     "@/lib/listingFulfillmentDays": fulfillment,
     "@/lib/money": money,
     "@/lib/publicPaths": urls,
+    "@/lib/tags": tagNames,
+    "@/lib/listingPublicCatalogFilter": tagFilter,
+    "@/lib/searchSuggestionResults": suggestions,
     "@/lib/queryParams": pagination,
     "@/lib/sellerRatingSummary": loadWithStubs("src/lib/sellerRatingSummary.ts", { "@/lib/db": { prisma } }),
     "@/lib/listingVisibility": { canViewListingDetail: () => true, isPublicListingDetail: () => true },
@@ -209,4 +216,17 @@ test("paused makers and unavailable pieces have no public processing estimate", 
     const { purchase, details } = await renderRatings([], [], { listing, seller: { acceptingNewOrders } });
     assert.doesNotMatch(purchase + details.join(" "), /Ready (within|in)|Ships (within|in)/);
   }
+});
+
+test("listing tags keep the maker's words and only link to supported tag pages", async () => {
+  const tags = ["dj-⓿", "dj-青", "dj-١", "dj_table", "dj-ᛮ"];
+  const { details } = await renderRatings([], [], { listing: { tags } });
+  const labels = nodes(details).filter(({ props }) => typeof props.children === "string" && props.children.startsWith("dj "));
+  assert.deepEqual(labels.map(({ type, props }) => [type, props.children, props.href]), [
+    ["span", "dj ⓿", undefined],
+    ["a", "dj 青", urls.publicTagPath("dj-青")],
+    ["a", "dj ١", urls.publicTagPath("dj-١")],
+    ["a", "dj table", urls.publicTagPath("dj_table")],
+    ["a", "dj ᛮ", urls.publicTagPath("dj-ᛮ")],
+  ]);
 });

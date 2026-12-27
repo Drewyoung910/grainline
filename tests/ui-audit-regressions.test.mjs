@@ -43,7 +43,7 @@ describe("smart search only reads real budgets", () => {
 
   it("keeps exact cents instead of rounding a search ceiling up to the next dollar", () => {
     assert.equal(parseSmartSearch("table under $1,200.50").enterHref, "/browse?max=1200.50&q=table");
-    assert.deepEqual([...parseSmartSearch("table under $1,200.50").chips], ["Furniture", "Under $1,200.50"]);
+    assert.deepEqual([...parseSmartSearch("table under $1,200.50").chips], ["Furniture", "Up to $1,200.50"]);
     assert.equal(parseSmartSearch("desk under 1,200, walnut").enterHref, "/browse?max=1200&q=desk+walnut");
   });
 });

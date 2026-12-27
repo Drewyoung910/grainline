@@ -50,3 +50,9 @@ test("a failed city lookup leaves all ordinary suggestions usable", async () => 
   assert.deepEqual(data.items, ["ordinary"]);
   assert.deepEqual(data.areas, []);
 });
+
+test("an area query keeps same-named cities distinct for a qualifying budget", async () => {
+  const mn = { ...city, slug: "austin-mn", state: "MN", lat: 0.14 };
+  const response = await suggest("table or desk under $500 in stock in Austin", async () => [city, mn]);
+  assert.deepEqual(response.areas, [city, mn]);
+});

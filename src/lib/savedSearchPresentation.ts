@@ -61,7 +61,7 @@ export function savedSearchLabel(search: SavedSearchSummary): string {
   const price = (cents: number) => formatCurrencyCents(cents).replace(/\.00$/u, "");
   if (search.minPrice != null && search.maxPrice != null) parts.push(`${price(search.minPrice)}–${price(search.maxPrice)}`);
   else if (search.minPrice != null) parts.push(`${price(search.minPrice)} and up`);
-  else if (search.maxPrice != null) parts.push(`under ${price(search.maxPrice)}`);
+  else if (search.maxPrice != null) parts.push(`up to ${price(search.maxPrice)}`);
   if (search.lat != null && search.lng != null && search.radiusMiles != null) parts.push(`within ${search.radiusMiles} mi`);
   if (search.tags.length > 0) parts.push(search.tags.map((tag) => `#${tag}`).join(" "));
   // Sort is part of what makes two saved searches different, so show it.

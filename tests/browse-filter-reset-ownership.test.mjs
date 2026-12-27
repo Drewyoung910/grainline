@@ -92,6 +92,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
     "next/link": { default: "a" },
     "next/navigation": { useRouter: () => ({ push: (...args) => navigations.push(args) }), useSearchParams: () => searchParams },
     "@/lib/categories": categories, "@/lib/tags": tags, "@/lib/browsePriceInput": prices,
+    "@/lib/browsePendingQuery": pendingQueries,
     "@/lib/browseSortOptions": sorts, "@/lib/listingAvailabilityFilter": availability,
     "@/lib/photoMotion": loadWithStubs("src/lib/photoMotion.ts"),
     "@/lib/searchSuggestionResults": { humanizeSearchTag: value => value.replaceAll("-", " ") },
@@ -159,7 +160,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
       const event = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false,
         preventDefault() { this.defaultPrevented = true; }, ...extras };
       link.props.onClick(event); render();
-      return event;
+      return { ...event, href: link.props.href };
     },
     price(name, value) { nodes(tree).find(node => node.type === "input" && node.props.name === name).props.onChange({ target: { value } }); render(); },
     submitMobile(min, max = "") {
@@ -175,6 +176,32 @@ function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
 }
 
 function params(href) { return new URL(href, "https://fixture.invalid").searchParams; }
+
+test("desktop category button names its displayed choice through pending changes", t => {
+  const f = fixture(t, { query: "q=desk&category=TOOLS&max=450" });
+  function category() {
+    const button = f.all().find(n => n.type === "button" && n.props["aria-haspopup"] === "true");
+    const name = button.props["aria-labelledby"].split(/\s+/).map(id => {
+      const labels = f.all().filter(n => n.props.id === id);
+      assert.equal(labels.length, 1);
+      return text(labels[0]);
+    }).join(" ");
+    return [text(button), name];
+  }
+  const choices = [category()];
+  f.click("Home & Office");
+  f.click("Gifts");
+  choices.push(category());
+  f.click("Gifts");
+  f.click("All categories");
+  choices.push(category());
+  f.route("q=desk&category=STORAGE&max=450");
+  choices.push(category());
+  f.route("q=desk&max=450");
+  choices.push(category());
+  assert.deepEqual(choices, ["Home & Office", "Gifts", "All categories", "All categories", "All categories"]
+    .map(value => [value, "Category " + value]));
+});
 
 test("phone category radios expose only the selected choice to Tab and keep arrow selection in the draft", t => {
   const f = fixture(t, { mobile: true, query: "q=desk&category=FURNITURE&tag=walnut" });
@@ -236,6 +263,10 @@ for (const mobile of [false, true]) {
     ["100000.01", "", "Prices cannot exceed $100,000."],
     ["", "$200,000", "Prices cannot exceed $100,000."],
     ["500", "100", "Minimum price cannot exceed maximum price."],
+    ["", "12,50", "Enter a price like $1,250 or 49.99."],
+    ["1 2", "", "Enter a price like $1,250 or 49.99."],
+    ["", "1$2", "Enter a price like $1,250 or 49.99."],
+    ["$", "", "Enter a price like $1,250 or 49.99."],
   ]) {
     test(`filter limits: ${mobile ? "mobile" : "desktop"} refuses ${min || "open"}–${max || "open"} without navigating`, t => {
       const f = fixture(t, { mobile, query: "q=desk&view=list" });
@@ -274,6 +305,7 @@ test("filter limits: blank, zero and exact-boundary prices remain valid", () => 
   for (const pair of [["", ""], ["0", ""], [".50", "$1,250"], ["100000", "100000"]]) {
     assert.equal(prices.browsePriceRangeError(...pair), null);
   }
+  assert.equal(prices.cleanBrowsePriceInput(" $ 1,250.99 "), "1250.99");
   assert.match(prices.browsePriceRangeError("9".repeat(400), ""), /\$100,000/);
   assert.match(prices.browsePriceRangeError("1.234", ""), /Enter a price/);
 });
@@ -574,11 +606,49 @@ test("shared query: an actually edited price still accompanies a later sidebar c
   assert.equal(requested.get("min"), "75"); assert.equal(requested.has("rating"), false);
 });
 
+for (const [raw, key] of [["DJ_TABLE", "dj-table"], ["Ébène", "ebene"], ["ébène-à-thé", "ebene-a-the"], ["DJ_⓿", "dj-⓿"]]) {
+  test(`shared query: removing a normalized tag chip clears all spellings of ${raw} only`, t => {
+    const query = new URLSearchParams({ q: "desk", max: "500", page: "3", category: "FURNITURE" });
+    const siblings = ["Raw_Oak", `${key}-legs`, "Raw_Oak"];
+    for (const tag of [raw, ...siblings, key]) query.append("tag", tag);
+    const f = fixture(t, { query: query.toString() });
+    const native = f.removeChip([], key, { metaKey: true });
+    assert.equal(f.navigations.length, 0);
+    f.price("max", "425"); f.submitDesktop();
+    f.removeChip([], key);
+    const requested = params(f.navigations.at(-1)[0]);
+    assert.equal(requested.get("max"), "425");
+    assert.equal(params(native.href).get("max"), "500");
+    for (const result of [requested, params(native.href)]) {
+      assert.deepEqual(result.getAll("tag"), siblings);
+      assert.equal(result.get("q"), "desk");
+      assert.equal(result.get("category"), "FURNITURE");
+      assert.equal(result.has("page"), false);
+    }
+  });
+}
+
 test("shared query: sidebar tag feedback learns a chip removal before URL commitment", t => {
   const f = fixture(t, { query: "tag=walnut" }); f.removeChip([], "walnut");
   assert.equal(f.all().find(node => node.props?.["data-filter-tag"] === "walnut").props["aria-current"], undefined);
   f.click("walnut");
   assert.deepEqual(params(f.navigations.at(-1)[0]).getAll("tag"), ["walnut"]);
+});
+
+test("desktop tag toggle removes active URL variants before allowing re-selection", t => {
+  const f = fixture(t, { query: "tag=WALNUT&tag=Raw_Oak&tag=walnut&page=3&max=500" });
+  const toggle = () => f.all().find(node => node.props?.["data-filter-tag"] === "walnut");
+  assert.equal(toggle().props["aria-current"], "true");
+  const native = params(toggle().props.href);
+  f.price("max", "425"); f.click("walnut");
+  const next = params(f.navigations.at(-1)[0]);
+  assert.deepEqual(next.getAll("tag"), ["Raw_Oak"]);
+  assert.equal(next.get("max"), "425");
+  assert.equal(next.has("page"), false);
+  assert.deepEqual(native.getAll("tag"), ["Raw_Oak"]);
+  assert.equal(toggle().props["aria-current"], undefined);
+  f.click("walnut");
+  assert.deepEqual(params(f.navigations.at(-1)[0]).getAll("tag"), ["Raw_Oak", "walnut"]);
 });
 
 test("shared query: an intermediate requested URL cannot retire a newer pending choice", t => {

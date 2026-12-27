@@ -57,6 +57,8 @@ import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { sellerPublicFollowState } from "@/lib/sellerFollowAccess";
 import { formatCityState } from "@/lib/locationDisplay";
 import { getCheckoutLock, singleCheckoutLockKey } from "@/lib/checkoutSessionLock";
+import { isPublicCatalogTagCandidate } from "@/lib/listingPublicCatalogFilter";
+import { normalizeTag } from "@/lib/tags";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import {
   MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
@@ -835,7 +837,7 @@ export default async function ListingPage({
                     <>
                       <dt className="text-neutral-500">Tags</dt>
                       <dd className="flex flex-wrap gap-x-3 gap-y-1">
-                        {listing.tags.map((t) => (
+                        {listing.tags.map((t) => isPublicCatalogTagCandidate(normalizeTag(t)) ? (
                           <Link
                             key={t}
                             href={publicTagPath(t.toLowerCase())}
@@ -843,6 +845,8 @@ export default async function ListingPage({
                           >
                             {humanizeSearchTag(t)}
                           </Link>
+                        ) : (
+                          <span key={t}>{humanizeSearchTag(t)}</span>
                         ))}
                       </dd>
                     </>
