@@ -176,6 +176,32 @@ function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
 
 function params(href) { return new URL(href, "https://fixture.invalid").searchParams; }
 
+test("desktop category button names its displayed choice through pending changes", t => {
+  const f = fixture(t, { query: "q=desk&category=TOOLS&max=450" });
+  function category() {
+    const button = f.all().find(n => n.type === "button" && n.props["aria-haspopup"] === "true");
+    const name = button.props["aria-labelledby"].split(/\s+/).map(id => {
+      const labels = f.all().filter(n => n.props.id === id);
+      assert.equal(labels.length, 1);
+      return text(labels[0]);
+    }).join(" ");
+    return [text(button), name];
+  }
+  const choices = [category()];
+  f.click("Home & Office");
+  f.click("Gifts");
+  choices.push(category());
+  f.click("Gifts");
+  f.click("All categories");
+  choices.push(category());
+  f.route("q=desk&category=STORAGE&max=450");
+  choices.push(category());
+  f.route("q=desk&max=450");
+  choices.push(category());
+  assert.deepEqual(choices, ["Home & Office", "Gifts", "All categories", "All categories", "All categories"]
+    .map(value => [value, "Category " + value]));
+});
+
 test("phone category radios expose only the selected choice to Tab and keep arrow selection in the draft", t => {
   const f = fixture(t, { mobile: true, query: "q=desk&category=FURNITURE&tag=walnut" });
   f.click("Filters");
