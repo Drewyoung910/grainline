@@ -43,7 +43,10 @@ export function areaRequest(raw: string, applied?: URLSearchParams) {
   const words = found[1]?.trim() ?? "";
   if ((words && !/[\p{L}\p{N}]/u.test(words)) || /(?:made|crafted|carved|turned|built|manufactured)$/iu.test(words)) return null;
   if (/\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y)?|pick[ -]?up)\b/iu.test(words)) return null;
-  if (/\b(?:not|except|outside|without|near|in(?! stock\b))\b/i.test(words)) return null;
+  // "48 in. wide in Austin" has one city. Ignore the unit only while
+  // checking for a second location. Preserve the original search words.
+  const locationText = words.replace(/\b\d+(?:\.\d+)?\s+in\.?(?=\s+(?:wide|tall|long|high|deep)\b)/gi, "inches");
+  if (/\b(?:not|except|outside|without|near|in(?! stock\b))\b/i.test(locationText)) return null;
   // An accepted product alternative or "$X or less" can precede a city.
   // Keep unresolved alternatives out of the nearby choices.
   if (!words || (/\bor\b/i.test(words) && !parseSmartSearch(words, { allowFilterOnly: true })?.explicitFilter)) {

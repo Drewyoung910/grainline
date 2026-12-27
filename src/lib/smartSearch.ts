@@ -19,17 +19,19 @@ const CATEGORY_WORDS: ReadonlyArray<readonly [value: string, label: string, patt
   ["FURNITURE", "Furniture", /\b(tables?|desks?|cabinets?|credenzas?|benche?s?|shelf|shelves|bookcases?|bookshelf|bookshelves|dressers?|chairs?|stools?|beds?|nightstands?|consoles?|booths?)\b/i],
 ];
 
-const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|no more than(?=\s*\$))\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d{1,2})?(?!\d)/gi;
+// Read the entire decimal to find a following unit. The money parser still enforces cents.
+const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|no more than(?=\s*\$))\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d+)?(?!\d)/gi;
 // A recurring payment is not an item price. Keep “$50 each” and product
 // names such as “daily planner” eligible for ordinary price filters.
-const PRICE_CONTINUATION = /^\s*(?:to\s*\d|per\b|\/|(?:a|an|each|every(?:\s+\w+)?)\s+(?:hour|day|week|fortnight|month|quarter|year)s?\b|(?:hourly|daily|fortnightly|quarterly|annually)(?:[.!?]?$|\s+(?:in|near)\b))/i;
-const OTHER_COSTS = /\b(?:shipping|shipped|delivery|delivered|postage|freight|tax(?:es)?|total|combined|fees?|monthly|weekly|yearly|cad|aud|nzd|eur|gbp|mxn|sgd|hkd)\b/i;
+// Reject split amounts and foreign currency suffixes. A trailing K or M is ambiguous, unlike “K style”.
+const PRICE_CONTINUATION = /^\s*(?:['’]\s*\d|(?!\$)\p{Sc}|(?:japanese\s+)?yen\b|to\s*\d|per\b|\/|(?:a|an|each|every(?:\s+\w+)?)\s+(?:hour|day|week|fortnight|month|quarter|year)s?\b|(?:[km](?:\s+usd)?|hourly|daily|fortnightly|quarterly|annually)(?:[.!?]?$|\s+(?:in|near)\b))/iu;
+const OTHER_COSTS = /\b(?:shipping|shipped|delivery|delivered|postage|freight|tax(?:es)?|total|combined|fees?|monthly|weekly|yearly|cad|aud|nzd|eur|gbp|mxn|sgd|hkd|jpy)\b/i;
 const DOLLARS = String.raw`\$((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,2})?)`;
 const BETWEEN_PRICES = new RegExp(String.raw`(?:^| )between ${DOLLARS} and ${DOLLARS}(?=$| )`, "i");
 const PRICE_RANGE = new RegExp(String.raw`(?:^| )(?:from )?${DOLLARS}(?: to | ?[-–—] ?)${DOLLARS}(?=$| )`, "i");
 // "under 30 inches" and "under 24 x 36" describe a size, not a budget.
 const MEASUREMENT_AFTER =
-  /^\s*(?:"|''|\u2032|\u2033|x\b|\u00d7|in\b(?!\s+stock\b)|inch(?:es)?\b|ft\b|foot\b|feet\b|cm\b|mm\b|met(?:er|re)s?\b|lbs?\b|pounds?\b|kg\b|oz\b|ounces?\b|years?\b|yrs?\b|months?\b|weeks?\b|days?\b|wide\b|tall\b|long\b|deep\b|high\b|sq\b|square\b)/i;
+  /^\s*(?:["'’”\u2032\u2033]|x\b|\u00d7|[-\u2010\u2011]?(?:in(?!\s+stock\b)|inch(?:es)?|ft|foot|feet|cm|mm|met(?:er|re)s?)\b|lbs?\b|pounds?\b|kg\b|oz\b|ounces?\b|years?\b|yrs?\b|months?\b|weeks?\b|days?\b|wide\b|tall\b|long\b|deep\b|high\b|sq\b|square\b)/i;
 // "toys for kids under 10" is an age. Only small numbers can be one.
 const AGE_WORDS = /\b(?:kids?|child|children|toddlers?|bab(?:y|ies)|boys?|girls?|teens?|ages?|aged)\b/i;
 const OLDEST_AGE_PHRASE = 18;

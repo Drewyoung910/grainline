@@ -267,3 +267,44 @@ test("a product alternative cannot turn conflicting prices or availability into 
     assert.equal(parseSmartSearch(term), null, term);
   }
 });
+
+for (const query of [
+  "stool $20 to $30 JPY", "stool $20 to $30 k in Austin", "stool between $20 and $30 M",
+  "stool $20 to $30 yen in stock", "stool $20 to $30 k USD",
+  "stool JPY $20 to $30", "stool $20 to $30 Japanese yen", "stool under $1’ 250.50",
+  "stool under $1'250.50", "stool under $1’250.50", "stool under $1.75 K", "stool under $2.5 M",
+  "stool under 5400¥", "stool under 5400 ￥", "stool under 5400 yen", "stool under $50 JPY",
+  "Oak stool under 39” tall under $1’250.50 in stock in Austin",
+]) {
+  test("an ambiguous or foreign amount stays literal: " + query, () => {
+    const result = parseSmartSearch(query);
+    if (!result) return;
+    for (const href of [result.href, result.enterHref]) {
+      const params = new URL(href, "https://example.test").searchParams;
+      assert.equal(params.has("min") || params.has("max"), false);
+      assert.equal(params.get("q"), query.replace(" in stock", ""));
+    }
+  });
+}
+
+test("an initial in a product phrase after a dollar amount is still searchable", () => {
+  for (const suffix of ["K style", "M design"]) {
+    const result = parseSmartSearch("stool under $499.95 " + suffix);
+    assert.ok(result);
+    for (const href of [result.href, result.enterHref]) {
+      const params = new URL(href, "https://example.test").searchParams;
+      assert.equal(params.get("max"), "499.95");
+      assert.equal(params.get("q"), "stool " + suffix);
+    }
+  }
+});
+
+test("a design word before a separate price does not name its currency", () => {
+  const result = parseSmartSearch("stool with a yen design under $500");
+  assert.ok(result);
+  for (const href of [result.href, result.enterHref]) {
+    const params = new URL(href, "https://example.test").searchParams;
+    assert.equal(params.get("max"), "500");
+    assert.equal(params.get("q"), "stool with a yen design");
+  }
+});

@@ -281,3 +281,68 @@ test("only a matching Browse selection with the necessary filter can consume a r
     assert.equal(new URLSearchParams(pushed[0]).get("q"), q);
   }
 });
+
+for (const words of [
+  "Oak table under 47.875 inches wide", "Oak table less than 48-inch wide",
+  "Oak table under 48” wide", "Alder cabinet under 4' wide", "Alder cabinet under 4’ wide",
+]) {
+  test("a size stays in the search and never competes with a separate price: " + words, () => {
+    for (const budget of ["", " under $499.95"]) {
+      const raw = words + budget + " in stock in Austin";
+      const smart = parseSmartSearch(raw);
+      const nearby = selectedAreaHref(raw, areaChoices(raw, areas)[0], areas);
+      assert.ok(smart && nearby);
+      for (const [href, local] of [[smart.enterHref, false], [smart.href, false], [nearby, true]]) {
+        const params = new URL(href, "https://example.test").searchParams;
+        assert.equal(params.get("max"), budget ? "499.95" : null);
+        assert.equal(params.get("type"), "IN_STOCK");
+        assert.equal(params.get("area"), local ? "austin-tx" : null);
+        assert.equal(params.get("q"), local ? words : words + " in Austin");
+      }
+    }
+  });
+}
+
+test("recognizing a precise dimension still refuses a fractional-cent ceiling", () => {
+  const raw = "Oak table under 47.875 inches wide under $499.955 in stock in Austin";
+  const smart = parseSmartSearch(raw);
+  const nearby = selectedAreaHref(raw, areaChoices(raw, areas)[0], areas);
+  assert.ok(smart && nearby);
+  for (const href of [smart.enterHref, smart.href, nearby]) {
+    const params = new URL(href, "https://example.test").searchParams;
+    assert.equal(params.get("max"), null);
+    assert.ok(params.get("q").includes("$499.955"));
+  }
+});
+
+for (const size of ["48 in. wide", "48 in wide", "24 in. tall", "10 IN long", "12 in. high", "16 in deep"]) {
+  test("an inch measurement keeps the explicit city choice for " + size, () => {
+    const words = "oak cabinet under " + size;
+    const term = words + " under $499.95 in stock in Austin";
+    const choices = areaChoices(term, areas);
+    assert.equal(choices.length, 1);
+    const href = selectedAreaHref(term, choices[0], areas);
+    const expected = { q: words, max: "499.95", type: "IN_STOCK", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx" };
+    assert.deepEqual(Object.fromEntries(new URL(href, "https://browse.invalid").searchParams), expected);
+
+    const enter = new URL(parseSmartSearch(term).enterHref, "https://browse.invalid").searchParams;
+    assert.equal(enter.has("area"), false);
+    assert.equal(enter.get("q"), words + " in Austin");
+    const { choose, pushed } = browsePicker(enter.toString());
+    choose("austin-tx");
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(pushed[0])), expected);
+  });
+}
+
+test("measurements cannot resolve conflicting cities, shipping or origin", () => {
+  for (const q of [
+    "table 48 in. wide made in Austin",
+    "table 48 in wide in Portland near Austin",
+    "table 48 in. wide not in Austin",
+    "table 48 in. wide ships in Austin",
+    "table in wide style near Austin",
+    "table 48 in Portland in Austin",
+    "table 48 in. wide in Austin or Round Rock",
+    "table 48 in. wide near Austin in Austin",
+  ]) assert.deepEqual(areaChoices(q, areas), [], q);
+});
