@@ -20,7 +20,9 @@ const CATEGORY_WORDS: ReadonlyArray<readonly [value: string, label: string, patt
 ];
 
 const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|no more than(?=\s*\$))\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d{1,2})?(?!\d)/gi;
-const PRICE_CONTINUATION = /^\s*(?:to\s*\d|per\b|\/|a (?:week|month|year)\b)/i;
+// A recurring payment is not an item price. Keep “$50 each” and product
+// names such as “daily planner” eligible for ordinary price filters.
+const PRICE_CONTINUATION = /^\s*(?:to\s*\d|per\b|\/|(?:a|an|each|every(?: \w+)?) (?:hour|day|week|fortnight|month|quarter|year)s?\b|(?:hourly|daily|fortnightly|quarterly|annually)[.!?]?$)/i;
 const OTHER_COSTS = /\b(?:shipping|shipped|delivery|delivered|postage|freight|tax(?:es)?|total|combined|fees?|monthly|weekly|yearly|cad|aud|nzd|eur|gbp|mxn|sgd|hkd)\b/i;
 const DOLLARS = String.raw`\$((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,2})?)`;
 const BETWEEN_PRICES = new RegExp(String.raw`(?:^| )between ${DOLLARS} and ${DOLLARS}(?=$| )`, "i");

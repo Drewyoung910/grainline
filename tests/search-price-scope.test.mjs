@@ -125,7 +125,11 @@ test("a price range alone can include the exact endpoints and nothing else", () 
   }
 });
 
-for (const suffix of ["a week", "a month", "a year", "per month"]) {
+for (const suffix of [
+  "a week", "a month", "a year", "per month", "a day", "an hour", "a fortnight",
+  "each week", "every month", "each year", "every two weeks", "every 2 months",
+  "every quarter", "hourly", "daily", "fortnightly", "quarterly", "annually",
+]) {
   test("a recurring amount is not the listing price: " + suffix, () => {
     for (const amount of ["$50-$100", "between $50 and $100", "under $100"]) {
       const text = "oak desk " + amount + " " + suffix;
@@ -139,6 +143,16 @@ for (const suffix of ["a week", "a month", "a year", "per month"]) {
     }
   });
 }
+
+test("an item count or product word after a dollar ceiling keeps the ceiling", () => {
+  for (const text of [
+    "knobs under $100 each", "under $100 a daybed", "oak desk under $100 every bit handmade",
+    "daily planner under $100", "under $100 daily planner",
+  ]) {
+    const parsed = parseSmartSearch(text);
+    assert.equal(new URL(parsed.enterHref, "https://example.test").searchParams.get("max"), "100", text);
+  }
+});
 
 test("never take either endpoint of an ambiguous or malformed range", () => {
   for (const phrase of [
