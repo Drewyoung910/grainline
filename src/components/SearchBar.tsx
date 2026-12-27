@@ -19,6 +19,7 @@ import {
 } from "@/lib/recentSearches";
 import {
   humanizeSearchTag,
+  isExactMakerName,
   parseSearchSuggestionDetail,
   type SearchSuggestionItem,
   type SearchSuggestionItemType,
@@ -48,7 +49,7 @@ type SuggestionsResponse = {
   blogs?: BlogResult[];
   categories?: CategoryResult[];
 };
-type SuggestionSection = "Pieces" | "Suggestions" | "Makers" | "Tags" | "Recently added";
+type SuggestionSection = "Pieces" | "Suggestions" | "Makers" | "Matching makers" | "Tags" | "Recently added";
 type SearchOption =
   | { kind: "recent"; key: string; section: "Recent"; label: string; href: string | null }
   | { kind: "clearRecent"; key: string; section: "Recent"; label: string }
@@ -743,7 +744,16 @@ export default function SearchBar({
       );
       return [...searchRows, ...recommended(matching.slice(0, 5))];
     }
-    // Pieces and shops first, then categories, then stories.
+    // Preserve the shopper's search and filter choices. Offer an exact
+    // maker destination before similarly named pieces without selecting it.
+    const exact = items.filter(item => item.type === "maker" && isExactMakerName(query, item.label));
+    const itemRow = (item: SearchSuggestionItem): SearchOption => ({
+      kind: "item",
+      key: `${item.type}:${item.href}`,
+      section: exact.includes(item) ? "Matching makers" : ITEM_SECTIONS[item.type],
+      item,
+      label: item.label,
+    });
     return [
       ...searchRows,
       ...areaChoices(query, areas).flatMap((choice): SearchOption[] => {
@@ -752,16 +762,9 @@ export default function SearchBar({
           kind: "area", key: "area:" + choice.slug, section: "Search", label: choice.label, href,
         }] : [];
       }),
+      ...exact.map(itemRow),
       ...ITEM_SECTION_ORDER.flatMap((type) =>
-        items
-          .filter((item) => item.type === type)
-          .map((item) => ({
-            kind: "item" as const,
-            key: `${item.type}:${item.href}`,
-            section: ITEM_SECTIONS[type],
-            item,
-            label: item.label,
-          })),
+        items.filter(item => item.type === type && !exact.includes(item)).map(itemRow),
       ),
       ...categories.map((cat) => ({
         kind: "category" as const,
@@ -1113,6 +1116,7 @@ export default function SearchBar({
               <li
                 id={`${searchListboxId}-${index}`}
                 role="option"
+                aria-label={option.kind === "item" && option.item.type === "maker" ? `View maker ${option.label}` : undefined}
                 aria-selected={activeIndex === index}
                 className={staggerItems ? "search-option-in" : undefined}
                 style={{ "--search-option-index": Math.min(index, 8) } as React.CSSProperties}

@@ -24,6 +24,13 @@ export type SearchSuggestionItem = {
 type SuggestionListingTitle = { id: string; title: string; detail?: SearchSuggestionDetail };
 type SuggestionMaker = { id: string; displayName: string };
 
+// Exact visible name only. Do not strip punctuation, prices or places
+// to manufacture a shop match from a product search.
+export function isExactMakerName(query: string, name: string | undefined | null): boolean {
+  const key = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  return !!name && key(query) === key(name);
+}
+
 export const SEARCH_SUGGESTION_ITEM_LIMIT = 8;
 
 // sellerPublicNameSuggestions() rejects input outside these bounds, measured

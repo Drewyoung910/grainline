@@ -30,7 +30,7 @@ import { formatCityState } from "@/lib/locationDisplay";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
-import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
+import { humanizeSearchTag, isExactMakerName } from "@/lib/searchSuggestionResults";
 import { normalizeDisplayNameForLookup } from "@/lib/sanitize";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { browsePriceRangeError } from "@/lib/browsePriceInput";
@@ -602,6 +602,11 @@ async function BrowseContent({
     );
   }
 
+  // Only link a profile already visible on this filtered page. Two
+  // distinct shops with the same displayed name are ambiguous.
+  const named = q ? listings.filter(l => isExactMakerName(q, l.seller.displayName)) : [];
+  const maker = named.length && named.every(l => l.sellerId === named[0].sellerId) ? named[0] : null;
+
   // ── Pager component ────────────────────────────────────────────────────────
   const Pager = () => totalPages <= 1 ? null : (
     <nav className="flex items-center gap-2 text-sm">
@@ -765,6 +770,14 @@ async function BrowseContent({
                 )}
               </h1>
               {resultCount}
+              {maker && (
+                <Link
+                  href={publicSellerPath(maker.sellerId, maker.seller.displayName)}
+                  className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4 [overflow-wrap:anywhere]"
+                >
+                  View maker {maker.seller.displayName}
+                </Link>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-3">

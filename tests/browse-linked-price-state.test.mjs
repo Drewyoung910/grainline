@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
+import * as suggestions from "../src/lib/searchSuggestionResults.ts";
+import * as publicPaths from "../src/lib/publicPaths.ts";
 import * as areas from "../src/lib/searchAreas.ts";
 import * as display from "../src/lib/locationDisplay.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -22,7 +24,7 @@ function text(tree) {
 // Actual async Browse page, price parser, range helper and rendered branches.
 // Auth, public catalog/projections and JSX are explicit ports; no database or
 // browser is used and no claim is made about actual catalog authorization.
-async function render(query, { total = 0, popularTags = [], featured = [], viewer = null } = {}) {
+async function render(query, { total = 0, popularTags = [], featured = [], viewer = null, pieces = [], cards } = {}) {
   const calls = [];
   const observations = [];
   const money = loadWithStubs(source("src/lib/money.ts"));
@@ -53,15 +55,16 @@ async function render(query, { total = 0, popularTags = [], featured = [], viewe
     "@/components/BrowseAreaPicker": { default: "area-picker" },
     "@/lib/popularTags": { getPopularListingTags: async () => popularTags },
     "@/lib/searchWordForms": { searchWordForms: word => [word] },
-    "@/lib/searchSuggestionResults": { humanizeSearchTag: tag => tag },
+    "@/lib/searchSuggestionResults": suggestions, "@/lib/publicPaths": publicPaths,
     "@/lib/sellerRatingSummary": { getSellerRatingMap: async () => new Map() },
     "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: async (_, ids) =>
-      ids.map(listingId => ({ listingId, sellerProfileId: "maker" })) },
+      cards ?? ids.map(listingId => ({ listingId, sellerProfileId: "maker" })) },
     "@/lib/tags": { normalizeTags: values => [...values] },
     "@/lib/sanitize": { normalizeDisplayNameForLookup: value => value },
     "@/lib/listingPublicCatalogAccess": {
       listingPublicCatalogPage: async (viewer, filter, offset, limit) => {
         calls.push({ viewer, filter, offset, limit });
+        if (limit !== 4 && pieces.length) return { total: pieces.length, listings: pieces, categoryCounts: [] };
         // The primary text has no match. Simulate the popular read with two
         // hard bounds and assert the entire catalog request separately.
         const listings = limit === 4 ? featured.filter(row =>
@@ -154,6 +157,28 @@ test("linked price: unfiltered empty Browse retains its ordinary no-results expl
 
 const area = { slug: "austin-tx", name: "Austin", state: "TX", lat: 0.12, lng: -0.24 };
 const nearby = { area: area.slug, lat: "0.12", lng: "-0.24", radius: "50" };
+for (const view of ["grid", "list"]) {
+  test("filtered " + view + " shows a maker profile only for an exact visible shop without changing pieces", async () => {
+    const query = { q: "oak hollow", ...nearby, max: "50", view };
+    const pieces = [{ id: "sign", sellerId: "other" }, { id: "desk", sellerId: "oak" }];
+    const cards = [
+      { listingId: "sign", sellerProfileId: "other", displayName: "East Oak Hollow" },
+      { listingId: "desk", sellerProfileId: "oak", displayName: "Oak Hollow" },
+    ];
+    const links = tree => nodes(tree).filter(n => n.props?.href?.startsWith("/seller/"));
+    const f = await render(query, { pieces, cards });
+    assert.deepEqual(links(f.tree).map(n => [text(n), n.props.href]), [["View maker Oak Hollow", "/seller/oak--oak-hollow"]]);
+    assert.deepEqual(nodes(f.tree).filter(n => n.props?.l).map(n => n.props.l.id), ["sign", "desk"]);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].filter.locationRadiusMiles, 50);
+    assert.equal(f.calls[0].filter.maxPriceCents, 5000);
+    assert.deepEqual(f.observations, [[2, true]]);
+    for (const available of [[cards[0]], [{ ...cards[0], displayName: "Oak Hollow" }, cards[1]]]) {
+      assert.deepEqual(links((await render(query, { pieces, cards: available })).tree), []);
+    }
+  });
+}
+
 test("empty search suggestions drop only text matching and honor every explicit filter", async () => {
   const query = {
     ...nearby, q: "tray", tag: ["oak", "maple"], category: "KITCHEN", type: "IN_STOCK", ships: "3",

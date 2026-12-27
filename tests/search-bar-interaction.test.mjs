@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as areas from "../src/lib/searchAreas.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { safeInternalPath } from "../src/lib/internalReturnUrl.ts";
 import * as recent from "../src/lib/recentSearches.ts";
 import * as smart from "../src/lib/smartSearch.ts";
 import * as results from "../src/lib/searchSuggestionResults.ts";
@@ -84,7 +85,7 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse", sea
     "next/navigation": { usePathname: () => pathname, useRouter: () => ({ push: url => pushed.push(url) }) },
     "@/components/SearchParamsListener": { default: "query-listener" },
     "@/hooks/useUnsavedChangesGuard": guard,
-    "@/lib/searchAreas": areas,
+    "@/lib/searchAreas": areas, "@/lib/internalReturnUrl": { safeInternalPath },
     "@/lib/smartSearch": smart, "@/lib/recentSearches": recent,
     "@/lib/searchSuggestionPresentation": presentation, "@/lib/searchSuggestionResults": results,
     "@/lib/searchSuggestionState": requests, "@/lib/localAccountState": { LOCAL_ACCOUNT_STATE_CLEARED_EVENT },
@@ -452,6 +453,53 @@ for (const [text, target] of [
 }
 
 const austin = { slug: "austin-tx", name: "Austin", state: "TX", lat: 0.12, lng: -0.24 };
+const makerItems = results.buildSearchSuggestionItems({
+  listingTitles: Array.from({ length: 4 }, (_, i) => ({ id: "sign" + i, title: "Oak Hollow sign " + i })),
+  tags: [], makers: [{ id: "signs", displayName: "East Oak Hollow" }, { id: "oak", displayName: "Oak Hollow" }],
+  fuzzyListingTitles: [{ id: "red", title: "Oak Hollowed" }, { id: "blue", title: "Oak Hollowing" }],
+});
+const menu = f => f.role("option").map(row => row.children.props.children.props.option);
+for (const mobile of [false, true]) {
+  test("exact maker is easy to select alongside six pieces on " + (mobile ? "phone" : "desktop"), async t => {
+    let closed = 0;
+    const f = fixture(t, { mobile, onNavigate: () => closed++ });
+    f.change("oak  HOLLOW");
+    f.tick(150);
+    await f.answer({ items: makerItems });
+    const options = menu(f);
+    assert.equal(options[0].kind, "query");
+    assert.equal(options[1].item.href, "/seller/oak--oak-hollow");
+    assert.equal(options[2].item.href, "/listing/sign0--oak-hollow-sign-0");
+    assert.equal(options.filter(o => o.item?.type === "maker").length, 2);
+    assert.equal(options.length, 9);
+    assert.equal(f.role("option")[1]["aria-label"], "View maker Oak Hollow");
+    if (mobile) f.role("option")[1].children.props.onMouseDown({ preventDefault() {} });
+    else { f.key("ArrowDown"); f.key("ArrowDown"); f.key("Enter"); }
+    assert.deepEqual(f.pushed, ["/seller/oak--oak-hollow"]);
+    assert.equal(closed, 1);
+  });
+}
+test("plain Enter still browses products for an exact maker", async t => {
+  const f = fixture(t);
+  f.change("Oak Hollow"); f.tick(150); await f.answer({ items: makerItems });
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=Oak%20Hollow"]);
+});
+test("a typed area and price remain explicit choices ahead of a similar maker", async t => {
+  const f = fixture(t, { mobile: true });
+  f.change("Oak Hollow under $50 in Austin"); f.tick(150);
+  await f.answer({ items: makerItems, areas: [austin] });
+  const options = menu(f);
+  assert.deepEqual(options.slice(0, 3).map(o => o.kind), ["query", "smart", "area"]);
+  assert.equal(options[3].item.type, "listing");
+  f.role("option")[2].children.props.onMouseDown({ preventDefault() {} });
+  const target = new URL(f.pushed[0], "https://example.test");
+  assert.equal(target.pathname, "/browse");
+  assert.deepEqual(Object.fromEntries(target.searchParams), {
+    q: "Oak Hollow", max: "50", area: austin.slug, lat: "0.12", lng: "-0.24", radius: "50",
+  });
+});
+
 const rangeTerm = "walnut bowl $19.01–$25.90 in stock";
 for (const action of ["Enter", "Smart row", "literal row", "city row"]) {
   test("explicit price range via " + action, async t => {
