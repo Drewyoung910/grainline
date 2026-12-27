@@ -129,6 +129,7 @@ for (const suffix of [
   "a week", "a month", "a year", "per month", "a day", "an hour", "a fortnight",
   "each week", "every month", "each year", "every two weeks", "every 2 months",
   "every quarter", "hourly", "daily", "fortnightly", "quarterly", "annually",
+  "daily in Austin", "annually near Austin",
 ]) {
   test("a recurring amount is not the listing price: " + suffix, () => {
     for (const amount of ["$50-$100", "between $50 and $100", "under $100"]) {
