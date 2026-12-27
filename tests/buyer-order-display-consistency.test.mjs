@@ -329,7 +329,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
       && node.getText(sf).includes("Net total"),
     "receipt summary",
   );
-  const renderReceipt = (refundPending, reportedWhilePending = false) => renderToStaticMarkup(run(
+  const renderReceipt = (refundPending, reportedWhilePending = false, status = "pending") => renderToStaticMarkup(run(
     `const __result = (${receiptSummary});`,
     {
       fmtMoney,
@@ -345,6 +345,9 @@ describe("buyer order detail refund presentation (#1257)", () => {
       total: 10000,
       refundPending,
       reportedWhilePending,
+      paymentState: refundPending ? "REFUND_PROCESSING" : "FULLY_REFUNDED",
+      externalRefund: { status },
+      orderPaymentPresentationLabel: paymentPresentation.orderPaymentPresentationLabel,
     },
   ));
 
@@ -355,6 +358,15 @@ describe("buyer order detail refund presentation (#1257)", () => {
     assert.doesNotMatch(html, /Net total/);
     assert.doesNotMatch(html, /\$60\.00/);
     assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
+  });
+
+  it("does not present an unconfirmed status as a pending refund", () => {
+    for (const status of [null, "refunded", "unknown", "requires_action"]) {
+      const html = renderReceipt(true, false, status);
+      assert.match(html, /Refund status unconfirmed/);
+      assert.match(html, /\$40\.00/);
+      assert.doesNotMatch(html, /Refund pending|Refund issued|Net total|\$60\.00/);
+    }
   });
 
   it("identifies a reported refund without deducting it while the local decision is pending", () => {

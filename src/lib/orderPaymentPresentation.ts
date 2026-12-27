@@ -80,12 +80,21 @@ export function orderRefundPresentation(input: {
   };
 }
 
-export function orderPaymentPresentationLabel(state: OrderPaymentPresentationState, conflict = false) {
+export function orderPaymentPresentationLabel(
+  state: OrderPaymentPresentationState,
+  conflict = false,
+  outcome?: Readonly<{ status: string | null }> | null,
+  processingLabel: "Refund processing" | "Refund pending" = "Refund processing",
+) {
   if (conflict && state === "REFUND_PROCESSING") return "Refund needs review";
   switch (state) {
     case "UNPAID": return "Unpaid";
     case "PAID": return "Paid";
-    case "REFUND_PROCESSING": return "Refund processing";
+    case "REFUND_PROCESSING":
+      // A charge event can supply “refunded” when the individual status is absent.
+      // Keep the existing hold without claiming the provider is still processing.
+      return outcome && outcome.status?.toLowerCase() !== "pending" && !isFinalRefundStatus(outcome.status)
+        ? "Refund status unconfirmed" : processingLabel;
     case "PARTIALLY_REFUNDED": return "Partially refunded";
     case "FULLY_REFUNDED": return "Fully refunded";
   }

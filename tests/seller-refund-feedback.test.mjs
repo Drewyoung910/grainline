@@ -112,7 +112,7 @@ for (const refundPending of [true, false]) {
     assert.match(p.render(), refundPending ? /waiting for confirmation/ : /Refund recorded/);
     assert.match(p.render({ refundState: "AMBIGUOUS" }), /Refund needs review/);
     const processing = p.render({ refundState: "RECORDED", providerRefundPending: true });
-    assert.match(processing, /Refund processing/);
+    assert.match(processing, /Refund confirmation pending/);
     assert.doesNotMatch(processing, /Refund issued|Try the refund again/);
     assert.match(p.render({ providerRefundPending: false, alreadyRefundedCents: 5000 }), /Refund issued/);
   });
@@ -212,5 +212,58 @@ for (const [name, response] of [
     assert.match(picker().html, /Check order status/);
     assert.equal(picker().choose, undefined);
     assert.match(p.render(), /disabled/);
+  });
+}
+
+const unavailable = {
+  code: "LABEL_RATES_UNAVAILABLE", orderId: "order", error: "No current shipping label rates are available.",
+};
+
+test("no rates before purchase leaves the draft tab open and all purchase attempts locked", async t => {
+  const actions = sellerOrderActions();
+  const p = panel(t, {}, actions);
+  const picker = labelPicker(actions);
+  const buy = picker().buy;
+  const pending = buy();
+  p.requests[0].resolve(Response.json(unavailable, { status: 502 }));
+  await pending;
+  const { html } = picker();
+  assert.match(html, /No current shipping label rates.*This request did not buy a label/);
+  assert.match(html, /href="\/dashboard\/sales\/order" target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /Check order status \(opens in a new tab\)/);
+  assert.doesNotMatch(html, /<button|<form|<input/);
+  assert.match(p.render(), /disabled/);
+  void buy();
+  void p.button("Confirm full refund")();
+  assert.equal(p.requests.length, 1);
+});
+
+for (const [scenario, response, selected] of [
+  ["older server", { error: unavailable.error }],
+  ["different order", { ...unavailable, orderId: "other" }],
+  ["contradictory result", { ...unavailable, ok: true }],
+  ["conflicting text", { ...unavailable, error: "Purchase status is unclear." }],
+  ["missing error", { ...unavailable, error: undefined }],
+  ["selected rate", unavailable, true],
+]) {
+  test("a 502 after " + scenario + " keeps the uncertain purchase warning and lock", async t => {
+    const actions = sellerOrderActions();
+    const p = panel(t, {}, actions);
+    const picker = labelPicker(actions);
+    if (selected) {
+      const quote = picker().buy();
+      p.requests[0].resolve(Response.json({ requiresRateSelection: true, rates: [rate] }, { status: 202 }));
+      await quote;
+      picker().choose();
+    }
+    const buy = picker().buy;
+    const pending = buy();
+    p.requests.at(-1).resolve(Response.json(response, { status: 502 }));
+    await pending;
+    assert.match(picker().html, /couldn’t confirm the label purchase/);
+    assert.equal(picker().buy, undefined);
+    assert.match(p.render(), /disabled/);
+    void buy();
+    assert.equal(p.requests.length, selected ? 2 : 1);
   });
 }

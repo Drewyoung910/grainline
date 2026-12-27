@@ -54,7 +54,7 @@ export function presentCheckoutReceipt(
   const notice = conflict || invalidRecord || sellerRefundState === "AMBIGUOUS"
     ? "Refund needs review"
     : refundRecorded ? "Refund recorded"
-    : paymentState !== "PAID" ? orderPaymentPresentationLabel(paymentState)
+    : paymentState !== "PAID" ? orderPaymentPresentationLabel(paymentState, conflict, refund)
     : reviewNeeded ? "Order under review" : null;
   return { ...receipt, notice };
 }

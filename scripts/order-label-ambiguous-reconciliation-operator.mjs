@@ -29,9 +29,11 @@ import {
 } from "./postgres-url-safety.mjs";
 
 const { Client } = pg;
-const { isDefinitiveLabelRejection } = await createJiti(import.meta.url).import(
-  "../src/lib/shippoRateEvidence.ts",
-);
+const helpers = createJiti(import.meta.url);
+const { safeProviderShippingCents } = await helpers.import("../src/lib/shippingQuoteState.ts");
+const {
+  consistentShippoRate, isDefinitiveLabelRejection, matchesShippoRateId,
+} = await helpers.import("../src/lib/shippoRateEvidence.ts");
 
 export const ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRMATION =
   "reconcile-one-reviewed-ambiguous-order-label-claim";
@@ -226,29 +228,6 @@ function boundedId(value, label) {
   return value;
 }
 
-function exactMoney(value, label) {
-  if (
-    !((typeof value === "string" && /^\d+(?:\.\d{1,4})?$/.test(value))
-      || (typeof value === "number" && Number.isFinite(value)))
-  ) {
-    throw new TypeError(`${label} is invalid`);
-  }
-  const numeric = Math.round(Number(value) * 100);
-  if (!Number.isSafeInteger(numeric) || numeric < 0 || numeric > 500_000) {
-    throw new TypeError(`${label} is invalid`);
-  }
-  return Number(numeric);
-}
-
-function rateIdFromTransaction(transaction) {
-  const rate = transaction?.rate;
-  if (typeof rate === "string") {
-    const normalized = rate.replace(/\/+$/, "");
-    return normalized.slice(normalized.lastIndexOf("/") + 1);
-  }
-  return rate?.object_id ?? null;
-}
-
 function carrierFromRate(rate) {
   const value = rate?.provider;
   if (typeof value !== "string" || value.trim().length < 1 || value.length > 100) {
@@ -275,8 +254,12 @@ export function validateOrderLabelProviderTransaction(
   if (transaction.test !== shippoTestMode) {
     throw new Error("Shippo transaction mode does not match the reviewed credential");
   }
-  if (rateIdFromTransaction(transaction) !== claim.rateObjectId) {
+  if (!matchesShippoRateId(transaction.rate, claim.rateObjectId)) {
     throw new Error("Shippo transaction rate does not match the exact claim");
+  }
+  const embedded = typeof transaction.rate === "object" ? transaction.rate : null;
+  if (embedded && !consistentShippoRate(embedded, claim, shippoTestMode)) {
+    throw new Error("Shippo transaction rate conflicts with the exact claim");
   }
   if (transaction.status === "ERROR") {
     if (!isDefinitiveLabelRejection(transaction, claim)) {
@@ -291,16 +274,20 @@ export function validateOrderLabelProviderTransaction(
     throw new Error("Shippo transaction is not in a terminal SUCCESS or ERROR state");
   }
   const rate = object(rateValue, "Shippo rate");
-  if (rate.object_id !== claim.rateObjectId) {
-    throw new Error("Shippo rate evidence does not match the exact claim");
+  if (!consistentShippoRate(rate, claim, shippoTestMode, embedded?.provider)) {
+    throw new Error("Shippo success evidence conflicts with the exact rate claim");
   }
-  const amountCents = exactMoney(rate.amount, "Shippo rate amount");
+  if (typeof rate.amount === "string" && rate.amount.trim() !== rate.amount) {
+    throw new TypeError("Shippo rate amount is invalid");
+  }
+  const amountCents = safeProviderShippingCents(rate.amount);
   const currency = typeof rate.currency === "string" ? rate.currency.toLowerCase() : null;
   const labelUrl = typeof transaction.label_url === "string"
     ? transaction.label_url.trim()
     : "";
   if (
-    amountCents !== claim.amountCents
+    amountCents === null
+    || amountCents !== claim.amountCents
     || currency !== claim.currency
     || !HTTPS_URL_PATTERN.test(labelUrl)
     || labelUrl.length > 2048
@@ -389,7 +376,7 @@ function transactionScanFact(transaction, expectedRateObjectId, expectedTestMode
     throw new Error("Shippo scanned transaction metadata is invalid");
   }
   if (
-    rateIdFromTransaction(transaction) !== expectedRateObjectId
+    !matchesShippoRateId(transaction.rate, expectedRateObjectId)
     || transaction?.test !== expectedTestMode
     || typeof transaction?.status !== "string"
     || transaction.status.length < 1
@@ -754,7 +741,20 @@ export async function runOrderLabelAmbiguousReconciliation(
     throw new Error("Recorded Order label claim no longer has exact provider SUCCESS evidence");
   }
   let outcome;
-  if (scan.kind === "no_transaction") {
+  if (state.outcome === "recorded" && state.clawbackStatus === "RETRY_PENDING") {
+    // The label has already been recorded. Its scheduled deduction is a
+    // separate operation. Report only the same purchase and retry generation.
+    const latest = await readOrderLabelAmbiguousClaim(ownerClient, config);
+    if (Object.entries(claim).some(([key, value]) => latest[key] !== value)) {
+      throw new Error("Recorded Order label claim changed during reconciliation");
+    }
+    outcome = {
+      databaseOutcome: "recorded",
+      clawbackStatus: latest.clawbackStatus,
+      productionChanged: false,
+      status: "recorded-with-clawback-follow-up",
+    };
+  } else if (scan.kind === "no_transaction") {
     outcome = {
       databaseOutcome: "not_released",
       productionChanged: false,

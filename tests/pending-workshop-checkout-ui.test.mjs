@@ -998,6 +998,41 @@ test("cart completion first prevents an old Back action from cancelling the next
   assert.equal(f.panel().sellerName, "b");
 });
 
+test("a receipt in transit never offers a fresh checkout on the just-paid cart", async t => {
+  const f = await cartPayment(t, ["b"], ["cs_a"]);
+  // The first shop was paid before returning. The second is still processing.
+  const resume = async completed => {
+    const requests = [];
+    globalThis.fetch.mock.mockImplementation(async (path, options) => {
+      requests.push([path, options.headers]);
+      return response({
+        clientSecrets: [],
+        completedSessionIds: completed ? ["cs_b", "cs_a"] : ["cs_a"],
+        processingSessions: completed ? [] : [{ sellerId: "b", sessionId: "cs_b" }],
+      });
+    });
+    f.button("Check payment status").onClick();
+    await flush();
+    assert.deepEqual(requests, [["/api/cart/checkout/resume", checkoutRequest.checkoutViewerHeaders("buyer")]]);
+  };
+  await resume(false);
+  assert.equal(f.panel(), undefined);
+  assert.equal(f.button("Cancel checkout"), undefined);
+  assert.equal(f.button("Continue to address"), undefined);
+  await resume(true);
+  assert.deepEqual(f.paths, ["/cart", "/checkout/success?session_id=cs_a&session_ids=cs_b%2Ccs_a"]);
+  // router.replace has returned, but the checkout route hasn't unmounted yet.
+  const address = f.button("Continue to address");
+  if (address && !address.disabled) address.onClick();
+  assert.equal(f.paths.length, 2, "the address step overtook receipt navigation");
+  assert.equal(address, undefined);
+  assert.equal(f.panel(), undefined);
+  const retry = f.view().find(node => node.props?.href === f.paths[1]);
+  assert.equal(retry?.props.replace, true);
+  assert.equal(retry.props.prefetch, false);
+  assert.ok(f.view().some(node => node.props?.href === "/account/orders" && node.props.prefetch === false));
+});
+
 test("cart accepts each active form once and keeps earlier payments", async t => {
   const f = await cartPayment(t, ["a", "b"], ["cs_paid"]);
   assert.equal(f.button("Back to shipping"), undefined);

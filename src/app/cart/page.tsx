@@ -632,6 +632,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   const resumeGenerationRef = React.useRef(0);
   const [rollingBackCheckout, setRollingBackCheckout] = React.useState(false);
   const [resumingCheckout, setResumingCheckout] = React.useState(false);
+  const [receiptPath, setReceiptPath] = React.useState<string | null>(null);
   const clientSecretsRef = React.useRef<ClientSecretEntry[]>([]);
   // The step entrance plays when the step changes, not on a reload. The main
   // element is keyed by step, so the entrance is part of that step's first
@@ -693,7 +694,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       session_id: sessionIds[sessionIds.length - 1],
       session_ids: sessionIds.join(","),
     });
-    router.replace(`/checkout/success?${params.toString()}`);
+    const path = `/checkout/success?${params.toString()}`;
+    // Another navigation can interrupt replace and leave this cart mounted.
+    // Keep the confirmed receipt available without reopening the old lines.
+    setReceiptPath(path);
+    router.replace(path);
   }
 
   function applyFailedRollbackRecovery(
@@ -1514,6 +1519,18 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       acceptingPricesRef.current = false;
       setAcceptingPrices(false);
     }
+  }
+
+  if (receiptPath) {
+    return (
+      <main className="mx-auto max-w-3xl space-y-4 px-4 py-10">
+        <p role="status">Check your receipt or orders before paying again.</p>
+        <div className="flex flex-wrap gap-3">
+          <Link href={receiptPath} replace prefetch={false} className="btn btn-primary">View receipt</Link>
+          <Link href="/account/orders" prefetch={false} className="btn btn-secondary">View orders</Link>
+        </div>
+      </main>
+    );
   }
 
   if ((loading && !hasLoadedCart) || checkingHeldCheckout)

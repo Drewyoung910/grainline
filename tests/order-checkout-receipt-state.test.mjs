@@ -115,8 +115,9 @@ describe("Buyer checkout payment messages", () => {
     for (const amount of [null, 0, 676]) {
       assert.equal(notice({ seller_refund_state: "RECORDED", seller_refund_amount_cents: amount }), "Refund needs review");
     }
-    for (const status of ["pending", null, "unknown"]) {
-      assert.equal(notice({}, { ...success, status }), "Refund processing");
+    assert.equal(notice({}, { ...success, status: "pending" }), "Refund processing");
+    for (const status of ["refunded", null, "unknown"]) {
+      assert.equal(notice({}, { ...success, status }), "Refund status unconfirmed");
     }
     assert.equal(notice({ review_needed: true }, success), "Refund recorded");
     assert.equal(notice({}, { ...success, amountCents: 674 }), "Refund recorded");

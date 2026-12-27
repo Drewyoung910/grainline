@@ -15,7 +15,7 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready", claim, carrier, record } = {}) {
+function fixture({ blocked = [], preflight = "ready", claim, carrier, record, quote } = {}) {
   const spent = [];
   const state = { quotes: 0, claims: 0, preflights: 0, records: [] };
   const purchaseLimiter = { name: "purchase" };
@@ -70,7 +70,7 @@ function fixture({ blocked = [], preflight = "ready", claim, carrier, record } =
     "@/lib/shippo": {
       shippoRatesMultiPiece: async () => {
         state.quotes += 1;
-        return {
+        return quote ?? {
           shipmentId: "shipment",
           rates: [{ objectId: "rate", amount: 900, currency: "USD", provider: "USPS", servicelevel_name: "Ground" }],
         };
@@ -113,6 +113,24 @@ test("getting label rates does not use up the label purchase limit", async () =>
   assert.deepEqual(subject.spent, ["request"]);
 });
 
+test("no usable rates are reported for this order before any purchase claim", async () => {
+  const rate = { objectId: "rate", amount: 900, currency: "USD", provider: "USPS" };
+  for (const quote of [
+    { shipmentId: "shipment", rates: [] },
+    { shipmentId: "shipment", rates: [{ ...rate, currency: "CAD" }] },
+    { shipmentId: null, rates: [rate] },
+  ]) {
+    const subject = fixture({ quote });
+    const response = await subject.post({});
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), {
+      code: "LABEL_RATES_UNAVAILABLE", orderId: "order", error: "No current shipping label rates are available.",
+    });
+    assert.deepEqual(subject.spent, ["request"]);
+    assert.equal(subject.state.claims, 0);
+  }
+});
+
 test("buying a chosen rate spends one purchase token", async () => {
   const subject = fixture();
   await subject.post({ rateObjectId: "rate" });
@@ -143,6 +161,31 @@ test("a maker over the request limit makes no Shippo rate call", async () => {
   assert.equal(response.status, 429);
   assert.equal(subject.state.quotes, 0);
 });
+
+for (const [name, fields, expected] of [
+  ["a different amount", { amount: "9.01" }, "AMBIGUOUS"],
+  ["a different currency", { currency: "CAD" }, "AMBIGUOUS"],
+  ["a different mode", { test: false }, "AMBIGUOUS"],
+  ["only the matching rate ID", {}, "REJECTED"],
+  ["matching evidence", { test: true, amount: "9.00", currency: "USD", provider: "UPS" }, "REJECTED"],
+]) {
+  test("carrier rejection with " + name + " records " + expected, async () => {
+    const claim = {
+      outcome: "claimed", orderId: "order", claimId: "claim", claimGeneration: 1,
+      rateObjectId: "rate", amountCents: 900, currency: "usd",
+    };
+    const carrier = {
+      status: "ERROR", test: true, metadata: claim.claimId, object_id: "transaction",
+      rate: { object_id: claim.rateObjectId, ...fields }, label_url: null, tracking_number: null,
+    };
+    const subject = fixture({ claim, carrier });
+    const reply = await subject.post({ rateObjectId: "rate" });
+    assert.equal(reply.status, 502);
+    assert.equal(subject.state.claims, 1);
+    assert.deepEqual(subject.state.records.map(row => row.outcome), [expected]);
+    assert.match((await reply.json()).error, /unclear.*reconcile/);
+  });
+}
 
 test("only a committed claim release invites another carrier-label attempt", async () => {
   const claim = {

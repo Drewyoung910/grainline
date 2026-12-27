@@ -88,3 +88,59 @@ test("a failed event stays in history without adding a refund to the totals", as
   assert.doesNotMatch(summary, /Order refund amount|Saved refund reference|Refund event/);
   assert.match(history, /Refund · failed.*re_first .*\$3\.00/);
 });
+
+async function renderCase(decision, refund = {}, { historical = false, allowed = true } = {}) {
+  const thread = loadWithStubs("src/components/CaseThreadActivity.tsx");
+  const panel = loadWithStubs("src/components/CaseResolutionPanel.tsx", {
+    "@/components/CaseThreadActivity": thread, "@/lib/money": money,
+    "next/navigation": { useRouter: () => ({}) },
+  });
+  const page = loadWithStubs("src/app/admin/cases/[id]/page.tsx", {
+    "next/link": { default: ({ children }) => children },
+    "@/lib/adminPageAccess": { requireAdminPageAccess: async () => allowed ? { id: "staff", role: "ADMIN" } : null },
+    "@/components/AdminPinGate": { default: () => "Enter PIN" },
+    "@/lib/caseReadAuthority": { getVisibleCaseById: async () => {
+      assert.ok(allowed);
+      return { id: "case", orderId: "order", buyerId: "buyer", sellerId: "seller", reason: "OTHER",
+        createdAt: at, description: "Please review this order.", ...decision };
+    } },
+    "@/lib/orderStaffReadAuthority": { readStaffOrderDetail: async () => ({
+      id: "order", buyerId: "buyer", sellerUserId: "seller", paidAt: at, items: [],
+      buyerName: "Buyer", sellerUserName: "Maker", itemsSubtotalCents: 1150, currency: "usd",
+      sellerRefundState: "NONE", ...refund,
+    }) },
+    "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages: [], isHistoricalPage: historical }) },
+    "@/components/CaseThreadActivity": thread, "@/components/CaseResolutionPanel": panel,
+    "@/components/CaseInitialSummary": loadWithStubs("src/components/CaseInitialSummary.tsx"),
+    "@/lib/staffReviewNavigation": navigation, "@/lib/refundRouteState": refunds,
+    "@/lib/orderTotals": totals, "@/lib/money": money, "@/lib/caseLabels": caseLabels,
+  });
+  const tree = await page.default({ params: Promise.resolve({ id: "case" }), searchParams: Promise.resolve({}) });
+  return renderToStaticMarkup(tree).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+const dispute = { ...first, id: "event-2", stripeEventId: "evt_dispute", stripeObjectId: "dp_open", stripeObjectType: "dispute", eventType: "DISPUTE",
+  status: "under_review", amountCents: 1150 };
+const dismissal = { id: "case", status: "RESOLVED", resolution: "DISMISSED", resolvedAt: at };
+
+test("staff distinguish the Grainline decision from a bank dispute", async () => {
+  const active = { id: "case", status: "UNDER_REVIEW" };
+  const { history } = await render({}, [dispute], active);
+  assert.match(history, /Dispute · under_review/);
+  const text = await renderCase(active);
+  assert.match(text, /Full Refund Partial Refund Dismiss/);
+  assert.doesNotMatch(text, /processed immediately/);
+  assert.match(text, /Dismissing the case does not settle a bank dispute/);
+  assert.doesNotMatch(await renderCase(active, {}, { historical: true }), /Resolve Case|Full Refund/);
+  assert.equal(await renderCase(active, {}, { allowed: false }), "Enter PIN");
+});
+
+test("a dismissed Case can coexist with a later refund on the order", async () => {
+  const refunded = { ...first, createdAt: new Date(at.getTime() + 60000) };
+  const { summary, history } = await render(recorded, [refunded], dismissal);
+  assert.match(summary, /Order refund amount \$3\.00/);
+  assert.match(history, /Refund · succeeded/);
+  const text = await renderCase(dismissal, recorded);
+  assert.match(text, /Dismissed — no refund through this case/);
+  assert.doesNotMatch(text, /Resolve Case|Full Refund/);
+});

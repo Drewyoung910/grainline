@@ -42,7 +42,7 @@ describe("order payment presentation", () => {
 
     for (const source of [salesList, salesDetail]) {
       assert.match(source, /refundProcessing = paymentState === "REFUND_PROCESSING"/);
-      assert.match(source, /refundProcessing\s*\? "Refund processing"\s*: "Refund issued"/);
+      assert.match(source, /refundProcessing\s*\? paymentLabel\s*: "Refund issued"/);
     }
     assert.match(
       salesList,
@@ -50,7 +50,7 @@ describe("order payment presentation", () => {
     );
     assert.match(
       salesDetail,
-      /refundProcessing[\s\S]*?Stripe is still processing this refund\. It is not final yet\.[\s\S]*?Check your Stripe balance/,
+      /refundProcessing[\s\S]*?Grainline can’t confirm the final refund status yet\.[\s\S]*?Check your Stripe balance/,
     );
     assert.match(
       salesDetail,
@@ -68,7 +68,7 @@ describe("order payment presentation", () => {
     );
     assert.match(
       refundPanel,
-      /Stripe has not confirmed this refund yet\. It is not final, and no additional refund is needed\./,
+      /Refund confirmation pending[\s\S]*?Check with support before trying another refund\./,
     );
   });
 

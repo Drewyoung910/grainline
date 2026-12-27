@@ -156,7 +156,7 @@ export default async function AccountOrdersPage({
                         : statusColor(order.fulfillmentStatus)
                     }`}>
                       {paymentState === "REFUND_PROCESSING" || suppressActiveFulfillment
-                        ? orderPaymentPresentationLabel(paymentState, conflict)
+                        ? orderPaymentPresentationLabel(paymentState, conflict, refundOutcome)
                         : formatStatus(order.fulfillmentStatus)}
                     </span>
                   </div>

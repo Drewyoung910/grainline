@@ -95,7 +95,7 @@ async function OrdersContent() {
               outcome: refundOutcome,
               fulfillmentStatus: o.fulfillmentStatus,
             });
-            const paymentLabel = orderPaymentPresentationLabel(paymentState, conflict);
+            const paymentLabel = orderPaymentPresentationLabel(paymentState, conflict, refundOutcome);
             const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
               paymentState,
               o.fulfillmentStatus,

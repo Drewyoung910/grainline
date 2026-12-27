@@ -279,6 +279,7 @@ async function SalesContent({
                 fulfillmentStatus: o.fulfillmentStatus,
               });
               const refundProcessing = paymentState === "REFUND_PROCESSING";
+              const paymentLabel = orderPaymentPresentationLabel(paymentState, conflict, refundOutcome);
               const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
                 paymentState,
                 status,
@@ -316,7 +317,7 @@ async function SalesContent({
                       <div className="text-neutral-500">
                         <LocalDate date={o.createdAt} />
                         {/* The badge already says Fully refunded; don't repeat it. */}
-                        {!suppressActiveFulfillment && ` · ${orderPaymentPresentationLabel(paymentState, conflict)}`}
+                        {!suppressActiveFulfillment && ` · ${paymentLabel}`}
                       </div>
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}
@@ -373,7 +374,7 @@ async function SalesContent({
                   {!conflict && (refundAmountCents ?? 0) > 0 && (
                     <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
                       <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
-                        {refundProcessing ? "Refund processing" : "Refund issued"}
+                        {refundProcessing ? paymentLabel : "Refund issued"}
                       </span>
                       <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
                         {refundProcessing ? "" : "-"}{fmtMoney(refundAmountCents!, currency)}

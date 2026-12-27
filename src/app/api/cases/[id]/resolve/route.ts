@@ -374,6 +374,14 @@ export async function POST(
         prepared,
       );
     } catch (error) {
+      if (refunding && getPrismaRawSqlState(error) === "23514") {
+        return privateJson(
+          {
+            error: "Case resolution wasn’t confirmed. Refresh the case and check the order. If this repeats, have an administrator verify the refund status before retrying.",
+          },
+          { status: HTTP_STATUS.CONFLICT },
+        );
+      }
       const response = authorityFailureResponse(error, "finalize");
       if (response) return response;
       throw error;
