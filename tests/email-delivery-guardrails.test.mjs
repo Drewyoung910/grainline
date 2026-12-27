@@ -150,6 +150,7 @@ describe("email delivery guardrails", () => {
     assert.match(email, /function normalizeTrackingCarrier/);
     assert.match(email, /normalized === "UPS"/);
     assert.match(email, /normalizedCarrier === "USPS"/);
-    assert.match(email, /encodeURIComponent\(`tracking \$\{trackingNumber\}`\)/);
+    assert.match(email, /encodeURIComponent\(trackingNumber\)/);
+    assert.doesNotMatch(email, /google\.com\/search/);
   });
 });

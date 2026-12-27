@@ -141,7 +141,9 @@ describe("message UI consistency", () => {
     assert.match(thread, /messageThreadInboxPath\(\s*requestedReturnTo,\s*requestedWorkspace/);
     assert.match(thread, /messageInboxActionPath\(threadInbox, true\)/);
     assert.match(thread, /messageInboxActionPath\(threadInbox, false\)/);
-    assert.match(thread, /clearListingContextHref\(convo\.id, threadInbox\)/);
+    const composer = source("src/components/MessageComposer.tsx");
+    assert.match(composer, /threadInboxPath\(useSearchParams\(\)\)/);
+    assert.match(composer, /<Link href=\{href\} prefetch=\{false\}/);
     assert.match(thread, /new URLSearchParams\(\{ redirect_url: threadPath \}\)/);
   });
 });

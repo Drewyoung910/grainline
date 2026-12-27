@@ -11,7 +11,7 @@ describe("account review pagination guardrails", () => {
     const page = source("src/app/account/reviews/page.tsx");
 
     assert.match(page, /const PAGE_SIZE = 20/);
-    assert.match(page, /searchParams: Promise<\{ page\?: string \}>/);
+    assert.match(page, /searchParams: Promise<\{ page\?: string; redit\?: string \| string\[\] \}>/);
     assert.match(page, /parseBoundedPositiveIntParam\(pageParam, 1, 1000\)/);
     assert.match(page, /prisma\.review\.count\(\{ where: \{ reviewerId: me\.id \} \}\)/);
     assert.match(page, /orderBy: \[\{ createdAt: "desc" \}, \{ id: "desc" \}\]/);

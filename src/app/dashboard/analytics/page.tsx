@@ -1,7 +1,6 @@
 "use client";
 // src/app/dashboard/analytics/page.tsx
 
-import LocalDate from "@/components/LocalDate";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import Link from "next/link";
@@ -710,8 +709,7 @@ function reportDates(data: AnalyticsData) {
 
 export default function AnalyticsPage() {
   const requested = useSearchParams().getAll("range");
-  const initial = requested.length === 1 ? sellerAnalyticsRange(requested[0]) : undefined;
-  const [range, setRange] = useState<SellerAnalyticsRange>(initial ?? "last30");
+  const range = (requested.length === 1 ? sellerAnalyticsRange(requested[0]) : undefined) ?? "last30";
   const [chartMetric, setChartMetric] = useState<ChartMetric>("revenue");
   const [result, setData] = useState<AnalyticsData | null>(null);
   // Switching dates can render before the effect starts, or the replacement request can fail.
@@ -780,7 +778,11 @@ export default function AnalyticsPage() {
             label="Date range"
             value={range}
             options={sellerAnalyticsRanges.map((option) => ({ value: option.key, label: option.label }))}
-            onChange={value => setRange(sellerAnalyticsRange(value) ?? "last30")}
+            onChange={value => {
+              const url = new URL(window.location.href);
+              url.searchParams.set("range", sellerAnalyticsRange(value) ?? "last30");
+              window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+            }}
             className="pb-1"
           />
           {!setupRequired && !error && (
@@ -1263,10 +1265,14 @@ export default function AnalyticsPage() {
       )}
 
       {/* ── Section G: Recent Sales ── */}
-      {!setupRequired && <RecentSales key={attempt} dates={loading || error ? null : dates} />}
+      {!setupRequired && <RecentSales key={attempt} range={range} dates={loading || error ? null : dates} />}
     </main>
   );
 }
+
+const saleDay = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+});
 
 type RecentSale = {
   id: string;
@@ -1297,7 +1303,7 @@ function isRecentSale(value: unknown): value is RecentSale {
 }
 
 // Recent sales is a separate sub-component (doesn't change with range)
-function RecentSales({ dates }: { dates: ReturnType<typeof reportDates> }) {
+function RecentSales({ dates, range }: { dates: ReturnType<typeof reportDates>; range: SellerAnalyticsRange }) {
   const [sales, setSales] = useState<RecentSale[] | "loading" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
 
@@ -1376,7 +1382,7 @@ function RecentSales({ dates }: { dates: ReturnType<typeof reportDates> }) {
             <caption className="sr-only">Recent paid sales across all dates</caption>
             <thead className="bg-stone-50 border-b border-neutral-100">
               <tr>
-                <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600">Date</th>
+                <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600">Ordered (UTC)</th>
                 <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600">Item</th>
                 <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600 hidden sm:table-cell">
                   Buyer
@@ -1402,12 +1408,12 @@ function RecentSales({ dates }: { dates: ReturnType<typeof reportDates> }) {
                 return (
                   <tr key={order.id} className="hover:bg-neutral-50">
                     <td className="px-4 py-2 text-neutral-500 whitespace-nowrap">
-                      <LocalDate date={order.createdAt} dateOnly />
+                      <time dateTime={order.createdAt}>{saleDay.format(ordered)}</time>
                       {outside && <span className="block text-xs text-neutral-600">Outside range (UTC)</span>}
                     </td>
                     <td className="px-4 py-2 max-w-[180px] truncate">
                       <Link
-                        href={`/dashboard/sales/${order.id}`}
+                        href={`/dashboard/sales/${encodeURIComponent(order.id)}?analyticsRange=${range}`}
                         className="hover:underline"
                       >
                         {title}

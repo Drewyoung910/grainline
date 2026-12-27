@@ -8,6 +8,15 @@ export function createBrowsePendingQuery(initial: string) {
   let pending = initial;
   const requested = new Set<string>();
   return {
+    // A named area chosen in Browse can also shorten q. History resets
+    // requested, so a visit to the same URL later is a new search.
+    isAreaSelection(query: string) {
+      return requested.has(query) && new URLSearchParams(query).has("area")
+        && !new URLSearchParams(committed).has("area");
+    },
+    isRequested(query: string) {
+      return requested.has(query);
+    },
     synchronize(query: string) {
       if (query === committed) return pending;
       if (pending === committed) requested.clear();

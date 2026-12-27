@@ -54,6 +54,7 @@ import { readBuyerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { canOfferBuyerReceiptConfirmation } from "@/lib/orderReceiptOfferState";
 import ListBackLink from "@/components/ListBackLink";
 import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
+import { ImageLightbox } from "@/components/ImageLightbox";
 import ReviewComposer from "@/components/ReviewComposer";
 import { lockReviewEligibleOrderItem } from "@/lib/orderEligibilityAuthority";
 
@@ -276,6 +277,9 @@ export default async function BuyerOrderDetailPage({
   });
 
   const pendingMakerUnavailable = status === "PENDING" && order.sellerUserId === null;
+  // A purchased label can block opening a Case without establishing a fulfillment hold.
+  const reviewedPendingLabel = status === "PENDING" && method === "SHIPPING" && order.paidAt != null
+    && order.caseOpenLabelBlocked && order.reviewNeeded && !pendingMakerUnavailable;
   const fulfillmentStopped = deauthorizedPendingCaseAccess || pendingMakerUnavailable
     || refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
   const buyerStatus = deauthorizedPendingCaseAccess
@@ -347,8 +351,11 @@ export default async function BuyerOrderDetailPage({
           "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
           `${buyerStatus}. This order has an open case.`
-        ) : deauthorizedPendingCaseAccess ? (
-          "Fulfillment is paused. Contact support for help with this order."
+        ) : deauthorizedPendingCaseAccess || reviewedPendingLabel ? (
+          <>
+            {deauthorizedPendingCaseAccess ? "Fulfillment is paused." : "Shipment has not been confirmed."}{" "}
+            <Link href="/support" className="underline hover:text-neutral-900">Contact support</Link> for help with this order.
+          </>
         ) : pendingMakerUnavailable ? (
           "The maker is unavailable for messages. Contact support for help with this order."
         ) : (
@@ -396,7 +403,10 @@ export default async function BuyerOrderDetailPage({
             : "border-green-300 bg-green-50 text-green-900"
         }`}>
           {conflict ? (
-            "We can’t confirm this refund yet. Contact support for help with this order."
+            <>
+              We can’t confirm this refund yet.{" "}
+              <Link href="/support" className="underline hover:text-neutral-900">Contact support</Link> for help with this order.
+            </>
           ) : reportedWhilePending ? (
             "Stripe reported a successful refund on this order. Grainline still needs to verify the refund status."
           ) : (
@@ -646,10 +656,33 @@ export default async function BuyerOrderDetailPage({
               <div className="font-medium text-neutral-800">{entry.title}</div>
               {entry.mine ? (
                 entry.locked ? (
-                  <p className="text-neutral-600">
-                    Your review is posted.{" "}
-                    {entry.mine.sellerReply ? "The maker has replied, so it can't be changed." : "The 90-day window to change it has ended."}
-                  </p>
+                  <div className="space-y-2 text-neutral-700">
+                    <p className="text-neutral-600">
+                      Your review is posted.{" "}
+                      {entry.mine.sellerReply ? "The maker has replied, so it can't be changed." : "The 90-day window to change it has ended."}
+                    </p>
+                    {entry.mine.reviewerAccountActive && !me.banned && !me.deletedAt && (
+                      <>
+                        <p className="font-medium">Your rating · {(entry.mine.ratingX2 / 2).toFixed(1)} out of 5</p>
+                        {entry.mine.comment && <p className="whitespace-pre-wrap wrap-anywhere">{entry.mine.comment}</p>}
+                        {entry.mine.photos.length > 0 && (
+                          <ImageLightbox
+                            itemLabel="review photo"
+                            images={entry.mine.photos.map(({ url, altText }) => ({ url, altText }))}
+                          />
+                        )}
+                        {entry.mine.sellerReply && (
+                          <div className="border-l-2 border-neutral-300 pl-3">
+                            <p className="font-medium">
+                              Maker replied{entry.mine.sellerReplyAt && <> · <LocalDate date={entry.mine.sellerReplyAt} dateOnly /></>}
+                            </p>
+                            <p className="whitespace-pre-wrap wrap-anywhere">{entry.mine.sellerReply}</p>
+                          </div>
+                        )}
+                        <Link className="underline" href="/account/reviews" prefetch={false}>Manage my reviews</Link>
+                      </>
+                    )}
+                  </div>
                 ) : (
                   <details>
                     <summary className="cursor-pointer text-neutral-700 underline-offset-4 hover:underline">

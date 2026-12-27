@@ -43,7 +43,7 @@ import { logServerError } from "@/lib/serverErrorLogger";
 import type { Metadata } from "next";
 import { createHash, randomUUID } from "node:crypto";
 import InventoryQuantityControl from "@/components/InventoryQuantityControl";
-import { lockListingStock, prepareListingStockMutation, recordListingStockMutation, StockMutationConflict, StockMutationExpired } from "@/lib/listingStockMutation";
+import { assertListingTypeChangeAvailable, lockListingStock, prepareListingStockMutation, recordListingStockMutation, StockMutationConflict, StockMutationExpired } from "@/lib/listingStockMutation";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
 import {
   parseListingPackageInput,
@@ -66,7 +66,7 @@ import { withDbUserContext } from "@/lib/dbUserContext";
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 type SaveResult = { ok: boolean; error?: string; savedRevisions?: string[] };
-type EditContext = { status: ListingStatus; listingType: ListingType; mutationId: string; issuedAt: number; revision: string };
+type EditContext = { status: ListingStatus; listingType: ListingType; stockQuantity: number | null; mutationId: string; issuedAt: number; revision: string };
 
 function queueCheckoutSessionExpiryForListing(listingId: string, sellerId: string, source: string) {
   after(() =>
@@ -312,7 +312,7 @@ async function saveListing(listingId: string, stockContext: EditContext, formDat
   const changingType = listingType !== stockContext.listingType;
   if (
     editorRevision(listing) !== stockContext.revision ||
-    (changingType && listing.status !== stockContext.status)
+    (changingType && (listing.status !== stockContext.status || listing.stockQuantity !== stockContext.stockQuantity))
   ) {
     return { ok: false, error: staleEditMessage };
   }
@@ -381,11 +381,12 @@ async function saveListing(listingId: string, stockContext: EditContext, formDat
       // is an explicit, separately identified inventory operation in this same
       // transaction, so replay cannot recreate stock after a later conversion.
       const scope = { listingId, sellerId: listing.sellerId, actorId: actor.id };
-      const modeMutation = listingType !== stockContext.listingType
+      const modeMutation = changingType
         ? await prepareListingStockMutation(tx, scope, stockContext, {
             kind: "listing-type", previousType: stockContext.listingType, listingType, stockQuantity,
           })
         : null;
+      if (changingType && !modeMutation) throw new StockMutationConflict(staleEditMessage);
       if (modeMutation?.replayed) throw new StockMutationConflict("This listing-type change was already saved. Refresh the listing before editing again.");
       const locked = modeMutation?.listing ?? await lockListingStock(tx, scope);
       if (!locked || locked.listingType !== stockContext.listingType || locked.status !== listing.status) {
@@ -393,6 +394,10 @@ async function saveListing(listingId: string, stockContext: EditContext, formDat
       }
       const lockedBlockReason = listingEditBlockReason({ ...locked, status: locked.status as ListingStatus });
       if (lockedBlockReason) throw new StockMutationConflict(lockedBlockReason);
+      if (modeMutation) {
+        if (locked.stockQuantity !== listing.stockQuantity) throw new StockMutationConflict(staleEditMessage);
+        await assertListingTypeChangeAvailable(tx, scope);
+      }
       const updated = await updateListingOwnerContent(tx, {
         listingId,
         expectedUpdatedAt: listing.updatedAt,
@@ -761,6 +766,7 @@ export default async function EditListingPage(props: {
       <ActionForm action={updateListing.bind(null, id, {
         status: listing.status,
         listingType: listing.listingType,
+        stockQuantity: listing.stockQuantity,
         mutationId: randomUUID(),
         issuedAt: Date.now(),
         revision: editorRevision(listing),

@@ -168,6 +168,40 @@ describe("Workshop overview", () => {
     assert.match(source("src/components/WorkspaceSidebar.tsx"), /item\.countCapped \? `\$\{item\.count\}\+`/);
   });
 
+  it("announces each pending or unread count once per phone and desktop link", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const Sidebar = loadWithStubs("src/components/WorkspaceSidebar.tsx", {
+      "next/link": { default: ({ href, children }) => createElement("a", { href }, children) },
+      "next/navigation": { usePathname: () => "/dashboard/sales" },
+      "@/components/PhoneHeaderBar": { default: ({ children }) => children },
+      "@/components/ScrollFadeRow": { default: ({ children }) => children },
+      "@/lib/workspaceNav": await import("../src/lib/workspaceNav.ts"),
+      "@/lib/avatarInitials": { avatarInitial: () => "M" },
+    }).default;
+    const render = (kind, counts) => renderToStaticMarkup(createElement(Sidebar, {
+      kind, identity: { personName: "Maker", shopName: "Shop", hasSeller: true, counts },
+    }));
+    function checkBoth(html, href, label, badge) {
+      const links = [...html.matchAll(/<a href="([^"]+)">([\s\S]*?)<\/a>/g)]
+        .filter(match => match[1] === href).map(match => match[2]);
+      assert.equal(links.length, 2, href);
+      for (const body of links) {
+        const hidden = /<span aria-hidden="true">([^<]+)<\/span>/g;
+        assert.deepEqual([...body.matchAll(hidden)].map(match => match[1]), badge ? [badge] : []);
+        assert.equal(body.replace(hidden, "").replace(/<[^>]+>/g, "").trim(), label);
+      }
+    }
+    const workshop = render("workshop", { ordersToShip: 3, ordersToShipCapped: true, messages: 120 });
+    checkBoth(workshop, "/dashboard/sales", "Orders at least 3 pending", "3+");
+    checkBoth(workshop, "/messages?workspace=workshop", "Messages 120 unread", "99+");
+    checkBoth(render("workshop", { ordersToShip: 1 }), "/dashboard/sales", "Orders 1 pending", "1");
+    const account = render("account", { messages: 0, notifications: 2 });
+    checkBoth(account, "/messages?workspace=account", "Messages");
+    checkBoth(account, "/dashboard/notifications", "Notifications 2 unread", "2");
+    checkBoth(render("account", { notifications: null }), "/dashboard/notifications", "Notifications");
+  });
+
   it("can lose a read without losing the page", () => {
     const page = source("src/app/dashboard/page.tsx");
     assert.match(page, /readOptional\("order_queue"/);

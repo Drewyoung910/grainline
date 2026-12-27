@@ -39,6 +39,8 @@ export function AdminEmailForm({
   const [body, setBody] = useState(defaultBody);
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
+  // Editing or closing the form cannot settle an earlier send.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -117,11 +119,21 @@ export function AdminEmailForm({
         body: JSON.stringify(payload),
       });
       if (!mountedRef.current) return;
-      if (!res.ok) {
-        setErrorMessage(await readApiErrorMessage(res, "This email could not be sent."));
+      if (!res.redirected && res.status >= 400 && res.status < 500 && res.status !== 408) {
+        const message = await readApiErrorMessage(res, "This email could not be sent.");
+        if (!mountedRef.current) return;
+        setErrorMessage(message);
         setStatus("error");
         return;
       }
+      const accepted = !res.redirected && res.status === 200 && (await res.json())?.ok === true;
+      if (!mountedRef.current) return;
+      if (!accepted) {
+        setUnconfirmed(true);
+        setStatus("error");
+        return;
+      }
+      setUnconfirmed(false);
       sendStateRef.current = "sent";
       setStatus("sent");
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
@@ -130,7 +142,7 @@ export function AdminEmailForm({
       }, 1500);
     } catch {
       if (!mountedRef.current) return;
-      setErrorMessage("Network error. Try again or use your email app.");
+      setUnconfirmed(true);
       setStatus("error");
     } finally {
       if (sendStateRef.current === "sending") sendStateRef.current = "idle";
@@ -243,14 +255,15 @@ export function AdminEmailForm({
         {allowServerSend && (
           <button
             type="submit"
+            aria-describedby={unconfirmed ? statusId : undefined}
             disabled={status === "sending" || status === "sent" || !subject.trim() || !body.trim() || (!userId && !toEmail.trim())}
             className="btn btn-primary btn-sm"
           >
-            {status === "sending" ? "Sending…" : "Send through Grainline"}
+            {status === "sending" ? "Sending…" : unconfirmed ? "Send again through Grainline" : "Send through Grainline"}
           </button>
         )}
-        {mailtoHref && (
-          <a href={mailtoHref} className="btn btn-secondary btn-sm">
+        {mailtoHref && status !== "sending" && status !== "sent" && (
+          <a href={mailtoHref} aria-describedby={unconfirmed ? statusId : undefined} className="btn btn-secondary btn-sm">
             Open email app
           </a>
         )}
@@ -267,8 +280,14 @@ export function AdminEmailForm({
         </p>
       ) : null}
       <div id={statusId} role="status" aria-live="polite" className="min-h-4 text-xs">
-        {status === "sent" && <span className="font-medium text-green-700">Sent through Grainline.</span>}
-        {status === "error" && <span className="text-red-700">{errorMessage}</span>}
+        {status === "sent" && <span className="font-medium text-green-700">Accepted for sending.</span>}
+        {unconfirmed && (
+          <p className="text-amber-900">
+            We couldn’t confirm an earlier send. The email may already be on its way.
+            Check before sending another copy.
+          </p>
+        )}
+        {status === "error" && errorMessage && <span className="text-red-700">{errorMessage}</span>}
       </div>
     </form>
   );

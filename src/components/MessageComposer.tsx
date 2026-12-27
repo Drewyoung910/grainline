@@ -1,8 +1,11 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
+import { threadInboxPath } from "@/lib/messageInboxNavigation";
 import * as React from "react";
 import Link from "next/link";
 import { SubmitButton, useActionFormPending } from "@/components/ActionForm";
+import { useReopenThread } from "@/components/ConversationArchiveButton";
 import PrivateMessageAttachments, { type ComposerPrivateImage } from "@/components/PrivateMessageAttachments";
 import { codePointLength } from "@/lib/textLength";
 
@@ -13,7 +16,6 @@ export default function MessageComposer({
   placeholder = "Write a message…",
   successEventFormId,
   contextListing,
-  clearContextHref,
   conversationId,
   viewerId,
   attachmentsEnabled = false,
@@ -21,7 +23,6 @@ export default function MessageComposer({
   placeholder?: string;
   successEventFormId?: string;
   contextListing?: { id: string; title: string } | null;
-  clearContextHref?: string;
   conversationId?: string;
   viewerId: string;
   attachmentsEnabled?: boolean;
@@ -37,11 +38,13 @@ export default function MessageComposer({
   const taRef = React.useRef<HTMLTextAreaElement | null>(null);
   // The text that was actually sent. After a successful send only that text is
   // cleared, so anything typed while it was sending stays in the box.
-  const submittedRef = React.useRef<{ text: string; replaced: boolean } | null>(null);
+  const reopen = useReopenThread();
+  const submittedRef = React.useRef<{ text: string; replaced: boolean; reopen?: () => void } | null>(null);
   const pending = useActionFormPending();
   const valueLength = codePointLength(value);
   const overLimit = valueLength - MESSAGE_MAX_LENGTH;
   const canSend = (value.trim().length > 0 || images.length > 0) && valueLength <= MESSAGE_MAX_LENGTH && !(attachmentsEnabled && attachmentsBlocked);
+  const hasDraft = value.length > 0 || images.length > 0 || attachmentsBlocked || pending;
   const nearLimit = valueLength > MESSAGE_MAX_LENGTH - 200;
 
   React.useEffect(() => {
@@ -54,7 +57,7 @@ export default function MessageComposer({
         event.preventDefault();
         return;
       }
-      submittedRef.current = { text: field.value, replaced: false };
+      submittedRef.current = { text: field.value, replaced: false, reopen };
     };
     // A single paste can replace the submitted text with a new draft that
     // starts the same way. Check the caret before the edit, but count only
@@ -76,7 +79,7 @@ export default function MessageComposer({
       field.removeEventListener("beforeinput", beforeInput);
       field.removeEventListener("input", onInput);
     };
-  }, [attachmentsEnabled]);
+  }, [attachmentsEnabled, reopen]);
 
   // Keep fast sends quiet. A pending reply is not proof of delivery.
   const [sendingFor, setSendingFor] = React.useState<"moment" | "while" | null>(null);
@@ -126,6 +129,7 @@ export default function MessageComposer({
       const sent = submittedRef.current;
       if (sent === null) return;
       submittedRef.current = null;
+      sent.reopen?.();
       setImages([]);
       // Only strip an uninterrupted submitted prefix. A replacement draft
       // may start with the same word or even repeat the exact original text.
@@ -145,7 +149,7 @@ export default function MessageComposer({
     </svg>
   );
   return (
-    <div className="w-full min-w-0 max-w-full shrink-0 overflow-x-clip border-t border-dashed border-stone-200/70 bg-[#F7F5F0] px-3 pt-3 [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-4">
+    <div data-unsent-reply={hasDraft || undefined} className="w-full min-w-0 max-w-full shrink-0 overflow-x-clip border-t border-dashed border-stone-200/70 bg-[#F7F5F0] px-3 pt-3 [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-4">
       {attachmentsEnabled && conversationId && <PrivateMessageAttachments conversationId={conversationId}
         viewerId={viewerId} images={images} onChange={setImages} disabled={pending} onBlocked={onAttachmentBlock} />}
       <input type="hidden" name="attachments" value={JSON.stringify(images.map(({ key, name }) => ({ key, name })))} />
@@ -154,11 +158,7 @@ export default function MessageComposer({
           <span className="min-w-0 flex-1 truncate">
             About <span className="font-medium text-neutral-900">{contextListing.title}</span>
           </span>
-          {clearContextHref ? (
-            <Link href={clearContextHref} className="shrink-0 font-medium text-neutral-700 underline-offset-4 hover:text-neutral-950 hover:underline">
-              Remove
-            </Link>
-          ) : null}
+          {conversationId && <RemoveListingLink conversationId={conversationId} />}
         </div>
       ) : null}
       <div className="flex w-full min-w-0 items-end gap-2 rounded-[1.4rem] border border-[#2C1F1A]/16 bg-white py-1.5 pl-4 pr-1.5 shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] field-shell">
@@ -225,5 +225,18 @@ export default function MessageComposer({
         value={contextListing?.id ?? ""}
       />
     </div>
+  );
+}
+
+// The rail changes filters without rerendering the server page. Use the
+// same live, validated return path as Back when dropping the listing.
+function RemoveListingLink({ conversationId }: { conversationId: string }) {
+  const inbox = threadInboxPath(useSearchParams());
+  const thread = `/messages/${conversationId}`;
+  const href = inbox === "/messages" ? thread : `${thread}?${new URLSearchParams({ returnTo: inbox })}`;
+  return (
+    <Link href={href} prefetch={false} className="shrink-0 font-medium text-neutral-700 underline-offset-4 hover:text-neutral-950 hover:underline">
+      Remove
+    </Link>
   );
 }

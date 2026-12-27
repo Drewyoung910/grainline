@@ -30,6 +30,7 @@ import FollowButton from "@/components/FollowButton";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { avatarInitial } from "@/lib/avatarInitials";
 import { HOME_FEATURED_MAKER_CACHE_TAG } from "@/lib/searchCache";
+import { pageSearchPhrases } from "@/lib/searchTagMatches";
 import { compareAccountFeedItemsDesc } from "@/lib/accountFeedCursor";
 import { formatCurrencyCents } from "@/lib/money";
 import { formatCityState } from "@/lib/locationDisplay";
@@ -422,7 +423,10 @@ export default async function HomePage() {
     homepageStats.fulfilledOrders >= 25;
 
   return (
-    <main className="overflow-x-clip">
+    <main
+      className="overflow-x-clip"
+      data-search-phrases={pageSearchPhrases([...topPicks, ...newArrivals])}
+    >
       {/* JSON-LD: Organization */}
       <script
         type="application/ld+json"

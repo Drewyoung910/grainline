@@ -6,6 +6,7 @@ import * as tags from "../src/lib/tags.ts";
 import * as listingPrice from "../src/lib/listingPrice.ts";
 import * as sorts from "../src/lib/browseSortOptions.ts";
 import * as availability from "../src/lib/listingAvailabilityFilter.ts";
+import * as searchAreas from "../src/lib/searchAreas.ts";
 import * as pendingQueries from "../src/lib/browsePendingQuery.ts";
 
 const prices = loadWithStubs("src/lib/browsePriceInput.ts", { "@/lib/listingPrice": listingPrice });
@@ -25,7 +26,7 @@ function text(tree) {
 
 // Actual component/effect handlers with explicit DOM, geolocation, form-data
 // and navigation ports. No browser permission or external request is used.
-function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
+function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = {}) {
   const originals = Object.fromEntries(["window", "document", "navigator", "FormData"]
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   t.after(() => {
@@ -92,6 +93,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
     "next/link": { default: "a" },
     "next/navigation": { useRouter: () => ({ push: (...args) => navigations.push(args) }), useSearchParams: () => searchParams },
     "@/lib/categories": categories, "@/lib/tags": tags, "@/lib/browsePriceInput": prices,
+    "@/lib/searchAreas": searchAreas,
     "@/lib/browsePendingQuery": pendingQueries,
     "@/lib/browseSortOptions": sorts, "@/lib/listingAvailabilityFilter": availability,
     "@/lib/photoMotion": loadWithStubs("src/lib/photoMotion.ts"),
@@ -122,7 +124,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
     do {
       assert.ok(turns++ < 15, "component effects must converge");
       cursor = 0; dirty = false;
-      tree = Component({ popularTags: ["oak", "walnut"], areaName });
+      tree = Component({ popularTags: ["oak", "walnut"], areaName, cityHint });
       mount?.(tree);
       while (effects.length) effects.shift()();
     } while (dirty);
@@ -163,10 +165,15 @@ function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
       return { ...event, href: link.props.href };
     },
     price(name, value) { nodes(tree).find(node => node.type === "input" && node.props.name === name).props.onChange({ target: { value } }); render(); },
-    submitMobile(min, max = "") {
+    submitMobile(min, max = "", checked = false) {
       const form = nodes(tree).find(node => node.type === "form");
-      const values = nodes(form).filter(node => node.type === "input").map(node => [node.props.name,
+      const values = nodes(form).filter(node => node.type === "input"
+        && (node.props.type !== "checkbox" || checked)).map(node => [node.props.name,
         node.props.name === "min" ? min : node.props.name === "max" ? max : node.props.value ?? node.props.defaultValue ?? ""]);
+      // The SegmentedControl stub stands in for a named hidden input.
+      for (const node of nodes(form).filter(n => n.type === "segmented" && n.props.name)) {
+        values.push([node.props.name, node.props.value]);
+      }
       form.props.onSubmit({ preventDefault() {}, currentTarget: { values } }); render();
     },
     submitDesktop() { nodes(tree).find(node => node.type === "form").props.onSubmit({ preventDefault() {} }); render(); },
@@ -352,13 +359,13 @@ test("a phone location request belongs to the reopened sheet until its query cha
   f.removeChip(["rating"]);
   f.click("Filters"); f.click("Use my location");
   f.route("q=desk"); f.succeed();
-  assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from you"));
+  assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from this location"));
   f.click("Clear location"); f.click("Use my location");
   f.route("q=lamp"); f.succeed(1);
   assert.equal(f.input("ships"), undefined);
   f.click("Filters");
   assert.equal(f.input("q").props.value, "lamp");
-  assert.equal(f.all().some(n => n.props?.["aria-label"] === "Distance from you"), false);
+  assert.equal(f.all().some(n => n.props?.["aria-label"] === "Distance from this location"), false);
 });
 
 test("a late chip removal leaves the newly opened Sort sheet until another query replaces it", t => {
@@ -428,7 +435,7 @@ test("a committed URL becomes the source of truth for tag highlights again", t =
 
 test("desktop Reset cancels a pending geolocation success before its URL navigation commits", t => {
   const f = fixture(t); f.click("Use my location"); f.click("Reset filters"); f.succeed();
-  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), false);
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from this location"), false);
 });
 
 test("desktop Reset cancels a pending geolocation failure before its URL navigation commits", t => {
@@ -443,7 +450,7 @@ for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey", "defaultPrev
     assert.equal(f.input("min").props.value, "75");
     assert.deepEqual(f.scrolls, []);
     f.succeed();
-    assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), true);
+    assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from this location"), true);
   });
   test(`mobile ${modifier} Reset leaves the current sheet and draft alone`, t => {
     const f = fixture(t, { mobile: true }); f.click("Filters"); f.submitMobile("abc");
@@ -492,6 +499,7 @@ for (const mobile of [false, true]) {
 
   test(`${surface} location hands focus to a replacement without applying a distance`, t => {
     const f = locationFixture(t, mobile);
+    assert.ok(f.all().some(n => n.type === "p" && text(n) === "We round your location to about a mile."));
     f.succeed();
     assert.deepEqual(f.focused, ["10 mi"]);
     if (mobile) {
@@ -507,7 +515,7 @@ for (const mobile of [false, true]) {
     f.price("min", "75");
     f.succeed();
     assert.deepEqual(f.focused, []);
-    assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from you"));
+    assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from this location"));
     assert.deepEqual(f.navigations, []);
   });
 }
@@ -540,7 +548,7 @@ for (const when of ["before", "after"]) {
     if (when === "before") f.succeed();
     f.click("oak");
     if (when === "after") f.succeed();
-    const hasDistances = () => f.all().some(n => n.props?.["aria-label"] === "Distance from you");
+    const hasDistances = () => f.all().some(n => n.props?.["aria-label"] === "Distance from this location");
     assert.equal(hasDistances(), false);
     f.route("tag=oak"); f.route("");
     assert.equal(hasDistances(), false);
@@ -691,13 +699,13 @@ test("Clear all discards invalid prices and a detected point without a radius", 
   f.clearAll(); f.route("");
   assert.deepEqual(f.alerts(), []);
   assert.equal(f.input("min").props.value, "");
-  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), false);
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from this location"), false);
 });
 
 test("Clear all retires pending location detection before navigation settles", t => {
   const f = fixture(t, { query: "tag=walnut&rating=4" });
   f.click("Use my location"); f.clearAll(); f.succeed();
-  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), false);
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from this location"), false);
 });
 
 test("modified and prevented Clear all clicks leave the current sidebar draft alone", t => {
@@ -707,7 +715,7 @@ test("modified and prevented Clear all clicks leave the current sidebar draft al
   assert.deepEqual(f.navigations, []);
   assert.equal(f.input("max").props.value, "250");
   f.succeed();
-  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), true);
+  assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from this location"), true);
 });
 
 test("shared query: prevented chip removal has no query or navigation side effect", t => {
@@ -774,6 +782,7 @@ for (const mobile of [true, false]) {
     const f = fixture(t, { mobile, query: cityQuery, areaName: "Austin, TX" });
     if (mobile) f.click("Filters");
     assert.ok(f.all().some(n => n.props?.["aria-label"] === "Distance from Austin, TX"));
+    assert.ok(f.all().some(n => n.type === "p" && text(n).includes("from Austin, TX")));
     f.click("25 mi");
     if (mobile) f.submitMobile("");
     const next = params(f.navigations.at(-1)[0]);
@@ -782,6 +791,21 @@ for (const mobile of [true, false]) {
     assert.equal(next.get("lat"), "0.12");
     assert.equal(next.get("lng"), "-0.24");
     assert.equal(next.has("page"), false);
+    assert.equal(f.positionRequests.length, 0);
+  });
+  test((mobile ? "phone" : "desktop") + " saved distance assumes neither a device location nor a specific city", t => {
+    const f = fixture(t, { mobile, query: "q=tray&lat=0.12&lng=-0.24&radius=50&tag=oak" });
+    if (mobile) f.click("Filters");
+    const field = f.all().find(n => n.type === "fieldset" && text(n).includes("Near location"));
+    const hint = nodes(field).find(n => n.type === "p");
+    const group = nodes(field).find(n => n.props?.role === "group");
+    assert.deepEqual([text(hint), group?.props["aria-label"]],
+      ["Distance from this location", "Distance from this location"]);
+    f.click("25 mi");
+    if (mobile) f.submitMobile("");
+    const next = params(f.navigations.at(-1)[0]);
+    assert.deepEqual(["lat", "lng", "radius", "area", "q", "tag"].map(k => next.get(k)),
+      ["0.12", "-0.24", "25", null, "tray", "oak"]);
     assert.equal(f.positionRequests.length, 0);
   });
   test((mobile ? "phone" : "desktop") + " clearing a distance removes the entire city", t => {
@@ -856,3 +880,71 @@ test("only a layout change keeps pagination when edits are combined", () => {
   ]) assert.equal(new URLSearchParams(pendingQueries.editBrowseQuery(query, edit)).has("page"), false);
   assert.equal(pendingQueries.editBrowseQuery(query, { changes: { view: "grid" } }), "view=grid&tag=walnut&sort=popular&page=3");
 });
+
+const cityHint = {
+  query: "tray in Austin", label: "Within 50 mi of Austin, TX",
+  area: { slug: "austin-tx", name: "Austin", state: "TX", lat: 0.12, lng: -0.24 },
+};
+const cityText = "q=tray+in+Austin&tag=oak&tag=walnut&page=3";
+
+for (const mobile of [false, true]) {
+  test((mobile ? "phone" : "desktop") + " named city is opt-in under Near location and keeps filter edits", t => {
+    const f = fixture(t, { mobile, query: cityText, cityHint });
+    if (mobile) f.click("Filters");
+    const group = f.all().find(n => n.type === "fieldset" && text(n).includes("Near location"));
+    assert.ok(group && text(group).includes(cityHint.label));
+    assert.ok(!nodes(group).some(n => n.type === "select"));
+    assert.equal(f.navigations.length, 0);
+    if (mobile) {
+      f.submitMobile("", "49.95", true);
+    } else {
+      f.price("max", "49.95");
+      f.click(cityHint.label);
+    }
+    const next = params(f.navigations.at(-1)[0]);
+    assert.equal(next.get("q"), "tray");
+    assert.equal(next.get("area"), "austin-tx");
+    assert.equal(next.get("radius"), "50");
+    assert.equal(next.get("max"), "49.95");
+    assert.deepEqual(next.getAll("tag"), ["oak", "walnut"]);
+    assert.equal(next.has("page"), false);
+    assert.equal(next.has("useCity"), false);
+    assert.equal(f.positionRequests.length, 0);
+  });
+}
+test("Apply on the phone never selects a typed area by default", t => {
+  const f = fixture(t, { mobile: true, query: cityText, cityHint });
+  f.click("Filters");
+  f.submitMobile("");
+  const next = params(f.navigations[0][0]);
+  assert.equal(next.get("q"), cityHint.query);
+  assert.ok(!next.has("area") && !next.has("lat") && !next.has("radius"));
+});
+
+test("switching keywords retires an old city action before the next server render", t => {
+  const f = fixture(t, { query: cityText, cityHint });
+  const previous = f.all().find(n => n.type === "button" && text(n) === cityHint.label);
+  assert.ok(previous);
+  f.route("q=desk+in+Portland");
+  assert.ok(!f.all().some(n => text(n) === cityHint.label));
+  previous.props.onClick();
+  assert.equal(f.navigations.length, 0);
+});
+
+for (const mobile of [false, true]) {
+  test((mobile ? "phone" : "desktop") + " keeps an unmatched city literal when applying a price", t => {
+    const f = fixture(t, { mobile, query: "q=walnut+bowl+in+Austin&type=IN_STOCK&tag=oak&tag=walnut" });
+    if (mobile) f.click("Filters");
+    const group = f.all().find(n => n.type === "fieldset" && text(n).includes("Near location"));
+    assert.ok(group && !text(group).includes("Austin"));
+    assert.ok(!f.input("useCity"));
+    assert.equal(f.navigations.length, 0);
+    if (mobile) f.submitMobile("", "49.95");
+    else { f.price("max", "49.95"); f.submitDesktop(); }
+    const next = params(f.navigations.at(-1)[0]);
+    assert.deepEqual([next.get("q"), next.get("type"), next.get("max")], ["walnut bowl in Austin", "IN_STOCK", "49.95"]);
+    assert.deepEqual(next.getAll("tag"), ["oak", "walnut"]);
+    for (const key of ["area", "lat", "lng", "radius"]) assert.equal(next.has(key), false);
+    assert.equal(f.positionRequests.length, 0);
+  });
+}

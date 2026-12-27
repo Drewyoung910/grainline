@@ -58,7 +58,7 @@ function order(overrides = {}) {
 // Execute both actual participant pages and their actual timeline with explicit
 // identity, read and Case ports. This proves display composition, not database
 // authority, a real shipment, Next hydration or a live label operation.
-async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase = null, unavailable = false, historical = false, preflightStatus = activeCase?.status) {
+async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase = null, unavailable = false, historical = false, preflightStatus = activeCase?.status, review = null) {
   const checks = [], reads = [];
   const estimateModule = {
     deliveryEstimatePassed(estimate, reference) {
@@ -80,10 +80,10 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "next/link": { default: Link },
     "next/navigation": { redirect: noOperation, notFound: noOperation },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
-    "@/lib/db": { prisma: new Proxy({}, { get: noOperation }) },
+    "@/lib/db": { prisma: review ? { review: { findFirst: review.findFirst } } : new Proxy({}, { get: noOperation }) },
     "@/lib/userIdentityAccess": {
       userIdByClerkId: async () => ({ id: actor }),
-      userClerkGate: async () => ({ id: actor, role: "USER" }),
+      userClerkGate: async () => ({ id: actor, role: "USER", ...review?.viewer }),
     },
     "@/lib/orderParticipantDetailAuthority": {
       readBuyerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
@@ -117,7 +117,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
       "@/components/CaseThreadActivity": caseThread,
       "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
     }),
-
+    "@/components/ImageLightbox": review?.lightbox,
     "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: false }) },
@@ -153,6 +153,70 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
   assert.deepEqual(reads, [[actor, fixtureOrder.id]]);
   assert.deepEqual(fixtureOrder, before, "display must not rewrite the stored estimate or order");
   return { timelineHtml, html, checks, props: timeline.props, actions: nodes(tree).find(node => node.props?.canEscalate)?.props };
+}
+
+test("a delisted piece keeps the buyer’s locked review and maker reply readable on the delivered order", async () => {
+  const html = await reviewDetail();
+  assert.match(html, /4\.5 out of 5/);
+  assert.match(html, /Beautiful grain/);
+  assert.match(html, /Open review photo 1, Turned rim/);
+  assert.match(html, /Thank you for choosing maple!/);
+  assert.match(html, /href="\/account\/reviews"/);
+  assert.doesNotMatch(html, /Edit your review|href="\/listing\/listing/);
+});
+
+test("an expired pickup review stays readable without a reply or photo", async () => {
+  const html = await reviewDetail({ sellerReply: null, sellerReplyAt: null, photos: [], createdAt: new Date(0) }, {}, "PICKED_UP");
+  assert.match(html, /90-day window/);
+  assert.match(html, /Beautiful grain/);
+  assert.doesNotMatch(html, /Maker replied|Open review photo|Edit your review/);
+});
+
+test("an editable review retains its editor and inactive accounts gain no locked detail", async () => {
+  const editable = await reviewDetail({ sellerReply: null, sellerReplyAt: null });
+  assert.match(editable, /Edit your review/);
+  assert.doesNotMatch(editable, /Your rating|Maker replied/);
+  for (const html of [
+    await reviewDetail({ reviewerAccountActive: false }),
+    await reviewDetail({}, { banned: true }),
+    await reviewDetail({}, { deletedAt: new Date() }),
+  ]) {
+    assert.doesNotMatch(html, /Beautiful grain|Open review photo|Thank you for choosing maple|Your rating|Edit your review/);
+  }
+});
+
+test("review history stays off pending orders and links to available listings stay unchanged", async () => {
+  for (const [fulfillmentStatus, available] of [["PENDING", false], ["DELIVERED", true]]) {
+    const purchase = order({ fulfillmentStatus });
+    purchase.items[0].listingLinkAvailable = available;
+    const { html } = await detail("buyer", purchase);
+    assert.doesNotMatch(html, /id="reviews"|Manage my reviews/);
+    assert.equal(html.includes('href="/listing/listing"'), available);
+  }
+});
+
+async function reviewDetail(changes = {}, viewer = {}, fulfillmentStatus = "DELIVERED") {
+  const purchase = order({ fulfillmentStatus, fulfillmentMethod: fulfillmentStatus === "PICKED_UP" ? "PICKUP" : "SHIPPING" });
+  purchase.items[0].listingLinkAvailable = false;
+  purchase.items.push({ ...purchase.items[0], id: "second-option" });
+  const reads = [];
+  const review = {
+    viewer,
+    lightbox: loadWithStubs(source("src/components/ImageLightbox.tsx"), {
+      "@/lib/usePhotoViewerMotion": { usePhotoViewerMotion: () => ({ closeViewer: noOperation }) },
+    }),
+    async findFirst(query) {
+      reads.push(query.where);
+      return {
+        id: "mine", createdAt: new Date(), updatedAt: new Date(), reviewerAccountActive: true,
+        ratingX2: 9, comment: "Beautiful grain", sellerReplyAt: new Date(), sellerReply: "Thank you for choosing maple!",
+        photos: [{ id: "photo", url: "/fixture/rim.jpg", altText: "Turned rim" }], ...changes,
+      };
+    },
+  };
+  const { html } = await detail("buyer", purchase, null, undefined, null, false, false, undefined, review);
+  assert.deepEqual(reads, [{ listingId: "listing", reviewerId: "buyer" }]);
+  return html;
 }
 
 for (const kind of ["buyer", "seller"]) {
@@ -349,6 +413,33 @@ test("unavailable maker guidance leaves Case, refund and dispatch history intact
   for (const { html } of [open, refund, shipped]) assert.doesNotMatch(html, /maker is unavailable for messages/);
 });
 
+test("a pending shipment with a purchased label under review offers support without claiming a pause", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+  const pending = order({
+    fulfillmentMethod: "SHIPPING", fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+    trackingCarrier: null, caseOpenLabelBlocked: true, deauthorizedCaseAccess: false, reviewNeeded: true,
+  });
+  const { html } = await detail("buyer", pending);
+  assert.match(html, /Shipment has not been confirmed/);
+  assert.match(html, /href="\/support"[^>]*>Contact support/);
+  assert.match(html, /href="\/messages\/new\?to=maker"/);
+  assert.doesNotMatch(html, /Your maker is on it|Open case fixture|Fulfillment is paused|On hold|deauthorized/);
+
+  const ordinary = await detail("buyer", { ...pending, reviewNeeded: false });
+  assert.match(ordinary.html, /Your maker is on it/);
+  const unavailable = await detail("buyer", { ...pending, sellerUserId: null });
+  assert.match(unavailable.html, /maker is unavailable for messages/);
+  const refund = await detail("buyer", { ...pending, sellerRefundState: "PROCESSING" });
+  assert.match(refund.html, /Fulfillment is on hold until the refund/);
+  const conflict = await detail("buyer", { ...pending, sellerRefundState: "RECORDED", sellerRefundAmountCents: 500 },
+    null, { amountCents: 200, currency: "usd", status: "succeeded" });
+  assert.match(conflict.html, /Refund needs review/);
+  assert.match(conflict.html, /href="\/support"[^>]*>Contact support/);
+  for (const page of [ordinary, unavailable, refund, conflict]) {
+    assert.doesNotMatch(page.html, /Shipment has not been confirmed/);
+  }
+});
+
 test("buyer sees a paused handoff and retains Case access on a deauthorized pending order", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
   const pending = { fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null };
@@ -359,6 +450,7 @@ test("buyer sees a paused handoff and retains Case access on a deauthorized pend
     const paused = order({ ...pending, fulfillmentMethod, deauthorizedCaseAccess: true, reviewNeeded: true });
     const { html, timelineHtml } = await detail("buyer", paused);
     assert.match(html, /Fulfillment is paused/);
+    assert.match(html, /href="\/support"[^>]*>Contact support/);
     assert.match(html, /Open case fixture/);
     assert.doesNotMatch(html, /Preparing|Your maker is on it|Estimated delivery:/);
     assert.doesNotMatch(timelineHtml, /Ships in|Ready for pickup/);

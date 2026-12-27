@@ -17,7 +17,10 @@ const row = (extra = {}) => ({
 });
 const event = (amountCents, status = "succeeded") => ({ amountCents, status, currency: "usd" });
 
-async function show(rows, refunds = new Map(), { fail = false, openCases = 0, readCases = () => openCases } = {}) {
+async function show(rows, refunds = new Map(), {
+  fail = false, openCases = 0, readCases = () => openCases,
+  chargesEnabled = true, onboardingComplete = true, draftOnly = false,
+} = {}) {
   const count = [];
   const data = loadWithStubs("src/lib/workshopData.ts", {
     react: { cache: f => f },
@@ -33,7 +36,8 @@ async function show(rows, refunds = new Map(), { fail = false, openCases = 0, re
     } },
     "@/lib/workshopQueue": workshop,
     "@/lib/listingOwnerAccess": { listingOwnerWorkshopSummary: async () => ({
-      statusCounts: {}, liveListingCount: 1, listingCount: 1, lowStock: [],
+      statusCounts: draftOnly ? { DRAFT: 1 } : {}, liveListingCount: draftOnly ? 0 : 1,
+      unpublishedCount: draftOnly ? 1 : 0, listingCount: 1, lowStock: [],
     }) },
   });
   const Page = loadWithStubs("src/app/dashboard/page.tsx", {
@@ -43,12 +47,12 @@ async function show(rows, refunds = new Map(), { fail = false, openCases = 0, re
       me: { id: "owner" }, seller: { id: "shop", userId: "owner", displayName: "Maker" },
     }) },
     "@/lib/sellerOwnerPrivateAccess": {
-      sellerOwnerPrivateState: async () => ({ onboardingComplete: true }),
+      sellerOwnerPrivateState: async () => ({ onboardingComplete }),
       sellerOwnerProfileEditorState: async () => ({ acceptingNewOrders: true }),
       sellerOwnerShopSettingsState: async () => ({}),
     },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerDashboardState: async () => ({
-      sellerProfileId: "shop", chargesEnabled: true, vacationMode: false,
+      sellerProfileId: "shop", chargesEnabled, vacationMode: false,
     }) },
     "@/lib/sellerDeliveryReadiness": { sellerDeliveryReady: () => true },
     "@/lib/stripeConnectV2State": { hasSupportedStripeLink: () => true },
@@ -199,4 +203,16 @@ test("Workshop keeps ordinary fulfillment prompts if only another shop has a Cas
   assert.match(result.attention, /1 order to fulfill/);
   assert.match(result.recent, /To ship/);
   assert.doesNotMatch(result.attention, /open case|pending order/);
+});
+
+test("Workshop directs a maker with a draft to setup before suggesting publication", async () => {
+  const setup = { onboardingComplete: false, chargesEnabled: false, draftOnly: true };
+  const waiting = await show([], new Map(), setup);
+  assert.doesNotMatch(waiting.attention, /Publish a draft|unhide a listing/);
+  assert.match(waiting.attention, /href="\/dashboard\/onboarding"[^>]*>.*Continue setup to connect Stripe before publishing/);
+  const ready = await show([], new Map(), { ...setup, chargesEnabled: true });
+  assert.match(ready.attention, /href="\/dashboard\/listings"[^>]*>.*Publish a draft/);
+  const disconnected = await show([], new Map(), { ...setup, onboardingComplete: true });
+  assert.match(disconnected.attention, /Connect payouts to go live/);
+  assert.doesNotMatch(disconnected.attention, /Publish a draft|Continue setup/);
 });

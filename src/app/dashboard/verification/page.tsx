@@ -103,6 +103,16 @@ async function getGuildMemberEligibility({
   };
 }
 
+// A verification record can disagree with the active badge. Do not infer a decision.
+function ApplicationHelp({ level }: { level: "Member" | "Master" }) {
+  return (
+    <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      You can’t start a Guild {level} application right now.{" "}
+      <Link href="/support" className="font-medium underline">Contact support</Link> to check your verification record.
+    </p>
+  );
+}
+
 export default async function VerificationPage() {
   const { me, seller } = await ensureSeller();
   if (!seller) redirect("/sign-in");
@@ -334,7 +344,7 @@ export default async function VerificationPage() {
             {guildLevel === "NONE" && fullSeller.guildMemberApprovedAt && !isMemberRejected && (
               <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                 <span className="font-medium">Your Guild badge was revoked.</span>{" "}
-                You can re-apply when you meet all requirements below.
+                {!memberApplicationBlockReason && "You can re-apply when you meet all requirements below."}
               </div>
             )}
 
@@ -348,9 +358,10 @@ export default async function VerificationPage() {
                     : "Your Guild application wasn't approved."}
                 </span>{" "}
                 {verification?.reviewNotes ? `${verification.reviewNotes} ` : ""}
-                You can re-apply when you meet all requirements.
+                {!memberApplicationBlockReason && "You can re-apply when you meet all requirements."}
               </div>
             )}
+            {!isMemberRejected && memberApplicationBlockReason && <ApplicationHelp level="Member" />}
             {isMemberRejected && memberApplicationBlockReason && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                 {memberApplicationBlockReason}
@@ -404,7 +415,7 @@ export default async function VerificationPage() {
                 </li>
               </ul>
 
-              {!allCriteriaMet && (
+              {!allCriteriaMet && !memberApplicationBlockReason && (
                 <p className="text-xs text-neutral-500 border-t border-neutral-100 pt-3">
                   Complete the requirements above to unlock your Guild Member application.
                 </p>
@@ -562,7 +573,7 @@ export default async function VerificationPage() {
                   </span>
                 </li>
               </ul>
-              {!masterCriteria.allMet && (
+              {!masterCriteria.allMet && !masterApplicationBlockReason && (
                 <p className="text-xs text-neutral-500 border-t border-neutral-100 pt-3">
                   Meet all requirements above to unlock the Guild Master application.
                 </p>
@@ -692,9 +703,11 @@ export default async function VerificationPage() {
               )}
               {isMasterRejected && !fullSeller.guildMasterReviewNotes && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-                  Your previous Guild Master application was not approved. You may reapply once you meet all requirements.
+                  Your previous Guild Master application was not approved.
+                  {!masterApplicationBlockReason && " You may reapply once you meet all requirements."}
                 </div>
               )}
+              {!isMasterRejected && masterApplicationBlockReason && <ApplicationHelp level="Master" />}
               {isMasterRejected && masterApplicationBlockReason && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                   {masterApplicationBlockReason}

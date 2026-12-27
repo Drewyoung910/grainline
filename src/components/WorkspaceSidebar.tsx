@@ -44,12 +44,13 @@ export type WorkspaceSidebarIdentity = Readonly<{
   }>;
 }>;
 
-function NavCount({ count, capped = false }: { count?: number; capped?: boolean }) {
-  if (!count) return null;
+function NavCount({ item, className }: { item: WorkspaceNavItem; className: string }) {
+  if (!item.count) return null;
+  const label = item.href === "/dashboard/sales" ? "pending" : "unread";
   return (
-    <span className="ml-auto inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-[#2C1F1A] px-1.5 text-xs tabular-nums text-[#FBF8F3]">
-      <span aria-hidden="true">{count > 99 ? "99+" : capped ? `${count}+` : count}</span>
-      <span className="sr-only"> new</span>
+    <span className={className}>
+      <span aria-hidden="true">{item.count > 99 ? "99+" : item.countCapped ? `${item.count}+` : item.count}</span>
+      <span className="sr-only"> {item.countCapped ? "at least " : ""}{item.count} {label}</span>
     </span>
   );
 }
@@ -68,7 +69,7 @@ function SideLink({ item, current }: { item: WorkspaceNavItem; current: boolean 
     >
       <Icon size={18} className="shrink-0" />
       <span className="min-w-0 truncate">{item.label}</span>
-      <NavCount count={item.count} capped={item.countCapped} />
+      <NavCount item={item} className="ml-auto inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-[#2C1F1A] px-1.5 text-xs tabular-nums text-[#FBF8F3]" />
     </Link>
   );
 }
@@ -85,16 +86,9 @@ function PhoneLink({ item, current }: { item: WorkspaceNavItem; current: boolean
     >
       <Icon size={15} className="shrink-0" />
       {item.label}
-      {item.count ? (
-        <span className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] tabular-nums ${
-          current ? "bg-[#FBF8F3] text-[#2C1F1A]" : "bg-[#2C1F1A] text-[#FBF8F3]"
-        }`}>
-          <span aria-hidden="true">
-            {item.count > 99 ? "99+" : item.countCapped ? `${item.count}+` : item.count}
-          </span>
-          <span className="sr-only"> new</span>
-        </span>
-      ) : null}
+      <NavCount item={item} className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] tabular-nums ${
+        current ? "bg-[#FBF8F3] text-[#2C1F1A]" : "bg-[#2C1F1A] text-[#FBF8F3]"
+      }`} />
     </Link>
   );
 }

@@ -16,7 +16,7 @@ describe("search UI regression guardrails", () => {
       searchBar,
       /pathname === "\/browse" \? \(searchParams\.get\("q"\) \?\? ""\) : ""/,
     );
-    assert.match(searchBar, /\[pathname, searchParams, routeKey, closeDropdown\]/);
+    assert.match(searchBar, /\[pathname, searchParams, routeKey, closeDropdown, catalogTags\]/);
   });
 
   it("keeps the site header in the first HTML flush", () => {

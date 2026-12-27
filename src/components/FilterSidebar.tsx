@@ -7,6 +7,7 @@ import {
   CATEGORY_VALUES,
   normalizeBrowseCategory,
 } from "@/lib/categories";
+import { browseAreaChanges, RADIUS_OPTIONS, type CityHint } from "@/lib/searchAreas";
 import { normalizeTags } from "@/lib/tags";
 import { withoutBrowseTag } from "@/lib/browsePendingQuery";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
@@ -31,7 +32,6 @@ function scrollResultsToTop() {
 
 const SHIPS_WITHIN_OPTIONS = ["3", "7", "14", "30"];
 const RATING_OPTIONS = ["4", "3", "2"];
-const RADIUS_OPTIONS = ["10", "25", "50", "100"];
 
 const legendClass = "mb-2.5 text-[12px] font-semibold uppercase tracking-[0.06em] text-neutral-600";
 
@@ -43,7 +43,7 @@ function chipClass(active: boolean) {
   }`;
 }
 
-export default function FilterSidebar({ popularTags, areaName }: { popularTags: string[]; areaName?: string }) {
+export default function FilterSidebar({ popularTags, areaName, cityHint }: { popularTags: string[]; areaName?: string; cityHint?: CityHint }) {
   const searchParams = useSearchParams();
   const searchKey = searchParams.toString();
   const { query: pendingQuery, pendingParamsRef, resetFilterDraftsRef, navigateQuery } = useBrowsePendingQuery();
@@ -294,6 +294,7 @@ export default function FilterSidebar({ popularTags, areaName }: { popularTags: 
   };
   const hasLocation = Boolean(lat && lng);
   const cityName = pendingParams.get("area") ? areaName : undefined;
+  const distanceLabel = cityName ? "Distance from " + cityName : "Distance from this location";
 
   // The category list belongs to the desktop sidebar (md and up).
   useBreakpointChange("(min-width: 768px)", () => {
@@ -443,14 +444,24 @@ export default function FilterSidebar({ popularTags, areaName }: { popularTags: 
             top instead of below every commercial refinement. */}
         <fieldset>
           <legend className={legendClass}>Near location</legend>
-          <p className="mb-2 text-xs text-neutral-600">{cityName ? "Distances from " + cityName : "We round your location to about a mile."}</p>
+          <p className="mb-2 text-xs text-neutral-600">{hasLocation ? distanceLabel : "We round your location to about a mile."}</p>
           <div className="space-y-2.5">
+            {cityHint && cityHint.query === pendingParams.get("q") && !hasLocation && !locating && (
+              <button type="button" className="btn btn-sm btn-secondary max-w-full whitespace-normal" onClick={() => {
+                const current = hrefWith({}, pendingParamsRef.current).split("?")[1] ?? "";
+                const params = new URLSearchParams(current);
+                if (params.get("q") !== cityHint.query || params.has("lat")) return;
+                go(hrefWith(browseAreaChanges(current, cityHint.area), current));
+              }}>
+                {cityHint.label}
+              </button>
+            )}
             {!hasLocation ? (
               <button type="button" onClick={detectLocation} aria-disabled={locating} aria-busy={locating} className="btn btn-sm btn-secondary">
                 {locating ? "Finding you…" : "Use my location"}
               </button>
             ) : (
-              <div ref={distanceGroupRef} className="flex flex-wrap gap-2" role="group" aria-label={cityName ? "Distance from " + cityName : "Distance from you"}>
+              <div ref={distanceGroupRef} className="flex flex-wrap gap-2" role="group" aria-label={distanceLabel}>
                 {RADIUS_OPTIONS.map((miles) => (
                   <Link
                     key={miles}
@@ -471,7 +482,7 @@ export default function FilterSidebar({ popularTags, areaName }: { popularTags: 
               </div>
             )}
             {hasLocation && !currentRadius && (
-              <p className="text-xs text-neutral-600">Pick a distance from you.</p>
+              <p className="text-xs text-neutral-600">Choose a distance.</p>
             )}
             {hasLocation && currentRadius && (
               <Link href={hrefWith({ lat: null, lng: null, radius: null, area: null })} scroll={false} data-filter-changes={JSON.stringify({ lat: null, lng: null, radius: null, area: null })} onClick={handleFilterLinkClick} className="inline-block text-xs text-neutral-500 underline underline-offset-2 hover:text-neutral-800">

@@ -33,6 +33,9 @@ for (const role of ["buyer", "seller"]) {
     const base = buyer ? "/dashboard/orders/order" : "/dashboard/sales/order";
     const page = buyer ? "src/app/dashboard/orders/[id]/page.tsx" : "src/app/dashboard/sales/[orderId]/page.tsx";
     const Page = loadWithStubs(page, {
+      "next/link": link,
+      "@/components/ListBackLink": { default: () => "Return to filtered orders" },
+      "@/lib/metricsState": loadWithStubs("src/lib/metricsState.ts"),
       "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
       "@/lib/userIdentityAccess": {
         userIdByClerkId: async () => ({ id: role }),
@@ -51,8 +54,8 @@ for (const role of ["buyer", "seller"]) {
       "@/components/CaseParticipantActions": { default: () => "Case actions" },
       "@/lib/money": money, "@/lib/orderTotals": totals, "@/lib/orderPaymentPresentation": payment,
     }).default;
-    const render = async caseBefore => renderToStaticMarkup(await Page({
-      params: Promise.resolve({ id: order.id, orderId: order.id }), searchParams: Promise.resolve({ caseBefore }),
+    const render = async (caseBefore, analyticsRange) => renderToStaticMarkup(await Page({
+      params: Promise.resolve({ id: order.id, orderId: order.id }), searchParams: Promise.resolve({ caseBefore, analyticsRange }),
     }));
     const latest = await render();
     assert.match(latest, /Write a reply/);
@@ -71,6 +74,17 @@ for (const role of ["buyer", "seller"]) {
       assert.doesNotMatch(pageHtml, /Write a reply|Case actions|case-latest-message/);
     }
     assert.doesNotMatch(pageHtml, /View older messages/);
+    if (!buyer) {
+      const fromReport = await render(undefined, "yesterday");
+      assert.equal(fromReport.match(/href="\/dashboard\/analytics\?range=yesterday"/g)?.length, 2);
+      assert.match(fromReport, /Back to analytics/);
+      assert.ok(fromReport.includes(base + "?analyticsRange=yesterday&amp;caseBefore="));
+      for (const invalid of [undefined, "today&other=1", ["week", "today"]]) {
+        const direct = await render(undefined, invalid);
+        assert.match(direct, /Return to filtered orders/);
+        assert.doesNotMatch(direct, /analyticsRange|Back to analytics/);
+      }
+    }
   });
 }
 

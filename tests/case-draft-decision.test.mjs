@@ -217,6 +217,32 @@ test("if the attachment gate closes after picking an image, its owner can still 
   assert.deepEqual(f.requests,["attachments"]);
 });
 
+test("a paused image must be detached before sending the preserved reply", async t => {
+  const sent = [];
+  const f = fixture(t, "buyer", (action, init) => {
+    if (action === "attachments") return Response.json({ key: "fixture-only" });
+    const data = JSON.parse(init.body);
+    sent.push(data);
+    return data.attachmentKeys.length
+      ? Response.json({ error: "Case evidence attachments are not available." }, { status: 400 })
+      : Response.json({ caseId: "one", id: "message", attachments: [] }, { status: 201 });
+  });
+  const submit = () => f.replyButtons().find(b => b.type === "submit");
+  f.draft("Please check the measurements.");
+  f.choose();
+  await tick();
+  assert.equal(submit().disabled, false);
+  f.pauseImages();
+  assert.equal(submit().disabled, true);
+  await f.submit();
+  assert.deepEqual(sent, []);
+  f.replyButtons().find(b => b.children === "Remove images from draft").onClick();
+  assert.equal(submit().disabled, false);
+  await f.submit();
+  assert.deepEqual(sent, [{ body: "Please check the measurements.", attachmentKeys: [] }]);
+  assert.equal(f.field().value, "");
+});
+
 test("declining a staff refund sends nothing and releases the decision lock", async t => {
   const f = fixture(t, "staff");
   const confirm = t.mock.method(window, "confirm", () => false);

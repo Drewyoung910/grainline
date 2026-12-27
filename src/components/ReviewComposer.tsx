@@ -201,8 +201,7 @@ export default function ReviewComposer(props: {
         return;
       }
 
-      // After editing: strip ?redit=1, keep other params (e.g., rsort),
-      // and jump back to #reviews (same page view, updated content).
+      // Return to the review on its original surface only after a confirmed save.
       if (editing) {
         baselineRef.current = {
           version: result!.updatedAt as string,
@@ -210,16 +209,18 @@ export default function ReviewComposer(props: {
         };
         toast("Review updated.", "success");
         const url = new URL(window.location.href);
-        // The listing editor is opened by ?redit=1 and should return to its
-        // review section. The order-detail editor has no such query state or
-        // review anchor, so keep that page in place and only refresh its data.
-        if (url.searchParams.get("redit") === "1") {
+        const history = url.pathname === "/account/reviews";
+        const editId = url.searchParams.get("redit");
+        const returnToReview = history
+          ? editId === existing!.id && url.searchParams.getAll("redit").length === 1
+          : editId === "1";
+        if (returnToReview) {
           // The route may still be replacing this editor after the save
           // settles. Do not offer a fresh draft that navigation will remove.
           confirmedPostRef.current = true;
           setFinished(true);
           url.searchParams.delete("redit");
-          url.hash = "reviews";
+          url.hash = history ? "review-" + existing!.id : "reviews";
           router.replace(url.pathname + url.search + url.hash);
         }
         router.refresh();

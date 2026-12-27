@@ -67,6 +67,21 @@ export async function lockListingStock(client: Client, scope: Pick<Scope, "listi
   return listing ?? null;
 }
 
+// A checkout may need the current stock model to finish or unwind. Check
+// under the listing lock, even for made-to-order pieces with no reserved stock.
+export async function assertListingTypeChangeAvailable(
+  client: Pick<Client, "$queryRaw">,
+  scope: Pick<Scope, "actorId" | "listingId">,
+) {
+  const rows = await client.$queryRaw<Array<{ hasCheckoutReservations: boolean }>>`
+    SELECT "hasCheckoutReservations"
+      FROM public.grainline_listing_delete_reference_state(${scope.actorId}::text, ${scope.listingId}::text)
+  `;
+  if (rows.length !== 1 || rows[0]?.hasCheckoutReservations !== false) {
+    throw new StockMutationConflict("A checkout may still be open. Keep the current listing type or try again later.");
+  }
+}
+
 export async function applyListingStockMutation(
   client: Client,
   input: {

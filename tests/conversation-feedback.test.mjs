@@ -85,7 +85,7 @@ function archiveFixture(props) {
   let refreshes = 0;
   const Button = loadWithStubs(source("src/components/ConversationArchiveButton.tsx"), {
     "@/lib/messageInboxNavigation": navigation,
-    react: h.react, "react/jsx-runtime": jsx,
+    react: { ...h.react, createContext: () => ({}), useContext: () => props.archived }, "react/jsx-runtime": jsx,
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
     "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href), refresh: () => { refreshes += 1; } }) },
   }).default;
@@ -698,7 +698,7 @@ const messageEmail = loadWithStubs(source("src/lib/email.ts"), {
   "@/lib/emailSuppression": { normalizeEmailAddress: value => value },
 });
 
-async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }, maker = null) {
+async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }, maker = null, archiveDates = {}) {
   const actor = { id: "actor", name: "Person", banned: false, deletedAt: null };
   const other = { id: "other", name: "Other" };
   const people = new Map([["clerk-fixture", actor], ["clerk-other", other]]);
@@ -761,9 +761,13 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     },
     "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { MESSAGE: "MESSAGE" } },
     "@/components/ActionForm": { default: "send-form" },
+    "@/components/MessageComposer": { default: "message-composer" },
     "@/lib/sellerProfilePublicAccess": {
       sellerPublicProfile: async () => maker,
-      sellerParticipantConversationListingTarget: async (...args) => { state.listing = args; return null; },
+      sellerParticipantConversationListingTarget: async (...args) => {
+        state.listing = args;
+        return args[2] === "oak" ? { id: "oak", title: "Oak table" } : null;
+      },
     },
     "react/jsx-runtime": { ...jsx, jsx: (type, props, key) => ({ type, props, key }) },
     "@clerk/nextjs/server": { auth: async () => ({ userId: state.clerkId }) },
@@ -783,7 +787,7 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
         state.sends.push(body);
         return { messageId: "sent", recipientId: sender === actor.id ? other.id : actor.id };
       },
-      getActorConversation: async () => ({ id: "thread", userAId: "actor", userBId: "other", contextListingId: null }),
+      getActorConversation: async () => ({ id: "thread", userAId: "actor", userBId: "other", contextListingId: null, ...archiveDates }),
       listLatestActorMessages: async () => [],
       setActorConversationArchived: async (...args) => { state.writes.push(args); return state.writable; },
     },
@@ -801,15 +805,19 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
       messageInboxActionPath: (returnTo, archived) => `${returnTo}${archived ? "&tab=archived" : ""}`,
       messageThreadInboxPath: navigation.messageThreadInboxPath,
     },
-    "@/components/ConversationArchiveButton": { default: "archive-button" },
+    "@/components/ConversationArchiveButton": { default: "archive-button", ThreadArchiveProvider: "archive-provider" },
   }).default;
   const tree = await Page({ params: Promise.resolve({ id: "thread" }), searchParams: Promise.resolve(search) });
+  state.composer = nodes(tree).find(node => node.type === "message-composer")?.props;
   const button = nodes(tree).find((node) => node.type === "archive-button");
   assert.ok(button, "thread exposes its protected archive and unarchive actions to the feedback control");
   const send = nodes(tree).find(node => node.type === "send-form")?.props.action;
   const copy = nodes(tree).find(node => node.type === "send-form")?.props.connectionErrorMessage;
   const requestButtons = nodes(tree).filter(node => node.type === "thread-request");
-  return { ...state, state, actor, send, copy, requestButtons, ...button.props };
+  const archiveButtons = nodes(tree).filter(node => node.type === "archive-button").map(node => node.props);
+  const formId = nodes(tree).find(node => node.type === "send-form")?.props.id;
+  const archivedAt = nodes(tree).find(node => node.type === "archive-provider")?.props.archivedAt;
+  return { ...state, state, actor, send, copy, requestButtons, archiveButtons, formId, archivedAt, ...button.props };
 }
 
 test("the composer warns an unanswered send may already be saved, even if now offline", async () => {
@@ -1104,6 +1112,63 @@ test("message-only viewport sizing does not constrain ordinary account or Worksh
   assert.match(messages.props.className, /100dvh/);
 });
 
+test("a confirmed reply clears only the sender's captured archive version", async () => {
+  const archivedAAt = new Date("2026-12-01T10:00:00Z");
+  const archivedBAt = new Date("2026-12-02T10:00:00Z");
+  const f = await serverArchiveFixture({}, null, { archivedAAt, archivedBAt });
+  assert.equal(f.archivedAt, archivedAAt.toISOString());
+  assert.equal((await serverArchiveFixture({}, null, { archivedBAt })).archivedAt, null);
+
+  const h = hooks();
+  const { ThreadArchiveProvider } = loadWithStubs(source("src/components/ConversationArchiveButton.tsx"), {
+    react: { ...h.react, createContext: () => ({ Provider: "provider" }), useCallback: fn => fn },
+    "react/jsx-runtime": jsx,
+  });
+  const render = archivedAt => h.render(ThreadArchiveProvider, { archivedAt }).props.value;
+  const olderSend = render(f.archivedAt);
+  olderSend();
+  assert.equal(render(f.archivedAt), undefined);
+  const newer = archivedBAt.toISOString();
+  const newerSend = render(newer);
+  olderSend();
+  assert.equal(typeof render(newer), "function");
+  newerSend();
+  olderSend();
+  assert.equal(render(newer), undefined);
+});
+
+test("both archive controls target only this thread's reply form", async () => {
+  const { formId, archiveButtons } = await serverArchiveFixture();
+  assert.equal(formId, "message-composer-thread");
+  assert.deepEqual(archiveButtons.map(button => button.composerFormId), [formId, formId]);
+});
+
+test("archive and restore keep drafts started before or during the write in the same thread", async t => {
+  const previous = { window: globalThis.window, document: globalThis.document };
+  t.after(() => Object.assign(globalThis, previous));
+  globalThis.window = { location: new URL("https://fixture.invalid/messages/thread") };
+  for (const archived of [true, false]) {
+    for (const initial of [true, false]) {
+      let dirty = initial;
+      globalThis.document = Object.assign(new EventTarget(), {
+        getElementById: id => id === "message-composer-thread" ? {
+          querySelector: selector => selector === "[data-unsent-reply]" && dirty ? {} : null,
+        } : null,
+      });
+      let finish;
+      const change = () => new Promise(resolve => { finish = resolve; });
+      const f = archiveFixture({ archived, composerFormId: "message-composer-thread", archiveAction: change, unarchiveAction: change });
+      f.button.props.onClick();
+      dirty = !initial;
+      finish({ ok: true, href: "/messages" });
+      await f.settle();
+      assert.deepEqual(f.navigations, []);
+      assert.equal(f.refreshes(), 0);
+      assert.equal(f.toasts[0][2].action.label, "Undo");
+    }
+  }
+});
+
 test("archive follows the current inbox filters when the rail changes during a save", async t => {
   const previous = globalThis.window;
   t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
@@ -1199,6 +1264,51 @@ function desktopInbox(t) {
   return { load, press, render, results, page, viewer, Rail, header: account.RENDERED_ACCOUNT_HEADER };
 }
 
+test("removing a message listing follows the current inbox, including in-place filters and paging", async t => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const f = desktopInbox(t);
+  const { state } = await serverArchiveFixture({ listing: "oak" });
+  let link;
+  const imports = {
+    "next/navigation": { useSearchParams: () => window.location.searchParams },
+    "next/link": { default: props => { link = props; return null; } },
+    "@/lib/messageInboxNavigation": navigation,
+    "@/lib/textLength": { codePointLength },
+  };
+  const Composer = loadWithStubs(source("src/components/MessageComposer.tsx"), imports).default;
+  const Back = loadWithStubs(source("src/components/MessageThreadBackLink.tsx"), imports).default;
+  const check = expected => {
+    link = null;
+    renderToStaticMarkup(createElement(Back, { staffReview: false }));
+    assert.equal(link.href, expected);
+    link = null;
+    const html = renderToStaticMarkup(createElement(Composer, state.composer));
+    assert.match(html, /name="contextListingId" value="oak"/);
+    assert.equal(link.children, "Remove");
+    const url = new URL(link.href, window.location.href);
+    assert.equal(url.pathname, "/messages/thread");
+    assert.deepEqual([...url.searchParams.keys()], expected === "/messages" ? [] : ["returnTo"]);
+    assert.equal(navigation.threadInboxPath(url.searchParams), expected);
+  };
+  check("/messages");
+  const controls = () => f.render().find(n => n.type === "controls").props;
+  controls().onTabChange("unread");
+  controls().onQueryChange("oak & pine");
+  f.render();
+  check("/messages?tab=unread&q=oak+%26+pine");
+  f.press(await f.load(), "Older conversations");
+  check("/messages?tab=unread&q=oak+%26+pine&before=1000&beforeId=oak");
+  window.location.search = new URLSearchParams({ workspace: "account", listing: "oak",
+    returnTo: "/messages?workspace=workshop&tab=sent&extra=ignore" }).toString();
+  check("/messages?workspace=workshop&tab=sent");
+  window.location.search = "listing=oak&workspace=account";
+  check("/messages?workspace=account");
+  window.location.search = "listing=oak";
+  check("/messages");
+  assert.deepEqual(state.sends, []);
+});
+
 test("inbox rails send the rendered viewer and reset on account changes", async t => {
   const f = desktopInbox(t);
   let request;
@@ -1215,6 +1325,40 @@ test("inbox rails send the rendered viewer and reset on account changes", async 
   assert.equal(f.Rail().key, "next-viewer");
   f.viewer.user = null;
   assert.equal(typeof f.Rail().type, "string");
+});
+
+test("staying in a draft refreshes the existing rail only after an acknowledged archive or Undo", async t => {
+  const rail = desktopInbox(t);
+  const page = rail.page;
+  const initial = () => ({ ...page, conversations: [{ id: "thread", unreadCount: 0 }] });
+  let archived = false;
+  const reads = [];
+  globalThis.fetch = async (url, options) => {
+    reads.push([url, options.headers[rail.header]]);
+    return Response.json(archived ? { ...page, conversations: [], hasMore: false, nextCursor: null } : initial());
+  };
+  const ids = async () => (await rail.load()).filter(n => n.type === "row").map(n => n.props.id);
+  document.getElementById = id => id === "message-composer-thread" ? { querySelector: () => ({}) } : null;
+  assert.deepEqual(await ids(), ["thread"]);
+  const props = { archived: false, composerFormId: "message-composer-thread" };
+  const denied = archiveFixture({ ...props, archiveAction: async () => ({ ok: false }) });
+  denied.button.props.onClick();
+  await denied.settle();
+  assert.deepEqual(await ids(), ["thread"]);
+  assert.equal(reads.length, 1);
+  const f = archiveFixture({
+    ...props,
+    archiveAction: async () => { archived = true; return { ok: true, href: "/messages" }; },
+    unarchiveAction: async () => { archived = false; return { ok: true, href: "/messages" }; },
+  });
+  f.button.props.onClick();
+  await f.settle();
+  assert.deepEqual(await ids(), []);
+  assert.deepEqual(f.navigations, []);
+  f.toasts[0][2].action.onClick();
+  await f.settle();
+  assert.deepEqual(await ids(), ["thread"]);
+  assert.deepEqual(reads, Array(3).fill(["/api/messages/inbox", "original-viewer"]));
 });
 
 test("access refusals clear private rows and counts, but transient failures preserve the same page", async t => {

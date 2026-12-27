@@ -9,6 +9,8 @@ import {
 } from "@/lib/categories";
 import { Check, ChevronDown, Filter, X } from "@/components/icons";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
+import { browseAreaChanges, RADIUS_OPTIONS, type CityHint } from "@/lib/searchAreas";
+import { editBrowseQuery } from "@/lib/browsePendingQuery";
 import { normalizeTags } from "@/lib/tags";
 import PhoneHeaderBar from "@/components/PhoneHeaderBar";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -26,7 +28,6 @@ import {
 const CATEGORY_CHOICES = ["", ...CATEGORY_VALUES];
 const SHIPS_WITHIN_OPTIONS = ["3", "7", "14", "30"];
 const RATING_OPTIONS = ["4", "3", "2"];
-const RADIUS_OPTIONS = ["10", "25", "50", "100"];
 
 const filterLegendClass = "mb-2.5 block text-[12px] font-semibold uppercase tracking-[0.06em] text-neutral-600";
 
@@ -38,7 +39,7 @@ function choicePillClass(active: boolean) {
   }`;
 }
 
-export default function MobileFilterBar({ popularTags, areaName }: { popularTags: string[]; areaName?: string }) {
+export default function MobileFilterBar({ popularTags, areaName, cityHint }: { popularTags: string[]; areaName?: string; cityHint?: CityHint }) {
   const { query: pendingQuery, navigateQuery } = useBrowsePendingQuery();
   const searchParams = React.useMemo(() => new URLSearchParams(pendingQuery), [pendingQuery]);
   const baseId = React.useId();
@@ -183,6 +184,7 @@ export default function MobileFilterBar({ popularTags, areaName }: { popularTags
   const draftArea = geoLat && geoLng && geoLat === searchParams.get("lat") && geoLng === searchParams.get("lng")
     ? searchParams.get("area") : null;
   const cityName = draftArea ? areaName : undefined;
+  const distanceLabel = cityName ? "Distance from " + cityName : "Distance from this location";
   const currentRadius = searchParams.get("radius") ?? "";
   const [draftCategory, setDraftCategory] = React.useState(currentCategory);
   const [draftType, setDraftType] = React.useState(currentType);
@@ -258,6 +260,7 @@ export default function MobileFilterBar({ popularTags, areaName }: { popularTags
   function handleFilterSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const useCity = data.get("useCity");
     const min = cleanBrowsePriceInput(String(data.get("min") ?? ""));
     const max = cleanBrowsePriceInput(String(data.get("max") ?? ""));
     const rangeError = browsePriceRangeError(String(data.get("min") ?? ""), String(data.get("max") ?? ""));
@@ -269,7 +272,7 @@ export default function MobileFilterBar({ popularTags, areaName }: { popularTags
     setPriceError(null);
     const params = new URLSearchParams();
     for (const [key, value] of data.entries()) {
-      if (typeof value !== "string" || key === "min" || key === "max") continue;
+      if (typeof value !== "string" || key === "min" || key === "max" || key === "useCity") continue;
       const trimmed = value.trim();
       if (trimmed) params.append(key, trimmed);
     }
@@ -289,7 +292,10 @@ export default function MobileFilterBar({ popularTags, areaName }: { popularTags
     params.delete("page");
 
     setMobileOpen(false);
-    const query = params.toString();
+    const filters = params.toString();
+    const query = cityHint && cityHint.query === q && useCity === cityHint.area.slug && !params.has("lat")
+      ? editBrowseQuery(filters, { changes: browseAreaChanges(filters, cityHint.area) })
+      : filters;
     navigateQuery(query, { scroll: false });
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
@@ -386,8 +392,14 @@ export default function MobileFilterBar({ popularTags, areaName }: { popularTags
       {/* Location */}
       <fieldset>
         <legend className={filterLegendClass}>Near location</legend>
-        <p className="mb-2 text-xs text-neutral-600">{cityName ? "Distances from " + cityName : "We round your location to about a mile."}</p>
+        <p className="mb-2 text-xs text-neutral-600">{geoLat && geoLng ? distanceLabel : "We round your location to about a mile."}</p>
         <div ref={locationControlsRef} className="space-y-2.5">
+          {cityHint && cityHint.query === q && !geoLat && !geoLng && !locating && (
+            <label className="flex min-h-11 items-center gap-2">
+              <input type="checkbox" name="useCity" value={cityHint.area.slug} />
+              {cityHint.label}
+            </label>
+          )}
           {!(geoLat && geoLng) ? (
             <button
               type="button"
@@ -401,7 +413,7 @@ export default function MobileFilterBar({ popularTags, areaName }: { popularTags
             </button>
           ) : (
             <>
-              <div className="flex flex-wrap gap-2" role="group" aria-label={cityName ? "Distance from " + cityName : "Distance from you"}>
+              <div className="flex flex-wrap gap-2" role="group" aria-label={distanceLabel}>
                 {RADIUS_OPTIONS.map((miles) => (
                   <button
                     key={miles}
@@ -418,7 +430,7 @@ export default function MobileFilterBar({ popularTags, areaName }: { popularTags
                   <span aria-current="true" className={choicePillClass(true)}>{draftRadius} mi</span>
                 )}
               </div>
-              {!draftRadius && <p className="text-xs text-neutral-600">Choose a distance from you.</p>}
+              {!draftRadius && <p className="text-xs text-neutral-600">Choose a distance.</p>}
               <button
                 type="button"
                 onPointerUp={(event) => event.currentTarget.blur()}

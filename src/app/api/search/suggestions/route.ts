@@ -6,10 +6,12 @@ import { searchRatelimit, getIP, rateLimitResponse, safeRateLimit } from "@/lib/
 import { auth } from "@clerk/nextjs/server";
 import { getBlockedIdsFor } from "@/lib/blocks";
 import { getPopularListingTags } from "@/lib/popularTags";
+import { rankSearchTags } from "@/lib/searchTagMatches";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import {
   BLOG_FUZZY_SUGGESTION_MIN_SIMILARITY,
+  canSuggest,
   normalizeSearchSuggestionQuery,
 } from "@/lib/searchSuggestionState";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
@@ -120,7 +122,10 @@ export async function GET(req: NextRequest) {
   if (!success) {
     return privateResponse(rateLimitResponse(reset, "Too many searches."));
   }
-  const q = normalizeSearchSuggestionQuery(req.nextUrl.searchParams.get("q"));
+  const headerOnly = req.nextUrl.searchParams.get("scope") === "header";
+  const raw = req.nextUrl.searchParams.get("q") ?? "";
+  if (headerOnly && !canSuggest(raw)) return privateJson({ suggestions: [] });
+  const q = normalizeSearchSuggestionQuery(raw);
   const wantsRecentListings = req.nextUrl.searchParams.get("recent") === "1";
   if (q.length < 2 && !wantsRecentListings) return privateJson({ suggestions: [] });
 
@@ -173,12 +178,12 @@ export async function GET(req: NextRequest) {
   // partial answer into an empty search.
   const sectionResults = await Promise.allSettled([
     getPopularListingTags(200),
-    listingPublicTitleSuggestions(meDbId, q),
+    headerOnly ? Promise.resolve({ exact: [], fuzzy: [] }) : listingPublicTitleSuggestions(meDbId, q),
     sellerNameSuggestionInputSupported(q, normalizedDisplayNameQuery)
       ? sellerPublicNameSuggestions(meDbId, q, normalizedDisplayNameQuery, true, 2)
       : Promise.resolve([]),
     blogFuzzySuggestionRows(q, blockedUserIdList, blockedSellerIds),
-    matchingAreas(req.nextUrl.searchParams.get("q") ?? ""),
+    matchingAreas(raw),
   ] as const);
   const [tagResult, titleResult, sellerResult, blogResult, areaResult] = sectionResults;
   const partialSections: string[] = [];
@@ -188,10 +193,10 @@ export async function GET(req: NextRequest) {
     partialSections.push(section);
     logServerError(result.reason, { source: "search_suggestion_section", extra: { section } });
   }
-  const tagRows = (tagResult.status === "fulfilled" ? tagResult.value : [])
-    .filter((tag) => tag.toLowerCase().includes(qLower))
-    .slice(0, 2)
-    .map((tag) => ({ tag }));
+  const popularTags = tagResult.status === "fulfilled" ? tagResult.value : [];
+  const tags = headerOnly
+    ? rankSearchTags(q, popularTags)
+    : popularTags.filter((tag) => tag.toLowerCase().includes(qLower)).slice(0, 2);
   const listingTitles = titleResult.status === "fulfilled"
     ? titleResult.value : { exact: [], fuzzy: [] };
   const sellers = sellerResult.status === "fulfilled" ? sellerResult.value : [];
@@ -225,7 +230,7 @@ export async function GET(req: NextRequest) {
   }
 
   for (const l of listings) add(l.title);
-  for (const row of tagRows) add(row.tag);
+  for (const tag of tags) add(tag);
   for (const cat of categoryMatches) add(cat);
   for (const seller of sellers) add(seller.displayName);
   for (const row of fuzzyRows) add(row.title);
@@ -249,7 +254,7 @@ export async function GET(req: NextRequest) {
   });
   const items = buildSearchSuggestionItems({
     listingTitles: listings.map(withDetail),
-    tags: tagRows.map((row) => row.tag),
+    tags,
     makers: sellers,
     fuzzyListingTitles: fuzzyRows.map(withDetail),
   });

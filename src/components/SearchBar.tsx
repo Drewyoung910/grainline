@@ -4,13 +4,13 @@ import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { confirmDraftNavigation } from "@/hooks/useUnsavedChangesGuard";
 import SearchParamsListener from "@/components/SearchParamsListener";
-import { BookOpen, Clock, Grid, Package, Search, Sparkles, Store, Tag, X } from "@/components/icons";
+import { BookOpen, Clock, Grid, Search, Sparkles, Store, X } from "@/components/icons";
 import MediaImage from "@/components/MediaImage";
 import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import { canSuggest, readSuggestionJson } from "@/lib/searchSuggestionState";
-import { areaChoices, publicAreas, selectedAreaHref, type Area } from "@/lib/searchAreas";
-import { formatCurrencyCents } from "@/lib/money";
+import { areaChoices, areaRequest, publicAreas, selectedAreaHref, type Area } from "@/lib/searchAreas";
+import { isPublicCatalogTagCandidate } from "@/lib/listingPublicCatalogFilter";
 import {
   clearRecentSearches,
   loadRecentSearches,
@@ -20,11 +20,10 @@ import {
 import {
   humanizeSearchTag,
   isExactMakerName,
-  parseSearchSuggestionDetail,
-  type SearchSuggestionItem,
-  type SearchSuggestionItemType,
 } from "@/lib/searchSuggestionResults";
 import {
+  phraseCompletions,
+  phraseFamily,
   popularSearchPresentation,
   searchSuggestionPhase,
 } from "@/lib/searchSuggestionPresentation";
@@ -43,21 +42,21 @@ type BlogResult = {
 };
 type CategoryResult = { value: string; label: string };
 type SuggestionsResponse = {
-  partial?: boolean;
   items?: unknown;
   areas?: unknown;
   blogs?: BlogResult[];
   categories?: CategoryResult[];
 };
-type SuggestionSection = "Pieces" | "Suggestions" | "Makers" | "Matching makers" | "Tags" | "Recently added";
+type HeaderItem = { type: "search" | "maker" | "tag"; label: string; href: string };
+type SuggestionSection = "Suggestions" | "Makers" | "Matching makers";
 type SearchOption =
   | { kind: "recent"; key: string; section: "Recent"; label: string; href: string | null }
   | { kind: "clearRecent"; key: string; section: "Recent"; label: string }
   | { kind: "area"; key: string; section: "Search"; label: string; href: string }
   | { kind: "smart"; key: string; section: "Search"; label: string; smart: SmartSearch }
-  | { kind: "tag"; key: string; section: "Recommended searches"; label: string }
+  | { kind: "tag"; key: string; section: "Recommended searches" | "Suggestions"; label: string; href?: string }
   | { kind: "category"; key: string; section: "Categories"; value: string; label: string }
-  | { kind: "item"; key: string; section: SuggestionSection; item: SearchSuggestionItem; label: string }
+  | { kind: "item"; key: string; section: SuggestionSection; item: HeaderItem; label: string }
   | {
       kind: "blog";
       key: string;
@@ -67,7 +66,7 @@ type SearchOption =
       coverImageUrl?: string | null;
       readingTimeMinutes?: number | null;
     }
-  | { kind: "query"; key: string; section: "No matches" | "Search"; label: string };
+  | { kind: "query"; key: string; section: "Search"; label: string };
 const MAX_SEARCH_QUERY_LENGTH = 200;
 const FALLBACK_POPULAR_SEARCHES = ["furniture", "kitchen", "decor", "gifts", "woodworking"];
 
@@ -80,6 +79,23 @@ function browseSearchUrl(query: string): string {
   return normalized ? `/browse?q=${encodeURIComponent(normalized)}` : "/browse";
 }
 
+// Keep constraints visible in both the menu and recent searches. Only use
+// Enter's explicit filters, never the Smart row's inferred category or the
+// previous Browse page's filters.
+function phraseOption(phrase: string, filters: URLSearchParams | null): SearchOption {
+  const row = { kind: "tag", key: "phrase:" + phrase, section: "Suggestions", label: phrase } as const;
+  if (!filters) return row;
+  const params = new URLSearchParams(filters);
+  params.set("q", phrase);
+  const min = params.get("min");
+  const max = params.get("max");
+  const type = params.get("type");
+  const price = min && max ? `$${min}–$${max}` : max ? `up to $${max}` : "";
+  const availability = type === "IN_STOCK" ? "in stock" : type === "MADE_TO_ORDER" ? "made to order" : "";
+  const label = [phrase, price, availability].filter(Boolean).join(" ");
+  return { ...row, label, href: `/browse?${params}` };
+}
+
 function browseCategoryUrl(category: string): string {
   const params = new URLSearchParams({ category });
   return `/browse?${params.toString()}`;
@@ -90,32 +106,29 @@ function blogPostPath(slug: string): string {
 }
 
 // Typed suggestions render grouped by section, in this order.
-const ITEM_SECTIONS: Record<SearchSuggestionItemType, SuggestionSection> = {
-  listing: "Pieces",
+const ITEM_SECTIONS: Record<HeaderItem["type"], SuggestionSection> = {
   search: "Suggestions",
   maker: "Makers",
-  tag: "Tags",
+  tag: "Suggestions",
 };
-const ITEM_SECTION_ORDER: SearchSuggestionItemType[] = ["listing", "search", "maker", "tag"];
+// Tags join the same ranked pool as local completions.
+const ITEM_SECTION_ORDER = ["search", "maker"] as const;
 
-function isSuggestionItem(value: unknown): value is SearchSuggestionItem {
+function isSuggestionItem(value: unknown): value is HeaderItem {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
   return (
-    typeof item.type === "string"
-    && ITEM_SECTION_ORDER.includes(item.type as SearchSuggestionItemType)
+    (item.type === "search" || item.type === "maker" || item.type === "tag")
     && typeof item.label === "string"
-    && item.label.length > 0
+    && item.label.trim().length > 0
     && typeof item.href === "string"
+    && (item.type !== "maker" || item.href.startsWith("/seller/"))
   );
 }
 
-function suggestionItems(value: unknown): SearchSuggestionItem[] {
+function suggestionItems(value: unknown): HeaderItem[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(isSuggestionItem).map((item) => {
-    const detail = parseSearchSuggestionDetail(item.detail);
-    return { type: item.type, label: item.label, href: item.href, ...(detail ? { detail } : {}) };
-  });
+  return value.filter(isSuggestionItem).map(({ type, label, href }) => ({ type, label, href }));
 }
 
 // Bold the words the visitor typed. These are plain text nodes, never
@@ -169,9 +182,7 @@ const SUGGESTION_DEBOUNCE_MS = 150;
 
 type SearchRecommendations = Readonly<{
   tags: string[];
-  pieces: SearchSuggestionItem[];
-  /** Both requests succeeded. Otherwise the next opening asks again. */
-  complete: boolean;
+  expiresAt: number;
 }>;
 
 // The desktop header search is mounted even at phone widths, so let it warm
@@ -188,37 +199,27 @@ function resetSharedSearchRecommendations() {
   searchRecommendationRequest = null;
 }
 
+// Match the public tag cache's one-hour interval. Only check on demand.
+function currentSearchRecommendations() {
+  return searchRecommendationCache && searchRecommendationCache.expiresAt > Date.now()
+    ? searchRecommendationCache : null;
+}
+
 function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
-  if (searchRecommendationCache !== null) return Promise.resolve(searchRecommendationCache);
+  const current = currentSearchRecommendations();
+  if (current) return Promise.resolve(current);
   if (searchRecommendationRequest) return searchRecommendationRequest;
 
   const generation = searchRecommendationGeneration;
-  const request = Promise.allSettled([
-    readSuggestionJson<{ tags?: unknown }>("/api/search/popular-tags").then((data) => {
-      return Array.isArray(data.tags)
-        ? data.tags.filter((tag: unknown): tag is string => typeof tag === "string" && tag.length > 0)
-        : [];
-    }),
-    readSuggestionJson<{ recent?: unknown }>("/api/search/suggestions?recent=1").then((data) => {
-      return suggestionItems(data.recent);
-    }),
-  ])
-    .then(([tags, pieces]) => {
-      const recommendations = {
-        tags: tags.status === "fulfilled" ? tags.value : [],
-        pieces: pieces.status === "fulfilled" ? pieces.value : [],
-        complete: tags.status === "fulfilled" && pieces.status === "fulfilled",
-      } satisfies SearchRecommendations;
-      if (generation !== searchRecommendationGeneration) {
-        return { tags: [], pieces: [], complete: false };
+  const request = readSuggestionJson<{ tags?: unknown }>("/api/search/popular-tags?scope=header")
+    .then((data): SearchRecommendations => {
+      if (generation !== searchRecommendationGeneration || !Array.isArray(data?.tags)) {
+        return { tags: [], expiresAt: 0 };
       }
-      // Keep only a fully successful answer; after a failed request the next
-      // opening of search asks again instead of showing a lasting empty set.
-      if (recommendations.complete) {
-        searchRecommendationCache = recommendations;
-      }
-      return recommendations;
-    })
+      const tags = data.tags.filter(isPublicCatalogTagCandidate).slice(0, 200);
+      searchRecommendationCache = { tags, expiresAt: Date.now() + 3_600_000 };
+      return searchRecommendationCache;
+    }, () => ({ tags: [], expiresAt: 0 }))
     .finally(() => {
       if (searchRecommendationRequest === request) searchRecommendationRequest = null;
     });
@@ -232,9 +233,7 @@ function searchOptionLabel(option: SearchOption): string | undefined {
   if (option.kind !== "item") return undefined;
   const { item } = option;
   if (item.type === "maker") return `View maker ${item.label}`;
-  if (item.type === "tag" || item.type === "search") return `Search for ${item.label}`;
-  // Keep the maker, location and price in the accessible name of detailed pieces.
-  return item.detail ? undefined : `View piece ${item.label}`;
+  return `Search for ${item.label}`;
 }
 
 function SearchOptionContent({ option, query }: { option: SearchOption; query: string }) {
@@ -280,7 +279,7 @@ function SearchOptionContent({ option, query }: { option: SearchOption; query: s
       return (
         <>
           <Search size={14} className="shrink-0 text-neutral-500" />
-          <span className="min-w-0 truncate">{humanizeSearchTag(option.label)}</span>
+          <span className={option.href ? "min-w-0 break-words" : "min-w-0 truncate"}>{humanizeSearchTag(option.label)}</span>
         </>
       );
     case "query":
@@ -311,32 +310,43 @@ function SearchOptionContent({ option, query }: { option: SearchOption; query: s
       );
     case "item": {
       const { item } = option;
-      if (item.type === "listing" && item.detail) {
-        const meta = [item.detail.makerName, item.detail.location].filter(Boolean).join(" · ");
-        return (
-          <>
-            <SuggestionThumb src={item.detail.photoUrl} fallback={<Package size={14} />} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate"><HighlightedText text={option.label} query={query} /></span>
-              {meta && <span className="block truncate text-[13px] text-neutral-500">{meta}</span>}
-            </span>
-            <span className="shrink-0 text-sm tabular-nums text-neutral-700">
-              {formatCurrencyCents(item.detail.priceCents, item.detail.currency)}
-            </span>
-          </>
-        );
-      }
       return (
         <>
-          {item.type === "listing" && <Package size={14} className="shrink-0 text-neutral-500" />}
           {item.type === "maker" && <Store size={14} className="shrink-0 text-neutral-500" />}
-          {item.type === "tag" && <Tag size={14} className="shrink-0 text-neutral-500" />}
           {item.type === "search" && <Search size={14} className="shrink-0 text-neutral-500" />}
           <span className="min-w-0 truncate"><HighlightedText text={option.label} query={query} /></span>
         </>
       );
     }
   }
+}
+
+function useSearchListbox(query: string, activeOptionId: string | undefined) {
+  const listRef = React.useRef<HTMLUListElement>(null);
+  React.useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [query]);
+
+  // A shorter panel can hide the same active row without changing its ID.
+  // Let CSS size the panel and scroll only the list, leaving focus in the input.
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !activeOptionId) return;
+    const reveal = () => {
+      const selected = list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!selected) return;
+      const top = selected.offsetTop;
+      const bottom = top + selected.offsetHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    };
+    reveal();
+    if (!window.ResizeObserver) return;
+    const observer = new window.ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [activeOptionId]);
+  return listRef;
 }
 
 export default function SearchBar({
@@ -370,23 +380,20 @@ export default function SearchBar({
     pathname === "/browse" ? (searchParams.get("q") ?? "") : "",
   );
   const [areas, setAreas] = React.useState<Area[]>([]);
-  const [items, setItems] = React.useState<SearchSuggestionItem[]>([]);
+  const [items, setItems] = React.useState<HeaderItem[]>([]);
   const [blogs, setBlogs] = React.useState<BlogResult[]>([]);
   const [categories, setCategories] = React.useState<CategoryResult[]>([]);
   // The query these remote results belong to. Keeping it separate from the
   // input prevents old categories/results from flashing while a newer query
   // is debouncing or in flight.
   const [resolvedQuery, setResolvedQuery] = React.useState<string | null>(null);
-  // True when the latest suggestions request succeeded with no results, so
-  // the dropdown can say so instead of silently closing.
-  const [noMatches, setNoMatches] = React.useState(false);
   const [open, setOpen] = React.useState(false);
-  const [activeIndex, setActiveIndex] = React.useState(-1);
+  const [activeKey, setActiveKey] = React.useState<string | null>(null);
   const [popularTags, setPopularTags] = React.useState<string[]>([]);
   const [popularLoaded, setPopularLoaded] = React.useState(false);
   const [recentSearches, setRecentSearches] = React.useState<RecentSearch[]>([]);
-  const [recentPieces, setRecentPieces] = React.useState<SearchSuggestionItem[]>([]);
-  const popularLoadedRef = React.useRef(false);
+  const [pagePhrases, setPagePhrases] = React.useState<string[]>([]);
+  const popularLoadedRef = React.useRef<SearchRecommendations | null>(null);
   const popularLoadingRef = React.useRef(false);
   const popularLoadIdRef = React.useRef(0);
   const [closing, setClosing] = React.useState(false);
@@ -412,10 +419,16 @@ export default function SearchBar({
       closeTimerRef.current = null;
     }
     const wasVisible = dropdownStateRef.current.open && !dropdownStateRef.current.closing;
+    let openingPhrases: string[] = [];
     if (!wasVisible) {
       // Read on every open: another search box on the page may have added a
       // query, and storage is unavailable during the server render.
       setRecentSearches(loadRecentSearches());
+      // A previous route can stay mounted but hidden during navigation.
+      const page = Array.from(document.querySelectorAll<HTMLElement>("main[data-search-phrases]"))
+        .find((main) => main.getClientRects().length > 0);
+      openingPhrases = page?.dataset.searchPhrases?.split("|").filter(Boolean).slice(0, 32) ?? [];
+      setPagePhrases(openingPhrases);
       if (staggerTimerRef.current !== null) window.clearTimeout(staggerTimerRef.current);
       setStaggerItems(true);
       staggerTimerRef.current = window.setTimeout(() => {
@@ -425,6 +438,7 @@ export default function SearchBar({
     }
     setClosing(false);
     setOpen(true);
+    return openingPhrases;
   }, []);
 
   const cancelSuggestions = React.useCallback(() => {
@@ -439,7 +453,7 @@ export default function SearchBar({
     const state = dropdownStateRef.current;
     if (!state.open || state.closing) return;
     // The rows remain mounted for the fade, but Escape ends selection now.
-    setActiveIndex(-1);
+    setActiveKey(null);
     setClosing(true);
     closeTimerRef.current = window.setTimeout(() => {
       setOpen(false);
@@ -447,6 +461,21 @@ export default function SearchBar({
       closeTimerRef.current = null;
     }, 140);
   }, [cancelSuggestions]);
+
+  const hasItems = areas.length > 0 || items.length > 0 || blogs.length > 0 || categories.length > 0;
+  const query = normalizeSearchQuery(value);
+  const smartSearch = React.useMemo(() => parseSmartSearch(query), [query]);
+  // The header does not look up listings, so it cannot claim there are no matches.
+  const suggestionPhase = searchSuggestionPhase({ query, resolvedQuery, hasItems, noMatches: false });
+  const waitingForResults = suggestionPhase === "waiting";
+  const hasCurrentItems = suggestionPhase === "results";
+  const typedFilters = React.useMemo(() => smartSearch?.explicitFilter
+    ? new URL(smartSearch.enterHref, "https://browse.invalid").searchParams
+    : null, [smartSearch]);
+  const catalogTags = React.useMemo(() => {
+    if (typedFilters || !hasCurrentItems) return popularTags;
+    return [...popularTags, ...items.filter(item => item.type === "tag").map(item => item.label)];
+  }, [hasCurrentItems, items, popularTags, typedFilters]);
 
   // Only the marketplace browse route owns the global search query. Other
   // pages also use `q` for local filters (for example the messages inbox),
@@ -467,32 +496,47 @@ export default function SearchBar({
   React.useEffect(() => {
     if (lastRouteKeyRef.current === routeKey) return;
     lastRouteKeyRef.current = routeKey;
+    setPagePhrases([]);
     const pending = ownNavigationRef.current;
     ownNavigationRef.current = null;
-    if (pending?.key === routeKey && pending.keepInput) return;
+    if (pending?.key === routeKey && pending.keepInput) {
+      // Retire phrases unique to the departing page, but keep a newer choice
+      // backed by the catalog even when this earlier navigation finishes.
+      setActiveKey(key => {
+        if (!key?.startsWith("phrase:")) return key;
+        return catalogTags.some(tag => "phrase:" + humanizeSearchTag(tag) === key) ? key : null;
+      });
+      return;
+    }
     setValue(pathname === "/browse" ? (searchParams.get("q") ?? "") : "");
     setResolvedQuery(null);
-    setActiveIndex(-1);
+    setActiveKey(null);
     closeDropdown();
-  }, [pathname, searchParams, routeKey, closeDropdown]);
+  }, [pathname, searchParams, routeKey, closeDropdown, catalogTags]);
 
   const loadPopularTags = React.useCallback(async () => {
+    const panel = dropdownStateRef.current;
+    if (popularLoadedRef.current && (!panel.open || panel.closing)
+      && popularLoadedRef.current !== currentSearchRecommendations()) {
+      // Retire both sources of old tags before reopening, never under a shopper’s selection.
+      popularLoadedRef.current = null;
+      setPopularTags([]);
+      setPopularLoaded(false);
+      setItems(rows => rows.filter(row => row.type !== "tag"));
+    }
     if (popularLoadedRef.current || popularLoadingRef.current) return;
     const loadId = popularLoadIdRef.current + 1;
     popularLoadIdRef.current = loadId;
     popularLoadingRef.current = true;
-    let complete = false;
     try {
       const recommendations = await loadSharedSearchRecommendations();
       if (loadId !== popularLoadIdRef.current) return;
       setPopularTags(recommendations.tags);
-      setRecentPieces(recommendations.pieces);
-      complete = recommendations.complete;
+      popularLoadedRef.current = recommendations.expiresAt ? recommendations : null;
     } finally {
       if (loadId !== popularLoadIdRef.current) return;
       // Show what arrived either way, but after a failure let the next focus
-      // or opening ask again instead of keeping the empty half for good.
-      popularLoadedRef.current = complete;
+      // or opening ask again instead of caching a failed request.
       popularLoadingRef.current = false;
       setPopularLoaded(true);
     }
@@ -537,6 +581,7 @@ export default function SearchBar({
   // Signing out or switching accounts must not leave this person's searches
   // or block-filtered recommendations on screen.
   React.useEffect(() => {
+    let listening = true;
     function onCleared() {
       ownNavigationRef.current = null;
       cancelSuggestions();
@@ -544,38 +589,46 @@ export default function SearchBar({
       popularLoadIdRef.current += 1;
       popularLoadingRef.current = false;
       setRecentSearches([]);
-      setRecentPieces([]);
+      setPagePhrases([]);
+      setAreas([]);
       setPopularTags([]);
       setItems([]);
       setBlogs([]);
       setCategories([]);
       setResolvedQuery(null);
-      setNoMatches(false);
-      setActiveIndex(-1);
-      popularLoadedRef.current = false;
+      setActiveKey(null);
+      popularLoadedRef.current = null;
       setPopularLoaded(false);
-      void loadPopularTags();
+      // Let every mounted bar clear the shared generation before any of
+      // them starts its replacement request. A newer reset owns the retry.
+      const clearedId = popularLoadIdRef.current;
+      queueMicrotask(() => {
+        if (listening && clearedId === popularLoadIdRef.current) void loadPopularTags();
+      });
     }
     window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
-    return () => window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
+    return () => {
+      listening = false;
+      window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
+    };
   }, [cancelSuggestions, loadPopularTags]);
 
-  // After a block or unblock, drop the cached "recently added" pieces so a
-  // blocked maker's work isn't still suggested; the next open loads fresh.
+  // Refetch suggestions after the viewer’s block list changes.
   React.useEffect(() => {
     function onBlocksChanged() {
       cancelSuggestions();
       resetSharedSearchRecommendations();
       popularLoadIdRef.current += 1;
       popularLoadingRef.current = false;
-      setRecentPieces([]);
+      setPagePhrases([]);
+      setAreas([]);
+      setPopularTags([]);
       setItems([]);
       setBlogs([]);
       setCategories([]);
       setResolvedQuery(null);
-      setNoMatches(false);
-      setActiveIndex(-1);
-      popularLoadedRef.current = false;
+      setActiveKey(null);
+      popularLoadedRef.current = null;
       setPopularLoaded(false);
     }
     window.addEventListener("grainline:blocks-changed", onBlocksChanged);
@@ -598,7 +651,7 @@ export default function SearchBar({
     setValue(v);
     // Typing starts a fresh list, so a stale highlight can't be chosen by
     // Enter while new results load.
-    setActiveIndex(-1);
+    setActiveKey(null);
 
     cancelSuggestions();
 
@@ -608,8 +661,6 @@ export default function SearchBar({
       setItems([]);
       setBlogs([]);
       setCategories([]);
-      setNoMatches(false);
-      setActiveIndex(-1);
       // Keep the panel open while typing the first letter: it narrows the
       // recommended searches locally instead of closing and reopening,
       // which made the dropdown flash between states.
@@ -619,6 +670,7 @@ export default function SearchBar({
     }
 
     // After Escape, a new edit can offer both actions before the reply.
+    if (!listboxOpen) void loadPopularTags();
     openDropdown();
     requestSuggestions(q);
   }
@@ -628,7 +680,6 @@ export default function SearchBar({
   function requestSuggestions(q: string) {
     setResolvedQuery(null);
     setAreas([]);
-    setNoMatches(false);
 
     debounceRef.current = setTimeout(async () => {
       const requestId = suggestionsRequestRef.current + 1;
@@ -637,7 +688,7 @@ export default function SearchBar({
       suggestionsAbortRef.current = controller;
       try {
         const data = await readSuggestionJson<SuggestionsResponse>(
-          `/api/search/suggestions?q=${encodeURIComponent(q)}`,
+          `/api/search/suggestions?q=${encodeURIComponent(q)}&scope=header`,
           controller,
         );
         if (controller.signal.aborted || requestId !== suggestionsRequestRef.current) return;
@@ -649,7 +700,6 @@ export default function SearchBar({
         setItems(itemResults);
         setBlogs(blogResults);
         setCategories(cats);
-        setNoMatches(!data.partial && itemResults.length === 0 && blogResults.length === 0 && cats.length === 0 && areaResults.length === 0);
         setResolvedQuery(q);
         openDropdown();
       } catch {
@@ -657,10 +707,10 @@ export default function SearchBar({
         // A superseded request owns neither the visible rows nor that fallback.
         if (requestId !== suggestionsRequestRef.current || suggestionsAbortRef.current !== controller) return;
         // Fall back to the local "Search for" row instead of closing.
+        setAreas([]);
         setItems([]);
         setBlogs([]);
         setCategories([]);
-        setNoMatches(false);
         setResolvedQuery(q);
       } finally {
         if (suggestionsAbortRef.current === controller) {
@@ -670,25 +720,24 @@ export default function SearchBar({
     }, SUGGESTION_DEBOUNCE_MS);
   }
 
-  const hasItems = areas.length > 0 || items.length > 0 || blogs.length > 0 || categories.length > 0;
   const visiblePopularTags = React.useMemo(
     () => popularSearchPresentation({
       loaded: popularLoaded,
-      tags: popularTags,
+      tags: popularTags.slice(0, 8),
       fallback: FALLBACK_POPULAR_SEARCHES,
     }),
     [popularLoaded, popularTags],
   );
-  const query = normalizeSearchQuery(value);
-  const smartSearch = React.useMemo(() => parseSmartSearch(query), [query]);
-  const suggestionPhase = searchSuggestionPhase({ query, resolvedQuery, hasItems, noMatches });
-  const waitingForResults = suggestionPhase === "waiting";
-  const hasCurrentItems = suggestionPhase === "results";
+  const completions = React.useMemo(() => {
+    if (!query) return [];
+    const prefix = typedFilters ? typedFilters.get("q") : query;
+    if (!prefix || (typedFilters && (!canSuggest(query) || areaRequest(prefix, typedFilters)))) return [];
+    return phraseCompletions(prefix, [...catalogTags, ...pagePhrases]);
+  }, [catalogTags, pagePhrases, query, typedFilters]);
   const options = React.useMemo<SearchOption[]>(() => {
     // Keep typed choices ready for the arrow that reopens a closed list.
     // Empty input gets fresh history on open, so wait before selecting it.
     if (!open && !query) return [];
-    const prefix = query.toLowerCase();
     const recommended = (tags: string[]): SearchOption[] =>
       tags.map((tag) => ({
         kind: "tag",
@@ -714,17 +763,7 @@ export default function SearchBar({
             },
           ]
         : [];
-      return [
-        ...recents,
-        ...recommended(visiblePopularTags),
-        ...recentPieces.map((item) => ({
-          kind: "item" as const,
-          key: `recently-added:${item.href}`,
-          section: "Recently added" as const,
-          item,
-          label: item.label,
-        })),
-      ];
+      return [...recents, ...recommended(visiblePopularTags)];
     }
     // Keep the typed search first in every state so a response cannot move
     // the row under the pointer. Smart filters are an explicit second choice.
@@ -732,7 +771,7 @@ export default function SearchBar({
       {
         kind: "query",
         key: "query",
-        section: suggestionPhase === "empty" ? "No matches" : "Search",
+        section: "Search",
         label: query,
       },
       ...(smartSearch
@@ -745,19 +784,21 @@ export default function SearchBar({
           }]
         : []),
     ];
-    if (waitingForResults || suggestionPhase === "empty") return searchRows;
-    if (!hasCurrentItems) {
-      // First letter, or results still on their way: narrow the recommended
-      // searches locally and offer the typed search, so the panel stays put.
-      const matching = visiblePopularTags.filter((tag) =>
-        humanizeSearchTag(tag).toLowerCase().includes(prefix),
-      );
-      return [...searchRows, ...recommended(matching.slice(0, 5))];
+    // Keep the exact phrase the shopper chose, even if a late answer
+    // prefers its plural or pushes it beyond the four-row cutoff.
+    const picked = activeKey?.startsWith("phrase:") ? activeKey.slice("phrase:".length) : "";
+    const phrases = [...completions];
+    if (picked && !phrases.includes(picked)) {
+      const family = phraseFamily(picked);
+      const index = phrases.findIndex(label => phraseFamily(label) === family);
+      phrases[index < 0 ? Math.min(phrases.length, 3) : index] = picked;
     }
-    // Preserve the shopper's search and filter choices. Offer an exact
-    // maker destination before similarly named pieces without selecting it.
+    const phraseRows = phrases.map(label => phraseOption(label, typedFilters));
+    if (!hasCurrentItems) return [...searchRows, ...phraseRows];
+
+    // Only an explicit choice opens a shop, even for an exact name.
     const exact = items.filter(item => item.type === "maker" && isExactMakerName(query, item.label));
-    const itemRow = (item: SearchSuggestionItem): SearchOption => ({
+    const itemRow = (item: HeaderItem): SearchOption => ({
       kind: "item",
       key: `${item.type}:${item.href}`,
       section: exact.includes(item) ? "Matching makers" : ITEM_SECTIONS[item.type],
@@ -773,6 +814,7 @@ export default function SearchBar({
         }] : [];
       }),
       ...exact.map(itemRow),
+      ...phraseRows,
       ...ITEM_SECTION_ORDER.flatMap((type) =>
         items.filter(item => item.type === type && !exact.includes(item)).map(itemRow),
       ),
@@ -793,18 +835,19 @@ export default function SearchBar({
         readingTimeMinutes: blog.readingTimeMinutes,
       })),
     ];
-  }, [areas, blogs, categories, hasCurrentItems, items, open, query, recentPieces, recentSearches, smartSearch, suggestionPhase, visiblePopularTags, waitingForResults]);
+  }, [activeKey, areas, blogs, categories, completions, hasCurrentItems, items, open, query, recentSearches, smartSearch, typedFilters, visiblePopularTags]);
 
-  React.useEffect(() => {
-    setActiveIndex((index) => {
-      if (!open || options.length === 0) return -1;
-      return index >= options.length ? options.length - 1 : index;
-    });
-  }, [open, options.length]);
+  // A late answer can put an exact maker above the selected phrase. Follow
+  // the actual choice instead of opening whatever took its position.
+  const activeIndex = options.findIndex(option => option.key === activeKey);
+  function setActiveIndex(index: number) {
+    setActiveKey(options[index]?.key ?? null);
+  }
 
   // Text can be in the box with no answer for it: arriving on a results page,
   // choosing a recent search, or reopening after the last request was cancelled.
   function refreshSuggestionsForOpen() {
+    void loadPopularTags();
     if (waitingForResults) {
       cancelSuggestions();
       requestSuggestions(query);
@@ -824,20 +867,28 @@ export default function SearchBar({
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       if (!listboxOpen) {
-        if (value.length === 0) void loadPopularTags();
         refreshSuggestionsForOpen();
         openDropdown();
         if (!query) return;
       }
-      setActiveIndex((index) => (options.length === 0 ? -1 : (index + 1) % options.length));
+      if (options.length) setActiveIndex((activeIndex + 1) % options.length);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       if (!listboxOpen) {
+        const priorTags = popularLoadedRef.current;
         refreshSuggestionsForOpen();
-        openDropdown();
+        const openingPhrases = openDropdown();
         if (!query) return;
+        // ArrowUp uses the previous last row. A retired tag or a hidden
+        // page must not pin an old phrase as if the shopper chose it.
+        const last = options.at(-1);
+        if (last?.kind === "tag") {
+          const sources = priorTags === popularLoadedRef.current
+            ? [...catalogTags, ...openingPhrases] : openingPhrases;
+          if (!sources.some(text => "phrase:" + humanizeSearchTag(text) === last.key)) return;
+        }
       }
-      setActiveIndex((index) => (options.length === 0 ? -1 : (index <= 0 ? options.length - 1 : index - 1)));
+      setActiveIndex(activeIndex <= 0 ? options.length - 1 : activeIndex - 1);
     } else if (e.key === "Home" && listboxOpen && options.length > 0) {
       e.preventDefault();
       setActiveIndex(0);
@@ -875,12 +926,12 @@ export default function SearchBar({
     ownNavigationRef.current = null;
     cancelSuggestions();
     setValue("");
+    setAreas([]);
     setItems([]);
     setBlogs([]);
     setCategories([]);
     setResolvedQuery(null);
-    setNoMatches(false);
-    setActiveIndex(-1);
+    setActiveKey(null);
     void loadPopularTags();
     openDropdown();
     inputRef.current?.focus();
@@ -893,10 +944,9 @@ export default function SearchBar({
     }
   }
 
-  function pickPlain(s: string) {
+  function pickPhrase(s: string, href = browseSearchUrl(s)) {
     setValue(s);
     const normalized = normalizeSearchQuery(s);
-    const href = browseSearchUrl(s);
     if (normalized) rememberRecentSearch(normalized, href);
     closeDropdown();
     pushBrowse(href);
@@ -927,7 +977,7 @@ export default function SearchBar({
       case "clearRecent":
         clearRecentSearches();
         setRecentSearches([]);
-        setActiveIndex(-1);
+        setActiveKey(null);
         inputRef.current?.focus({ preventScroll: true });
         return;
       case "area":
@@ -951,19 +1001,16 @@ export default function SearchBar({
         }
         return;
       case "tag":
+        pickPhrase(option.label, option.href);
+        return;
       case "query":
-        pickPlain(option.label);
+        pickPhrase(option.label);
         return;
       case "item":
-        if (option.item.type === "tag") {
-          pickPlain(option.item.label.replace(/-+/g, " "));
-          return;
-        }
         if (option.item.type === "search") {
-          pickPlain(option.item.label);
+          pickPhrase(option.item.label);
           return;
         }
-        // Pieces, makers and tags open their own page.
         setValue("");
         closeDropdown();
         router.push(safeInternalPath(option.item.href, browseSearchUrl(option.item.label)));
@@ -982,12 +1029,7 @@ export default function SearchBar({
   const activeOptionId = activeOption
     ? `${searchListboxId}-${activeIndex}`
     : undefined;
-  // Arrow keys can move the highlight past the edge of the list; keep the
-  // highlighted result in view so Enter never picks one that can't be seen.
-  React.useEffect(() => {
-    if (!activeOptionId) return;
-    document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" });
-  }, [activeOptionId]);
+  const listRef = useSearchListbox(query, activeOptionId);
   const showRecommendationSkeleton = open && query.length === 0 && !popularLoaded && options.length === 0;
   const showDropdown = open && (options.length > 0 || showRecommendationSkeleton || waitingForResults);
 
@@ -1038,7 +1080,6 @@ export default function SearchBar({
             onChange={handleChange}
             onKeyDown={handleKeyDown}
             onFocus={() => {
-              void loadPopularTags();
               refreshSuggestionsForOpen();
               openDropdown();
             }}
@@ -1080,10 +1121,11 @@ export default function SearchBar({
 
       {showDropdown && (
         <ul
+          ref={listRef}
           id={searchListboxId}
           role="listbox"
           aria-busy={showRecommendationSkeleton || waitingForResults || undefined}
-          onMouseLeave={() => setActiveIndex(-1)}
+          onMouseLeave={() => setActiveKey(null)}
           // Scrollable, so browsers would make it a Tab stop; arrow keys on
           // the input drive it instead.
           tabIndex={-1}

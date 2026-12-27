@@ -144,8 +144,11 @@ describe("typed header search suggestions (UI-19)", () => {
     assert.match(searchBar, /value\.filter\(isSuggestionItem\)/);
     assert.doesNotMatch(searchBar, /data\.suggestions/);
     assert.match(searchBar, /router\.push\(safeInternalPath\(option\.item\.href, browseSearchUrl\(option\.item\.label\)\)\)/);
-    assert.match(searchBar, /section: "No matches"/);
+    // Header-scoped suggestions never establish whether any pieces match.
+    assert.doesNotMatch(searchBar, /"No matches"|recent=1|Recently added/);
+    assert.match(searchBar, /popular-tags\?scope=header/);
+    assert.match(searchBar, /suggestions\?q=.*&scope=header/);
     assert.match(searchBar, /readSuggestionJson<SuggestionsResponse>/);
-    assert.match(searchBar, /!data\.partial && itemResults\.length === 0/);
+    assert.match(searchBar, /phraseCompletions\(/);
   });
 });

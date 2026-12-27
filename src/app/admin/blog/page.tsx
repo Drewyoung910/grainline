@@ -35,12 +35,14 @@ async function requireAdmin() {
 async function approveComment(commentId: string) {
   "use server";
   const me = await requireAdmin();
+  if (typeof commentId !== "string" || !commentId.trim()) return revalidatePath("/admin/blog");
   const approved = await withDbUserContext(me.id, async (tx) => {
     const result = await tx.blogComment.updateMany({
       where: { id: commentId, approved: false },
       data: { approved: true },
     });
-    if (result.count !== 1) return result;
+    if (result.count === 0) return result;
+    if (result.count !== 1) throw new Error("Unexpected blog comment approval count");
     await logAdminActionOrThrow({
       client: tx,
       adminId: me.id,

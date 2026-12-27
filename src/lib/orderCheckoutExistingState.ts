@@ -54,7 +54,9 @@ export function checkoutExistingResultFromRows(
     throw new TypeError("checkout existing authority returned invalid outcome");
   }
   const orderId = nullableString(row.order_id, "order id", 191);
-  const retryReason = nullableString(row.retry_reason, "retry reason", 1000);
+  // This comes from Order.reviewNote (one reason per affected listing).
+  // The 1,000-character cap belongs to the separate audit log entry.
+  const retryReason = nullableString(row.retry_reason, "retry reason", 10_000);
   const sellerUserIds = exactSellerIds(row.seller_user_ids);
   if (
     (row.outcome === "absent" && (

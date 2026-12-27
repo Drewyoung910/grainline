@@ -7,6 +7,7 @@ import * as recent from "../src/lib/recentSearches.ts";
 import * as smart from "../src/lib/smartSearch.ts";
 import * as results from "../src/lib/searchSuggestionResults.ts";
 import * as presentation from "../src/lib/searchSuggestionPresentation.ts";
+import { isPublicCatalogTagCandidate } from "../src/lib/listingPublicCatalogFilter.ts";
 import * as requests from "../src/lib/searchSuggestionState.ts";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "../src/lib/localAccountState.ts";
 
@@ -21,10 +22,10 @@ function nodes(tree) {
 
 // Run the real SearchBar handlers, parser and request reader with a local clock,
 // deferred fetches and a small hook lifecycle, as in the blog search tests.
-function fixture(t, { mobile = false, history = false, pathname = "/browse", search = "", onNavigate } = {}) {
+function fixture(t, { mobile = false, phonePopup = false, history = false, pathname = "/browse", search = "", tags = ["wood"], pagePhrases = "", onNavigate, listbox } = {}) {
   const previous = { window: globalThis.window, document: globalThis.document };
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const stored = new Map(), pending = [], pushed = [];
+  const stored = new Map(), pending = [], pushed = [], urls = [];
   globalThis.window = Object.assign(new EventTarget(), {
     setTimeout, clearTimeout,
     location: { search },
@@ -34,14 +35,27 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse", sea
       removeItem: key => stored.delete(key),
     },
   });
-  globalThis.document = Object.assign(new EventTarget(), { getElementById: () => null });
+  globalThis.document = Object.assign(new EventTarget(), {
+    getElementById: () => null,
+    querySelectorAll(selector) {
+      assert.equal(selector, "main[data-search-phrases]");
+      return [
+        { getClientRects: () => [], dataset: { searchPhrases: "walnut from previous page" } },
+        { getClientRects: () => [{}], dataset: { searchPhrases: pagePhrases } },
+      ];
+    },
+  });
   if (history) recent.rememberRecentSearch("old search");
   t.mock.method(globalThis, "fetch", async (url, { signal }) => {
-    if (!url.includes("?q=")) return Response.json({ tags: ["wood"], recent: [] });
+    urls.push(url);
+    if (!url.includes("?q=")) return Response.json({
+      tags: typeof tags === "function" ? await tags() : tags,
+      recent: [{ type: "listing", label: "Walnut bowl", href: "/listing/one" }],
+    });
     return new Promise((resolve, reject) => pending.push({ resolve, reject, signal }));
   });
 
-  let cursor, dirty, tree;
+  let cursor, dirty, tree, phoneTree;
   const slots = [], effects = [], guardCleanups = [];
   t.after(() => {
     for (const cleanup of guardCleanups) cleanup();
@@ -66,6 +80,7 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse", sea
       return slots[i].value;
     },
     useCallback(fn, deps) { return hooks.useMemo(() => fn, deps); },
+    useLayoutEffect(fn, deps) { hooks.useEffect(fn, deps); },
     useEffect(fn, deps) {
       const i = cursor++, previous = slots[i];
       if (changed(previous, deps)) effects.push(() => {
@@ -85,6 +100,7 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse", sea
     "next/navigation": { usePathname: () => pathname, useRouter: () => ({ push: url => pushed.push(url) }) },
     "@/components/SearchParamsListener": { default: "query-listener" },
     "@/hooks/useUnsavedChangesGuard": guard,
+    "@/lib/listingPublicCatalogFilter": { isPublicCatalogTagCandidate },
     "@/lib/searchAreas": areas, "@/lib/internalReturnUrl": { safeInternalPath },
     "@/lib/smartSearch": smart, "@/lib/recentSearches": recent,
     "@/lib/searchSuggestionPresentation": presentation, "@/lib/searchSuggestionResults": results,
@@ -97,6 +113,11 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse", sea
       cursor = 0;
       dirty = false;
       tree = nodes(SearchBar({ autoFocus: mobile, onNavigate }));
+      // The phone popup mounts alongside the desktop bar in Header. Give
+      // both their own consecutive hook slots in the same module.
+      if (phonePopup) phoneTree = nodes(SearchBar({ autoFocus: true }));
+      const list = tree.find(node => node.props.role === "listbox");
+      if (listbox && list?.props.ref) list.props.ref.current = listbox;
       while (effects.length) effects.shift()();
     } while (dirty);
   }
@@ -106,7 +127,9 @@ function fixture(t, { mobile = false, history = false, pathname = "/browse", sea
   input().onFocus();
   render();
   return {
-    input, role, pushed, pending, render, guard,
+    input, role, pushed, pending, render, guard, urls,
+    hoverSearch() { tree.find(node => node.props["data-search-tone"]).props.onPointerEnter(); render(); },
+    phoneLabels: () => phoneTree.filter(node => node.props.role === "option").map(node => node.props["aria-label"]),
     clear() { tree.find(node => node.props["aria-label"] === "Clear search").props.onClick(); render(); },
     change(value) { input().onChange({ target: { value } }); render(); },
     key(key) { input().onKeyDown({ key, nativeEvent: {}, preventDefault() {} }); render(); },
@@ -499,7 +522,79 @@ const makerItems = results.buildSearchSuggestionItems({
   fuzzyListingTitles: [{ id: "red", title: "Oak Hollowed" }, { id: "blue", title: "Oak Hollowing" }],
 });
 const menu = f => f.role("option").map(row => row.children.props.children.props.option);
-test("search actions and same-name pieces have distinct option names", async t => {
+test("W is local and Wal keeps the chosen phrase when a maker and duplicate tags arrive", async t => {
+  const tags = ["bowl", "walnut-bowl", "wall-clock", "walnut-bowls", "wood-box", "w-⓿"];
+  const f = fixture(t, { tags, history: true });
+  await new Promise(resolve => setImmediate(resolve));
+  f.render();
+  assert.equal(menu(f)[0].label, "old search");
+  assert.ok(!menu(f).some(o => o.kind === "item"));
+  f.change("W"); f.tick(200);
+  assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+  assert.deepEqual(menu(f).map(o => o.label), ["W", "walnut bowl", "wall clock", "wood box"]);
+  f.change("Wal"); f.tick(150);
+  assert.equal(f.urls.at(-1), "/api/search/suggestions?q=Wal&scope=header");
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut bowl", "wall clock"]);
+  f.key("ArrowDown"); f.key("ArrowDown");
+  await f.answer({ items: [
+    { type: "tag", label: "Walnut bowls", href: "/tag/walnut-bowls" },
+    { type: "maker", label: "Wal", href: "/seller/wal" },
+    { type: "listing", label: "Walnut bowl", href: "/listing/one" },
+  ] });
+  assert.equal(menu(f).filter(o => /^walnut bowl/i.test(o.label)).length, 1);
+  assert.ok(menu(f).some(o => o.item?.type === "maker"));
+  const chosen = f.role("option").find(o => o["aria-selected"]);
+  assert.equal(chosen["aria-label"], "Search for walnut bowl");
+  assert.equal(f.input()["aria-activedescendant"], chosen.id);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20bowl"]);
+});
+
+for (const labels of [
+  ["walnut trays", "wall clock"],
+  ["walnut bowl", "wall clock", "walking stick", "walnut box"],
+]) {
+  test("a selected page phrase survives late " + (labels.length === 2 ? "pluralization" : "crowding"), async t => {
+    const f = fixture(t, { tags: [], pagePhrases: "walnut tray" });
+    f.change("Wal"); f.tick(150);
+    f.key("ArrowDown"); f.key("ArrowDown");
+    assert.equal(f.role("option")[1]["aria-selected"], true);
+    await f.answer({ items: labels.map(label => ({ type: "tag", label, href: "/tag/" + label.replace(" ", "-") })) });
+    assert.equal(f.role("option").find(o => o["aria-selected"])?.["aria-label"], "Search for walnut tray");
+    assert.equal(menu(f).filter(o => /^walnut tray/i.test(o.label)).length, 1);
+    assert.ok(menu(f).length <= 5);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=walnut%20tray"]);
+  });
+}
+
+test("a sparse page supplies visible phrases only, with literal phone Enter and no static completions", async t => {
+  const f = fixture(t, { mobile: true, tags: [], pagePhrases: "walnut tray|walnut trays|wall shelf" });
+  await new Promise(resolve => setImmediate(resolve));
+  f.render();
+  f.change("F");
+  assert.deepEqual(menu(f).map(o => o.label), ["F"]);
+  f.change("W");
+  assert.deepEqual(menu(f).map(o => o.label), ["W", "walnut tray", "wall shelf"]);
+  f.change("Wal"); f.tick(150);
+  await f.answer({});
+  assert.equal(menu(f)[0].section, "Search");
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut tray", "wall shelf"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=Wal"]);
+});
+
+test("the header limits empty recommendations but completes against the larger catalog", async t => {
+  const tags = [...Array.from({ length: 15 }, (_, i) => "oak-" + i), "walnut-bowl"];
+  const f = fixture(t, { tags });
+  await new Promise(resolve => setImmediate(resolve));
+  f.render();
+  assert.equal(menu(f).length, 8);
+  f.change("W");
+  assert.deepEqual(menu(f).map(o => o.label), ["W", "walnut bowl"]);
+});
+
+test("a legacy reply offers an accessible phrase and drops plain and detailed pieces", async t => {
   const f = fixture(t);
   await new Promise(resolve => setImmediate(resolve));
   f.render();
@@ -521,14 +616,13 @@ test("search actions and same-name pieces have distinct option names", async t =
     tags: ["walnut-bowl"], makers: [], fuzzyListingTitles: [],
   }) });
   const options = menu(f);
-  checkName(options.findIndex(o => o.item?.type === "listing" && !o.item.detail), "View piece walnut bowl");
-  checkName(options.findIndex(o => o.item?.type === "tag"), "Search for walnut bowl");
-  // Rich rows already expose the maker and price through their content.
-  checkName(options.findIndex(o => o.item?.detail), undefined);
+  assert.deepEqual(options.map(o => o.label), ["walnut", "walnut bowl"]);
+  checkName(1, "Search for walnut bowl");
+  assert.ok(!options.some(o => o.item?.type === "listing" || o.item?.detail));
 });
 
 for (const mobile of [false, true]) {
-  test("exact maker is easy to select alongside six pieces on " + (mobile ? "phone" : "desktop"), async t => {
+  test("exact maker is easy to select despite six legacy pieces on " + (mobile ? "phone" : "desktop"), async t => {
     let closed = 0;
     const f = fixture(t, { mobile, onNavigate: () => closed++ });
     f.change("oak  HOLLOW");
@@ -537,9 +631,9 @@ for (const mobile of [false, true]) {
     const options = menu(f);
     assert.equal(options[0].kind, "query");
     assert.equal(options[1].item.href, "/seller/oak--oak-hollow");
-    assert.equal(options[2].item.href, "/listing/sign0--oak-hollow-sign-0");
+    assert.equal(options[2].item.href, "/seller/signs--east-oak-hollow");
     assert.equal(options.filter(o => o.item?.type === "maker").length, 2);
-    assert.equal(options.length, 9);
+    assert.equal(options.length, 3);
     assert.equal(f.role("option")[1]["aria-label"], "View maker Oak Hollow");
     if (mobile) f.role("option")[1].children.props.onMouseDown({ preventDefault() {} });
     else { f.key("ArrowDown"); f.key("ArrowDown"); f.key("Enter"); }
@@ -559,7 +653,7 @@ test("a typed area and price remain explicit choices ahead of a similar maker", 
   await f.answer({ items: makerItems, areas: [austin] });
   const options = menu(f);
   assert.deepEqual(options.slice(0, 3).map(o => o.kind), ["query", "smart", "area"]);
-  assert.equal(options[3].item.type, "listing");
+  assert.equal(options[3].item.type, "maker");
   f.role("option")[2].children.props.onMouseDown({ preventDefault() {} });
   const target = new URL(f.pushed[0], "https://example.test");
   assert.equal(target.pathname, "/browse");
@@ -769,8 +863,8 @@ for (const action of ["plain", "literal", "hover", "click"]) {
     f.change(term);
     f.tick(150);
     if (action === "literal") f.key("ArrowDown");
-    const href = "/listing/wood--walnut-desk";
-    await f.answer({ items: [{ type: "listing", label: "Walnut desk", href }] });
+    const href = "/seller/wood--walnut-desk";
+    await f.answer({ items: [{ type: "maker", label: "Walnut desk", href }] });
     const button = f.role("option").at(-1).children.props;
     // A result mounting below a stationary pointer generates enter without move.
     button.onMouseEnter?.({});
@@ -782,5 +876,424 @@ for (const action of ["plain", "literal", "hover", "click"]) {
     if (action === "click") button.onMouseDown({ preventDefault() {} });
     else f.key("Enter");
     assert.deepEqual(f.pushed, [action === "plain" ? direct : action === "literal" ? plain : href]);
+  });
+}
+
+for (const action of ["Enter", "literal", "Smart", "in Austin", "near Austin"]) {
+  test("ready to ship with a price and a city via " + action, async t => {
+    const f = fixture(t, { mobile: action !== "Enter" });
+    const suffix = action === "near Austin" || action === "Smart" ? "near Austin" : "in Austin";
+    const input = "walnut table under $500 ready to ship " + suffix;
+    f.change(input);
+    if (action === "Enter") f.key("Enter");
+    else {
+      f.tick(150);
+      await f.answer({ areas: [austin] });
+      const options = f.role("option");
+      if (action === suffix) assert.equal(options.length, suffix === "in Austin" ? 2 : 3);
+      const index = action === "literal" ? 0 : action === "Smart" ? 1 : options.length - 1;
+      options[index].children.props.onMouseDown({ preventDefault() {} });
+    }
+    const typed = { max: "500", type: "IN_STOCK", q: "walnut table " + suffix };
+    const expected = action === "Enter" || action === "literal" ? { q: input }
+      : action === "Smart" ? { ...typed, category: "FURNITURE" }
+      : { ...typed, q: "walnut table", lat: "0.12", lng: "-0.24", radius: "50", area: austin.slug };
+    assert.equal(f.pushed.length, 1);
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams), expected);
+  });
+}
+
+for (const [input, label, expected] of [
+  ["walnut d under $50", "walnut desk up to $50", { max: "50" }],
+  ["in stock walnut under $500", "walnut desk up to $500 in stock", { max: "500", type: "IN_STOCK" }],
+  ["made to order walnut", "walnut desk made to order", { type: "MADE_TO_ORDER" }],
+  ["W $19.01–$25.90 in stock", "walnut desk $19.01–$25.90 in stock", { min: "19.01", max: "25.90", type: "IN_STOCK" }],
+]) {
+  test("completion and recent replay keep only typed filters for " + input, t => {
+    const f = fixture(t, {
+      pagePhrases: "walnut desk", search: "?category=ART&min=600&tag=ash&lat=1&lng=2&radius=10&page=3&ships=5",
+    });
+    recent.rememberRecentSearch("walnut desk", "/browse?q=walnut%20desk");
+    f.change(input);
+    assert.deepEqual(menu(f).map(o => o.kind), ["query", "smart", "tag"]);
+    f.key("ArrowUp");
+    assert.equal(f.role("option").at(-1)["aria-label"], "Search for " + label);
+    f.key("Enter");
+    const [href] = f.pushed;
+    assert.deepEqual(Object.fromEntries(new URL(href, "https://example.test").searchParams), { q: "walnut desk", ...expected });
+    assert.deepEqual(recent.loadRecentSearches(), [
+      { term: label, href }, { term: "walnut desk", href: "/browse?q=walnut%20desk" },
+    ]);
+    f.tick(150);
+    f.navigate("/browse?max=1&tag=oak");
+    f.change(""); f.key("ArrowDown"); f.key("Enter");
+    assert.deepEqual(f.pushed, [href, href]);
+  });
+}
+
+test("phone completion honors dimensions and leaves place selection to the area row", async t => {
+  const f = fixture(t, { mobile: true, tags: ["oak-48-inch", "oak-4-foot", "oak-in-austin"] });
+  await new Promise(resolve => setImmediate(resolve));
+  f.change("oak under $50 in Austin"); f.tick(150);
+  await f.answer({ areas: [austin] });
+  assert.deepEqual(menu(f).map(o => o.kind), ["query", "smart", "area"]);
+  f.change("oak 4 under $50");
+  assert.deepEqual(menu(f).map(o => o.kind), ["query", "smart", "tag"]);
+  f.role("option")[2].children.props.onMouseDown({ preventDefault() {} });
+  assert.deepEqual(f.pushed, ["/browse?max=50&q=oak+4+foot"]);
+});
+
+const capInput = "walnut desk under $50";
+for (const [action, expected] of [
+  ["Enter", { q: "walnut desk", max: "50" }],
+  ["query", { q: capInput }],
+  ["smart", { q: "walnut desk", max: "50", category: "FURNITURE" }],
+  ["tag", { q: "walnut writing desk", max: "50" }],
+]) {
+  test("a constrained completion leaves each choice distinct: " + action, t => {
+    const f = fixture(t, { pagePhrases: "walnut writing desk" });
+    f.change(capInput);
+    if (action === "Enter") f.key("Enter");
+    else {
+      const index = menu(f).findIndex(o => o.kind === action);
+      assert.ok(index >= 0);
+      f.role("option")[index].children.props.onMouseDown({ preventDefault() {} });
+    }
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams), expected);
+  });
+}
+
+test("a shorter listbox keeps its selected row visible without changing the choice", async t => {
+  let resize;
+  const listbox = {
+    scrollTop: 120, clientHeight: 448,
+    querySelector: () => ({ offsetTop: 506, offsetHeight: 62 }),
+  };
+  const f = fixture(t, { listbox });
+  window.ResizeObserver = class {
+    constructor(callback) { resize = callback; }
+    observe(list) { assert.equal(list, listbox); }
+    disconnect() { resize = undefined; }
+  };
+  f.change("Wal"); f.tick(150);
+  await f.answer({ items: makerItems });
+  f.key("End");
+  const selected = f.input()["aria-activedescendant"];
+  assert.ok(selected);
+  listbox.clientHeight = 216;
+  resize?.();
+  assert.equal(listbox.scrollTop, 352);
+  assert.equal(f.input()["aria-activedescendant"], selected);
+  f.change("Elm");
+  assert.equal(resize, undefined);
+});
+
+test("editing a search starts the new list at its first row", t => {
+  const listbox = { scrollTop: 0 };
+  const f = fixture(t, { listbox });
+  f.change("Wal");
+  listbox.scrollTop = 77;
+  f.change("Elm");
+  assert.equal(listbox.scrollTop, 0);
+});
+
+for (const mobile of [false, true]) {
+  test("empty city suggestions keep the price and stock on Enter " + (mobile ? "phone" : "desktop"), async t => {
+    const f = fixture(t, { mobile });
+    f.change(areaTerm); f.tick(150);
+    await f.answer({ areas: [] });
+    assert.ok(!menu(f).some(option => option.kind === "area"));
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?max=49.95&type=IN_STOCK&q=walnut+bowl+in+Austin"]);
+  });
+}
+
+for (const input of ["W", "Wal", "Wal under $50 in stock"]) {
+  test("an earlier Browse arrival keeps the next selected catalog phrase for " + input, async t => {
+    const f = fixture(t, { tags: input === "Wal" ? [] : ["walnut-bowl"], pagePhrases: "wall clock" });
+    await new Promise(resolve => setImmediate(resolve));
+    f.change("oak"); f.key("Enter");
+    f.change(input); f.tick(150);
+    if (input === "Wal") await f.answer({ items: [
+      { type: "maker", label: "Wal", href: "/seller/wal" },
+      { type: "tag", label: "walnut bowl", href: "/tag/walnut-bowl" },
+    ] });
+    const index = menu(f).findIndex(o => o.kind === "tag" && o.label.startsWith("walnut bowl"));
+    assert.ok(index > 0);
+    for (let i = 0; i <= index; ++i) f.key("ArrowDown");
+    assert.equal(f.role("option")[index]["aria-selected"], true);
+    f.navigate(f.pushed[0]);
+    assert.ok(!menu(f).some(o => o.label === "wall clock"));
+    const chosen = f.role("option").find(o => o["aria-selected"]);
+    const activeId = f.input()["aria-activedescendant"];
+    f.key("Enter");
+    const filters = input.includes("$") ? { max: "50", type: "IN_STOCK" } : {};
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[1], "https://example.test").searchParams),
+      { q: "walnut bowl", ...filters });
+    assert.ok(chosen);
+    assert.equal(activeId, chosen.id);
+  });
+}
+
+test("an earlier Browse arrival drops a selected phrase unique to the old page", async t => {
+  const f = fixture(t, { tags: [], pagePhrases: "walnut bowl" });
+  f.change("oak"); f.key("Enter");
+  f.change("Wal"); f.key("ArrowUp");
+  assert.equal(f.role("option").at(-1)["aria-label"], "Search for walnut bowl");
+  f.navigate(f.pushed[0]);
+  assert.equal(f.input()["aria-activedescendant"], undefined);
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=oak", "/browse?q=Wal"]);
+});
+
+function tagClock(t) {
+  let now = 10_000;
+  t.mock.method(Date, "now", () => now);
+  return ms => { now += ms; };
+}
+async function settleTags(f) {
+  await new Promise(resolve => setImmediate(resolve));
+  f.render();
+}
+function refocus(f) {
+  f.key("Escape"); f.tick(150);
+  f.input().onFocus(); f.render();
+}
+
+test("tag cache: ordinary focus and navigation share a request, later demand replaces old tags", async t => {
+  const advance = tagClock(t);
+  let reads = 0;
+  const f = fixture(t, { tags: () => ++reads === 1 ? ["walnut-desk"] : ["wall-clock"] });
+  await settleTags(f);
+  f.navigate("/browse?category=DECOR");
+  advance(3_599_999);
+  refocus(f); await settleTags(f);
+  assert.equal(reads, 1);
+  assert.deepEqual(menu(f).map(o => o.label), ["walnut desk"]);
+  advance(1);
+  f.navigate("/browse");
+  assert.equal(reads, 1, "no background refresh");
+  refocus(f);
+  assert.deepEqual(menu(f), [], "do not flash old or fallback tags");
+  f.input().onFocus(); f.render();
+  await settleTags(f);
+  f.change("W");
+  assert.deepEqual(menu(f).map(o => o.label), ["W", "wall clock"]);
+  assert.equal(reads, 2);
+  assert.equal(f.urls.length, 2);
+});
+
+test("tag cache: a resolved reply cannot reintroduce an expired tag on renewed focus", async t => {
+  const advance = tagClock(t);
+  let reads = 0;
+  const f = fixture(t, { tags: () => ++reads === 1 ? ["walnut-desk"] : ["wall-clock"], pagePhrases: "walnut bowl" });
+  await settleTags(f);
+  f.change("Wal"); f.tick(150);
+  await f.answer({ items: [{ type: "tag", label: "walnut desk", href: "/tag/walnut-desk" }] });
+  advance(3_600_001);
+  refocus(f); await settleTags(f);
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "wall clock", "walnut bowl"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=Wal"]);
+});
+
+test("tag cache: do not replace an open selection even past the deadline", async t => {
+  const advance = tagClock(t);
+  const f = fixture(t, { tags: ["walnut-desk"] });
+  await settleTags(f);
+  f.change("W");
+  f.key("ArrowDown"); f.key("ArrowDown");
+  advance(3_600_001);
+  f.input().onFocus(); f.render();
+  await settleTags(f);
+  assert.equal(f.urls.length, 1);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20desk"]);
+});
+
+test("tag cache: a page phrase chosen while refreshing keeps its filters and exact wording", async t => {
+  const advance = tagClock(t);
+  const delayed = Promise.withResolvers();
+  let reads = 0;
+  const f = fixture(t, { mobile: true, tags: () => ++reads === 1 ? ["walnut-desk"] : delayed.promise, pagePhrases: "walnut bowl" });
+  await settleTags(f);
+  advance(3_600_001);
+  refocus(f);
+  f.change("Wal under $50 in stock"); f.tick(150);
+  const index = f.role("option").findIndex(row => row["aria-label"] === "Search for walnut bowl up to $50 in stock");
+  assert.ok(index >= 0);
+  for (let i = 0; i <= index; i++) f.key("ArrowDown");
+  delayed.resolve(["walnut-bowls", "wall-clock"]);
+  await settleTags(f);
+  await f.answer({ items: [] });
+  assert.equal(reads, 2);
+  assert.equal(f.role("option").find(row => row["aria-selected"])?.["aria-label"], "Search for walnut bowl up to $50 in stock");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+bowl"]);
+});
+
+for (const event of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  test("tag cache: a late refresh cannot revive the old view after " + event, async t => {
+    const advance = tagClock(t);
+    const delayed = Promise.withResolvers();
+    let reads = 0;
+    const f = fixture(t, { tags: () => [["walnut-desk"], delayed.promise, ["wall-clock"]][reads++] });
+    await settleTags(f);
+    advance(3_600_001);
+    refocus(f);
+    assert.equal(reads, 2);
+    window.dispatchEvent(new Event(event)); f.render();
+    refocus(f);
+    await settleTags(f);
+    delayed.resolve(["walnut-bowl"]);
+    await settleTags(f);
+    assert.equal(reads, 3);
+    f.change("W");
+    assert.deepEqual(menu(f).map(o => o.label), ["W", "wall clock"]);
+  });
+}
+
+test("tag cache: a failed renewal still allows retry and keeps page phrases usable", async t => {
+  const advance = tagClock(t);
+  let reads = 0;
+  const f = fixture(t, { pagePhrases: "walnut bowl", tags: () => {
+    if (++reads === 2) throw new Error("offline");
+    return reads === 1 ? ["walnut-desk"] : ["wall-clock"];
+  } });
+  await settleTags(f);
+  advance(3_600_001);
+  refocus(f); await settleTags(f);
+  f.change("Wal");
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut bowl"]);
+  refocus(f); await settleTags(f);
+  assert.equal(reads, 3);
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "wall clock", "walnut bowl"]);
+});
+
+test("tag cache: one account reset refreshes both mounted header bars with one request", async t => {
+  const tags = ["walnut-desk"];
+  const f = fixture(t, { phonePopup: true, tags });
+  await settleTags(f);
+  assert.equal(f.urls.length, 1);
+  assert.deepEqual(f.phoneLabels(), ["Search for walnut desk"]);
+  tags[0] = "wall-clock";
+  window.dispatchEvent(new Event(LOCAL_ACCOUNT_STATE_CLEARED_EVENT));
+  await settleTags(f);
+  assert.deepEqual(f.urls, Array(2).fill("/api/search/popular-tags?scope=header"));
+  assert.deepEqual(f.role("option").map(row => row["aria-label"]), ["Search for wall clock"]);
+  assert.deepEqual(f.phoneLabels(), ["Search for wall clock"]);
+});
+
+for (const key of ["ArrowUp", "ArrowDown"]) {
+  test("tag reopen: " + key + " after Back retires expired phrases without changing the restored query", async t => {
+    const advance = tagClock(t);
+    const tags = ["walnut-desk"];
+    const f = fixture(t, { tags, pathname: "/blog" });
+    await settleTags(f);
+    f.key("Escape"); f.tick(150);
+    advance(3_600_001);
+    tags[0] = "wall-clock";
+    const input = "Wal under $50 in stock";
+    f.navigate("/browse?q=" + encodeURIComponent(input), { popstate: true });
+    assert.equal(f.urls.length, 1);
+    f.key(key);
+    await settleTags(f);
+    assert.equal(f.input().value, input);
+    const phrases = menu(f).filter(o => o.kind === "tag").map(o => o.label);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, [key === "ArrowDown"
+      ? "/browse?q=" + encodeURIComponent(input)
+      : "/browse?max=50&type=IN_STOCK&q=Wal"]);
+    assert.deepEqual(phrases, ["wall clock up to $50 in stock"]);
+    assert.equal(f.urls.length, 2);
+  });
+}
+
+test("tag reopen: ArrowUp on an empty box obtains current recommendations", async t => {
+  const advance = tagClock(t);
+  const tags = ["walnut-desk"];
+  const f = fixture(t, { tags });
+  await settleTags(f); f.key("Escape"); f.tick(150);
+  advance(3_600_001);
+  tags[0] = "wall-clock";
+  f.key("ArrowUp");
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(o => o.label), ["wall clock"]);
+  assert.equal(f.input()["aria-activedescendant"], undefined);
+});
+
+test("tag reopen: paste after Escape gets fresh phrases for an explicit pointer choice", async t => {
+  const advance = tagClock(t);
+  const tags = ["walnut-desk"];
+  const f = fixture(t, { tags });
+  await settleTags(f); f.key("Escape"); f.tick(150);
+  advance(3_600_001);
+  tags[0] = "wall-clock";
+  f.change("Wal under $50 in stock");
+  await settleTags(f);
+  const row = f.role("option").find(o => o["aria-label"] === "Search for wall clock up to $50 in stock");
+  assert.ok(row);
+  row.children.props.onMouseDown({ preventDefault() {} });
+  assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=wall+clock"]);
+});
+
+test("tag reopen: an unexpired ArrowUp still selects the final phrase", async t => {
+  const f = fixture(t, { tags: ["walnut-desk"] });
+  await settleTags(f);
+  f.change("Wal under $50 in stock"); f.key("Escape"); f.tick(150);
+  f.key("ArrowUp"); f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+desk"]);
+  assert.equal(f.urls.length, 1);
+});
+
+test("tag reopen: pointer warming and focus share a request, preserving a visible title", async t => {
+  const advance = tagClock(t);
+  const arrival = Promise.withResolvers();
+  let requests = 0;
+  const f = fixture(t, { tags: () => ++requests === 1 ? ["walnut-desk"] : arrival.promise, pagePhrases: "walnut bowl" });
+  await settleTags(f); f.key("Escape"); f.tick(150);
+  advance(3_600_001);
+  f.hoverSearch();
+  f.input().onFocus(); f.render();
+  f.change("W");
+  const row = f.role("option").find(o => o["aria-label"] === "Search for walnut bowl");
+  row.children.props.onMouseMove({}); f.render();
+  arrival.resolve(["wall-clock"]); await settleTags(f);
+  f.key("Enter");
+  assert.equal(requests, 2);
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20bowl"]);
+});
+
+test("tag reopen: a still visible page title stays a keyboard choice across expiry", async t => {
+  const advance = tagClock(t);
+  const tags = ["walnut-desk"];
+  const f = fixture(t, { tags, pagePhrases: "walnut bowl" });
+  await settleTags(f);
+  f.change("Wal"); f.key("Escape"); f.tick(150);
+  advance(3_600_001);
+  tags[0] = "wall-clock";
+  f.key("ArrowUp"); await settleTags(f);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20bowl"]);
+  assert.equal(f.urls.length, 2);
+});
+
+for (const age of [100, 3_600_001]) {
+  test("tag reopen: a hidden page cannot reinstate the previous last phrase at " + age + "ms", async t => {
+    const advance = tagClock(t);
+    const tags = ["walnut-desk"];
+    const f = fixture(t, { tags, pagePhrases: "walnut bowl" });
+    await settleTags(f);
+    f.change("Wal"); f.key("Escape"); f.tick(150);
+    advance(age);
+    tags[0] = "wall-clock";
+    document.querySelectorAll = () => [
+      { getClientRects: () => [], dataset: { searchPhrases: "walnut bowl" } },
+      { getClientRects: () => [{}], dataset: { searchPhrases: "walnut tray" } },
+    ];
+    f.key("ArrowUp"); await settleTags(f);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=Wal"]);
   });
 }

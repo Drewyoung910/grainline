@@ -324,3 +324,240 @@ test("ordinary pointer selection keeps a chosen blog type for topic destinations
   nodes(f.options()[0]).find(node => node.type === "button").props.onMouseDown({ preventDefault() {} });
   assert.deepEqual(f.navigations, ["/blog?type=guide&tags=oak"]);
 });
+
+for (const sort of ["newest", "alpha", "relevant", "unsupported"]) {
+  test("editing blog keywords keeps filters, resets the page and honors sort " + sort, t => {
+    const f = fixture(t, "type=GIFT_GUIDE&tags=oak,wood-turning&author=maker&page=3&bq=oak&sort=" + sort + "&other=drop");
+    f.change(" repair "); f.submit();
+    const filters = "/blog?type=GIFT_GUIDE&tags=oak%2Cwood-turning&author=maker";
+    const edited = filters + "&bq=repair&sort=" + (sort === "unsupported" ? "relevant" : sort);
+    assert.deepEqual(f.navigations, [edited]);
+    f.route(edited.split("?")[1]); f.clear();
+    assert.deepEqual(f.navigations, [edited, filters]);
+    assert.equal(f.input().props.value, "");
+  });
+}
+
+test("clearing unsent words leaves the current stories and page alone", t => {
+  const f = fixture(t, "tags=oak&author=maker&page=3");
+  f.change("paint"); f.clear();
+  assert.equal(f.input().props.value, "");
+  assert.deepEqual(f.navigations, []);
+});
+
+test("clearing a submitted search before navigation still removes those words", t => {
+  const f = fixture(t, "tags=oak&author=maker&page=3");
+  f.change("repair"); f.submit(); f.clear();
+  assert.deepEqual(f.navigations, [
+    "/blog?tags=oak&author=maker&bq=repair&sort=relevant", "/blog?tags=oak&author=maker",
+  ]);
+});
+
+test("choosing a topic suggestion still starts a fresh topic within this story type", async t => {
+  const f = fixture(t, "type=GIFT_GUIDE&tags=oak&author=maker&sort=alpha&page=3");
+  f.change("lat"); f.runTimers(300);
+  await f.respond(0, { suggestions: [{ type: "tag", label: "lathe", tag: "lathe" }] });
+  f.key("ArrowDown"); f.key("Enter");
+  assert.deepEqual(f.navigations, ["/blog?type=GIFT_GUIDE&tags=lathe"]);
+});
+
+test("choosing the current topic clears an unsubmitted keyword even without a URL change", async t => {
+  const f = fixture(t, "type=GIFT_GUIDE&tags=oak");
+  f.change("oa"); f.runTimers(300);
+  await f.respond(0, { suggestions: [{ type: "tag", label: "oak", tag: "oak" }] });
+  f.key("ArrowDown"); f.key("Enter"); f.runTimers(140);
+  assert.deepEqual(f.navigations, ["/blog?type=GIFT_GUIDE&tags=oak"]);
+  assert.equal(f.input().props.value, "");
+});
+
+async function blogPage(blogPost) {
+  return loadWithStubs("src/app/blog/page.tsx", {
+    "react/jsx-runtime": jsx,
+    "next/link": { default: "link" },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: null }) },
+    "@prisma/client": { BlogPostType: { GIFT_GUIDE: "GIFT_GUIDE" } },
+    "@/lib/db": { prisma: { blogPost } },
+    "@/lib/popularBlogTags": { getPopularBlogTagRows: async () => [] },
+    "@/lib/queryParams": await import("../src/lib/queryParams.ts"),
+    "@/lib/blogVisibility": { publicBlogPostWhere: where => where, publicBlogAuthorPresentation: () => ({ name: "Maker" }) },
+    "@/lib/blocks": { getBlockedIdsFor: async () => ({ blockedUserIds: [], blockedSellerIds: [] }) },
+    "@/lib/blog": { BLOG_TYPE_LABELS: {}, BLOG_TYPE_COLORS: {} },
+  }).default;
+}
+
+test("a maker filter remains removable and paging keeps the explicit newest order", async () => {
+  const page = await blogPage({
+    count: async () => 25,
+    findMany: async () => [{ id: "a", slug: "a", type: "GIFT_GUIDE", tags: [] }],
+  });
+  const search = { bq: "repair", sort: "newest", tags: "oak", type: "GIFT_GUIDE", author: "maker", page: "2" };
+  const child = page({ searchParams: Promise.resolve(search) }).props.children;
+  const links = nodes(await child.type(child.props)).filter(n => n.type === "link");
+  const params = href => Object.fromEntries(new URL(href, "https://example.test").searchParams);
+  const pageLinks = links.map(n => params(n.props.href));
+  assert.deepEqual(pageLinks.find(p => p.page === "3"), { ...search, page: "3" });
+  const remove = links.find(n => String(n.props.children).includes("Remove maker filter"));
+  assert.ok(remove);
+  assert.deepEqual(params(remove.props.href), { bq: "repair", sort: "newest", tags: "oak", type: "GIFT_GUIDE" });
+});
+
+test("empty blog distinguishes retained filters from a workshop with no stories yet", async () => {
+  const page = await blogPage({ count: async () => 0, findMany: async () => [] });
+  const filtered = "No posts match these filters.";
+  for (const [search, expected] of [
+    [{}, "The first workshop stories are coming soon."],
+    [{ type: "GIFT_GUIDE" }, "No posts of this type yet."],
+    [{ bq: "repair", sort: "newest", tags: "oak" }, 'No posts found for "repair"'],
+    [{ tags: "oak", author: "maker" }, filtered],
+    [{ tags: "oak" }, filtered],
+    [{ author: "maker" }, filtered],
+    [{ type: "GIFT_GUIDE", author: "maker" }, filtered],
+  ]) {
+    const child = page({ searchParams: Promise.resolve(search) }).props.children;
+    const paragraphs = nodes(await child.type(child.props)).filter(n => n.type === "p");
+    assert.ok(paragraphs.some(n => n.props.children === expected), JSON.stringify(search));
+  }
+});
+
+test("a partial Blog suggestion is immediately selectable, then retries on reopening", async t => {
+  const f = fixture(t, "type=GIFT_GUIDE&tags=ash&author=maker&page=3&sort=alpha");
+  f.change("oak"); f.runTimers(300);
+  await f.respond(0, { partial: true, suggestions: [oak] });
+  f.key("ArrowDown");
+  assert.ok(f.input().props["aria-activedescendant"]);
+  f.key("Escape"); f.runTimers(140);
+  f.key("ArrowDown"); f.runTimers(300);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.options().length, 0);
+  await f.respond(1, { suggestions: [oak, { type: "tag", label: "oak", tag: "oak" }] });
+  assert.equal(f.options().length, 2);
+  f.key("Escape"); f.runTimers(140); f.focus(); f.runTimers(300);
+  assert.equal(f.requests.length, 2);
+  f.key("ArrowUp"); f.key("Enter");
+  assert.deepEqual(f.navigations, ["/blog?type=GIFT_GUIDE&tags=oak"]);
+});
+
+test("an unavailable topic section cannot change a literal search and its filters", async t => {
+  const f = fixture(t, "type=GIFT_GUIDE&tags=ash&author=maker&page=3&sort=alpha");
+  f.change("oak"); f.runTimers(300);
+  await f.respond(0, { partial: true, suggestions: [] });
+  assert.equal(f.options().length, 0);
+  f.submit();
+  assert.deepEqual(f.navigations, ["/blog?type=GIFT_GUIDE&tags=ash&author=maker&bq=oak&sort=alpha"]);
+});
+
+test("a topic still opens within the current type when another section fails", async t => {
+  const f = fixture(t, "type=GIFT_GUIDE&tags=ash&author=maker&page=3&sort=alpha");
+  f.change("oak"); f.runTimers(300);
+  await f.respond(0, { partial: true, suggestions: [{ type: "tag", label: "oak", tag: "oak" }] });
+  f.key("ArrowDown"); f.key("Enter");
+  assert.deepEqual(f.navigations, ["/blog?type=GIFT_GUIDE&tags=oak"]);
+});
+
+for (const action of ["dismiss", "new words"]) {
+  test("a late partial Blog answer stays retired after " + action, async t => {
+    const f = fixture(t);
+    f.change("oak"); f.runTimers(300);
+    if (action === "dismiss") {
+      f.key("Escape"); f.runTimers(140);
+    } else {
+      f.change("walnut"); f.runTimers(300);
+      await f.respond(1, { suggestions: [walnut] });
+    }
+    await f.respond(0, { partial: true, suggestions: [oak] });
+    assert.equal(f.requests[0].init.signal.aborted, true);
+    if (action === "dismiss") {
+      assert.equal(f.options().length, 0);
+      assert.equal(f.input().props.value, "oak");
+      assert.equal(f.input().props["aria-expanded"], false);
+    } else {
+      f.key("Escape"); f.runTimers(140); f.focus(); f.runTimers(300);
+      assert.equal(f.requests.length, 2);
+      f.key("ArrowDown"); f.key("Enter");
+      assert.deepEqual(f.navigations, ["/blog/walnut-story"]);
+    }
+  });
+}
+
+test("a failed Blog lookup retries on focus, but a genuine empty answer stays complete", async t => {
+  const f = fixture(t, "type=GIFT_GUIDE&tags=ash&author=maker&page=3&sort=newest");
+  f.change("oak repair"); f.runTimers(300);
+  await f.respond(0, { partial: true, suggestions: [] });
+  assert.equal(f.options().length, 0);
+  f.focus(); f.runTimers(300);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests[1].url, f.requests[0].url);
+  assert.equal(f.input().props.value, "oak repair");
+  await f.respond(1, { suggestions: [] });
+  f.focus(); f.runTimers(300);
+  assert.equal(f.requests.length, 2);
+  f.submit();
+  assert.deepEqual(f.navigations, ["/blog?type=GIFT_GUIDE&tags=ash&author=maker&bq=oak+repair&sort=newest"]);
+});
+
+test("editing text during a retry keeps the newer text and choice", async t => {
+  const f = fixture(t);
+  f.change("oak"); f.runTimers(300);
+  await f.respond(0, { partial: true, suggestions: [oak] });
+  f.key("Escape"); f.runTimers(140); f.focus(); f.runTimers(300);
+  f.change("walnut"); f.runTimers(300);
+  await f.respond(2, { suggestions: [walnut] });
+  await f.respond(1, { suggestions: [oak] });
+  assert.equal(f.input().props.value, "walnut");
+  assert.equal(f.options().length, 1);
+  f.key("ArrowDown"); f.key("Enter");
+  assert.deepEqual(f.navigations, ["/blog/walnut-story"]);
+});
+
+for (const failure of ["stories", "tags", "authors", "verify", "blocks", "identity", "all", "one author", null]) {
+  test("Blog suggestions preserve working sections and require block checks: " + (failure ?? "complete"), async () => {
+    const reads = [], logs = [];
+    const read = (kind, result) => async () => {
+      reads.push(kind);
+      if (failure === kind || (failure === "all" && kind !== "blocks")) throw new Error("synthetic lookup failure");
+      return result;
+    };
+    const { GET } = loadWithStubs("src/app/api/blog/search/suggestions/route.ts", {
+      "@/lib/searchSuggestionState": await import("../src/lib/searchSuggestionState.ts"),
+      "@/lib/searchSuggestionResults": await import("../src/lib/searchSuggestionResults.ts"),
+      "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }), getIP: () => "" },
+      "@/lib/privateResponse": { privateJson: value => value },
+      "@/lib/serverErrorLogger": { logServerError: (error, context) => logs.push([error.message, context]) },
+      "@clerk/nextjs/server": { auth: async () => ({ userId: failure === "identity" ? "account" : null }) },
+      "@/lib/ensureUser": { ensureUserByClerkId: read("identity") },
+      "@/lib/sanitize": { normalizeDisplayNameForLookup: text => text },
+      "@/lib/blocks": { getBlockedIdsFor: read("blocks", { blockedUserIds: new Set(), blockedSellerIds: [] }) },
+      "@/lib/db": { prisma: { $transaction: read("stories", [{ title: "Oak story", slug: "oak-story" }]) } },
+      "@/lib/popularBlogTags": { getPopularBlogTags: read("tags", ["oak"]) },
+      "@/lib/sellerProfilePublicAccess": {
+        sellerPublicNameSuggestions: read("authors", [
+          { id: "maker", displayName: "Oak Works" },
+          ...(failure === "one author" ? [
+            { id: "unavailable", displayName: "Oak Studio" },
+            { id: "unpublished", displayName: "Oak Garage" },
+          ] : []),
+        ]),
+        sellerPublicBlogAuthor: async id => {
+          if (id === "unavailable") throw new Error("synthetic lookup failure");
+          return read("verify", id === "maker" ? { id, displayName: "Oak Works" } : null)();
+        },
+      },
+    });
+    const get = () => GET({ nextUrl: { searchParams: new URLSearchParams({ bq: "oak" }) } });
+    if (failure === "blocks" || failure === "identity") {
+      await assert.rejects(get, /synthetic lookup failure/);
+      assert.deepEqual(reads, [failure]);
+      return;
+    }
+    const result = await get();
+    assert.equal(Boolean(result.partial), Boolean(failure));
+    const expected = failure === "all" ? [] : ["post", "tag", "author"].filter((_, i) =>
+      ["stories", "tags", "authors"][i] !== failure && !(i === 2 && failure === "verify"));
+    assert.deepEqual(result.suggestions.map(item => item.type), expected);
+    if (failure === "one author") {
+      assert.deepEqual(result.suggestions.filter(s => s.type === "author").map(s => s.sellerProfileId), ["maker"]);
+    }
+    assert.equal(logs.length, failure === "all" ? 3 : failure ? 1 : 0);
+    assert.doesNotMatch(JSON.stringify(logs), /synthetic lookup failure|oak/i);
+  });
+}

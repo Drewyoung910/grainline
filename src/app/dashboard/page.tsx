@@ -229,10 +229,12 @@ async function DashboardPageContent({
           <ul className="divide-y divide-neutral-100">
             {attentionRows.map((row) => {
               const Icon = ATTENTION_ICONS[row.icon];
+              // The setup banner suppresses the payout row and may have been dismissed.
+              const continueSetup = row.key === "nothing-live" && !onboardingComplete && !chargesEnabled;
               return (
                 <li key={row.key}>
                   <Link
-                    href={row.href}
+                    href={continueSetup ? "/dashboard/onboarding" : row.href}
                     prefetch={false}
                     className="group flex items-center gap-3.5 py-3"
                   >
@@ -252,7 +254,9 @@ async function DashboardPageContent({
                     )}
                     <span className="min-w-0 flex-1">
                       <span className="block font-medium text-neutral-900">{row.title}</span>
-                      <span className="block text-sm text-neutral-500 sm:truncate">{row.detail}</span>
+                      <span className="block text-sm text-neutral-500 sm:truncate">
+                        {continueSetup ? "Continue setup to connect Stripe before publishing" : row.detail}
+                      </span>
                     </span>
                     <ChevronRight size={18} className="shrink-0 text-neutral-400 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>

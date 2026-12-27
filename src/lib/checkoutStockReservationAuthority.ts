@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { getPrismaRawSqlState, matchesPrismaRawSqlRefusal } from "@/lib/prismaRawSqlError";
 
 type AuthorityClient = Pick<Prisma.TransactionClient, "$queryRaw">;
 
@@ -446,7 +447,20 @@ export function isCheckoutStockUnavailableDatabaseError(error: unknown) {
   return message.includes("Checkout stock is unavailable");
 }
 
-export function isCheckoutReservationSourceChangedDatabaseError(error: unknown) {
+export function isCheckoutReservationSourceChangedDatabaseError(
+  error: unknown,
+  route: "cart" | "single",
+) {
+  // Availability can change before the snapshot check. Other constraints
+  // are not a signal to send the buyer back to review their item.
+  const state = getPrismaRawSqlState(error);
+  if (state === "23514") {
+    return matchesPrismaRawSqlRefusal(error, state, route === "cart"
+      ? "Cart checkout contains an unavailable item"
+      : "Single checkout listing is unavailable");
+  }
+
   const message = error instanceof Error ? error.message : String(error);
-  return message.includes("Checkout source witness changed");
+  return message.includes("Checkout source witness changed")
+    || (state === "40001" && message.includes("Checkout source snapshot changed"));
 }

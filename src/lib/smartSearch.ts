@@ -77,18 +77,30 @@ function simpleRangeAlternative(keywords: string) {
   return words.length === 3 || (words.length === 4 && WOODS.includes(words[0]) && WOODS.includes(words[2]));
 }
 
-// Both endpoints must explicitly name dollars. Leave competing amounts,
-// measurements, alternative prices and malformed punctuation in the query.
+// A compact terminal "$25-50" can share its dollar sign. Spelled-out ranges
+// still need both signs, and the same price parser validates both endpoints.
 function priceRangeIn(term: string) {
-  if (term.indexOf("$") === term.lastIndexOf("$")) return null;
-  const text = term.replace(RANGE_AVAILABILITY, " ").trim();
+  if (!term.includes("$")) return null;
+  const text = term.replace(RANGE_AVAILABILITY, " ").trim()
+    .replace(/(\$[\d,.]+[-–—])(?=\d[\d,.]*(?: (?:with )?free shipping)?$)/i, "$1$$");
   const match = BETWEEN_PRICES.exec(text) ?? PRICE_RANGE.exec(text);
   if (!match) return null;
   const after = text.slice(match.index + match[0].length);
   const keywords = (text.slice(0, match.index) + " " + after).replace(/\s+/g, " ").trim();
-  if (OTHER_COSTS.test(term) || PRICE_CONTINUATION.test(after) || MEASUREMENT_AFTER.test(after)) return null;
+  // Free shipping remains a search phrase, never a promise or a separate fee.
+  const freeShipping = /^(?: with)? free shipping$/i.test(after);
+  const costs = freeShipping ? text.slice(0, -after.length) : term;
+  if (OTHER_COSTS.test(costs) || PRICE_CONTINUATION.test(after) || MEASUREMENT_AFTER.test(after)) return null;
   if (AMBIGUOUS.test(term) && (after || !simpleRangeAlternative(keywords))) return null;
-  if (keywords && !/^\p{L}+(?:[ -]\p{L}+)*$/u.test(keywords)) return null;
+  const shorthand = term.indexOf("$") === term.lastIndexOf("$");
+  const plain = !keywords || /^\p{L}+(?:[ -]\p{L}+)*$/u.test(keywords);
+  if (shorthand || freeShipping || !plain) {
+    if (after && !freeShipping) return null;
+    if (/\b(?:avoid|installments?|euros?|pounds?|yen|dollars?)\b/i.test(keywords)) return null;
+    // Validate a leading size and internal apostrophes without rewriting the product.
+    const product = keywords.replace(/^\d{1,3}(?:\.\d+)?(?:[ -]?inch(?:es)?|["”″]) (?=\p{L})/iu, "");
+    if (product && !/^\p{L}+(?:[ '’-]\p{L}+)*$/u.test(product)) return null;
+  }
   if (/\b(?:under|below|less|over|above|more|least|most|between|from|per|plus|minus|either|exclude|outside|but|and|to)\b/i.test(keywords)) return null;
 
   const cents = (value: string) => parseMoneyInputToCents(value.replace(/,/g, ""), { maxCents: MAX_LISTING_PRICE_CENTS });

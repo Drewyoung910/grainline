@@ -144,13 +144,21 @@ function normalizeTrackingCarrier(carrier: string | null | undefined) {
   return null;
 }
 
-function trackingUrl(carrier: string | null | undefined, trackingNumber: string): string {
+function trackingUrl(carrier: string | null | undefined, trackingNumber: string): string | null {
   const normalizedCarrier = normalizeTrackingCarrier(carrier);
-  if (normalizedCarrier === "UPS") return `https://www.ups.com/track?tracknum=${encodeURIComponent(trackingNumber)}`;
-  if (normalizedCarrier === "USPS") return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${encodeURIComponent(trackingNumber)}`;
-  if (normalizedCarrier === "FEDEX") return `https://www.fedex.com/apps/fedextrack/?trknbr=${encodeURIComponent(trackingNumber)}`;
-  if (normalizedCarrier === "DHL") return `https://www.dhl.com/en/express/tracking.html?AWB=${encodeURIComponent(trackingNumber)}`;
-  return `https://www.google.com/search?q=${encodeURIComponent(`tracking ${trackingNumber}`)}`;
+  if (!normalizedCarrier) return null;
+  let encoded: string;
+  try {
+    encoded = encodeURIComponent(trackingNumber);
+  } catch {
+    // A malformed historical number should not prevent the shipment email.
+    return null;
+  }
+  if (normalizedCarrier === "UPS") return `https://www.ups.com/track?tracknum=${encoded}`;
+  if (normalizedCarrier === "USPS") return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${encoded}`;
+  if (normalizedCarrier === "FEDEX") return `https://www.fedex.com/apps/fedextrack/?trknbr=${encoded}`;
+  if (normalizedCarrier === "DHL") return `https://www.dhl.com/en/express/tracking.html?AWB=${encoded}`;
+  return null;
 }
 
 function btn(label: string, url: string): string {
@@ -525,7 +533,9 @@ export function renderOrderShippedEmail(opts: {
   carrier?: string | null;
   trackingNumber?: string | null;
 }, recordedAt = new Date()) {
-  const { order, buyer, carrier, trackingNumber } = opts;
+  const { order, buyer, carrier } = opts;
+  const trackingNumber = opts.trackingNumber?.trim() ? opts.trackingNumber : null;
+  const trackingLink = trackingNumber ? trackingUrl(carrier, trackingNumber) : null;
   const name = buyer.name || "there";
   const orderUrl = `${APP_URL}/dashboard/orders/${order.id}`;
 
@@ -533,7 +543,7 @@ export function renderOrderShippedEmail(opts: {
     trackingNumber
       ? `<p style="font-size:14px;margin:16px 0 8px;"><strong>Carrier:</strong> ${esc(carrier || "Not listed")}</p>
          <p style="font-size:14px;margin:0 0 8px;"><strong>Tracking number:</strong> ${esc(trackingNumber)}</p>
-         ${btn("Track your package", trackingUrl(carrier, trackingNumber))}`
+         ${trackingLink ? btn("Track your package", trackingLink) : ""}`
       : "";
 
   const body = `

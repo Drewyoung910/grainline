@@ -16,8 +16,12 @@ import { HTTP_STATUS } from "../../src/lib/httpStatus.ts";
 
 import { stripeRefusedCheckoutSessionCreate } from "../../src/lib/checkoutLockState.ts";
 import * as checkoutStockReservationRepairState from "../../src/lib/checkoutStockReservationRepairState.ts";
+import * as rawSqlError from "../../src/lib/prismaRawSqlError.ts";
 
 const require = createRequire(import.meta.url);
+const reservationAuthority = loadWithStubs("src/lib/checkoutStockReservationAuthority.ts", {
+  "@/lib/prismaRawSqlError": rawSqlError,
+});
 
 // Runs the real checkout routes with the database, Redis and Stripe replaced.
 export function checkoutRouteFixture(path, {
@@ -30,6 +34,7 @@ export function checkoutRouteFixture(path, {
   existingLock = null,
   payloadHash = () => "hash",
   reserveError = null,
+  snapshotAvailable = true,
   bindSession,
   transactionsEnabled = true,
 } = {}) {
@@ -151,8 +156,8 @@ export function checkoutRouteFixture(path, {
       stripeRefusedCheckoutSessionCreate,
     },
     "@/lib/checkoutReservationSourceState": {
-      singleCheckoutReservationSnapshotWitness: () => ({ witness: true }),
-      cartCheckoutReservationSnapshotWitness: () => ({ witness: true }),
+      singleCheckoutReservationSnapshotWitness: () => snapshotAvailable ? { witness: true } : null,
+      cartCheckoutReservationSnapshotWitness: () => snapshotAvailable ? { witness: true } : null,
     },
     "@/lib/checkoutStockReservationAuthority": {
       createSnapshotSingleCheckoutStockReservation: reserve,
@@ -162,8 +167,8 @@ export function checkoutRouteFixture(path, {
         state.aborts += 1;
         return { result: "restored" };
       },
-      isCheckoutReservationSourceChangedDatabaseError: () => false,
-      isCheckoutStockUnavailableDatabaseError: () => false,
+      isCheckoutReservationSourceChangedDatabaseError: reservationAuthority.isCheckoutReservationSourceChangedDatabaseError,
+      isCheckoutStockUnavailableDatabaseError: reservationAuthority.isCheckoutStockUnavailableDatabaseError,
     },
     "@/lib/checkoutStockRestore": {
       checkoutStockReservationMetadata: () => ({}),

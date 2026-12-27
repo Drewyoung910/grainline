@@ -202,6 +202,29 @@ test("order edits advance the version after confirmation without leaving the ord
   assert.deepEqual(navigation, ["refresh"]);
 });
 
+test("a confirmed account edit returns to the same review on the current page", async t => {
+  const { render, respondOnce, navigation } = editor(t,
+    "https://example.org/account/reviews?page=3&redit=review-1#review-review-1");
+  const pending = render();
+  await pending.submit();
+  assert.deepEqual(navigation, []);
+  assert.ok(render().textarea());
+  respondOnce(async () => Response.json({ ok: true, updatedAt: SAVED_VERSION }));
+  await render().submit();
+  assert.deepEqual(navigation, ["/account/reviews?page=3#review-review-1", "refresh"]);
+  assert.equal(render().form.props.role, "status");
+});
+
+test("a late account edit cannot navigate away from another review", async t => {
+  const { render, respondOnce, navigation } = editor(t, "https://example.org/account/reviews?page=2&redit=review-1");
+  respondOnce(async () => {
+    window.location.href = "https://example.org/account/reviews?page=3&redit=review-2";
+    return Response.json({ ok: true, updatedAt: SAVED_VERSION });
+  });
+  await render().submit();
+  assert.deepEqual(navigation, ["refresh"]);
+});
+
 test("listing edits remove only the exact edit flag and return to reviews", async (t) => {
   const { render, respondOnce, navigation } = editor(
     t,

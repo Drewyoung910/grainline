@@ -1,7 +1,6 @@
 // src/app/messages/[id]/page.tsx
 import { auth } from "@clerk/nextjs/server";
 import {
-  messageInboxReturnPath,
   messageInboxActionPath,
   messageThreadInboxPath,
 } from "@/lib/messageInboxNavigation";
@@ -20,7 +19,7 @@ import { processEmailOutboxJobById } from "@/lib/emailOutbox";
 import { processNewlyEnqueuedEmailOutboxJob } from "@/lib/emailOutboxImmediate";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import ActionForm from "@/components/ActionForm";
-import ConversationArchiveButton, { type ConversationArchiveResult } from "@/components/ConversationArchiveButton";
+import ConversationArchiveButton, { ThreadArchiveProvider, ThreadArchiveBadge, type ConversationArchiveResult } from "@/components/ConversationArchiveButton";
 import MarkReadClient from "@/components/MarkReadClient";
 import ThreadMessages from "@/components/ThreadMessages";
 import MessageComposer from "@/components/MessageComposer";
@@ -492,6 +491,7 @@ export default async function ThreadPage({
   const messageComposerFormId = `message-composer-${convo.id}`;
 
   return (
+    <ThreadArchiveProvider key={JSON.stringify([me.id, convo.id])} archivedAt={archivedForMe?.toISOString() ?? null}>
     <main data-messages-app className="h-[calc(100svh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0] lg:h-full">
       <div className="flex h-full w-full min-w-0 flex-col">
         {isParticipant && <MarkReadClient id={id} viewerId={userId} />}
@@ -529,20 +529,13 @@ export default async function ThreadPage({
               ) : (
                 <div className="font-semibold truncate text-neutral-900">{participantLabel}</div>
               )}
-              {(isStaffReviewMode || archivedForMe) && (
+              {isStaffReviewMode ? (
                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                  {isStaffReviewMode ? (
-                    <span className="rounded-full bg-blue-100 px-2 py-[2px] text-[11px] text-blue-800 font-medium">
-                      Staff review
-                    </span>
-                  ) : null}
-                  {archivedForMe ? (
-                    <span className="rounded-full bg-[#EFEAE0] px-2 py-[2px] text-[11px] text-neutral-700">
-                      Archived
-                    </span>
-                  ) : null}
+                  <span className="rounded-full bg-blue-100 px-2 py-[2px] text-[11px] text-blue-800 font-medium">
+                    Staff review
+                  </span>
                 </div>
-              )}
+              ) : <ThreadArchiveBadge />}
             </div>
 
             {/* Keep the request draft and send lock on one form across screen sizes. */}
@@ -557,7 +550,7 @@ export default async function ThreadPage({
               )}
               <div className="hidden items-center gap-1.5 sm:flex">
                 {isParticipant && (
-                  <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} />
+                  <ConversationArchiveButton composerFormId={messageComposerFormId} archiveAction={archiveThread} unarchiveAction={unarchiveThread} />
                 )}
                 {isParticipant && other && other.id !== me.id && (
                   <BlockReportButton
@@ -574,7 +567,7 @@ export default async function ThreadPage({
               </div>
               <div className="flex items-center sm:hidden">
                 {isParticipant && (
-                  <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} compact />
+                  <ConversationArchiveButton composerFormId={messageComposerFormId} archiveAction={archiveThread} unarchiveAction={unarchiveThread} compact />
                 )}
                 {isParticipant && other && other.id !== me.id && (
                   <BlockReportButton
@@ -683,18 +676,11 @@ export default async function ThreadPage({
               viewerId={userId}
               successEventFormId={messageComposerFormId}
               contextListing={composerContextListing}
-              // Drop only the listing: keep the way back to the inbox view.
-              clearContextHref={clearListingContextHref(convo.id, threadInbox)}
             />
           </ActionForm>
         ) : null}
       </div>
     </main>
+    </ThreadArchiveProvider>
   );
-}
-
-function clearListingContextHref(conversationId: string, returnTo: string | undefined) {
-  const inbox = messageInboxReturnPath(returnTo);
-  if (inbox === "/messages") return `/messages/${conversationId}`;
-  return `/messages/${conversationId}?${new URLSearchParams({ returnTo: inbox })}`;
 }

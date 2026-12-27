@@ -47,6 +47,7 @@ export default function CaseReplyBox({
   const blocked = activity === "decision" || checkThread || loading;
   const isUploading = evidence.some((item) => item.uploading);
   const hasUploadError = evidence.some((item) => item.error);
+  const imagesUnavailable = !attachmentsEnabled && evidence.length > 0;
 
   async function uploadEvidence(files: File[]) {
     const remaining = MAX_CASE_MESSAGE_ATTACHMENTS - evidence.length;
@@ -124,7 +125,7 @@ export default function CaseReplyBox({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (submitting.current || checkThread || !body.trim() || replyTooLong || isUploading || hasUploadError) return;
+    if (submitting.current || checkThread || !body.trim() || replyTooLong || isUploading || hasUploadError || imagesUnavailable) return;
     if (!change(["draft"], "sending")) return;
     submitting.current = true;
     setLoading(true);
@@ -261,7 +262,7 @@ export default function CaseReplyBox({
           )}
         </div>
       )}
-      {!attachmentsEnabled && evidence.length > 0 && (
+      {imagesUnavailable && (
         <div className="text-sm text-neutral-700">
           Images are no longer available for this reply.{" "}
           <button type="button" className="underline" disabled={blocked || isUploading}
@@ -288,7 +289,7 @@ export default function CaseReplyBox({
       ) : (
         <button
           type="submit"
-          disabled={blocked || isUploading || hasUploadError || !body.trim() || replyTooLong}
+          disabled={blocked || isUploading || hasUploadError || imagesUnavailable || !body.trim() || replyTooLong}
           className="btn btn-primary btn-sm"
         >
           {loading ? "Sending…" : isUploading ? "Uploading…" : "Send reply"}

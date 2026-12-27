@@ -62,3 +62,20 @@ export function getPrismaRawSqlState(error: unknown): string | null {
   // valid five-character SQLSTATE. Never infer authority failures from text.
   return getPostgresAdapterSqlState(error.meta);
 }
+
+/** Match only the original database refusal, never text from Prisma's wrapper. */
+export function matchesPrismaRawSqlRefusal(
+  error: unknown,
+  state: string,
+  message: string,
+): boolean {
+  if (!isPrismaKnownRawQueryError(error)) return false;
+  const { meta } = error;
+  const driver = meta.driverAdapterError;
+  if (driver === undefined) return meta.code === state && meta.message === message;
+  return (meta.code === undefined || meta.code === state)
+    && getPostgresAdapterSqlState(meta) === state
+    && isRecord(driver) && isRecord(driver.cause)
+    && driver.cause.kind === "postgres"
+    && driver.cause.originalMessage === message;
+}

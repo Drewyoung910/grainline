@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Prisma } from "@prisma/client";
 import { checkoutRouteFixture as fixture } from "./helpers/checkout-route-fixture.mjs";
 import { stripeRefusedCheckoutSessionCreate } from "../src/lib/checkoutLockState.ts";
 
@@ -32,6 +33,102 @@ for (const [label, path, maxDurationMs] of [
     assert.equal(response.status, 500);
     assert.equal(subject.state.aborts, 0);
     assert.equal(subject.state.lockReleases, 0);
+  });
+
+  const reviewCode = label === "cart" ? "CART_CHANGED" : "LISTING_CHANGED";
+  test(`${label}: snapshot changes use the review response before creating a payment`, async () => {
+    const expected = label === "cart"
+      ? "Your cart changed while checkout was starting. Review it and try again."
+      : "This listing changed while checkout was starting. Review it and try again.";
+    const conflict = { driverAdapterError: { name: "DriverAdapterError", cause: { originalCode: "40001" } } };
+    for (const [message, meta, status] of [
+      ["Checkout source snapshot changed", conflict, 409],
+      ["Checkout source snapshot changed", { code: "40001" }, 409],
+      ["Checkout source witness changed", conflict, 409],
+      ["Checkout source snapshot changed", { code: "42501" }, 500],
+      ["Checkout source snapshot persistence failed", conflict, 500],
+    ]) {
+      const reserveError = new Prisma.PrismaClientKnownRequestError(`Raw query failed. Message: ${message}`, {
+        code: "P2010", clientVersion: "test", meta,
+      });
+      const { post, state } = fixture(path, { reserveError });
+      const response = await post();
+      assert.equal(response.status, status, message);
+      assert.deepEqual(await response.json(), {
+        ...(status === 409 ? { code: reviewCode } : {}),
+        error: status === 409 ? expected : "Server error creating checkout session",
+      });
+      assert.deepEqual([state.reservations, state.createCalls, state.aborts], [0, 0, 0]);
+      if (status === 409) assert.equal(state.lockReleases, 1);
+    }
+  });
+
+  const unavailable = label === "cart"
+    ? "Cart checkout contains an unavailable item"
+    : "Single checkout listing is unavailable";
+  const changed = label === "cart"
+    ? "Your cart changed while checkout was starting. Review it and try again."
+    : "This listing changed while checkout was starting. Review it and try again.";
+  const adapter = (originalMessage, originalCode = "23514") => ({
+    driverAdapterError: { name: "DriverAdapterError", cause: { kind: "postgres", originalCode, originalMessage } },
+  });
+  async function checkReservationFailure(meta, expectedStatus, publicMessage, text = unavailable, code = "P2010") {
+    const reserveError = new Prisma.PrismaClientKnownRequestError(`Raw query failed. Message: ${text}`, {
+      code, clientVersion: "test", meta,
+    });
+    const { post, state } = fixture(path, { reserveError });
+    const response = await post();
+    assert.equal(response.status, expectedStatus);
+    assert.deepEqual(await response.json(), expectedStatus === 409
+      ? { code: reviewCode, error: publicMessage }
+      : { error: publicMessage });
+    assert.deepEqual([state.reservations, state.createCalls, state.aborts], [0, 0, 0]);
+    if (expectedStatus !== 500) assert.equal(state.lockReleases, 1);
+  }
+
+  test(`${label}: missing source before reservation also asks for a fresh review`, async () => {
+    const { post, state } = fixture(path, { snapshotAvailable: false });
+    const response = await post();
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { code: reviewCode, error: changed });
+    assert.deepEqual([state.reservations, state.createCalls, state.aborts, state.lockReleases], [0, 0, 0, 1]);
+  });
+
+  test(`${label}: known reservation unavailability asks for review before payment`, async () => {
+    await checkReservationFailure(adapter(unavailable), 409, changed);
+    await checkReservationFailure({ code: "23514", message: unavailable }, 409, changed);
+  });
+
+  test(`${label}: unrelated and ambiguous refusals keep the generic error`, async () => {
+    const other = label === "cart"
+      ? "Single checkout listing is unavailable" : "Cart checkout contains an unavailable item";
+    for (const [meta, text = unavailable, code] of [
+      [adapter(other), other],
+      [adapter("check constraint failed"), "Checkout source witness changed"],
+      [{ driverAdapterError: { name: "DriverAdapterError", cause: { kind: "sqlite", originalCode: "23514", originalMessage: unavailable } } }],
+      [adapter(undefined)],
+      [adapter("Checkout source snapshot changed"), "Checkout source snapshot changed"],
+      [adapter("Checkout source snapshot is invalid"), "Checkout source snapshot is invalid"],
+      [adapter("Cart checkout has no items for seller"), "Cart checkout has no items for seller"],
+      [adapter("Single checkout seller is unavailable"), "Single checkout seller is unavailable"],
+      [adapter(unavailable + " during persistence"), unavailable + " during persistence"],
+      [adapter("other constraint: " + unavailable)],
+      [adapter(unavailable, "42501")],
+      [{ code: "23514" }],
+      [{ code: "23514", message: "check constraint failed" }],
+      [{ ...adapter(unavailable, "42501"), code: "23514" }],
+      [{ ...adapter(unavailable), code: "42501" }],
+      [adapter(unavailable), unavailable, "P2002"],
+    ]) {
+      await checkReservationFailure(meta, 500, "Server error creating checkout session", text, code);
+    }
+  });
+
+  test(`${label}: stock shortage still has its own response`, async () => {
+    const shortage = "Checkout stock is unavailable";
+    await checkReservationFailure(adapter(shortage), 400,
+      label === "cart" ? "One or more items do not have enough stock." : "Not enough stock available for this item.",
+      shortage);
   });
 
   test(`${label}: a hung Stripe call fails inside the route's time limit`, async () => {

@@ -41,6 +41,28 @@ describe("Order checkout existing authority", () => {
     assert.match(branch, /existingOrder\.outcome === "processing"/);
   });
 
+  it("preserves each blocked listing reason when a paid cart needs a retry", () => {
+    const row = { outcome: "retry", order_id: "order-1", seller_user_ids: ["seller-user"] };
+    // The paid checkout writer appends one reason per distinct affected listing.
+    for (const count of [17, 18, 50]) {
+      const reason = Array(count).fill("Listing was no longer active before payment completion.").join(" ");
+      const result = checkoutExistingResultFromRows([{ ...row, retry_reason: reason }]);
+      assert.equal(result.outcome, "retry");
+      assert.equal(result.retryReason, reason);
+    }
+  });
+
+  it("still rejects oversized or inconsistent retry evidence", () => {
+    const row = { outcome: "retry", order_id: "order-1", seller_user_ids: ["seller-user"] };
+    for (const reason of ["", 123, "x".repeat(10_001)]) {
+      assert.throws(() => checkoutExistingResultFromRows([{ ...row, retry_reason: reason }]), /invalid retry reason/);
+    }
+    const retry = { ...row, retry_reason: "Seller is no longer eligible." };
+    assert.throws(() => checkoutExistingResultFromRows([{ ...retry, outcome: "processing" }]), /inconsistent/);
+    assert.throws(() => checkoutExistingResultFromRows([{ ...retry, seller_user_ids: ["a", "b"] }]), /seller ids/);
+    assert.throws(() => checkoutExistingResultFromRows([{ ...retry, order_id: "x".repeat(192) }]), /order id/);
+  });
+
   it("strictly parses every closed outcome", () => {
     assert.deepEqual(checkoutExistingResultFromRows([{
       outcome: "absent", order_id: null, retry_reason: null, seller_user_ids: [],
