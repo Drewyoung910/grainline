@@ -1,5 +1,6 @@
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { parseSmartSearch } from "../src/lib/smartSearch.ts";
 import * as areaTools from "../src/lib/searchAreas.ts";
 import * as display from "../src/lib/locationDisplay.ts";
 import * as pending from "../src/lib/browsePendingQuery.ts";
@@ -221,5 +222,60 @@ test("a city change cannot override pending filters, infer a different place or 
     assert.deepEqual(Object.fromEntries(new URLSearchParams(pushed[0])), {
       q: expected, ...rest, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
     });
+  }
+});
+
+for (const [term, expected] of [
+  ["under $500 in Austin", { max: "500" }],
+  ["under $49.95 near Austin, TX", { max: "49.95" }],
+  ["table or desk under $500 in Austin", { q: "table or desk", max: "500" }],
+  ["Table OR desk under $500 near Austin Texas", { q: "Table OR desk", max: "500" }],
+  ["in stock in Austin", { type: "IN_STOCK" }],
+  ["made to order in Austin", { type: "MADE_TO_ORDER" }],
+]) {
+  test("Browse city after the actual Enter filter split: " + term, () => {
+    const smart = parseSmartSearch(term);
+    assert.ok(smart?.explicitFilter);
+    const initial = new URL(smart.enterHref, "https://browse.invalid").searchParams;
+    assert.equal(initial.has("area"), false);
+    const { choose, pushed } = browsePicker(initial.toString());
+    choose("austin-tx");
+    const result = Object.fromEntries(new URLSearchParams(pushed[0]));
+    assert.deepEqual(result, { ...expected, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx" });
+    const direct = selectedAreaHref(term, areaChoices(term, areas)[0], areas);
+    assert.deepEqual(result, Object.fromEntries(new URL(direct, "https://browse.invalid").searchParams));
+  });
+}
+
+test("a picked city respects a revised price and drops relevance only with empty keywords", () => {
+  for (const q of ["table or desk in Austin", "in Austin"]) {
+    const { choose, pushed, pendingParamsRef } = browsePicker("q=old&max=500");
+    pendingParamsRef.current = new URLSearchParams({ q, min: "100", max: "250", sort: "relevant", page: "2" }) + "&tag=oak&tag=elm";
+    choose("austin-tx");
+    const next = new URLSearchParams(pushed[0]);
+    assert.deepEqual(next.getAll("tag"), ["oak", "elm"]);
+    next.delete("tag");
+    assert.deepEqual(Object.fromEntries(next), {
+      ...(q.startsWith("table") ? { q: "table or desk", sort: "relevant" } : {}),
+      min: "100", max: "250", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+  }
+});
+
+test("only a matching Browse selection with the necessary filter can consume a residual city", () => {
+  for (const q of ["in Austin", "table or desk in Austin"]) {
+    assert.deepEqual(areaChoices(q, areas), []);
+    for (const search of ["", "&max=0", "&max=no", "&max=50&max=90", "&max=200000", "&type=other", "&type=IN_STOCK&type=MADE_TO_ORDER"]) {
+      const { choose, pushed } = browsePicker(new URLSearchParams({ q }) + search);
+      choose("austin-tx");
+      assert.equal(new URLSearchParams(pushed[0]).get("q"), q);
+    }
+  }
+  for (const q of ["table made in Austin", "made in Austin", "not in Austin", "table or desk not in Austin",
+    "table or desk outside Austin", "delivered in Austin", "in Austin, MN", "in Portland",
+    "in Austin or Portland", "table or desk near Portland in Austin", "table or desk in Austin style"]) {
+    const { choose, pushed } = browsePicker(new URLSearchParams({ q, max: "500" }).toString());
+    choose("austin-tx");
+    assert.equal(new URLSearchParams(pushed[0]).get("q"), q);
   }
 });

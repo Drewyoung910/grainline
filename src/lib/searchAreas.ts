@@ -1,3 +1,5 @@
+import { MAX_LISTING_PRICE_CENTS } from "./listingPrice.ts";
+import { parseMoneyInputToCents } from "./money.ts";
 import { parseSmartSearch } from "./smartSearch.ts";
 import { normalizeUsState } from "./usStates.ts";
 import { formatCityState } from "./locationDisplay.ts";
@@ -33,26 +35,36 @@ export function publicAreas(input: unknown): Area[] {
     slugs.get(area.slug) === 1 && labels.get(key(formatCityState(area.name, area.state))) === 1);
 }
 
-export function areaRequest(raw: string) {
+export function areaRequest(raw: string, applied?: URLSearchParams) {
   const text = raw.normalize("NFKC").trim();
   if (Array.from(text).length > SEARCH_SUGGESTION_QUERY_MAX_CHARS || /[\p{Cc}\p{Cf}]/u.test(text)) return null;
-  const found = /^(.+)\s+(?:in|near)\s+([^,]+?)(?:\s*,\s*([^,]+))?$/iu.exec(text);
+  const found = /^(?:(.+)\s+)?(?:in|near)\s+([^,]+?)(?:\s*,\s*([^,]+))?$/iu.exec(text);
   if (!found) return null;
-  const words = found[1].trim();
-  if (!/[\p{L}\p{N}]/u.test(words) || /(?:made|crafted|carved|turned|built|manufactured)$/iu.test(words)) return null;
+  const words = found[1]?.trim() ?? "";
+  if ((words && !/[\p{L}\p{N}]/u.test(words)) || /(?:made|crafted|carved|turned|built|manufactured)$/iu.test(words)) return null;
   if (/\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y)?|pick[ -]?up)\b/iu.test(words)) return null;
   if (/\b(?:not|except|outside|without|near|in(?! stock\b))\b/i.test(words)) return null;
   // An accepted product alternative or "$X or less" can precede a city.
   // Keep unresolved alternatives out of the nearby choices.
-  if (/\bor\b/i.test(words) && !parseSmartSearch(words, { allowFilterOnly: true })?.explicitFilter) return null;
+  if (!words || (/\bor\b/i.test(words) && !parseSmartSearch(words, { allowFilterOnly: true })?.explicitFilter)) {
+    // Enter may have moved the only filter out of q. Only the Browse picker
+    // has an explicit city and the remaining filters to verify this case.
+    if (!applied) return null;
+    const prices = applied.getAll("max");
+    const types = applied.getAll("type");
+    const capped = prices.length === 1 && (parseMoneyInputToCents(prices[0], { maxCents: MAX_LISTING_PRICE_CENTS }) ?? 0) > 0;
+    const hasType = types.length === 1 && (types[0] === "IN_STOCK" || types[0] === "MADE_TO_ORDER");
+    if (!words && !capped && !hasType) return null;
+    if (words && (!capped || !/^\p{L}+\s+or\s+\p{L}+$/iu.test(words))) return null;
+  }
   const place = key(found[2]);
   const qualifier = normalizeUsState(found[3]);
   if (!place || place === "stock" || (found[3] && !qualifier)) return null;
   return { words, place, qualifier };
 }
 
-export function areaChoices(raw: string, catalog: readonly Area[]): Choice[] {
-  const request = areaRequest(raw);
+export function areaChoices(raw: string, catalog: readonly Area[], applied?: URLSearchParams): Choice[] {
+  const request = areaRequest(raw, applied);
   if (!request) return [];
   const { words, place, qualifier } = request;
   const options: Choice[] = [];
@@ -85,7 +97,7 @@ export function browseAreaChanges(pending: string, area: Area): Record<string, s
   const current = new URLSearchParams(pending);
   const queries = current.getAll("q");
   if (queries.length !== 1) return location;
-  const [choice] = areaChoices(queries[0], [area]);
+  const [choice] = areaChoices(queries[0], [area], current);
   if (!choice) return location;
 
   const typed = areaSearchParams(choice.words);
