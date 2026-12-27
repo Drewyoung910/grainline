@@ -11,7 +11,8 @@ import {
   fsyncSync,
   lstatSync,
   openSync,
-  renameSync,
+  linkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -166,12 +167,16 @@ export function parseOrderLabelAmbiguousReconciliationConfig(
   const evidencePath = path.resolve(
     required(env, "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_EVIDENCE_PATH"),
   );
-  const expectedEvidencePath = path.join(
-    path.resolve(evidenceDirectory),
-    `order-label-ambiguous-reconciliation-${expectedCommit}-${claimGeneration}.json`,
-  );
+  // Generation numbers repeat across orders. Keep the original one-shot
+  // filename valid, and allow a private file per claim and inspection.
+  const stem = `order-label-ambiguous-reconciliation-${expectedCommit}-${claimGeneration}`;
+  const identity = sha256(claimId);
+  const file = path.basename(evidencePath);
+  const legacyName = file === stem + ".json";
+  const attempt = file.match(/-([1-9][0-9]{0,5})\.json$/)?.[1];
   if (
-    evidencePath !== expectedEvidencePath
+    path.dirname(evidencePath) !== path.resolve(evidenceDirectory)
+    || (!legacyName && (!attempt || file !== `${stem}-${identity}-${attempt}.json`))
     || evidenceExists(evidencePath)
     || evidenceExists(`${evidencePath}.next`)
   ) {
@@ -669,8 +674,9 @@ export function writeOrderLabelAmbiguousEvidence(filePath, value) {
     closeSync(fd);
   }
   chmodSync(nextPath, 0o600);
-  renameSync(nextPath, filePath);
-  chmodSync(filePath, 0o600);
+  // Publish atomically without overwriting evidence from a concurrent run.
+  linkSync(nextPath, filePath);
+  unlinkSync(nextPath);
   const stat = lstatSync(filePath);
   if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) {
     throw new Error("Order label reconciliation evidence is not a private regular file");

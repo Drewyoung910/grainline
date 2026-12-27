@@ -609,6 +609,45 @@ describe("Order label ambiguous reconciliation operator", () => {
     assert.deepEqual(events.map(event => event.type), ["provider", "clawback"]);
   });
 
+  it("retains the initial check and later attempts for different claims on the same commit", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "order-label-recheck-"));
+    const parse = (id, file) => parseOrderLabelAmbiguousReconciliationConfig({
+      ...baseEnv(dir),
+      ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CLAIM_ID: id,
+      ORDER_LABEL_AMBIGUOUS_RECONCILIATION_EVIDENCE_PATH: file,
+    }, { evidenceDirectory: dir });
+    try {
+      const original = config(dir).evidencePath;
+      writeOrderLabelAmbiguousEvidence(original, { status: "provider-escalation-required" });
+      const another = `order-label-claim:${randomUUID()}`;
+      const file = (id, attempt) => original.replace(/\.json$/, "-" + sha256(id) + "-" + attempt + ".json");
+      for (const id of [CLAIM_ID, another]) {
+        for (const attempt of [1, 2]) {
+          const next = parse(id, file(id, attempt)).evidencePath;
+          writeOrderLabelAmbiguousEvidence(next, { claimIdSha256: sha256(id) });
+          assert.equal(lstatSync(next).mode & 0o077, 0);
+          assert.equal(JSON.parse(readFileSync(next, "utf8")).claimIdSha256, sha256(id));
+          assert.throws(() => writeOrderLabelAmbiguousEvidence(next, { status: "duplicate" }), /not fresh/);
+          assert.throws(() => parse(id, next), /not fresh/);
+        }
+      }
+      const reserved = file(CLAIM_ID, 3);
+      writeOrderLabelAmbiguousEvidence(reserved + ".next", { status: "unfinished" });
+      const upper = file(CLAIM_ID, 999999);
+      assert.equal(parse(CLAIM_ID, upper).evidencePath, upper);
+      for (const wrong of [
+        original, reserved, file(another, 4), file(CLAIM_ID, "../3"), file(CLAIM_ID, 0),
+        file(CLAIM_ID, "01"), file(CLAIM_ID, 1000000), path.join(dir, "other", path.basename(upper)),
+        upper.replace(COMMIT, "b".repeat(40)), upper.replace("-7-", "-8-"),
+      ]) {
+        assert.throws(() => parse(CLAIM_ID, wrong), /not fresh/);
+      }
+      assert.equal(JSON.parse(readFileSync(original, "utf8")).status, "provider-escalation-required");
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
   it("writes only private sanitized evidence", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "order-label-reconciliation-"));
     try {
