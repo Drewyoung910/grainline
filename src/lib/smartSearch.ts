@@ -104,6 +104,11 @@ function ceilingWording(term: string) {
 }
 
 // The budget in cents, or null when the words only look like one.
+function cleanSearchWords(text: string) {
+  // Taking a phrase out can strand the punctuation that followed it.
+  return text.replace(/(^|\s)[,;:.]+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+}
+
 // Keep the price parser and the nearby picker in agreement on phrases
 // such as “hand turned near Austin”, including “handmade in Austin”.
 export function endsWithOriginWord(text: string) {
@@ -145,7 +150,7 @@ function budgetIn(term: string): { cents: number; keywords: string; certain: boo
   // Remove only a trailing price unit on a named product. Leave the location
   // words for the explicit nearby choice, and preserve ambiguous names like USD.
   // Preserve the separator if removal could create a manufacturing origin.
-  const rest = certain && /\p{L}/u.test(before) && !endsWithOriginWord(before)
+  const rest = certain && /\p{L}/u.test(before) && !endsWithOriginWord(cleanSearchWords(before))
     ? after.replace(/^\s+(?:dollars|each)(?=$|\s+(?:in|near)\s)/i, "")
     : after;
   return { cents, keywords: before + " " + rest, certain };
@@ -221,8 +226,7 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
     explicitFilter = true;
   }
 
-  // Taking a phrase out can strand the punctuation that followed it.
-  const query = remaining.replace(/(^|\s)[,;:.]+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+  const query = cleanSearchWords(remaining);
   // A named product with an explicit filter needs no guessed category.
   // A selected city supplies context even when only a single filter remains.
   if (!range && chips.length < 2 && !(explicitFilter && (allowFilterOnly || /\p{L}/u.test(query)))) return null;
