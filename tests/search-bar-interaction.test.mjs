@@ -178,28 +178,41 @@ for (const [action, expected] of [
   });
 }
 
-for (const action of ["pointer", "keyboard"]) {
+for (const action of ["pointer", "keyboard", "native button click"]) {
   test(`phone search dismisses only after an accepted category choice by ${action}`, async t => {
-    let allowed = false, dismissals = 0;
+    let allowed = false, dismissals = 0, prompts = 0;
     const f = fixture(t, { mobile: true, onNavigate: () => dismissals++ });
     window.history = { state: null };
-    window.confirm = () => allowed;
+    window.confirm = () => { prompts++; return allowed; };
     f.guard.useUnsavedChangesGuard({ isDirty: () => true, message: "Discard this draft?" });
     f.change("furn");
     f.tick(150);
     await f.answer({ categories: [{ value: "FURNITURE", label: "Furniture" }] });
     if (action === "keyboard") f.key("ArrowUp");
     const choose = () => {
-      if (action === "keyboard") f.key("Enter");
-      else f.role("option").at(-1).children.props.onMouseDown({ preventDefault() {} });
+      if (action === "keyboard") return f.key("Enter");
+      const button = f.role("option").at(-1).children;
+      assert.equal(button.type, "button");
+      assert.equal(button.props.type, "button");
+      if (action === "pointer") {
+        const down = new Event("mousedown", { cancelable: true });
+        button.props.onMouseDown(down);
+        assert.equal(down.defaultPrevented, true);
+        f.render();
+      }
+      // Enter or Space on a focused button, and synthetic activation, can
+      // produce a click with no preceding mousedown. Model that click once.
+      f.role("option").at(-1).children.props.onClick?.({ detail: action === "pointer" ? 1 : 0 });
     };
     choose();
+    assert.equal(prompts, 1);
     assert.deepEqual(f.pushed, []);
     assert.equal(dismissals, 0);
     assert.equal(f.input().value, "furn");
     assert.equal(f.input()["aria-expanded"], true);
     allowed = true;
     choose();
+    assert.equal(prompts, 2);
     assert.deepEqual(f.pushed, ["/browse?category=FURNITURE"]);
     assert.equal(dismissals, 1);
   });
@@ -352,13 +365,35 @@ test("clearing recent searches stays on the page without asking to discard a dra
   assert.deepEqual(f.pushed, []);
 });
 
-test("Enter during the Escape fade cannot activate Clear recent searches", t => {
+test("a Clear recent button click returns focus without reviving stale suggestions", async t => {
+  const f = fixture(t, { history: true });
+  f.change("desk");
+  f.tick(150);
+  f.change("");
+  assert.equal(f.pending[0].signal.aborted, true);
+
+  const focus = t.mock.fn(() => f.input().onFocus());
+  f.input().ref.current = { focus };
+  f.role("option")[1].children.props.onClick({ detail: 0 });
+  f.render();
+  assert.equal(focus.mock.callCount(), 1);
+  assert.deepEqual(focus.mock.calls[0].arguments, [{ preventScroll: true }]);
+
+  await f.answer(matches);
+  assert.deepEqual(recent.loadRecentSearches(), []);
+  assert.equal(f.input()["aria-expanded"], true);
+  assert.deepEqual(f.role("option").map(row => row["aria-label"]), ["Search for wood"]);
+  assert.deepEqual(f.pushed, []);
+});
+
+test("Enter and a button click during the Escape fade cannot activate Clear recent searches", t => {
   const f = fixture(t, { history: true });
   f.key("ArrowDown");
   f.key("ArrowDown");
   assert.equal(f.role("option")[1]["aria-selected"], true);
   f.key("Escape");
   assert.equal(f.input()["aria-expanded"], false);
+  f.role("option")[1].children.props.onClick?.({ detail: 0 });
   f.key("Enter");
   assert.deepEqual(recent.loadRecentSearches().map(entry => entry.term), ["old search"]);
 });

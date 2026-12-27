@@ -928,6 +928,7 @@ export default function SearchBar({
         clearRecentSearches();
         setRecentSearches([]);
         setActiveIndex(-1);
+        inputRef.current?.focus({ preventScroll: true });
         return;
       case "area":
         closeDropdown();
@@ -1137,6 +1138,7 @@ export default function SearchBar({
                   tabIndex={-1}
                   // An arriving row can fire mouseenter under a stationary cursor.
                   onMouseMove={() => setActiveIndex(index)}
+                  onClick={(e) => { if (listboxOpen && e.detail === 0) chooseOption(option); }}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     chooseOption(option);
