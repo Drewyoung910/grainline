@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as catalogFilter from "../src/lib/listingPublicCatalogFilter.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
@@ -20,6 +21,7 @@ async function browse(params, matches, { missingCard = false, failFeatured = fal
     "@/lib/listingAvailabilityFilter": loadWithStubs("src/lib/listingAvailabilityFilter.ts"),
     "@/lib/categories": loadWithStubs("src/lib/categories.ts"),
     "@/lib/tags": { normalizeTags: tags => tags },
+    "@/lib/listingPublicCatalogFilter": catalogFilter,
     "@/lib/searchWordForms": { searchWordForms: word => [word] },
     "@/lib/popularTags": { getPopularListingTags: async () => [] },
     "@/lib/browsePriceInput": loadWithStubs("src/lib/browsePriceInput.ts"),

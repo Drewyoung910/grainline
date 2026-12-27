@@ -22,6 +22,7 @@ import { publicListingWhere } from "@/lib/listingVisibility";
 import { extractRouteId, publicListingPath, publicSellerPath, publicSellerShopPath, routeSegmentWithSlug } from "@/lib/publicPaths";
 import { firstSearchParams, parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { sellerPublicProfile } from "@/lib/sellerProfilePublicAccess";
+import { isPublicCatalogTagCandidate } from "@/lib/listingPublicCatalogFilter";
 import { normalizeTag } from "@/lib/tags";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { sellerPublicFollowState } from "@/lib/sellerFollowAccess";
@@ -162,6 +163,9 @@ export default async function SellerShopPage({
     sellerId,
     ...(tag ? { tag } : {}),
   };
+  // Owner reads accept stored tags outside the public catalog alphabet.
+  // For visitors, keep the Clear tag link and skip all three listing reads.
+  const invalidPublicTag = !isOwner && !!tag && !isPublicCatalogTagCandidate(tag);
   const followStatePromise = sellerPublicFollowState(sellerId, meId ?? undefined);
   let availableCategoryRows: readonly Category[];
   let total: number;
@@ -175,6 +179,9 @@ export default async function SellerShopPage({
     );
     availableCategoryRows = ownerOverview.categoryCounts.map(({ category: value }) => value);
     total = ownerOverview.total;
+  } else if (invalidPublicTag) {
+    availableCategoryRows = [];
+    total = 0;
   } else {
     [availableCategoryRows, total] = await Promise.all([
       listingPublicCatalogPage(
@@ -210,7 +217,7 @@ export default async function SellerShopPage({
         (clampedPage - 1) * PAGE_SIZE,
         PAGE_SIZE,
       )).listings
-    : await prisma.listing.findMany({
+    : invalidPublicTag ? [] : await prisma.listing.findMany({
         where: publicWhere,
         orderBy,
         skip: (clampedPage - 1) * PAGE_SIZE,
@@ -388,9 +395,11 @@ export default async function SellerShopPage({
       )}
 
       {/* ── Results count ───────────────────────────────────────────── */}
-      <p className="text-sm text-neutral-500 mb-4">
-        {total === 0 ? "No pieces" : `${total} ${total === 1 ? "piece" : "pieces"}`}
-      </p>
+      {!invalidPublicTag && (
+        <p className="text-sm text-neutral-500 mb-4">
+          {total === 0 ? "No pieces" : `${total} ${total === 1 ? "piece" : "pieces"}`}
+        </p>
+      )}
 
       {total > BROWSE_MAX_PAGE * PAGE_SIZE && (
         <p className="mb-4 text-sm text-neutral-600">
@@ -403,7 +412,11 @@ export default async function SellerShopPage({
         <div className="card-section p-8 text-center text-neutral-500 sm:p-12">
           {total > 0 || category || tag || statusFilter ? (
             <div>
-              <p>{total > 0 ? "These results changed while you were browsing." : "No pieces match these filters."}</p>
+              {invalidPublicTag ? (
+                <p role="alert">This tag isn’t supported. Choose “Clear tag” to keep your other filters.</p>
+              ) : (
+                <p>{total > 0 ? "These results changed while you were browsing." : "No pieces match these filters."}</p>
+              )}
               <Link href={shopUrl({ status: null, category: null, tag: null })} className="btn btn-secondary btn-sm mt-4">
                 View all listings
               </Link>

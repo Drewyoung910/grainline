@@ -8,6 +8,7 @@ import {
   normalizeBrowseCategory,
 } from "@/lib/categories";
 import { normalizeTags } from "@/lib/tags";
+import { withoutBrowseTag } from "@/lib/browsePendingQuery";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import SegmentedControl from "@/components/SegmentedControl";
 import { ChevronDown } from "@/components/icons";
@@ -192,11 +193,9 @@ export default function FilterSidebar({ popularTags, areaName }: { popularTags: 
     const current = params.getAll("tag");
     params.delete("tag");
     params.delete("page");
-    if (current.includes(tag)) {
-      current.filter((t) => t !== tag).forEach((t) => params.append("tag", t));
-    } else {
-      [...current, tag].forEach((t) => params.append("tag", t));
-    }
+    const remaining = withoutBrowseTag(current, tag);
+    if (remaining.length === current.length) remaining.push(tag);
+    for (const t of remaining) params.append("tag", t);
     return `/browse?${params.toString()}`;
   }
 

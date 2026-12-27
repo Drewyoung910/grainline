@@ -14,6 +14,7 @@ import {
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { normalizeTag, normalizeTags } from "@/lib/tags";
+import { isPublicCatalogTagCandidate } from "@/lib/listingPublicCatalogFilter";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { publicTagPath } from "@/lib/publicPaths";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
@@ -68,7 +69,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const [{ slug }, sp] = await Promise.all([params, searchParams]);
   const tag = tagFromRouteSlug(slug);
-  if (!tag) return {};
+  if (!isPublicCatalogTagCandidate(tag)) return {};
 
   const total = await listingPublicCatalogCount(null, { tag });
   if (total === 0) return { robots: { index: false, follow: true } };
@@ -99,7 +100,7 @@ export default async function TagLandingPage({
   const [{ slug }, sp] = await Promise.all([params, searchParams]);
   const rawSlug = decodeRouteSlug(slug);
   const tag = normalizeTag(rawSlug);
-  if (!tag) return notFound();
+  if (!isPublicCatalogTagCandidate(tag)) return notFound();
 
   const requestedPage = catalogPageNumber(sp.page);
   if (rawSlug !== tag) permanentRedirect(catalogPageHref(publicTagPath(tag), requestedPage));
@@ -148,6 +149,7 @@ export default async function TagLandingPage({
   const sellerRatings = await getSellerRatingMap(Array.from(new Set(listings.map((listing) => listing.sellerId))));
   const label = tagLabel(tag);
   const relatedTags = normalizeTags(popularTags, 12)
+    .filter(isPublicCatalogTagCandidate)
     .filter((popularTag) => popularTag !== tag)
     .slice(0, 8);
 

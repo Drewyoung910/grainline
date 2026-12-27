@@ -92,6 +92,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
     "next/link": { default: "a" },
     "next/navigation": { useRouter: () => ({ push: (...args) => navigations.push(args) }), useSearchParams: () => searchParams },
     "@/lib/categories": categories, "@/lib/tags": tags, "@/lib/browsePriceInput": prices,
+    "@/lib/browsePendingQuery": pendingQueries,
     "@/lib/browseSortOptions": sorts, "@/lib/listingAvailabilityFilter": availability,
     "@/lib/photoMotion": loadWithStubs("src/lib/photoMotion.ts"),
     "@/lib/searchSuggestionResults": { humanizeSearchTag: value => value.replaceAll("-", " ") },
@@ -159,7 +160,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName } = {}) {
       const event = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false,
         preventDefault() { this.defaultPrevented = true; }, ...extras };
       link.props.onClick(event); render();
-      return event;
+      return { ...event, href: link.props.href };
     },
     price(name, value) { nodes(tree).find(node => node.type === "input" && node.props.name === name).props.onChange({ target: { value } }); render(); },
     submitMobile(min, max = "") {
@@ -605,11 +606,49 @@ test("shared query: an actually edited price still accompanies a later sidebar c
   assert.equal(requested.get("min"), "75"); assert.equal(requested.has("rating"), false);
 });
 
+for (const [raw, key] of [["DJ_TABLE", "dj-table"], ["Ébène", "ebene"], ["ébène-à-thé", "ebene-a-the"], ["DJ_⓿", "dj-⓿"]]) {
+  test(`shared query: removing a normalized tag chip clears all spellings of ${raw} only`, t => {
+    const query = new URLSearchParams({ q: "desk", max: "500", page: "3", category: "FURNITURE" });
+    const siblings = ["Raw_Oak", `${key}-legs`, "Raw_Oak"];
+    for (const tag of [raw, ...siblings, key]) query.append("tag", tag);
+    const f = fixture(t, { query: query.toString() });
+    const native = f.removeChip([], key, { metaKey: true });
+    assert.equal(f.navigations.length, 0);
+    f.price("max", "425"); f.submitDesktop();
+    f.removeChip([], key);
+    const requested = params(f.navigations.at(-1)[0]);
+    assert.equal(requested.get("max"), "425");
+    assert.equal(params(native.href).get("max"), "500");
+    for (const result of [requested, params(native.href)]) {
+      assert.deepEqual(result.getAll("tag"), siblings);
+      assert.equal(result.get("q"), "desk");
+      assert.equal(result.get("category"), "FURNITURE");
+      assert.equal(result.has("page"), false);
+    }
+  });
+}
+
 test("shared query: sidebar tag feedback learns a chip removal before URL commitment", t => {
   const f = fixture(t, { query: "tag=walnut" }); f.removeChip([], "walnut");
   assert.equal(f.all().find(node => node.props?.["data-filter-tag"] === "walnut").props["aria-current"], undefined);
   f.click("walnut");
   assert.deepEqual(params(f.navigations.at(-1)[0]).getAll("tag"), ["walnut"]);
+});
+
+test("desktop tag toggle removes active URL variants before allowing re-selection", t => {
+  const f = fixture(t, { query: "tag=WALNUT&tag=Raw_Oak&tag=walnut&page=3&max=500" });
+  const toggle = () => f.all().find(node => node.props?.["data-filter-tag"] === "walnut");
+  assert.equal(toggle().props["aria-current"], "true");
+  const native = params(toggle().props.href);
+  f.price("max", "425"); f.click("walnut");
+  const next = params(f.navigations.at(-1)[0]);
+  assert.deepEqual(next.getAll("tag"), ["Raw_Oak"]);
+  assert.equal(next.get("max"), "425");
+  assert.equal(next.has("page"), false);
+  assert.deepEqual(native.getAll("tag"), ["Raw_Oak"]);
+  assert.equal(toggle().props["aria-current"], undefined);
+  f.click("walnut");
+  assert.deepEqual(params(f.navigations.at(-1)[0]).getAll("tag"), ["Raw_Oak", "walnut"]);
 });
 
 test("shared query: an intermediate requested URL cannot retire a newer pending choice", t => {

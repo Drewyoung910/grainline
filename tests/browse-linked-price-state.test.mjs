@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
+import * as tags from "../src/lib/tags.ts";
 import * as suggestions from "../src/lib/searchSuggestionResults.ts";
 import * as publicPaths from "../src/lib/publicPaths.ts";
 import * as areas from "../src/lib/searchAreas.ts";
@@ -59,7 +60,7 @@ async function render(query, { total = 0, popularTags = [], featured = [], viewe
     "@/lib/sellerRatingSummary": { getSellerRatingMap: async () => new Map() },
     "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: async (_, ids) =>
       cards ?? ids.map(listingId => ({ listingId, sellerProfileId: "maker" })) },
-    "@/lib/tags": { normalizeTags: values => [...values] },
+    "@/lib/tags": tags,
     "@/lib/sanitize": { normalizeDisplayNameForLookup: value => value },
     "@/lib/listingPublicCatalogAccess": {
       listingPublicCatalogPage: async (viewer, filter, offset, limit) => {
@@ -293,4 +294,45 @@ test("a saved maximum uses the same inclusive wording as the Browse chip", () =>
   const search = { maxPrice: 4999, listingType: null, shipsWithinDays: null, tags: [] };
   assert.equal(savedSearchLabel(search), "up to $49.99");
   assert.equal(savedSearchHref(search), "/browse?max=49.99");
+});
+
+test("one unsupported cached tag cannot break Browse or displace a usable filter", async () => {
+  const f = await render({ q: "dj", tag: ["oak", "dj-青", "dj-١"] }, {
+    popularTags: ["dj_table", "dj table", "dj-🪵", "dj-⓿", "dj-table", "dj-青", "deck"],
+  });
+  assert.deepEqual(f.calls[0].filter.partialTagMatches, ["dj-table", "dj-青"]);
+  for (const call of f.calls) assert.deepEqual(call.filter.selectedTags, ["oak", "dj-青", "dj-١"]);
+  for (const type of ["filter-sidebar", "mobile-filters"]) {
+    assert.deepEqual(nodes(f.tree).find(n => n.type === type).props.popularTags, ["dj-table", "dj-青", "deck"]);
+  }
+});
+
+test("consecutive unsupported tags name the visible chip and keep other filters", async () => {
+  const f = await render({ tag: ["DJ_⓿", "oak", "tray-⓿"], max: "400", page: "3" });
+  const first = f.chips.find(n => n.props.removeTag === "dj-⓿");
+  assert.equal(first.props.label, "dj ⓿");
+  assert.equal(f.alerts[0], "The “dj ⓿” tag isn’t supported. Remove it to update your filters.");
+  const next = new URL(first.props.href, "https://grainline.local").searchParams;
+  assert.deepEqual(next.getAll("tag"), ["oak", "tray-⓿"]);
+  assert.equal(next.has("page"), false);
+  const second = await render({ tag: next.getAll("tag"), max: next.get("max") });
+  assert.equal(second.alerts[0], "The “tray ⓿” tag isn’t supported. Remove it to update your filters.");
+  assert.deepEqual([...f.calls, ...second.calls], []);
+  const last = second.chips.find(n => n.props.removeTag === "tray-⓿");
+  const clean = new URL(last.props.href, "https://grainline.local").searchParams;
+  assert.deepEqual(clean.getAll("tag"), ["oak"]);
+  assert.equal(clean.get("max"), "400");
+});
+
+test("an unsupported selected tag can be removed without silently broadening results", async () => {
+  const f = await render({ q: "dj", tag: ["oak", "dj-⓿"], max: "500" });
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.observations, []);
+  assert.equal(f.heading, "Adjust your tag filters");
+  assert.match(f.alerts[0], /“dj ⓿” tag isn’t supported/);
+  const chip = f.chips.find(node => node.props.removeTag === "dj-⓿");
+  const remaining = new URL(chip.props.href, "https://grainline.local").searchParams;
+  assert.deepEqual(remaining.getAll("tag"), ["oak"]);
+  assert.equal(remaining.get("q"), "dj");
+  assert.equal(remaining.get("max"), "500");
 });

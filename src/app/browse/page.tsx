@@ -334,7 +334,11 @@ async function BrowseContent({
     boundedMinCents,
     boundedMaxCents,
   );
-  let catalogPage: ListingPublicCatalogPage = invalidPriceRange
+  // Never drop a selected tag and silently broaden a shopper's search.
+  const invalidTag = selectedTags.find(tag => !isPublicCatalogTagCandidate(tag));
+  const invalidFilters = invalidPriceRange || invalidTag !== undefined;
+
+  let catalogPage: ListingPublicCatalogPage = invalidFilters
     ? Object.freeze({ total: 0, listings: Object.freeze([]), categoryCounts: Object.freeze([]) })
     : await listingPublicCatalogPage(
       meDbId,
@@ -355,7 +359,7 @@ async function BrowseContent({
   }
   const listings = await hydrateSellerCards(meDbId, [...catalogPage.listings]);
 
-  const visiblePopularTags = popularTags.slice(0, 12);
+  const visiblePopularTags = popularTags.filter(isPublicCatalogTagCandidate).slice(0, 12);
 
   // Saved set for current user
   let savedSet = new Set<string>();
@@ -490,7 +494,7 @@ async function BrowseContent({
 
   // Use the requested page before clamping. Never count invalid input,
   // inconsistent seller cards or the featured suggestions as search results.
-  const measureSearch = q && !invalidPriceRange && (rawParams.page === undefined || rawParams.page === "1")
+  const measureSearch = q && !invalidFilters && (rawParams.page === undefined || rawParams.page === "1")
     && listings.length === Math.min(PAGE_SIZE, total);
   const filtered = activeFilterChips.length > 0;
 
@@ -504,7 +508,7 @@ async function BrowseContent({
       aria-atomic="true"
       className={total === 0 ? "sr-only" : "text-sm text-neutral-500 mt-0.5"}
     >
-      {!invalidPriceRange && (
+      {!invalidFilters && (
         <>
           <RollingNumber value={total} /> {total === 1 ? "result" : "results"}
           {activeFilterCount > 0 && (
@@ -521,8 +525,12 @@ async function BrowseContent({
 
   // ── No results experience ──────────────────────────────────────────────────
   if (total === 0) {
+    const filterError = priceError ?? (invalidTag ? `The “${humanizeSearchTag(invalidTag)}” tag isn’t supported. Remove it to update your filters.` : null);
+    const heading = priceError ? "Adjust your price filters"
+      : invalidTag ? "Adjust your tag filters"
+      : q ? `No pieces found for "${q}"` : "No pieces found";
     // Suggestions can replace the search words, but must honor every selected filter.
-    const showSuggestions = !invalidPriceRange && (Boolean(q) || !filtered);
+    const showSuggestions = !invalidFilters && (Boolean(q) || !filtered);
     const featuredPage = showSuggestions
       ? await listingPublicCatalogPage(meDbId, { ...explicitFilters, sort: "popular" }, 0, 4)
       : { listings: [] };
@@ -549,12 +557,12 @@ async function BrowseContent({
             <div className="space-y-2">
               <div>
                 <h1 className="font-display text-2xl font-semibold">
-                  {priceError ? "Adjust your price filters" : q ? `No pieces found for "${q}"` : "No pieces found"}
+                  {heading}
                 </h1>
                 {resultCount}
               </div>
-              <p role={priceError ? "alert" : undefined} className="text-neutral-500 text-sm">
-                {priceError ?? "Try broadening your search or browse all makers."}
+              <p role={filterError ? "alert" : undefined} className="text-neutral-500 text-sm">
+                {filterError ?? "Try broadening your search or browse all makers."}
               </p>
             </div>
 

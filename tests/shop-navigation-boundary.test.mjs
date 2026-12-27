@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import test from "node:test";
 
 import * as sorts from "../src/lib/browseSortOptions.ts";
+import * as catalogFilter from "../src/lib/listingPublicCatalogFilter.ts";
 import * as categories from "../src/lib/categories.ts";
 import * as queryParams from "../src/lib/queryParams.ts";
 import * as tags from "../src/lib/tags.ts";
@@ -18,6 +19,7 @@ async function renderShop(query, {
   ownerActions = [],
 } = {}) {
   const offsets = [];
+  const publicReads = [];
   const sortLinks = {};
   const { default: SortSelect } = loadWithStubs("src/app/seller/[id]/shop/SortSelect.tsx", {
     "@/lib/browseSortOptions": sorts,
@@ -40,6 +42,7 @@ async function renderShop(query, {
     "@/lib/browseSortOptions": sorts,
     "@/lib/categories": categories,
     "@/lib/tags": tags,
+    "@/lib/listingPublicCatalogFilter": catalogFilter,
     "@/lib/publicPaths": {
       extractRouteId: () => "oak",
       routeSegmentWithSlug: () => "oak",
@@ -64,8 +67,8 @@ async function renderShop(query, {
       },
     },
     "@/lib/listingPublicCatalogAccess": {
-      listingPublicCatalogCount: async () => total,
-      listingPublicCatalogPage: async () => ({ categoryCounts }),
+      listingPublicCatalogCount: async (_, filter) => { publicReads.push(filter); return total; },
+      listingPublicCatalogPage: async (_, filter) => { publicReads.push(filter); return { categoryCounts }; },
     },
     "@/lib/listingVisibility": { publicListingWhere: value => value },
     "@/lib/db": { prisma: { listing: { findMany: async ({ skip }) => {
@@ -88,7 +91,7 @@ async function renderShop(query, {
   });
 
   const tree = await Page({ params: { id: routeId }, searchParams: query });
-  return { html: renderToStaticMarkup(tree), offsets, sortLinks };
+  return { html: renderToStaticMarkup(tree), offsets, sortLinks, publicReads };
 }
 
 const listings = [
@@ -221,5 +224,29 @@ test("the first-listing prompt is reserved for a genuinely empty owner shop", as
     const { html } = await renderShop({}, { total: 1, owner });
     assert.match(html, /results changed/);
     assert.doesNotMatch(html, /Create a listing|No pieces listed yet/);
+  }
+});
+
+test("a public-only tag restriction keeps the clear link and the owner's separate catalog", async () => {
+  const query = { category: "decor", tag: "dj-⓿", sort: "price_asc", page: "3" };
+  const visitor = await renderShop(query);
+  assert.deepEqual(visitor.publicReads, []);
+  assert.deepEqual(visitor.offsets, []);
+  assert.doesNotMatch(visitor.html, /No pieces|0 pieces|results changed|Create a listing/);
+  assert.match(visitor.html, /role="alert"[^>]*>This tag isn’t supported.*Clear tag/);
+  assert.match(visitor.html, /href="\/seller\/oak\/shop\?sort=price_asc"[^>]*>View all listings/);
+  assert.match(visitor.html, /href="\/seller\/oak\/shop\?category=DECOR&amp;sort=price_asc"[^>]*>Clear tag/);
+
+  const owner = await renderShop(query, { owner: true });
+  assert.deepEqual(owner.offsets, [0]);
+  assert.deepEqual(owner.publicReads, []);
+  assert.doesNotMatch(owner.html, /This tag isn’t supported/);
+  assert.match(owner.html, /No pieces match these filters/);
+
+  for (const tag of ["dj-table", "dj-青"]) {
+    const valid = await renderShop({ ...query, tag });
+    assert.deepEqual(valid.offsets, [0]);
+    assert.match(valid.html, /No pieces match these filters/);
+    assert.deepEqual(valid.publicReads.map(r => r.tag), [tag, tag]);
   }
 });
