@@ -204,3 +204,36 @@ test("an or-less suffix does not resolve conflicting prices or stock", () => {
     assert.equal(parseSmartSearch(text), null, text);
   }
 });
+
+test("a product alternative keeps one explicit dollar range without a guessed category", () => {
+  for (const [term, expected] of [
+    ["table or desk $50 to $500", { q: "table or desk", min: "50", max: "500" }],
+    ["walnut or oak lamp between $50 and $125 in stock", { q: "walnut or oak lamp", min: "50", max: "125", type: "IN_STOCK" }],
+    ["table or desk from $49.95 to $1,200.50", { q: "table or desk", min: "49.95", max: "1200.50" }],
+    ["tray or board $50–$100, made to order", { q: "tray or board", min: "50", max: "100", type: "MADE_TO_ORDER" }],
+  ]) {
+    const smart = parseSmartSearch(term);
+    assert.ok(smart?.explicitFilter, term);
+    assert.equal(smart.chips.length, expected.type ? 2 : 1);
+    for (const href of [smart.enterHref, smart.href]) {
+      assert.deepEqual(Object.fromEntries(new URL(href, "https://example.test").searchParams), expected);
+    }
+  }
+});
+
+test("a product alternative cannot turn conflicting prices or availability into a range", () => {
+  for (const tail of [
+    "$50 or $500", "between $50 or $125", "$50 to $125 or $500", "$50-$100 or more",
+    "$50 to $125 or less", "$50-$100 or lamp", "$50 to $100 in stock or made to order",
+    "not between $50 and $125", "between $50 and $125 not in stock", "without $50-$125",
+    "$50 CAD to $125 CAD", "$50-$125 EUR", "AUD $50-$125", "€50 to €125", "$50-$125 in euros",
+    "in euros $50 to $125", "euros $50-$125", "Canadian dollars $50-$125",
+    "in installments $50-$125", "in pounds $50-$125", "using yen $50-$125",
+    "in stock in stock $50-$125", "avoid $50-$125",
+    "shipping $50 to $125", "from $500 to $50", "$1 200-$1,500", "$50-$125.999",
+    "or $50-$125", "$50-$125 inches", "between $50 and $125 and $200", "$50-$125 near Austin",
+  ]) {
+    const term = "table or desk " + tail;
+    assert.equal(parseSmartSearch(term), null, term);
+  }
+});

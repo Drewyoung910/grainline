@@ -63,6 +63,14 @@ function titleCase(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
+// Limit this to "table or desk" or two known woods with one shared noun.
+// Extra words may qualify the price, as in "table or desk in euros".
+function simpleRangeAlternative(keywords: string) {
+  const words = keywords.toLowerCase().split(" ");
+  if (words[1] !== "or" || AMBIGUOUS.test(keywords.replace(/ or /i, " "))) return false;
+  return words.length === 3 || (words.length === 4 && WOODS.includes(words[0]) && WOODS.includes(words[2]));
+}
+
 // Both endpoints must explicitly name dollars. Leave competing amounts,
 // measurements, alternative prices and malformed punctuation in the query.
 function priceRangeIn(term: string) {
@@ -72,7 +80,8 @@ function priceRangeIn(term: string) {
   if (!match) return null;
   const after = text.slice(match.index + match[0].length);
   const keywords = (text.slice(0, match.index) + " " + after).replace(/\s+/g, " ").trim();
-  if (AMBIGUOUS.test(term) || OTHER_COSTS.test(term) || MEASUREMENT_AFTER.test(after)) return null;
+  if (OTHER_COSTS.test(term) || MEASUREMENT_AFTER.test(after)) return null;
+  if (AMBIGUOUS.test(term) && (after || !simpleRangeAlternative(keywords))) return null;
   if (keywords && !/^\p{L}+(?:[ -]\p{L}+)*$/u.test(keywords)) return null;
   if (/\b(?:under|below|less|over|above|more|least|most|between|from|per|plus|minus|either|exclude|outside|but|and|to)\b/i.test(keywords)) return null;
 
@@ -129,7 +138,7 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
   if (!range && !term.includes(" ")) return null;
   const wording = ceilingWording(term);
   const ambiguous = AMBIGUOUS.test(wording);
-  if (ambiguous) {
+  if (ambiguous && !range) {
     // Preserve product alternatives before a dollar cap and independent
     // “no …” attributes. Keep negated or competing filters literal.
     const limit = [...wording.matchAll(PRICE_PHRASE)].find(match => match[1] === "$");
@@ -172,7 +181,7 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
   }
 
   const budget = range ? null : budgetIn(keywords);
-  if (ambiguous && !budget?.certain) return null;
+  if (ambiguous && !range && !budget?.certain) return null;
   if (range) {
     params.set("min", (range.min / 100).toFixed(2).replace(/\.00$/, ""));
     params.set("max", (range.max / 100).toFixed(2).replace(/\.00$/, ""));

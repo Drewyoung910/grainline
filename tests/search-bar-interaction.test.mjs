@@ -664,3 +664,24 @@ test("area choice ignores the stale cheap query and keeps the current stock and 
   assert.deepEqual(f.pushed, ["/browse?max=500&type=IN_STOCK&q=table+or+desk&lat=0.12&lng=-0.24&radius=50&area=austin-tx"]);
   assert.deepEqual(recent.loadRecentSearches(), []);
 });
+
+for (const action of ["ordinary Enter", "explicit area", "literal row"]) {
+  test("alternative range via " + action, async t => {
+    const f = fixture(t);
+    const term = "table or desk $50 to $500";
+    const input = action === "explicit area" ? term + " in Austin" : term;
+    f.change(input);
+    if (action === "explicit area") {
+      f.tick(150);
+      await f.answer({ areas: [austin] });
+      f.key("ArrowUp");
+    }
+    if (action === "literal row") f.key("ArrowDown");
+    f.key("Enter");
+    const bounds = { q: "table or desk", min: "50", max: "500" };
+    const expected = action === "literal row" ? { q: input }
+      : action === "explicit area" ? { ...bounds, lat: "0.12", lng: "-0.24", radius: "50", area: austin.slug }
+      : bounds;
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams), expected);
+  });
+}
