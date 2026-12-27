@@ -164,6 +164,42 @@ describe("My Account recent-order status (#1256)", () => {
     assert.match(render("SHIPPED"), /UPS TRACK123/);
   });
 
+  const dashboardRow = smallest(
+    parse("src/app/dashboard/orders/page.tsx"),
+    (node) => ts.isArrowFunction(node) && node.getText().includes("refundOutcomes.get(o.id)"),
+    "dashboard buyer order row",
+  );
+  const dashboardOrdersRow = (order, outcomes) => renderToStaticMarkup(run(
+    `const __result = (${dashboardRow})(__order);`,
+    {
+      __order: order, refundOutcomes: outcomes, Link, LocalDate, fmtMoney, orderTotalCents,
+      DEFAULT_CURRENCY: money.DEFAULT_CURRENCY,
+      publicListingPath: (id) => `/listing/${id}`,
+      ...paymentPresentation,
+    },
+  ));
+
+  for (const [page, render] of [["account", accountOrdersRow], ["dashboard", dashboardOrdersRow]]) {
+    it(`keeps the ${page} refund amount consistent with the provider status`, () => {
+      const order = summaryOrder({ sellerRefundAmountCents: 2500 });
+      const show = (status, amountCents = 2500) => render(order, new Map([
+        [order.id, { status, amountCents, currency: "usd" }],
+      ])).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+      for (const status of [null, "refunded", "requires_action"]) {
+        const text = show(status);
+        assert.match(text, /Refund status unconfirmed:? \$25\.00/);
+        assert.doesNotMatch(text, /pending refund|refund pending|-\$25\.00/i);
+      }
+      assert.match(show("pending"), /Refund processing:? \$25\.00/);
+      assert.match(show("succeeded"), /Refund:? -\$25\.00/);
+      for (const text of [show("failed"), show("succeeded", 1000)]) {
+        assert.match(text, /Refund needs review/);
+        assert.doesNotMatch(text, /\$25\.00|\$10\.00/);
+      }
+    });
+  }
+
   it("keeps cumulative refunds unconfirmed in both account lists", () => {
     const order = summaryOrder({ sellerRefundAmountCents: 10000 });
     const outcomes = new Map([[order.id, { amountCents: 3000, status: "succeeded", currency: "usd" }]]);
