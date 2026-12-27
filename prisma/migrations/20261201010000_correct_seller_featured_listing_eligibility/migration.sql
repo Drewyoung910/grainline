@@ -21,7 +21,7 @@ DECLARE
     ''
   );
   source_featured_ids text[];
-  eligible_featured_ids text[];
+  retained_featured_ids text[];
   source_is_featured boolean;
   source_now timestamp(3) without time zone :=
     (pg_catalog.clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3);
@@ -61,8 +61,10 @@ BEGIN
     p_listing_id
   ) IS NOT NULL;
 
-  -- Preserve the first occurrence and original order while dropping deleted,
-  -- hidden, sold, private, archived, and otherwise non-orderable listings.
+  -- Preserve the first occurrence and original order while dropping only
+  -- missing, foreign-shop and archived rows. Public reads already filter
+  -- temporarily hidden, sold-out, private or otherwise non-orderable rows;
+  -- deleting those choices here would make a vacation or restock destructive.
   SELECT COALESCE(
            pg_catalog.array_agg(
              eligible.featured_listing_id
@@ -70,7 +72,7 @@ BEGIN
            ),
            ARRAY[]::text[]
          )
-    INTO eligible_featured_ids
+    INTO retained_featured_ids
     FROM (
       SELECT stored.featured_listing_id,
              pg_catalog.min(stored.ordinality) AS first_ordinality
@@ -79,17 +81,14 @@ BEGIN
         JOIN public."Listing" AS listing
           ON listing.id = stored.featured_listing_id
          AND listing."sellerId" = p_seller_profile_id
-         AND listing.status::text = 'ACTIVE'
-         AND listing."isPrivate" = false
          AND listing."archivedAt" IS NULL
-         AND listing."sellerPubliclyOrderable" = true
        GROUP BY stored.featured_listing_id
     ) AS eligible;
 
   IF source_is_featured THEN
     UPDATE public."SellerProfile"
        SET "featuredListingIds" = pg_catalog.array_remove(
-             eligible_featured_ids,
+             retained_featured_ids,
              p_listing_id
            ),
            "updatedAt" = source_now
@@ -112,14 +111,14 @@ BEGIN
     RETURN;
   END IF;
 
-  IF pg_catalog.cardinality(eligible_featured_ids) >= 6 THEN
+  IF pg_catalog.cardinality(retained_featured_ids) >= 6 THEN
     RETURN QUERY SELECT false, false;
     RETURN;
   END IF;
 
   UPDATE public."SellerProfile"
      SET "featuredListingIds" = pg_catalog.array_append(
-           eligible_featured_ids,
+           retained_featured_ids,
            p_listing_id
          ),
          "updatedAt" = source_now
