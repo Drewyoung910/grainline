@@ -34,14 +34,14 @@ function route(result, endpoint = "fulfillment") {
     },
     "@/lib/httpStatus": { HTTP_STATUS },
     "@/lib/appBaseUrl": { APP_BASE_URL: "https://example.test" },
-    "@/lib/sanitize": { sanitizeText: (text) => text, truncateText: (text) => text },
+    "@/lib/sanitize": { sanitizeText: (text) => text, normalizeFormLineBreaks: (text) => text },
     "@/lib/serverErrorLogger": {
       logServerError: () => {
         state.logged += 1;
       },
     },
     "@/lib/orderFulfillmentAuthority": {
-      updateSellerOrderNotes: async () => ({ outcome: "ok" }),
+      updateSellerOrderNotes: async () => ({ outcome: "changed", orderId: "order", notesVersion: "b".repeat(64), sellerNotes: "packed" }),
     },
     "@/lib/orderLabelAuthority": { sellerLabelPreflight: async () => result },
     "@/lib/orderFulfillmentFinalization": {
@@ -123,7 +123,7 @@ test("an ordinary pickup step still goes through", async () => {
   assert.equal(subject.state.finalized.length, 1);
 });
 
-test("interactive fulfillment gets the exact updated order and action, notes keep the redirect", async () => {
+test("interactive fulfillment gets the exact updated order and action, notes redirect only without the receipt header", async () => {
   const subject = route();
   const header = { "X-Grainline-Receipt": "1" };
   for (const action of ["ready_for_pickup", "shipped"]) {
@@ -132,6 +132,27 @@ test("interactive fulfillment gets the exact updated order and action, notes kee
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true, orderId: "order", action, packageId: null });
   }
-  const notes = await subject.postJson({ action: "update_notes", sellerNotes: "packed" }, header);
-  assert.equal(notes.status, 303);
+  const payload = { action: "edit_notes", notesVersion: "a".repeat(64), noteEntry: "packed" };
+  const notes = await subject.postJson(payload, header);
+  assert.equal(notes.status, 200);
+  assert.deepEqual(await notes.json(), {
+    ok: true, orderId: "order", action: "edit_notes", notesVersion: "b".repeat(64), sellerNotes: "packed",
+  });
+  assert.equal((await subject.postJson(payload)).status, 303);
+  assert.equal((await subject.postJson({ action: "update_notes", sellerNotes: "packed" }, header)).status, 409);
+  assert.equal(subject.state.finalized.length, 2);
+});
+
+test("fulfillment refuses mixed notes without recording shipment or pickup", async () => {
+  const subject = route();
+  for (const base of [
+    { action: "ready_for_pickup" },
+    { action: "shipped", trackingCarrier: "UPS", trackingNumber: "1Z999AA10123456784" },
+  ]) {
+    for (const change of [{ sellerNotes: "draft" }, { sellerNotes: null }, { noteEntry: "draft" }, { notesVersion: "a".repeat(64) }]) {
+      const response = await subject.postJson({ ...base, ...change });
+      assert.equal(response.status, 400);
+      assert.equal(subject.state.finalized.length, 0);
+    }
+  }
 });

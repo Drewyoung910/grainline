@@ -33,7 +33,7 @@ function findHint(node) {
   return node.type === Marker ? node : findHint(node.props?.children);
 }
 
-async function formHint(listing) {
+async function formHint(listing, params = {}) {
   const page = loadWithStubs(`src/app/dashboard/listings/${listing ? "[id]/edit" : "new"}/page.tsx`, {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@prisma/client": { ListingStatus },
@@ -45,11 +45,11 @@ async function formHint(listing) {
     "@/lib/listingOwnerAccess": { listingOwnerEditor: async () => listing },
     "@/components/ListingDeliveryHint": { __esModule: true, default: Marker },
   }).default;
-  return findHint(await page({ params: Promise.resolve({ id: "chair" }), searchParams: Promise.resolve({}) }));
+  return findHint(await page({ params: Promise.resolve({ id: "chair" }), searchParams: Promise.resolve(params) }));
 }
 
-async function hintFor(seller, listing) {
-  const node = await formHint(listing);
+async function hintFor(seller, listing, params) {
+  const node = await formHint(listing, params);
   assert.ok(node, "ordinary listing form should check delivery");
   const reads = [];
   const hint = loadWithStubs("src/components/ListingDeliveryHint.tsx", {
@@ -125,4 +125,22 @@ test("private pieces skip the delivery read, and unavailable settings do not imp
     assert.match(hint, /check delivery settings/);
     assert.doesNotMatch(hint, /flat rate|pickup required/);
   }
+});
+
+test("package review checks each saved measurement for calculated rates even with pickup and backup", async () => {
+  const shop = { ...address, shippingFlatRateCents: 800, allowLocalPickup: true, defaultPkgLengthCm: 7 };
+  const listing = { ...item, packagedLengthCm: null, packagedHeightCm: null };
+  assert.equal(await hintFor(shop, listing), "");
+  const review = { setup: "packages", packagePage: "1" };
+  const message = await hintFor(shop, listing, review);
+  assert.match(message, /height/);
+  assert.doesNotMatch(message, /length/);
+  assert.match(await hintFor(shop, item, review), /all four measurements/i);
+  assert.match(await hintFor({ ...shop, shipFromCity: null }, item, review), /ship-from address/);
+  assert.match(await hintFor({ ...shop, useCalculatedShipping: false }, item, review), /flat rate/i);
+  const free = await hintFor({ ...shop, useCalculatedShipping: false, shippingFlatRateCents: 0 }, item, review);
+  assert.match(free, /free shipping/);
+  assert.doesNotMatch(free, /flat rate/);
+  assert.doesNotMatch(await hintFor(shop, item, review), /amber-/);
+  assert.match(await hintFor(null, item, review), /check delivery settings/i);
 });

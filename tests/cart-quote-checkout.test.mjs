@@ -56,6 +56,62 @@ function checkout(items) {
   return checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", { cartItems: items, shippingToken });
 }
 
+test("cart compares the reviewed title before starting a new payment", async () => {
+  const row = line("oak", 1, { title: "Oak bowl, 7 inch", variantGroups: [] });
+  row.selectedVariantOptionIds = [];
+  row.variantKey = "";
+  const path = "src/app/api/cart/checkout-seller/route.ts";
+  const reviewed = { id: row.id, title: "Oak bowl, 9 inch" };
+  const current = { id: row.id, title: row.listing.title };
+  const f = checkoutRouteFixture(path, { cartItems: [row] });
+  for (const reviewedTitles of [[reviewed], [current, current], [{ ...current, id: "old" }]]) {
+    const reply = await f.post({ reviewedTitles });
+    assert.equal(reply.status, 409);
+    assert.equal((await reply.json()).code, "CART_CHANGED");
+    assert.deepEqual([f.state.lockAcquisitions, f.state.reservations, f.state.createCalls], [0, 0, 0]);
+  }
+  const retry = await f.post({ reviewedTitles: [current] });
+  assert.equal(retry.status, 200);
+  assert.equal(f.state.lines[0].price_data.product_data.name, current.title);
+  assert.equal(f.state.createCalls, 1);
+});
+
+test("title checks are scoped to one shop and preserve row order independence and older callers", async () => {
+  const a = line("oak", 1, { title: "Bowl", description: "Updated finish notes" });
+  const b = line("maple", 1, { title: "Tray", id: "tray" });
+  b.listingId = b.listing.id;
+  const c = line("other", 1, { sellerId: "other" });
+  const path = "src/app/api/cart/checkout-seller/route.ts";
+  const fields = { reviewedTitles: [b, a].map(item => ({ id: item.id, title: item.listing.title })) };
+  for (const input of [{}, fields]) {
+    const f = checkoutRouteFixture(path, { cartItems: [a, b, c] });
+    const reply = await f.post(input);
+    assert.equal(reply.status, 200);
+    assert.equal(f.state.createCalls, 1);
+  }
+});
+
+test("a later title edit does not replace a matching existing checkout or undo a hold", async () => {
+  for (const [state, payloadHash] of [["ready", "hash"], ["ready", "other"], ["preparing", "hash"]]) {
+    const existingLock = { state, payloadHash, sessionId: "cs_prior", clientSecret: "cs_prior_secret_mock" };
+    const f = checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", { existingLock });
+    const reply = await f.post({ reviewedTitles: [{ id: "line", title: "Old title" }] });
+    const data = await reply.json();
+    if (state === "preparing") {
+      assert.equal(reply.status, 409);
+      assert.match(data.error, /didn't start/);
+    } else if (payloadHash === "hash") {
+      assert.equal(reply.status, 200);
+      assert.equal(data.sessionId, "cs_prior");
+      assert.equal(data.reused, true);
+    } else {
+      assert.equal(reply.status, 409);
+      assert.equal(data.code, "CHECKOUT_HELD");
+    }
+    assert.deepEqual([f.state.lockAcquisitions, f.state.lockReleases, f.state.reservations, f.state.createCalls], [0, 0, 0, 0]);
+  }
+});
+
 test("an account switch during cart checkout stops before a new reservation or charge", async () => {
   const f = checkout([line("oak", 1)]);
   for (const viewer of ["previous", ""]) {
@@ -206,6 +262,31 @@ test("shipping rejects same-price replacements and shifted quantities before quo
     assert.deepEqual(result.calls, []);
     assert.match(result.error, /cart changed/i);
   }
+});
+
+test("a valid quote for shop two cannot hide a same-price change at shop one", async () => {
+  const second = line("oak", 1);
+  const first = line("maple", 1, { id: "table", sellerId: "other" });
+  const review = reviewedCart([first, second]);
+  const result = await quote([second], { reviewedCart: reviewedCart([second]) });
+  assert.equal(result.status, 200);
+  const rate = result.rates[0];
+  const fields = {
+    reviewedCart: review, reviewedAmounts: { itemsCents: 5000, wrapCents: 0 },
+    selectedRate: { ...rate, displayName: rate.label },
+  };
+  for (const change of [{ id: "new-line" }, { quantity: 2 }, { priceVersion: 2 }]) {
+    const f = checkout([second, { ...first, ...change }]);
+    const res = await f.post(fields);
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).code, "CART_CHANGED");
+    assert.equal(f.state.sellerReads + f.state.lockReads + f.state.reservations + f.state.createCalls, 0);
+  }
+  const valid = checkout([second, first]);
+  const accepted = await valid.post(fields);
+  assert.equal(accepted.status, 200, await accepted.text());
+  assert.equal(valid.state.metadata.cartSellerCount, "2");
+  assert.equal(valid.state.metadata.multiSellerCheckout, "true");
 });
 
 test("reordering cart lines, independent stock and one made-to-order piece per option remain valid", async () => {

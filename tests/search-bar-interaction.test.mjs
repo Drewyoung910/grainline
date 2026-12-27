@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { CATEGORY_LABELS } from "../src/lib/categories.ts";
 import * as areas from "../src/lib/searchAreas.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { safeInternalPath } from "../src/lib/internalReturnUrl.ts";
@@ -101,6 +102,7 @@ function fixture(t, { mobile = false, phonePopup = false, history = false, pathn
     "@/components/SearchParamsListener": { default: "query-listener" },
     "@/hooks/useUnsavedChangesGuard": guard,
     "@/lib/listingPublicCatalogFilter": { isPublicCatalogTagCandidate },
+    "@/lib/categories": { CATEGORY_LABELS },
     "@/lib/searchAreas": areas, "@/lib/internalReturnUrl": { safeInternalPath },
     "@/lib/smartSearch": smart, "@/lib/recentSearches": recent,
     "@/lib/searchSuggestionPresentation": presentation, "@/lib/searchSuggestionResults": results,
@@ -498,6 +500,9 @@ for (const [text, target] of [
   ["lamp under 75 dollars", "/browse?max=75&q=lamp"],
   ["cutting board under $50 each", "/browse?max=50&q=cutting+board"],
   ["lamp under $50", "/browse?max=50&q=lamp"],
+  ["Under 200 bucks", "/browse?max=200"],
+  ["table under 200 bucks", "/browse?max=200&q=table"],
+  ["under 200 dollars walnut table", "/browse?max=200&q=walnut+table"],
   ["No knots walnut table under $400", "/browse?max=400&q=No+knots+walnut+table"],
   ["table or desk under $500 in stock", "/browse?max=500&type=IN_STOCK&q=table+or+desk"],
   ["table or desk $500 or less", "/browse?max=500&q=table+or+desk"],
@@ -665,6 +670,7 @@ test("a typed area and price remain explicit choices ahead of a similar maker", 
 for (const [text, target] of [
   ["lamp under 75 dollars", "/browse?max=75&q=lamp"],
   ["cutting board under $50 each", "/browse?category=KITCHEN&max=50&q=cutting+board"],
+  ["table under 200 bucks", "/browse?category=FURNITURE&max=200&q=table"],
 ]) {
   test("Smart row keeps the price unit out of the product: " + text, t => {
     const f = fixture(t, { mobile: true });
@@ -1295,5 +1301,63 @@ for (const age of [100, 3_600_001]) {
     f.key("ArrowUp"); await settleTags(f);
     f.key("Enter");
     assert.deepEqual(f.pushed, ["/browse?q=Wal"]);
+  });
+}
+
+const furnitureReply = { categories: [{ value: "FURNITURE", label: "Furniture" }] };
+const typedDepartment = "furn under $400";
+
+for (const mobile of [false, true]) {
+  test("typed category replaces only its prefix on " + (mobile ? "phone" : "desktop"), async t => {
+    const f = fixture(t, { mobile, search: "?q=old&category=TOYS&min=600&tag=oak&lat=1&lng=2&radius=10&page=3" });
+    f.change(typedDepartment);
+    const labels = () => menu(f).filter(row => row.kind === "category").map(row => row.label);
+    assert.deepEqual(labels(), ["Furniture up to $400"]);
+    if (!mobile) f.key("ArrowUp");
+    f.tick(150);
+    await f.answer(mobile ? {} : furnitureReply);
+    assert.deepEqual(labels(), ["Furniture up to $400"]);
+    if (mobile) f.role("option").at(-1).children.props.onMouseDown({ preventDefault() {} });
+    else f.key("Enter");
+    const url = new URL(f.pushed[0], "https://example.test");
+    assert.equal(url.pathname, "/browse");
+    assert.deepEqual(Object.fromEntries(url.searchParams), { category: "FURNITURE", max: "400" });
+  });
+}
+
+test("typed category keeps both price bounds and availability on a first letter", t => {
+  const f = fixture(t, { tags: [] });
+  f.change("F");
+  assert.deepEqual(menu(f).map(row => row.label), ["F"]);
+  f.change("F $19.01 to $25.90 in stock");
+  assert.equal(menu(f).at(-1).label, "Furniture $19.01–$25.90 in stock");
+  f.key("ArrowUp"); f.key("Enter");
+  assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams),
+    { category: "FURNITURE", min: "19.01", max: "25.90", type: "IN_STOCK" });
+});
+
+test("typed category retires on editing and cannot consume the explicit area", async t => {
+  const f = fixture(t);
+  f.change(typedDepartment); f.tick(150);
+  f.key("ArrowUp");
+  assert.equal(menu(f).at(-1).kind, "category");
+  f.change(typedDepartment + " in Austin"); f.tick(150);
+  await f.answer(furnitureReply);
+  assert.ok(!menu(f).some(row => row.kind === "category"));
+  await f.answer({ areas: [austin] });
+  assert.deepEqual(menu(f).map(row => row.kind), ["query", "smart", "area"]);
+  f.key("ArrowUp"); f.key("Enter");
+  assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams),
+    { q: "furn", max: "400", lat: "0.12", lng: "-0.24", radius: "50", area: austin.slug });
+});
+
+for (const literal of [false, true]) {
+  test("typed category leaves the " + (literal ? "literal row" : "ordinary Enter") + " intact", t => {
+    const f = fixture(t);
+    f.change(typedDepartment);
+    if (literal) f.key("ArrowDown");
+    f.key("Enter");
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams),
+      literal ? { q: typedDepartment } : { q: "furn", max: "400" });
   });
 }

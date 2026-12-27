@@ -52,7 +52,7 @@ import {
   cartQuantitiesByListing,
   exceedsPrivateCommissionLimit,
 } from "@/lib/stockMutationState";
-import { cartPriceReviewState } from "@/lib/cartPriceReviewState";
+import { cartPriceReviewState, cartReviewChanged, reviewedCartSchema } from "@/lib/cartPriceReviewState";
 import { sellerShippingQuoteState } from "@/lib/sellerShippingPrivateAccess";
 
 type SignedRateDestination = Pick<
@@ -64,11 +64,7 @@ const ShippingQuoteSchema = z.object({
   mode: z.enum(["cart", "single"]).optional(),
   cartId: z.string().min(1).optional().nullable(),
   // Older clients omit this. Authoritative lines always come from the owner cart.
-  reviewedCart: z.array(z.object({
-    id: z.string().min(1).max(191),
-    quantity: z.number().int().min(1).max(99),
-    priceVersion: z.number().int().positive(),
-  })).min(1).max(50).optional(),
+  reviewedCart: reviewedCartSchema.optional(),
   sellerId: z.string().min(1).optional().nullable(),
   listingId: z.string().min(1).optional().nullable(),
   quantity: z.number().int().min(1).max(99).optional().nullable(),
@@ -344,15 +340,8 @@ export async function POST(req: Request) {
       }
       // A different tab can replace an option without changing the subtotal.
       // Bind the displayed lines to this read. The signed quote then binds them to checkout.
-      if (body.reviewedCart) {
-        const reviewed = new Map(body.reviewedCart.map(line => [line.id, line]));
-        if (!cart || reviewed.size !== body.reviewedCart.length || reviewed.size !== cart.items.length
-          || cart.items.some(item => {
-            const line = reviewed.get(item.id);
-            return !line || line.quantity !== item.quantity || line.priceVersion !== item.priceVersion;
-          })) {
-          return quoteBlockedResponse("Your cart changed. Review your cart before choosing shipping.", HTTP_STATUS.CONFLICT);
-        }
+      if (body.reviewedCart && (!cart || cartReviewChanged(body.reviewedCart, cart.items))) {
+        return quoteBlockedResponse("Your cart changed. Review your cart before choosing shipping.", HTTP_STATUS.CONFLICT);
       }
       if (!cart || cart.items.length === 0) {
         return privateJson({ rates: [] });

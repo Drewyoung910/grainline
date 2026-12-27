@@ -1978,8 +1978,15 @@ async function runSellerFulfillmentPhase({ owner, state, token, routeRequest }) 
   `, [ids.fulfillmentOrderId]);
   if (status.rows[0]?.status === "PENDING") {
     if (typeof status.rows[0].notes !== "string" || !status.rows[0].notes.includes(state.marker)) {
+      // The two pinned canonical builds still use update_notes.
+      const noteEntry = `<script>unsafe</script> ${state.marker}`;
       const notes = await routeRequest(`/api/orders/${ids.fulfillmentOrderId}/fulfillment`, token, {
-        body: { action: "update_notes", sellerNotes: `<script>unsafe</script> ${state.marker}` },
+        body: state.targetOrigin ? {
+          action: "edit_notes",
+          noteEntry,
+          notesVersion: createHash("sha256")
+            .update(JSON.stringify([ids.fulfillmentOrderId, status.rows[0].notes])).digest("hex"),
+        } : { action: "update_notes", sellerNotes: noteEntry },
         expectJson: false,
         method: "POST",
       });

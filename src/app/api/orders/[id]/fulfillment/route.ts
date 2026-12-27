@@ -18,17 +18,25 @@ import {
 } from "@/lib/requestBody";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
-import { sanitizeText, truncateText } from "@/lib/sanitize";
+import { normalizeFormLineBreaks, sanitizeText } from "@/lib/sanitize";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { APP_BASE_URL } from "@/lib/appBaseUrl";
 import { DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE } from "@/lib/orderReviewHolds";
 
-const FulfillmentSchema = z.object({
-  action: z.enum(["ready_for_pickup", "shipped", "update_notes"]),
-  trackingCarrier: z.string().max(100).optional().nullable(),
-  trackingNumber: z.string().max(100).optional().nullable(),
-  sellerNotes: z.string().max(2000).optional().nullable(),
-});
+const FulfillmentSchema = z.union([
+  z.object({
+    action: z.enum(["ready_for_pickup", "shipped"]),
+    trackingCarrier: z.string().max(100).optional().nullable(),
+    trackingNumber: z.string().max(100).optional().nullable(),
+  }),
+  z.strictObject({
+    // Legacy handlers treat a missing sellerNotes on update_notes as a clear.
+    action: z.literal("edit_notes"),
+    notesVersion: z.string().regex(/^[a-f0-9]{64}$/),
+    // Up to two UTF-16 units per character. Check normalized text below.
+    noteEntry: z.string().max(4000).nullable(),
+  }),
+]);
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -157,9 +165,20 @@ export async function POST(
       } catch {
         return privateJson({ error: "Unsupported content type." }, { status: 415 });
       }
+      if (form.getAll("action").some(value => value === "edit_notes" || value === "update_notes") &&
+          ["action", "notesVersion", "noteEntry"].some(key => form.getAll(key).length > 1)) {
+        return privateJson({ error: "Send each note field only once." }, { status: 400 });
+      }
       rawPayload = Object.fromEntries(form.entries()) as Record<string, unknown>;
     }
 
+    if (rawPayload?.action === "update_notes") {
+      return privateJson({ error: "Copy your draft and reload this order before changing notes." }, { status: 409 });
+    }
+    if (rawPayload?.action !== "edit_notes" &&
+        (rawPayload?.sellerNotes !== undefined || rawPayload?.noteEntry !== undefined || rawPayload?.notesVersion !== undefined)) {
+      return privateJson({ error: "Save notes separately." }, { status: 400 });
+    }
     let payload: z.infer<typeof FulfillmentSchema>;
     try {
       payload = FulfillmentSchema.parse(rawPayload);
@@ -170,19 +189,39 @@ export async function POST(
       return privateJson({ error: "Invalid input" }, { status: 400 });
     }
 
-    if (payload.action === "update_notes") {
-      const sellerNotes = payload.sellerNotes
-        ? truncateText(sanitizeText(payload.sellerNotes), 2000) || null
-        : null;
+    if (payload.action === "edit_notes") {
+      // Only explicit null clears saved notes. Never normalize the prior history.
+      const sellerNotes = payload.noteEntry === null ? null : sanitizeText(normalizeFormLineBreaks(payload.noteEntry));
+      if (sellerNotes === "" || (sellerNotes !== null && Array.from(sellerNotes).length > 2000)) {
+        return privateJson({ error: "Enter a note with 1–2,000 characters." }, { status: 400 });
+      }
       const result = await updateSellerOrderNotes({
         actorUserId: me.id,
         orderId: id,
         sellerNotes,
+        notesVersion: payload.notesVersion,
       });
+      if (result.outcome === "busy") {
+        return privateJson({
+          code: "NOTES_BUSY", error: "This order is being updated. Your notes weren’t saved. Try again.",
+        }, { status: 409 });
+      }
+      if (result.outcome === "stale") {
+        return privateJson({ error: "The notes changed. Copy any draft and reload to see the latest notes." }, { status: 409 });
+      }
+      if (result.outcome === "too_long") {
+        return privateJson({ error: "Saved notes and this entry must fit within 2,000 characters." }, { status: 400 });
+      }
       if (result.outcome === "unauthorized") {
         return privateJson({ error: "Forbidden" }, { status: 403 });
       }
       if (result.outcome === "conflict") return conflictResponse(result.reason);
+      if (req.headers.get("X-Grainline-Receipt") === "1") {
+        return privateJson({
+          ok: true, orderId: result.orderId, action: payload.action,
+          sellerNotes: result.sellerNotes, notesVersion: result.notesVersion,
+        });
+      }
     } else {
       const trackingCarrier = payload.trackingCarrier?.trim() || null;
       const trackingNumber = payload.trackingNumber?.trim() || null;

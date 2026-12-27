@@ -18,7 +18,7 @@ import { publicSellerPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
 import { sellerOwnerPrivateState, sellerOwnerProfileEditorState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
 import { hasSupportedStripeLink } from "@/lib/stripeConnectV2State";
-import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
+import { reviewListingPackages, sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerDashboardState } from "@/lib/sellerProfileOwnerAccess";
 import { readWorkshopListingAttention, readWorkshopOrderQueue } from "@/lib/workshopData";
 import { workshopOrderSummary, workshopAttentionRows, workshopShopStatus, type WorkshopAttentionRow } from "@/lib/workshopQueue";
@@ -170,6 +170,12 @@ async function DashboardPageContent({
             <span className={`rounded-full px-2.5 py-0.5 text-[12.5px] font-medium ${shopStatus.open ? "bg-green-100 text-green-800" : shopStatus.unknown ? "bg-[#EFEAE0] text-neutral-700" : "bg-amber-100 text-amber-900"}`}>{shopStatus.label}</span>
             <span className="min-w-0 truncate">{seller.displayName}</span>
           </p>
+          {shopStatus.open && reviewListingPackages(deliverySettings) && (
+            <Link href="/dashboard/listings?status=active&setup=packages" prefetch={false}
+              className="mt-2 inline-block text-sm underline underline-offset-4">
+              Check listing packages for calculated shipping
+            </Link>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href={publicSellerPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
@@ -260,6 +266,14 @@ async function DashboardPageContent({
                     </span>
                     <ChevronRight size={18} className="shrink-0 text-neutral-400 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>
+                  {orderQueue?.capped && (row.key === "orders" || row.key === "older-orders") && (
+                    <div className="mb-2 ml-[52px] text-sm">
+                      <Link href="/dashboard/sales?tab=to-ship" prefetch={false} className="inline-block py-3 underline">
+                        Open Sales (To ship when available)
+                      </Link>
+                      <p className="text-neutral-600">Check payment and holds before shipping or pickup.</p>
+                    </div>
+                  )}
                   {row.orderLinks && row.orderLinks.length > 0 && (
                     <details className="mb-2 ml-[52px] text-sm">
                       <summary className="cursor-pointer py-3">View listed orders ({row.orderLinks.length})</summary>

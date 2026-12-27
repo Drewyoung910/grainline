@@ -27,6 +27,7 @@ import CardMediaImage from "@/components/CardMediaImage";
 import SimilarMakers from "@/components/SimilarMakers";
 import GuildBadge from "@/components/GuildBadge";
 import FoundingMakerBadge from "@/components/FoundingMakerBadge";
+import PublicShareButton from "@/components/PublicShareButton";
 import FollowButton from "@/components/FollowButton";
 import { safeJsonLd } from "@/lib/json-ld";
 import ListingGallery from "@/components/ListingGallery";
@@ -524,20 +525,25 @@ export default async function ListingPage({
       />
 
       {/* ── Breadcrumb ───────────────────────────────────────────────────── */}
-      <nav className="mb-4 text-sm text-neutral-500 flex items-center gap-1 flex-wrap">
-        <Link href="/browse" className="hover:underline">Browse</Link>
-        {listing.category && (
-          <>
-            <span>›</span>
-            <Link
-              href={`/browse?category=${listing.category}`}
-              className="hover:underline"
-            >
-              {CATEGORY_LABELS[listing.category] ?? listing.category}
-            </Link>
-          </>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <nav className="text-sm text-neutral-500 flex items-center gap-1 flex-wrap">
+          <Link href="/browse" className="hover:underline">Browse</Link>
+          {listing.category && (
+            <>
+              <span>›</span>
+              <Link
+                href={`/browse?category=${listing.category}`}
+                className="hover:underline"
+              >
+                {CATEGORY_LABELS[listing.category] ?? listing.category}
+              </Link>
+            </>
+          )}
+        </nav>
+        {!sp.preview && isPublicListingDetail(listing) && !isOutOfStock && seller.acceptingNewOrders && (
+          <PublicShareButton label="Share listing" url={`https://thegrainline.com${publicListingPath(listing.id, listing.title)}`} />
         )}
-      </nav>
+      </div>
 
       {/* ── Two-column layout ─────────────────────────────────────────────── */}
       <div className="grid min-w-0 gap-8 mb-10 lg:grid-cols-2">

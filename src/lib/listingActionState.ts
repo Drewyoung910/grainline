@@ -97,3 +97,10 @@ export function soldListingNeedsRestockControl(listing: {
     && listing.isPrivate === false
     && (listing.stockQuantity ?? 0) === 0;
 }
+
+// Only Workshop knows the count. The editor can describe the possibility without fetching it.
+export function listingRestockNotice(listing: ListingActionState, waiting?: number): string | null {
+  if (listing.status !== ListingStatus.SOLD_OUT || listing.listingType !== ListingType.IN_STOCK
+    || listing.isPrivate !== false || (listing.stockQuantity ?? 0) !== 0 || waiting === 0) return null;
+  return "Adding stock can put this piece back on sale and notify buyers waiting for it.";
+}

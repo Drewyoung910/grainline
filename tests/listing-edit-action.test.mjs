@@ -15,6 +15,7 @@ import * as stockMutation from "../src/lib/listingStockMutation.ts";
 import * as listingVariants from "../src/lib/listingVariants.ts";
 import * as variantState from "../src/lib/variantEditorState.ts";
 import { planPhotoAltTextBackfill } from "../src/lib/photoAltTextBackfillState.ts";
+import * as queryParams from "../src/lib/queryParams.ts";
 import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -82,6 +83,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     updatedAt: currentUpdatedAt,
   });
   const ports = {
+    "@/lib/queryParams": queryParams,
     "node:crypto": crypto,
     "next/cache": { revalidatePath: path => {
       if (path === `/dashboard/listings/${listing.id}/edit`) refreshEditor = true;
@@ -199,6 +201,8 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   });
   const page = loadWithStubs("src/app/dashboard/listings/[id]/edit/page.tsx", {
     ...ports,
+    "@/lib/listingActionState": listingActionState,
+    "@/components/InventoryQuantityControl": inventoryQuantityControl,
     "@/app/seller/[id]/shop/actions": shop,
   });
   const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve(renderOnly ?? {}) });
@@ -217,6 +221,11 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   const field = name => renderToStaticMarkup(findNode(tree, node => node.props?.name === name));
   return { tree, action, field, statusWrites, contentUpdates, reviewedTitles, newer, changeStock, saveOtherDraft };
 }
+
+const inventoryQuantityControl = loadWithStubs("src/components/InventoryQuantityControl.tsx", {
+  "react-dom": { useFormStatus: () => ({ pending: false }) },
+  "@/lib/stockMutationState": loadWithStubs("src/lib/stockMutationState.ts"),
+});
 
 const baseListing = {
   id: "listing-1",
@@ -239,6 +248,28 @@ const baseListing = {
   photos: [],
   variantGroups: [],
 };
+
+for (const [name, changes, warn] of [
+  ["public sold out", {}, true],
+  ["legacy empty quantity", { stockQuantity: null }, true],
+  ["private", { isPrivate: true }, false],
+  ["not published", { status: "DRAFT" }, false],
+  ["hidden", { status: "HIDDEN" }, false],
+  ["available again", { status: "ACTIVE", stockQuantity: 3 }, false],
+  ["positive quantity", { stockQuantity: 3 }, false],
+  ["made to order", { listingType: "MADE_TO_ORDER", stockQuantity: null }, false],
+]) {
+  test("editor restock notice: " + name, async () => {
+    const listing = { ...baseListing, status: "SOLD_OUT", listingType: "IN_STOCK", stockQuantity: 0, ...changes };
+    const tree = await loadEditAction({ listing, renderOnly: {} });
+    const section = findNode(tree, node => node.props && "stockQuantityEditor" in node.props);
+    const html = renderToStaticMarkup(section.props.stockQuantityEditor);
+    const notice = "Adding stock can put this piece back on sale and notify buyers waiting for it.";
+    assert.equal(html.includes("Save stock"), listing.listingType === "IN_STOCK");
+    assert.equal(html.includes(notice), warn);
+    if (warn) assert.ok(html.indexOf(notice) < html.indexOf("Save stock"));
+  });
+}
 
 const validForm = {
   title: "Walnut desk",
@@ -1163,4 +1194,47 @@ test("a conversion refused at checkout must reread restored stock and newer edit
   assert.equal(write.photos[0].id, latest.photos[0].id);
   assert.equal(write.listingType, "MADE_TO_ORDER");
   assert.equal(write.stockQuantity, null);
+});
+
+test("package review returns to the source page only after an ordinary save", async () => {
+  for (const [status, setup, from, destination] of [
+    ["ACTIVE", "packages", "all", "setup=packages&page=3"],
+    ["ACTIVE", "packages", "https://example.invalid", "status=active&setup=packages&page=3"],
+    ["DRAFT", "draft-package", "", "status=draft&setup=packages&page=3"],
+  ]) {
+    const listing = { ...draft, status };
+    const { action } = await loadEditAction({ listing });
+    const data = formWith({ ...inStockForm, setup, from, packagePage: "3" });
+    await assert.rejects(action(null, data), error =>
+      error.message === "redirect:/dashboard/listings?" + destination + "#workshop-listings-results");
+  }
+});
+
+test("package review preserves the setup draft and never intercepts publishing or a sale", async () => {
+  const setup = "draft-package";
+  const { action } = await loadEditAction({ listing: draft });
+  await assert.rejects(action(null, formWith({ ...inStockForm, setup })),
+    /redirect:\/dashboard\/listings\/listing-1\/edit\?saved=1&setup=draft-package#package$/);
+  const publishing = await loadEditAction({ listing: draft });
+  await assert.rejects(publishing.action(null, formWith({ ...publishForm, setup, packagePage: "2" })),
+    /redirect:\/listing\/listing-1\?saved=1$/);
+  const last = await loadEditAction({ listing: { ...draft, status: "ACTIVE" } });
+  last.changeStock("SOLD_OUT", 0);
+  await assert.rejects(last.action(null, formWith({ ...inStockForm, setup: "packages", packagePage: "2" })),
+    /redirect:\/listing\/listing-1\?saved=1$/);
+});
+
+test("package review only links back to a fixed listing or setup destination", async () => {
+  const show = (listing, renderOnly) => loadEditAction({ listing, renderOnly });
+  const tree = await show(draft, { setup: "draft-package", packagePage: "5", from: "all" });
+  assert.ok(findNode(tree, node => node.props?.id === "package"));
+  assert.equal(findNode(tree, node => node.props?.name === "packagePage").props.value, 5);
+  assert.equal(findNode(tree, node => node.props?.name === "from").props.value, "all");
+  assert.ok(findNode(tree, node => node.props?.href === "/dashboard/listings?setup=packages&page=5#workshop-listings-results"));
+  const first = await show(draft, { setup: "draft-package" });
+  assert.ok(findNode(first, node => node.props?.href === "/dashboard/onboarding"));
+  assert.equal(findNode(first, node => node.props?.name === "packagePage"), null);
+  for (const params of [{}, { setup: "packages" }, { setup: ["draft-package"] }]) {
+    assert.equal(findNode(await show(draft, params), node => node.props?.id === "package"), null);
+  }
 });

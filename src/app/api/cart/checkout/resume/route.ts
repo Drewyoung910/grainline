@@ -107,6 +107,7 @@ export async function GET(req: Request) {
       sessionId: string;
     }[] = [];
     const completedSessionIds: string[] = [];
+    const expiredSessionIds: string[] = [];
     const completedSessionIdSet = new Set<string>();
     const processingSessions: { sellerId: string; sessionId: string }[] = [];
     const processingSessionIdSet = new Set<string>();
@@ -157,7 +158,11 @@ export async function GET(req: Request) {
       }
       // An expired lock can linger until its cleanup webhook runs. It must
       // not choose the group for a later checkout.
-      if (session.status === "expired" && session.payment_status === "unpaid") continue;
+      if (session.status === "expired" && session.payment_status === "unpaid") {
+        // Only a verified session can establish expiry. A missing lock cannot.
+        expiredSessionIds.push(session.id);
+        continue;
+      }
       if (!metadata.checkoutGroupId || metadata.checkoutGroupId.length > 100 ||
           (activeCheckoutGroupId && activeCheckoutGroupId !== metadata.checkoutGroupId))
         return unavailable();
@@ -267,6 +272,9 @@ export async function GET(req: Request) {
       clientSecrets,
       completedSessionIds,
       processingSessions,
+      ...(processingSessions.length || completedSessionIds.length
+        ? { checkoutSource: activeCheckoutGroupId ? "active" : "history" } : {}),
+      ...(expiredSessionIds.length ? { expiredSessionIds } : {}),
       shippingAddress,
     });
   } catch (err) {

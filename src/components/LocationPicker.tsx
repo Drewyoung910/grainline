@@ -17,7 +17,9 @@ export default function LocationPicker({
   defaultRadiusMeters,
   onMilesChange,
   onLocationChange,
+  onLocationClear,
 }: {
+  onLocationClear?: () => void;
   defaultLat?: number | null;
   defaultLng?: number | null;
   defaultRadiusMeters?: number | null;
@@ -38,13 +40,11 @@ export default function LocationPicker({
   const [pos, setPos] = useState<[number, number] | null>(
     savedPoint ? [savedPoint.lat, savedPoint.lng] : null,
   );
-  const [miles, setMiles] = useState<number>(
-    savedPoint && defaultRadiusMeters
-      ? Math.round(defaultRadiusMeters / 1609.34)
-      : 0
-  );
+  // Keep saved meters until the seller moves the whole-mile slider.
+  const [meters, setMeters] = useState<number>(savedPoint ? defaultRadiusMeters ?? 0 : 0);
+  const miles = meters > 0 ? Math.max(1, Math.round(meters / 1609.34)) : 0;
+  const savedBetweenSteps = meters > 0 && meters !== Math.round(miles * 1609.34);
   const [mapUnavailable, setMapUnavailable] = useState(false);
-  const meters = miles > 0 ? Math.round(miles * 1609.34) : 0;
 
   const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -201,6 +201,12 @@ export default function LocationPicker({
   return (
     <div ref={rootRef} className="space-y-2">
       <SellerLocationSearch
+        onRemovePin={pos ? () => {
+          setPos(null);
+          setMeters(0);
+          onLocationClear?.();
+          notifyFormDraftChange(rootRef.current);
+        } : undefined}
         onSelect={(location) => {
           setPos([location.lat, location.lng]);
           onLocationChange?.(location.lat, location.lng);
@@ -247,10 +253,11 @@ export default function LocationPicker({
             max={5}
             step={1}
             value={miles}
+            aria-valuetext={savedBetweenSteps ? `${meters} meters` : undefined}
             disabled={pos === null}
             onChange={(e) => {
               const v = parseInt(e.target.value) || 0;
-              setMiles(v);
+              setMeters(Math.round(v * 1609.34));
               onMilesChange?.(v);
             }}
             className="w-full accent-[#2C1F1A] disabled:cursor-not-allowed disabled:opacity-40"
@@ -260,7 +267,9 @@ export default function LocationPicker({
               ? "Set a location before choosing a privacy radius"
               : miles === 0
               ? "Saved point (public display stays approximate unless you separately opt in below)"
-              : `${miles} mi private area`}
+              : savedBetweenSteps
+                ? `${meters} m private area`
+                : `${miles} mi private area`}
           </div>
         </div>
       </div>

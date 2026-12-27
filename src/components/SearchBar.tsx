@@ -10,6 +10,7 @@ import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import { canSuggest, readSuggestionJson } from "@/lib/searchSuggestionState";
 import { areaChoices, areaRequest, publicAreas, selectedAreaHref, type Area } from "@/lib/searchAreas";
+import { CATEGORY_LABELS } from "@/lib/categories";
 import { isPublicCatalogTagCandidate } from "@/lib/listingPublicCatalogFilter";
 import {
   clearRecentSearches,
@@ -82,23 +83,28 @@ function browseSearchUrl(query: string): string {
 // Keep constraints visible in both the menu and recent searches. Only use
 // Enter's explicit filters, never the Smart row's inferred category or the
 // previous Browse page's filters.
-function phraseOption(phrase: string, filters: URLSearchParams | null): SearchOption {
-  const row = { kind: "tag", key: "phrase:" + phrase, section: "Suggestions", label: phrase } as const;
-  if (!filters) return row;
-  const params = new URLSearchParams(filters);
-  params.set("q", phrase);
+function filteredLabel(label: string, params: URLSearchParams): string {
   const min = params.get("min");
   const max = params.get("max");
   const type = params.get("type");
   const price = min && max ? `$${min}–$${max}` : max ? `up to $${max}` : "";
   const availability = type === "IN_STOCK" ? "in stock" : type === "MADE_TO_ORDER" ? "made to order" : "";
-  const label = [phrase, price, availability].filter(Boolean).join(" ");
-  return { ...row, label, href: `/browse?${params}` };
+  return [label, price, availability].filter(Boolean).join(" ");
 }
 
-function browseCategoryUrl(category: string): string {
-  const params = new URLSearchParams({ category });
-  return `/browse?${params.toString()}`;
+function phraseOption(phrase: string, filters: URLSearchParams | null): SearchOption {
+  const row = { kind: "tag", key: "phrase:" + phrase, section: "Suggestions", label: phrase } as const;
+  if (!filters) return row;
+  const params = new URLSearchParams(filters);
+  params.set("q", phrase);
+  return { ...row, label: filteredLabel(phrase, params), href: `/browse?${params}` };
+}
+
+function browseCategoryUrl(category: string, filters: URLSearchParams | null): string {
+  const params = new URLSearchParams(filters ?? {});
+  params.delete("q");
+  params.set("category", category);
+  return `/browse?${params}`;
 }
 
 function blogPostPath(slug: string): string {
@@ -230,6 +236,7 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
 
 function searchOptionLabel(option: SearchOption): string | undefined {
   if (option.kind === "tag") return `Search for ${humanizeSearchTag(option.label)}`;
+  if (option.kind === "category") return `Browse ${option.label}`;
   if (option.kind !== "item") return undefined;
   const { item } = option;
   if (item.type === "maker") return `View maker ${item.label}`;
@@ -293,7 +300,7 @@ function SearchOptionContent({ option, query }: { option: SearchOption; query: s
       return (
         <>
           <Grid size={14} className="shrink-0 text-neutral-500" />
-          <span className="min-w-0 truncate"><HighlightedText text={option.label} query={query} /></span>
+          <span className="min-w-0 break-words"><HighlightedText text={option.label} query={query} /></span>
         </>
       );
     case "blog":
@@ -794,7 +801,25 @@ export default function SearchBar({
       phrases[index < 0 ? Math.min(phrases.length, 3) : index] = picked;
     }
     const phraseRows = phrases.map(label => phraseOption(label, typedFilters));
-    if (!hasCurrentItems) return [...searchRows, ...phraseRows];
+    // The remote category lookup sees the full input, including the budget.
+    // Match the entire remaining prefix locally so no location or other words
+    // are silently discarded. Leave ordinary, unfiltered suggestions alone.
+    let choices = hasCurrentItems ? categories : [];
+    if (typedFilters) {
+      const prefix = typedFilters.get("q")?.toLowerCase();
+      choices = prefix && canSuggest(query) && !areaRequest(prefix, typedFilters)
+        ? Object.entries(CATEGORY_LABELS).filter(([, label]) => label.toLowerCase().startsWith(prefix))
+          .map(([value, label]) => ({ value, label }))
+        : [];
+    }
+    const categoryRows = choices.map(({ value, label }) => ({
+      kind: "category" as const,
+      key: `category:${value}`,
+      section: "Categories" as const,
+      value,
+      label: typedFilters ? filteredLabel(label, typedFilters) : label,
+    }));
+    if (!hasCurrentItems) return [...searchRows, ...phraseRows, ...categoryRows];
 
     // Only an explicit choice opens a shop, even for an exact name.
     const exact = items.filter(item => item.type === "maker" && isExactMakerName(query, item.label));
@@ -818,13 +843,7 @@ export default function SearchBar({
       ...ITEM_SECTION_ORDER.flatMap((type) =>
         items.filter(item => item.type === type && !exact.includes(item)).map(itemRow),
       ),
-      ...categories.map((cat) => ({
-        kind: "category" as const,
-        key: `category:${cat.value}`,
-        section: "Categories" as const,
-        value: cat.value,
-        label: cat.label,
-      })),
+      ...categoryRows,
       ...blogs.map((blog) => ({
         kind: "blog" as const,
         key: `blog:${blog.slug}`,
@@ -1018,7 +1037,7 @@ export default function SearchBar({
       case "category":
         setValue("");
         closeDropdown();
-        pushBrowse(browseCategoryUrl(option.value));
+        pushBrowse(browseCategoryUrl(option.value, typedFilters));
         return;
       case "blog":
         pickBlog(option.slug);

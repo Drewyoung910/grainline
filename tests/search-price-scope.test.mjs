@@ -48,8 +48,17 @@ for (const [term, q] of [
   ["cutting board under $50 each", "cutting board"],
   ["Each sign under $50", "Each sign"],
   ["USD coin holder under $50", "USD coin holder"],
-  ["lamp under $50 USD", "lamp USD"],
-  ["lamp under $50 bucks", "lamp bucks"],
+  ["lamp under $50 USD", "lamp"],
+  ["lamp under $50 bucks", "lamp"],
+  ["lamp under 50 bucks", "lamp"],
+  ["lamp under $50 apiece", "lamp"],
+  ["under 50 dollars walnut tray", "walnut tray"],
+  ["Bucks County sign under $50", "Bucks County sign"],
+  ["under $50 Bucks County sign", "Bucks County sign"],
+  ["under $50 USD coin holder", "USD coin holder"],
+  ["under $50 dollar sign", "dollar sign"],
+  ["under $50 buck carving", "buck carving"],
+  ["lamp under $50 with brass fittings", "lamp with brass fittings"],
   ["shelf under $50 each with brackets", "shelf each with brackets"],
   ["shelf under $50 24 inches wide", "shelf 24 inches wide"],
   ["tray under $50 USD or less", "tray"],
@@ -335,3 +344,40 @@ test("a currency label cannot hide a recurring price or discard product text", (
     }
   }
 });
+
+test("budget-only searches need an explicit currency and keep recurring payments literal", () => {
+  for (const text of ["Under 200 bucks", "under $200 USD", "below 200 dollars"]) {
+    const smart = parseSmartSearch(text);
+    assert.equal(smart?.explicitFilter, true, text);
+    for (const href of [smart.enterHref, smart.href]) {
+      assert.deepEqual(Object.fromEntries(new URL(href, "https://example.test").searchParams), { max: "200" });
+    }
+  }
+  assert.equal(parseSmartSearch("under 200"), null);
+  for (const text of ["200 bucks", "desk under 200 bucks per month", "desk under 200 dollars a day"]) {
+    const smart = parseSmartSearch(text);
+    assert.ok(!smart || !new URL(smart.enterHref, "https://example.test").searchParams.has("max"));
+  }
+});
+
+for (const [text, expected] of [
+  ["ring under 50 dollars each", { q: "ring", max: "50" }],
+  ["Each ring under $50 USD EACH", { q: "Each ring", max: "50" }],
+  ["Bucks County ring under 50 bucks apiece", { q: "Bucks County ring", max: "50" }],
+  ["ring under 49.95 dollars each, in stock", { q: "ring", max: "49.95", type: "IN_STOCK" }],
+  ["ring under $50 each, in stock", { q: "ring", max: "50", type: "IN_STOCK" }],
+  ["ring under 50 USD, made to order", { q: "ring", max: "50", type: "MADE_TO_ORDER" }],
+  ["ring under $50 each, with a stone", { q: "ring each, with a stone", max: "50" }],
+  ["rail under 24 inches wide under 50 dollars each", { q: "rail under 24 inches wide", max: "50" }],
+  ["ring under 50 dollars each month in stock", { q: "ring under 50 dollars each month", type: "IN_STOCK" }],
+  ["under $50 USD coin holder", { q: "USD coin holder", max: "50" }],
+  ["ring under $50 each with a stone", { q: "ring each with a stone", max: "50" }],
+]) {
+  test("separate terminal units from product words on both search paths: " + text, () => {
+    const smart = parseSmartSearch(text);
+    assert.ok(smart?.explicitFilter);
+    for (const href of [smart.enterHref, smart.href]) {
+      assert.deepEqual(Object.fromEntries(new URL(href, "https://example.test").searchParams), expected);
+    }
+  });
+}

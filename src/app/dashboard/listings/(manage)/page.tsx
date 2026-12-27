@@ -1,7 +1,7 @@
 // src/app/dashboard/listings/page.tsx
 import Link from "next/link";
 import { listingEditBlockReason } from "@/lib/listingEditState";
-import { soldListingNeedsRestockControl } from "@/lib/listingActionState";
+import { listingRestockNotice, soldListingNeedsRestockControl } from "@/lib/listingActionState";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
@@ -44,8 +44,12 @@ const STATUS_PILLS: Partial<Record<ListingStatus, { label: string; className: st
   SOLD: { label: "Sold", className: "bg-[#EFEAE0] text-neutral-700" },
 };
 
+function supportsPackageReview(status: string) {
+  return status === "active" || status === "all" || status === "draft";
+}
+
 type ListingsPageProps = {
-  searchParams?: Promise<{ status?: string | string[]; page?: string | string[]; check?: string | string[] }>;
+  searchParams?: Promise<{ status?: string | string[]; page?: string | string[]; setup?: string | string[]; check?: string | string[] }>;
 };
 
 export default async function WorkshopListingsPage({ searchParams }: ListingsPageProps) {
@@ -53,6 +57,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/listings");
   const params = searchParams ? await searchParams : {};
   const filter = parseWorkshopListingFilter(params.status);
+  const reviewingPackages = params.setup === "packages" && supportsPackageReview(filter);
 
   const { me, seller } = await ensureSeller();
 
@@ -80,6 +85,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
   const hrefFor = (status: string, pageNumber = 1) => {
     const query = new URLSearchParams();
     if (status !== "all") query.set("status", status);
+    if (reviewingPackages && supportsPackageReview(status)) query.set("setup", "packages");
     if (pageNumber > 1) query.set("page", String(pageNumber));
     const text = query.toString();
     return text ? `/dashboard/listings?${text}` : "/dashboard/listings";
@@ -106,6 +112,20 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
           </>
         }
       />
+
+      {reviewingPackages && (
+        <section className="rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm">
+          <h2 className="font-medium">Check packages for calculated shipping</h2>
+          <p className="mt-1">
+            Check the weight and size of one packed item on each active listing or draft.
+            Blank fields use your shop defaults.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+            <Link href="/dashboard/seller?section=shipping" className="underline">Shop defaults</Link>
+            <Link href="/dashboard/listings" className="underline">Finish checking packages</Link>
+          </div>
+        </section>
+      )}
 
       {params.check === "saved" && (
         <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -150,13 +170,18 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
           {filterCounts.all === 0 ? (
             <>Nothing listed yet. An empty bench doesn&apos;t sell much.</>
           ) : (
-            <>Nothing here right now. <Link href="/dashboard/listings" className="underline underline-offset-2">See all listings</Link></>
+            <>Nothing here right now. <Link href={hrefFor("all")} className="underline underline-offset-2">See all listings</Link></>
           )}
         </div>
       ) : (
         <ul id="workshop-listings-results" tabIndex={-1} aria-label="Your listings" className="card-section divide-y divide-neutral-100 focus:outline-none">
           {listings.map((l) => {
+            const restockNotice = listingRestockNotice(l, l._count.stockNotifications);
             const thumb = l.photos[0]?.url;
+            const packageSetup = reviewingPackages && (l.status === "DRAFT" || l.status === "ACTIVE")
+              ? l.status === "DRAFT" ? "draft-package" : "packages"
+              : null;
+            const editPath = `/dashboard/listings/${l.id}/edit`;
             // Link target depends on public visibility:
             // ACTIVE/SOLD/SOLD_OUT use the public listing page.
             // DRAFT/HIDDEN/REJECTED/PENDING_REVIEW use the preview page (?preview=1) so the
@@ -204,14 +229,20 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                     </span>
                   </div>
 
+                  {restockNotice && <p className="text-sm text-neutral-600">{restockNotice}</p>}
                   <div role="group" aria-label={`Actions for ${l.title}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
                   <div className="flex flex-wrap gap-2">
                     {/* Only offer Edit when the editor will open: it refuses sold,
                         in-review listings. (Staff-removed ones still show it: this row has no
                         rejection reason to tell them apart.) */}
                     {listingEditBlockReason({ status: l.status, isPrivate: l.isPrivate, rejectionReason: null }) === null && (
-                      <Link href={`/dashboard/listings/${l.id}/edit`} className={DASHBOARD_ACTION_CLASS}>
-                        Edit
+                      <Link
+                        href={packageSetup
+                          ? `${editPath}?setup=${packageSetup}&packagePage=${page}${filter === "all" ? "&from=all" : ""}#package`
+                          : editPath}
+                        className={DASHBOARD_ACTION_CLASS}
+                      >
+                        {packageSetup ? "Check package" : "Edit"}
                       </Link>
                     )}
                     {(l.status === "DRAFT" || l.status === "HIDDEN" || l.status === "PENDING_REVIEW" || l.status === "REJECTED") && (

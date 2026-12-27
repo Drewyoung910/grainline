@@ -7,7 +7,7 @@ import { mirrorStripeChargesEnabled } from "@/lib/stripeWebhookMirror";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { safeRateLimit, stripeConnectRatelimit } from "@/lib/ratelimit";
 import type { Metadata } from "next";
-import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
+import { reviewListingPackages, sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerOnboardingState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
 
 export const metadata: Metadata = {
@@ -85,6 +85,7 @@ export default async function OnboardingPage({
       listingCount={sp._count.listings}
       latestListing={sp.listings[0] ?? null}
       deliveryReady={deliveryReady}
+      reviewPackages={reviewListingPackages(shopSettings)}
     />
   );
 }

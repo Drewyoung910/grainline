@@ -61,6 +61,35 @@ describe("checkout payment method guardrails", () => {
   });
 });
 
+it("Buy Now compares the displayed title before a new session without replacing an existing one", async () => {
+  const path = "src/app/api/cart/checkout/single/route.ts";
+  const title = "Étagère  –  36 inch";
+  const reviewedTitle = "Étagère  –  48 inch";
+  const current = checkoutRouteFixture(path, { listingOverrides: { title } });
+  const changed = await current.post({ reviewedTitle });
+  assert.equal(changed.status, 409);
+  assert.equal((await changed.json()).code, "LISTING_CHANGED");
+  assert.equal(current.state.lockAcquisitions, 0);
+  assert.equal(current.state.reservations, 0);
+  assert.equal(current.state.createCalls, 0);
+  const retry = await current.post({ reviewedTitle: title });
+  assert.equal(retry.status, 200);
+  assert.equal(current.state.lines[0].price_data.product_data.name, title);
+  assert.equal(current.state.createCalls, 1);
+  let previous;
+  const legacy = checkoutRouteFixture(path, {
+    listingOverrides: { title: reviewedTitle }, payloadHash: value => (previous = JSON.stringify(value)),
+  });
+  assert.equal((await legacy.post()).status, 200);
+  const held = checkoutRouteFixture(path, {
+    listingOverrides: { title, stockQuantity: 0 },
+    payloadHash: JSON.stringify, existingLock: { state: "ready", payloadHash: previous, sessionId: "cs_saved", clientSecret: "cs_saved_secret_x" },
+  });
+  const recovered = await held.post({ reviewedTitle });
+  assert.equal((await recovered.json()).reused, true);
+  assert.deepEqual([held.state.lockAcquisitions, held.state.lockReleases, held.state.reservations, held.state.createCalls], [0, 0, 0, 0]);
+});
+
 for (const route of ["checkout/single", "checkout-seller"]) {
   const fixture = (price, offered = true) => checkoutRouteFixture(`src/app/api/cart/${route}/route.ts`, {
     listingOverrides: { seller: { offersGiftWrapping: offered, giftWrappingPriceCents: price } },

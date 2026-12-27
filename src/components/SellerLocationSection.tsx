@@ -27,12 +27,9 @@ export default function SellerLocationSection({
   defaultPublicMapExactConsent,
 }: Props) {
   const initialPoint = sellerLocationPoint(defaultLat, defaultLng);
-  const [miles, setMiles] = useState(
-    initialPoint && defaultRadiusMeters
-      ? Math.round(defaultRadiusMeters / 1609.34)
-      : 0
+  const [hasRadius, setHasRadius] = useState(
+    initialPoint !== null && (defaultRadiusMeters ?? 0) > 0,
   );
-  const hasRadius = miles > 0;
   const initialMapOptIn = Boolean(
     initialPoint && !hasRadius && (defaultPublicMapOptIn ?? false),
   );
@@ -77,12 +74,19 @@ export default function SellerLocationSection({
         defaultLng={defaultLng}
         defaultRadiusMeters={defaultRadiusMeters}
         onMilesChange={(nextMiles) => {
-          setMiles(nextMiles);
+          setHasRadius(nextMiles > 0);
           if (nextMiles > 0) {
             setMapOptIn(false);
             setExactConsent(false);
             setExactBinding(null);
           }
+        }}
+        onLocationClear={() => {
+          setPin(null);
+          setHasRadius(false);
+          setMapOptIn(false);
+          setExactConsent(false);
+          setExactBinding(null);
         }}
         onLocationChange={(lat, lng) => {
           setPin({ lat, lng });

@@ -21,6 +21,7 @@ import { BLOG_TYPE_LABELS, BLOG_TYPE_COLORS } from "@/lib/blog";
 import { ChevronRight, Instagram, Facebook, Pinterest, TikTok, Globe, CustomWork, MapPin } from "@/components/icons";
 import GuildBadge from "@/components/GuildBadge";
 import FoundingMakerBadge from "@/components/FoundingMakerBadge";
+import PublicShareButton from "@/components/PublicShareButton";
 import FollowButton from "@/components/FollowButton";
 import BlockReportButton from "@/components/BlockReportButton";
 import { getBlockedUserIdsFor } from "@/lib/blocks";
@@ -190,6 +191,8 @@ async function SellerPublicContent({
     ? await sellerPublicLocation(meId, seller.id, null)
     : null;
 
+  // For owners, reuse the visitor-visible profile cached for metadata.
+  const publicShop = isOwner ? await getSellerProfileForPublicPage(null, seller.id) : seller;
   const cityState = formatCityState(seller.city, seller.state);
   const nowMs = Date.now();
 
@@ -523,6 +526,10 @@ async function SellerPublicContent({
                   )
                 )}
               </>
+            )}
+
+            {publicShop?.acceptingNewOrders && !publicShop.vacationMode && (
+              <PublicShareButton label="Share maker" url={`https://thegrainline.com${publicSellerPath(publicShop.id, publicShop.displayName)}`} />
             )}
 
             {socialLinks.length > 0 && (

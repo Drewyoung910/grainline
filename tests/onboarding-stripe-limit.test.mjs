@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-async function renderOnboarding({ allowed, localChargesEnabled = false, fail = false, version = "v2", accountId = "acct_1", matched = true, sellerId = "seller-1" }) {
+async function renderOnboarding({ shop, allowed, localChargesEnabled = false, fail = false, version = "v2", accountId = "acct_1", matched = true, sellerId = "seller-1" }) {
   let stripeCalls = 0;
   const rateLimitKeys = [];
   const page = loadWithStubs("src/app/dashboard/onboarding/page.tsx", {
@@ -20,7 +20,7 @@ async function renderOnboarding({ allowed, localChargesEnabled = false, fail = f
         _count: { listings: 0 },
         listings: [],
       }),
-      sellerOwnerShopSettingsState: async () => ({ allowLocalPickup: true, shippingFlatRateCents: null }),
+      sellerOwnerShopSettingsState: async () => shop ?? { allowLocalPickup: true, shippingFlatRateCents: null },
     },
     "@/lib/sellerDeliveryReadiness": delivery,
     "@/lib/stripeConnectV2State": versions,
@@ -94,7 +94,12 @@ test("the final setup summary separates saved drafts, payment readiness and deli
     latestListing: status ? { id: "chair", title: "Chair", status } : null, chargesEnabled: true,
     deliveryReady: true, ...overrides,
   }));
+  assert.match(show("DRAFT", { reviewPackages: true }), /href="\/dashboard\/listings\/chair\/edit\?setup=draft-package#package"/);
+  assert.match(show("ACTIVE", { reviewPackages: true }), /href="\/dashboard\/listings\?status=active&amp;setup=packages"/);
+  assert.match(show("DRAFT", { listingCount: 2, reviewPackages: true }), /href="\/dashboard\/listings\?setup=packages"/);
+  assert.doesNotMatch(show("SOLD", { reviewPackages: true }), /Check (draft|listing) package/);
   const draft = show("DRAFT");
+  assert.doesNotMatch(draft, /#package/);
   assert.doesNotMatch(draft, /Your shop is ready|First listing created/);
   assert.match(draft, /Latest draft: Chair/);
   assert.match(draft, /href="\/dashboard\/listings\/chair\/edit"/);
@@ -159,4 +164,14 @@ test("a stale Stripe reply cannot confirm a different shop", async () => {
     assert.equal(props.chargesEnabled, false);
     assert.equal(props.refreshUnavailable, true);
   }
+});
+
+test("package setup offers a review for live rates with backup without sharing the origin", async () => {
+  const shop = { shipFromLine1: "1 Private St", shippingFlatRateCents: 800, useCalculatedShipping: true };
+  const { props } = await renderOnboarding({ allowed: false, shop });
+  assert.equal(props.reviewPackages, true);
+  assert.equal(props.deliveryReady, true);
+  assert.doesNotMatch(JSON.stringify(props), /Private St/);
+  const flat = await renderOnboarding({ allowed: false, shop: { ...shop, useCalculatedShipping: false } });
+  assert.equal(flat.props.reviewPackages, false);
 });

@@ -35,6 +35,7 @@ interface Props {
   latestListing: { id: string; title: string; status: string } | null;
   /** Owner delivery configuration. Individual packages and carrier rates can still be unavailable. */
   deliveryReady: boolean;
+  reviewPackages: boolean;
 }
 
 const TOTAL_STEPS = 5;
@@ -58,6 +59,7 @@ export default function OnboardingWizard({
   stripeReturn = false,
   listingCount,
   deliveryReady,
+  reviewPackages,
   latestListing,
 }: Props) {
   const router = useRouter();
@@ -98,6 +100,11 @@ export default function OnboardingWizard({
   const stateCode = normalizeUsState(state);
   const hasListing = listingCount > 0;
   const latestIsDraft = latestListing?.status === "DRAFT";
+  const packageHref = listingCount > 1
+    ? "/dashboard/listings?setup=packages"
+    : latestListing?.status === "DRAFT"
+      ? `/dashboard/listings/${latestListing.id}/edit?setup=draft-package#package`
+      : latestListing?.status === "ACTIVE" ? "/dashboard/listings?status=active&setup=packages" : null;
   const stripeReady = hasStripeAccount && chargesEnabled;
   const canComplete = stripeReady && listingCount > 0 && deliveryReady;
   const latestListingTitle = latestListing?.title?.trim() || "Your latest listing";
@@ -514,7 +521,9 @@ export default function OnboardingWizard({
                 </p>
                 <p className="mt-0.5 text-neutral-600">
                   {deliveryReady
-                    ? "For live rates, check the packed weight and dimensions on each listing or set package defaults in Shop settings."
+                    ? reviewPackages
+                      ? "For live rates, check the packed weight and dimensions on each listing or set package defaults in Shop settings."
+                      : "You can change shipping and pickup in Shop settings."
                     : "Choose a flat rate or local pickup. For live rates, add a ship-from address and the packed weight and dimensions in shop settings or on each piece."}
                 </p>
               </div>
@@ -820,6 +829,11 @@ export default function OnboardingWizard({
                   {deliveryReady
                     ? "Delivery method selected"
                     : "Choose a flat rate or pickup, or check your ship-from address and package details."}
+                  {reviewPackages && hasListing && packageHref && (
+                    <Link href={packageHref} prefetch={false} className="mt-1 block font-medium underline underline-offset-4">
+                      {listingCount === 1 && latestIsDraft ? "Check draft package" : "Check listing packages"}
+                    </Link>
+                  )}
                 </span>
                 <Link href="/dashboard/seller?section=shipping&from=setup" className="btn btn-secondary btn-sm shrink-0">
                   {deliveryReady ? "View" : "Set up"}

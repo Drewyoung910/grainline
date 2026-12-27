@@ -226,65 +226,86 @@ test("recropping holds the form from loading through editing and releases it on 
 
 function noteFixture(confirmClear = true) {
   const state = createHookRuntime();
-  let tree, pending = false, done, respond;
+  let tree, respond, dirty;
   const sent = [], prompts = [];
-  function useTransition() {
-    return [pending, async action => {
-      pending = true;
-      render();
-      done = action().finally(() => { pending = false; render(); });
-    }];
-  }
   const Form = compileComponent("src/components/SellerNotesForm.tsx", {
-    react: { ...state.react, useTransition }, "react/jsx-runtime": jsxRuntime,
+    react: { ...state.react, useTransition: () => [false, (fn) => fn()] },
+    "react/jsx-runtime": jsxRuntime,
+    "@/hooks/useUnsavedChangesGuard": {
+      useUnsavedChangesGuard(options) {
+        dirty = options.isDirty;
+        return { armHistoryGuard() {} };
+      },
+    },
   }, {
     window: { confirm(message) { prompts.push(message); return confirmClear; } },
     fetch: (_url, options) => {
       sent.push(JSON.parse(options.body));
-      return new Promise(resolve => { respond = resolve; });
+      return new Promise((resolve, reject) => {
+        respond = value => value instanceof Error ? reject(value) : resolve(value);
+      });
     },
     setTimeout() {},
   });
   function render() {
     state.beginRender(render);
-    tree = Form({ orderId: "sample", initialNotes: "Existing packaging note" });
+    tree = Form({ orderId: "sample", initialNotes: "Existing packaging note", initialVersion: "a".repeat(64) });
   }
   render();
   return {
     sent, prompts,
     get input() { return tree.props.children[1].props; },
     get buttons() { return tree.props.children[2].props.children; },
+    get message() { return this.buttons.find(child => child?.props?.role === "status"); },
+    get link() { return this.buttons.find(child => child?.type === "a"); },
+    get dirty() { return dirty?.(); },
     type(value) {
       if (!this.input.disabled && !this.input.readOnly) this.input.onChange({ target: { value } });
     },
-    async finish(ok) {
-      respond({ ok, json: () => ({ error: "Unable to save." }) });
-      await done;
+    async finish(response) {
+      respond(response);
+      await new Promise(resolve => setImmediate(resolve));
     },
   };
+}
+
+function noteReceipt(sellerNotes, overrides = {}) {
+  return Response.json({ ok: true, orderId: "sample", action: "edit_notes", notesVersion: "b".repeat(64), sellerNotes, ...overrides });
 }
 
 test("clearing saved order notes keeps the separate unsaved draft", async () => {
   const f = noteFixture();
   f.type("Do not bend");
   f.buttons[1].props.onClick();
-  assert.deepEqual(f.sent, [{ action: "update_notes", sellerNotes: null }]);
-  await f.finish(true);
+  assert.deepEqual(f.sent, [{ action: "edit_notes", noteEntry: null, notesVersion: "a".repeat(64) }]);
+  await f.finish(noteReceipt(null));
   assert.equal(f.input.value, "Do not bend");
+  assert.equal(f.dirty, true);
   assert.match(f.prompts[0], /saved seller notes/i);
-  assert.match(f.buttons[2].props.children, /cleared/i);
+  assert.match(f.message.props.children, /cleared/i);
   assert.equal(f.buttons[0].props.disabled, false);
+  f.buttons[0].props.onClick();
+  assert.equal(f.sent[1].notesVersion, "b".repeat(64));
+  await f.finish(noteReceipt("Do not bend", { notesVersion: "c".repeat(64) }));
+  assert.equal(f.input.value, "");
+  assert.equal(f.dirty, false);
 });
 
 test("an add response never erases text entered while it was pending", async () => {
   const f = noteFixture();
   f.type("Label the box");
-  f.buttons[0].props.onClick();
-  assert.match(f.sent[0].sellerNotes, /Label the box$/);
+  const add = f.buttons[0].props.onClick;
+  add();
+  assert.match(f.sent[0].noteEntry, /Label the box$/);
+  assert.doesNotMatch(f.sent[0].noteEntry, /Existing packaging note/);
+  assert.equal(f.input.readOnly, true);
   f.type("Mark fragile too");
-  const accepted = f.input.value === "Mark fragile too";
-  await f.finish(true);
-  assert.equal(f.input.value, accepted ? "Mark fragile too" : "");
+  add();
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.input.value, "Label the box");
+  await f.finish(noteReceipt("Existing packaging note\n\nLabel the box"));
+  assert.equal(f.input.value, "");
+  assert.equal(f.message.props.children, "Note added");
   assert.equal(Boolean(f.input.readOnly), false);
 });
 
@@ -294,7 +315,50 @@ test("cancelled clear and refused writes preserve the unsaved text", async () =>
   f.buttons[1].props.onClick();
   assert.deepEqual(f.sent, []);
   f.buttons[0].props.onClick();
-  await f.finish(false);
+  await f.finish(Response.json({ error: "Unable to save." }, { status: 400 }));
   assert.equal(f.input.value, "Ask before packing");
   assert.equal(f.buttons[0].props.disabled, false);
+  assert.equal(f.dirty, true);
+});
+
+test("stale or ambiguous changes keep the draft for comparison and never retry automatically", async () => {
+  for (const response of [
+    Response.json({ error: "Copy your draft and reload." }, { status: 409 }),
+    Response.json({}, { status: 500 }),
+    new Error("offline"),
+    Response.redirect("https://example.test/sign-in", 303),
+    new Response("<html>Sign in</html>"),
+    noteReceipt("updated", { notesVersion: "a".repeat(64) }),
+    noteReceipt("updated", { orderId: "other" }),
+    noteReceipt(null),
+  ]) {
+    const f = noteFixture();
+    f.type("Keep my draft");
+    const add = f.buttons[0].props.onClick;
+    add();
+    await f.finish(response);
+    assert.equal(f.input.value, "Keep my draft");
+    assert.equal(f.input.readOnly, true);
+    assert.equal(f.message, undefined);
+    assert.equal(f.link.props.href, "/dashboard/sales/sample#seller-notes");
+    assert.equal(f.link.props.target, "_blank");
+    assert.equal(f.dirty, true);
+    add();
+    assert.equal(f.sent.length, 1);
+  }
+});
+
+test("an explicitly aborted note save stays editable, with no automatic client replay", async () => {
+  const f = noteFixture();
+  f.type("Keep upright");
+  f.buttons[0].props.onClick();
+  await f.finish(Response.json({ error: "Try again.", code: "NOTES_BUSY" }, { status: 409 }));
+  assert.equal(f.input.value, "Keep upright");
+  assert.equal(f.dirty, true);
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.buttons[0].props.disabled, false);
+  f.buttons[0].props.onClick();
+  assert.equal(f.sent[1].notesVersion, f.sent[0].notesVersion);
+  await f.finish(noteReceipt("Existing packaging note\n\nKeep upright"));
+  assert.equal(f.input.value, "");
 });

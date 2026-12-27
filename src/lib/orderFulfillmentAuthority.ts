@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { getPrismaRawSqlState } from "./prismaRawSqlError.ts";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
@@ -55,6 +57,9 @@ export type BuyerReceiptAuthorityResult =
     };
 
 export type SellerNotesAuthorityResult =
+  | { outcome: "stale" }
+  | { outcome: "busy" }
+  | { outcome: "too_long" }
   | { outcome: "unauthorized" }
   | { outcome: "conflict"; reason: OrderFulfillmentConflictReason }
   | {
@@ -62,6 +67,8 @@ export type SellerNotesAuthorityResult =
       orderId: string;
       auditLogId: string;
       hasNotes: boolean;
+      sellerNotes: string | null;
+      notesVersion: string;
     };
 
 function normalizedOrderId(value: string) {
@@ -245,20 +252,74 @@ export async function confirmBuyerOrderReceipt(
   };
 }
 
+// An edit precondition, never an authorization credential. Bind the exact
+// persisted text (including whitespace) to this order.
+export function sellerNotesVersion(orderId: string, notes: string | null) {
+  return createHash("sha256").update(JSON.stringify([orderId, notes])).digest("hex");
+}
+
 export async function updateSellerOrderNotes(
-  input: { actorUserId: string; orderId: string; sellerNotes: string | null },
-  client: OrderFulfillmentClient = prisma,
+  input: { actorUserId: string; orderId: string; sellerNotes: string | null; notesVersion: string },
+  client: Pick<typeof prisma, "$transaction"> = prisma,
 ): Promise<SellerNotesAuthorityResult> {
   const actorUserId = normalizeDbUserContextUserId(input.actorUserId);
   const orderId = normalizedOrderId(input.orderId);
-  if (input.sellerNotes !== null && input.sellerNotes.length > 2000) {
-    throw new TypeError("Order seller notes are too long");
+  function attempt() {
+    // Both authority calls must share the same snapshot. The writer locks
+    // Order FOR UPDATE, so a concurrent change aborts instead of overwriting.
+    return client.$transaction(async (tx): Promise<SellerNotesAuthorityResult> => {
+      const rows = await tx.$queryRaw<Array<{
+        order_id: string; seller_notes: string | null; purged: boolean;
+      }>>(Prisma.sql`
+        SELECT order_id, seller_notes, buyer_data_purged_at_epoch_millis IS NOT NULL AS purged
+        FROM public.grainline_order_seller_detail_v5(${actorUserId}::text, ${orderId}::text)
+      `);
+      if (!rows.length) return { outcome: "unauthorized" };
+      const current = rows[0];
+      if (rows.length !== 1 || current.order_id !== orderId || typeof current.purged !== "boolean" ||
+          (current.seller_notes !== null && typeof current.seller_notes !== "string")) {
+        throw new TypeError("Invalid seller note snapshot");
+      }
+      if (current.purged) return { outcome: "conflict", reason: "buyer_data_purged" };
+      if (sellerNotesVersion(orderId, current.seller_notes) !== input.notesVersion) {
+        return { outcome: "stale" };
+      }
+      // Sanitize the new entry only. Reprocessing previously saved notes
+      // can mutate their contents when new text is appended.
+      const sellerNotes = input.sellerNotes === null
+        ? null
+        : current.seller_notes ? current.seller_notes + "\n\n" + input.sellerNotes : input.sellerNotes;
+      if (sellerNotes !== null && Array.from(sellerNotes).length > 2000) return { outcome: "too_long" };
+      return writeSellerNotes(tx, actorUserId, orderId, sellerNotes);
+    }, { isolationLevel: "RepeatableRead" });
   }
+
+  for (let retries = 0; ; retries++) {
+    try {
+      return await attempt();
+    } catch (error) {
+      // A different field on this order can also abort a snapshot. Retry
+      // only a confirmed rollback, including access, purge and version checks.
+      if (getPrismaRawSqlState(error) === "40001") {
+        if (retries === 0) continue;
+        return { outcome: "busy" };
+      }
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+        return { outcome: "busy" };
+      }
+      throw error;
+    }
+  }
+}
+
+async function writeSellerNotes(
+  client: OrderFulfillmentClient, actorUserId: string, orderId: string, sellerNotes: string | null,
+): Promise<SellerNotesAuthorityResult> {
   const rows = await client.$queryRaw<Array<{ result: unknown }>>(Prisma.sql`
     SELECT public.grainline_order_seller_notes_update(
       ${actorUserId}::text,
       ${orderId}::text,
-      ${input.sellerNotes}::text
+      ${sellerNotes}::text
     ) AS result
   `);
   if (rows.length !== 1) {
@@ -266,7 +327,7 @@ export async function updateSellerOrderNotes(
   }
   const base = baseResult(rows[0].result, "Order seller-note update");
   if (base.outcome !== "changed") return base;
-  if (typeof base.hasNotes !== "boolean" || base.hasNotes !== (input.sellerNotes !== null)) {
+  if (typeof base.hasNotes !== "boolean" || base.hasNotes !== (sellerNotes !== null)) {
     throw new TypeError("Order seller-note update changed note presence");
   }
   return {
@@ -274,5 +335,7 @@ export async function updateSellerOrderNotes(
     orderId: requireIdentity(base, orderId, "Order seller-note update"),
     auditLogId: requireString(base.auditLogId, "Order seller-note audit id", AUDIT_ID_MAX_LENGTH),
     hasNotes: base.hasNotes,
+    sellerNotes,
+    notesVersion: sellerNotesVersion(orderId, sellerNotes),
   };
 }

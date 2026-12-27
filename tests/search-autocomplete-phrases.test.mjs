@@ -78,3 +78,12 @@ test("visible phrases require a contiguous product and suppress unsupported deta
   );
   assert.equal(sample(many).split("|").length, 32);
 });
+
+test("visible stand and booth listings suggest the product without pulling in accessories", () => {
+  const sample = (...titles) => pageSearchPhrases(titles.map((title, i) => ({ id: String(i), title })));
+  const choices = sample("Laptop stand for desk", "Fluted DJ Booth with Equipment Shelf and Cable Tray").split("|");
+  assert.deepEqual(choices, ["dj booth", "laptop stand"]);
+  assert.deepEqual(phraseCompletions("lap", choices), ["laptop stand"]);
+  assert.deepEqual(phraseCompletions("booth", choices), ["dj booth"]);
+  assert.equal(sample("Laptop stand brackets", "Covers for DJ booth", "Laptop bag for stand", "DJ controller for booth"), "bag");
+});

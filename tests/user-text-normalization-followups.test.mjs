@@ -41,7 +41,9 @@ describe("user text normalization followups", () => {
     assert.match(sellerCheckout, /const giftNote = body\.giftNote \? truncateText\(sanitizeText\(body\.giftNote\), 200\) : ""/);
     assert.match(singleCheckout, /giftNote: body\.giftNote \? truncateText\(sanitizeText\(body\.giftNote\), 200\) : ""/);
     assert.match(report, /const details = body\.details \? truncateText\(sanitizeText\(body\.details\), 500\) \|\| null : null/);
-    assert.match(fulfillment, /truncateText\(sanitizeText\(payload\.sellerNotes\), 2000\) \|\| null/);
+    assert.match(fulfillment, /payload\.noteEntry === null \? null : sanitizeText\(normalizeFormLineBreaks\(payload\.noteEntry\)\)/);
+    assert.match(fulfillment, /Array\.from\(sellerNotes\)\.length > 2000/);
+    assert.doesNotMatch(fulfillment, /truncateText\(sanitizeText\(payload\./);
     assert.match(fulfillment, /updateSellerOrderNotes\(\{[\s\S]*sellerNotes,/);
     assert.match(audit, /export function sanitizeAdminAuditReason/);
     assert.match(audit, /truncateText\(sanitizeText\(reason\), 500\) \|\| null/);

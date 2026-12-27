@@ -444,6 +444,8 @@ describe("buyer order detail refund presentation (#1257)", () => {
       `const __result = (${guidance});`,
       {
         deliveryInFuture: true,
+        isTerminal: false,
+        caseWindowClosedAt: null,
         hasRefund,
         messageHref: "/messages/convo_1",
         order: {

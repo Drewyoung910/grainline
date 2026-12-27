@@ -1,3 +1,4 @@
+import { reviewedCartSchema, cartReviewChanged } from "../../src/lib/cartPriceReviewState.ts";
 import * as checkoutAmounts from "../../src/lib/checkoutAmounts.ts";
 import { loadWithStubs } from "./load-with-stubs.mjs";
 import * as addressFields from "../../src/lib/addressFields.ts";
@@ -126,7 +127,7 @@ export function checkoutRouteFixture(path, {
         }],
       }),
     },
-    "@/lib/cartPriceReviewState": { cartPriceReviewState: () => null },
+    "@/lib/cartPriceReviewState": { cartPriceReviewState: () => null, reviewedCartSchema, cartReviewChanged },
     "@/lib/sellerOrderState": { sellerOrderBlockReason: () => null, sellerOrderBlockMessage: () => "" },
     "@/lib/checkoutBlockState": { checkoutPairIsBlocked: async () => false, CHECKOUT_PAIR_UNAVAILABLE_MESSAGE: "" },
     "@/lib/sellerCheckoutPrivateAccess": {

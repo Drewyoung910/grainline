@@ -3,6 +3,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
 import * as workshop from "../src/lib/workshopQueue.ts";
 import * as money from "../src/lib/money.ts";
 import * as totals from "../src/lib/orderTotals.ts";
@@ -19,7 +20,7 @@ const event = (amountCents, status = "succeeded") => ({ amountCents, status, cur
 
 async function show(rows, refunds = new Map(), {
   fail = false, openCases = 0, readCases = () => openCases,
-  chargesEnabled = true, onboardingComplete = true, draftOnly = false,
+  chargesEnabled = true, onboardingComplete = true, draftOnly = false, shop = { allowLocalPickup: true },
 } = {}) {
   const count = [];
   const data = loadWithStubs("src/lib/workshopData.ts", {
@@ -49,12 +50,12 @@ async function show(rows, refunds = new Map(), {
     "@/lib/sellerOwnerPrivateAccess": {
       sellerOwnerPrivateState: async () => ({ onboardingComplete }),
       sellerOwnerProfileEditorState: async () => ({ acceptingNewOrders: true }),
-      sellerOwnerShopSettingsState: async () => ({}),
+      sellerOwnerShopSettingsState: async () => shop,
     },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerDashboardState: async () => ({
       sellerProfileId: "shop", chargesEnabled, vacationMode: false,
     }) },
-    "@/lib/sellerDeliveryReadiness": { sellerDeliveryReady: () => true },
+    "@/lib/sellerDeliveryReadiness": delivery,
     "@/lib/stripeConnectV2State": { hasSupportedStripeLink: () => true },
     "@/lib/caseSellerAggregateAuthority": { getCaseSellerActiveCount: readCases },
     "@/lib/conversationMessageAuthority": { countActorUnreadMessages: () => 0 },
@@ -136,6 +137,24 @@ test("Workshop preserves pending partial work, full holds, the newest 50 limit a
   assert.doesNotMatch(down.html, /All caught up|No orders yet/);
 });
 
+test("Workshop offers the To ship filter alongside all Sales only for a capped queue", async () => {
+  const completed = Array.from({ length: 50 }, (_, i) => row({ id: "done-" + i, fulfillmentStatus: "DELIVERED" }));
+  const shortcut = 'href="/dashboard/sales?tab=to-ship"';
+  const older = await show(completed);
+  assert.match(older.attention, /Check your older orders/);
+  const mixed = await show([row(), ...completed.slice(1)], new Map(), { openCases: 1 });
+  assert.match(mixed.attention, /href="\/dashboard\/sales\/order-one"/);
+  for (const { attention } of [older, mixed]) {
+    assert.match(attention, /href="\/dashboard\/sales"/);
+    assert.equal(attention.split(shortcut).length - 1, 1);
+    assert.match(attention, /To ship when available/);
+    assert.match(attention, /Check payment and holds before shipping or pickup/);
+  }
+  assert.ok(!(await show(completed.slice(1))).html.includes(shortcut));
+  assert.ok(!(await one(row())).html.includes(shortcut));
+  assert.ok(!(await show([], new Map(), { fail: true })).html.includes(shortcut));
+});
+
 test("a truncated preview cannot establish that a postage-sized refund returned the whole order", async () => {
   const { recent } = await one(row({ itemCount: 6, itemsSubtotalCents: 0 }), event(200));
   assert.match(recent, /See details/);
@@ -215,4 +234,12 @@ test("Workshop directs a maker with a draft to setup before suggesting publicati
   const disconnected = await show([], new Map(), { ...setup, onboardingComplete: true });
   assert.match(disconnected.attention, /Connect payouts to go live/);
   assert.doesNotMatch(disconnected.attention, /Publish a draft|Continue setup/);
+});
+
+test("package review is available from the open Workshop for carrier quotes, including with a flat backup", async () => {
+  const shop = { useCalculatedShipping: true, shippingFlatRateCents: 900 };
+  const display = async data => (await show([], new Map(), { shop: data })).html;
+  assert.match(await display(shop), /status=active&amp;setup=packages/);
+  assert.doesNotMatch(await display({ ...shop, useCalculatedShipping: false }), /setup=packages/);
+  assert.doesNotMatch(await display(null), /setup=packages/);
 });

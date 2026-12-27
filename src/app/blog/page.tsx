@@ -33,6 +33,8 @@ import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 const BLOG_TITLE = "Stories from the Workshop";
 const BLOG_DESCRIPTION = "Spotlights, gift guides, build stories, and woodworking education from the Grainline community.";
 const BLOG_URL = "https://thegrainline.com/blog";
+const BLOG_FEED_URL = "https://thegrainline.com/api/blog?format=rss";
+const BLOG_ALTERNATES = { canonical: BLOG_URL, types: { "application/rss+xml": BLOG_FEED_URL } };
 const BLOG_SEARCH_QUERY_MAX_CHARS = 200;
 const BLOG_TAG_MAX_CHARS = 50;
 const BLOG_TAG_FILTER_MAX_COUNT = 10;
@@ -41,7 +43,7 @@ const BLOG_AUTHOR_FILTER_MAX_CHARS = 50;
 export const metadata: Metadata = staticPublicPageMetadata({
   title: BLOG_TITLE,
   description: BLOG_DESCRIPTION,
-  alternates: { canonical: BLOG_URL },
+  alternates: BLOG_ALTERNATES,
 });
 
 const TYPE_TABS: Array<{ label: string; value: string }> = [
@@ -593,6 +595,11 @@ async function BlogIndexPageContent({
 
       {/* Newsletter */}
       <NewsletterSignup />
+      <p className="mt-4 text-center text-sm">
+        <a href={BLOG_FEED_URL} type="application/rss+xml" className="inline-flex min-h-11 items-center underline underline-offset-4">
+          RSS feed for all stories
+        </a>
+      </p>
     </main>
   );
 }

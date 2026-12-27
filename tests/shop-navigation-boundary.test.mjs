@@ -12,6 +12,8 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 async function renderShop(query, {
   owner = false,
+  visible = true,
+  vacationMode = false,
   routeId = "oak",
   total = 0,
   categoryCounts = [],
@@ -51,11 +53,12 @@ async function renderShop(query, {
       publicSellerShopPath: id => `/seller/${id}/shop`,
     },
     "@/lib/sellerProfilePublicAccess": {
-      sellerPublicProfile: async () => ({
+      sellerPublicProfile: async viewer => !viewer && !visible ? null : ({
         id: "oak",
         displayName: "Oak",
-        viewerIsOwner: owner,
-        vacationMode: false,
+        viewerIsOwner: !!viewer,
+        acceptingNewOrders: true,
+        vacationMode,
         guildLevel: "NONE",
         isFoundingMaker: false,
       }),
@@ -81,6 +84,7 @@ async function renderShop(query, {
     "@/components/ListingCard": { default: () => null },
     "@/components/GuildBadge": { default: () => null },
     "@/components/FoundingMakerBadge": { default: () => null },
+    "@/components/PublicShareButton": { default: ({ url }) => createElement("span", { "data-share": url }) },
     "@/components/FollowButton": { default: () => null },
     "@/components/LocalDate": { default: () => null },
     "@/components/ScrollFadeRow": { default: ({ children }) => children },
@@ -249,4 +253,14 @@ test("a public-only tag restriction keeps the clear link and the owner's separat
     assert.match(valid.html, /No pieces match these filters/);
     assert.deepEqual(valid.publicReads.map(r => r.tag), [tag, tag]);
   }
+});
+
+test("canonical shop shares the whole public shop without filters or owner inventory state", async () => {
+  const query = { tag: "oak", sort: "price_desc", page: "2" };
+  const expected = /data-share="https:\/\/thegrainline\.com\/seller\/oak\/shop"/;
+  assert.match((await renderShop(query)).html, expected);
+  assert.match((await renderShop(query, { owner: true })).html, expected);
+  assert.doesNotMatch((await renderShop(query, { owner: true, visible: false })).html, /data-share/);
+  assert.doesNotMatch((await renderShop({ status: "DRAFT" }, { owner: true })).html, /data-share/);
+  assert.doesNotMatch((await renderShop(query, { vacationMode: true })).html, /data-share/);
 });

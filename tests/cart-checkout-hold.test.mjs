@@ -1,3 +1,4 @@
+import * as cartStorage from "../src/lib/cartSessionStorage.ts";
 import * as rollbackConcurrency from "../src/lib/concurrency.ts";
 import * as checkoutRequest from "../src/lib/checkoutRequest.ts";
 import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
@@ -696,6 +697,7 @@ test("a complete-but-unpaid checkout becomes a non-cancellable processing hold",
         shippingAddress: null,
         clientSecrets: [],
         completedSessionIds: [],
+        checkoutSource: "active",
         processingSessions: [
           { sellerId: "seller", sessionId: "cs_processing" },
         ],
@@ -1493,6 +1495,7 @@ test("a finished checkout replaces the payment step, so Back can leave the recei
     setStep() {},
     setHeldCheckout() {},
     clearCompletedCheckoutSessions() {},
+    heldCheckout: { sessionIds: ["cs_done"], sellerIds: ["seller"] },
     replaceWithCompletedCheckout: (ids) => navigation.push(["receipt", ids]),
     router: {
       push: (url) => navigation.push(["push", url]),
@@ -1918,5 +1921,286 @@ test("a failed status check retires an old form and keeps earlier payments for r
     assert.deepEqual(secrets, [[]]);
     assert.deepEqual(held, [{ sellerIds: [], sessionIds: [], unverified: true }]);
     assert.deepEqual([...scope.completedSessionIds], ["cs_paid"]);
+  }
+});
+
+// Mount the payment-link effect or retry the held checkout against the actual
+// resume handler, with the same fake session reads and identity used above.
+const paidHistory = {
+  sellerId: "prior", sellerUserId: "other", sellerName: "Prior",
+  sessionId: "cs_prior", paymentStatus: "paid", status: "complete", removed: true,
+};
+const ordinary = {
+  sellerId: "seller", sellerUserId: "maker", sellerName: "Shop", sessionId: "cs_open",
+  paymentStatus: "unpaid", status: "open", clientSecret: "cs_open_secret_x",
+  metadata: { quotedToName: "Test", quotedToLine1: "1 Test", quotedToCity: "Test",
+    quotedToState: "TX", quotedToPostalCode: "00000" },
+};
+const heldOpen = { sellerIds: ["seller"], sessionIds: ["cs_open"] };
+
+async function recoverCart({ held = null, completed = [], visible = [], sessions = [paidHistory],
+  history = [paidHistory], failed = false, mount = false, returnToCart = false, legacy = false } = {}) {
+  const subject = resumeRoute({
+    sessionConfigs: sessions, retrieveFails: failed,
+    reservations: history.map(item => ({ stripeSessionId: item.sessionId, checkoutGroupId: "group" })),
+  });
+  const data = new Map();
+  const storage = { getItem: k => data.get(k), setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+  cartStorage.saveCartGifts("clerk", { seller: { giftNote: "For you", giftWrapping: false } }, storage);
+  const state = { held, paths: [], forms: [] };
+  const scope = withCheckoutRefs({
+    heldCheckout: held, completedSessionIds: new Set(completed),
+    setResumingCheckout() {}, setCurrentPaymentIndex() {}, setShippingAddress() {},
+    setCompletedSessionIds: value => state.done = [...value], setStep: value => state.step = value,
+    setHeldCheckout: value => state.held = value, setClientSecrets: value => state.forms = value,
+    clearCompletedCheckoutSessions() {}, setError: value => state.error = value,
+    clearCartSessionStorage: options => cartStorage.clearCartSessionStorage({ ...options, storage }),
+    clearCartGiftNotes: () => cartStorage.clearCartGiftNotes(storage),
+    setReceipt: value => state.receipt = value.path, router: { replace: path => state.paths.push(path) },
+    fetch: async (url, options) => {
+      assert.equal(url, "/api/cart/checkout/resume");
+      const reply = await subject.get("", options.headers);
+      if (!legacy || !reply.ok) return reply;
+      // Model the four fields returned by the previous resume endpoint.
+      const { clientSecrets, completedSessionIds, processingSessions, shippingAddress } = await reply.json();
+      return Response.json({ clientSecrets, completedSessionIds, processingSessions, shippingAddress });
+    },
+  });
+  scope.viewerId = "clerk";
+  const helpers = ["resumeOpenCartCheckout", "replaceWithCompletedCheckout"]
+    .map(name => compile(cartPageFunction(name))).join("\n");
+  const resume = new Function(...Object.keys(scope), helpers + "\nreturn resumeOpenCartCheckout;")(...Object.values(scope));
+  if (mount) {
+    const effect = readFileSync("src/app/cart/page.tsx", "utf8").split("// Mount-time URL restoration")[1]
+      .split("React.useEffect(() => {")[1].split("return () => controller.abort();")[0];
+    let response;
+    new Function("resumeOpenCartCheckout", "searchParams", "clearCartSessionStorage", effect)(
+      (...args) => response = resume(...args), new URLSearchParams("step=payment"), scope.clearCartSessionStorage);
+    state.result = await response;
+  } else {
+    state.result = await resume(new AbortController().signal, visible, returnToCart);
+  }
+  state.note = cartStorage.restoreCartGifts("clerk", storage).seller?.giftNote;
+  return state;
+}
+
+test("receipt binding: the bare payment link offers history without claiming payment or clearing a note", async () => {
+  for (const removed of [true, false]) {
+    const result = await recoverCart({ mount: true, sessions: [{ ...paidHistory, removed }] });
+    assert.equal(result.note, "For you");
+    assert.equal(result.receipt, undefined);
+    assert.deepEqual(result.paths, ["/cart"]);
+    assert.equal(result.held.unverified, true);
+    assert.equal(result.held.recentReceipt, "/checkout/success?session_id=cs_prior&session_ids=cs_prior");
+    assert.deepEqual(result.held.sessionIds, []);
+  }
+});
+
+test("receipt binding: failed checks retain matching evidence without reviving cancellation", async () => {
+  const failure = await recoverCart({ held: heldOpen, failed: true });
+  assert.equal(failure.result, "failed");
+  const wrong = await recoverCart({ held: failure.held });
+  assert.equal(wrong.note, "For you");
+  assert.equal(wrong.receipt, undefined);
+  assert.deepEqual(wrong.held.sessionIds, []);
+  const exact = { ...ordinary, status: "complete", paymentStatus: "paid", removed: true };
+  const right = await recoverCart({ held: wrong.held, sessions: [exact], history: [exact] });
+  assert.equal(right.note, undefined);
+  assert.equal(right.receipt, "/checkout/success?session_id=cs_open&session_ids=cs_open");
+});
+
+test("receipt binding: a verified expired attempt returns to review despite older history", async () => {
+  const expired = { ...ordinary, status: "expired" };
+  const result = await recoverCart({ held: heldOpen, sessions: [expired, paidHistory] });
+  assert.equal(result.result, "absent");
+  assert.deepEqual(result.paths, ["/cart"]);
+  assert.equal(result.held, null);
+  assert.equal(result.note, "For you");
+  assert.equal(result.receipt, undefined);
+  const wrong = await recoverCart({ held: heldOpen, sessions: [{ ...expired, sessionId: "cs_other" }, paidHistory] });
+  assert.equal(wrong.held.unverified, true);
+  assert.equal(wrong.note, "For you");
+});
+
+test("receipt binding: a paid sibling does not settle a missing second form", async () => {
+  const known = { completed: ["cs_prior"], visible: [ordinary] };
+  const hidden = await recoverCart(known);
+  assert.equal(hidden.note, "For you");
+  assert.equal(hidden.receipt, undefined);
+  const done = await recoverCart({ ...known, sessions: [{ ...ordinary, status: "expired" }, paidHistory] });
+  assert.equal(done.receipt, "/checkout/success?session_id=cs_prior&session_ids=cs_prior");
+  const active = await recoverCart({ mount: true, sessions: [ordinary, paidHistory] });
+  assert.equal(active.step, "payment");
+  assert.deepEqual(active.done, ["cs_prior"]);
+  assert.deepEqual(active.forms.map(entry => entry.sessionId), ["cs_open"]);
+  assert.equal(active.note, "For you");
+});
+
+test("receipt binding: no history does not fabricate success and contradictory expiry is invalid", async () => {
+  const empty = await recoverCart({ mount: true, sessions: [], history: [] });
+  assert.equal(empty.result, "absent");
+  assert.equal(empty.note, "For you");
+  for (const checkoutSource of [true, false, "yes"]) {
+    assert.equal(cartResumeGroup({ clientSecrets: [], completedSessionIds: ["cs_done"],
+      processingSessions: [], checkoutSource }), null);
+  }
+  for (const expiredSessionIds of [null, [1], ["bad"], ["cs_1", "cs_1"], ["cs_1_secret_abc"], ["cs_done"]]) {
+    assert.equal(cartResumeGroup({ clientSecrets: [], completedSessionIds: ["cs_done"],
+      processingSessions: [], expiredSessionIds }), null);
+  }
+});
+
+test("receipt binding: unbound processing history must not become its own proof on retry", async () => {
+  const pending = { ...paidHistory, paymentStatus: "unpaid" };
+  const initial = await recoverCart({ mount: true, sessions: [pending] });
+  assert.deepEqual(initial.held.processing, ["cs_prior"]);
+  const missing = await recoverCart({ held: initial.held, sessions: [], history: [] });
+  assert.equal(missing.result, "failed");
+  assert.deepEqual(missing.held.processing, ["cs_prior"]);
+  const paid = await recoverCart({ held: missing.held });
+  assert.equal(paid.receipt, undefined);
+  assert.equal(paid.note, "For you");
+  const current = await recoverCart({ held: { sellerIds: ["prior"], sessionIds: ["cs_prior"] }, sessions: [pending] });
+  assert.deepEqual(current.held.processing, ["cs_prior"]);
+  const known = await recoverCart({ held: current.held });
+  assert.equal(known.receipt, "/checkout/success?session_id=cs_prior&session_ids=cs_prior");
+});
+
+test("receipt binding: a processing transition cannot drop another unpaid shop", async () => {
+  const pending = { ...paidHistory, paymentStatus: "unpaid" };
+  const previous = { sellerIds: ["prior", "seller"], sessionIds: ["cs_prior", "cs_open"] };
+  const first = await recoverCart({ held: previous, sessions: [pending] });
+  assert.deepEqual(first.held.processing, ["cs_prior"]);
+  const unknown = await recoverCart({ held: first.held });
+  assert.equal(unknown.receipt, undefined);
+  assert.equal(unknown.note, "For you");
+  const expired = { ...ordinary, status: "expired" };
+  const done = await recoverCart({ held: unknown.held, sessions: [paidHistory, expired] });
+  assert.equal(done.receipt, "/checkout/success?session_id=cs_prior&session_ids=cs_prior");
+});
+
+test("only an explicit return after rechecking the same historical receipt restores the cart", async () => {
+  const { held } = await recoverCart({ mount: true });
+  assert.equal(held.canReturnToCart, true);
+  const check = await recoverCart({ held });
+  assert.equal(check.held.unverified, true);
+  const result = await recoverCart({ held, returnToCart: true });
+  assert.equal(result.held, null);
+  assert.equal(result.receipt, undefined);
+  assert.equal(result.note, "For you");
+  assert.deepEqual(result.forms, []);
+  assert.deepEqual(result.paths, ["/cart"]);
+  const active = await recoverCart({ held, returnToCart: true, sessions: [{ ...paidHistory, removed: false }] });
+  assert.equal(active.held.unverified, true);
+  assert.ok(!active.held.canReturnToCart);
+  const newer = { ...paidHistory, sessionId: "cs_newreceipt" };
+  const changed = await recoverCart({ held, returnToCart: true, sessions: [newer], history: [newer] });
+  assert.equal(changed.held.unverified, true);
+  assert.match(changed.held.recentReceipt, /cs_newreceipt/);
+  const outage = await recoverCart({ held, returnToCart: true, failed: true });
+  assert.equal(outage.held.unverified, true);
+  assert.equal(outage.note, "For you");
+});
+
+test("a recent receipt cannot dismiss a known missing form or a processing payment", async () => {
+  for (const previous of [heldOpen, { ...heldOpen, processing: ["cs_open"] }]) {
+    const result = await recoverCart({ held: previous, returnToCart: true });
+    if (previous.processing) assert.deepEqual(result.held.processing, previous.processing);
+    else assert.equal(result.held.unverified, true);
+    assert.ok(!result.held.canReturnToCart);
+    assert.equal(result.receipt, undefined);
+  }
+  const { held } = await recoverCart({ mount: true });
+  const pending = { ...paidHistory, paymentStatus: "unpaid" };
+  const processing = await recoverCart({ held, returnToCart: true, sessions: [pending], history: [pending] });
+  assert.equal(processing.held.recentProcessing, true);
+  assert.ok(!processing.held.canReturnToCart);
+  assert.equal(processing.note, "For you");
+});
+
+test("returning to the cart never opens another tab’s new payment form", async () => {
+  const { held } = await recoverCart({ mount: true });
+  const found = await recoverCart({ held, returnToCart: true, sessions: [ordinary], history: [] });
+  assert.equal(found.step, "review");
+  assert.deepEqual(found.held.sessionIds, ["cs_open"]);
+  assert.deepEqual(found.forms, []);
+  assert.equal(found.note, "For you");
+  assert.equal(found.receipt, undefined);
+});
+
+test("completed history has no active form and requires payment evidence", () => {
+  const base = { clientSecrets: [], completedSessionIds: ["cs_paid"], processingSessions: [], checkoutSource: "history" };
+  for (const extra of [{ checkoutSource: "true" }, { checkoutSource: false }, { completedSessionIds: [] },
+    { clientSecrets: [openEntry] }]) {
+    assert.equal(cartResumeGroup({ ...base, ...extra }), null);
+  }
+  assert.equal(cartResumeGroup(base).checkoutSource, "history");
+});
+
+test("a previous resume handler cannot bind an unknown processing payment on status retry", async () => {
+  const pending = { ...paidHistory, sessionId: "cs_later", paymentStatus: "unpaid" };
+  const paid = { ...pending, paymentStatus: "paid" };
+  const earlier = await recoverCart({ mount: true });
+  assert.equal(earlier.held.canReturnToCart, true);
+  for (const start of [{ mount: true }, { held: earlier.held, returnToCart: true }]) {
+    const wait = await recoverCart({ ...start, legacy: true, sessions: [pending], history: [pending] });
+    for (const legacy of [true, false]) {
+      const retry = await recoverCart({ held: wait.held, legacy, sessions: [paid], history: [paid] });
+      assert.equal(retry.receipt, undefined);
+      assert.equal(retry.note, "For you");
+      assert.equal(retry.held.unverified, true);
+      assert.ok(!retry.held.canReturnToCart);
+      assert.deepEqual(retry.forms, []);
+    }
+  }
+});
+
+test("an active lock or a known form still binds processing across a handler change", async () => {
+  const pending = { ...ordinary, status: "complete" };
+  const paid = { ...pending, paymentStatus: "paid", removed: true };
+  for (const start of [{ mount: true }, { held: heldOpen, legacy: true }]) {
+    const wait = await recoverCart({ ...start, sessions: [pending], history: [] });
+    const retry = await recoverCart({ held: wait.held, sessions: [paid], history: [paid] });
+    assert.equal(retry.receipt, "/checkout/success?session_id=cs_open&session_ids=cs_open");
+    assert.equal(retry.note, undefined);
+  }
+});
+
+test("checkout source must match the verified forms and payments", () => {
+  const base = { completedSessionIds: [], clientSecrets: [], checkoutSource: "active",
+    processingSessions: [{ sellerId: "shop", sessionId: "cs_wait" }] };
+  for (const extra of [{ checkoutSource: "open" }, { checkoutSource: true }, { checkoutSource: false },
+    { processingSessions: [] }, { checkoutSource: "history", clientSecrets: [openEntry] },
+    { checkoutSource: null }]) {
+    assert.equal(cartResumeGroup({ ...base, ...extra }), null);
+  }
+  assert.equal(cartResumeGroup(base).checkoutSource, "active");
+  assert.equal(cartResumeGroup({ ...base, checkoutSource: "history" }).checkoutSource, "history");
+});
+
+test("a verified matching lock can resolve an earlier handler's ambiguous processing result", async () => {
+  const pending = { ...ordinary, status: "complete" };
+  const paid = { ...pending, paymentStatus: "paid" };
+  const earlier = await recoverCart({ mount: true, legacy: true, sessions: [pending], history: [] });
+  assert.equal(earlier.held.unverified, true);
+  const live = await recoverCart({ held: earlier.held, sessions: [pending], history: [] });
+  const after = await recoverCart({ held: live.held, sessions: [{ ...paid, removed: true }], history: [paid] });
+  const direct = await recoverCart({ held: earlier.held, sessions: [paid], history: [] });
+  for (const result of [after, direct]) {
+    assert.equal(result.receipt, "/checkout/success?session_id=cs_open&session_ids=cs_open");
+    assert.equal(result.note, undefined);
+  }
+});
+
+test("a new checkout or another shop cannot settle the old ambiguous payment", async () => {
+  const pending = { ...ordinary, status: "complete" };
+  const earlier = await recoverCart({ mount: true, legacy: true, sessions: [pending], history: [] });
+  const other = { ...pending, sessionId: "cs_other" };
+  for (const paymentStatus of ["paid", "unpaid"]) {
+    const result = await recoverCart({ held: earlier.held, sessions: [{ ...other, paymentStatus }], history: [] });
+    assert.equal(result.receipt, undefined);
+    assert.equal(result.note, "For you");
+    assert.deepEqual(result.forms, []);
+    assert.ok(result.held.unverified);
   }
 });

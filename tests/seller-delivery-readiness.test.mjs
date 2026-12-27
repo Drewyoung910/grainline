@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sellerDeliveryReady } from "../src/lib/sellerDeliveryReadiness.ts";
+import { sellerDeliveryReady, reviewListingPackages } from "../src/lib/sellerDeliveryReadiness.ts";
 import { workshopAttentionRows, workshopShopStatus } from "../src/lib/workshopQueue.ts";
 
 const none = {
@@ -64,4 +64,12 @@ test("setup uses the same origin and rate limits as checkout", () => {
     assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, [key]: "  " }), false);
   }
   assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, shipFromCountry: null }), true);
+});
+
+test("package review follows the same legacy and fallback rules as checkout", () => {
+  assert.equal(reviewListingPackages(null), false);
+  assert.equal(reviewListingPackages({ ...none, allowLocalPickup: true }), false);
+  assert.equal(reviewListingPackages({ ...none, ...fullAddress, useCalculatedShipping: false }), true);
+  assert.equal(reviewListingPackages({ ...none, ...fullAddress, shippingFlatRateCents: 0 }), false);
+  assert.equal(reviewListingPackages({ ...none, shippingFlatRateCents: 0, useCalculatedShipping: true }), true);
 });
