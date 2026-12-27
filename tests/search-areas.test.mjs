@@ -100,8 +100,7 @@ test("filters without product words still apply only after choosing an area", ()
   });
 });
 
-test("a Browse-only city change uses pending filters and Back restores the earlier center", () => {
-  const initial = "q=oak&lat=0&lng=0&radius=25&area=round-rock-tx&tag=oak&page=3";
+function browsePicker(initial) {
   const owner = pending.createBrowsePendingQuery(initial);
   const pendingParamsRef = { current: initial };
   const pushed = [];
@@ -121,6 +120,12 @@ test("a Browse-only city change uses pending filters and Back restores the earli
   const select = label.props.children[1];
   assert.equal(select.type, "select");
   const choose = value => select.props.onChange({ currentTarget: { value } });
+  return { owner, pushed, pendingParamsRef, choose };
+}
+
+test("a Browse-only city change uses pending filters and Back restores the earlier center", () => {
+  const initial = "q=oak&lat=0&lng=0&radius=25&area=round-rock-tx&tag=oak&page=3";
+  const { owner, pushed, pendingParamsRef, choose } = browsePicker(initial);
   choose("absent");
   assert.deepEqual(pushed, []);
   const changed = initial + "&category=KITCHEN&tag=maple&min=5&max=49.95&type=IN_STOCK&ships=2&rating=4&sort=newest&view=list";
@@ -180,5 +185,41 @@ test("a conflicting place or price is never resolved by an alternative product",
     "desk under $400 or less shipped near Austin", "desk under $400 or less outside Austin",
   ]) {
     assert.deepEqual(areaChoices(term, areas), [], term);
+  }
+});
+
+for (const [term, expected] of [
+  ["Table or desk under $244.99 in stock in Austin", { q: "Table or desk", max: "244.99", type: "IN_STOCK" }],
+  ["Table or desk $244.99 to $245.01 in stock in Austin", { q: "Table or desk", min: "244.99", max: "245.01", type: "IN_STOCK" }],
+  ["Walnut Table in Austin", { q: "Walnut Table" }],
+  ["under $245 in Austin", { max: "245" }],
+]) {
+  test("matching city chosen on Browse after Enter: " + term, () => {
+    const { pendingParamsRef, choose, pushed } = browsePicker("q=old");
+    pendingParamsRef.current = new URLSearchParams({ q: term, page: "3", view: "list", rating: "4" }) + "&tag=oak&tag=elm";
+    choose("austin-tx");
+    const next = new URLSearchParams(pushed[0]);
+    assert.deepEqual(next.getAll("tag"), ["oak", "elm"]);
+    next.delete("tag");
+    assert.deepEqual(Object.fromEntries(next), {
+      ...expected, view: "list", rating: "4", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+  });
+}
+
+test("a city change cannot override pending filters, infer a different place or change maker provenance", () => {
+  for (const [q, rest, expected] of [
+    ["tray under $500 in Austin", { max: "49.95" }, "tray under $500"],
+    ["tray made to order in Austin", { ships: "2" }, "tray made to order"],
+    ["in stock in Austin", { type: "MADE_TO_ORDER" }, "in stock"],
+    ["oak in Portland", {}, "oak in Portland"],
+    ["oak made in Austin", {}, "oak made in Austin"],
+    ["oak near Austin", { max: "40", category: "KITCHEN", sort: "price_asc" }, "oak"],
+  ]) {
+    const { choose, pushed } = browsePicker(new URLSearchParams({ q, ...rest }).toString());
+    choose("austin-tx");
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(pushed[0])), {
+      q: expected, ...rest, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
   }
 });

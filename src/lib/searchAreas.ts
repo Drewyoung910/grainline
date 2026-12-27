@@ -71,6 +71,36 @@ export function areaParams(area: Area) {
   return { lat: area.lat.toFixed(2), lng: area.lng.toFixed(2), radius: "50", area: area.slug };
 }
 
+function areaSearchParams(words: string) {
+  const smart = parseSmartSearch(words, { allowFilterOnly: true });
+  return smart?.explicitFilter
+    ? new URL(smart.enterHref, "https://browse.invalid").searchParams
+    : new URLSearchParams({ q: words });
+}
+
+// Enter can beat the city suggestions. If the buyer then picks that city
+// on Browse, use the same search terms without replacing any pending filters.
+export function browseAreaChanges(pending: string, area: Area): Record<string, string | null> {
+  const location = areaParams(area);
+  const current = new URLSearchParams(pending);
+  const queries = current.getAll("q");
+  if (queries.length !== 1) return location;
+  const [choice] = areaChoices(queries[0], [area]);
+  if (!choice) return location;
+
+  const typed = areaSearchParams(choice.words);
+  if (((typed.has("min") || typed.has("max")) && (current.has("min") || current.has("max")))
+    || (typed.has("type") && (current.has("type") || current.has("ships")))) {
+    return { ...location, q: choice.words };
+  }
+  const changes: Record<string, string | null> = { ...location, q: typed.get("q") };
+  for (const key of ["min", "max", "type"]) {
+    if (typed.has(key)) changes[key] = typed.get(key);
+  }
+  if (!changes.q && current.get("sort") === "relevant") changes.sort = null;
+  return changes;
+}
+
 // Only after an explicit selection. Start fresh with Enter's typed filters,
 // without inferring a category or saving the location in Recent Searches.
 export function selectedAreaHref(raw: string, picked: Choice | null, catalog: readonly Area[]): string | null {
@@ -78,10 +108,7 @@ export function selectedAreaHref(raw: string, picked: Choice | null, catalog: re
   const choice = areaChoices(raw, catalog).find(row => row.slug === picked.slug && row.label === picked.label);
   const area = catalog.find(row => row.slug === choice?.slug);
   if (!choice || !area) return null;
-  const smart = parseSmartSearch(choice.words, { allowFilterOnly: true });
-  const query = smart?.explicitFilter
-    ? new URL(smart.enterHref, "https://browse.invalid").searchParams
-    : new URLSearchParams({ q: choice.words });
+  const query = areaSearchParams(choice.words);
   for (const [key, value] of Object.entries(areaParams(area))) query.set(key, value);
   return "/browse?" + query.toString();
 }
