@@ -2,6 +2,8 @@
 import LocalDate from "@/components/LocalDate";
 import Link from "next/link";
 import type { CaseStatus } from "@prisma/client";
+import { auth } from "@clerk/nextjs/server";
+import { adminActionRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
 import { CASE_STATUS_LABELS, caseStatusFilter, caseStatusLabel } from "@/lib/caseLabels";
@@ -98,6 +100,11 @@ export default async function AdminCasesPage({
   // POST keeps pasted text out of the URL until the staff reader confirms an exact match.
   async function findCase(data: FormData) {
     "use server";
+    const { userId } = await auth();
+    if (!userId) redirect("/");
+    const { success } = await safeRateLimit(adminActionRatelimit, userId);
+    if (!success) redirect(queueHref + "&lookup=limited");
+
     const viewer = await requireAdminPageAccess();
     if (!viewer || viewer.id !== staffId) redirect(queueHref);
 
@@ -173,6 +180,9 @@ export default async function AdminCasesPage({
           Search all pages{statusFilter ? " in the selected status" : ""}. The table shows only the last eight characters.
         </p>
         {lookup === "invalid" && <p role="alert" className="mt-1 text-sm text-red-700">Enter the full Case ID.</p>}
+        {lookup === "limited" && (
+          <p role="alert" className="mt-1 text-sm text-red-700">Case lookup is temporarily unavailable. Please try again shortly.</p>
+        )}
         {lookup === "missing" && (
           <p role="status" className="mt-1 text-sm">
             No matching Case. Check the ID{statusFilter ? " or switch to All" : ""}.

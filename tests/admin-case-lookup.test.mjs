@@ -16,7 +16,7 @@ function findForm(tree) {
   return tree?.type === "form" ? tree : tree?.props && findForm(tree.props.children);
 }
 
-async function fixture({ status = "OPEN", lookup, actor = "staff", row = {} } = {}) {
+async function fixture({ status = "OPEN", lookup, actor = "staff", row = {}, userId = "clerk-current", limited = false } = {}) {
   const calls = [];
   const exact = loadWithStubs("src/lib/caseReadAuthority.ts", {
     "@/lib/caseReadResult": result,
@@ -32,7 +32,17 @@ async function fixture({ status = "OPEN", lookup, actor = "staff", row = {} } = 
       }];
     } } },
   });
+  const limiter = {};
   const Page = loadWithStubs("src/app/admin/cases/page.tsx", {
+    "@clerk/nextjs/server": { auth: async () => ({ userId }) },
+    "@/lib/ratelimit": {
+      adminActionRatelimit: limiter,
+      safeRateLimit: async (bucket, id) => {
+        assert.equal(bucket, limiter);
+        calls.push(["limit", id]);
+        return { success: !limited };
+      },
+    },
     "@/lib/adminPageAccess": { requireAdminPageAccess: async () => {
       calls.push(["gate", actor]);
       return actor && { id: actor };
@@ -84,7 +94,7 @@ test("finds a full Case outside the visible page without changing queue or statu
   assert.equal(staffReviewNavigation(Object.fromEntries(params), "cases").queueHref, "/admin/cases?page=3&status=OPEN");
   assert.deepEqual(f.calls, [
     ["gate", "staff"], ["queue", { actorUserId: "staff", statusFilter: "OPEN", requestedPage: 6, pageSize: 25 }],
-    ["gate", "staff"], ["exact", "staff", reference],
+    ["limit", "clerk-current"], ["gate", "staff"], ["exact", "staff", reference],
   ]);
 });
 
@@ -128,4 +138,19 @@ test("an unmatched ID fragment stays private and reader errors are not false mis
   assert.equal(await absent.submit(reference.slice(0, 14)), "/admin/cases?page=3&status=OPEN&lookup=missing");
   const changed = await fixture({ row: { id: legacy } });
   await assert.rejects(changed.submit(reference), /Case read identity drifted/);
+});
+
+test("a limited Case submission returns to the same queue before any new staff or Case read", async () => {
+  const f = await fixture({ limited: true, lookup: "limited" });
+  assert.equal(await f.submit(reference), "/admin/cases?page=3&status=OPEN&lookup=limited");
+  assert.deepEqual(f.calls.slice(2), [["limit", "clerk-current"]]);
+  assert.match(f.html, /role="alert"/);
+  assert.match(f.html, /try again/i);
+  assert.doesNotMatch(f.html, /Private details|ignored@/);
+});
+
+test("signing out before Case lookup skips the limiter and all new reads", async () => {
+  const f = await fixture({ userId: null });
+  assert.equal(await f.submit(reference), "/");
+  assert.deepEqual(f.calls.slice(2), []);
 });

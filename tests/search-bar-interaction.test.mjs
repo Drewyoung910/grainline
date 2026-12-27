@@ -1304,6 +1304,31 @@ for (const age of [100, 3_600_001]) {
   });
 }
 
+test("suggestions keep search phrases and makers above categories", async t => {
+  const f = fixture(t, { tags: ["walnut-desk"] });
+  await settleTags(f);
+  f.change("wal"); f.tick(150);
+  await f.answer({
+    items: [{ type: "maker", label: "Walnut Works", href: "/seller/oak--walnut-works" }],
+    categories: [{ value: "DECOR", label: "Decor" }],
+  });
+  assert.deepEqual(menu(f).map(row => row.label), ["wal", "walnut desk", "Walnut Works", "Decor"]);
+});
+
+test("choosing a category encodes its value as one parameter on a fresh browse URL", async t => {
+  const f = fixture(t, { tags: [], search: "?q=previous&page=2&max=300" });
+  f.change("furn"); f.tick(150);
+  const value = "FURNITURE & office=desk+#";
+  await f.answer({ categories: [{ value, label: "Furniture" }] });
+  f.key("ArrowUp"); f.key("Enter");
+  assert.equal(f.pushed.length, 1);
+  const target = new URL(f.pushed[0], "https://example.test");
+  assert.equal(target.origin, "https://example.test");
+  assert.equal(target.pathname, "/browse");
+  assert.deepEqual([...target.searchParams], [["category", value]]);
+  assert.equal(target.hash, "");
+});
+
 const furnitureReply = { categories: [{ value: "FURNITURE", label: "Furniture" }] };
 const typedDepartment = "furn under $400";
 

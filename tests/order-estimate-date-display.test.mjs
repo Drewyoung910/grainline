@@ -161,17 +161,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
   return { timelineHtml, html, checks, print, props: timeline.props, actions: nodes(tree).find(node => node.props?.canEscalate)?.props };
 }
 
-test("buyer print previews isolate the receipt from the price-free gift insert", async () => {
-  const item = order().items[0];
-  const fixture = order({
-    reviewNeeded: false, taxAmountCents: 300, giftWrappingPriceCents: 100, giftNote: "Secret note",
-    items: [{ ...item, priceCents: 2500, quantity: 2, listingLinkAvailable: false,
-      snapshot: { ...item.snapshot, title: "Tray <img> $25 for Alex" },
-      selectedVariants: [{ groupName: "Name", optionLabel: "Sam $11" }] }],
-  });
-  const { print } = await detail("buyer", fixture);
-  assert.ok(print);
-  assert.deepEqual(print.items, [{ title: "Tray <img> $25 for Alex", quantity: "2 × $25.00", amount: "$50.00" }]);
+function previews(print) {
   const [receipt, gift] = nodes(PrintOptions(print)).filter(node => node.type === "button");
   const saved = globalThis.window;
   const tabs = [];
@@ -197,20 +187,88 @@ test("buyer print previews isolate the receipt from the price-free gift insert",
       tab.printAction();
       assert.equal(tab.prints, 1);
     }
-    assert.ok(tabs[0].text.includes("Tray <img> $25 for Alex"));
-    assert.deepEqual(tabs[0].text.slice(-12, -2), [
-      "Items subtotal", "$50.00", "Delivery", "$5.00", "Tax", "$3.00", "Gift wrapping", "$1.00", "Order total (USD)", "$59.00",
-    ]);
-    assert.deepEqual(tabs[1].text.slice(1, -2), [
-      "Grainline", "A gift for you", "2 handmade pieces", "For help with this gift, please ask the sender to check their order.",
-    ]);
-    assert.doesNotMatch(tabs[1].text.join(" "), /\$|Alex|Sam|Maker|Secret|order-fixture|tracking-fixture|Fixture street/);
     globalThis.window.open = () => null;
     gift.props.onClick();
     assert.equal(tabs.length, 2);
+    return tabs;
   } finally {
     if (saved === undefined) delete globalThis.window;
     else globalThis.window = saved;
+  }
+}
+
+test("buyer print previews isolate the receipt from the price-free gift insert", async () => {
+  const item = order().items[0];
+  const fixture = order({
+    reviewNeeded: false, taxAmountCents: 300, giftWrappingPriceCents: 100, giftNote: "Secret note",
+    items: [{ ...item, priceCents: 2000, quantity: 2, listingLinkAvailable: false,
+      snapshot: { ...item.snapshot, title: "Tray <img> $20 for Alex", sellerName: "Oak & Ash $12" },
+      selectedVariants: [{ groupName: "Name", optionLabel: "Sam $11", priceAdjustCents: 1100 },
+        { groupName: "Size", optionLabel: "Large", priceAdjustCents: 0 }] },
+    { ...item, id: "second", priceCents: 1000, selectedVariants: null,
+      snapshot: { ...item.snapshot, title: "Spoon", sellerName: "Oak & Ash $12" } }],
+  });
+  const { print } = await detail("buyer", fixture);
+  assert.ok(print);
+  assert.deepEqual(print.items, [
+    { title: "Tray <img> $20 for Alex", maker: "Oak & Ash $12", options: "Name: Sam $11 · Size: Large", quantity: "2 × $20.00", amount: "$40.00" },
+    { title: "Spoon", maker: "Oak & Ash $12", options: "", quantity: "1 × $10.00", amount: "$10.00" },
+  ]);
+  const [receipt, gift] = previews(print);
+  assert.deepEqual(receipt.text.slice(5, -2), [
+    "Tray <img> $20 for Alex", "Maker: Oak & Ash $12", "Name: Sam $11 · Size: Large", "2 × $20.00", "$40.00",
+    "Spoon", "Maker: Oak & Ash $12", "1 × $10.00", "$10.00",
+    "Items subtotal", "$50.00", "Delivery", "$5.00", "Tax", "$3.00", "Gift wrapping", "$1.00", "Order total (USD)", "$59.00",
+  ]);
+  assert.deepEqual(gift.text.slice(1, -2), [
+    "Grainline", "A gift for you", "3 handmade pieces", "For help with this gift, please ask the sender to check their order.",
+  ]);
+  assert.doesNotMatch(gift.text.join(" "), /\$|Alex|Sam|Maker|Oak|Secret|order-fixture|tracking-fixture|Fixture street/);
+});
+
+test("buyer print date matches the viewer’s local order day across UTC midnight", async () => {
+  const LocalDate = loadWithStubs(source("src/components/LocalDate.tsx"), {
+    react: { ...React, useSyncExternalStore: (_subscribe, snapshot) => snapshot() },
+  }).default;
+  for (const iso of ["2026-11-01T01:15:00Z", "2026-11-01T23:15:00Z"]) {
+    const createdAt = new Date(iso);
+    const { print } = await detail("buyer", order({ reviewNeeded: false, createdAt, paidAt: createdAt }));
+    const [receipt] = previews(print);
+    assert.equal(receipt.text[4], `Placed ${LocalDate({ date: createdAt, dateOnly: true }).props.children}`);
+  }
+});
+
+test("buyer print explains confirmed refunds separately from unconfirmed refunds", async () => {
+  for (const [delta, outcome, reason] of [
+    ...[100, 5500].map(amount => [{ sellerRefundState: "RECORDED", sellerRefundAmountCents: amount }, null, "because this order has a refund"]),
+    [{ sellerRefundState: "AMBIGUOUS" }, null, "while the refund status is unconfirmed"],
+    [{ sellerRefundState: "PROCESSING" }, { status: "succeeded", amountCents: 100, currency: "usd" }, "while the refund status is unconfirmed"],
+    [{}, { status: "succeeded", amountCents: 100, currency: "cad" }, "while the refund status is unconfirmed"],
+    [{}, { status: "pending", amountCents: 100, currency: "usd" }, "while the refund status is unconfirmed"],
+  ]) {
+    const result = await detail("buyer", order({ reviewNeeded: false, ...delta }), undefined, outcome);
+    assert.equal(result.print, undefined);
+    assert.ok(result.html.includes(`The printable receipt and gift insert are unavailable ${reason}.`));
+  }
+});
+
+test("buyer print explains support reviews and open Cases without mislabeling other holds", async () => {
+  const thread = { id: "case", reason: "DAMAGED", createdAt: new Date("2026-11-05"), status: "OPEN" };
+  for (const [delta, activeCase, reason] of [
+    [{ reviewNeeded: true }, null, "while Grainline reviews this order"],
+    [{}, thread, "while this order has an open Case"],
+    [{}, { ...thread, status: "IN_DISCUSSION" }, "while this order has an open Case"],
+    [{}, { ...thread, status: "PENDING_CLOSE" }, "while this order has an open Case"],
+    [{}, { ...thread, status: "UNDER_REVIEW" }, "while Grainline reviews this order"],
+    [{ paidAt: null }, null, null],
+    [{ itemsSubtotalCents: 4500 }, null, null],
+    [{}, { ...thread, status: "CLOSED" }, null],
+    [{}, { ...thread, status: "RESOLVED", resolution: "DISMISSED" }, null],
+  ]) {
+    const result = await detail("buyer", order({ reviewNeeded: false, ...delta }), undefined, null, activeCase);
+    assert.equal(Boolean(result.print), ["CLOSED", "RESOLVED"].includes(activeCase?.status));
+    if (reason) assert.ok(result.html.includes(`The printable receipt and gift insert are unavailable ${reason}.`));
+    else assert.doesNotMatch(result.html, /The printable receipt and gift insert are unavailable/);
   }
 });
 

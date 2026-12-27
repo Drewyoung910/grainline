@@ -7,7 +7,7 @@ type Receipt = {
   placed: string;
   currency: string;
   pieceCount: number;
-  items: { title: string; quantity: string; amount: string }[];
+  items: { title: string; maker: string; options: string; quantity: string; amount: string }[];
   subtotal: string;
   delivery: string;
   tax: string;
@@ -56,14 +56,22 @@ function buyerReceipt(body: HTMLElement, receipt: Receipt) {
   add(main, "header", "Grainline");
   add(main, "h1", "Order receipt");
   add(main, "p", `Order #${receipt.reference}`);
-  add(main, "p", `Placed ${receipt.placed} (UTC)`);
-  function row(label: string, amount: string, quantity?: string) {
+  // Match the order page in the viewer's time zone, including near midnight.
+  const placed = new Date(receipt.placed).toLocaleDateString("en-US", {
+    month: "short", day: "numeric", year: "numeric",
+  });
+  add(main, "p", `Placed ${placed}`);
+  function row(label: string, amount: string, item?: Receipt["items"][number]) {
     const line = add(main, "section");
     const text = add(line, "span", label);
-    if (quantity) add(text, "small", quantity);
+    if (item) {
+      add(text, "small", `Maker: ${item.maker}`);
+      if (item.options) add(text, "small", item.options);
+      add(text, "small", item.quantity);
+    }
     add(line, "span", amount);
   }
-  for (const item of receipt.items) row(item.title, item.amount, item.quantity);
+  for (const item of receipt.items) row(item.title, item.amount, item);
   row("Items subtotal", receipt.subtotal);
   row("Delivery", receipt.delivery);
   row("Tax", receipt.tax);

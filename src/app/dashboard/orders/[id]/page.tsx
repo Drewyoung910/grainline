@@ -50,6 +50,7 @@ import { getCaseMessagePreflight } from "@/lib/caseMessagePreflightAuthority";
 import {
   historicalProcessingTimeDays,
 } from "@/lib/orderItemSnapshot";
+import type { ParticipantOrderItem } from "@/lib/orderParticipantDetailState";
 import { readBuyerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { canOfferBuyerReceiptConfirmation } from "@/lib/orderReceiptOfferState";
 import ListBackLink from "@/components/ListBackLink";
@@ -65,6 +66,11 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
   return formatCurrencyCents(cents, currency);
+}
+
+function selectedOptions(item: ParticipantOrderItem) {
+  if (!Array.isArray(item.selectedVariants)) return "";
+  return item.selectedVariants.map(v => `${v.groupName}: ${v.optionLabel}`).join(" · ");
 }
 
 function Badge({ children }: { children: React.ReactNode }) {
@@ -301,6 +307,16 @@ export default async function BuyerOrderDetailPage({
     (activeCase.status === "OPEN" ||
       activeCase.status === "IN_DISCUSSION" ||
       activeCase.status === "PENDING_CLOSE");
+  let printUnavailableReason: string | null = null;
+  if (paymentState === "PARTIALLY_REFUNDED" || paymentState === "FULLY_REFUNDED") {
+    printUnavailableReason = "because this order has a refund";
+  } else if (refundPending) {
+    printUnavailableReason = "while the refund status is unconfirmed";
+  } else if (order.reviewNeeded || activeCase?.status === "UNDER_REVIEW") {
+    printUnavailableReason = "while Grainline reviews this order";
+  } else if (caseOpen) {
+    printUnavailableReason = "while this order has an open Case";
+  }
   const caseReplyUnavailableReason =
     caseMessagePreflight?.recipientUnavailableReason ?? null;
   const caseReplyUnavailableMessage = caseReplyUnavailableReason
@@ -461,6 +477,7 @@ export default async function BuyerOrderDetailPage({
         <ul className="divide-y divide-neutral-100">
           {historicalItems.map((it) => {
             const img = it.snapshot.imageUrls[0];
+            const options = selectedOptions(it);
             return (
               <li key={it.id} className="flex items-center gap-3 px-4 py-3">
                 {img ? (
@@ -485,11 +502,7 @@ export default async function BuyerOrderDetailPage({
                   <div className="text-xs text-neutral-500">
                     Maker: {it.snapshot.sellerName}
                   </div>
-                  {it.selectedVariants && Array.isArray(it.selectedVariants) && (it.selectedVariants as { groupName: string; optionLabel: string }[]).length > 0 && (
-                    <p className="text-xs text-neutral-500 mt-0.5">
-                      {(it.selectedVariants as { groupName: string; optionLabel: string }[]).map((v) => `${v.groupName}: ${v.optionLabel}`).join(" · ")}
-                    </p>
-                  )}
+                  {options && <p className="text-xs text-neutral-500 mt-0.5">{options}</p>}
                   <div className="mt-1 text-sm text-neutral-700">
                     {fmtMoney(it.priceCents, currency)} × {it.quantity}
                   </div>
@@ -562,14 +575,21 @@ export default async function BuyerOrderDetailPage({
             </div>
           </div>
         </div>
+        {!canPrintOrder && printUnavailableReason && (
+          <p className="border-t border-neutral-100 px-4 py-3 text-sm text-neutral-600 print:hidden">
+            The printable receipt and gift insert are unavailable {printUnavailableReason}.
+          </p>
+        )}
         {canPrintOrder && (
           <BuyerPrintOptions
             reference={order.id}
             currency={currency.toUpperCase()}
-            placed={order.createdAt.toISOString().slice(0, 10)}
+            placed={order.createdAt.toISOString()}
             pieceCount={historicalItems.reduce((count, item) => count + item.quantity, 0)}
             items={historicalItems.map(item => ({
               title: item.snapshot.title,
+              maker: item.snapshot.sellerName,
+              options: selectedOptions(item),
               quantity: `${item.quantity} × ${fmtMoney(item.priceCents, currency)}`,
               amount: fmtMoney(item.priceCents * item.quantity, currency),
             }))}
