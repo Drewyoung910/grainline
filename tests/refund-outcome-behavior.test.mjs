@@ -63,7 +63,7 @@ test("seller panel suppresses same-tick duplicates and only reports confirmed su
     assert.deepEqual(p.calls, { posts: 1, refreshes: 1 });
     assert.match(p.text(), refundPending === false ? /Refund recorded/ : refundPending ? /waiting for confirmation/ : /Check the order/);
     assert.match(p.text({ refundState: "AMBIGUOUS" }), /needs review/);
-    assert.match(p.text({ providerRefundPending: true }), /Refund processing/);
+    assert.match(p.text({ providerRefundPending: true }), /Refund confirmation pending/);
     assert.match(p.text({ refundState: "RECORDED" }), /Refund issued/);
   }
 });

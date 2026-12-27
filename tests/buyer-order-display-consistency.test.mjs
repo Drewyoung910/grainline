@@ -164,6 +164,54 @@ describe("My Account recent-order status (#1256)", () => {
     assert.match(render("SHIPPED"), /UPS TRACK123/);
   });
 
+  const dashboardRow = smallest(
+    parse("src/app/dashboard/orders/page.tsx"),
+    (node) => ts.isArrowFunction(node) && node.getText().includes("refundOutcomes.get(o.id)"),
+    "dashboard buyer order row",
+  );
+  const dashboardOrdersRow = (order, outcomes) => renderToStaticMarkup(run(
+    `const __result = (${dashboardRow})(__order);`,
+    {
+      __order: order, refundOutcomes: outcomes, Link, LocalDate, fmtMoney, orderTotalCents,
+      DEFAULT_CURRENCY: money.DEFAULT_CURRENCY,
+      publicListingPath: (id) => `/listing/${id}`,
+      ...paymentPresentation,
+    },
+  ));
+
+  for (const [page, render] of [["account", accountOrdersRow], ["dashboard", dashboardOrdersRow]]) {
+    it(`keeps the ${page} refund amount consistent with the provider status`, () => {
+      const order = summaryOrder({ sellerRefundAmountCents: 2500 });
+      const show = (status, amountCents = 2500) => render(order, new Map([
+        [order.id, { status, amountCents, currency: "usd" }],
+      ])).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+      for (const status of [null, "refunded", "requires_action"]) {
+        const text = show(status);
+        assert.match(text, /Refund status unconfirmed:? \$25\.00/);
+        assert.doesNotMatch(text, /pending refund|refund pending|-\$25\.00/i);
+      }
+      assert.match(show("pending"), /Refund processing:? \$25\.00/);
+      assert.match(show("succeeded"), /Refund:? -\$25\.00/);
+      for (const text of [show("failed"), show("succeeded", 1000)]) {
+        assert.match(text, /Refund needs review/);
+        assert.doesNotMatch(text, /\$25\.00|\$10\.00/);
+      }
+    });
+  }
+
+  it("My Account distinguishes a full refund with unknown status from a pending or confirmed refund", () => {
+    const order = summaryOrder({ sellerRefundAmountCents: 10000 });
+    const badge = status => statusBadge(myAccountRow(order, new Map([
+      [order.id, { status, amountCents: 10000, currency: "usd" }],
+    ])));
+    for (const status of [null, "refunded", "requires_action"]) {
+      assert.equal(badge(status), "Refund status unconfirmed");
+    }
+    assert.equal(badge("pending"), "Refund processing");
+    assert.equal(badge("succeeded"), "Fully refunded");
+  });
+
   it("keeps cumulative refunds unconfirmed in both account lists", () => {
     const order = summaryOrder({ sellerRefundAmountCents: 10000 });
     const outcomes = new Map([[order.id, { amountCents: 3000, status: "succeeded", currency: "usd" }]]);
@@ -329,7 +377,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
       && node.getText(sf).includes("Net total"),
     "receipt summary",
   );
-  const renderReceipt = (refundPending, reportedWhilePending = false) => renderToStaticMarkup(run(
+  const renderReceipt = (refundPending, reportedWhilePending = false, status = "pending") => renderToStaticMarkup(run(
     `const __result = (${receiptSummary});`,
     {
       fmtMoney,
@@ -345,6 +393,9 @@ describe("buyer order detail refund presentation (#1257)", () => {
       total: 10000,
       refundPending,
       reportedWhilePending,
+      paymentState: refundPending ? "REFUND_PROCESSING" : "FULLY_REFUNDED",
+      externalRefund: { status },
+      orderPaymentPresentationLabel: paymentPresentation.orderPaymentPresentationLabel,
     },
   ));
 
@@ -355,6 +406,15 @@ describe("buyer order detail refund presentation (#1257)", () => {
     assert.doesNotMatch(html, /Net total/);
     assert.doesNotMatch(html, /\$60\.00/);
     assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
+  });
+
+  it("does not present an unconfirmed status as a pending refund", () => {
+    for (const status of [null, "refunded", "unknown", "requires_action"]) {
+      const html = renderReceipt(true, false, status);
+      assert.match(html, /Refund status unconfirmed/);
+      assert.match(html, /\$40\.00/);
+      assert.doesNotMatch(html, /Refund pending|Refund issued|Net total|\$60\.00/);
+    }
   });
 
   it("identifies a reported refund without deducting it while the local decision is pending", () => {

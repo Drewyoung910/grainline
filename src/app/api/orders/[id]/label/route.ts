@@ -210,7 +210,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (preflight.outcome === "conflict") return conflictResponse(preflight.reason);
 
     const selectedRateId = payload.rateObjectId ?? null;
-    if (!selectedRateId && !preflight.storedRateUsable) {
+    // After a rejection the stored rate ID can refer to a different price
+    // than the checkout amount. Only buy an explicitly selected quote.
+    if (!selectedRateId) {
       const { rates, shipmentId } = await shippoRatesMultiPiece({
         from: {
           ...preflight.shipFrom,
@@ -246,7 +248,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         } satisfies FixedLabelRate];
       }));
       if (!shipmentId || fixedRates.length === 0) {
-        return privateJson({ error: "No current shipping label rates are available." }, { status: HTTP_STATUS.BAD_GATEWAY });
+        return privateJson({
+          code: "LABEL_RATES_UNAVAILABLE", orderId, error: "No current shipping label rates are available.",
+        }, { status: HTTP_STATUS.BAD_GATEWAY });
       }
       const stored = await replaceSellerLabelQuote({
         actorUserId: actor.id, orderId, shipmentId, rates: fixedRates,
@@ -293,7 +297,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const testMode = shippoCredentialTestMode();
     if (!transaction
       || transaction.test !== testMode
-      || (transaction.status === "ERROR" && !isDefinitiveLabelRejection(transaction, claim))
+      || (transaction.status === "ERROR" && (
+        !isDefinitiveLabelRejection(transaction, claim)
+        || (typeof transaction.rate === "object" && !consistentShippoRate(transaction.rate, claim, testMode))
+      ))
       || transaction.metadata !== claim.claimId
       || !isShippoObjectId(transaction.object_id)
       || !matchesShippoRateId(transaction.rate, claim.rateObjectId)) {

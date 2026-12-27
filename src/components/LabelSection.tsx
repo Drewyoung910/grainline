@@ -30,6 +30,7 @@ function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
   return formatCurrencyCents(cents, currency);
 }
 
+const NO_RATES = "No current shipping label rates are available.";
 const TERMINAL_STATUSES = ["SHIPPED", "DELIVERED", "PICKED_UP"];
 
 export default function LabelSection({
@@ -45,6 +46,7 @@ export default function LabelSection({
 }: LabelSectionProps) {
   const actions = useSellerOrderActions();
   const [checkStatus, setCheckStatus] = React.useState<string | null>(null);
+  const [ratesUnavailable, setRatesUnavailable] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [rates, setRates] = React.useState<Rate[] | null>(null);
   const [selectedRate, setSelectedRate] = React.useState<Rate | null>(null);
@@ -103,6 +105,17 @@ export default function LabelSection({
   // Don't offer purchase if order is already in a terminal fulfillment state
   if (TERMINAL_STATUSES.includes(fulfillmentStatus)) return null;
 
+  if (ratesUnavailable) {
+    return (
+      <div role="status" className="space-y-2 text-sm">
+        <p>{NO_RATES} This request did not buy a label.</p>
+        <a href={`/dashboard/sales/${encodeURIComponent(orderId)}`} target="_blank" rel="noopener noreferrer" className="underline">
+          Check order status (opens in a new tab)
+        </a>
+      </div>
+    );
+  }
+
   if (checkStatus) {
     return (
       <div role="status" className="space-y-2 text-sm">
@@ -115,7 +128,7 @@ export default function LabelSection({
   }
 
   async function purchaseLabel(rateObjectId?: string) {
-    // Even a first click can purchase immediately using a stored rate.
+    // The initial request asks for rates. Only an explicit choice can buy postage.
     if (!actions.begin()) return;
     setLoading(true);
     try {
@@ -127,6 +140,13 @@ export default function LabelSection({
         body: JSON.stringify({ rateObjectId }),
       });
       const data = await res.json();
+      // Only the pre-claim quote can report this. Keep this tab locked:
+      // the next POST can buy stored postage without showing a rate picker.
+      if (!rateObjectId && res.status === 502 && data?.code === "LABEL_RATES_UNAVAILABLE"
+        && data.orderId === orderId && data.error === NO_RATES && Object.keys(data).length === 3) {
+        setRatesUnavailable(true);
+        return;
+      }
       if (!rateObjectId && res.status === 202 && data?.requiresRateSelection === true) {
         if (!Array.isArray(data.rates) || !data.rates.length
           || new Set(data.rates.map((r: Rate) => r?.objectId)).size !== data.rates.length
@@ -156,7 +176,7 @@ export default function LabelSection({
         return;
       }
     } catch {
-      // A lost reply can mean a label was purchased. Keep competing writes paused.
+      // A lost purchase reply can hide a completed purchase. Keep competing writes paused.
     } finally {
       setLoading(false);
     }

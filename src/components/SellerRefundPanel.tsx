@@ -39,9 +39,9 @@ export default function SellerRefundPanel({
   if (providerRefundPending) {
     return (
       <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        <div className="font-semibold">Refund processing</div>
+        <div className="font-semibold">Refund confirmation pending</div>
         <div className="mt-1">
-          Stripe has not confirmed this refund yet. It is not final, and no additional refund is needed.
+          Check with support before trying another refund.
         </div>
       </div>
     );

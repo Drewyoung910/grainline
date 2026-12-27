@@ -155,6 +155,81 @@ describe("Order label ambiguous reconciliation operator", () => {
     );
   });
 
+  it("refuses to reconcile partial evidence against a conflicting rate", () => {
+    for (const rate of [
+      "/unrelated/" + RATE_ID, "https://unrelated.example/rates/" + RATE_ID,
+      { object_id: RATE_ID, amount: "61" }, { object_id: RATE_ID, currency: "CAD" },
+      { object_id: RATE_ID, test: true }, { object_id: RATE_ID, provider: "USPS" },
+    ]) {
+      assert.throws(() => validateOrderLabelProviderTransaction(
+        transaction({ rate }), transaction().rate, claim(), false,
+      ), /rate/);
+    }
+    assert.throws(() => validateOrderLabelProviderTransaction(
+      transaction({ rate: RATE_ID }), { ...transaction().rate, test: true }, claim(), false,
+    ), /rate/);
+  });
+
+  it("recovers the same decimal cents that were quoted", () => {
+    const rate = { ...transaction().rate, amount: "1.00500" };
+    const result = validateOrderLabelProviderTransaction(transaction({ rate }), rate, { ...claim(), amountCents: 101 }, false);
+    assert.equal(result.amountCents, 101);
+  });
+
+  it("uses the quoted half-up cents and rejects a neighboring amount or hidden sub-cent cost", () => {
+    for (const amount of ["1.005", 1.005]) {
+      const rate = { ...transaction().rate, amount };
+      const accepted = validateOrderLabelProviderTransaction(transaction({ rate }), rate, { ...claim(), amountCents: 101 }, false);
+      assert.equal(accepted.amountCents, 101);
+      assert.throws(() => validateOrderLabelProviderTransaction(transaction({ rate }), rate, { ...claim(), amountCents: 100 }, false));
+    }
+    for (const amount of ["0.001", -0.001, null, "not-a-price", "5000.01"]) {
+      const rate = { ...transaction().rate, amount };
+      assert.throws(() => validateOrderLabelProviderTransaction(transaction({ rate }), rate, { ...claim(), amountCents: 0 }, false));
+    }
+  });
+
+  for (const status of ["SUCCESS", "ERROR"]) {
+    it("declines conflicting partial rate evidence before acting on " + status, async () => {
+      const parsed = config(path.join(os.tmpdir(), "order-label-evidence"));
+      for (const fields of [{ amount: "6.00" }, { currency: "CAD" }, { test: true }]) {
+        const events = [];
+        const tx = transaction({
+          status, rate: { object_id: RATE_ID, ...fields },
+          ...(status === "ERROR" ? { label_url: null, tracking_number: null } : {}),
+        });
+        await assert.rejects(runOrderLabelAmbiguousReconciliation(parsed, {
+          ownerClient: fakeOwnerClient(claim(), events),
+          appDependencies: appDependencies({ outcome: "recorded", clawbackStatus: "NOT_REQUIRED" }, events),
+          fetchImpl: async (url) => url.includes("/rates/")
+            ? jsonResponse(transaction().rate)
+            : jsonResponse({ count: 1, next: null, results: [tx] }),
+          stripeClient: {},
+        }), /rate/);
+        assert.deepEqual(events, []);
+      }
+    });
+  }
+
+  it("retains the strict provider amount syntax for supplied rates", () => {
+    for (const amount of ["4.75 ", " 4.75", "4.75\n"]) {
+      const rate = { ...transaction().rate, amount };
+      assert.throws(() => validateOrderLabelProviderTransaction(transaction({ rate }), rate, claim(), false), /rate/);
+    }
+  });
+
+  it("lets the exact carrier lookup fill omitted fields on a consistent rate", async () => {
+    const parsed = config(path.join(os.tmpdir(), "order-label-evidence"));
+    for (const rate of [RATE_ID, "/rates/" + RATE_ID, "https://api.goshippo.com/rates/" + RATE_ID + "/",
+      { object_id: RATE_ID, provider: "UPS", currency: "usd", test: false }]) {
+      const result = await scanOrderLabelProviderTransactions(claim(), parsed, async (url) => url.includes("/rates/")
+        ? jsonResponse(transaction().rate)
+        : jsonResponse({ count: 1, next: null, results: [transaction({ rate })] }));
+      assert.equal(result.kind, "provider_success");
+      assert.equal(result.amountCents, 475);
+    }
+  });
+
   it("validates source-derived provider identity, mode, money and artifacts", () => {
     const accepted = validateOrderLabelProviderTransaction(
       transaction(),
@@ -440,6 +515,7 @@ describe("Order label ambiguous reconciliation operator", () => {
     assert.equal(failureEvents.at(-1).input.outcome, "FAILED");
 
     const restartEvents = [];
+    const sequence = [];
     const restarted = await runOrderLabelAmbiguousReconciliation(
       config(directory),
       {
@@ -448,11 +524,14 @@ describe("Order label ambiguous reconciliation operator", () => {
           restartEvents,
         ),
         fetchImpl: async (url) => {
+          sequence.push("scan");
           assert.match(url, /transactions\/\?rate=shippo-rate-1/);
           return jsonResponse({ count: 1, next: null, results: [transaction()] });
         },
         ownerClient: {
-          async query() {
+          async query(sql) {
+            assert.match(sql, /ambiguous_claim_read/);
+            sequence.push("read");
             return { rows: [{ result: {
               ...claim(),
               claimStartedAtEpochMillis: undefined,
@@ -471,7 +550,97 @@ describe("Order label ambiguous reconciliation operator", () => {
     );
     assert.equal(restarted.outcome.status, "recorded-with-clawback-follow-up");
     assert.equal(restarted.outcome.clawbackStatus, "RETRY_PENDING");
-    assert.equal(restartEvents.filter((event) => event.type === "provider").length, 1);
+    assert.equal(restarted.outcome.productionChanged, false);
+    assert.equal(restarted.evidence.productionChanged, false);
+    assert.deepEqual(restartEvents, []);
+    assert.deepEqual(sequence, ["read", "scan", "read"]);
+  });
+
+  it("rechecks a recorded retry-pending purchase after the scan and never writes on changed evidence", async () => {
+    const initial = {
+      ...claim(), outcome: "recorded", clawbackStatus: "RETRY_PENDING",
+      clawbackGeneration: 2, stripeTransferId: "transfer-1", transactionId: "shippo-transaction-1",
+    };
+    const parsed = config(path.join(os.tmpdir(), "order-label-evidence"));
+    for (const changed of [
+      { outcome: "ready" }, { sellerActorUserId: "seller-2" }, { amountCents: 500 },
+      { currency: "eur" }, { stripeTransferId: "transfer-2" }, { transactionId: "txn-2" },
+      { rateObjectId: "rate-2" }, { clawbackGeneration: 3 }, { clawbackStatus: "RETRYING" },
+      { clawbackStatus: "REVERSED" }, { claimGeneration: 8 }, { orderId: "order-2" },
+    ]) {
+      const events = [];
+      await assert.rejects(runOrderLabelAmbiguousReconciliation(parsed, {
+        appDependencies: appDependencies(initial, events),
+        ownerClient: {
+          async query(sql) {
+            assert.match(sql, /ambiguous_claim_read/);
+            events.push("read");
+            return { rows: [{ result: events.length === 1 ? initial : { ...initial, ...changed } }] };
+          },
+        },
+        fetchImpl: async () => {
+          events.push("scan");
+          return jsonResponse({ count: 1, next: null, results: [transaction()] });
+        },
+        stripeClient: {},
+      }), /claim changed|claim evidence is invalid/);
+      assert.deepEqual(events, ["read", "scan", "read"]);
+    }
+  });
+
+  it("retains the existing inline recovery for an actively retrying recorded label", async () => {
+    const recorded = {
+      ...claim(), outcome: "recorded", clawbackStatus: "RETRYING", clawbackGeneration: 2,
+      stripeTransferId: "transfer-1", transactionId: "shippo-transaction-1",
+      labelPurchasedAt: new Date().toISOString(),
+    };
+    const events = [];
+    const result = await runOrderLabelAmbiguousReconciliation(config(path.join(os.tmpdir(), "order-label-evidence")), {
+      appDependencies: appDependencies(recorded, events),
+      ownerClient: { query: async () => ({ rows: [{ result: recorded }] }) },
+      fetchImpl: async () => jsonResponse({ count: 1, next: null, results: [transaction()] }),
+      stripeClient: { transfers: { async createReversal(transfer, input, options) {
+        assert.equal(options.idempotencyKey, "label-cost:order-1:shippo-transaction-1:475");
+        return { object: "transfer_reversal", id: "trr_one", amount: input.amount, currency: "usd", transfer,
+          metadata: input.metadata, created: Math.floor(Date.now() / 1000), source_refund: null };
+      } } },
+    });
+    assert.equal(result.outcome.clawbackStatus, "REVERSED");
+    assert.deepEqual(events.map(event => event.type), ["provider", "clawback"]);
+  });
+
+  it("keeps an empty scan unresolved and refuses another receipt path for that claim", async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "order-label-recheck-"));
+    const parse = (overrides = {}) => parseOrderLabelAmbiguousReconciliationConfig(
+      { ...baseEnv(directory), ...overrides },
+      { evidenceDirectory: directory },
+    );
+    try {
+      const config = parse();
+      const releases = [];
+      const result = await runOrderLabelAmbiguousReconciliation(config, {
+        appDependencies: {},
+        fetchImpl: async () => jsonResponse({ count: 0, next: null, results: [] }),
+        ownerClient: fakeOwnerClient(claim(), releases),
+        stripeClient: {},
+      });
+      assert.equal(result.outcome.status, "provider-escalation-required");
+      assert.equal(result.outcome.productionChanged, false);
+      assert.equal(releases.length, 0);
+      writeOrderLabelAmbiguousEvidence(config.evidencePath, result.evidence);
+      const receipt = readFileSync(config.evidencePath, "utf8");
+      assert.equal(JSON.parse(receipt).claim.claimIdSha256, sha256(CLAIM_ID));
+      assert.throws(() => parse(), /not fresh and exact/);
+      const otherPath = config.evidencePath.replace(/\.json$/, "-" + sha256(CLAIM_ID) + "-2.json");
+      assert.throws(
+        () => parse({ ORDER_LABEL_AMBIGUOUS_RECONCILIATION_EVIDENCE_PATH: otherPath }),
+        /not fresh and exact/,
+      );
+      assert.throws(() => writeOrderLabelAmbiguousEvidence(config.evidencePath, {}), /not fresh/);
+      assert.equal(readFileSync(config.evidencePath, "utf8"), receipt);
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
+    }
   });
 
   it("writes only private sanitized evidence", () => {

@@ -345,11 +345,8 @@ These fields are written to `Order` after checkout completes (via the Stripe web
 
 1. **Auth** — verifies the requesting user is a seller who owns the order (same pattern as the fulfillment route).
 2. **Guard rails** — `grainline_order_seller_label_preflight` and `grainline_order_seller_label_claim` enforce these in SQL, and the route returns 409 from `conflictResponse`: a purchased label, fulfillment past `PENDING`, an active label claim, active cases, blocking refund rows, the latest open Stripe dispute, and the Stripe-deauthorization review hold. This route does not release stale refund locks.
-3. **Rate resolution** — picks the rate objectId to use in this order:
-   - Caller-supplied `rateObjectId` in the request body (used after a re-quote rate-picker selection) takes priority only when it belongs to the order's unexpired persisted quote set and the persisted rate has the order currency plus a bounded safe amount
-   - Falls back to `order.shippoRateObjectId` if the order is under 5 days old and the ID is a purchasable Shippo label rate
-   - Buyer-checkout quote rates are stored with a `quote-only:` prefix and are not purchasable; label purchase must re-quote them with the full order recipient address
-   - Otherwise triggers a re-quote (see below)
+3. **Rate resolution** — a request without a selected rate asks for fresh rates. A stored ID can survive a declined label alongside a different checkout amount. Never buy from that pair. Buyer checkout quotes carry the `quote-only:` prefix or a non-purchasable pickup or fallback marker.
+   - Purchase requires the caller's explicit `rateObjectId` from the order's persisted, unexpired quote set. Check the order currency and bounded amount before purchase.
 4. **Re-quote path** — calls `shippoRatesMultiPiece` using the order's saved buyer name, `shipTo*` address, and item dimensions, drops missing-id, malformed, negative, unsafe, extreme, or non-order-currency Shippo rates before persistence, runs through `prioritizeAndTrim(rates, 4)`, persists the new `shippoShipmentId`, and returns `{ requiresRateSelection: true, rates }` with HTTP 202.
 5. **Label purchase** — calls `POST /transactions/` on Shippo with `{ rate, label_file_type: "PDF", async: false }`. On explicit non-success Shippo transaction responses, releases the pending label claim. On thrown, transport or ambiguous Shippo errors, the claim moves to `labelClaimStatus = PROVIDER_AMBIGUOUS`, the order is marked for review, and retry is blocked until staff reconcile it. `labelStatus` becomes `PURCHASED` only on a recorded success. On success, writes all label fields to the Order and sets `fulfillmentStatus = SHIPPED`.
 6. **Stripe clawback** — validates Shippo transaction label cost with the shared provider-money guard and order-currency match before attempting `stripe.transfers.createReversal(order.stripeTransferId, { amount: labelCostCents })`. Missing, malformed, extreme, or wrong-currency costs must mark the order for manual review instead of attempting an arbitrary transfer reversal. Valid reversal failures stay best-effort and move through the durable label-clawback retry/manual-review state. Once Stripe accepts a label-cost transfer reversal, any local DB recovery path must preserve the accepted reversal as `REVERSED` and must not schedule another reversal. Admin "mark reviewed" must not clear active `RETRY_PENDING` or `RETRYING` label-cost reconciliation holds.
@@ -362,7 +359,7 @@ Client component rendered in the seller order detail page (`src/app/dashboard/sa
 
 - **Purchased** — green "Download Label" button opening `/api/orders/[id]/label` in a new tab, which re-verifies the label with Shippo and redirects to it, plus carrier, tracking number, and purchase timestamp.
 - **Rate picker** (shown after a 202 re-quote response) — radio list of up to 4 rates showing carrier, service, estimated days, and cost. Confirming a selection re-calls the label route with `{ rateObjectId }`.
-- **Default** (no label yet, order not yet shipped) — "Purchase Label" button with an estimated cost note derived from `shippingAmountCents`.
+- **Default** (no label yet, order not yet shipped) — "Purchase Label" button requests current rates. The displayed amount is the shipping charge at checkout. The maker chooses a rate before purchase.
 
 The existing "Mark as Shipped" manual tracking form remains below, under the heading "Already shipped? Enter tracking manually".
 

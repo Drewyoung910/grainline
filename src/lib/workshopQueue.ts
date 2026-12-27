@@ -92,7 +92,7 @@ export function workshopOrderSummary(order: QueueOrder, outcome: RefundOutcome |
     : fulfillmentStatusLabel(status, { audience: "seller", pickup: orderIsPickup(order) });
   const refundLabel = conflict ? "Refund needs review"
     : (full && !pending) || paymentState === "REFUND_PROCESSING" || paymentState === "PARTIALLY_REFUNDED"
-      ? orderPaymentPresentationLabel(paymentState) : null;
+      ? orderPaymentPresentationLabel(paymentState, conflict, outcome) : null;
   return { total, statusLabel, hasRefund, refundLabel, needsReview: conflict, shippingReview };
 }
 

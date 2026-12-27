@@ -73,6 +73,18 @@ test("Workshop keeps completed handoffs visible with a later full refund", async
   }
 });
 
+test("Workshop keeps a full refund with unknown status on hold without calling it pending", async () => {
+  const order = row({ sellerRefundAmountCents: 1200 });
+  for (const status of [null, "refunded", "requires_action"]) {
+    const { recent } = await one(order, event(1200, status));
+    assert.match(recent, /On hold/);
+    assert.match(recent, /Refund status unconfirmed/);
+    assert.doesNotMatch(recent, /Refund processing|Fully refunded|To ship/);
+  }
+  assert.match((await one(order, event(1200, "pending"))).recent, /Refund processing/);
+  assert.match((await one(order, event(1200))).recent, /Fully refunded/);
+});
+
 test("Workshop separates original total from a pending, partial or conflicting refund", async () => {
   const order = row({ fulfillmentStatus: "DELIVERED", sellerRefundAmountCents: 200 });
   for (const [outcome, label] of [

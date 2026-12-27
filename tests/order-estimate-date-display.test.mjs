@@ -625,7 +625,7 @@ test("a successful event cannot override a claim, evidence mismatch, or Case mes
     assert.doesNotMatch(conflict.html, /Stripe reported|Reported refund/);
   }
   const waiting = await detail("seller", fixture, null, { ...success, status: "pending" });
-  assert.match(waiting.html, /Stripe has not confirmed/);
+  assert.match(waiting.html, /Refund confirmation pending/);
   assert.doesNotMatch(waiting.html, /Stripe reported|Try the refund again/);
   assert.match((await detail("seller", fixture)).html, /Try the refund again/);
 });
@@ -884,5 +884,27 @@ for (const role of ["buyer", "seller"]) {
     }));
     assert.match(timelineHtml, /Picked up/);
     assert.doesNotMatch(html, /Ship to|Confirm pickup|verify pickup before handoff/);
+  });
+}
+
+for (const role of ["buyer", "seller"]) {
+  test(role + " distinguishes missing refund status from a pending or completed payment event", async () => {
+    const fixture = order({
+      fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+      sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500,
+    });
+    const result = async status => (await detail(role, fixture, null,
+      status === undefined ? undefined : { amountCents: 5500, currency: "usd", status })).html;
+    for (const status of ["refunded", null, "requires_action", "unknown"]) {
+      const html = await result(status);
+      assert.match(html, /Refund status unconfirmed/);
+      assert.match(html, /On hold/);
+      assert.doesNotMatch(html, /Refund processing|Refund pending|Stripe is still processing|no additional refund is needed|Refund issued|Net total|Fully refunded|Fulfillment actions|Try the refund again/);
+    }
+    assert.match(await result("pending"), /Refund processing/);
+    assert.match(await result("needs_review"), /Refund needs review/);
+    assert.match(await result("succeeded"), /Fully refunded/);
+    // Legacy orders with no event have a separate local receipt.
+    assert.match(await result(undefined), /Fully refunded/);
   });
 }

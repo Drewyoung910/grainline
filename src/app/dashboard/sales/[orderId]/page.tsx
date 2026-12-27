@@ -10,6 +10,7 @@ import CaseChangedNotice from "@/components/CaseChangedNotice";
 import CaseThreadActivity from "@/components/CaseThreadActivity";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
+import CaseDecisionReview from "@/components/CaseDecisionReview";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav, { CaseMessageHistoryStart } from "@/components/CaseMessageHistoryNav";
 import CaseUnderReview from "@/components/CaseUnderReview";
@@ -199,6 +200,7 @@ export default async function SellerOrderDetailPage({
     fulfillmentStatus: order.fulfillmentStatus,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
+  const paymentLabel = orderPaymentPresentationLabel(paymentState, conflict, externalRefund);
   const providerRefundPending = refundProcessing && externalRefund != null && !reportedWhilePending;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
@@ -262,12 +264,12 @@ export default async function SellerOrderDetailPage({
         <CopyReference value={order.id} label="full order ID" />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : orderPaymentPresentationLabel(paymentState, conflict)}
+            Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : paymentLabel}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {fulfillmentHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState, conflict)
+              ? paymentLabel
               : sellerStatus}
           </Badge>
           {order.reviewNeeded && <Badge>Review needed</Badge>}
@@ -487,6 +489,9 @@ export default async function SellerOrderDetailPage({
                       <span><LocalDate date={msg.createdAt} /></span>
                     </div>
                     <p className="text-sm text-neutral-800 whitespace-pre-wrap">{msg.body}</p>
+                    {!caseMessageHistory.isHistoricalPage && (
+                      <CaseDecisionReview record={activeCase} message={msg} />
+                    )}
                     <CaseMessageAttachments
                       caseId={activeCase.id}
                       attachments={msg.attachments}
@@ -641,7 +646,7 @@ export default async function SellerOrderDetailPage({
           {hasRefund && (refundCents != null || conflict) && (
             <>
               <div className="flex items-center justify-between text-amber-700">
-                <span>{conflict ? "Refund needs review" : reportedWhilePending ? "Reported refund" : refundProcessing ? "Refund processing" : "Refund issued"}</span>
+                <span>{conflict ? "Refund needs review" : reportedWhilePending ? "Reported refund" : refundProcessing ? paymentLabel : "Refund issued"}</span>
                 {!conflict && refundCents != null && <span className="font-medium">{fmtMoney(refundCents, currency)}</span>}
               </div>
               <p className="text-xs text-neutral-500">
@@ -656,7 +661,7 @@ export default async function SellerOrderDetailPage({
                       Do not issue another refund.
                     </>
                   : refundProcessing
-                  ? "Stripe is still processing this refund. It is not final yet."
+                  ? "Grainline can’t confirm the final refund status yet."
                   : sellerPrivate.manualStripeReconciliationNeeded
                   ? "This refund is recorded; staff may need to reconcile the connected-account transfer manually."
                   : "Check your Stripe balance to see whether this refund affected your payout."}

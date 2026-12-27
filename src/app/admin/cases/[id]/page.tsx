@@ -348,8 +348,8 @@ export default async function AdminCaseDetailPage({
         {isActive && !caseMessageHistory.isHistoricalPage && (
           <Section title="Resolve Case">
             <p className="text-sm text-neutral-600 mb-4">
-              Resolving will close the case. Full and partial refunds are processed immediately via
-              Stripe.
+              Resolving closes the Grainline case. Dismissing the case does not settle a bank dispute.
+              Check the order for refund status.
             </p>
             <CaseResolutionPanel
               queueHref={queueHref}
@@ -371,7 +371,7 @@ export default async function AdminCaseDetailPage({
               label="Outcome"
               value={
                 caseRecord.resolution === "DISMISSED"
-                  ? "Dismissed — no refund"
+                  ? "Dismissed — no refund through this case"
                   : caseRecord.resolution === "REFUND_FULL"
                   ? "Full refund approved"
                   : "Partial refund approved"

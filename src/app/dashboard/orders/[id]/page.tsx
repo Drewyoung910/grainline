@@ -9,6 +9,7 @@ import CaseChangedNotice from "@/components/CaseChangedNotice";
 import CaseThreadActivity from "@/components/CaseThreadActivity";
 import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
+import CaseDecisionReview from "@/components/CaseDecisionReview";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav, { CaseMessageHistoryStart } from "@/components/CaseMessageHistoryNav";
 import CaseUnderReview from "@/components/CaseUnderReview";
@@ -326,12 +327,12 @@ export default async function BuyerOrderDetailPage({
         <CopyReference value={order.id} label="full order ID" />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : orderPaymentPresentationLabel(paymentState, conflict)}
+            Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : orderPaymentPresentationLabel(paymentState, conflict, externalRefund)}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {refundHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState, conflict)
+              ? orderPaymentPresentationLabel(paymentState, conflict, externalRefund)
               : buyerStatus}
           </Badge>
         </div>
@@ -509,7 +510,11 @@ export default async function BuyerOrderDetailPage({
           {hasRefund && !conflict && refundCents != null && (
             refundPending ? (
               <div className="flex items-center justify-between text-neutral-600">
-                <div>{reportedWhilePending ? "Reported refund" : "Refund pending"}</div>
+                <div>
+                  {reportedWhilePending
+                    ? "Reported refund"
+                    : orderPaymentPresentationLabel(paymentState, conflict, externalRefund, "Refund pending")}
+                </div>
                 <div className="font-medium">{fmtMoney(refundCents, currency)}</div>
               </div>
             ) : (
@@ -738,6 +743,9 @@ export default async function BuyerOrderDetailPage({
                     <span><LocalDate date={msg.createdAt} /></span>
                   </div>
                   <p className="text-sm text-neutral-800 whitespace-pre-wrap">{msg.body}</p>
+                  {!caseMessageHistory.isHistoricalPage && (
+                    <CaseDecisionReview record={activeCase} message={msg} />
+                  )}
                   <CaseMessageAttachments
                     caseId={activeCase.id}
                     attachments={msg.attachments}

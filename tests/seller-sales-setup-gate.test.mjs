@@ -255,13 +255,14 @@ test("a shipped order shows no ship-by line, and an empty tab says so", async ()
 });
 
 test("full pending refunds keep the order visible without prompting the maker to ship", async () => {
-  for (const status of ["pending", "requires_action", null]) {
+  for (const status of ["pending", "requires_action", null, "refunded"]) {
     for (const sellerRefundAmountCents of [null, 1200]) {
       const { html } = await renderTabbedSales({
         tab: "to-ship", rows: [orderRow({ sellerRefundAmountCents })],
         outcome: { currency: "usd", amountCents: 1200, status },
       });
-      assert.match(html, /Refund processing/);
+      assert.match(html, status === "pending" ? /Refund processing/ : /Refund status unconfirmed/);
+      if (status !== "pending") assert.doesNotMatch(html, /Refund processing/);
       assert.match(html, /On hold/);
       assert.doesNotMatch(html, /Late:|Ship by|Fully refunded|Refund issued/);
     }
