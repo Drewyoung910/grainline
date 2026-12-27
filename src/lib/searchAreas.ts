@@ -41,7 +41,10 @@ export function areaRequest(raw: string) {
   const words = found[1].trim();
   if (!/[\p{L}\p{N}]/u.test(words) || /(?:made|crafted|carved|turned|built|manufactured)$/iu.test(words)) return null;
   if (/\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y)?|pick[ -]?up)\b/iu.test(words)) return null;
-  if (/\b(?:not|except|outside|without|or|near|in(?! stock\b))\b/i.test(words)) return null;
+  if (/\b(?:not|except|outside|without|near|in(?! stock\b))\b/i.test(words)) return null;
+  // An accepted product alternative or "$X or less" can precede a city.
+  // Keep unresolved alternatives out of the nearby choices.
+  if (/\bor\b/i.test(words) && !parseSmartSearch(words, { allowFilterOnly: true })?.explicitFilter) return null;
   const place = key(found[2]);
   const qualifier = normalizeUsState(found[3]);
   if (!place || place === "stock" || (found[3] && !qualifier)) return null;

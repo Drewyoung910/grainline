@@ -155,3 +155,30 @@ for (const [words, expected] of [
     });
   });
 }
+
+test("the explicit area keeps validated product alternatives and exact budgets", () => {
+  for (const [term, expected] of [
+    ["table or desk under $500 in stock in Austin", { q: "table or desk", max: "500", type: "IN_STOCK" }],
+    ["No knots walnut table $400 or less near Austin", { q: "No knots walnut table", max: "400" }],
+    ["table or desk $399.95 or less near Austin", { q: "table or desk", max: "399.95" }],
+  ]) {
+    const [choice] = areaChoices(term, areas);
+    assert.ok(choice, term);
+    assert.equal(selectedAreaHref(term, null, areas), null);
+    const href = new URL(selectedAreaHref(term, choice, areas), "https://browse.invalid");
+    assert.deepEqual(Object.fromEntries(href.searchParams), {
+      ...expected, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+  }
+});
+
+test("a conflicting place or price is never resolved by an alternative product", () => {
+  for (const term of [
+    "table or desk under $500 not in Austin", "table or desk under $500 in Austin or Portland",
+    "table or desk near Portland or in Austin", "table or desk under $500 in Portland near Austin",
+    "table or desk under $500 or $600 in Austin", "desk under $400 or more near Austin",
+    "desk under $400 or less shipped near Austin", "desk under $400 or less outside Austin",
+  ]) {
+    assert.deepEqual(areaChoices(term, areas), [], term);
+  }
+});

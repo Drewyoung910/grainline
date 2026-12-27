@@ -648,3 +648,19 @@ test("a longer search cancels the old reply and can return to the Austin limit",
   assert.equal(params.get("max"), "49.95");
   assert.equal(params.get("type"), "IN_STOCK");
 });
+
+test("area choice ignores the stale cheap query and keeps the current stock and price", async t => {
+  const f = fixture(t);
+  f.change("table or desk under $25 in stock in Austin");
+  f.tick(150);
+  f.change("table or desk under $500 in stock in Austin");
+  f.tick(150);
+  await f.answer({ areas: [austin] });
+  assert.equal(menu(f).some(option => option.kind === "area"), false);
+  await f.answer({ areas: [austin] });
+  assert.equal(menu(f).at(-1).kind, "area");
+  f.key("ArrowUp");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?max=500&type=IN_STOCK&q=table+or+desk&lat=0.12&lng=-0.24&radius=50&area=austin-tx"]);
+  assert.deepEqual(recent.loadRecentSearches(), []);
+});
