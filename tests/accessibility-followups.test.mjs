@@ -212,7 +212,7 @@ describe("accessibility follow-ups", () => {
     assert.match(filters, /<legend className=\{legendClass\}>Near location<\/legend>/);
     assert.match(filters, /htmlFor=\{`\$\{baseId\}-min`\}/);
     assert.match(filters, /htmlFor=\{`\$\{baseId\}-max`\}/);
-    assert.match(filters, /role="group" aria-label=\{cityName \? "Distance from " \+ cityName : "Distance from you"\}/);
+    assert.match(filters, /role="group" aria-label=\{distanceLabel\}/);
     // The availability toggle is a keyboard radiogroup.
     const segmented = source("src/components/SegmentedControl.tsx");
     assert.match(segmented, /role=\{linkMode \? "group" : "radiogroup"\}/);
@@ -234,7 +234,7 @@ describe("accessibility follow-ups", () => {
     assert.match(mobileFilters, /htmlFor=\{`\$\{baseId\}-mobile-min`\}/);
     assert.match(mobileFilters, /htmlFor=\{`\$\{baseId\}-mobile-max`\}/);
     assert.match(mobileFilters, /<legend className=\{filterLegendClass\}>Near location<\/legend>/);
-    assert.match(mobileFilters, /role="group" aria-label=\{cityName \? "Distance from " \+ cityName : "Distance from you"\}/);
+    assert.match(mobileFilters, /role="group" aria-label=\{distanceLabel\}/);
   });
 
   it("gives listing type and variant editor controls machine-readable labels", () => {
@@ -491,7 +491,7 @@ describe("accessibility follow-ups", () => {
 
     // overflow-x-clip (not hidden) so scroll-driven effects inside the page
     // attach to the page scroll, not to the main element.
-    assert.match(home, /<main className="overflow-x-clip">/);
+    assert.match(home, /<main\s+className="overflow-x-clip"(?=\s|>)/);
     assert.equal((home.match(/<h1\b/g) ?? []).length, 1);
     assert.ok(home.indexOf("<h1") < home.indexOf("<h2"), "homepage h1 should precede section h2s");
     assert.doesNotMatch(home, /<h[4-6]\b/);

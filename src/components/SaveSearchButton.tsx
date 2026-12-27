@@ -9,7 +9,7 @@ import { browsePriceRangeError } from "@/lib/browsePriceInput";
 import { parseBoundedDecimalParam } from "@/lib/queryParams";
 import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 
-export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
+export default function SaveSearchButton({ signedIn, describedBy }: { signedIn: boolean; describedBy?: string }) {
   const searchParams = useSearchParams();
   const searchKey = searchParams.toString();
   const { query, pendingParamsRef } = useBrowsePendingQuery();
@@ -139,6 +139,7 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
       type="button"
       onClick={save}
       onPointerUp={(event) => event.currentTarget.blur()}
+      aria-describedby={describedBy}
       aria-disabled={state !== "idle"}
       aria-busy={state === "saving" || state === "updating" || undefined}
       data-state={state}

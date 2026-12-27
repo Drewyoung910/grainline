@@ -1,8 +1,6 @@
 import test from "node:test";
-import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { parseSmartSearch } from "../src/lib/smartSearch.ts";
 import * as areaTools from "../src/lib/searchAreas.ts";
-import * as display from "../src/lib/locationDisplay.ts";
 import * as pending from "../src/lib/browsePendingQuery.ts";
 import assert from "node:assert/strict";
 const { areaChoices, selectedAreaHref } = areaTools;
@@ -101,32 +99,26 @@ test("filters without product words still apply only after choosing an area", ()
   });
 });
 
-function browsePicker(initial) {
+function areaEdit(initial) {
   const owner = pending.createBrowsePendingQuery(initial);
   const pendingParamsRef = { current: initial };
   const pushed = [];
-  const Picker = loadWithStubs("src/components/BrowseAreaPicker.tsx", {
-    "@/lib/searchAreas": areaTools,
-    "@/lib/locationDisplay": display,
-    "@/lib/browsePendingQuery": pending,
-    "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => ({
-      query: initial, pendingParamsRef,
-      navigateQuery(query) { pushed.push(query); pendingParamsRef.current = owner.request(query); },
-    }) },
-  }).default;
-  assert.equal(Picker({ areas: [] }), null);
-  const label = Picker({ areas: areaTools.publicAreas(areas) });
-  assert.equal(label.type, "label");
-  assert.equal(label.props.children[0], "Shops within 50 mi of");
-  const select = label.props.children[1];
-  assert.equal(select.type, "select");
-  const choose = value => select.props.onChange({ currentTarget: { value } });
+  // Exercise the pending query transformation separately from the desktop
+  // and phone controls covered by browse-filter-reset-ownership.
+  function choose(slug) {
+    const area = areaTools.publicAreas(areas).find(a => a.slug === slug);
+    if (!area) return;
+    const current = pendingParamsRef.current;
+    const next = editBrowseQuery(current, { changes: areaTools.browseAreaChanges(current, area) });
+    pushed.push(next);
+    pendingParamsRef.current = owner.request(next);
+  }
   return { owner, pushed, pendingParamsRef, choose };
 }
 
 test("a Browse-only city change uses pending filters and Back restores the earlier center", () => {
   const initial = "q=oak&lat=0&lng=0&radius=25&area=round-rock-tx&tag=oak&page=3";
-  const { owner, pushed, pendingParamsRef, choose } = browsePicker(initial);
+  const { owner, pushed, pendingParamsRef, choose } = areaEdit(initial);
   choose("absent");
   assert.deepEqual(pushed, []);
   const changed = initial + "&category=KITCHEN&tag=maple&min=5&max=49.95&type=IN_STOCK&ships=2&rating=4&sort=newest&view=list";
@@ -196,7 +188,7 @@ for (const [term, expected] of [
   ["under $245 in Austin", { max: "245" }],
 ]) {
   test("matching city chosen on Browse after Enter: " + term, () => {
-    const { pendingParamsRef, choose, pushed } = browsePicker("q=old");
+    const { pendingParamsRef, choose, pushed } = areaEdit("q=old");
     pendingParamsRef.current = new URLSearchParams({ q: term, page: "3", view: "list", rating: "4" }) + "&tag=oak&tag=elm";
     choose("austin-tx");
     const next = new URLSearchParams(pushed[0]);
@@ -217,7 +209,7 @@ test("a city change cannot override pending filters, infer a different place or 
     ["oak made in Austin", {}, "oak made in Austin"],
     ["oak near Austin", { max: "40", category: "KITCHEN", sort: "price_asc" }, "oak"],
   ]) {
-    const { choose, pushed } = browsePicker(new URLSearchParams({ q, ...rest }).toString());
+    const { choose, pushed } = areaEdit(new URLSearchParams({ q, ...rest }).toString());
     choose("austin-tx");
     assert.deepEqual(Object.fromEntries(new URLSearchParams(pushed[0])), {
       q: expected, ...rest, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
@@ -227,7 +219,7 @@ test("a city change cannot override pending filters, infer a different place or 
 
 for (const [term, expected] of [
   // Keep the existing separator when stripping it would turn a product
-  // description into a manufacturing origin before the picker sees it.
+  // description into a manufacturing origin before the filters see it.
   ["oak bowls hand turned under $75 each in stock near Austin", { q: "oak bowls hand turned each", max: "75", type: "IN_STOCK" }],
   ["oak bowls hand turned in stock, under $75 each near Austin", { q: "oak bowls hand turned each", max: "75", type: "IN_STOCK" }],
   ["cutting boards ready made under $50 each in Austin", { q: "cutting boards ready made each", max: "50" }],
@@ -249,7 +241,7 @@ for (const [term, expected] of [
     assert.ok(smart?.explicitFilter);
     const initial = new URL(smart.enterHref, "https://browse.invalid").searchParams;
     assert.equal(initial.has("area"), false);
-    const { choose, pushed } = browsePicker(initial.toString());
+    const { choose, pushed } = areaEdit(initial.toString());
     choose("austin-tx");
     const result = Object.fromEntries(new URLSearchParams(pushed[0]));
     assert.deepEqual(result, { ...expected, lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx" });
@@ -260,7 +252,7 @@ for (const [term, expected] of [
 
 test("a picked city respects a revised price and drops relevance only with empty keywords", () => {
   for (const q of ["table or desk in Austin", "in Austin"]) {
-    const { choose, pushed, pendingParamsRef } = browsePicker("q=old&max=500");
+    const { choose, pushed, pendingParamsRef } = areaEdit("q=old&max=500");
     pendingParamsRef.current = new URLSearchParams({ q, min: "100", max: "250", sort: "relevant", page: "2" }) + "&tag=oak&tag=elm";
     choose("austin-tx");
     const next = new URLSearchParams(pushed[0]);
@@ -277,7 +269,7 @@ test("only a matching Browse selection with the necessary filter can consume a r
   for (const q of ["in Austin", "table or desk in Austin"]) {
     assert.deepEqual(areaChoices(q, areas), []);
     for (const search of ["", "&max=0", "&max=no", "&max=50&max=90", "&max=200000", "&type=other", "&type=IN_STOCK&type=MADE_TO_ORDER"]) {
-      const { choose, pushed } = browsePicker(new URLSearchParams({ q }) + search);
+      const { choose, pushed } = areaEdit(new URLSearchParams({ q }) + search);
       choose("austin-tx");
       assert.equal(new URLSearchParams(pushed[0]).get("q"), q);
     }
@@ -285,7 +277,7 @@ test("only a matching Browse selection with the necessary filter can consume a r
   for (const q of ["table made in Austin", "made in Austin", "not in Austin", "table or desk not in Austin",
     "table or desk outside Austin", "delivered in Austin", "in Austin, MN", "in Portland",
     "in Austin or Portland", "table or desk near Portland in Austin", "table or desk in Austin style"]) {
-    const { choose, pushed } = browsePicker(new URLSearchParams({ q, max: "500" }).toString());
+    const { choose, pushed } = areaEdit(new URLSearchParams({ q, max: "500" }).toString());
     choose("austin-tx");
     assert.equal(new URLSearchParams(pushed[0]).get("q"), q);
   }
@@ -337,7 +329,7 @@ for (const size of ["48 in. wide", "48 in wide", "24 in. tall", "10 IN long", "1
     const enter = new URL(parseSmartSearch(term).enterHref, "https://browse.invalid").searchParams;
     assert.equal(enter.has("area"), false);
     assert.equal(enter.get("q"), words + " in Austin");
-    const { choose, pushed } = browsePicker(enter.toString());
+    const { choose, pushed } = areaEdit(enter.toString());
     choose("austin-tx");
     assert.deepEqual(Object.fromEntries(new URLSearchParams(pushed[0])), expected);
   });
@@ -354,4 +346,67 @@ test("measurements cannot resolve conflicting cities, shipping or origin", () =>
     "table 48 in. wide in Austin or Round Rock",
     "table 48 in. wide near Austin in Austin",
   ]) assert.deepEqual(areaChoices(q, areas), [], q);
+});
+
+test("ready-to-ship availability survives an explicit city choice from the header or Browse", () => {
+  for (const join of ["in Austin", "near Austin", "in austin", "in Austin, TX"]) {
+    const input = "walnut table under $500 ready to ship " + join;
+    const [choice] = areaChoices(input, areas);
+    assert.equal(choice?.slug, "austin-tx", input);
+    const href = selectedAreaHref(input, choice, areas);
+    const params = new URL(href, "https://browse.invalid").searchParams;
+    assert.deepEqual(Object.fromEntries(params), {
+      q: "walnut table", max: "500", type: "IN_STOCK", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+    const smart = parseSmartSearch(input);
+    const pending = smart ? smart.enterHref.split("?")[1] : new URLSearchParams({ q: input }).toString();
+    const changes = areaTools.browseAreaChanges(pending, areas[0]);
+    const merged = new URLSearchParams(pending);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) merged.delete(key);
+      else merged.set(key, value);
+    }
+    assert.deepEqual(Object.fromEntries(merged), Object.fromEntries(params));
+    assert.equal(selectedAreaHref(input, null, areas), null);
+    assert.equal(selectedAreaHref(input, choice, []), null);
+    const edited = areaTools.browseAreaChanges(new URLSearchParams({ q: input, max: "60" }).toString(), areas[0]);
+    assert.equal(edited.q, "walnut table under $500 ready to ship");
+    assert.equal(edited.max, undefined);
+  }
+});
+
+test("a filter-only city is opt-in and competing centers stay distinct", () => {
+  const input = "ready to ship near Portland";
+  const choices = areaChoices(input, areas);
+  assert.deepEqual(choices.map(row => row.slug), ["portland-or", "portland-me"]);
+  const href = selectedAreaHref(input, choices[1], areas);
+  const params = new URL(href, "https://browse.invalid").searchParams;
+  assert.deepEqual(Object.fromEntries(params), {
+    type: "IN_STOCK", lat: "-0.20", lng: "-0.20", radius: "50", area: "portland-me",
+  });
+});
+
+test("a seasonal term only becomes a place when a visitor selects an active center", () => {
+  const input = "desk under $500 ready to ship in spring";
+  const centers = [{ ...areas[0], name: "Spring", slug: "spring-tx" }];
+  const [choice] = areaChoices(input, centers);
+  assert.equal(choice.label, "Shops within 50 mi of Spring, TX");
+  assert.equal(parseSmartSearch(input), null);
+  assert.equal(selectedAreaHref(input, null, centers), null);
+  assert.equal(selectedAreaHref(input + "time", choice, centers), null);
+});
+
+test("shipping times, ambiguous text and ordinary shipping requests stay literal", () => {
+  for (const suffix of ["in 2 days", "in Two Days", "in two weeks", "in Two Weeks", "in an hour", "in May", "in Spring",
+    "in spring", "in may", "in march", "in Tomorrow", "in One Hour", "in winter",
+    "within 3 days", "by Friday", "in stock", "in a box", "in oak", "in austin"]) {
+    const input = "walnut table under $500 ready to ship " + suffix;
+    assert.equal(parseSmartSearch(input), null, input);
+  }
+  for (const input of ["ready to ship in Two Days", "ready to ship in May", "ready to ship in spring",
+    "ship in Austin", "desk shipped near Austin", "desk ready to ship in two weeks in Austin",
+    "desk not ready to ship in Austin", "desk made to order ready to ship near Austin",
+    "tray pickup ready to ship in Austin", "tray ship to Austin", "bowl ready to ship in stock in Austin"]) {
+    assert.deepEqual(areaChoices(input, areas), [], input);
+  }
 });

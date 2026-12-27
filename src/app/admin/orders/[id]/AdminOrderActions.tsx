@@ -148,13 +148,13 @@ export default function AdminOrderActions({
         <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-sm text-amber-900">
             Only use this after staff has voided or reconciled the carrier label outside Grainline.
-            Recording the label as voided removes the app-level refund block.
+            This flags the order for review. Other refund checks still apply.
           </p>
           <form
             action={labelAction}
             className="space-y-2"
             onSubmit={(event) => {
-              if (!window.confirm("Confirm that the carrier label has already been voided or externally reconciled. Recording this removes the app-level refund block.")) {
+              if (!window.confirm("Confirm that the carrier label has already been voided or externally reconciled. This flags the order for review. Other refund checks still apply.")) {
                 event.preventDefault();
               }
             }}

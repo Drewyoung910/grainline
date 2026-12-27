@@ -427,8 +427,9 @@ describe("homepage hero and header contracts", () => {
     assert.match(search, /const SUGGESTION_STAGGER_MS = 520;/);
     assert.match(search, /className=\{staggerItems \? "search-option-in" : undefined\}/);
     assert.match(search, /const SUGGESTION_DEBOUNCE_MS = 150;/);
-    assert.match(search, /kind: "query",\s*key: "query",\s*section: suggestionPhase === "empty" \? "No matches" : "Search",\s*label: query,/);
-    // Pieces and shops before categories.
+    assert.match(search, /kind: "query",\s*key: "query",\s*section: "Search",\s*label: query,/);
+    // Search phrases and shops before categories.
+    assert.ok(search.includes("...ITEM_SECTION_ORDER.flatMap"));
     assert.ok(search.indexOf("...ITEM_SECTION_ORDER.flatMap") < search.indexOf("...categories.map"));
   });
 

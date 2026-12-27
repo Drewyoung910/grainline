@@ -68,7 +68,7 @@ test("the thread marks only a saved message as sent, and every refusal has words
   assert.doesNotMatch(send, /error: "blocked"/);
 });
 
-function composerFixture(t) {
+function composerFixture(t, reopen) {
   const original = globalThis.document;
   globalThis.document = new EventTarget();
   t.after(() => { globalThis.document = original; });
@@ -76,6 +76,7 @@ function composerFixture(t) {
   const effects = [], slots = [];
   let cursor = 0;
   const jsx = (type, props) => ({ type, props });
+  let pending = false;
   const Composer = loadWithStubs("src/components/MessageComposer.tsx", {
     react: {
       useRef(value) { return slots[cursor++] ??= { current: value }; },
@@ -87,7 +88,8 @@ function composerFixture(t) {
       useCallback(fn) { return fn; }, useLayoutEffect() {}, useEffect(fn) { effects.push(fn); },
     },
     "react/jsx-runtime": { jsx, jsxs: jsx },
-    "@/components/ActionForm": { useActionFormPending: () => false },
+    "@/components/ConversationArchiveButton": { useReopenThread: () => reopen },
+    "@/components/ActionForm": { useActionFormPending: () => pending },
     "@/components/PrivateMessageAttachments": { default: "picker" },
     "@/lib/textLength": { codePointLength: text => Array.from(text).length },
   }).default;
@@ -99,7 +101,7 @@ function composerFixture(t) {
     const input = find(tree, "textarea").props;
     input.ref.current = field;
     field.value = input.value;
-    return { input, picker: find(tree, "picker").props };
+    return { input, picker: find(tree, "picker").props, unsent: tree.props["data-unsent-reply"] };
   }
   const { input, picker } = render();
   for (const run of effects.splice(0)) run();
@@ -116,11 +118,12 @@ function composerFixture(t) {
     field.dispatchEvent(event("input"));
     if (previous !== field.value) input.onChange({ target: field });
   }
-  return { render, type, field, submit, acknowledge, picker, paste };
+  return { render, type, field, submit, acknowledge, picker, paste, setPending(value) { pending = value; } };
 }
 
 test("confirmed sends clear only the submitted prefix and preserve replacement drafts", t => {
-  const { render, type, submit, acknowledge, picker } = composerFixture(t);
+  let reopened = 0;
+  const { render, type, submit, acknowledge, picker } = composerFixture(t, () => { reopened += 1; });
   type("Oak");
   picker.onBlocked(true);
   assert.equal(submit(), false);
@@ -128,8 +131,11 @@ test("confirmed sends clear only the submitted prefix and preserve replacement d
   assert.equal(submit(), true);
   type("Oak\n  Next line");
   acknowledge("unrelated");
+  assert.equal(reopened, 0);
   assert.equal(render().input.value, "Oak\n  Next line");
   acknowledge("chat");
+  acknowledge("chat");
+  assert.equal(reopened, 1);
   assert.equal(render().input.value, "\n  Next line");
   type("Oak");
   submit();
@@ -164,4 +170,24 @@ test("appending, replacing only the suffix and cancelled pastes still clear the 
   f.paste(7, 12, "table");
   f.acknowledge("chat");
   assert.equal(f.render().input.value, " table");
+});
+
+test("the reply marker exposes only presence for text, photos and unfinished work", t => {
+  const f = composerFixture(t);
+  const marked = () => f.render().unsent;
+  assert.equal(marked(), undefined);
+  f.type("unfinished");
+  assert.equal(marked(), true);
+  f.type("");
+  f.picker.onBlocked(true);
+  assert.equal(marked(), true);
+  f.picker.onBlocked(false);
+  assert.equal(marked(), undefined);
+  f.picker.onChange([{ key: "fixture", name: "piece.jpg" }]);
+  assert.equal(marked(), true);
+  f.picker.onChange([]);
+  f.setPending(true);
+  assert.equal(marked(), true);
+  f.setPending(false);
+  assert.equal(marked(), undefined);
 });

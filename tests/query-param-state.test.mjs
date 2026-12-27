@@ -1,3 +1,4 @@
+import { RADIUS_OPTIONS } from "../src/lib/searchAreas.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -269,7 +270,11 @@ describe("query parameter parsing helpers", () => {
     assert.doesNotMatch(map, /parseInt\(zoom/);
     // The desktop filters offer fixed choices, all inside the server bounds.
     const shipsChoices = JSON.parse(filters.match(/const SHIPS_WITHIN_OPTIONS = (\[[^\]]*\])/)[1]).map(Number);
-    const radiusChoices = JSON.parse(filters.match(/const RADIUS_OPTIONS = (\[[^\]]*\])/)[1]).map(Number);
+    const mobile = readFileSync("src/components/MobileFilterBar.tsx", "utf8");
+    for (const menu of [filters, mobile]) assert.match(menu, /RADIUS_OPTIONS\.map\(/);
+    assert.match(browse, /RADIUS_OPTIONS\.find\(/);
+    assert.deepEqual(RADIUS_OPTIONS, ["10", "25", "50", "100"]);
+    const radiusChoices = RADIUS_OPTIONS.map(Number);
     assert.ok(shipsChoices.every((days) => days >= 1 && days <= 365));
     assert.ok(radiusChoices.every((miles) => miles >= 1 && miles <= 500));
   });

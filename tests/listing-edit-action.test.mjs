@@ -38,7 +38,7 @@ function formWith(fields) {
   return form;
 }
 
-async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, competingSave, renderOnly, generatedAlt }) {
+async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, stockClient = {}, competingSave, renderOnly, generatedAlt }) {
   const statusWrites = [];
   const newer = {};
   let refreshEditor = false;
@@ -58,6 +58,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     currentUpdatedAt = new Date(currentUpdatedAt.getTime() + 1);
   }
   const client = {
+    ...stockClient,
     listing: { update: async () => ({ title: listing.title, updatedAt: new Date(0) }) },
     listingVariantGroup: { deleteMany: async () => ({}), create: async () => ({}) },
     photo: { deleteMany: async () => ({}), updateMany: async () => ({ count: 1 }), create: async () => ({}) },
@@ -728,6 +729,107 @@ test("a sale still requires review before converting inventory to made-to-order"
   assert.deepEqual(harness.contentUpdates, []);
 });
 
+async function conversionHarness({ fromStock = true, locked = true, lockedQuantity, opening, references = [false] } = {}) {
+  const listing = opening ?? { ...soldOutInStock, status: ListingStatus.ACTIVE, stockQuantity: 3 };
+  if (!fromStock) Object.assign(listing, { listingType: "MADE_TO_ORDER", stockQuantity: null });
+  const events = [];
+  const harness = await loadEditAction({
+    listing,
+    stockClient: {
+      async $queryRaw([sql], ...args) {
+        if (sql.includes("grainline_listing_owner_stock_lock")) {
+          events.push("lock");
+          assert.deepEqual(args, [listing.id, listing.sellerId]);
+          return locked ? [{ ...listing, stockQuantity: lockedQuantity ?? listing.stockQuantity }] : [];
+        }
+        assert.match(sql, /grainline_listing_delete_reference_state/);
+        assert.deepEqual(args, ["user-1", listing.id]);
+        events.push("check");
+        return references.map(hasCheckoutReservations => ({ hasCheckoutReservations }));
+      },
+      systemAuditLog: {
+        findUnique: async () => null,
+        create: async () => events.push("receipt"),
+      },
+    },
+  });
+  const fields = fromStock
+    ? { ...validForm, processingTimeMinDays: "3", processingTimeMaxDays: "8" }
+    : { ...inStockForm, stockQuantity: "3" };
+  return { ...harness, events, convert: () => harness.action(null, formWith(fields)) };
+}
+
+for (const fromStock of [true, false]) {
+  const target = fromStock ? "MADE_TO_ORDER" : "IN_STOCK";
+  test(`an open checkout blocks a change to ${target} under the listing lock`, async () => {
+    const h = await conversionHarness({ fromStock, references: [true] });
+    const result = await h.convert();
+    assert.match(result.error, /checkout/i);
+    assert.deepEqual(h.events, ["lock", "check"]);
+    assert.deepEqual(h.contentUpdates, []);
+  });
+  test(`an unreserved change to ${target} saves one receipt`, async () => {
+    const h = await conversionHarness({ fromStock });
+    await assert.rejects(h.convert(), /redirect:.*saved=1/);
+    assert.deepEqual(h.events, ["lock", "check", "receipt"]);
+    assert.deepEqual(h.contentUpdates.map(write => write.listingType), [target]);
+  });
+}
+
+test("an ordinary content save skips the conversion check while a checkout holds one piece", async () => {
+  const h = await conversionHarness({ references: [true] });
+  h.changeStock(ListingStatus.ACTIVE, 2);
+  await assert.rejects(h.action(null, formWith(inStockForm)), /redirect:.*saved=1/);
+  assert.deepEqual(h.events, []);
+  assert.deepEqual(h.contentUpdates.map(write => write.stockQuantity), [null]);
+});
+
+test("a type change requires an inventory lock and an unambiguous checkout result", async () => {
+  for (const options of [{ locked: false }, { references: [] }, { references: [null] }, { references: [false, false] }]) {
+    const h = await conversionHarness(options);
+    assert.equal((await h.convert()).ok, false);
+    assert.deepEqual(h.events, options.locked === false ? ["lock"] : ["lock", "check"]);
+    assert.deepEqual(h.contentUpdates, []);
+  }
+});
+
+test("an inventory change that leaves stock available still requires review before conversion", async () => {
+  for (const atLock of [true, false]) {
+    const h = await conversionHarness({ lockedQuantity: 2 });
+    if (!atLock) h.changeStock(ListingStatus.ACTIVE, 2);
+    const result = await h.convert();
+    assert.match(result.error, /changed since you opened/);
+    assert.deepEqual(h.events, atLock ? ["lock"] : []);
+    assert.deepEqual(h.contentUpdates, []);
+  }
+});
+
+test("reservation changes quantity without advancing updatedAt before the owner read", async () => {
+  const h = await conversionHarness({ lockedQuantity: 2 });
+  // Unlike changeStock, only the quantity changes on the fresh read.
+  h.newer.stockQuantity = 2;
+  const result = await h.convert();
+  assert.match(result.error, /changed since you opened/);
+  assert.deepEqual(h.events, []);
+  assert.deepEqual(h.contentUpdates, []);
+});
+
+for (const fromStock of [true, false]) {
+  const target = fromStock ? "MADE_TO_ORDER" : "IN_STOCK";
+  test(`after a checkout clears, the refused conversion to ${target} can be retried once`, async () => {
+    const references = [true];
+    const h = await conversionHarness({ fromStock, references });
+    const first = await h.convert();
+    assert.match(first.error, /checkout/i);
+    assert.deepEqual(h.contentUpdates, []);
+    assert.deepEqual(h.events, ["lock", "check"]);
+    references[0] = false;
+    await assert.rejects(h.convert(), /redirect:.*saved=1/);
+    assert.deepEqual(h.events, ["lock", "check", "lock", "check", "receipt"]);
+    assert.deepEqual(h.contentUpdates.map(row => row.listingType), [target]);
+  });
+}
+
 test("a published custom piece with a notification warning accepts further edits after photo descriptions are filled", async () => {
   const harness = await loadEditAction({
     listing: { ...draft, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" },
@@ -1017,4 +1119,48 @@ test("a refused submit on the active tab keeps the inactive draft", () => {
   fields.restoreAfterRefusal();
   fields.select("Made to Order");
   assert.equal(fields.values().processingTimeMaxDays, "12");
+});
+
+test("a conversion refused at checkout must reread restored stock and newer edits before saving once", async () => {
+  // The buyer reserved two out of three. The listing is still ACTIVE throughout the hold.
+  const references = [true];
+  const held = { ...soldOutInStock, status: ListingStatus.ACTIVE, stockQuantity: 1 };
+  const first = await conversionHarness({ references, opening: held });
+  const refused = await first.convert();
+  assert.match(refused.error, /checkout/i);
+  assert.deepEqual(first.events, ["lock", "check"]);
+
+  // Feed the confirmed RESTORED result, not a clock-based expiry. Quantity alone can change.
+  references[0] = false;
+  first.newer.stockQuantity = 3;
+  const form = title => formWith({ ...validForm, title, processingTimeMinDays: "3", processingTimeMaxDays: "8" });
+  const stale = await first.action(refused, form(held.title));
+  assert.match(stale.error, /changed since you opened/);
+  assert.deepEqual(first.events, ["lock", "check"]);
+  assert.deepEqual(first.contentUpdates, []);
+  assert.deepEqual(first.statusWrites, []);
+
+  const restored = { ...held, stockQuantity: 3 };
+  const second = await conversionHarness({ references, opening: restored });
+  second.saveOtherDraft();
+  assert.match((await second.convert()).error, /changed since you opened/);
+  assert.deepEqual(second.contentUpdates, []);
+  assert.deepEqual(second.statusWrites, []);
+  assert.deepEqual(second.events, []);
+
+  const latest = { ...restored, title: "Unfinished sample", updatedAt: new Date(restored.updatedAt.getTime() + 1) };
+  const fresh = await conversionHarness({ references, opening: latest });
+  const submit = findNode(fresh.tree, node => typeof node.props?.action === "function").props.action;
+  await assert.rejects(submit(null, form(latest.title)), /redirect:.*saved=1/);
+  // Replay the submitted action itself, before accepting a fresh binding from Next.
+  assert.match((await submit(null, form(latest.title))).error, /changed since you opened/);
+  assert.deepEqual(fresh.events, ["lock", "check", "receipt"]);
+  assert.equal(fresh.contentUpdates.length, 1);
+  const [write] = fresh.contentUpdates;
+  assert.equal(write.expectedListingType, "IN_STOCK");
+  assert.deepEqual(write.expectedUpdatedAt, latest.updatedAt);
+  assert.equal(write.title, latest.title);
+  assert.equal(write.photos[0].id, latest.photos[0].id);
+  assert.equal(write.listingType, "MADE_TO_ORDER");
+  assert.equal(write.stockQuantity, null);
 });

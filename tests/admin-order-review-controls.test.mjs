@@ -40,3 +40,12 @@ test("ordinary review keeps its own controls and respects the refund permission"
   }
   assert.doesNotMatch(render(null, { reviewNeeded: false }), /Mark as Reviewed/);
 });
+
+test("recording a reconciled carrier label does not promise refund eligibility", () => {
+  for (const status of [null, "MANUAL_REVIEW"]) {
+    const text = render(status);
+    assert.match(text, /Record Label Voided/);
+    assert.match(text, /Other refund checks still apply/);
+    assert.doesNotMatch(text, /removes the app-level refund block/);
+  }
+});

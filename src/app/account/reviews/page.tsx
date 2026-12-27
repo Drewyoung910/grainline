@@ -7,6 +7,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { listingActorReviewContexts } from "@/lib/listingReviewHistoryAccess";
 import { ChevronRight } from "@/components/icons";
+import ReviewComposer from "@/components/ReviewComposer";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
@@ -17,11 +18,11 @@ const PAGE_SIZE = 20;
 export default async function MyReviewsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; redit?: string | string[] }>;
 }) {
   const me = await ensureUserForPage("/account/reviews");
 
-  const { page: pageParam } = await searchParams;
+  const { page: pageParam, redit } = await searchParams;
   const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
   const totalReviews = await prisma.review.count({ where: { reviewerId: me.id } });
   const totalPages = Math.max(1, Math.ceil(totalReviews / PAGE_SIZE));
@@ -44,14 +45,24 @@ export default async function MyReviewsPage({
   if (listingByReviewId.size !== reviewRows.length) {
     throw new Error("My Reviews listing history is incomplete");
   }
+  const editCutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
   const reviews = reviewRows.map((review) => ({
     ...review,
+    editClosed: !review.reviewerAccountActive
+      ? "Editing is unavailable"
+      : review.sellerReplyAt || review.sellerReply
+        ? "Editing closed after the maker replied"
+        : review.createdAt.getTime() < editCutoff ? "90-day edit window closed" : null,
     listing: {
       id: listingByReviewId.get(review.id)!.listingId,
       title: listingByReviewId.get(review.id)!.listingTitle,
       listingPhotoUrl: listingByReviewId.get(review.id)!.listingPhotoUrl,
     },
   }));
+  // Only use the buyer's current page. The edit endpoint rechecks ownership, lock and version.
+  const selected = reviews.find(review => review.id === redit);
+  const editing = selected?.editClosed ? null : selected;
+  const historyHref = "/account/reviews?page=" + page;
 
   return (
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
@@ -60,6 +71,9 @@ export default async function MyReviewsPage({
         description={`${totalReviews} review${totalReviews !== 1 ? "s" : ""} you've written`}
       />
 
+      {typeof redit === "string" && redit && !selected && (
+        <p role="status" className="mb-4 text-sm text-neutral-700">This review is no longer on this page.</p>
+      )}
       {reviews.length === 0 ? (
         <div className="text-center py-16">
           <p className="text-neutral-500 text-sm">You haven&apos;t written any reviews yet.</p>
@@ -71,7 +85,7 @@ export default async function MyReviewsPage({
       ) : (
         <div className="space-y-4">
           {reviews.map((r) => (
-            <div key={r.id} className="card-section flex gap-4 p-4">
+            <div key={r.id} id={"review-" + r.id} className="card-section flex gap-4 p-4">
               {r.listing.listingPhotoUrl && (
                 <Link href={publicListingPath(r.listing.id, r.listing.title)} className="shrink-0">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -96,12 +110,44 @@ export default async function MyReviewsPage({
                     {new Date(r.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}
                   </span>
                   <span className="text-xs text-neutral-300">·</span>
-                  <DeleteOwnReviewButton reviewId={r.id} updatedAt={r.updatedAt.toISOString()} listingTitle={r.listing.title} />
+                  {r.editClosed ? (
+                    <span className="text-xs text-neutral-600">{r.editClosed}</span>
+                  ) : (!editing || editing === r) && (
+                    <Link
+                      href={historyHref + (editing ? "" : "&redit=" + encodeURIComponent(r.id)) + "#review-" + r.id}
+                      prefetch={false}
+                      className="text-xs font-medium underline"
+                    >
+                      {editing ? "Cancel edit" : "Edit"}<span className="sr-only"> review for {r.listing.title}</span>
+                    </Link>
+                  )}
+                  {editing !== r && (
+                    <DeleteOwnReviewButton reviewId={r.id} updatedAt={r.updatedAt.toISOString()} listingTitle={r.listing.title} />
+                  )}
                 </div>
-                {r.comment && (
+                {editing === r && (
+                  <div className="mt-3">
+                    <ReviewComposer
+                      key={r.id}
+                      listingId={r.listing.id}
+                      canReview={false}
+                      hasReview
+                      isEditing
+                      existing={{
+                        id: r.id,
+                        updatedAt: r.updatedAt.toISOString(),
+                        ratingX2: r.ratingX2,
+                        comment: r.comment,
+                        photos: r.photos.map(({ id, url }) => ({ id, url })),
+                        locked: false,
+                      }}
+                    />
+                  </div>
+                )}
+                {editing !== r && r.comment && (
                   <p className="text-sm text-neutral-600 mt-1 line-clamp-3">{r.comment}</p>
                 )}
-                {r.photos.length > 0 && (
+                {editing !== r && r.photos.length > 0 && (
                   <div className="mt-2">
                     <ImageLightbox images={r.photos.map(({ url, altText }) => ({ url, altText }))} itemLabel="review photo" />
                   </div>

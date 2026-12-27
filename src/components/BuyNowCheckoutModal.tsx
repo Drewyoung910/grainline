@@ -139,8 +139,8 @@ export default function BuyNowCheckoutModal({
   const [rollingBackSession, setRollingBackSession] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const processingId = rollbackNotice?.outcome === "processing" ? rollbackNotice.id : null;
-  const [error, setError] = useState<string | { priceChanged: true } | null>(null);
-  const priceChanged = error !== null && typeof error === "object";
+  const [error, setError] = useState<string | { review: "price" | "listing" } | null>(null);
+  const review = error !== null && typeof error === "object" ? error.review : null;
   const dialogRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -168,9 +168,9 @@ export default function BuyNowCheckoutModal({
   useBodyScrollLock(isOpen);
 
   useEffect(() => {
-    if (isOpenRef.current && !isOpen && priceChanged && !completedRef.current) router.refresh();
+    if (isOpenRef.current && !isOpen && review && !completedRef.current) router.refresh();
     isOpenRef.current = isOpen;
-  }, [isOpen, priceChanged, router]);
+  }, [isOpen, review, router]);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -505,8 +505,8 @@ export default function BuyNowCheckoutModal({
       const data = await res.json();
       if (!res.ok) {
         if (!mountedRef.current || !isOpenRef.current || requestId !== createSessionRequestRef.current) return;
-        if (data?.code === "PRICE_CHANGED") {
-          setError({ priceChanged: true });
+        if (data?.code === "PRICE_CHANGED" || (res.status === 409 && data?.code === "LISTING_CHANGED")) {
+          setError({ review: data.code === "PRICE_CHANGED" ? "price" : "listing" });
           return;
         }
         if (data?.code === "SHIPPING_CHANGED") {
@@ -552,7 +552,7 @@ export default function BuyNowCheckoutModal({
 
   const giftWrapAmountCents = giftWrapping ? (giftWrappingPriceCents ?? 0) : 0;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
-  const showSteps = !priceChanged && !resumeFailed && !resumingSession && !rollingBackSession && !rollbackNotice;
+  const showSteps = !review && !resumeFailed && !resumingSession && !rollingBackSession && !rollbackNotice;
 
   return (
     <div
@@ -590,7 +590,7 @@ export default function BuyNowCheckoutModal({
               <p className="text-xs text-neutral-500">
                 {resumedEarlierSession && step === "payment"
                   ? "Your earlier checkout"
-                  : priceChanged ? "Price changed" : <>
+                  : review === "price" ? "Price changed" : review === "listing" ? "Listing changed" : <>
                       {formatCurrencyCents(priceCents, displayCurrency)}
                       {quantity > 1 && ` × ${quantity}`}
                     </>}
@@ -625,10 +625,14 @@ export default function BuyNowCheckoutModal({
 
         {/* Step content */}
         <div className="px-5 pb-5 pt-5">
-          {priceChanged && !resumingSession && !resumeFailed && !rollbackNotice && (
+          {review && !resumingSession && !resumeFailed && !rollbackNotice && (
             <div ref={errorRef} role="alert" className="mb-4 space-y-3 text-sm">
-              <p>The item or gift wrapping price changed. Review the updated listing before paying.</p>
-              <button type="button" className="btn btn-secondary" onClick={onClose}>Review updated listing</button>
+              <p>{review === "price"
+                ? "The item or gift wrapping price changed. Review the updated listing before paying."
+                : "This listing may no longer be available. Checking it or closing checkout may clear your gift note and any unsaved address."}</p>
+              <button type="button" className="btn btn-secondary" onClick={onClose}>
+                {review === "price" ? "Review updated listing" : "Check listing"}
+              </button>
             </div>
           )}
           {typeof error === "string" && error && (

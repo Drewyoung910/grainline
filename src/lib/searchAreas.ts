@@ -5,6 +5,8 @@ import { normalizeUsState } from "./usStates.ts";
 import { formatCityState } from "./locationDisplay.ts";
 import { SEARCH_SUGGESTION_QUERY_MAX_CHARS } from "./searchSuggestionState.ts";
 
+export const RADIUS_OPTIONS = ["10", "25", "50", "100"];
+
 export type Area = Readonly<{ slug: string; name: string; state: string; lat: number; lng: number }>;
 type Choice = Readonly<{ original: string; words: string; slug: string; label: string }>;
 const key = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
@@ -42,7 +44,12 @@ export function areaRequest(raw: string, applied?: URLSearchParams) {
   if (!found) return null;
   const words = found[1]?.trim() ?? "";
   if ((words && !/[\p{L}\p{N}]/u.test(words)) || endsWithOriginWord(words)) return null;
-  if (/\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y)?|pick[ -]?up)\b/iu.test(words)) return null;
+  // Only a terminal availability filter can contain "ship" here. Keep
+  // words intact for the explicit city choice, including its stock filter.
+  const product = words.replace(/(?:^|\s)ready[ -]to[ -]ship$/iu, "").trim();
+  if (product !== words && (endsWithOriginWord(product)
+      || !parseSmartSearch(words, { allowFilterOnly: true })?.explicitFilter)) return null;
+  if (/\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y)?|pick[ -]?up)\b/iu.test(product)) return null;
   // "48 in. wide in Austin" has one city. Ignore the unit only while
   // checking for a second location. Preserve the original search words.
   const locationText = words.replace(/\b\d+(?:\.\d+)?\s+in\.?(?=\s+(?:wide|tall|long|high|deep)\b)/gi, "inches");
@@ -50,7 +57,7 @@ export function areaRequest(raw: string, applied?: URLSearchParams) {
   // An accepted product alternative or "$X or less" can precede a city.
   // Keep unresolved alternatives out of the nearby choices.
   if (!words || (/\bor\b/i.test(words) && !parseSmartSearch(words, { allowFilterOnly: true })?.explicitFilter)) {
-    // Enter may have moved the only filter out of q. Only the Browse picker
+    // Enter may have moved the only filter out of q. Only the Browse filters
     // has an explicit city and the remaining filters to verify this case.
     if (!applied) return null;
     const prices = applied.getAll("max");
@@ -92,6 +99,8 @@ function areaSearchParams(words: string) {
     ? new URL(smart.enterHref, "https://browse.invalid").searchParams
     : new URLSearchParams({ q: words });
 }
+
+export type CityHint = Readonly<{ area: Area; query: string; label: string }>;
 
 // Enter can beat the city suggestions. If the buyer then picks that city
 // on Browse, use the same search terms without replacing any pending filters.

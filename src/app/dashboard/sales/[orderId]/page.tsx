@@ -56,6 +56,7 @@ import { readSellerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { sellerOwnerPrivateState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import ListBackLink from "@/components/ListBackLink";
+import { sellerAnalyticsRange } from "@/lib/metricsState";
 import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -104,9 +105,9 @@ export default async function SellerOrderDetailPage({
   searchParams,
 }: {
   params: Promise<{ orderId: string }>;
-  searchParams: Promise<{ caseBefore?: string | string[] }>;
+  searchParams: Promise<{ caseBefore?: string | string[]; analyticsRange?: string | string[] }>;
 }) {
-  const [{ orderId }, { caseBefore }] = await Promise.all([params, searchParams]);
+  const [{ orderId }, { caseBefore, analyticsRange }] = await Promise.all([params, searchParams]);
 
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/sales");
@@ -122,6 +123,11 @@ export default async function SellerOrderDetailPage({
   const order = await readSellerOrderDetail(me.id, orderId);
 
   if (!order) notFound();
+  const range = sellerAnalyticsRange(analyticsRange);
+  const orderHref = `/dashboard/sales/${encodeURIComponent(order.id)}${range ? `?analyticsRange=${range}` : ""}`;
+  const BackLink = range ? Link : ListBackLink;
+  const backHref = range ? `/dashboard/analytics?range=${range}` : "/dashboard/sales";
+  const backLabel = range ? "Back to analytics" : "Back to orders";
   const myItems = order.items;
 
   const currency = order.currency ?? DEFAULT_CURRENCY;
@@ -171,7 +177,7 @@ export default async function SellerOrderDetailPage({
     throw new TypeError("Case message preflight denied a visible seller case");
   }
   if (activeCase && caseMessagePreflight?.status !== activeCase.status) {
-    return <CaseChangedNotice href={`/dashboard/sales/${encodeURIComponent(order.id)}`} />;
+    return <CaseChangedNotice href={orderHref} />;
   }
   // A Case can resolve while this page loads. Read its payment status after
   // the decision so a pending refund cannot look like a legacy receipt.
@@ -254,9 +260,9 @@ export default async function SellerOrderDetailPage({
 
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
-      <ListBackLink href="/dashboard/sales" className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
-        <ArrowLeft size={14} /> Back to orders
-      </ListBackLink>
+      <BackLink href={backHref} className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
+        <ArrowLeft size={14} /> {backLabel}
+      </BackLink>
       <header className="space-y-1">
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
@@ -444,7 +450,7 @@ export default async function SellerOrderDetailPage({
           <div className="border-b border-neutral-100 bg-white px-4 py-3 text-sm font-semibold">Case thread</div>
 
           <CaseMessageHistoryStart
-            baseHref={`/dashboard/sales/${order.id}`}
+            baseHref={orderHref}
             isHistoricalPage={caseMessageHistory.isHistoricalPage}
             messageCount={caseMessageHistory.messages.length}
           />
@@ -503,7 +509,7 @@ export default async function SellerOrderDetailPage({
           )}
           <CaseMessageHistoryNav
             anchor="#case-thread"
-            baseHref={`/dashboard/sales/${order.id}`}
+            baseHref={orderHref}
             olderCursor={caseMessageHistory.olderCursor}
             isHistoricalPage={caseMessageHistory.isHistoricalPage}
           />
@@ -519,7 +525,7 @@ export default async function SellerOrderDetailPage({
                 ) : (
                   <CaseReplyBox
                     key={activeCase.id}
-                    threadHref={`/dashboard/sales/${order.id}`}
+                    threadHref={orderHref}
                     caseId={activeCase.id}
                     attachmentsEnabled={caseEvidenceAttachmentsEnabled()}
                   />
@@ -534,7 +540,7 @@ export default async function SellerOrderDetailPage({
               <CaseParticipantActions
                 key={`${activeCase.id}:${activeCase.status}:${activeCase.sellerMarkedResolved}:${escalateAvailable}`}
                 caseId={activeCase.id}
-                threadHref={`/dashboard/sales/${order.id}`}
+                threadHref={orderHref}
                 actor="seller"
                 marked={activeCase.sellerMarkedResolved}
                 pendingClose={activeCase.status === "PENDING_CLOSE"}
@@ -884,9 +890,9 @@ export default async function SellerOrderDetailPage({
       </section>
 
       <div className="flex gap-3">
-        <ListBackLink href="/dashboard/sales" className="btn btn-secondary btn-sm">
-          Back to orders
-        </ListBackLink>
+        <BackLink href={backHref} className="btn btn-secondary btn-sm">
+          {backLabel}
+        </BackLink>
         {order.buyerId ? (
           <Link
             href={`/messages/new?to=${order.buyerId}`}

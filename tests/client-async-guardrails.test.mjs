@@ -49,7 +49,8 @@ describe("client async guardrails", () => {
     assert.match(blogSearchBar, /MAX_BLOG_SEARCH_QUERY_LENGTH = 200/);
     assert.match(blogSearchBar, /suggestionsAbortRef/);
     assert.match(blogSearchBar, /suggestionsRequestRef/);
-    assert.match(blogSearchBar, /readSuggestionJson<\{ suggestions: BlogSuggestion\[\] \}>/);
+    assert.match(blogSearchBar, /readSuggestionJson<\{ suggestions: BlogSuggestion\[\]; partial\?: boolean \}>/);
+    assert.match(blogSearchBar, /setPartial\(data\.partial === true\)/);
     assert.match(blogSearchBar, /suggestionsAbortRef\.current !== controller/);
     assert.match(blogSearchBar, /requestId !== suggestionsRequestRef\.current/);
     assert.match(blogSearchBar, /suggestionsAbortRef\.current\?\.abort\(\)/);

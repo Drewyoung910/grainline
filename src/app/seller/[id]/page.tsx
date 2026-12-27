@@ -645,13 +645,15 @@ async function SellerPublicContent({
             <section>
               <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
                 <h2 className="text-xl sm:text-2xl font-display font-semibold">All Listings</h2>
-                {/* Only when some pieces aren't already shown below. */}
-                {activePublicListingCount > SELLER_PROFILE_LISTING_PREVIEW_SIZE && (
+                {/* Smaller shops still need a route to the sort and category controls. */}
+                {activePublicListingCount > 1 && (
                   <Link
                     href={publicSellerShopPath(seller.id, seller.displayName)}
                     className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 hover:underline"
                   >
-                    See all {activePublicListingCount} {activePublicListingCount === 1 ? "piece" : "pieces"}
+                    {activePublicListingCount > SELLER_PROFILE_LISTING_PREVIEW_SIZE
+                      ? <>See all {activePublicListingCount} pieces</>
+                      : "Sort & filter"}
                     <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>
                 )}

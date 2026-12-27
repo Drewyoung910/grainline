@@ -108,3 +108,47 @@ test("browser history explicitly retires pending intent while a transition is st
   const f = fixture(t); f.navigate("rating=3"); f.navigate("rating=2"); f.history("rating=3");
   assert.equal(f.value().query, "rating=3");
 });
+
+test("only a local city request protects a keyword draft on arrival", t => {
+  const from = "q=tray+in+Austin&tag=oak";
+  const city = "q=tray&tag=oak&area=austin-tx&lat=0.12&lng=-0.24&radius=50";
+  const f = fixture(t, from);
+  f.navigate(city);
+  assert.equal(f.value().applyingArea, false);
+  f.commit(city, false);
+  assert.equal(f.value().applyingArea, true);
+  f.history(from);
+  f.history(city);
+  assert.equal(f.value().applyingArea, false);
+  f.history(from);
+  f.navigate(city);
+  f.history(city);
+  assert.equal(f.value().applyingArea, false);
+  f.history(from);
+  f.navigate(city);
+  f.commit(from, false); // Interrupted, then a separate search reaches the same URL.
+  f.commit(city, false);
+  assert.equal(f.value().applyingArea, false);
+  f.history(from);
+  f.navigate(city);
+  f.commit(city + "&max=80", false);
+  assert.equal(f.value().applyingArea, false);
+});
+
+test("history and interruptions never own a local keyword edit", t => {
+  const f = fixture(t, "q=basket");
+  f.navigate("q=tray");
+  f.navigate("q=desk");
+  f.commit("q=tray");
+  assert.equal(f.value().applyingLocal, true);
+  f.commit("q=desk", false);
+  assert.equal(f.value().applyingLocal, true);
+  f.history("q=basket");
+  f.navigate("q=desk");
+  f.history("q=desk");
+  assert.equal(f.value().applyingLocal, false);
+  f.history("q=basket");
+  f.navigate("q=desk");
+  f.commit("q=lamp", false);
+  assert.equal(f.value().applyingLocal, false);
+});

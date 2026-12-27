@@ -6,6 +6,8 @@ import { browseQueryHref, createBrowsePendingQuery } from "@/lib/browsePendingQu
 
 type PendingQuery = {
   query: string;
+  applyingArea: boolean;
+  applyingLocal: boolean;
   pendingParamsRef: React.RefObject<string>;
   resetFilterDraftsRef: React.RefObject<(() => void) | null>;
   navigateQuery: (query: string, options?: { scroll?: boolean }) => void;
@@ -44,7 +46,11 @@ export default function BrowsePendingQuery({ children }: { children: React.React
     };
   }, [owner, publish]);
 
-  const value = React.useMemo(() => ({ query, pendingParamsRef, resetFilterDraftsRef, navigateQuery }), [query, navigateQuery]);
+  const applyingLocal = owner.isRequested(committedQuery);
+  const applyingArea = owner.isAreaSelection(committedQuery);
+  const value = React.useMemo(() => ({
+    query, applyingArea, applyingLocal, pendingParamsRef, resetFilterDraftsRef, navigateQuery,
+  }), [query, applyingArea, applyingLocal, navigateQuery]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

@@ -10,6 +10,8 @@ import * as shippingRateBounds from "../src/lib/shippingRateBounds.ts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
+import { Prisma } from "@prisma/client";
+import { checkoutRouteFixture } from "./helpers/checkout-route-fixture.mjs";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as states from "../src/lib/usStates.ts";
 import * as checkoutAddress from "../src/lib/checkoutAddress.ts";
@@ -861,7 +863,7 @@ test("invalid address input still refuses the save before any request", async (t
   assert.equal(nodes(f.render()).find((node) => node.props?.id === "sa-name-error").props.children, "Full name is required");
 });
 
-async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], shippingRequest = null, cartRows = items => items) {
+async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], shippingRequest = null, cartRows = items => items, viewerId = "buyer") {
   const previous = globalThis.window;
   const previousDocument = globalThis.document;
   globalThis.window = new EventTarget();
@@ -882,7 +884,7 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
     if (url === "/api/cart") return response({ items: cartRows(items) });
     if (shippingRequest) {
       if (url === "/api/cart/checkout/resume?open=1") return response({ clientSecrets: [], processingSessions: [], completedSessionIds: [] });
-      if (url !== "/api/cart/checkout/rollback") return shippingRequest(url, JSON.parse(init.body));
+      if (url !== "/api/cart/checkout/rollback") return shippingRequest(url, JSON.parse(init.body), init.headers);
     }
     if (url === "/api/cart/checkout/resume") return response({
       clientSecrets, completedSessionIds, processingSessions: [], shippingAddress: { city: "Austin" },
@@ -900,7 +902,7 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
     "react/jsx-runtime": jsx, "react-dom": { flushSync: fn => fn() },
     "next/dynamic": { default: () => "payment-panel" },
     "next/navigation": { useRouter: () => router, useSearchParams: () => new URLSearchParams(query) },
-    "@clerk/nextjs": { useUser: () => ({ isLoaded: true, user: { id: "buyer" } }) },
+    "@clerk/nextjs": { useUser: () => ({ isLoaded: true, user: { id: viewerId } }) },
     "@/components/Toast": { useToast: () => ({}) },
     "@/components/ShippingRateSelector": { default: "rate-picker" },
     "@/components/ShippingAddressForm": { default: "address-form" },
@@ -1121,12 +1123,49 @@ test("cart accepts each active form once and keeps earlier payments", async t =>
   assert.deepEqual(new Set(query.get("session_ids").split(",")), new Set(["cs_paid", "cs_a", "cs_b"]));
 });
 
-for (const resume of [false, true]) {
-  test(`Buy Now price refusal offers review unless a held payment resumes (resume=${resume})`, async t => {
+// Couple the reservation failure to the actual checkout response consumed by the UI.
+// The cart's second shop changed its description. Buy Now's listing left sale.
+async function reservationReply(flow, body, headers) {
+  const single = flow === "single";
+  const firstShop = !single && body.sellerId === "a";
+  const message = single ? "Single checkout listing is unavailable" : "Checkout source snapshot changed";
+  const cause = single
+    ? { kind: "postgres", originalCode: "23514", originalMessage: message }
+    : { kind: "TransactionWriteConflict", originalCode: "40001", originalMessage: message };
+  const route = single ? "src/app/api/cart/checkout/single/route.ts" : "src/app/api/cart/checkout-seller/route.ts";
+  const { post, state } = checkoutRouteFixture(source(route), {
+    createSession: () => ({ id: "cs_a", client_secret: "cs_a_secret_mock" }),
+    reserveError: firstShop ? null : new Prisma.PrismaClientKnownRequestError("Raw query failed. Message: " + message, {
+      code: "P2010", clientVersion: "test", meta: { driverAdapterError: { name: "DriverAdapterError", cause } },
+    }),
+    listingOverrides: single
+      ? { id: "box", priceCents: 1900, stockQuantity: 2,
+          seller: { offersGiftWrapping: true, giftWrappingPriceCents: 250, allowLocalPickup: true } }
+      : { id: body.sellerId, sellerId: body.sellerId, seller: { id: body.sellerId, allowLocalPickup: true } },
+  });
+  assert.equal(new Headers(headers).get("X-Checkout-Viewer"), "clerk");
+  const reply = await post(body, headers);
+  assert.equal(reply.status, firstShop ? 200 : 409);
+  assert.deepEqual([state.lockAcquisitions, state.lockReleases, state.reservations, state.createCalls],
+    firstShop ? [1, 0, 1, 1] : [1, 1, 0, 0]);
+  return reply;
+}
+
+for (const [code, lookup, refusal] of [
+  [undefined, "stock shortage", { status: 400, error: "Not enough stock available for this item." }],
+  [undefined, "ordinary conflict", { status: 409, error: "A checkout session is already being prepared. Please try again in a moment." }],
+  ["LISTING_CHANGED", "wrong status", { status: 400, error: "Not enough stock available for this item." }],
+  ["PRICE_CHANGED", "clear"], ["PRICE_CHANGED", "held"],
+  ["LISTING_CHANGED", "clear"], ["LISTING_CHANGED", "held"], ["LISTING_CHANGED", "unverified"],
+  ["LISTING_CHANGED", "reservation"],
+]) {
+  const title = refusal ? `Buy Now rejects listing review for ${lookup}`
+    : `Buy Now review after ${code} with ${lookup} lookup`;
+  test(title, async t => {
     const previous = globalThis.window;
     globalThis.window = new EventTarget();
     const props = {
-      isOpen: true, isSignedIn: true, listingId: "box", priceCents: 1900, quantity: 2,
+      viewerId: "clerk", isOpen: true, isSignedIn: true, listingId: "box", priceCents: 1900, quantity: 2,
       offersGiftWrapping: true, giftWrappingPriceCents: 250, sellerName: "Shop", sellerId: "seller",
       listingTitle: "Box", onClose: () => { props.isOpen = false; },
     };
@@ -1135,7 +1174,8 @@ for (const resume of [false, true]) {
     const router = { refresh() { refreshes++; } };
     const f = fixture(t, "src/components/BuyNowCheckoutModal.tsx", props, async ({ url, body }) => {
       if (url.startsWith("/api/cart/checkout/single/resume?")) {
-        const held = ++lookups === 2 && resume;
+        const held = ++lookups === 2 && lookup === "held";
+        if (lookups === 2 && lookup === "unverified") return response({});
         return response({ sessionId: held ? "cs_held" : null, clientSecret: held ? "cs_held_secret_x" : null,
           completedSessionId: null, processingSessionId: null });
       }
@@ -1144,7 +1184,7 @@ for (const resume of [false, true]) {
       submitted = JSON.parse(body);
       return post.promise;
     }, {
-      "@/lib/checkoutSessionHandle": handles, "next/navigation": { useRouter: () => router },
+      "@/lib/checkoutRequest": checkoutRequest, "@/lib/checkoutSessionHandle": handles, "next/navigation": { useRouter: () => router },
       "next/dynamic": { default: () => "payment-panel" }, "@/lib/money": { formatCurrencyCents: String },
       "./ShippingAddressForm": { default: "address-form" }, "./ShippingRateSelector": { default: "rates" },
       "./GiftNoteSection": { default: "gift" },
@@ -1154,29 +1194,75 @@ for (const resume of [false, true]) {
     const get = type => view().find(n => n.type === type)?.props;
     view();
     await flush();
-    get("address-form").onConfirm({ name: "Fixture" });
-    get("rates").onSelect({ objectId: "pickup", amountCents: 0 });
+    get("address-form").onConfirm({ ...address, name: "Fixture" });
+    get("rates").onSelect({
+      objectId: "pickup", amountCents: 0, displayName: "Pickup", carrier: "pickup", currency: "usd",
+      subjectHash: "subject", token: "token", estDays: null, expiresAt: Math.floor(Date.now() / 1000) + 1800,
+    });
     get("gift").onChange("Enjoy", true);
     const preparing = view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
     view();
     assert.deepEqual(submitted.reviewedAmounts, { itemsCents: 3800, wrapCents: 250 });
-    post.resolve(response({ code: "PRICE_CHANGED", error: "Price changed" }, 409));
+    const error = refusal?.error ?? (code === "PRICE_CHANGED"
+      ? "Price changed" : "This listing changed while checkout was starting. Review it and try again.");
+    const payload = code ? { code, error } : { error };
+    if (lookup === "reservation") {
+      const request = f.requests.find(entry => entry.url === "/api/cart/checkout/single");
+      assert.equal(submitted.giftNote, "Enjoy");
+      assert.deepEqual(submitted.shippingAddress, { ...address, name: "Fixture" });
+      post.resolve(await reservationReply("single", submitted, request.headers));
+    } else post.resolve(response(payload, refusal?.status ?? 409));
     await preparing;
     view();
     await flush();
     assert.equal(lookups, 2);
+    const review = view().find(n => n.props.children === "Review updated listing" || n.props.children === "Check listing");
+    const posts = () => f.requests.filter(request => request.url === "/api/cart/checkout/single").length;
+    assert.equal(posts(), 1);
+    assert.equal(refreshes, 0);
+    if (refusal) {
+      assert.equal(review, undefined);
+      assert.equal(get("payment-panel"), undefined);
+      assert.ok(view().some(n => n.props.role === "alert" && n.props.children === refusal.error));
+      assert.equal(view().some(n => n.props.children === "Price changed" || n.props.children === "Listing changed"), false);
+      view().find(n => n.props["aria-label"] === "Close").props.onClick();
+      view();
+      await flush();
+      assert.equal(props.isOpen, false);
+      assert.equal(refreshes, 0);
+      assert.equal(posts(), 1);
+      return;
+    }
     assert.equal(get("rates"), undefined);
-    const review = view().find(n => n.props.children === "Review updated listing");
-    if (resume) {
+    assert.equal(view().some(n => n.props.onClick?.name === "handleProceedToPayment"), false);
+    if (lookup === "unverified") {
+      assert.equal(review, undefined);
+      assert.equal(get("payment-panel"), undefined);
+      assert.ok(view().some(n => n.props.children === "Check checkout again"));
+    } else if (lookup === "held") {
       assert.equal(review, undefined);
       assert.equal(get("payment-panel").clientSecret, "cs_held_secret_x");
       assert.equal(refreshes, 0);
     } else {
       assert.equal(get("payment-panel"), undefined);
+      const price = code === "PRICE_CHANGED";
+      assert.ok(view().some(n => n.props.children === (price ? "Price changed" : "Listing changed")));
+      assert.ok(view().some(n => n.props.children === (price
+        ? "The item or gift wrapping price changed. Review the updated listing before paying."
+        : "This listing may no longer be available. Checking it or closing checkout may clear your gift note and any unsaved address.")));
+      assert.equal(review.props.children, price ? "Review updated listing" : "Check listing");
       review.props.onClick();
       view();
       assert.equal(props.isOpen, false);
       assert.equal(refreshes, 1);
+      props.isOpen = true;
+      view();
+      await flush();
+      assert.equal(get("rates").selectedRate, null);
+      assert.equal(get("rates").address.name, "Fixture");
+      assert.equal(get("gift").giftNote, "Enjoy");
+      assert.equal(get("gift").giftWrapping, false);
+      assert.equal(posts(), 1);
     }
   });
 }
@@ -1347,18 +1433,24 @@ for (const action of ["Change", "Back to address", "Cart", "different ZIP", "can
   });
 }
 
-for (const scenario of ["first maker", "different ZIP", "second maker", "no longer payable", "cancel", "commission limit", "price change"]) {
-  test(`cart pickup after review and return to shipping via ${scenario}`, async t => {
+for (const scenario of ["first maker", "different ZIP", "second maker", "snapshot conflict", "paid before conflict", "no longer payable", "cancel", "commission limit", "price change"]) {
+  const paid = scenario === "paid before conflict";
+  const title = paid ? "cart retains the paid receipt when the second shop changes"
+    : `cart pickup after review and return to shipping via ${scenario}`;
+  test(title, async t => {
     const posts = [], reviewed = [], quotes = { a: 0, b: 0 };
-    const second = ["second maker", "no longer payable", "cancel"].includes(scenario);
+    const snapshot = paid || scenario === "snapshot conflict";
+    let reads = 0;
+    const second = snapshot || ["second maker", "no longer payable", "cancel"].includes(scenario);
     const changed = second ? "b" : "a";
     const commission = scenario === "commission limit";
     const priceChange = scenario === "price change";
     let accepted = false;
-    const message = priceChange ? "Price changed since this item was added to your cart. Review your cart before checking out."
+    const message = snapshot ? "Your cart changed while checkout was starting. Review it and try again."
+      : priceChange ? "Price changed since this item was added to your cart. Review your cart before checking out."
       : commission ? 'Keep only one option for "Tray" in your cart.'
       : "Your cart changed. Review your items and choose shipping again.";
-    const f = await cartPayment(t, ["a", "b"], [], (url, request) => {
+    const f = await cartPayment(t, ["a", "b"], [], (url, request, headers) => {
       if (url === "/api/cart/update") {
         assert.equal(priceChange, true);
         assert.deepEqual(request, { cartItemId: "a", quantity: 1, acceptPrice: { cents: 125, version: 2 } });
@@ -1382,11 +1474,16 @@ for (const scenario of ["first maker", "different ZIP", "second maker", "no long
       }
       assert.equal(url, "/api/cart/checkout-seller");
       posts.push(selectedRate.token);
+      if (snapshot) return reservationReply("cart", request, headers);
       if (sellerId !== changed) return response({ sessionId: "cs_a", clientSecret: "cs_a_secret_mock" });
       if (priceChange) return response({ code: "PRICE_CHANGED", error: message }, 409);
       return response({ code: "CART_CHANGED", error: message }, commission ? 409 : 400);
     }, items => items.flatMap(item => {
       const row = { ...item, priceVersion: 1 };
+      if (snapshot) {
+        if (row.id === "a") reads++;
+        return [{ ...row, priceCents: 5000 }];
+      }
       if (!posts.length || item.id !== changed) return [row];
       if (priceChange) return [{
         ...row, priceChanged: !accepted, livePriceCents: 125, livePriceVersion: 2,
@@ -1397,7 +1494,7 @@ for (const scenario of ["first maker", "different ZIP", "second maker", "no long
         listing: { ...row.listing, listingType: "MADE_TO_ORDER", maxQuantity: 1 },
       }));
       return [{ ...row, id: "new-" + changed, listing: { ...row.listing, id: "cup", title: "Cup" } }];
-    }));
+    }), snapshot ? "clerk" : "buyer");
     const confirm = value => f.view().find(n => n.type === "address-form").props.onConfirm(value);
     const shop = id => f.view().find(n => n.type === "rate-picker" && n.props.sellerId === id).props;
     const proceed = () => f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props;
@@ -1413,7 +1510,15 @@ for (const scenario of ["first maker", "different ZIP", "second maker", "no long
     assert.equal(proceed().disabled, false);
     const payment = proceed().onClick();
     await flush();
-    if (second) {
+    if (snapshot) {
+      assert.deepEqual(f.requests, [["cs_a"]]);
+      assert.equal(reads, 1);
+      assert.equal(proceed().disabled, true);
+      const requests = globalThis.fetch.mock.calls.map(({ arguments: [url, init] }) => ({ url, ...init }));
+      f.pending.resolve(await rollbackReply({ id: "cs_a", requests }, paid
+        ? { status: "complete", payment_status: "paid" }
+        : { status: "open", payment_status: "unpaid" }));
+    } else if (second) {
       assert.deepEqual(f.requests, [["cs_a"]]);
       const reason = scenario === "cancel" ? "expire_failed" : "not_restorable";
       f.pending.resolve(response({ results: [scenario === "second maker"
@@ -1424,6 +1529,28 @@ for (const scenario of ["first maker", "different ZIP", "second maker", "no long
     first.forEach(picker => picker.unmount());
     const expected = second ? ["apickup1", "bpickup1"] : ["apickup1"];
     assert.deepEqual(posts, expected);
+    if (paid) {
+      const receipt = "/checkout/success?session_id=cs_a&session_ids=cs_a";
+      // The address-to-shipping navigation arrives after the rollback found a payment.
+      f.changeStep("shipping");
+      f.view();
+      await flush();
+      assert.deepEqual(f.paths, ["/cart?step=shipping", receipt]);
+      assert.equal(f.panel(), undefined);
+      assert.equal(f.button("Continue to address"), undefined);
+      assert.ok(f.view().some(n => n.props?.href === receipt && n.props.replace));
+      assert.match(f.view().find(n => n.props?.role === "status").props.children, /before paying again/i);
+      assert.deepEqual(f.requests, [["cs_a"]]);
+      assert.equal(reads, 1);
+      assert.deepEqual(posts, expected);
+      return;
+    }
+    if (snapshot) {
+      assert.equal(reads, 2);
+      assert.deepEqual(f.requests, [["cs_a"]]);
+      assert.equal(f.panel(), undefined);
+      assert.equal(f.paths.at(-1), "/cart");
+    }
     const alert = () => f.view().find(n => n.props.role === "alert")?.props.children;
     assert.ok(alert().includes(message));
     if (commission) {
@@ -1450,7 +1577,7 @@ for (const scenario of ["first maker", "different ZIP", "second maker", "no long
     await flush();
     assert.deepEqual(reviewed, [
       ["a", "78701"], ["b", "78701"],
-      [second || priceChange ? "a" : "new-a", next.postalCode], [second ? "new-b" : "b", next.postalCode],
+      [second || priceChange ? "a" : "new-a", next.postalCode], [second && !snapshot ? "new-b" : "b", next.postalCode],
     ]);
     if (scenario === "different ZIP" || scenario === "cancel") {
       assert.deepEqual(choices(), ["aflat2", "bflat2"]);

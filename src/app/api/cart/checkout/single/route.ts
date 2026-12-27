@@ -518,7 +518,7 @@ export async function POST(req: Request) {
     if (!pricedSourceWitness) {
       await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerTokenValue);
       return privateJson(
-        { error: "This listing changed while checkout was starting. Review it and try again." },
+        { code: "LISTING_CHANGED", error: "This listing changed while checkout was starting. Review it and try again." },
         { status: HTTP_STATUS.CONFLICT },
       );
     }
@@ -538,14 +538,14 @@ export async function POST(req: Request) {
       checkoutReservationId = reservation.id;
     } catch (reservationError) {
       await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerTokenValue);
-      if (isCheckoutReservationSourceChangedDatabaseError(reservationError)) {
+      if (isCheckoutReservationSourceChangedDatabaseError(reservationError, "single")) {
         Sentry.captureMessage("Checkout source changed before single reservation commit", {
           level: "warning",
           tags: { source: "checkout_stock_reservation_source", route: "single_checkout" },
           extra: { pricedItemCount: 1 },
         });
         return privateJson(
-          { error: "This listing changed while checkout was starting. Review it and try again." },
+          { code: "LISTING_CHANGED", error: "This listing changed while checkout was starting. Review it and try again." },
           { status: HTTP_STATUS.CONFLICT },
         );
       }

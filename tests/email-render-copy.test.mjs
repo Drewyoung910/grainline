@@ -168,6 +168,49 @@ describe("first sale amount", () => {
 });
 
 describe("what buyers are asked to do next", () => {
+  function shipped(carrier, trackingNumber) {
+    return email.renderOrderShippedEmail({
+      order: { id: "order-1" }, buyer: { email: "a@example.com" }, carrier, trackingNumber,
+    }).html;
+  }
+
+  it("keeps other carriers' tracking as text with a link to the order", () => {
+    for (const carrier of ["Other", "Not UPS", null, undefined]) {
+      const html = shipped(carrier, "PKG 12345");
+      assert.match(html, /PKG 12345/);
+      assert.match(html, /href="[^"]*\/dashboard\/orders\/order-1"[^>]*>View order</);
+      assert.doesNotMatch(html, /Track your package|google\.com|href="[^"]*PKG/);
+    }
+  });
+
+  it("keeps direct tracking links for all four supported carriers", () => {
+    for (const [carrier, url] of [
+      ["UPS", "https://www.ups.com/track?tracknum="],
+      ["USPS", "https://tools.usps.com/go/TrackConfirmAction?tLabels="],
+      ["FedEx", "https://www.fedex.com/apps/fedextrack/?trknbr="],
+      ["DHL", "https://www.dhl.com/en/express/tracking.html?AWB="],
+    ]) {
+      const html = shipped(carrier, "PKG 12345");
+      assert.ok(html.includes('href="' + url + 'PKG%2012345"'));
+      assert.match(html, /Track your package/);
+    }
+  });
+
+  it("keeps the order available without a tracking number", () => {
+    for (const number of [null, undefined, "  "]) {
+      const html = shipped("UPS", number);
+      assert.match(html, /View order/);
+      assert.doesNotMatch(html, /Track your package|Tracking number:|first carrier scan/);
+    }
+  });
+
+  it("keeps the order available when the tracking number cannot be URL-encoded", () => {
+    const html = shipped("UPS", "PKG\ud800");
+    assert.match(html, /View order/);
+    assert.match(html, /Tracking number:<\/strong> PKG/);
+    assert.doesNotMatch(html, /Track your package|google\.com/);
+  });
+
   it("asks a buyer to confirm delivery, which starts their Case window", () => {
     const { html, subject } = email.renderOrderShippedEmail({
       order: { id: "order-1" },

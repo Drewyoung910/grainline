@@ -255,7 +255,8 @@ async function BlogIndexPageContent({
     if (q) p.set("bq", q);
     if (tagsFilter.length) p.set("tags", tagsFilter.join(","));
     if (authorFilter) p.set("author", authorFilter);
-    if (sort && sort !== "newest") p.set("sort", sort);
+    // With keywords Newest is an explicit choice. Omitting it reverts to relevance.
+    if (q || sort !== "newest") p.set("sort", sort);
     if (page > 1) p.set("page", String(page));
     for (const [k, v] of Object.entries(overrides)) {
       if (v) p.set(k, v); else p.delete(k);
@@ -350,6 +351,12 @@ async function BlogIndexPageContent({
         )}
       </div>}
 
+      {authorFilter && (
+        <Link href={buildHref({ author: "", page: "" })} className="mb-4 inline-flex min-h-10 items-center rounded-full bg-neutral-100 px-3 py-1 text-sm hover:bg-neutral-200">
+          Remove maker filter ×
+        </Link>
+      )}
+
       {/* Active tag filter chips */}
       {tagsFilter.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-5">
@@ -394,9 +401,11 @@ async function BlogIndexPageContent({
           <p className="text-neutral-500 mb-4">
             {q
               ? `No posts found for "${q}"`
-              : typeFilter
-                ? "No posts of this type yet."
-                : "The first workshop stories are coming soon."}
+              : isSearching
+                ? "No posts match these filters."
+                : typeFilter
+                  ? "No posts of this type yet."
+                  : "The first workshop stories are coming soon."}
           </p>
           {q && tagCloud.length > 0 && (
             <>

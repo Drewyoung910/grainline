@@ -29,6 +29,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   const blogSearchListboxId = `${reactId}-blog-search-listbox`;
   const [value, setValue] = React.useState(initialQ ?? "");
   const [suggestions, setSuggestions] = React.useState<BlogSuggestion[]>([]);
+  const [partial, setPartial] = React.useState(false);
   const [resolvedQuery, setResolvedQuery] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const [closing, setClosing] = React.useState(false);
@@ -89,10 +90,12 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   // drops a pending answer, so old suggestions can't sit over the new page.
   const searchKey = searchParams.toString();
   const lastSearchKeyRef = React.useRef(searchKey);
+  const keywordPending = React.useRef(false);
   React.useEffect(() => {
     setValue(searchParams.get("bq") ?? "");
     if (lastSearchKeyRef.current === searchKey) return;
     lastSearchKeyRef.current = searchKey;
+    keywordPending.current = false;
     setSuggestions([]);
     setResolvedQuery(null);
     dismissDropdown();
@@ -166,6 +169,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     // reachable with another ArrowDown. Remove them before the debounce.
     setSuggestions([]);
     setResolvedQuery(null);
+    setPartial(false);
     setActiveIndex(-1);
     if (q.length < 2) {
       closeDropdown();
@@ -177,12 +181,13 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
       const controller = new AbortController();
       suggestionsAbortRef.current = controller;
       try {
-        const data = await readSuggestionJson<{ suggestions: BlogSuggestion[] }>(
+        const data = await readSuggestionJson<{ suggestions: BlogSuggestion[]; partial?: boolean }>(
           `/api/blog/search/suggestions?bq=${encodeURIComponent(q)}`,
           controller,
         );
         if (controller.signal.aborted || requestId !== suggestionsRequestRef.current) return;
         const suggs = data.suggestions ?? [];
+        setPartial(data.partial === true);
         setSuggestions(suggs);
         setResolvedQuery(q);
         if (suggs.length > 0) {
@@ -206,7 +211,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
 
   function refreshSuggestionsForOpen() {
     const q = normalizeBlogSearchQuery(value);
-    if (q.length >= 2 && resolvedQuery !== q) requestSuggestions(q);
+    if (q.length >= 2 && (partial || resolvedQuery !== q)) requestSuggestions(q);
   }
 
   const visiblePopularTags = React.useMemo(() => (
@@ -254,14 +259,28 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     });
   }, [open, options.length]);
 
-  function navigate(q: string) {
+  function navigate(q: string, keepFilters = true) {
     const p = new URLSearchParams();
-    if (searchParams.get("type")) p.set("type", searchParams.get("type")!);
+    for (const key of keepFilters ? ["type", "tags", "author"] : ["type"]) {
+      const value = searchParams.get(key);
+      if (value) p.set(key, value);
+    }
     if (q) {
       p.set("bq", q);
-      p.set("sort", "relevant");
+      const sort = keepFilters ? searchParams.get("sort") : null;
+      p.set("sort", sort === "newest" || sort === "alpha" ? sort : "relevant");
     }
+    keywordPending.current = Boolean(q);
     router.push(`/blog${p.toString() ? `?${p}` : ""}`);
+  }
+
+  function clearSearch() {
+    dismissDropdown();
+    setValue("");
+    setSuggestions([]);
+    setResolvedQuery(null);
+    // A local draft does not change the current page. Supersede an in-flight search.
+    if (searchParams.has("bq") || keywordPending.current) navigate("");
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -275,6 +294,8 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     if (s.type === "post" && s.slug) {
       router.push(blogPostPath(s.slug));
     } else if (s.type === "tag" && s.tag) {
+      // The current topic may already be selected, so a URL change is not guaranteed.
+      setValue("");
       const p = new URLSearchParams();
       if (searchParams.get("type")) p.set("type", searchParams.get("type")!);
       p.set("tags", s.tag);
@@ -283,14 +304,14 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
       router.push(publicBlogAuthorPath(s.sellerProfileId, s.label));
     } else {
       setValue(s.label);
-      navigate(s.label);
+      navigate(s.label, false);
     }
   }
 
   function pickTopic(tag: string) {
     dismissDropdown();
-    // Same path as a typed search, so a chosen story type is kept.
-    navigate(tag);
+    // A suggested topic starts a fresh search within the selected story type.
+    navigate(tag, false);
   }
 
   function chooseOption(option: BlogSearchOption) {
@@ -386,7 +407,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => { dismissDropdown(); setValue(""); setSuggestions([]); setResolvedQuery(null); navigate(""); }}
+                onClick={clearSearch}
                 onPointerUp={(event) => event.currentTarget.blur()}
                 className="group absolute right-0 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-neutral-400 transition-colors hover:text-neutral-700 focus-visible:outline-none"
                 aria-label="Clear search"

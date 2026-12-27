@@ -103,7 +103,7 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => void load(), REFRESH_AFTER_SEND_MS);
     };
-    const onFocus = () => void load();
+    const refreshInbox = () => void load();
     const media = window.matchMedia(DESKTOP);
     const onMedia = () => {
       if (media.matches) void load();
@@ -114,12 +114,14 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
       }
     };
     document.addEventListener("actionform:ok", afterSend);
-    window.addEventListener("focus", onFocus);
+    document.addEventListener("grainline:archive-changed", refreshInbox);
+    window.addEventListener("focus", refreshInbox);
     media.addEventListener("change", onMedia);
     return () => {
       if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener("actionform:ok", afterSend);
-      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("grainline:archive-changed", refreshInbox);
+      window.removeEventListener("focus", refreshInbox);
       media.removeEventListener("change", onMedia);
       controllerRef.current?.abort();
     };

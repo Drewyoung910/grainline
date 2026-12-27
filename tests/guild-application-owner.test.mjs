@@ -131,3 +131,66 @@ for (const role of ["member", "master"]) {
     assert.equal(f.form.key, "shop-user-oak");
   });
 }
+
+async function verification(guildLevel, status, { sales = 25000, reviews = metrics.GUILD_MASTER_REQUIREMENTS.reviewCount, expired = false } = {}) {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const seller = { id: "shop", userId: "owner", guildLevel };
+  const page = loadWithStubs("src/app/dashboard/verification/page.tsx", {
+    "next/link": { default: "a" },
+    "@/lib/ensureSeller": { ensureSeller: async () => ({ seller, me: { id: "owner", createdAt: new Date("2020-01-01") } }) },
+    "@/lib/guildApplicationState": guildState,
+    "@/lib/money": loadWithStubs("src/lib/money.ts"),
+    "@/components/ActionForm": { default: ({ children }) => children },
+    "@/lib/sellerOwnerPrivateAccess": { sellerOwnerGuildDashboardState: async () => ({
+      ...seller, guildMasterReviewNotes: status === "GUILD_MASTER_REJECTED" ? null : "Previous Master review",
+      makerVerification: status && { status, reviewedAt: expired ? new Date("2020-01-01") : new Date(), reviewNotes: "Previous Member review" },
+    }) },
+    "@/lib/listingOwnerAccess": { listingOwnerCounts: async () => ({ activePublicCount: 5 }) },
+    "@/lib/orderEligibilityAuthority": { getSellerVerificationOrderSales: async () => sales },
+    "@/lib/caseSellerAggregateAuthority": { getCaseSellerVerificationEligibility: async () => ({ agedUnresolvedCount: 0 }) },
+    "@/lib/metrics": { ...metrics, getFreshSellerMetrics: async () => ({
+      ...metrics.GUILD_MASTER_REQUIREMENTS, completedOrderCount: 12, reviewCount: reviews,
+    }) },
+  });
+  return renderToStaticMarkup(await page.default());
+}
+
+test("a Guild Member without a usable verification record gets guidance even with passing metrics", async () => {
+  for (const status of [null, "PENDING", "REJECTED", "GUILD_MASTER_APPROVED"]) {
+    const html = await verification("GUILD_MEMBER", status);
+    assert.match(html, /href="\/support"[^>]*>Contact support/);
+    assert.doesNotMatch(html, /Apply for Guild Master Badge|badge is already active|Previous .* review/);
+  }
+  const low = await verification("GUILD_MEMBER", null, { reviews: 1 });
+  assert.match(low, /Contact support/);
+  assert.doesNotMatch(low, /to unlock/);
+});
+
+test("a maker without an active badge sees how to resolve a blocked Member application", async () => {
+  for (const sales of [0, 25000]) {
+    const html = await verification("NONE", "APPROVED", { sales });
+    assert.match(html, /href="\/support"[^>]*>Contact support/);
+    assert.doesNotMatch(html, /Apply for Guild Member Badge|to unlock|Previous .* review/);
+  }
+});
+
+test("normal Guild applications retain their existing forms, review states and waiting periods", async () => {
+  for (const [level, status, expected] of [
+    ["NONE", null, /Apply for Guild Member Badge/],
+    ["NONE", "PENDING", /Under Review/],
+    ["NONE", "REJECTED", /Guild Member applications are paused until/],
+    ["GUILD_MEMBER", "APPROVED", /Apply for Guild Master Badge/],
+    ["GUILD_MEMBER", "GUILD_MASTER_PENDING", /application is under review/],
+    ["GUILD_MEMBER", "GUILD_MASTER_REJECTED", /Guild Master applications are paused until/],
+    ["GUILD_MASTER", "GUILD_MASTER_APPROVED", /Active Guild Master/],
+  ]) {
+    const html = await verification(level, status);
+    assert.match(html, expected);
+    assert.doesNotMatch(html, /Contact support/);
+    if (status?.endsWith("PENDING") || status?.endsWith("REJECTED")) assert.doesNotMatch(html, /Apply for Guild/);
+    if (status?.endsWith("REJECTED")) {
+      assert.doesNotMatch(html, /re-?apply (when|once)/);
+      assert.match(await verification(level, status, { expired: true }), /Apply for Guild/);
+    }
+  }
+});

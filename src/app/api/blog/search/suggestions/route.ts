@@ -13,6 +13,7 @@ import {
 } from "@/lib/searchSuggestionState";
 import { normalizeDisplayNameForLookup } from "@/lib/sanitize";
 import { getPopularBlogTags } from "@/lib/popularBlogTags";
+import { logServerError } from "@/lib/serverErrorLogger";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { sellerPublicBlogAuthor, sellerPublicNameSuggestions } from "@/lib/sellerProfilePublicAccess";
 import { sellerNameSuggestionInputSupported } from "@/lib/searchSuggestionResults";
@@ -83,7 +84,9 @@ export async function GET(req: NextRequest) {
   const normalizedDisplayNameQuery = normalizeDisplayNameForLookup(q);
   const qLower = q.toLowerCase();
 
-  const [postRows, tagRows, authorRows] = await Promise.all([
+  // Identity and block checks above must succeed. Suggestions are independent.
+  const failed = new Set<string>();
+  const [posts, tags, authors] = await Promise.allSettled([
     // Fuzzy title matches
     blogFuzzySuggestionRows(q, blockedUserIdList, blockedSellerIds),
 
@@ -102,6 +105,14 @@ export async function GET(req: NextRequest) {
       : Promise.resolve([]),
   ]);
 
+  function rows<T>(section: string, result: PromiseSettledResult<readonly T[]>): readonly T[] {
+    if (result.status === "fulfilled") return result.value;
+    failed.add(section);
+    return [];
+  }
+  const postRows = rows("stories", posts);
+  const tagRows = rows("tags", tags);
+  const authorRows = rows("authors", authors);
   const suggestions: BlogSuggestion[] = [];
   const seen = new Set<string>();
 
@@ -125,7 +136,13 @@ export async function GET(req: NextRequest) {
   // for makers with a published story. Offer only those, so the link works.
   const authorsWithStories = (
     await Promise.all(
-      authorRows.map(async (r) => ((await sellerPublicBlogAuthor(r.id).catch(() => null)) ? r : null)),
+      authorRows.map(async (r) => {
+        const author = await sellerPublicBlogAuthor(r.id).catch(() => {
+          failed.add("authors");
+          return null;
+        });
+        return author ? r : null;
+      }),
     )
   ).filter((r): r is (typeof authorRows)[number] => r !== null);
 
@@ -137,5 +154,10 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return privateJson({ suggestions: suggestions.slice(0, 8) });
+  for (const section of failed) {
+    logServerError(new Error("Blog suggestion section unavailable"), {
+      source: "blog_search_suggestions", level: "warning", tags: { section },
+    });
+  }
+  return privateJson({ ...(failed.size ? { partial: true } : {}), suggestions: suggestions.slice(0, 8) });
 }

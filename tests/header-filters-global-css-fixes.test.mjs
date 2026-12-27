@@ -114,7 +114,8 @@ describe("mobile filter and sort sheets (UI-17 / #1234)", () => {
     assert.match(sheets, /aria-controls=\{categoryOpen \? `\$\{baseId\}-mobile-category-options` : undefined\}/);
     assert.match(sheets, /const SHIPS_WITHIN_OPTIONS = \["3", "7", "14", "30"\]/);
     assert.match(sheets, /const RATING_OPTIONS = \["4", "3", "2"\]/);
-    assert.match(sheets, /const RADIUS_OPTIONS = \["10", "25", "50", "100"\]/);
+    assert.match(source("src/lib/searchAreas.ts"), /export const RADIUS_OPTIONS = \["10", "25", "50", "100"\]/);
+    assert.match(sheets, /RADIUS_OPTIONS\.map\(/);
     assert.match(sheets, /<input type="hidden" name="sort" value=\{currentSort\} \/>/);
     assert.match(sheets, /useDialogFocus\(mobileOpen,[\s\S]*?initialFocus: "container"/);
     assert.match(sheets, /aria-label="Close filters"/);

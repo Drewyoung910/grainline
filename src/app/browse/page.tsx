@@ -13,6 +13,7 @@ import SaveSearchButton from "@/components/SaveSearchButton";
 import BrowseViewControl from "@/components/BrowseViewControl";
 import SortMenu from "@/components/SortMenu";
 import ClickTracker from "@/components/ClickTracker";
+import BrowseKeywords from "@/components/BrowseKeywords";
 import FilterChipLink from "@/components/FilterChipLink";
 import BrowsePendingQuery from "@/components/BrowsePendingQuery";
 import BrowseQueryLink from "@/components/BrowseQueryLink";
@@ -24,8 +25,7 @@ import RecentlyViewed from "@/components/RecentlyViewed";
 import GuildBadge from "@/components/GuildBadge";
 import ListingCard from "@/components/ListingCard";
 import { citiesWithPieces, type CityLink } from "@/lib/cityCatalog";
-import { publicAreas } from "@/lib/searchAreas";
-import BrowseAreaPicker from "@/components/BrowseAreaPicker";
+import { areaChoices, publicAreas, RADIUS_OPTIONS } from "@/lib/searchAreas";
 import { formatCityState } from "@/lib/locationDisplay";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
@@ -49,6 +49,7 @@ import {
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import { countSearchResults } from "@/lib/searchCoverage";
+import { pageSearchPhrases } from "@/lib/searchTagMatches";
 import { searchWordForms } from "@/lib/searchWordForms";
 import {
   listingPublicCatalogPage,
@@ -277,7 +278,6 @@ async function BrowseContent({
     ? areas.find(area => area.slug === sp.area && area.lat === latFilter && area.lng === lngFilter)
     : undefined;
   const areaName = selectedArea && formatCityState(selectedArea.name, selectedArea.state);
-  const areaPicker = areas.length > 0 && <BrowseAreaPicker areas={areas} />;
 
   const minCents = parseMoneyInputToCents(min);
   const maxCents = parseMoneyInputToCents(max);
@@ -383,8 +383,8 @@ async function BrowseContent({
     if (shipsFilter) p.set("ships", String(shipsFilter));
     if (ratingFilter) p.set("rating", String(ratingFilter));
     if (hasLocationFilter) {
-      p.set("lat", String(latFilter));
-      p.set("lng", String(lngFilter));
+      p.set("lat", sp.lat!.trim());
+      p.set("lng", sp.lng!.trim());
       p.set("radius", String(radiusFilter));
       if (selectedArea) p.set("area", selectedArea.slug);
     }
@@ -407,8 +407,8 @@ async function BrowseContent({
     if (shipsFilter) p.set("ships", String(shipsFilter));
     if (ratingFilter) p.set("rating", String(ratingFilter));
     if (hasLocationFilter) {
-      p.set("lat", String(latFilter));
-      p.set("lng", String(lngFilter));
+      p.set("lat", sp.lat!.trim());
+      p.set("lng", sp.lng!.trim());
       p.set("radius", String(radiusFilter));
       if (selectedArea) p.set("area", selectedArea.slug);
     }
@@ -416,6 +416,16 @@ async function BrowseContent({
     if (view !== "grid") p.set("view", view);
     return p;
   }
+  // Only offer a place the shopper actually typed. A shared city name
+  // needs an explicit choice in header search, never a guessed center.
+  const cityMatches = q && rawParams.q === q && !sp.lat && !sp.lng && !sp.area && !sp.radius
+    && ![rawParams.type, rawParams.min, rawParams.max].some(Array.isArray)
+    ? areaChoices(q, areas, currentBrowseParams()) : [];
+  const typedCity = cityMatches.length === 1 ? areas.find(city => city.slug === cityMatches[0].slug) : undefined;
+  const cityHint = typedCity && {
+    area: typedCity, query: q, label: `Within 50 mi of ${formatCityState(typedCity.name, typedCity.state)}`,
+  };
+
   function browseHrefWithout(keys: string[], tag?: string) {
     const p = currentBrowseParams();
     for (const key of keys) p.delete(key);
@@ -476,11 +486,21 @@ async function BrowseContent({
   ];
   const clearFilterKeys = ["category", "type", "ships", "rating", ...locationKeys, "min", "max", "tag"];
   const clearFiltersHref = browseHrefWithout(clearFilterKeys);
+  const keywordFilters = currentBrowseParams("");
+  // A deliberate Newest choice must survive a native GET that adds keywords.
+  if (!q && sortRaw === "newest") keywordFilters.set("sort", "newest");
+  // The sign-in hint changes this row’s position when results run out. Keep its open editor.
   const activeFiltersRow = activeFilterChips.length > 0 && (
-    <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
+    <div key="active-filters" role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
       {activeFilterChips.map((chip) => (
         <FilterChipLink key={chip.key} href={chip.href} label={chip.label} removeKeys={chip.removeKeys} removeTag={chip.removeTag} />
       ))}
+      <BrowseKeywords q={q} filters={keywordFilters.toString()} />
+      {selectedTags.length > 1 && activeFilterChips.length > selectedTags.length && (
+        <BrowseQueryLink href={browseHrefWithout(["tag"])} removeKeys={["tag"]} className="text-sm underline">
+          Clear tags
+        </BrowseQueryLink>
+      )}
       {activeFilterChips.length > 1 && (
         <FilterChipLink
           href={clearFiltersHref}
@@ -523,6 +543,13 @@ async function BrowseContent({
     </p>
   );
 
+  const saveLocationHint = !userId && hasLocationFilter ? "save-search-location-hint" : undefined;
+  const locationNotice = saveLocationHint && (
+    <p id={saveLocationHint} className="text-sm text-neutral-600">
+      Signing in clears your location filter. Set it again before saving.
+    </p>
+  );
+
   // ── No results experience ──────────────────────────────────────────────────
   if (total === 0) {
     const filterError = priceError ?? (invalidTag ? `The “${humanizeSearchTag(invalidTag)}” tag isn’t supported. Remove it to update your filters.` : null);
@@ -531,6 +558,13 @@ async function BrowseContent({
       : q ? `No pieces found for "${q}"` : "No pieces found";
     // Suggestions can replace the search words, but must honor every selected filter.
     const showSuggestions = !invalidFilters && (Boolean(q) || !filtered);
+    const incompleteLocation = !hasLocationFilter && [sp.lat, sp.lng, sp.radius].some(value => value != null);
+    const canSave = !invalidFilters && !incompleteLocation && (Boolean(q) || filtered);
+    const widerRadius = !invalidFilters && hasLocationFilter
+      ? RADIUS_OPTIONS.find(miles => Number(miles) > radiusFilter)
+      : undefined;
+    const widerParams = currentBrowseParams();
+    if (widerRadius) widerParams.set("radius", widerRadius);
     const featuredPage = showSuggestions
       ? await listingPublicCatalogPage(meDbId, { ...explicitFilters, sort: "popular" }, 0, 4)
       : { listings: [] };
@@ -548,10 +582,10 @@ async function BrowseContent({
     return (
       <div className="bg-[#F7F5F0] min-h-[100svh]">
       <main className="p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto">
-        <MobileFilterBar popularTags={visiblePopularTags} areaName={areaName} />
+        <MobileFilterBar popularTags={visiblePopularTags} areaName={areaName} cityHint={cityHint} />
         <div className="flex flex-col md:flex-row gap-4 md:gap-6 md:items-start">
           <div className="self-start">
-            <FilterSidebar popularTags={visiblePopularTags} areaName={areaName} />
+            <FilterSidebar popularTags={visiblePopularTags} areaName={areaName} cityHint={cityHint} />
           </div>
           <div className="flex-1 min-w-0 space-y-8">
             <div className="space-y-2">
@@ -566,8 +600,30 @@ async function BrowseContent({
               </p>
             </div>
 
-            {areaPicker}
             {activeFiltersRow}
+            {canSave && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-4">
+                  {widerRadius && (
+                    <BrowseQueryLink
+                      href={`/browse?${widerParams}`}
+                      changes={{ radius: widerRadius }}
+                      widenFrom={{ lat: sp.lat!, lng: sp.lng!, radius: sp.radius! }}
+                      className="text-sm font-medium underline"
+                    >
+                      Search within {widerRadius} mi
+                    </BrowseQueryLink>
+                  )}
+                  {q && filtered && (
+                    <BrowseQueryLink href={browseHrefWithout(["q"])} removeKeys={["q"]} className="text-sm underline">
+                      Remove keywords
+                    </BrowseQueryLink>
+                  )}
+                  <SaveSearchButton signedIn={!!userId} describedBy={saveLocationHint} />
+                </div>
+                {locationNotice}
+              </div>
+            )}
 
             {showSuggestions && visiblePopularTags.length > 0 && (
               <div>
@@ -600,7 +656,7 @@ async function BrowseContent({
               </div>
             )}
 
-            <Link href="/browse" className="btn btn-secondary">
+            <Link href={view === "list" ? "/browse?view=list" : "/browse"} className="btn btn-secondary">
               Browse all listings
             </Link>
           </div>
@@ -755,12 +811,15 @@ async function BrowseContent({
 
   return (
     <div className="bg-[#F7F5F0] min-h-[100svh]">
-    <main className="p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto">
-      <MobileFilterBar popularTags={visiblePopularTags} areaName={areaName} />
+    <main
+      className="p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto"
+      data-search-phrases={pageSearchPhrases(listings)}
+    >
+      <MobileFilterBar popularTags={visiblePopularTags} areaName={areaName} cityHint={cityHint} />
       <div className="flex flex-col md:flex-row gap-4 md:gap-6 md:items-start">
         {/* Left sidebar */}
         <div className="self-start">
-          <FilterSidebar popularTags={visiblePopularTags} areaName={areaName} />
+          <FilterSidebar popularTags={visiblePopularTags} areaName={areaName} cityHint={cityHint} />
         </div>
 
         {/* Main content */}
@@ -792,7 +851,7 @@ async function BrowseContent({
               <div className="flex flex-wrap items-center gap-2">
                 <SortMenu />
                 {(Boolean(q) || activeFilterCount > 0) && (
-                  <SaveSearchButton signedIn={!!userId} />
+                  <SaveSearchButton signedIn={!!userId} describedBy={saveLocationHint} />
                 )}
               </div>
               {/* View toggle: the white thumb slides between Grid and List
@@ -808,7 +867,7 @@ async function BrowseContent({
             </div>
           </div>
 
-          {areaPicker}
+          {locationNotice}
           {activeFiltersRow}
 
           {/* Listings */}

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import * as publicPaths from "../src/lib/publicPaths.ts";
 import { publicShopLayoutFixture } from "./helpers/public-shop-layout-fixture.mjs";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
@@ -42,3 +44,30 @@ test("actual root content wrapper does not re-constrain the full-width shop page
   assert.equal(content.props.children, marker);
   assert.doesNotMatch(content.props.className, /max-w-|\bpx-|\bmx-/);
 });
+
+for (const count of [0, 1, 2, 9, 10]) {
+  test(`profile shop links for a public listing count of ${count}`, async () => {
+    const page = await publicShopLayoutFixture(process.env.PROOF_SOURCE_ROOT ?? process.cwd(), {
+      "@/lib/db": { prisma: {
+        listing: { findMany: async ({ take }) => {
+          assert.equal(take, 9);
+          return Array.from({ length: Math.min(count, take) }, (_, id) =>
+            ({ id: String(id), photos: [], status: "ACTIVE" }));
+        } },
+        blogPost: { findMany: async () => [] },
+        sellerBroadcast: { findFirst: async () => null },
+      } },
+      "@/lib/listingPublicCatalogAccess": { listingPublicCatalogCount: async () => count },
+      // The fixture opens the bare ID. Keep the real canonical destination builder.
+      "@/lib/publicPaths": { ...publicPaths, routeSegmentWithSlug: id => id },
+      "next/link": { default: "a" },
+    });
+    const html = renderToStaticMarkup(page);
+    const links = [...html.matchAll(/<a\b[^>]* href="([^"]+\/shop)"[^>]*>([^<]*)/g)]
+      .map(([, href, label]) => [href, label]);
+    const path = "/seller/artificial-shop--artificial-workshop/shop";
+    if (count < 2) assert.deepEqual(links, []);
+    else if (count <= 9) assert.deepEqual(links, [[path, "Sort &amp; filter"]]);
+    else assert.deepEqual(links, [[path, "See all 10 pieces"], [path, "See all 10 pieces"]]);
+  });
+}

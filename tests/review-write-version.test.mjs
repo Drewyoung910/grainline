@@ -220,14 +220,13 @@ test("two deletes refresh maker ratings exactly once", async () => {
   assert.deepEqual(writes, ["removed", "summary"]);
 });
 
-test("review edit success only rewrites listing editor URLs", () => {
+test("confirmed edits keep separate listing and account return targets", () => {
   const composer = readFileSync(new URL("../src/components/ReviewComposer.tsx", import.meta.url), "utf8");
+  assert.match(composer, /const history = url\.pathname === "\/account\/reviews"/);
+  assert.match(composer, /const editId = url\.searchParams\.get\("redit"\)/);
+  assert.match(composer, /const returnToReview = history\s*\? editId === existing!\.id && url\.searchParams\.getAll\("redit"\)\.length === 1\s*: editId === "1"/);
   assert.match(
     composer,
-    /if \(url\.searchParams\.get\("redit"\) === "1"\) \{[\s\S]*?url\.searchParams\.delete\("redit"\);[\s\S]*?url\.hash = "reviews";[\s\S]*?router\.replace\(/,
-  );
-  assert.match(
-    composer,
-    /if \(url\.searchParams\.get\("redit"\) === "1"\) \{[\s\S]*?\}[\s\S]*?router\.refresh\(\);/,
+    /if \(returnToReview\) \{[\s\S]*?url\.searchParams\.delete\("redit"\);[\s\S]*?url\.hash = history \? "review-" \+ existing!\.id : "reviews";[\s\S]*?router\.replace\([\s\S]*?\}[\s\S]*?router\.refresh\(\);/,
   );
 });

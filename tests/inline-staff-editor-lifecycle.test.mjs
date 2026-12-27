@@ -102,9 +102,13 @@ function fixture(t, config = cases[2], extraProps = {}) {
     edit(suffix, value) { const node = f.field(suffix); assert.ok(node, suffix); if (node.props.disabled || node.props.readOnly) return false;
       f.focus(node); node.props.onChange({ target: { value } }); f.render(); return true; },
     submit() { const form = nodes(tree).find(node => node.type === "form"); assert.ok(form); void form.props.onSubmit({ preventDefault() {} }); f.render(); },
-    async answer({ ok = true, data = {}, network = false } = {}) {
+    async answer({ ok = true, data = { ok: true }, network = false, status = ok ? 200 : 503, redirected = false, html } = {}) {
       const request = requests.at(-1); assert.ok(request); if (network) request.reject(new Error("Controlled transport failure"));
-      else request.resolve(new Response(JSON.stringify(data), { status: ok ? 200 : 503, headers: { "Content-Type": "application/json" } }));
+      else {
+        const response = html ? new Response(html) : Response.json(data, { status });
+        if (redirected) Object.defineProperty(response, "redirected", { value: true });
+        request.resolve(response);
+      }
       await new Promise(resolve => setImmediate(resolve)); if (!unmounted) f.render();
     },
     advance(ms) { const target = now + ms; for (;;) { const next = [...timers].filter(([, timer]) => timer.due <= target).sort((a, b) => a[1].due - b[1].due)[0];
@@ -168,14 +172,50 @@ test("automatic email success close does not take focus from an outside control"
   const f = fixture(t); f.click("Send email"); f.submit(); await f.answer(); f.focusOutside(); f.advance(1500);
   assert.equal(f.tree().type, "button"); assert.equal(f.active(), f.outside);
 });
-for (const response of [{ ok: false, data: { error: "Try later" } }, { network: true }]) {
+for (const response of [{ status: 409, data: { error: "Try later" } }, { network: true }]) {
   test(`email ${response.network ? "transport" : "refusal"} failure preserves draft and permits deliberate retry`, async t => {
     const f = fixture(t); f.click("Send email"); f.edit("-body", "Keep this draft"); f.submit(); await f.answer(response);
     assert.equal(f.field("-body").props.value, "Keep this draft"); assert.equal(!!f.field("-body").props.disabled, false);
-    if (!response.network) assert.match(text(f.tree()), /Try later/);
+    if (!response.network) {
+      assert.match(text(f.tree()), /Try later/);
+      assert.doesNotMatch(text(f.tree()), /may already/);
+    }
     f.submit(); await f.answer(); assert.equal(f.requests.length, 2);
   });
 }
+for (const [reason, response] of Object.entries({
+  network: { network: true }, upstream: { status: 503, data: { error: "Try later" } }, timeout: { status: 408 },
+  login: { html: "<html>Sign in</html>" }, redirect: { redirected: true },
+  empty: { data: {} }, malformed: { data: { ok: "true" } },
+})) {
+  test("an unconfirmed email keeps its warning and draft until manual retry after " + reason, async t => {
+    const f = fixture(t); f.click("Send email"); f.edit("-body", "Keep this draft"); f.submit();
+    await f.answer(response);
+    f.advance(1500);
+    assert.equal(f.tree().type, "form");
+    assert.match(text(f.tree()), /may already/);
+    f.click("Close email form"); f.click("Send email");
+    assert.equal(f.field("-body").props.value, "Keep this draft");
+    assert.ok(f.edit("-body", "After review"));
+    assert.match(text(f.tree()), /may already/);
+    assert.equal(f.requests.length, 1);
+    const retry = f.button("Send again through Grainline");
+    assert.equal(retry.props.disabled, false);
+    assert.equal(retry.props["aria-describedby"], nodes(f.tree()).find(n => n.props?.role === "status").props.id);
+    f.submit(); await f.answer();
+    assert.equal(f.requests.length, 2);
+    assert.equal(JSON.parse(f.requests[1].options.body).body, "After review");
+    assert.match(text(f.tree()), /Accepted for sending/);
+    assert.doesNotMatch(text(f.tree()), /may already/);
+  });
+}
+test("a support reply avoids offering a second send while pending or accepted", async t => {
+  const f = fixture(t, cases[2], { lockRecipient: true }); f.click("Send email");
+  const hasMailto = () => nodes(f.tree()).some(node => node.props?.href?.startsWith("mailto:"));
+  assert.ok(hasMailto());
+  f.submit(); assert.equal(hasMailto(), false);
+  await f.answer(); assert.equal(hasMailto(), false);
+});
 test("manual email close retains an unsent draft and clears no external state", t => {
   const f = fixture(t); f.click("Send email"); f.edit("-body", "Unsent draft"); f.click("Close email form"); f.click("Send email");
   assert.equal(f.field("-body").props.value, "Unsent draft"); assert.equal(f.requests.length, 0);

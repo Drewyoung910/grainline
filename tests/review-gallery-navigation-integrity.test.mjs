@@ -14,7 +14,7 @@ const common = {
   "@/lib/queryParams": params,
   "@/lib/publicPaths": paths,
   "next/link": {
-    default: ({ scroll: _scroll, ...props }) => createElement("a", props),
+    default: ({ scroll: _scroll, prefetch: _prefetch, ...props }) => createElement("a", props),
   },
 };
 
@@ -182,6 +182,61 @@ test("review navigation never emits a page above the route parser maximum", asyn
   assert.equal(read.skip, 99_900);
   assert.match(html, /Page 1000 of 1000/);
   assert.doesNotMatch(html, /rpage=1001/);
+});
+
+test("account history opens only the requested editable review and keeps locked replies readable", async t => {
+  const now = Date.parse("2026-12-27T12:00:00.000Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const cutoff = now - 90 * 86_400_000;
+  const rows = [
+    { ...mine, createdAt: new Date(cutoff), updatedAt: new Date(cutoff + 1) },
+    { ...mine, id: "reply", sellerReplyAt: new Date(), sellerReply: "Thank you!" },
+    { ...mine, id: "time-only", sellerReplyAt: new Date() },
+    { ...mine, id: "text-only", sellerReply: "Earlier reply" },
+    { ...mine, id: "expired", createdAt: new Date(cutoff - 1) },
+    { ...mine, id: "inactive", reviewerAccountActive: false },
+  ];
+  const { default: History } = loadWithStubs("src/app/account/reviews/page.tsx", {
+    ...common,
+    "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "me" }) },
+    "@/lib/db": { prisma: { review: {
+      count: () => 20 + rows.length,
+      findMany: ({ where, skip, take }) => {
+        assert.deepEqual(where, { reviewerId: "me" });
+        assert.deepEqual([skip, take], [20, 20]);
+        return rows;
+      },
+    } } },
+    "@/lib/listingReviewHistoryAccess": { listingActorReviewContexts: (actor, ids) => {
+      assert.equal(actor, "me");
+      return ids.map(reviewId => ({ reviewId, listingId: "listing-" + reviewId, listingTitle: "Oak" })).reverse();
+    } },
+    "@/components/ReviewComposer": { default: ({ existing, listingId, isEditing, canReview, hasReview }) => {
+      assert.ok(isEditing && hasReview && !canReview);
+      assert.equal(existing.ratingX2, mine.ratingX2);
+      assert.equal(existing.comment, mine.comment);
+      assert.equal(listingId, "listing-mine");
+      assert.equal(existing.updatedAt, rows[0].updatedAt.toISOString());
+      return createElement("form", { id: existing.id });
+    } },
+    "@/components/DeleteOwnReviewButton": { DeleteOwnReviewButton: ({ reviewId }) => "Delete " + reviewId },
+  });
+  const render = async redit => renderToStaticMarkup(await History({ searchParams: { page: "2", redit } }));
+  const locked = await render("reply");
+  assert.match(locked, /Thank you!/);
+  assert.match(locked, /Editing closed after the maker replied/);
+  assert.match(locked, /90-day edit window closed/);
+  assert.match(locked, /page=2&amp;redit=mine#review-mine/);
+  assert.doesNotMatch(locked, /<form|redit=(?:reply|expired|time-only|text-only|inactive)/);
+  const editing = await render("mine");
+  assert.match(editing, /<form id="mine"/);
+  assert.match(editing, /page=2#review-mine/);
+  assert.doesNotMatch(editing, /Delete mine/);
+  assert.match(editing, /Delete reply/);
+  for (const id of ["time-only", "text-only", "expired", "inactive", "other-account", ["mine", "mine"]]) {
+    assert.doesNotMatch(await render(id), /<form/);
+  }
+  assert.match(await render("other-account"), /no longer on this page/);
 });
 
 test("the listing and My Reviews retain the buyer's saved photo description", async () => {

@@ -18,8 +18,18 @@ function nodes(tree) {
 function fixture(t, { rangeReport = false, query = "" } = {}) {
   // Exercise one effect at a time. The child is taken from the page's JSX.
   const react = { useState: initial => [initial], useEffect() {} };
+  const location = new URL("/dashboard/analytics?" + query, "https://example.test");
+  if (rangeReport) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const history = { replaceState: (_data, _title, href) => { location.href = new URL(href, location).href; } };
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { location, history } });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, "window", original);
+      else delete globalThis.window;
+    });
+  }
   const Page = loadWithStubs("src/app/dashboard/analytics/page.tsx", {
-    "next/navigation": { useSearchParams: () => new URLSearchParams(query) },
+    "next/navigation": { useSearchParams: () => new URLSearchParams(location.search) },
     react, "next/link": { default: "a" },
     "@/lib/orderTotals": loadWithStubs("src/lib/orderTotals.ts"),
     "@/lib/money": loadWithStubs("src/lib/money.ts"),
@@ -50,10 +60,10 @@ function fixture(t, { rangeReport = false, query = "" } = {}) {
       cleanup = start();
     };
   };
-  function render() {
+  function render(dates = child.props.dates) {
     cursor = 0;
     pendingEffect = undefined;
-    const tree = rangeReport ? Page() : child.type(child.props);
+    const tree = rangeReport ? Page() : child.type({ ...child.props, dates });
     pendingEffect?.();
     return tree;
   }
@@ -63,7 +73,7 @@ function fixture(t, { rangeReport = false, query = "" } = {}) {
   }
   t.after(unmount);
   render();
-  return { requests, render, unmount, writes: () => writes, html: () => renderToStaticMarkup(render()) };
+  return { requests, render, unmount, location, writes: () => writes, html: () => renderToStaticMarkup(render()) };
 }
 
 for (const [failure, respond] of [
@@ -103,9 +113,25 @@ test("Recent Sales retries only its own request and displays the recovered order
   }
   f.requests[1].resolve(Response.json({ sales: [sale] }));
   await settle();
-  assert.match(f.html(), /href="\/dashboard\/sales\/sale"[^>]*>Oak<.*Alex<.*\$30\.50.*To ship/);
+  assert.match(f.html(), /href="\/dashboard\/sales\/sale\?analyticsRange=last30"[^>]*>Oak<.*Alex<.*\$30\.50.*To ship/);
   assert.doesNotMatch(f.html(), /Smith|Try again|No completed sales yet/);
-  assert.ok(nodes(f.render()).some(node => node.props.dateOnly && node.props.date === sale.createdAt));
+  assert.match(f.html(), /<time dateTime="2026-12-16T00:00:00\.000Z">Dec 16, 2026<\/time>/);
+});
+
+test("Recent Sales displays the same UTC day used for the selected range", async t => {
+  const f = fixture(t);
+  const start = Date.parse("2026-12-16");
+  const end = Date.parse("2026-12-17") - 1;
+  const sales = [end + 1, end, start, start - 1].map(ms =>
+    ({ ...sale, id: String(ms), createdAt: new Date(ms).toISOString() }));
+  f.requests[0].resolve(Response.json({ sales }));
+  await settle();
+  const [header, ...rows] = nodes(f.render({ start, end })).filter(node => node.type === "tr");
+  const dates = rows.map(row => renderToStaticMarkup(nodes(row).find(node => node.type === "td")));
+  assert.deepEqual(dates.map(cell => cell.match(/>([^<]*)<\/time>/)?.[1]),
+    ["Dec 17, 2026", "Dec 16, 2026", "Dec 16, 2026", "Dec 15, 2026"]);
+  assert.deepEqual(dates.map(cell => cell.includes("Outside range (UTC)")), [true, false, false, true]);
+  assert.match(renderToStaticMarkup(header), /Ordered \(UTC\)/);
 });
 
 test("Recent Sales shows the empty message for a successful empty array", async t => {
@@ -267,4 +293,27 @@ test("Recent sales compare dates in UTC without reloading the all-date report on
   nodes(f.render()).find(node => node.props.children === "Refresh analytics").props.onClick();
   assert.notEqual(child().key, key);
   assert.equal(f.requests[2].url, "/api/seller/analytics?range=yesterday");
+});
+
+test("range changes preserve newer URL filters and follow restored history", t => {
+  const f = fixture(t, { rangeReport: true, query: "range=week&q=old" });
+  const select = nodes(f.render()).find(node => node.props.label === "Date range");
+  f.location.search = "?q=new&filter=paid&filter=open&range=week";
+  f.location.hash = "#sales";
+  select.props.onChange("yesterday");
+  assert.equal(f.location.pathname + f.location.search + f.location.hash,
+    "/dashboard/analytics?q=new&filter=paid&filter=open&range=yesterday#sales");
+  const recent = () => nodes(f.render()).find(node => node.type.name === "RecentSales");
+  assert.equal(recent().props.range, "yesterday");
+  f.location.search = "?range=last90";
+  assert.equal(recent().props.range, "last90");
+  assert.equal(f.requests.at(-1).url, "/api/seller/analytics?range=last90");
+});
+
+test("a recent sale carries only the selected range to its order", async t => {
+  const f = fixture(t, { query: "range=yesterday&q=other" });
+  f.requests[0].resolve(Response.json({ sales: [sale] }));
+  await settle();
+  const order = nodes(f.render()).find(node => node.props.children === "Oak");
+  assert.equal(order.props.href, "/dashboard/sales/sale?analyticsRange=yesterday");
 });
