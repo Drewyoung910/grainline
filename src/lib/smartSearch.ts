@@ -20,6 +20,7 @@ const CATEGORY_WORDS: ReadonlyArray<readonly [value: string, label: string, patt
 ];
 
 const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|no more than(?=\s*\$))\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d{1,2})?(?!\d)/gi;
+const PRICE_CONTINUATION = /^\s*(?:to\s*\d|per\b|\/|a (?:week|month|year)\b)/i;
 const OTHER_COSTS = /\b(?:shipping|shipped|delivery|delivered|postage|freight|tax(?:es)?|total|combined|fees?|monthly|weekly|yearly|cad|aud|nzd|eur|gbp|mxn|sgd|hkd)\b/i;
 const DOLLARS = String.raw`\$((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,2})?)`;
 const BETWEEN_PRICES = new RegExp(String.raw`(?:^| )between ${DOLLARS} and ${DOLLARS}(?=$| )`, "i");
@@ -80,7 +81,7 @@ function priceRangeIn(term: string) {
   if (!match) return null;
   const after = text.slice(match.index + match[0].length);
   const keywords = (text.slice(0, match.index) + " " + after).replace(/\s+/g, " ").trim();
-  if (OTHER_COSTS.test(term) || MEASUREMENT_AFTER.test(after)) return null;
+  if (OTHER_COSTS.test(term) || PRICE_CONTINUATION.test(after) || MEASUREMENT_AFTER.test(after)) return null;
   if (AMBIGUOUS.test(term) && (after || !simpleRangeAlternative(keywords))) return null;
   if (keywords && !/^\p{L}+(?:[ -]\p{L}+)*$/u.test(keywords)) return null;
   if (/\b(?:under|below|less|over|above|more|least|most|between|from|per|plus|minus|either|exclude|outside|but|and|to)\b/i.test(keywords)) return null;
@@ -119,7 +120,7 @@ function budgetIn(term: string): { cents: number; keywords: string; certain: boo
   const before = term.slice(0, match.index);
   if (!hasDollarSign && /\b(?:seats?|fits?|serves?|holds?|sleeps?|accommodates?)\s*$/i.test(before)) return null;
   const after = term.slice(match.index + match[0].length);
-  if (before.includes("$") || after.includes("$") || /^\s*(?:to\s*\d|per\b|\/|a (?:week|month|year)\b)/i.test(after)) return null;
+  if (before.includes("$") || after.includes("$") || PRICE_CONTINUATION.test(after)) return null;
   // A split amount like "$1 200" must never silently become a $1 ceiling.
   if (/^(?:\s+|[,.]\s*)\d/.test(after) && !(hasDollarSign && SIZE_AFTER_PRICE.test(after))) return null;
   // Do not silently turn "$50k" or "$40–60" into a lower ceiling.

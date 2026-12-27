@@ -125,6 +125,21 @@ test("a price range alone can include the exact endpoints and nothing else", () 
   }
 });
 
+for (const suffix of ["a week", "a month", "a year", "per month"]) {
+  test("a recurring amount is not the listing price: " + suffix, () => {
+    for (const amount of ["$50-$100", "between $50 and $100", "under $100"]) {
+      const text = "oak desk " + amount + " " + suffix;
+      const smart = parseSmartSearch(text);
+      if (!smart) continue;
+      for (const href of [smart.enterHref, smart.href]) {
+        const params = new URL(href, "https://example.test").searchParams;
+        assert.equal(params.has("min") || params.has("max"), false, text);
+        assert.equal(params.get("q"), text);
+      }
+    }
+  });
+}
+
 test("never take either endpoint of an ambiguous or malformed range", () => {
   for (const phrase of [
     "between 24 and 36 inches", "from 5 to 8 feet", "24-36", "$24-$36 inches", "$24 x $36",
