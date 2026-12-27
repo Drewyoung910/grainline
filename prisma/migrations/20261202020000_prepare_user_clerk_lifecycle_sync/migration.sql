@@ -699,7 +699,10 @@ BEGIN
         AND sync."desiredGeneration" > sync."appliedGeneration"
         AND COALESCE(sync."nextAttemptAt", sync."updatedAt") < p_stale_before
     )::integer
-  FROM public."UserClerkLifecycleSync" AS sync;
+  FROM public."UserClerkLifecycleSync" AS sync
+  JOIN public."User" AS target
+    ON target.id = sync."userId"
+   AND target."deletedAt" IS NULL;
 END
 $grainline_user_clerk_lifecycle_health$;
 

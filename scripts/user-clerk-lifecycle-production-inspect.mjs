@@ -18,7 +18,7 @@ import { functionSourceFromMigration } from "./private-table-preparation-catalog
 export const USER_CLERK_LIFECYCLE_MIGRATION =
   "20261202020000_prepare_user_clerk_lifecycle_sync";
 export const USER_CLERK_LIFECYCLE_MIGRATION_SHA256 =
-  "c996412d85aba4adfee64f9593caa9f0ce6766c8aff6be5cb6b3013934bb5932";
+  "648d39f4c2921dd663f861eaa89cd293c3b6de9a1ef60c8383da5cfede978ea2";
 export const USER_CLERK_LIFECYCLE_EARLIER_PENDING = Object.freeze([
   "20261130010000_correct_pending_order_case_eligibility",
   "20261201010000_correct_seller_featured_listing_eligibility",
