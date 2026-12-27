@@ -462,6 +462,32 @@ const makerItems = results.buildSearchSuggestionItems({
   fuzzyListingTitles: [{ id: "red", title: "Oak Hollowed" }, { id: "blue", title: "Oak Hollowing" }],
 });
 const menu = f => f.role("option").map(row => row.children.props.children.props.option);
+test("search actions and same-name pieces have distinct option names", async t => {
+  const f = fixture(t);
+  await new Promise(resolve => setImmediate(resolve));
+  f.render();
+  const recommended = menu(f).findIndex(o => o.kind === "tag" && o.label === "wood");
+  assert.ok(recommended >= 0);
+  assert.equal(f.role("option")[recommended]["aria-label"], "Search for wood");
+
+  f.change("walnut"); f.tick(150);
+  await f.answer({ items: results.buildSearchSuggestionItems({
+    listingTitles: [
+      { id: "plain", title: "walnut bowl" },
+      { id: "rich", title: "walnut bowl", detail: { priceCents: 4500, currency: "USD", makerName: "Oak" } },
+    ],
+    tags: ["walnut-bowl"], makers: [], fuzzyListingTitles: [],
+  }) });
+  const options = menu(f);
+  const name = type => f.role("option")[options.findIndex(o => o.item?.type === type)]["aria-label"];
+  assert.equal(name("listing"), "View piece walnut bowl");
+  assert.equal(name("tag"), "Search for walnut bowl");
+  // Rich rows already expose the maker and price through their content.
+  const detailed = options.findIndex(o => o.item?.detail);
+  assert.ok(detailed >= 0);
+  assert.equal(f.role("option")[detailed]["aria-label"], undefined);
+});
+
 for (const mobile of [false, true]) {
   test("exact maker is easy to select alongside six pieces on " + (mobile ? "phone" : "desktop"), async t => {
     let closed = 0;

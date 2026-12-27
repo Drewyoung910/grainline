@@ -227,6 +227,16 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
   return request;
 }
 
+function searchOptionLabel(option: SearchOption): string | undefined {
+  if (option.kind === "tag") return `Search for ${humanizeSearchTag(option.label)}`;
+  if (option.kind !== "item") return undefined;
+  const { item } = option;
+  if (item.type === "maker") return `View maker ${item.label}`;
+  if (item.type === "tag" || item.type === "search") return `Search for ${item.label}`;
+  // Keep the maker, location and price in the accessible name of detailed pieces.
+  return item.detail ? undefined : `View piece ${item.label}`;
+}
+
 function SearchOptionContent({ option, query }: { option: SearchOption; query: string }) {
   switch (option.kind) {
     case "area":
@@ -1116,7 +1126,7 @@ export default function SearchBar({
               <li
                 id={`${searchListboxId}-${index}`}
                 role="option"
-                aria-label={option.kind === "item" && option.item.type === "maker" ? `View maker ${option.label}` : undefined}
+                aria-label={searchOptionLabel(option)}
                 aria-selected={activeIndex === index}
                 className={staggerItems ? "search-option-in" : undefined}
                 style={{ "--search-option-index": Math.min(index, 8) } as React.CSSProperties}
