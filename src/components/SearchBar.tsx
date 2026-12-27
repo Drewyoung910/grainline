@@ -1124,14 +1124,15 @@ export default function SearchBar({
                 <button
                   type="button"
                   tabIndex={-1}
-                  onMouseEnter={() => setActiveIndex(index)}
+                  // An arriving row can fire mouseenter under a stationary cursor.
+                  onMouseMove={() => setActiveIndex(index)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     chooseOption(option);
                   }}
-                  className={`min-h-11 w-full rounded-xl px-3.5 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-[#F0EBE2]/70 ${
-                    activeIndex === index ? "bg-[#F0EBE2]/70" : ""
-                  } ${option.kind === "smart" ? "my-1 grid gap-2 bg-[#F7F5F0] hover:bg-[#F0EBE2]" : "flex items-center gap-3"}`}
+                  className={`min-h-11 w-full rounded-xl px-3.5 py-2.5 text-left text-[15px] transition-colors duration-150 ${
+                    activeIndex === index ? "bg-[#F0EBE2]/70" : option.kind === "smart" ? "bg-[#F7F5F0]" : ""
+                  } ${option.kind === "smart" ? "my-1 grid gap-2" : "flex items-center gap-3"}`}
                 >
                   <SearchOptionContent option={option} query={query} />
                 </button>

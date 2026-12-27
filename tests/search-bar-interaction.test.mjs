@@ -685,3 +685,25 @@ for (const action of ["ordinary Enter", "explicit area", "literal row"]) {
     assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams), expected);
   });
 }
+
+for (const action of ["plain", "literal", "hover", "click"]) {
+  test("a newly mounted row under a resting pointer preserves intent: " + action, async t => {
+    const f = fixture(t);
+    f.change(term);
+    f.tick(150);
+    if (action === "literal") f.key("ArrowDown");
+    const href = "/listing/wood--walnut-desk";
+    await f.answer({ items: [{ type: "listing", label: "Walnut desk", href }] });
+    const button = f.role("option").at(-1).children.props;
+    // A result mounting below a stationary pointer generates enter without move.
+    button.onMouseEnter?.({});
+    f.render();
+    if (action === "hover") {
+      button.onMouseMove?.({});
+      f.render();
+    }
+    if (action === "click") button.onMouseDown({ preventDefault() {} });
+    else f.key("Enter");
+    assert.deepEqual(f.pushed, [action === "plain" ? direct : action === "literal" ? plain : href]);
+  });
+}
