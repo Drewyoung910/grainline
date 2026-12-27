@@ -24,7 +24,8 @@ const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|no more than(?=\s*\$))
 // A recurring payment is not an item price. Keep “$50 each” and product
 // names such as “daily planner” eligible for ordinary price filters.
 // Reject split amounts and foreign currency suffixes. A trailing K or M is ambiguous, unlike “K style”.
-const PRICE_CONTINUATION = /^\s*(?:['’]\s*\d|(?!\$)\p{Sc}|(?:japanese\s+)?yen\b|to\s*\d|per\b|\/|(?:a|an|each|every(?:\s+\w+)?)\s+(?:hour|day|week|fortnight|month|quarter|year)s?\b|(?:[km](?:\s+usd)?|hourly|daily|fortnightly|quarterly|annually)(?:[.!?]?$|\s+(?:in|near)\b))/iu;
+// Look past a currency word for qualifiers like "USD per month". Preserve the original query.
+const PRICE_CONTINUATION = /^\s*(?:(?:usd|dollars?|bucks?)\b\s*)?(?:['’]\s*\d|(?!\$)\p{Sc}|(?:japanese\s+)?yen\b|to\s*\d|per\b|\/|(?:a|an|each|every(?:\s+\w+)?)\s+(?:hour|day|week|fortnight|month|quarter|year)s?\b|(?:[km](?:\s+usd)?|hourly|daily|fortnightly|quarterly|annually)(?:[.!?]?$|\s+(?:in|near)\b))/iu;
 const OTHER_COSTS = /\b(?:shipping|shipped|delivery|delivered|postage|freight|tax(?:es)?|total|combined|fees?|monthly|weekly|yearly|cad|aud|nzd|eur|gbp|mxn|sgd|hkd|jpy)\b/i;
 const DOLLARS = String.raw`\$((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,2})?)`;
 const BETWEEN_PRICES = new RegExp(String.raw`(?:^| )between ${DOLLARS} and ${DOLLARS}(?=$| )`, "i");

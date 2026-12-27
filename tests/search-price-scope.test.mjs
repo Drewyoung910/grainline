@@ -130,6 +130,8 @@ for (const suffix of [
   "each week", "every month", "each year", "every two weeks", "every 2 months",
   "every quarter", "hourly", "daily", "fortnightly", "quarterly", "annually",
   "daily in Austin", "annually near Austin",
+  "USD each month", "usd per month", "USD/day", "USD annually near Austin",
+  "dollars a month", "bucks every two weeks",
 ]) {
   test("a recurring amount is not the listing price: " + suffix, () => {
     for (const amount of ["$50-$100", "between $50 and $100", "under $100"]) {
@@ -149,6 +151,7 @@ test("an item count or product word after a dollar ceiling keeps the ceiling", (
   for (const text of [
     "knobs under $100 each", "under $100 a daybed", "oak desk under $100 every bit handmade",
     "daily planner under $100", "under $100 daily planner",
+    "USD coin holder under $100", "desk under $100 USD each", "under $100 USD daily planner",
   ]) {
     const parsed = parseSmartSearch(text);
     assert.equal(new URL(parsed.enterHref, "https://example.test").searchParams.get("max"), "100", text);
@@ -306,5 +309,21 @@ test("a design word before a separate price does not name its currency", () => {
     const params = new URL(href, "https://example.test").searchParams;
     assert.equal(params.get("max"), "500");
     assert.equal(params.get("q"), "stool with a yen design");
+  }
+});
+
+test("a currency label cannot hide a recurring price or discard product text", () => {
+  for (const words of [
+    "stool under $35 USD per month", "tray $15 to $45 USD each month",
+    "oak desk under 200 dollars a month", "desk under 200 bucks per month",
+  ]) {
+    const parsed = parseSmartSearch(words + " in stock");
+    assert.ok(parsed?.explicitFilter, words);
+    for (const href of [parsed.enterHref, parsed.href]) {
+      const params = new URL(href, "https://example.test").searchParams;
+      assert.equal(params.get("type"), "IN_STOCK", words);
+      assert.equal(params.get("q"), words, words);
+      assert.equal(params.has("min") || params.has("max"), false, words);
+    }
   }
 });
