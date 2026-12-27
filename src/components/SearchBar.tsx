@@ -1133,6 +1133,7 @@ export default function SearchBar({
               >
                 <button
                   type="button"
+                  aria-label={searchOptionLabel(option)}
                   tabIndex={-1}
                   // An arriving row can fire mouseenter under a stationary cursor.
                   onMouseMove={() => setActiveIndex(index)}
