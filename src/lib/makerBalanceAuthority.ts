@@ -101,6 +101,11 @@ async function single(client: Client, query: Prisma.Sql) {
   return rows.length === 1 ? rows[0].result : invalid("row count");
 }
 
+function age(value: unknown) {
+  const elapsed = cents(value, "saved age");
+  return elapsed >= 0 ? elapsed : invalid("saved age");
+}
+
 function positive(value: unknown, label: string) {
   const amount = cents(value, label);
   return amount > 0 ? amount : invalid(label);
@@ -122,6 +127,7 @@ export async function claimMakerBalance(client: Client = prisma): Promise<MakerB
     transferId: typeof row.transferId === "string" && /^tr_[A-Za-z0-9]{1,200}$/.test(row.transferId) ? row.transferId : invalid("transfer"),
     currency: currency(row.currency),
     reservedCents, savedCents,
+    savedAgeMs: savedCents === null ? null : age(row.savedAgeMs),
   };
 }
 

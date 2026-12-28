@@ -15,6 +15,8 @@ export type MakerBalanceClaim = {
   reservedCents: number;
   /** Saved before the first Stripe request. Later attempts must reuse it. */
   savedCents: number | null;
+  /** Time since that save, by the database clock. Null until it is saved. */
+  savedAgeMs: number | null;
 };
 // RELEASED means nothing was taken. The debt stays and the next sale pays it.
 export type MakerBalanceOutcome = "TAKEN" | "RETRY" | "RELEASED";
@@ -41,13 +43,14 @@ async function collect(claim: MakerBalanceClaim, stripe: MakerBalanceStripeClien
     }
     amount = Math.min(claim.reservedCents, left);
     if (amount === 0) return { outcome: "RELEASED", reversalId: null, error: null };
-    if (!await store.saveAmount(claim, amount)) throw new MakerFeeError("Another worker took over this payment.");
   }
+  const confirmed = amount;
   const reversalId = await deductOnce(stripe, claim, {
-    amount, reason: MAKER_BALANCE_REVERSAL_REASON, key: "maker-balance",
+    amount: confirmed, reason: MAKER_BALANCE_REVERSAL_REASON, key: "maker-balance",
+    save: () => store.saveAmount(claim, confirmed),
   });
   if (reversalId) return { outcome: "TAKEN", reversalId, error: null };
-  return { outcome: "RELEASED", reversalId: null, error: "Stripe refused this payment repeatedly." };
+  return { outcome: "RELEASED", reversalId: null, error: "Stripe shows no payment a day after it was requested." };
 }
 
 /** Pays a maker's debt from one claimed sale. */

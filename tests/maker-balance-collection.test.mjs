@@ -8,7 +8,7 @@ import * as money from "../src/lib/money.ts";
 import * as textLength from "../src/lib/textLength.ts";
 
 const claim = (extra = {}) => ({
-  orderId: "order_1", generation: 1, attempts: 1, transferId: "tr_1", currency: "usd", reservedCents: 2000, savedCents: null, ...extra,
+  orderId: "order_1", generation: 1, attempts: 1, transferId: "tr_1", currency: "usd", reservedCents: 2000, savedCents: null, savedAgeMs: null, ...extra,
 });
 
 // Stripe keeps the transfer, remembers keys and can lose or refuse a reply.
@@ -72,23 +72,32 @@ test("a lost reply or a failed save is found, not paid twice", async () => {
   const lost = world({ loseReply: true });
   assert.equal((await lost.run()).outcome, "RETRY");
   lost.keys.clear();
-  assert.equal((await lost.run({ attempts: 2, savedCents: lost.saved })).outcome, "TAKEN");
+  assert.equal((await lost.run({ attempts: 2, savedAgeMs: 600_000, savedCents: lost.saved })).outcome, "TAKEN");
   assert.equal(lost.reversals.length, 1);
   // The second try reuses the saved amount. It must not measure the transfer again.
   assert.equal(lost.reads, 1);
 
   const unsaved = world({ failFinish: 1 });
   await assert.rejects(unsaved.run(), /database down/);
-  assert.equal((await unsaved.run({ attempts: 2, savedCents: unsaved.saved })).outcome, "TAKEN");
+  assert.equal((await unsaved.run({ attempts: 2, savedAgeMs: 600_000, savedCents: unsaved.saved })).outcome, "TAKEN");
   assert.equal(unsaved.reversals.length, 1);
 });
 
-test("a sale Stripe keeps refusing is let go, so the next sale can pay", async () => {
+test("an unanswered payment keeps one key and its hold for a day, then frees the debt for the next sale", async () => {
   const w = world({ refuse: true });
   assert.equal((await w.run()).outcome, "RETRY");
   assert.doesNotMatch(w.finished[0][2], /acct_/);
-  assert.equal((await w.run({ attempts: 7, savedCents: 2000 })).outcome, "RELEASED");
-  assert.equal(w.used.length, 1);
+  const hour = 3_600_000;
+  for (const [savedAgeMs, outcome, asked] of [[600_000, "RETRY", 2], [23 * hour, "RETRY", 2], [25 * hour, "RELEASED", 2]]) {
+    assert.equal((await w.run({ attempts: 9, savedCents: 2000, savedAgeMs })).outcome, outcome);
+    assert.equal(w.used.length, asked);
+  }
+  assert.deepEqual([...new Set(w.used)], ["maker-balance:order_1"]);
+  // A payment that shows up later is still found.
+  const late = world({ loseReply: true });
+  await late.run();
+  assert.equal((await late.run({ attempts: 9, savedCents: 2000, savedAgeMs: 90 * hour })).outcome, "TAKEN");
+  assert.equal(late.reversals.length, 1);
 });
 
 test("this order's own fee is never mistaken for a debt payment", async () => {
@@ -103,7 +112,7 @@ test("a Stripe deduction that does not match exactly is never recorded as this p
   for (const change of [{ id: "re_1" }, { amount: 1999 }, { currency: "cad" }, { source_refund: "re_1" }]) {
     const w = world();
     w.reversals.push({ ...right, ...change });
-    assert.equal((await w.run({ attempts: 2, savedCents: 2000 })).outcome, "RETRY", JSON.stringify(change));
+    assert.equal((await w.run({ attempts: 2, savedAgeMs: 600_000, savedCents: 2000 })).outcome, "RETRY", JSON.stringify(change));
     assert.deepEqual(w.used, []);
   }
   const other = world();
@@ -125,7 +134,11 @@ test("claims and answers from the database are checked before money moves", asyn
   const good = claim();
   assert.equal(await ask(one(null), () => authority.claimMakerBalance()), null);
   assert.deepEqual(await ask(one(good), () => authority.claimMakerBalance()), good);
-  assert.equal((await ask(one({ ...good, savedCents: 2000 }), () => authority.claimMakerBalance())).savedCents, 2000);
+  const saved = await ask(one({ ...good, savedCents: 2000, savedAgeMs: 5 }), () => authority.claimMakerBalance());
+  assert.deepEqual([saved.savedCents, saved.savedAgeMs], [2000, 5]);
+  for (const savedAgeMs of [undefined, null, -1, 1.5, "5"]) {
+    await assert.rejects(ask(one({ ...good, savedCents: 2000, savedAgeMs }), () => authority.claimMakerBalance()), /Maker balance/);
+  }
   for (const change of [{ orderId: "a/b" }, { generation: 0 }, { attempts: "1" }, { transferId: "ch_1" }, { currency: "USD" },
     { reservedCents: 0 }, { reservedCents: null }, { savedCents: 0 }, { savedCents: 2001 }, { savedCents: undefined }]) {
     await assert.rejects(ask(one({ ...good, ...change }), () => authority.claimMakerBalance()), /Maker balance/, JSON.stringify(change));
@@ -172,7 +185,7 @@ test("the job settles new fees first, then debts, and reports both", async () =>
   assert.deepEqual(c.log.order, ["fee", "fee", "fee", ...Array(6).fill("balance"), "payment"]);
   assert.deepEqual([c.log.done.taken, c.log.done.failed], [1, 2]);
   assert.deepEqual(c.log.done.balances, { scanned: 5, taken: 1, released: 1, failed: 1, other: 2 });
-  assert.deepEqual(c.log.alerts, ["Maker fee was not taken", "Maker debt was not collected"]);
+  assert.deepEqual(c.log.alerts, ["Maker fee deduction unconfirmed", "Maker debt was not collected"]);
   const pay = cron({ payments: [{ settled: true }, { error: new Error("x"), id: "p2" }, { settled: false }] });
   await pay.run();
   assert.deepEqual([pay.log.done.payments, pay.log.done.failed], [{ scanned: 3, settled: 1, failed: 1 }, 1]);
