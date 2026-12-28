@@ -2851,3 +2851,65 @@ for (const mobile of [false, true]) {
     }
   }
 }
+
+for (const source of ["browse", "home", "same"]) {
+  test("Retry chosen area with price and stock before a URL report from " + source, async t => {
+    const href = "/browse?max=400&type=IN_STOCK&q=No+knots+walnut+table&lat=0.12&lng=-0.24&radius=50&area=austin-tx";
+    const f = fixture(t, { pathname: source === "home" ? "/" : "/browse" });
+    if (source === "same") f.navigate(href);
+    f.change("No knots walnut table under $400 in stock near Austin");
+    f.tick(150);
+    await f.answer({ areas: [austin] });
+    f.key("ArrowUp"); f.key("Enter");
+    assert.deepEqual(f.pushed, [href]);
+    f.key("Enter");
+    f.tick(500); f.input().onFocus(); f.render();
+    f.role("search")[0].onSubmit({ preventDefault() {} }); f.render();
+    assert.deepEqual(f.pushed, [href, href, href]);
+    assert.deepEqual(recent.loadRecentSearches(), []);
+    f.navigate(href);
+    f.key("Enter");
+    assert.equal(f.pushed.at(-1), href);
+    if (source !== "same") assert.equal(f.pushed.length, 3);
+    assert.equal(f.input().value, "No knots walnut table");
+  });
+}
+
+test("Retry chosen destination ignores key auto-repeat and honors a new choice or edit", t => {
+  const f = fixture(t);
+  f.change(term); f.key("ArrowDown"); f.key("Enter");
+  f.input().onKeyDown({ key: "Enter", repeat: true, nativeEvent: {}, preventDefault() {} });
+  f.render();
+  assert.deepEqual(f.pushed, [plain]);
+  f.key("ArrowDown"); f.key("ArrowDown"); f.key("Enter");
+  assert.deepEqual(f.pushed, [plain, filtered]);
+  f.change("oak bowl under $25"); f.key("Enter");
+  assert.equal(f.pushed.at(-1), "/browse?max=25&q=oak+bowl");
+});
+
+for (const [row, target] of [["literal", plain], ["Smart", filtered]]) {
+  test("Retry chosen " + row + " destination until retyping", t => {
+    const f = fixture(t);
+    f.change(term); f.key("ArrowDown");
+    if (row === "Smart") f.key("ArrowDown");
+    f.key("Enter"); f.tick(500); f.key("Enter");
+    assert.deepEqual(f.pushed, [target, target]);
+    assert.deepEqual(recent.loadRecentSearches(), [{ term, href: target }]);
+    f.change(""); f.change(term); f.key("Enter");
+    assert.equal(f.pushed.at(-1), direct);
+  });
+}
+
+for (const action of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed", "Back", "Clear", "change"]) {
+  test("Retry chosen destination retires on " + action, t => {
+    const f = fixture(t, { pathname: "/" });
+    f.change(term); f.key("ArrowDown"); f.key("ArrowDown"); f.key("Enter");
+    if (action === "Clear") f.clear();
+    else if (action === "Back") f.navigate("/", { popstate: true });
+    else if (action === "change") f.change("oak bowl under $10");
+    else { window.dispatchEvent(new Event(action)); f.render(); }
+    f.key("Enter");
+    const expected = action === "Clear" ? "/browse" : action === "change" ? "/browse?max=10&q=oak+bowl" : direct;
+    assert.deepEqual(f.pushed, [filtered, expected]);
+  });
+}

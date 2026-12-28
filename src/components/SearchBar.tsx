@@ -656,7 +656,7 @@ export default function SearchBar({
   // can't reappear over the new page. On Browse, a shopper can already be
   // typing the next search when the previous one reaches the address bar.
   const editedRef = React.useRef(false);
-  const ownNavigationRef = React.useRef<{ key: string; keepInput: boolean } | null>(null);
+  const ownNavigationRef = React.useRef<{ key: string; keepInput: boolean; href: string } | null>(null);
   const routeKey = `${pathname}?${searchParams.toString()}`;
   const lastRouteKeyRef = React.useRef(routeKey);
   React.useEffect(() => {
@@ -790,6 +790,7 @@ export default function SearchBar({
   // Refetch suggestions after the viewer’s block list changes.
   React.useEffect(() => {
     function onBlocksChanged() {
+      if (ownNavigationRef.current?.keepInput === false) ownNavigationRef.current = null;
       cancelSuggestions();
       resetSharedSearchRecommendations();
       popularLoadIdRef.current += 1;
@@ -820,7 +821,8 @@ export default function SearchBar({
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
     editedRef.current = true;
-    if (ownNavigationRef.current) ownNavigationRef.current.keepInput = true;
+    if (pathname !== "/browse") ownNavigationRef.current = null;
+    else if (ownNavigationRef.current) ownNavigationRef.current.keepInput = true;
     const v = e.target.value.slice(0, MAX_SEARCH_QUERY_LENGTH);
     const q = normalizeSearchQuery(v);
     setValue(v);
@@ -1100,7 +1102,7 @@ export default function SearchBar({
       setActiveIndex(options.length - 1);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      chooseOption(activeOption);
+      if (!e.repeat) chooseOption(activeOption);
     }
   }
 
@@ -1112,7 +1114,12 @@ export default function SearchBar({
   function pushBrowse(href: string, keepInput = false) {
     const target = new URL(href, "https://browse.invalid");
     const key = `${target.pathname}?${target.searchParams.toString()}`;
-    ownNavigationRef.current = pathname === "/browse" && key !== routeKey ? { key, keepInput } : null;
+    ownNavigationRef.current = { key, keepInput, href };
+    // Selecting the current address produces no new query report.
+    if (key === routeKey && !keepInput) {
+      editedRef.current = false;
+      setValue(target.searchParams.get("q") ?? "");
+    }
     router.push(href);
   }
 
@@ -1180,6 +1187,13 @@ export default function SearchBar({
       // A fresh edit, even back to those words, still starts a new header search.
       // Clear leaves the search panel open. Its empty value can arrive before the URL.
       const pending = ownNavigationRef.current;
+      // A retry before the URL changes must use the chosen filters, even
+      // if no navigation ever finishes. Editing or Clear retires the retry.
+      if (pending && !pending.keepInput) {
+        closeDropdown();
+        router.push(pending.href);
+        return;
+      }
       const unchanged = pending ? pending.keepInput && !value : value === (searchParams.get("q") ?? "");
       if (pathname === "/browse" && unchanged && !editedRef.current
         && ["min", "max", "type", "ships", "rating", "category", "tag", "lat", "lng",
