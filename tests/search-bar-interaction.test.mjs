@@ -1782,3 +1782,62 @@ test("editing a selected spacing option and changing result filters both retire 
   f.key("Enter");
   assert.deepEqual(f.pushed, ["/browse?q=pictureframe"]);
 });
+
+for (const event of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  test("a reused Browse node cannot revive retired phrases through a partial edit after " + event, async t => {
+    const f = fixture(t, { tags: [] });
+    await settleTags(f);
+    const page = {
+      getClientRects: () => [{}],
+      dataset: { searchContext: "browse:desk", searchPhrases: "walnut writing desk|writing desk" },
+    };
+    document.querySelectorAll = () => [page];
+    f.navigate("/browse?q=desk");
+    refocus(f); f.change("Wal");
+    assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut writing desk"]);
+    window.dispatchEvent(new Event(event)); f.render();
+    page.dataset.searchPhrases += "|walnut tray";
+    refocus(f); f.change("Wal");
+    assert.ok(!menu(f).some(r => r.label === "walnut writing desk"));
+
+    f.navigate("/browse?q=desk&sort=price_asc");
+    refocus(f); f.change("W");
+    assert.deepEqual(menu(f).map(r => r.label), ["W"]);
+    page.dataset.searchContext = "browse?q=desk&sort=price_asc";
+    page.dataset.searchPhrases = "walnut tray|walnut writing desks";
+    refocus(f); f.change("Wal");
+    assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut tray"]);
+
+    window.dispatchEvent(new Event(event)); f.render();
+    page.dataset.searchPhrases = "walnut writing desk|walnut tray";
+    refocus(f); f.change("W");
+    assert.deepEqual(menu(f).map(r => r.label), ["W"]);
+    page.dataset.searchPhrases = "walnut stool";
+    refocus(f); f.change("Wal");
+    assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut stool"]);
+  });
+}
+
+test("a full reset guard never drops earlier phrases to make room for more", async t => {
+  const f = fixture(t, { tags: [] });
+  await settleTags(f);
+  const words = ["walnut desk", ...Array.from({ length: 31 }, (_, i) => "desk " + i)];
+  const page = {
+    getClientRects: () => [{}],
+    dataset: { searchContext: "browse:desk", searchPhrases: words.join("|") },
+  };
+  let current = page;
+  document.querySelectorAll = () => [current];
+  f.navigate("/browse?q=desk");
+  window.dispatchEvent(new Event(LOCAL_ACCOUNT_STATE_CLEARED_EVENT)); f.render();
+  page.dataset.searchPhrases = "walnut chair";
+  refocus(f); f.change("Wal");
+  assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut chair"]);
+  window.dispatchEvent(new Event("grainline:blocks-changed")); f.render();
+  page.dataset.searchPhrases = "walnut desk|walnut stool";
+  refocus(f); f.change("Wa");
+  assert.deepEqual(menu(f).map(r => r.label), ["Wa"]);
+  current = { ...page, dataset: { ...page.dataset, searchPhrases: "walnut stool" } };
+  refocus(f); f.change("Wal");
+  assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut stool"]);
+});

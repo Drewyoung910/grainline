@@ -260,6 +260,75 @@ test("multiword state searches preserve codes, unknown regions and ordinary city
   assert.deepEqual(search("albany"), ids.slice(0, 3));
 });
 
+test("state prefixes start at three letters and preserve shop and craft text", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { city: "Austin", state: "TX" });
+  Object.assign(points[1], { city: "Austin", state: "MN" });
+  Object.assign(points[2], { city: "Dallas", state: " Texas " });
+  Object.assign(points[3], { name: "Textile Workshop", state: "ME" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(card => card.props.point.id);
+  };
+  assert.deepEqual(search("Tex"), [ids[0], ids[2], ids[3]]);
+  assert.deepEqual(search("Austin, teX"), [ids[0]]);
+  assert.deepEqual(search("te"), [ids[3]]);
+  assert.deepEqual(search("exa"), []);
+  assert.deepEqual(search("xtile"), [ids[3]]);
+  assert.equal(render().map.points, points);
+  assert.equal(render().map.fitRequest, null);
+});
+
+test("multiword state prefixes match each word independently", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { state: "nY" });
+  Object.assign(points[1], { state: "New Mexico" });
+  Object.assign(points[2], { state: "NC" });
+  Object.assign(points[3], { state: "South Carolina" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(card => card.props.point.id);
+  };
+  assert.deepEqual(search("new yor"), [ids[0]]);
+  assert.deepEqual(search("New, Mex"), [ids[1]]);
+  assert.deepEqual(search("Nor Car"), [ids[2]]);
+  assert.deepEqual(search("carol"), [ids[2], ids[3]]);
+  assert.deepEqual(search("new car"), []);
+});
+
+test("state codes cannot match the middle or end of a shop or city word", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { city: "Austin", state: "TX" });
+  Object.assign(points[1], { state: "Indiana" });
+  Object.assign(points[2], { name: "Made in Bloom", state: "OR" });
+  Object.assign(points[3], { city: "Portland", state: "ME" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(card => card.props.point.id);
+  };
+  assert.deepEqual(search("IN"), [ids[1], ids[2]]);
+  assert.deepEqual(search("or"), [ids[2]]);
+  assert.deepEqual(search("TX"), [ids[0]]);
+  assert.deepEqual(search("x"), []);
+  assert.deepEqual(search("tin"), [ids[0]]);
+});
+
+test("a state code does not interrupt typing the start of a shop or city name", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { name: "Maple Workshop", city: "Madison", state: "WI" });
+  Object.assign(points[1], { name: "Inkwell", city: "Vancouver", state: "WA" });
+  Object.assign(points[2], { city: "Austin", state: "TX" });
+  Object.assign(points[3], { city: "Boston", state: "MA" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(card => card.props.point.id);
+  };
+  assert.deepEqual(search("ma"), [ids[0], ids[3]]);
+  assert.deepEqual(search("maple ma"), [ids[0]]);
+  assert.deepEqual(search("va"), [ids[1]]);
+  assert.deepEqual(search("in"), [ids[1]]);
+});
+
 test("late maker details cannot displace the focused control in the desktop list", () => {
   for (const tagline of [undefined, null, "Handmade", "Handmade furniture and woodwork ".repeat(3)]) {
     const { render, nodes } = fixture();

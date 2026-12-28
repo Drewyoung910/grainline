@@ -206,7 +206,12 @@ const SUGGESTION_DEBOUNCE_MS = 150;
 
 // Both search bars share a page. Its previous results can stay visible while
 // Browse commits the next URL, even before either bar has opened.
-const pagePhraseOwners = new WeakMap<HTMLElement, { value: string; route: string | null }>();
+const pagePhraseOwners = new WeakMap<HTMLElement, {
+  value: string;
+  route: string | null;
+  retired?: ReadonlySet<string> | null;
+}>();
+const pageWords = (value: string) => value.split("|").filter(Boolean).slice(0, 32);
 const pagePhraseSelector = "main[data-search-phrases]";
 
 function visiblePagePhrases() {
@@ -221,14 +226,17 @@ function visiblePagePhrases() {
     const { searchContext: context, searchPhrases: value } = page.dataset;
     if (value === undefined || (context !== undefined && context !== expected)) continue;
     if (!page.getClientRects().length) continue;
-    // A fresh server marker can confirm the same words on a reused node.
-    // Only unmarked pages need the old URL guard. Account and block resets
-    // retire the old words on either kind of page until the data changes.
+    // A matching query can also come from a request started before a
+    // reset. Reordering or adding words does not refresh the old ones.
     const prior = pagePhraseOwners.get(page);
     if (prior?.value === value && (prior.route === null ||
       (context === undefined && prior.route !== route))) continue;
-    pagePhraseOwners.set(page, { value, route });
-    return value.split("|").filter(Boolean).slice(0, 32);
+    const retired = prior?.retired;
+    if (retired === null) continue;
+    const words = pageWords(value).filter(word => !retired?.has(phraseFamily(word)));
+    if (retired && !words.length) continue;
+    pagePhraseOwners.set(page, { value, route, retired });
+    return words;
   }
   return null;
 }
@@ -249,7 +257,16 @@ let searchRecommendationGeneration = 0;
 function resetSharedSearchRecommendations() {
   // An account change or block can arrive before the page refresh.
   for (const page of document.querySelectorAll<HTMLElement>(pagePhraseSelector)) {
-    pagePhraseOwners.set(page, { value: page.dataset.searchPhrases ?? "", route: null });
+    const prior = pagePhraseOwners.get(page);
+    if (prior?.retired === null) continue;
+    const value = page.dataset.searchPhrases ?? "";
+    const retired = new Set(prior?.retired);
+    for (const word of [...pageWords(prior?.value ?? ""), ...pageWords(value)]) {
+      retired.add(phraseFamily(word));
+    }
+    // Bound retained state to one menu vocabulary. After overflow, wait
+    // for a replacement node rather than evicting an older protection.
+    pagePhraseOwners.set(page, { value, route: null, retired: retired.size <= 32 ? retired : null });
   }
   searchRecommendationGeneration += 1;
   searchRecommendationCache = null;

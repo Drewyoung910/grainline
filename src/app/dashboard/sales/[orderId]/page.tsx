@@ -218,7 +218,8 @@ export default async function SellerOrderDetailPage({
   // Match the pending reprint check in sellerLabelDownload.
   const labelReviewHold = status === "PENDING" && order.labelStatus === "PURCHASED"
     && order.reviewNeeded && sellerRefundState !== "NONE";
-  const fulfillmentHold = refundHold || labelReviewHold;
+  const pendingPaymentHold = status === "PENDING" && order.pendingPaymentHold && !suppressActiveFulfillment;
+  const fulfillmentHold = refundHold || labelReviewHold || pendingPaymentHold;
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
   // Retention can hide a buyer ID even when the buyer can still confirm receipt.
@@ -241,7 +242,7 @@ export default async function SellerOrderDetailPage({
     && !(refundProcessing && (refundCents ?? 0) >= orderTotal);
   const actionKey = [
     order.id, orderTotal, currency, sellerRefundState, paymentState, status,
-    order.labelStatus, caseUnresolved, deauthorizedReviewHold,
+    order.labelStatus, caseUnresolved, deauthorizedReviewHold, pendingPaymentHold,
   ].join(":");
   const buyerId = order.buyerId ?? "";
   const meId = me.id;
@@ -310,6 +311,8 @@ export default async function SellerOrderDetailPage({
           claimPending ? "Fulfillment is on hold. Check the refund status before shipping or handing over this order." : "Refund confirmation is pending. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
+        ) : pendingPaymentHold ? (
+          "Fulfillment is on hold. Do not ship or hand over this order. Contact support."
         ) : caseUnresolved ? (
           `${sellerStatus}. This order has an open case.`
         ) : pendingHold ? (
@@ -631,6 +634,7 @@ export default async function SellerOrderDetailPage({
           <MakerPackingChecklist
             shortOrderId={order.id.slice(-8)}
             giftWrapping={order.giftWrapping}
+            hasGiftNote={Boolean(order.giftNote?.trim())}
             items={myItems.map(({ snapshot, quantity, selectedVariants }) => ({
               title: snapshot.title,
               quantity,
@@ -739,7 +743,7 @@ export default async function SellerOrderDetailPage({
         </div>
       ) : hasAddress ? (
         <div className="card-section px-4 py-3 text-sm">
-          <div className="font-medium text-neutral-800 mb-1">Ship to</div>
+          <div className="font-medium text-neutral-800 mb-1">{pendingPaymentHold ? "Shipping address" : "Ship to"}</div>
           <div className="text-neutral-700">
             {order.shipToLine1}
             {order.shipToLine2 ? (

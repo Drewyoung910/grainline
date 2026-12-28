@@ -159,11 +159,19 @@ export default function MakersMapExplorer({
     const terms = search.split(" ");
     return orderedPoints.filter(point => {
       const state = displayUsState(point.state);
-      const text = mapSearchText([point.name, point.city, state, point.state].join(" "));
       const stateWords = STATE_WORDS.get(state);
-      return terms.every(term => term === "and"
-        ? text.split(" ").includes(term)
-        : text.includes(term) || stateWords?.includes(term));
+      // Keep known states out of substring matching, whether stored as a code or name.
+      const text = mapSearchText([point.name, point.city, stateWords ? "" : state].join(" "));
+      return terms.every(term => {
+        const code = term.toUpperCase();
+        if (term === "and") return text.split(" ").includes(term);
+        if (STATE_WORDS.has(code)) {
+          // Keep "ma" in Maple or Madison, without matching "in" in Austin.
+          return code === state || text.split(" ").some(word => word.startsWith(term));
+        }
+        return text.includes(term)
+          || (term.length >= 3 && stateWords?.some(word => word.startsWith(term)));
+      });
     });
   }, [orderedPoints, search]);
   const byId = React.useMemo(() => new Map(matches.map((point) => [point.id, point])), [matches]);

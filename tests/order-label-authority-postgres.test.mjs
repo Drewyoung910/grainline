@@ -259,8 +259,8 @@ async function createPartialRefundLabelDatabase() {
 }
 
 // Only the v5 detail projection is reduced here. Run the app query against
-// the real purchase preflight and receipt routines with a completed partial refund.
-async function checkReprints(database) {
+// the real purchase preflight and receipt routines.
+async function installSellerDetail(database) {
   await database.exec(`
     CREATE FUNCTION public.grainline_order_seller_detail_v5(text,text)
     RETURNS TABLE(order_id text, paid_at_epoch_millis bigint, deauthorized_review_hold boolean,
@@ -276,6 +276,10 @@ async function checkReprints(database) {
     $$;
     GRANT EXECUTE ON FUNCTION public.grainline_order_seller_detail_v5(text,text) TO grainline_app_runtime;
   `);
+}
+
+async function checkReprints(database) {
+  await installSellerDetail(database);
   const { sellerLabelDownload } = loadWithStubs("src/lib/orderLabelAuthority.ts", {
     "@prisma/client": { Prisma },
     "@/lib/dbUserContextState": await import("../src/lib/dbUserContextState.ts"),
@@ -311,6 +315,48 @@ async function checkReprints(database) {
 }
 
 describe("Order label partial-refund successor in PostgreSQL", () => {
+  it("keeps a paid order on hold after staff review while the checkout refund is still owed", async () => {
+    const database = await createPartialRefundLabelDatabase();
+    try {
+      await installSellerDetail(database);
+      const witness = readFileSync(
+        process.env.BLOCKED_CHECKOUT_REFUND_WITNESS_MIGRATION_PATH ||
+          "prisma/migrations/20261015030000_preserve_blocked_checkout_refund_witness/migration.sql",
+        "utf8",
+      );
+      const name = "grainline_order_refund_blocks_fulfillment";
+      const start = witness.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
+      const end = `$${name}$;`;
+      assert.ok(start >= 0 && witness.indexOf(end, start) > start);
+      await database.exec(`
+        ALTER TABLE public."Order"
+          ADD COLUMN "blockedCheckoutRefundRequiredAt" timestamp,
+          ADD COLUMN "blockedCheckoutRefundRecordedAt" timestamp;
+        ${witness.slice(start, witness.indexOf(end, start) + end.length)}
+      `);
+      const { readSellerOrderDetail } = loadWithStubs("src/lib/orderParticipantDetailAuthority.ts", {
+        "@prisma/client": { Prisma },
+        "@/lib/dbUserContextState": await import("../src/lib/dbUserContextState.ts"),
+        "@/lib/orderParticipantDetailState": {
+          sellerOrderDetailFromRows: rows => rows.length ? { id: rows[0].order_id } : null,
+        },
+      });
+      const read = (seller = "seller-user-1") => readSellerOrderDetail(seller, "order-1", {
+        $queryRaw: async query => (await asRuntime(database, query.text, query.values)).rows,
+      });
+      for (const method of ["SHIPPING", "PICKUP"]) {
+        await database.query(`UPDATE public."Order" SET "fulfillmentMethod"=$1,
+          "reviewNeeded"=false, "blockedCheckoutRefundRequiredAt"=NULL WHERE id='order-1'`, [method]);
+        assert.equal((await read()).pendingPaymentHold, false);
+        await database.exec(`UPDATE public."Order" SET "blockedCheckoutRefundRequiredAt"=now() WHERE id='order-1'`);
+        assert.equal((await read()).pendingPaymentHold, true);
+        assert.equal(await read("seller-user-2"), null);
+      }
+    } finally {
+      await database.close();
+    }
+  });
+
   it("allows a completed partial refund through purchase and reprint while enforcing later holds", async () => {
     const database = await createPartialRefundLabelDatabase();
     try {

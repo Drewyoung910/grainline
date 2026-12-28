@@ -11,9 +11,10 @@ function add(parent: HTMLElement, tag: string, text = "") {
   return element;
 }
 
-export default function MakerPackingChecklist({ shortOrderId, giftWrapping, items }: {
+export default function MakerPackingChecklist({ shortOrderId, giftWrapping, hasGiftNote, items }: {
   shortOrderId: string;
   giftWrapping: boolean;
+  hasGiftNote: boolean;
   items: PackingItem[];
 }) {
   const [blocked, setBlocked] = useState(false);
@@ -54,6 +55,7 @@ export default function MakerPackingChecklist({ shortOrderId, giftWrapping, item
     add(header, "h1", "Packing checklist");
     add(header, "p", `Order #${shortOrderId}`);
     if (giftWrapping) add(header, "strong", "Gift wrapping requested");
+    if (hasGiftNote) add(header, "p", "Gift note: see the order");
     add(header, "p", "Workshop copy only. Keep this sheet out of the package.");
     for (const { title, quantity, options } of items) {
       const row = add(main, "section");

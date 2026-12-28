@@ -222,10 +222,10 @@ function packingOrder(changes = {}) {
   });
 }
 
-test("maker packing preview limits order details to the short number and wrapping request", async () => {
+test("maker packing preview limits order details to the short number and gift flags", async () => {
   const fixture = packingOrder({ id: "hidden-prefix-aB17xq94" });
   const { packing, print } = await detail("seller", fixture);
-  assert.deepEqual(packing, { shortOrderId: "aB17xq94", giftWrapping: false, items: [
+  assert.deepEqual(packing, { shortOrderId: "aB17xq94", giftWrapping: false, hasGiftNote: true, items: [
     { title: "Tray <img>", quantity: 2, options: ["Finish: Oil", "Size: Large"] },
     { title: "Tray <img>", quantity: 1, options: [] },
   ] });
@@ -241,30 +241,35 @@ test("maker packing preview limits order details to the short number and wrappin
   assert.match(renderToStaticMarkup(React.createElement(Checklist, packing)), /Allow pop-ups/);
   assert.equal(tab.document.title, "Workshop packing checklist");
   assert.deepEqual(tab.text.slice(1, -2), [
-    "Packing checklist", "Order #aB17xq94", "Workshop copy only. Keep this sheet out of the package.",
+    "Packing checklist", "Order #aB17xq94", "Gift note: see the order", "Workshop copy only. Keep this sheet out of the package.",
     "□", "Tray <img>", "Quantity 2", "Finish: Oil", "Size: Large",
     "□", "Tray <img>", "Quantity 1", "No option details shown.",
   ]);
 });
 
-test("maker packing uses the saved wrapping request, including free wrapping, never a note or fee", async () => {
+test("maker packing keeps gift note reminders independent of wrapping and fees", async () => {
   const Checklist = loadWithStubs(source("src/components/MakerPackingChecklist.tsx"), {
     react: { ...React, useState: () => [false, () => {}] },
   }).default;
-  for (const [giftWrapping, giftWrappingPriceCents] of [[true, 250], [true, 0], [true, null], [false, 250]]) {
-    const fixture = packingOrder({ id: "private-prefix-bF25zx17", giftWrapping, giftWrappingPriceCents });
+  for (const [giftWrapping, giftWrappingPriceCents, giftNote, hasGiftNote] of [
+    [true, 250, "Hidden gift", true], [true, 0, null, false], [true, null, "Hidden gift", true],
+    [false, 250, "Hidden gift", true], [false, 0, null, false], [false, null, "  ", false],
+  ]) {
+    const fixture = packingOrder({ id: "private-prefix-bF25zx17", giftWrapping, giftWrappingPriceCents, giftNote });
     const { packing } = await detail("seller", fixture);
     const button = nodes(Checklist(packing)).find(node => node.type === "button");
     const [tab] = previewTabs([button]);
     assert.deepEqual(tab.text.slice(1, -2), [
       "Packing checklist", "Order #bF25zx17",
       ...(giftWrapping ? ["Gift wrapping requested"] : []),
+      ...(hasGiftNote ? ["Gift note: see the order"] : []),
       "Workshop copy only. Keep this sheet out of the package.",
       "□", "Tray <img>", "Quantity 2", "Finish: Oil", "Size: Large",
       "□", "Tray <img>", "Quantity 1", "No option details shown.",
     ]);
-    assert.deepEqual(Object.keys(packing).sort(), ["giftWrapping", "items", "shortOrderId"]);
+    assert.deepEqual(Object.keys(packing).sort(), ["giftWrapping", "hasGiftNote", "items", "shortOrderId"]);
     assert.equal(packing.giftWrapping, giftWrapping);
+    assert.equal(packing.hasGiftNote, hasGiftNote);
   }
 });
 
@@ -1370,5 +1375,24 @@ test("buyer Case deadline advice stays out of unpaid, pending refund, active and
     await detail("buyer", pending, null, { status: "pending", amountCents: 5500, currency: "usd" }),
   ]) {
     assert.doesNotMatch(html, /shipping status prevents|Submit your case by|The case deadline is|Open case fixture/);
+  }
+});
+
+test("a reviewed order with a pending payment hold keeps every dispatch prompt paused", async () => {
+  for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
+    const fields = {
+      fulfillmentMethod, reviewNeeded: false, sellerRefundState: "NONE", trackingNumber: null, trackingCarrier: null,
+      processingDeadline: new Date("2026-12-01T12:00:00Z"),
+    };
+    const clear = await detail("seller", packingOrder({ ...fields, pendingPaymentHold: false }));
+    assert.ok(clear.packing);
+    assert.match(clear.html, /Fulfillment actions/);
+    const paused = await detail("seller", packingOrder({ ...fields, pendingPaymentHold: true }));
+    assert.equal(paused.packing, undefined);
+    assert.equal(paused.props.fulfillmentStopped, true);
+    assert.match(paused.html, /Do not ship or hand over this order/);
+    assert.match(paused.html, /On hold/);
+    assert.doesNotMatch(paused.html, /To ship|To get ready/);
+    assert.doesNotMatch(paused.html, /Fulfillment actions|Form: (shipped|ready_for_pickup)|Ship by |Ready by |Pickup preparation was due|should have shipped by|Coordinate pickup|Enter tracking manually|Estimated delivery to buyer|>Ship to<|Purchase Label|New order\.|Fully refunded/);
   }
 });
