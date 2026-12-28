@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CATEGORY_LABELS } from "../src/lib/categories.ts";
+import { browsePhraseContext, normalizeSearchQueryParameter } from "../src/lib/queryParams.ts";
 import * as areas from "../src/lib/searchAreas.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { safeInternalPath } from "../src/lib/internalReturnUrl.ts";
@@ -103,6 +104,7 @@ function fixture(t, { mobile = false, phonePopup = false, history = false, pathn
     "@/hooks/useUnsavedChangesGuard": guard,
     "@/lib/listingPublicCatalogFilter": { isPublicCatalogTagCandidate },
     "@/lib/categories": { CATEGORY_LABELS },
+    "@/lib/queryParams": { browsePhraseContext, normalizeSearchQueryParameter },
     "@/lib/searchAreas": areas, "@/lib/internalReturnUrl": { safeInternalPath },
     "@/lib/smartSearch": smart, "@/lib/recentSearches": recent,
     "@/lib/searchSuggestionPresentation": presentation, "@/lib/searchSuggestionResults": results,
@@ -1386,3 +1388,456 @@ for (const literal of [false, true]) {
       literal ? { q: typedDepartment } : { q: "furn", max: "400" });
   });
 }
+
+for (const mobile of [false, true]) {
+  test("category fallback after " + (mobile ? "a failed request" : "an empty response"), async t => {
+    const f = fixture(t, { mobile, tags: ["wood", "furn!"], search: "?q=old&max=900&tag=old&page=2" });
+    await settleTags(f);
+    f.change("Furn"); f.tick(150);
+    assert.deepEqual(menu(f).map(row => row.kind), ["query"]);
+    await f.answer(mobile ? new Error("offline") : {});
+    assert.deepEqual(menu(f).map(row => row.label), ["Furn", "Furniture"]);
+    assert.equal(f.role("option")[1]["aria-label"], "Browse Furniture");
+    if (mobile) f.role("option")[1].children.props.onMouseDown({ preventDefault() {} });
+    else { f.key("ArrowUp"); f.key("Enter"); }
+    assert.deepEqual(f.pushed, ["/browse?category=FURNITURE"]);
+  });
+}
+
+test("a current tag, page phrase or maker stays ahead of fallback departments", async t => {
+  const f = fixture(t, { tags: ["kitchen-knife"], pagePhrases: "art print" });
+  await settleTags(f);
+  for (const [prefix, reply, kind] of [
+    ["kit", {}, "tag"],
+    ["art", {}, "tag"],
+    ["fur", { items: [{ type: "maker", label: "Fur Works", href: "/seller/fur" }] }, "item"],
+  ]) {
+    f.change(prefix); f.tick(150); await f.answer(reply);
+    assert.ok(menu(f).some(row => row.kind === kind));
+    assert.ok(!menu(f).some(row => row.kind === "category"));
+  }
+});
+
+test("a selected fallback category survives late tags but retires on editing", async t => {
+  const delay = Promise.withResolvers();
+  const f = fixture(t, { tags: () => delay.promise });
+  f.change("furn"); f.tick(150); await f.answer({});
+  f.key("ArrowUp");
+  delay.resolve(["furniture-legs"]); await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["furn", "furniture legs", "Furniture"]);
+  const chosen = f.role("option").find(row => row["aria-selected"]);
+  assert.equal(chosen["aria-label"], "Browse Furniture");
+  assert.equal(f.input()["aria-activedescendant"], chosen.id);
+  f.change("furn in Austin"); f.tick(150); await f.answer({});
+  assert.ok(!menu(f).some(row => row.kind === "category"));
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=furn%20in%20Austin"]);
+});
+
+test("an empty response leaves unselected Enter literal", async t => {
+  const f = fixture(t, { tags: [] });
+  f.change("ki"); f.tick(150); await f.answer({});
+  assert.ok(menu(f).some(row => row.label === "Kitchen"));
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=ki"]);
+});
+
+for (const [query, expected] of [
+  ["home off", { category: "TOOLS" }],
+  ["Home AND Off", { category: "TOOLS" }],
+  ["homeoffice", { category: "TOOLS" }],
+  ["home&off under $40", { category: "TOOLS", max: "40" }],
+  ["home-office $19.01 to $25.90 in stock", { category: "TOOLS", min: "19.01", max: "25.90", type: "IN_STOCK" }],
+  ["décor", { category: "DECOR" }],
+  ["DE\u0301COR under $35 made to order", { category: "DECOR", max: "35", type: "MADE_TO_ORDER" }],
+]) {
+  test("a local category spelling keeps the explicit constraints on " + query, async t => {
+    const mobile = expected.category === "DECOR";
+    const f = fixture(t, { mobile, tags: [], search: "?max=900&tag=old&page=4&category=ART" });
+    f.change(query); f.tick(150); await f.answer({});
+    const rows = menu(f);
+    const i = rows.findIndex(row => row.kind === "category");
+    assert.equal(rows.filter(row => row.kind === "category").length, 1);
+    assert.ok(rows[i].label.startsWith(CATEGORY_LABELS[expected.category]));
+    if (mobile) f.role("option")[i].children.props.onMouseDown({ preventDefault() {} });
+    else { f.key("End"); f.key("Enter"); }
+    const target = new URL(f.pushed[0], "https://example.test");
+    assert.equal(target.pathname, "/browse");
+    assert.deepEqual(Object.fromEntries(target.searchParams), expected);
+  });
+}
+
+test("normalizing a category spelling never changes the literal search", async t => {
+  const f = fixture(t, { tags: [] });
+  f.change("décor"); f.tick(150); await f.answer({});
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=d%C3%A9cor"]);
+});
+
+test("extra words, arbitrary joins and internal category keys stay literal", async t => {
+  const f = fixture(t, { tags: [] });
+  for (const text of ["home off desk", "homeoff", "home/off", "home o ff", "décor in Austin", "décor lamp", "d ecor", "tools", "storage"]) {
+    f.change(text); f.tick(150); await f.answer({});
+    assert.ok(!menu(f).some(row => row.kind === "category"), text);
+  }
+});
+
+test("a compound phrase keeps explicit limits when selected and leaves plain Enter literal", async t => {
+  const f = fixture(t, { tags: ["walnut-desk-lamp", "walnut-writing-desk"] });
+  await new Promise(resolve => setImmediate(resolve));
+  f.render();
+  f.change("walnut d under $50 in stock");
+  const at = menu(f).findIndex(o => o.label === "walnut writing desk up to $50 in stock");
+  assert.ok(at >= 0);
+  for (let i = 0; i <= at; i++) f.key("ArrowDown");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+writing+desk"]);
+  f.change("walnut d");
+  f.key("Enter");
+  assert.equal(f.pushed.at(-1), "/browse?q=walnut%20d");
+});
+
+for (const next of ["W", "Wal"]) {
+  test("editing an open header after Browse arrives uses the new page for " + next, async t => {
+    const f = fixture(t, { tags: [], pagePhrases: "walnut chair" });
+    await settleTags(f);
+    f.change("walnut"); f.key("Enter");
+    f.change("Wa"); f.key("ArrowUp");
+    assert.equal(f.role("option").at(-1)["aria-label"], "Search for walnut chair");
+    document.querySelectorAll = () => [
+      { getClientRects: () => [], dataset: { searchPhrases: "walnut chair" } },
+      { getClientRects: () => [{}], dataset: { searchPhrases: "walnut desk|desk|walnut table|table" } },
+    ];
+    f.navigate(f.pushed[0]);
+    assert.equal(f.input().value, "Wa");
+    assert.equal(f.input()["aria-activedescendant"], undefined);
+    f.change(next);
+    assert.deepEqual(menu(f).map(o => o.label), [next, "walnut desk", "walnut table"]);
+    if (next === "W") { f.key("ArrowDown"); f.key("ArrowDown"); }
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=walnut", next === "W" ? "/browse?q=walnut%20desk" : "/browse?q=Wal"]);
+  });
+}
+
+test("typing through the Browse fallback picks up visible titles and honors block changes", async t => {
+  const f = fixture(t, { tags: [] });
+  await settleTags(f);
+  const visible = [];
+  document.querySelectorAll = () => visible;
+  refocus(f);
+  f.change("W");
+  assert.deepEqual(menu(f).map(o => o.label), ["W"]);
+  visible.push({ getClientRects: () => [{}], dataset: { searchPhrases: "walnut desk" } });
+  f.change("Wal");
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut desk"]);
+  window.dispatchEvent(new Event("grainline:blocks-changed")); f.render();
+  f.change("W");
+  assert.deepEqual(menu(f).map(o => o.label), ["W"]);
+});
+
+for (const replace of [false, true]) {
+  test("a delayed Browse view cannot restore its outgoing phrases " + (replace ? "on replacement" : "on reuse"), async t => {
+    const f = fixture(t, { tags: [] });
+    await settleTags(f);
+    const row = text => ({ getClientRects: () => [{}], dataset: { searchPhrases: text } });
+    let page = row("walnut chair");
+    document.querySelectorAll = () => [page];
+    refocus(f);
+    f.change("walnut"); f.key("Enter");
+    f.change("W");
+    assert.deepEqual(menu(f).map(o => o.label), ["W", "walnut chair"]);
+    f.navigate(f.pushed[0]);
+    f.change("Wa");
+    assert.deepEqual(menu(f).map(o => o.label), ["Wa"]);
+    if (replace) page = row("walnut desk");
+    else page.dataset.searchPhrases = "walnut desk";
+    f.change("Wal");
+    assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut desk"]);
+    f.key("ArrowUp"); f.key("Enter");
+    assert.equal(f.pushed[1], "/browse?q=walnut%20desk");
+  });
+}
+
+for (const event of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  test("reopening cannot restore a retired page after " + event, async t => {
+    const f = fixture(t, { tags: [] });
+    await settleTags(f);
+    const page = { getClientRects: () => [{}], dataset: { searchPhrases: "walnut chair" } };
+    document.querySelectorAll = () => [page];
+    refocus(f); f.change("Wal"); f.tick(150);
+    window.dispatchEvent(new Event(event)); f.render();
+    assert.ok(f.pending[0].signal.aborted);
+    await f.answer({ items: [{ type: "tag", label: "walnut bowl", href: "/tag/walnut-bowl" }] });
+    refocus(f); f.change("W");
+    assert.deepEqual(menu(f).map(o => o.label), ["W"]);
+    page.dataset.searchPhrases = "walnut desk";
+    f.change("Wa");
+    assert.deepEqual(menu(f).map(o => o.label), ["Wa", "walnut desk"]);
+  });
+}
+
+test("a previously unseen page cannot supply phrases for a different Browse query", async t => {
+  const f = fixture(t, { tags: [] });
+  await settleTags(f);
+  const page = {
+    getClientRects: () => [{}],
+    dataset: { searchContext: "browse:chair", searchPhrases: "walnut chair" },
+  };
+  f.navigate("/browse?q=desk");
+  document.querySelectorAll = () => [page];
+  refocus(f); f.change("W");
+  assert.deepEqual(menu(f).map(o => o.label), ["W"]);
+  page.dataset.searchContext = "browse:desk";
+  page.dataset.searchPhrases = "walnut desk";
+  f.change("Wa");
+  assert.deepEqual(menu(f).map(o => o.label), ["Wa", "walnut desk"]);
+});
+
+test("a new Browse query can confirm the same phrases on the same element", async t => {
+  const f = fixture(t, { tags: [] });
+  await settleTags(f);
+  const page = {
+    getClientRects: () => [{}],
+    dataset: { searchContext: "browse:desk", searchPhrases: "walnut desk" },
+  };
+  document.querySelectorAll = () => [page];
+  f.navigate("/browse?q=desk");
+  refocus(f); f.change("W");
+  assert.deepEqual(menu(f).map(o => o.label), ["W", "walnut desk"]);
+  f.navigate("/browse?q=walnut");
+  refocus(f); f.change("Wa");
+  assert.deepEqual(menu(f).map(o => o.label), ["Wa"]);
+  page.dataset.searchContext = "browse:walnut";
+  f.change("Wal");
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut desk"]);
+});
+
+test("only visible phrases for the first normalized Browse query can be used", async t => {
+  const f = fixture(t, { tags: [] });
+  await settleTags(f);
+  const page = (searchContext, searchPhrases, visible = true) => ({
+    getClientRects: () => visible ? [{}] : [], dataset: { searchContext, searchPhrases },
+  });
+  f.navigate("/browse?q=%20%EF%BD%84esk%20&q=chair");
+  document.querySelectorAll = () => [
+    page("home", "walnut frame"),
+    page("browse:chair", "walnut chair"),
+    page("browse:desk", "walnut lamp", false),
+    page("browse:desk", "walnut desk"),
+  ];
+  refocus(f); f.change("Wa");
+  assert.deepEqual(menu(f).map(o => o.label), ["Wa", "walnut desk"]);
+});
+
+test("show the same page phrases again after changing only the view or tracking parameters", async t => {
+  const f = fixture(t, { tags: [] });
+  await settleTags(f);
+  const page = { getClientRects: () => [{}], dataset: { searchContext: "browse:desk", searchPhrases: "walnut desk" } };
+  document.querySelectorAll = () => [page];
+  for (const url of ["/browse?q=desk", "/browse?q=desk&view=list", "/browse?q=desk&utm_source=test"]) {
+    f.navigate(url);
+    refocus(f); f.change("Wal");
+    assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut desk"], url);
+  }
+});
+
+for (const filter of ["sort=price_asc", "page=2", "max=45", "tag=desk&tag=walnut"]) {
+  test("wait for matching Browse results, then reuse identical words after " + filter, async t => {
+    const f = fixture(t, { tags: [] });
+    await settleTags(f);
+    const page = { getClientRects: () => [{}], dataset: { searchContext: "browse:desk", searchPhrases: "walnut desk" } };
+    document.querySelectorAll = () => [page];
+    f.navigate("/browse?q=desk");
+    refocus(f); f.change("Wa");
+    assert.deepEqual(menu(f).map(o => o.label), ["Wa", "walnut desk"]);
+    f.navigate("/browse?" + filter + "&q=desk");
+    refocus(f); f.change("W");
+    assert.deepEqual(menu(f).map(o => o.label), ["W"]);
+    page.dataset.searchContext = "browse?q=desk&" + filter;
+    f.change("Wal");
+    assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut desk"]);
+    f.navigate("/browse?q=desk&" + filter);
+    refocus(f); f.change("Wa");
+    assert.deepEqual(menu(f).map(o => o.label), ["Wa", "walnut desk"]);
+    f.navigate("/browse?q=desk", { popstate: true });
+    refocus(f); f.change("W");
+    assert.deepEqual(menu(f).map(o => o.label), ["W"]);
+    page.dataset.searchContext = "browse:desk";
+    f.change("Wal");
+    assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut desk"]);
+  });
+}
+
+test("the search popup uses the same first sort value as Browse", async t => {
+  const f = fixture(t, { tags: [] });
+  await settleTags(f);
+  const page = {
+    getClientRects: () => [{}],
+    dataset: { searchContext: "browse?q=desk&sort=newest", searchPhrases: "walnut desk" },
+  };
+  document.querySelectorAll = () => [page];
+  f.navigate("/browse?q=desk&sort=newest&sort=ignored");
+  refocus(f); f.change("Wal");
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut desk"]);
+});
+
+for (const action of ["Enter", "keyboard", "tap"]) {
+  test("a supplied coffee-table tag offers an optional joined spelling via " + action, async t => {
+    const tags = [...Array.from({length: 8}, (_, i) => "tray-" + i), "coffee-table"];
+    const f = fixture(t, { tags, mobile: action === "tap" });
+    await new Promise(resolve => setImmediate(resolve));
+    f.render();
+    f.change("coffeetable");
+    f.tick(150);
+    await f.answer({ items: [] });
+    assert.deepEqual(f.urls, [
+      "/api/search/popular-tags?scope=header",
+      "/api/search/suggestions?q=coffeetable&scope=header",
+    ]);
+    if (action !== "Enter") {
+      assert.deepEqual(menu(f).map(row => row.label), ["coffeetable", "coffee table"]);
+      assert.equal(f.role("option")[1]["aria-label"], "Search for coffee table");
+    }
+    if (action === "tap") f.role("option")[1].children.props.onMouseDown({ preventDefault() {} });
+    else {
+      if (action === "keyboard") {
+        f.key("ArrowDown");
+        f.key("ArrowDown");
+      }
+      f.key("Enter");
+    }
+    assert.deepEqual(f.pushed, [action === "Enter" ? "/browse?q=coffeetable" : "/browse?q=coffee%20table"]);
+  });
+}
+
+test("an approved two-word page phrase can supply a spacing option without tags", async t => {
+  const f = fixture(t, { tags: [], pagePhrases: "oak picture frame|picture frame" });
+  f.change("PiCtUreFrAmE");
+  assert.deepEqual(menu(f).map(row => row.label), ["PiCtUreFrAmE", "picture frame"]);
+});
+
+for (const [query, tags] of [
+  ["litterbox", ["litter", "box"]],
+  ["litterbox", ["litter-box-cabinet"]],
+  ["litterbox", ["litter-box", "litterbox"]],
+  ["litterbox", ["litter-box", "lit-terbox"]],
+  ["litterbox", ["litter_box"]],
+  ["litterbox", ["litter-boxes"]],
+  ["notable", ["no-table"]],
+  ["nowhere", ["now-here"]],
+  ["pineapple", ["pine-apple"]],
+  ["cabnet", ["cabinet"]],
+]) {
+  test("no unsupported reinterpretation of " + query + " given " + tags.join(", "), async t => {
+    const f = fixture(t, { tags });
+    await new Promise(resolve => setImmediate(resolve));
+    f.render();
+    f.change(query);
+    assert.deepEqual(menu(f).map(row => row.label), [query]);
+  });
+}
+
+for (const action of ["Enter", "literal", "phrase", "Escape"]) {
+  test("optional spacing with explicit price and availability via " + action, async t => {
+    const f = fixture(t, { tags: ["coffee-table"], search: "?tag=oak&category=ART&page=4&sort=newest" });
+    await settleTags(f);
+    const typed = "coffeetable $19.01–$25.90 in stock";
+    f.change(typed);
+    assert.equal(f.input().value, typed);
+    assert.equal(menu(f)[0].label, typed);
+    assert.deepEqual(f.pushed, []);
+    if (action === "literal") f.key("ArrowDown");
+    if (action === "phrase" || action === "Escape") {
+      f.key("ArrowUp");
+      const chosen = f.role("option").find(row => row["aria-selected"]);
+      assert.equal(chosen?.["aria-label"], "Search for coffee table $19.01–$25.90 in stock");
+      assert.equal(f.input()["aria-activedescendant"], chosen.id);
+      f.tick(150);
+      await f.answer({ items: [] });
+      assert.equal(f.input().value, typed);
+      if (action === "Escape") f.key("Escape");
+    }
+    f.key("Enter");
+    assert.equal(f.pushed.length, 1);
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams),
+      action === "literal" ? { q: typed } : {
+        q: action === "phrase" ? "coffee table" : "coffeetable", min: "19.01", max: "25.90", type: "IN_STOCK",
+      });
+  });
+}
+
+test("editing a selected spacing option and changing result filters both retire the old words", async t => {
+  const f = fixture(t, { tags: [] });
+  await settleTags(f);
+  const page = { getClientRects: () => [{}], dataset: { searchContext: "browse?q=art&tag=oak", searchPhrases: "picture frame" } };
+  document.querySelectorAll = () => [page];
+  f.navigate("/browse?q=art&tag=oak");
+  refocus(f); f.change("pictureframe");
+  assert.deepEqual(menu(f).map(o => o.label), ["pictureframe", "picture frame"]);
+  f.key("ArrowUp"); f.change("pictureframes");
+  assert.equal(f.role("option").some(row => row["aria-selected"]), false);
+  f.navigate("/browse?q=art&tag=maple");
+  refocus(f); f.change("pictureframe");
+  assert.deepEqual(menu(f).map(o => o.label), ["pictureframe"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=pictureframe"]);
+});
+
+for (const event of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  test("a reused Browse node cannot revive retired phrases through a partial edit after " + event, async t => {
+    const f = fixture(t, { tags: [] });
+    await settleTags(f);
+    const page = {
+      getClientRects: () => [{}],
+      dataset: { searchContext: "browse:desk", searchPhrases: "walnut writing desk|writing desk" },
+    };
+    document.querySelectorAll = () => [page];
+    f.navigate("/browse?q=desk");
+    refocus(f); f.change("Wal");
+    assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut writing desk"]);
+    window.dispatchEvent(new Event(event)); f.render();
+    page.dataset.searchPhrases += "|walnut tray";
+    refocus(f); f.change("Wal");
+    assert.ok(!menu(f).some(r => r.label === "walnut writing desk"));
+
+    f.navigate("/browse?q=desk&sort=price_asc");
+    refocus(f); f.change("W");
+    assert.deepEqual(menu(f).map(r => r.label), ["W"]);
+    page.dataset.searchContext = "browse?q=desk&sort=price_asc";
+    page.dataset.searchPhrases = "walnut tray|walnut writing desks";
+    refocus(f); f.change("Wal");
+    assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut tray"]);
+
+    window.dispatchEvent(new Event(event)); f.render();
+    page.dataset.searchPhrases = "walnut writing desk|walnut tray";
+    refocus(f); f.change("W");
+    assert.deepEqual(menu(f).map(r => r.label), ["W"]);
+    page.dataset.searchPhrases = "walnut stool";
+    refocus(f); f.change("Wal");
+    assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut stool"]);
+  });
+}
+
+test("a full reset guard never drops earlier phrases to make room for more", async t => {
+  const f = fixture(t, { tags: [] });
+  await settleTags(f);
+  const words = ["walnut desk", ...Array.from({ length: 31 }, (_, i) => "desk " + i)];
+  const page = {
+    getClientRects: () => [{}],
+    dataset: { searchContext: "browse:desk", searchPhrases: words.join("|") },
+  };
+  let current = page;
+  document.querySelectorAll = () => [current];
+  f.navigate("/browse?q=desk");
+  window.dispatchEvent(new Event(LOCAL_ACCOUNT_STATE_CLEARED_EVENT)); f.render();
+  page.dataset.searchPhrases = "walnut chair";
+  refocus(f); f.change("Wal");
+  assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut chair"]);
+  window.dispatchEvent(new Event("grainline:blocks-changed")); f.render();
+  page.dataset.searchPhrases = "walnut desk|walnut stool";
+  refocus(f); f.change("Wa");
+  assert.deepEqual(menu(f).map(r => r.label), ["Wa"]);
+  current = { ...page, dataset: { ...page.dataset, searchPhrases: "walnut stool" } };
+  refocus(f); f.change("Wal");
+  assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut stool"]);
+});

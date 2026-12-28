@@ -155,7 +155,7 @@ export function listingVariantInput(form: FormData): Result<Variant[]> {
       };
     }
     if (!Array.isArray(group.options) || group.options.length < 1 || group.options.length > 10) {
-      return { ok: false, error: `Add 1 to 10 options to variant group ${groupIndex + 1}.` };
+      return { ok: false, error: `Add 1 to 10 options to “${name}” or remove the group.` };
     }
 
     const options: Variant["options"] = [];

@@ -728,7 +728,7 @@ export default async function EditListingPage(props: {
             ? "This private listing is active. Check the conversation before sending another link."
             : "This private listing already exists. Check its status and the conversation before creating another copy."}
         {" "}
-        <Link className="underline" href={`/messages/${encodeURIComponent(listing.customOrderConversationId)}`}>Open conversation</Link>
+        <Link className="underline" href={`/messages/${encodeURIComponent(listing.customOrderConversationId)}?workspace=workshop`}>Open conversation</Link>
       </div>
     ) : null;
 

@@ -384,7 +384,7 @@ for (const liveUpdates of [true, false]) {
     assert.equal(thread.box.scrollTop, 400); assert.equal(thread.scrolls.length, scrolls);
     assert.equal(f.streams.length, streams); assert.ok(f.streams.every(stream => !stream.closed));
     assert.deepEqual(f.requests, []);
-    const timeTexts = nodes(thread.tree).filter(node => node.type === "div" && node.props.className === "mt-1 px-1 text-[11px] text-neutral-500").map(text);
+    const timeTexts = nodes(thread.tree).filter(node => node.type === "div" && node.props.className === "mt-1 px-1 text-[11px] text-neutral-600").map(text);
     assert.deepEqual(timeTexts, ["11:00 PM"]);
     assert.deepEqual(nodes(thread.tree).filter(node => node.props?.["data-message-id"]).map(node => node.props["data-message-id"]), ["message"]);
   });

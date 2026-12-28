@@ -70,6 +70,7 @@ export default function SellerLocationSection({
   return (
     <div className="space-y-3">
       <LocationPicker
+        publicMapOptIn={mapOptIn}
         defaultLat={defaultLat}
         defaultLng={defaultLng}
         defaultRadiusMeters={defaultRadiusMeters}

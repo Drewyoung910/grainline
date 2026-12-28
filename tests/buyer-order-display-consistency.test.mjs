@@ -377,7 +377,12 @@ describe("buyer order detail refund presentation (#1257)", () => {
       && node.getText(sf).includes("Net total"),
     "receipt summary",
   );
-  const renderReceipt = (refundPending, reportedWhilePending = false, status = "pending") => renderToStaticMarkup(run(
+  const renderReceipt = (
+    refundPending,
+    reportedWhilePending = false,
+    status = refundPending ? "pending" : "succeeded",
+    cents = 4000,
+  ) => renderToStaticMarkup(run(
     `const __result = (${receiptSummary});`,
     {
       fmtMoney,
@@ -387,14 +392,14 @@ describe("buyer order detail refund presentation (#1257)", () => {
       tax: 0,
       giftWrapping: 0,
       hasRefund: true,
-      refundCents: 4000,
+      refundCents: cents,
       conflict: false,
       currency: "usd",
       total: 10000,
       refundPending,
       reportedWhilePending,
-      paymentState: refundPending ? "REFUND_PROCESSING" : "FULLY_REFUNDED",
-      externalRefund: { status },
+      paymentState: refundPending ? "REFUND_PROCESSING" : cents === 10000 ? "FULLY_REFUNDED" : "PARTIALLY_REFUNDED",
+      externalRefund: cents == null ? null : { status },
       orderPaymentPresentationLabel: paymentPresentation.orderPaymentPresentationLabel,
     },
   ));
@@ -403,7 +408,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
     const html = renderReceipt(true);
     assert.match(html, /Refund pending/);
     assert.doesNotMatch(html, /Refund issued/);
-    assert.doesNotMatch(html, /Net total/);
+    assert.doesNotMatch(html, /Net total|Order total less/);
     assert.doesNotMatch(html, /\$60\.00/);
     assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
   });
@@ -413,7 +418,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
       const html = renderReceipt(true, false, status);
       assert.match(html, /Refund status unconfirmed/);
       assert.match(html, /\$40\.00/);
-      assert.doesNotMatch(html, /Refund pending|Refund issued|Net total|\$60\.00/);
+      assert.doesNotMatch(html, /Refund pending|Refund issued|Net total|Order total less|\$60\.00/);
     }
   });
 
@@ -422,15 +427,29 @@ describe("buyer order detail refund presentation (#1257)", () => {
     assert.match(html, /Reported refund/);
     assert.match(html, /\$40\.00/);
     assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
-    assert.doesNotMatch(html, /Refund pending|Refund issued|Net total|\$60\.00/);
+    assert.doesNotMatch(html, /Refund pending|Refund issued|Net total|Order total less|\$60\.00/);
   });
 
-  it("shows a completed refund in the site's refund red with the net total", () => {
+  it("labels the subtraction for a partial refund without claiming a final balance", () => {
     const html = renderReceipt(false);
     assert.match(html, /<div class="flex items-center justify-between text-red-600"><div>Refund issued/);
     assert.match(html, /−\$40\.00/);
-    assert.match(html, /Net total<\/div><div class="font-semibold">\$60\.00/);
+    assert.doesNotMatch(html, /Net total/);
+    assert.match(html, /Order total less the refund shown<\/div><div class="font-semibold">\$60\.00/);
     assert.doesNotMatch(html, /text-green-700/);
+  });
+
+  it("keeps the original total when no refund amount is shown", () => {
+    const html = renderReceipt(false, false, undefined, null);
+    assert.doesNotMatch(html, /Net total|Order total less|Refund issued/);
+    assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
+  });
+
+  it("keeps a zero net total for the full refund", () => {
+    const html = renderReceipt(false, false, "succeeded", 10000);
+    assert.match(html, /−\$100\.00/);
+    assert.match(html, /Net total<\/div><div class="font-semibold">\$0\.00/);
+    assert.doesNotMatch(html, /Order total less/);
   });
 
   it("does not promise a case after delivery once the order has a refund", () => {

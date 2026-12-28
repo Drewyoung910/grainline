@@ -1,8 +1,7 @@
 import "server-only";
 import Link from "next/link";
 import type { ListingOwnerEditorState } from "@/lib/listingOwnerAccess";
-import { checkoutShippingPackageSnapshot } from "@/lib/orderItemSnapshot";
-import { reviewListingPackages, sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
+import { listingPackageAdvice, reviewListingPackages, sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { checkoutShippingOrigin, safeSellerShippingCents } from "@/lib/shippingQuoteState";
@@ -34,19 +33,6 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
     // A fallback or pickup is enough for the ordinary editor. In an explicit
     // review the maker wants to know whether the package itself is complete.
     if (!review && (shop.allowLocalPickup || safeSellerShippingCents(shop.shippingFlatRateCents) !== null)) return null;
-    const parcel = checkoutShippingPackageSnapshot({
-      shippingWeightGrams: listing?.packagedWeightGrams ?? shop.defaultPkgWeightGrams,
-      shippingLengthCm: listing?.packagedLengthCm ?? shop.defaultPkgLengthCm,
-      shippingWidthCm: listing?.packagedWidthCm ?? shop.defaultPkgWidthCm,
-      shippingHeightCm: listing?.packagedHeightCm ?? shop.defaultPkgHeightCm,
-    });
-    if (!review && parcel.shippingPackageComplete) return null;
-    const missing = [
-      parcel.shippingWeightGrams === null && "weight",
-      parcel.shippingLengthCm === null && "length",
-      parcel.shippingWidthCm === null && "width",
-      parcel.shippingHeightCm === null && "height",
-    ].filter((field): field is string => typeof field === "string");
     if (review && !reviewListingPackages(shop)) {
       const flat = safeSellerShippingCents(shop.shippingFlatRateCents);
       needsAttention = false;
@@ -54,11 +40,21 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
         ? "Your shop offers pickup. Add a ship-from address to offer calculated shipping."
         : flat === 0 ? "Your shop offers free shipping." : "Your shop uses a flat rate.";
     } else {
-      message = missing.length
-        ? `For calculated shipping, enter the packed ${new Intl.ListFormat("en-US").format(missing)} of one item above. To use a shop default, leave that field blank.`
-        : "The saved package has all four measurements, including any shop defaults. Rates depend on the destination.";
+      const { complete, needsValue, canClear } = listingPackageAdvice(shop, listing);
+      if (!review && complete) return null;
+      const fields = new Intl.ListFormat("en-US");
+      const advice: string[] = [];
+      if (needsValue.length) {
+        advice.push(`Enter the packed ${fields.format(needsValue)} for one item or set ${needsValue.length === 1 ? "a shop default" : "shop defaults"} for calculated shipping.`);
+      }
+      if (canClear.length) {
+        advice.push(`Correct the packed ${fields.format(canClear)} or clear ${canClear.length === 1 ? "that field" : "those fields"} to use your shop defaults.`);
+      }
+      message = complete
+        ? "The saved package has all four measurements, including any shop defaults. Rates depend on the destination."
+        : advice.join(" ");
       const missingOrigin = !checkoutShippingOrigin(shop);
-      needsAttention = missing.length > 0 || missingOrigin;
+      needsAttention = !complete || missingOrigin;
       if (missingOrigin) message += " Live rates also need a ship-from address in Shop settings.";
     }
   }

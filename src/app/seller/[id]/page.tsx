@@ -249,7 +249,7 @@ async function SellerPublicContent({
   let featuredListings: typeof listings = [];
   if (seller.featuredListingIds && seller.featuredListingIds.length > 0) {
     const featuredById = new Map(featuredRows.map((l) => [l.id, l]));
-    featuredListings = seller.featuredListingIds
+    featuredListings = [...new Set(seller.featuredListingIds)]
       .map((fid) => featuredById.get(fid))
       .filter((l): l is (typeof listings)[0] => l !== undefined);
   }

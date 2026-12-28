@@ -148,7 +148,7 @@ async function getFeaturedMakerBlock(blockedSellerIds: string[] = []): Promise<F
           select: featuredListingSelect,
         });
         const featuredById = new Map(featuredRows.map((listing) => [listing.id, listing]));
-        listings = maker.featuredListingIds
+        listings = [...new Set(maker.featuredListingIds)]
           .map((listingId) => featuredById.get(listingId))
           .filter((listing): listing is FeaturedListing => listing !== undefined)
           .slice(0, 3);
@@ -425,6 +425,7 @@ export default async function HomePage() {
   return (
     <main
       className="overflow-x-clip"
+      data-search-context="home"
       data-search-phrases={pageSearchPhrases([...topPicks, ...newArrivals])}
     >
       {/* JSON-LD: Organization */}

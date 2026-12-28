@@ -54,6 +54,7 @@ function pickup(defaults) {
     });
     assert.equal(parsed.ok, true);
     return {
+      setPublic: checked => section.find(n => n.props.name === "publicMapOptIn").props.onChange({ target: { checked } }),
       publicDisabled: section.find(n => n.props.name === "publicMapOptIn").props.disabled,
       changeRadius: value => picker.find(n => n.props.type === "range").props.onChange({ target: { value } }),
       edited, parsed: parsed.value, fields: form, search, select: props.onSelect,
@@ -62,6 +63,38 @@ function pickup(defaults) {
     };
   };
 }
+
+test("pin removal help explains the public map only while the maker opts in", () => {
+  const help = view => view.search.find(n => n.props.id === view.remove["aria-describedby"]).props.children;
+  const point = { defaultLat: 30, defaultLng: -97 };
+  for (const exact of [false, true]) {
+    const render = pickup({ ...point, defaultPublicMapOptIn: true, defaultPublicMapExactConsent: exact });
+    const before = render();
+    assert.match(help(before), /Clearing City and State won’t remove your pin from the public makers map/);
+    assert.match(help(before), /Remove pickup pin, then Save settings/);
+    assert.equal(before.parsed.publicMapExactConsent, exact);
+    before.setPublic(false);
+    assert.doesNotMatch(help(render()), /public makers map/);
+    render().setPublic(true);
+    assert.match(help(render()), /public makers map/);
+    render().changeRadius("1");
+    assert.doesNotMatch(help(render()), /public makers map/);
+    render().remove.onClick({ detail: 1 });
+    assert.equal(render().search.some(n => n.props.id === "pickup-remove-help"), false);
+  }
+});
+
+test("private and missing pins never get a public pin warning", () => {
+  for (const defaultRadiusMeters of [0, 500]) {
+    const view = pickup({ defaultLat: 30, defaultLng: -97, defaultRadiusMeters })();
+    const help = view.search.find(n => n.props.id === view.remove["aria-describedby"]);
+    assert.match(help.props.children, /Save settings to remove the pin and radius/);
+    assert.doesNotMatch(help.props.children, /public makers map/);
+  }
+  const absent = pickup({ defaultPublicMapOptIn: true })();
+  assert.equal(absent.remove, undefined);
+  assert.equal(absent.search.some(n => n.props.id === "pickup-remove-help"), false);
+});
 
 for (const exact of [true, false]) {
   test("a maker can remove a saved " + (exact ? "published pin" : "private radius") + " before saving", () => {

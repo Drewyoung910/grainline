@@ -91,7 +91,7 @@ for (const [failure, respond] of [
     const f = fixture(t);
     respond(f.requests[0]);
     await settle();
-    assert.doesNotMatch(f.html(), /No completed sales yet/);
+    assert.doesNotMatch(f.html(), /No completed sales yet|No paid orders/);
     assert.match(f.html(), /role="status"[^>]*>Couldn’t load recent sales/);
     assert.equal(nodes(f.render()).find(node => node.type === "button")?.props.children, "Try again");
     assert.equal(f.requests.length, 1);
@@ -105,7 +105,7 @@ test("Recent Sales retries only its own request and displays the recovered order
   const retry = nodes(f.render()).find(node => node.type === "button");
   assert.ok(retry);
   retry.props.onClick();
-  assert.doesNotMatch(f.html(), /Try again|No completed sales yet/);
+  assert.doesNotMatch(f.html(), /Try again|No completed sales yet|No paid orders/);
   assert.equal(f.requests.length, 2);
   for (const request of f.requests) {
     assert.equal(request.url, "/api/seller/analytics/recent-sales");
@@ -114,7 +114,7 @@ test("Recent Sales retries only its own request and displays the recovered order
   f.requests[1].resolve(Response.json({ sales: [sale] }));
   await settle();
   assert.match(f.html(), /href="\/dashboard\/sales\/sale\?analyticsRange=last30"[^>]*>Oak<.*Alex<.*\$30\.50.*To ship/);
-  assert.doesNotMatch(f.html(), /Smith|Try again|No completed sales yet/);
+  assert.doesNotMatch(f.html(), /Smith|Try again|No completed sales yet|No paid orders/);
   assert.match(f.html(), /<time dateTime="2026-12-16T00:00:00\.000Z">Dec 16, 2026<\/time>/);
 });
 
@@ -134,12 +134,14 @@ test("Recent Sales displays the same UTC day used for the selected range", async
   assert.match(renderToStaticMarkup(header), /Ordered \(UTC\)/);
 });
 
-test("Recent Sales shows the empty message for a successful empty array", async t => {
+test("Recent Sales limits the empty state to the report and points to all orders", async t => {
   const f = fixture(t);
   f.requests[0].resolve(Response.json({ sales: [] }));
   await settle();
-  assert.match(f.html(), /No completed sales yet/);
-  assert.doesNotMatch(f.html(), /Try again/);
+  const html = f.html();
+  assert.match(html, /role="status"[^>]*>No paid orders appear in this report\. Check Sales for all orders\./);
+  assert.match(html, /href="\/dashboard\/sales"[^>]*>View all sales/);
+  assert.doesNotMatch(html, /Try again|No completed sales yet/);
 });
 
 test("Recent Sales ignores late results after effect replay and unmount", async t => {

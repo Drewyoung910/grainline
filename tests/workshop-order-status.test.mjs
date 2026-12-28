@@ -19,7 +19,7 @@ const row = (extra = {}) => ({
 const event = (amountCents, status = "succeeded") => ({ amountCents, status, currency: "usd" });
 
 async function show(rows, refunds = new Map(), {
-  fail = false, openCases = 0, readCases = () => openCases,
+  setupRequired = false, fail = false, unreadMessages = 0, openCases = 0, readCases = () => openCases,
   chargesEnabled = true, onboardingComplete = true, draftOnly = false, shop = { allowLocalPickup: true },
 } = {}) {
   const count = [];
@@ -43,7 +43,12 @@ async function show(rows, refunds = new Map(), {
   });
   const Page = loadWithStubs("src/app/dashboard/page.tsx", {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "fixture" }) },
-    "next/link": { default: ({ href, children }) => React.createElement("a", { href }, children) },
+    "next/link": { default: ({ href, children, prefetch }) => {
+      if (href === "/dashboard/onboarding") assert.equal(prefetch, false);
+      return React.createElement("a", { href }, children);
+    } },
+    "@/components/DismissibleBanner": loadWithStubs("src/components/DismissibleBanner.tsx"),
+    "@/lib/publicPaths": await import("../src/lib/publicPaths.ts"),
     "@/lib/ensureSeller": { ensureSeller: async () => ({
       me: { id: "owner" }, seller: { id: "shop", userId: "owner", displayName: "Maker" },
     }) },
@@ -58,16 +63,23 @@ async function show(rows, refunds = new Map(), {
     "@/lib/sellerDeliveryReadiness": delivery,
     "@/lib/stripeConnectV2State": { hasSupportedStripeLink: () => true },
     "@/lib/caseSellerAggregateAuthority": { getCaseSellerActiveCount: readCases },
-    "@/lib/conversationMessageAuthority": { countActorUnreadMessages: () => 0 },
+    "@/lib/conversationMessageAuthority": { countActorUnreadMessages: () => unreadMessages },
     "@/lib/fulfillmentLabels": labels, "@/lib/money": money, "@/lib/orderTotals": totals,
     "@/lib/workshopData": data, "@/lib/workshopQueue": workshop,
   }).default;
-  const inner = Page({}).props.children;
+  const inner = Page({ searchParams: Promise.resolve(setupRequired ? { setup: "required" } : {}) }).props.children;
   const html = renderToStaticMarkup(await inner.type(inner.props));
   assert.deepEqual(count, [{ actorUserId: "owner", limit: 50 }]);
   return { html, recent: html.split('aria-labelledby="workshop-recent-title"')[1], attention: html.split('aria-labelledby="workshop-attention-title"')[1].split("</section>")[0] };
 }
 const one = (order, outcome, extras) => show([order], new Map(outcome ? [[order.id, outcome]] : []), extras);
+
+test("unread messages stay in Workshop from the attention list", async () => {
+  const { attention } = await show([], new Map(), { unreadMessages: 2 });
+  assert.match(attention, /href="\/messages\?workspace=workshop"/);
+  assert.match(attention, /2 unread messages/);
+  assert.doesNotMatch((await show([])).attention, /href="\/messages/);
+});
 
 test("Workshop keeps completed handoffs visible with a later full refund", async () => {
   for (const [fulfillmentStatus, label] of [["SHIPPED", "Shipped"], ["DELIVERED", "Delivered"], ["PICKED_UP", "Picked up"]]) {
@@ -223,6 +235,24 @@ test("Workshop keeps ordinary fulfillment prompts if only another shop has a Cas
   assert.match(result.recent, /To ship/);
   assert.doesNotMatch(result.attention, /open case|pending order/);
 });
+
+for (const chargesEnabled of [true, false]) {
+  test(`Workshop keeps Continue setup outside the reminder with payments ${chargesEnabled ? "on" : "off"}`, async () => {
+    const incomplete = { onboardingComplete: false, chargesEnabled };
+    const result = await show([], new Map(), incomplete);
+    // A dismissible banner stays hidden on the server and after dismissal.
+    assert.doesNotMatch(result.html, /Finish setup to start selling/);
+    assert.match(result.html, /<header[^>]*>.*href="\/dashboard\/onboarding"[^>]*>Continue setup.*<\/header>/);
+    assert.match(result.html, /href="\/seller\/shop--maker">View profile/);
+    assert.match(result.html, /href="\/seller\/shop--maker\/shop">View shop/);
+    assert.match(result.html, /href="\/dashboard\/listings\/new">New listing/);
+    const forced = await show([], new Map(), { ...incomplete, setupRequired: true });
+    assert.equal(forced.html.split("Continue setup").length - 1, 1);
+    assert.equal(forced.html.includes("Connect payouts"), !chargesEnabled);
+    const complete = await show([], new Map(), { chargesEnabled });
+    assert.doesNotMatch(complete.html, /Continue setup/);
+  });
+}
 
 test("Workshop directs a maker with a draft to setup before suggesting publication", async () => {
   const setup = { onboardingComplete: false, chargesEnabled: false, draftOnly: true };

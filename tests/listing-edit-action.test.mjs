@@ -443,7 +443,7 @@ for (const [stage, hold, destination, expected] of [
   ["draft-conflict", false, checkLink, ["ACTIVE", readyCall, fallbackCall]],
   ["unknown", false, checkLink, ["ACTIVE", readyCall, "custom_listing_after_create"]],
   ["held", true, "/listing/listing-1?preview=1", ["PENDING_REVIEW"]],
-  ["sent", false, "/messages/thread", ["ACTIVE", readyCall]],
+  ["sent", false, "/messages/thread?workspace=workshop", ["ACTIVE", readyCall]],
 ]) {
   test(`custom listing recovery after creation: ${stage}, hold=${hold}`, async () => {
     const { action, events, writes } = await loadCreateAction("custom", { stage, hold });
@@ -470,7 +470,7 @@ test("custom listing recovery reports current state and links only to its record
     ["PENDING_REVIEW", "check", /already exists/],
   ]) {
     const note = await notice(status, true, link);
-    assert.equal(findNode(note, node => node.props?.href)?.props.href, "/messages/thread");
+    assert.equal(findNode(note, node => node.props?.href)?.props.href, "/messages/thread?workspace=workshop");
     assert.match(renderToStaticMarkup(note), expected);
   }
   assert.equal(await notice("ACTIVE", false), null);
@@ -630,13 +630,7 @@ const inStockForm = { ...validForm, listingType: "IN_STOCK", stockQuantity: "0" 
 const draft = { ...soldOutInStock, status: ListingStatus.DRAFT, stockQuantity: 4 };
 const publishForm = { ...inStockForm, stockQuantity: "4", title: "Finished desk", publish: "true" };
 
-test("clearing a saved option name cannot silently remove it on edit", async () => {
-  const listing = { ...draft, variantGroups: [{ id: "wood", name: "Wood", sortOrder: 0, options: [
-    { id: "oak", label: "Oak", sortOrder: 0, inStock: true, priceAdjustCents: 0 },
-    { id: "ash", label: "Ash", sortOrder: 1, inStock: false, priceAdjustCents: 250 },
-  ] }] };
-  const { action, tree, contentUpdates } = await loadEditAction({ listing });
-  const { initialVariantGroups, listingType } = findNode(tree, node => node.props?.initialVariantGroups).props;
+function variantFields(initialVariantGroups, listingType) {
   const state = [];
   let index;
   const Editor = loadWithStubs("src/components/VariantEditor.tsx", {
@@ -654,6 +648,91 @@ test("clearing a saved option name cannot silently remove it on edit", async () 
     index = 0;
     return findNode(Editor({ initialGroups: initialVariantGroups, listingType }), matches).props;
   }
+  return field;
+}
+
+test("a form reset keeps the visible stock choice aligned with the submitted variant", () => {
+  for (const inStock of [true, false]) {
+    const field = variantFields([{
+      name: "Wood", options: [{ id: "oak", label: "Oak", priceAdjustCents: 425, inStock }],
+    }], "IN_STOCK");
+    const stock = () => field(node => node.props?.type === "checkbox");
+    const box = { defaultChecked: inStock };
+    for (const checked of [!inStock, inStock]) {
+      stock().onChange({ target: { checked } });
+      const current = stock();
+      current.ref?.(box);
+      const [wood] = JSON.parse(field(node => node.props?.name === "variantGroupsJson").value);
+      assert.equal(current.checked, checked);
+      assert.equal(wood.options[0].inStock, checked);
+      assert.equal(box.defaultChecked, checked);
+    }
+  }
+});
+
+test("only the named group without an option needs a label, and either row can complete it", () => {
+  const blank = { label: "", inStock: true, priceAdjustCents: 0 };
+  const field = variantFields([
+    { name: "", options: [blank] },
+    { name: "Finish", options: [blank, blank] },
+    { name: "Wood", options: [blank, { ...blank, label: "Oak", priceDraft: "4.25", inStock: false }] },
+  ], "IN_STOCK");
+  const label = (g, i) => field(node => node.props?.id === `id-group-${g}-option-${i}-label`);
+  const json = () => JSON.parse(field(node => node.props?.name === "variantGroupsJson").value);
+  const wood = { name: "Wood", options: [{ label: "Oak", priceAdjustCents: 425, inStock: false }] };
+  assert.deepEqual(json(), [{ name: "Finish", options: [] }, wood]);
+  assert.equal(label(0, 0).required, false);
+  assert.equal(label(2, 0).required, false);
+  assert.equal(label(1, 1).required, false);
+  assert.equal(label(1, 0).required, true);
+  assert.equal(label(1, 0)["aria-invalid"], true);
+  const hintId = label(1, 0)["aria-describedby"];
+  const hint = field(node => node.props?.id === hintId);
+  assert.match(hint.children, /option.*group/i);
+  label(1, 1).onChange({ target: { value: "Oil" } });
+  assert.equal(label(1, 0).required, false);
+  assert.deepEqual(json(), [
+    { name: "Finish", options: [{ label: "Oil", priceAdjustCents: 0, inStock: true }] }, wood,
+  ]);
+});
+
+for (const kind of ["create", "edit"]) {
+  test(kind + " names the unfinished variant after a blank group and saves the corrected draft", async () => {
+    const creating = kind === "create";
+    const flow = creating ? await loadCreateAction("new", { stage: "draft" }) : await loadEditAction({ listing: draft });
+    const writes = creating ? flow.writes : flow.contentUpdates;
+    const blank = { label: "", inStock: true, priceAdjustCents: 0 };
+    const field = variantFields([
+      { name: "", options: [blank] }, { name: "Finish", options: [blank] },
+      { name: "Wood", options: [{ ...blank, label: "Oak", priceDraft: "4.25", inStock: false }] },
+    ], "IN_STOCK");
+    const submit = () => flow.action(null, formWith({
+      ...inStockForm,
+      ...(creating ? { stockQuantity: "2", saveAsDraft: "true", imageUrls: "synthetic" } : {}),
+      variantGroupsJson: field(node => node.props?.name === "variantGroupsJson").value,
+    }));
+    const refusal = await submit();
+    assert.equal(refusal.ok, false);
+    assert.deepEqual(writes, []);
+    assert.match(refusal.error, /Finish/);
+    field(node => node.props?.id === "id-group-1-option-0-label").onChange({ target: { value: "Oil" } });
+    await assert.rejects(submit(), /redirect:/);
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].variantGroups, [
+      { name: "Finish", options: [{ label: "Oil", priceAdjustCents: 0, inStock: true }] },
+      { name: "Wood", options: [{ label: "Oak", priceAdjustCents: 425, inStock: false }] },
+    ]);
+  });
+}
+
+test("clearing a saved option name cannot silently remove it on edit", async () => {
+  const listing = { ...draft, variantGroups: [{ id: "wood", name: "Wood", sortOrder: 0, options: [
+    { id: "oak", label: "Oak", sortOrder: 0, inStock: true, priceAdjustCents: 0 },
+    { id: "ash", label: "Ash", sortOrder: 1, inStock: false, priceAdjustCents: 250 },
+  ] }] };
+  const { action, tree, contentUpdates } = await loadEditAction({ listing });
+  const { initialVariantGroups, listingType } = findNode(tree, node => node.props?.initialVariantGroups).props;
+  const field = variantFields(initialVariantGroups, listingType);
   const submit = () => action(null, formWith({ ...inStockForm,
     variantGroupsJson: field(node => node.props?.name === "variantGroupsJson").value,
   }));

@@ -106,7 +106,7 @@ test("missing, malformed and wrong-participant selections never substitute a dif
     for (const params of [{ requestId: row?.id ?? "missing" }, { requestId: "" },
       { requestId: ["selected", "custom"] }, { requestAt: String(instant) }]) {
       const html = await render(params);
-      assert.match(html, /href="\/messages\/thread">Check the conversation/);
+      assert.match(html, /href="\/messages\/thread\?workspace=workshop">Check the conversation/);
       assert.doesNotMatch(html, /Original desk|Original chair|Different shelf/);
     }
     assert.equal(reads.some(([kind]) => kind === "latest"), false);

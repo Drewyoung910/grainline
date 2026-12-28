@@ -76,6 +76,16 @@ export function threadInboxPath(params: Pick<URLSearchParams, "get">) {
   );
 }
 
+// The inbox and its header shortcut should agree on the surrounding workspace.
+// A thread can carry the inbox inside returnTo. Keep only the workspace here.
+export function messageWorkspaceForPath(pathname: string, params: Pick<URLSearchParams, "get">) {
+  if (pathname !== "/messages" && !pathname.startsWith("/messages/")) return null;
+  const workspace = pathname === "/messages"
+    ? params.get("workspace")
+    : new URL(threadInboxPath(params), "https://grainline.invalid").searchParams.get("workspace");
+  return workspace === "account" || workspace === "workshop" ? workspace : null;
+}
+
 export function messageInboxActionPath(value: unknown, archived: boolean): string {
   const url = new URL(messageInboxReturnPath(value), "https://grainline.invalid");
   url.searchParams.delete("before");

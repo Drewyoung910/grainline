@@ -144,3 +144,29 @@ test("package review checks each saved measurement for calculated rates even wit
   assert.doesNotMatch(await hintFor(shop, item, review), /amber-/);
   assert.match(await hintFor(null, item, review), /check delivery settings/i);
 });
+
+test("missing or unusable shop defaults cannot be fixed by leaving the field blank", async () => {
+  const seller = { ...address, shipFromCountry: null, defaultPkgHeightCm: 1001 };
+  const listing = { ...item, packagedHeightCm: null };
+  assert.deepEqual(await rates(seller, listing), []);
+  for (const height of [null, 1001]) {
+    const message = await hintFor({ ...seller, defaultPkgHeightCm: height }, listing);
+    assert.match(message, /packed height.*set a shop default/);
+    assert.doesNotMatch(message, /leave.*blank|clear|1001/);
+  }
+  const corrected = { ...seller, defaultPkgHeightCm: 12 };
+  assert.ok((await rates(corrected, listing)).length);
+  assert.equal(await hintFor(corrected, listing), "");
+});
+
+test("only suggest clearing an invalid override when the matching default can be used", async () => {
+  const seller = { ...address, defaultPkgWidthCm: 30, defaultPkgHeightCm: null };
+  const listing = { ...item, packagedWidthCm: 1001, packagedHeightCm: null };
+  const message = await hintFor(seller, listing);
+  assert.match(message, /packed height.*set a shop default/);
+  assert.match(message, /Correct the packed width or clear/);
+  assert.doesNotMatch(message, /1001|30|clear.*height/);
+  const cleared = { ...listing, packagedWidthCm: null };
+  assert.deepEqual(await rates(seller, cleared), []);
+  assert.ok((await rates(seller, { ...cleared, packagedHeightCm: 15 })).length);
+});

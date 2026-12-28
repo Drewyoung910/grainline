@@ -14,7 +14,8 @@ import {
 } from "@/lib/makerMapCards";
 import { nearestMakerPoints } from "@/lib/makerMapPoints";
 import { avatarInitial } from "@/lib/avatarInitials";
-import { formatCityState } from "@/lib/locationDisplay";
+import { displayUsState, formatCityState } from "@/lib/locationDisplay";
+import { US_STATES } from "@/lib/usStates";
 import { publicSellerPath } from "@/lib/publicPaths";
 
 type Point = {
@@ -31,6 +32,30 @@ type Point = {
 const LIST_STEP = 24;
 type HighlightSource = "hover" | "focus";
 const NO_HIGHLIGHT = { hover: null, focus: null, highlightedId: null };
+
+// Add full state words for public codes without making "OR" match "California".
+const STATE_WORDS = new Map<string, string[]>(
+  US_STATES.map(({ code, name }) => [code, name.toLowerCase().split(" ")]),
+);
+
+function mapSearchText(value: string) {
+  return value.normalize("NFD").toLowerCase()
+    .replace(/[\u0300-\u036f'’]/gu, "")
+    .replaceAll("&", " and ")
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
+}
+
+function shopListLabel(search: string, visible: number, total: number, hasBounds: boolean) {
+  if (search) {
+    if (!total) return "No matches on this map";
+    if (!visible) return "No matches in view";
+    const label = visible === 1 ? "1 match" : visible + " matches";
+    return total === visible ? label : label + " in view";
+  }
+  if (!hasBounds) return "Shops on this map";
+  if (!visible) return "No shops in view";
+  return visible === 1 ? "1 shop in view" : visible + " shops in view";
+}
 
 export default function MakersMapExplorer({
   points,
@@ -50,7 +75,8 @@ export default function MakersMapExplorer({
     focus: string | null;
     highlightedId: string | null;
   }>({ visibleIds: null, limit: LIST_STEP, ...NO_HIGHLIGHT });
-  const [showAllRequest, setShowAllRequest] = React.useState(0);
+  const [query, setQuery] = React.useState("");
+  const [fitRequest, setFitRequest] = React.useState<Point[] | null>(null);
   const [cardCache] = React.useState<MakerMapCardCache>(() => new Map());
   const listRef = React.useRef<HTMLUListElement>(null);
 
@@ -97,15 +123,27 @@ export default function MakersMapExplorer({
     observer.observe(list);
     for (const card of list.children) observer.observe(card);
     return () => observer.disconnect();
-  }, [points, visibleIds, limit, updateFade]);
+  }, [points, visibleIds, query, limit, updateFade]);
 
-  // A new area starts at its first shop. This waits for the new order to be on
+  // A new area or search starts at its first shop. This waits for the new order to be on
   // the page: a snapping row holds on to the card it was resting on, so moving
   // it any earlier leaves the list open on the second or third shop.
   React.useLayoutEffect(() => {
     listRef.current?.scrollTo({ top: 0, left: 0, behavior: "instant" });
     updateFade();
-  }, [visibleIds, updateFade]);
+  }, [visibleIds, query, updateFade]);
+
+  // Only Show more increases the limit. Its button moves past the new cards
+  // or disappears, so continue at the first new shop in either layout.
+  React.useLayoutEffect(() => {
+    if (limit <= LIST_STEP) return;
+    const list = listRef.current;
+    const link = list?.children[limit - LIST_STEP]?.querySelector("a");
+    if (!list || !link) return;
+    link.focus({ preventScroll: true });
+    // Scroll the positioned list alone, even if the row is partly off screen.
+    list.scrollTo({ left: link.offsetLeft, top: link.offsetTop, behavior: "instant" });
+  }, [limit]);
 
   // Before map tiles report their bounds, preserve all shops while putting
   // the ones nearest an explicitly selected area first.
@@ -113,12 +151,36 @@ export default function MakersMapExplorer({
     () => initialCenter ? nearestMakerPoints(points, initialCenter) : points,
     [points, initialCenter],
   );
-  const byId = React.useMemo(() => new Map(points.map((point) => [point.id, point])), [points]);
+  // Filter the list locally. Keep the pin source stable so typing never
+  // rebuilds the map or changes the chosen area. No card fetch is needed to match.
+  const search = mapSearchText(query);
+  const matches = React.useMemo(() => {
+    if (!search) return orderedPoints;
+    const terms = search.split(" ");
+    return orderedPoints.filter(point => {
+      const state = displayUsState(point.state);
+      const stateWords = STATE_WORDS.get(state);
+      // Keep known states out of substring matching, whether stored as a code or name.
+      const text = mapSearchText([point.name, point.city, stateWords ? "" : state].join(" "));
+      return terms.every(term => {
+        const code = term.toUpperCase();
+        if (term === "and") return text.split(" ").includes(term);
+        if (STATE_WORDS.has(code)) {
+          // Keep "ma" in Maple or Madison, without matching "in" in Austin.
+          return code === state || text.split(" ").some(word => word.startsWith(term));
+        }
+        return text.includes(term)
+          || (term.length >= 3 && stateWords?.some(word => word.startsWith(term)));
+      });
+    });
+  }, [orderedPoints, search]);
+  const byId = React.useMemo(() => new Map(matches.map((point) => [point.id, point])), [matches]);
   const inView = visibleIds
     ? visibleIds.map((id) => byId.get(id)).filter((point): point is Point => point !== undefined)
-    : orderedPoints;
+    : matches;
   const shown = inView.slice(0, limit);
-  const everyShop = inView.length === points.length;
+  const outside = matches.length > inView.length;
+  const totalLabel = matches.length === 1 ? "1 match" : matches.length + " matches";
 
   return (
     <div className="grid gap-5 lg:h-[clamp(30rem,74dvh,46rem)] lg:grid-cols-[minmax(0,1fr)_21rem] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_23rem]">
@@ -132,34 +194,44 @@ export default function MakersMapExplorer({
           height="100%"
           onVisiblePointsChange={onVisiblePointsChange}
           highlightedId={highlightedId}
-          showAllRequest={showAllRequest}
+          fitRequest={fitRequest}
         />
       </section>
 
       {points.length > 0 && (
         <section aria-label="Shops on the map" className="flex min-h-0 min-w-0 flex-col">
-          <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
+          <input
+            type="search"
+            aria-label="Filter shops by name, city or state"
+            placeholder="Shop name, city or state"
+            maxLength={120}
+            value={query}
+            onChange={event => {
+              setQuery(event.currentTarget.value);
+              setList(current => ({ ...current, limit: LIST_STEP, ...NO_HIGHLIGHT }));
+            }}
+            className="mb-2 min-h-11 shrink-0 w-full rounded-lg border border-stone-300 bg-white px-3 text-base"
+          />
+          <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <h2 aria-live="polite" className="text-sm font-semibold text-neutral-900">
-              {visibleIds === null
-                ? "Shops on this map"
-                : inView.length === 0
-                  ? "No shops in view"
-                  : `${inView.length} ${inView.length === 1 ? "shop" : "shops"} in view`}
+              {shopListLabel(search, inView.length, matches.length, visibleIds !== null)}
             </h2>
-            {!everyShop && (
+            {outside && (
               <button
                 type="button"
-                onClick={() => setShowAllRequest((request) => request + 1)}
-                className="shrink-0 text-sm font-medium text-neutral-700 underline underline-offset-4 hover:text-neutral-950"
+                onClick={() => setFitRequest([...matches])}
+                className="min-h-9 shrink-0 text-sm font-medium text-neutral-700 underline underline-offset-4 hover:text-neutral-950"
               >
-                Show all {points.length}
+                {search ? "Show " + totalLabel : "Show all " + points.length}
               </button>
             )}
           </div>
 
           {inView.length === 0 ? (
             <p className="rounded-2xl bg-[#EFEAE0]/60 px-5 py-6 text-sm text-neutral-600">
-              Zoom out or drag the map to find the nearest one.
+              {!search && "Zoom out or drag the map to find the nearest one."}
+              {search && outside && "Zoom out to see matching shops."}
+              {search && !outside && "Try a different shop name, city or state."}
             </p>
           ) : (
             <ul
@@ -177,7 +249,7 @@ export default function MakersMapExplorer({
                 />
               ))}
               {inView.length > shown.length && (
-                <li className="flex shrink-0 items-center lg:justify-center lg:py-1">
+                <li key={limit} className="flex shrink-0 snap-end items-center lg:justify-center lg:py-1">
                   <button
                     type="button"
                     onClick={() => setList(current => ({ ...current, limit: current.limit + LIST_STEP }))}
@@ -274,10 +346,13 @@ function MakerListCard({
               </span>
             )}
           </div>
-          {(place || guild) && (
-            <p className="mt-0.5 truncate text-[13px] text-neutral-600">{[place, guild].filter(Boolean).join(" · ")}</p>
-          )}
-          {card?.tagline && <p className="mt-1.5 line-clamp-2 text-[13px] leading-snug text-neutral-700">{card.tagline}</p>}
+          {/* Reserve desktop space so late guilds and taglines never push Show more out of view. */}
+          <div className="mt-0.5 truncate text-[13px] text-neutral-600 max-lg:empty:hidden lg:min-h-[1lh]">
+            {[place, guild].filter(Boolean).join(" · ")}
+          </div>
+          <div className="mt-1.5 line-clamp-2 text-[13px] leading-snug text-neutral-700 max-lg:empty:hidden lg:min-h-[2lh]">
+            {card?.tagline}
+          </div>
         </div>
       </Link>
     </li>

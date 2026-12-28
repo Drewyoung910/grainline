@@ -188,16 +188,24 @@ test("account history opens only the requested editable review and keeps locked 
   const now = Date.parse("2026-12-27T12:00:00.000Z");
   t.mock.timers.enable({ apis: ["Date"], now });
   const cutoff = now - 90 * 86_400_000;
+  const comment = "My table\n" + "walnut".repeat(80) + " (end of review)";
+  const reply = "Thank you!\n" + "woodwork".repeat(80) + " (end of reply)";
   const rows = [
     { ...mine, createdAt: new Date(cutoff), updatedAt: new Date(cutoff + 1) },
-    { ...mine, id: "reply", sellerReplyAt: new Date(), sellerReply: "Thank you!" },
+    { ...mine, id: "reply", comment, sellerReplyAt: new Date(), sellerReply: reply },
     { ...mine, id: "time-only", sellerReplyAt: new Date() },
     { ...mine, id: "text-only", sellerReply: "Earlier reply" },
     { ...mine, id: "expired", createdAt: new Date(cutoff - 1) },
     { ...mine, id: "inactive", reviewerAccountActive: false },
   ];
+  const expandable = new Map();
+  const { default: ExpandableText } = loadWithStubs("src/components/ExpandableText.tsx");
   const { default: History } = loadWithStubs("src/app/account/reviews/page.tsx", {
     ...common,
+    "@/components/ExpandableText": { default: props => {
+      expandable.set(props.text, props);
+      return createElement(ExpandableText, props);
+    } },
     "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "me" }) },
     "@/lib/db": { prisma: { review: {
       count: () => 20 + rows.length,
@@ -223,6 +231,11 @@ test("account history opens only the requested editable review and keeps locked 
   });
   const render = async redit => renderToStaticMarkup(await History({ searchParams: { page: "2", redit } }));
   const locked = await render("reply");
+  // Both bodies must remain readable here after a reply locks edits.
+  for (const text of [comment, reply]) {
+    assert.ok(locked.includes(text));
+    assert.match(expandable.get(text)?.className ?? "", /wrap-anywhere/);
+  }
   assert.match(locked, /Thank you!/);
   assert.match(locked, /Editing closed after the maker replied/);
   assert.match(locked, /90-day edit window closed/);
@@ -336,4 +349,53 @@ test("a valid review expanded during saving reopens at exactly the edit limit", 
   const { html } = await renderReviews({ meId: "me", edit: true }, { mine: { ...mine, comment } });
   assert.match(html, /2,000 \/ 2,000/);
   assert.doesNotMatch(html, /2,001 \/ 2,000/);
+});
+
+test("a review link stays with one buyer review as history grows and editing preserves the destination", async () => {
+  const calls = [];
+  const auth = [];
+  const row = { ...mine, id: "mine:2", sellerReplyAt: new Date(), sellerReply: "Made from maple" };
+  const { default: History } = loadWithStubs("src/app/account/reviews/page.tsx", {
+    ...common,
+    "@/components/WorkspacePageHeader": loadWithStubs("src/components/WorkspacePageHeader.tsx"),
+    "@/components/ExpandableText": loadWithStubs("src/components/ExpandableText.tsx"),
+    "@/lib/pageAuth": { ensureUserForPage: async path => { auth.push(path); return { id: "me" }; } },
+    "@/lib/db": { prisma: { review: {
+      count: () => 42,
+      findMany: ({ where, skip, take }) => {
+        calls.push(where);
+        assert.equal(where.reviewerId, "me");
+        assert.equal(skip, 0);
+        assert.ok(take <= 20);
+        return where.id === row.id ? [row] : [];
+      },
+    } } },
+    "@/lib/listingReviewHistoryAccess": { listingActorReviewContexts: (actor, ids) => {
+      assert.equal(actor, "me");
+      return ids.map(reviewId => ({ reviewId, listingId: "desk", listingTitle: "Writing desk" }));
+    } },
+    "@/components/ReviewComposer": { default: () => createElement("form", { id: "edit-current" }) },
+  });
+  const render = async (review, redit) => renderToStaticMarkup(
+    await History({ searchParams: Promise.resolve({ review, page: "3", redit }) }),
+  );
+  const reply = await render(row.id, row.id);
+  assert.equal(auth.at(-1), "/account/reviews?review=mine%3A2");
+  assert.deepEqual(calls, [{ reviewerId: "me", id: row.id }]);
+  assert.match(reply, /Made from maple/);
+  assert.match(reply, /href="\/account\/reviews"/);
+  assert.doesNotMatch(reply, /Page \d|edit-current|Cancel edit/);
+  row.sellerReply = null;
+  row.sellerReplyAt = null;
+  assert.match(await render(row.id, "other"), /href="\/account\/reviews\?review=mine%3A2&amp;redit=mine%3A2#review-mine:2"/);
+  const editor = await render(row.id, row.id);
+  assert.match(editor, /id="edit-current"/);
+  assert.match(editor, /href="\/account\/reviews\?review=mine%3A2#review-mine:2"/);
+  for (const target of ["removed", "other", "", ["mine:2", "other"], "x".repeat(192), "x/2"]) {
+    const unavailable = await render(target, row.id);
+    assert.match(unavailable, /This review is unavailable/);
+    assert.match(unavailable, /href="\/account\/reviews"/);
+    assert.doesNotMatch(unavailable, /Writing desk|edit-current|Page \d|haven.*written/);
+  }
+  assert.deepEqual(calls.map(query => query.id), [row.id, row.id, row.id, "removed", "other"]);
 });

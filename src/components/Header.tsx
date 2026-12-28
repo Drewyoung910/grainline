@@ -4,6 +4,8 @@
 import { checkoutViewerHeaders } from "@/lib/checkoutRequest";
 import Link from "next/link";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
+import { messageThreadInboxPath, messageWorkspaceForPath } from "@/lib/messageInboxNavigation";
+import { workspaceKindForPath } from "@/lib/workspaceNav";
 import { usePathname } from "next/navigation";
 import { Show, useClerk, useUser } from "@clerk/nextjs";
 import * as React from "react";
@@ -33,7 +35,10 @@ export default function Header() {
   const [searchQuery, setSearchQuery] = React.useState("");
   // Only the marketplace search term decides whether a search was submitted;
   // other Browse filters stay in the URL when the search box is cleared.
-  const searchTerm = new URLSearchParams(searchQuery).get("q") ?? "";
+  const params = new URLSearchParams(searchQuery);
+  const searchTerm = params.get("q") ?? "";
+  const workspace = workspaceKindForPath(pathname) ?? messageWorkspaceForPath(pathname, params);
+  const messagesHref = messageThreadInboxPath(undefined, workspace);
   // Sign in returns to the page it was opened from, filters and page number
   // included.
   const signInHref = pathname && !pathname.startsWith("/sign-") && (pathname !== "/" || searchQuery)
@@ -629,7 +634,7 @@ export default function Header() {
 
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center">
               <Show when="signed-in">
-                <MessageIconLink key={activeUserId ?? "signed-out"} />
+                <MessageIconLink key={activeUserId ?? "signed-out"} href={messagesHref} />
               </Show>
             </span>
 
@@ -877,7 +882,7 @@ export default function Header() {
 
                   {/* Messages — single Link wrapping icon + text */}
                   <Link
-                    href="/messages"
+                    href={messagesHref}
                     className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
                     onClick={() => closeDrawer()}
                   >

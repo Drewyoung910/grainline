@@ -249,7 +249,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       icon: "message",
       title: `${plural(input.unreadMessages, "unread message")}`,
       detail: "Replying quickly counts toward your Guild response rate",
-      href: "/messages",
+      href: "/messages?workspace=workshop",
     });
   }
   if (input.rejected > 0) {

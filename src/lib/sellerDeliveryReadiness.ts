@@ -1,3 +1,5 @@
+import type { ListingPackageStorageValues } from "./listingPackageInput.ts";
+import { checkoutShippingPackageSnapshot } from "./orderItemSnapshot.ts";
 import { checkoutShippingOrigin, safeSellerShippingCents } from "./shippingQuoteState.ts";
 
 // Shop-level configuration only. A calculated quote also needs the packed
@@ -30,4 +32,36 @@ export function reviewListingPackages(settings: SellerDeliverySettings | null): 
   return safeSellerShippingCents(settings.shippingFlatRateCents) === null
     ? checkoutShippingOrigin(settings) !== null
     : settings.useCalculatedShipping === true;
+}
+
+// One packed item, before any carrier lookup. An invalid listing override
+// still takes precedence at checkout until the maker clears or corrects it.
+export function listingPackageAdvice(
+  shop: Pick<SellerDeliverySettings,
+    "defaultPkgWeightGrams" | "defaultPkgLengthCm" | "defaultPkgWidthCm" | "defaultPkgHeightCm">,
+  listing?: ListingPackageStorageValues,
+) {
+  const defaults = checkoutShippingPackageSnapshot({
+    shippingWeightGrams: shop.defaultPkgWeightGrams,
+    shippingLengthCm: shop.defaultPkgLengthCm,
+    shippingWidthCm: shop.defaultPkgWidthCm,
+    shippingHeightCm: shop.defaultPkgHeightCm,
+  });
+  const parcel = checkoutShippingPackageSnapshot({
+    shippingWeightGrams: listing?.packagedWeightGrams ?? defaults.shippingWeightGrams,
+    shippingLengthCm: listing?.packagedLengthCm ?? defaults.shippingLengthCm,
+    shippingWidthCm: listing?.packagedWidthCm ?? defaults.shippingWidthCm,
+    shippingHeightCm: listing?.packagedHeightCm ?? defaults.shippingHeightCm,
+  });
+  const needsValue: string[] = [];
+  const canClear: string[] = [];
+  for (const [key, label] of [
+    ["shippingWeightGrams", "weight"], ["shippingLengthCm", "length"],
+    ["shippingWidthCm", "width"], ["shippingHeightCm", "height"],
+  ] as const) {
+    if (parcel[key] !== null) continue;
+    if (defaults[key] === null) needsValue.push(label);
+    else canClear.push(label);
+  }
+  return { complete: parcel.shippingPackageComplete, needsValue, canClear };
 }

@@ -87,3 +87,46 @@ test("visible stand and booth listings suggest the product without pulling in ac
   assert.deepEqual(phraseCompletions("booth", choices), ["dj booth"]);
   assert.equal(sample("Laptop stand brackets", "Covers for DJ booth", "Laptop bag for stand", "DJ controller for booth"), "bag");
 });
+
+test("a compound product can fill an unused material slot after direct matches", () => {
+  const tags = ["walnut-writing-desk", "walnut-desk-lamp"];
+  assert.deepEqual(rankSearchTags("walnut d", tags), ["walnut-desk-lamp", "walnut-writing-desk"]);
+  assert.deepEqual(phraseCompletions("walnut d", tags), ["walnut desk lamp", "walnut writing desk"]);
+  assert.deepEqual(phraseCompletions("walnut de", tags), ["walnut writing desk", "walnut desk lamp"]);
+  const cards = pageSearchPhrases([{ id: "s", title: "Black walnut floating shelves" }]).split("|");
+  assert.deepEqual(phraseCompletions("black walnut s", cards), ["black walnut floating shelves"]);
+});
+
+test("a compound requires the complete material and a distinct known product in one source", () => {
+  const sources = ["walnut", "writing desk", "walnut desk legs", "walnut for desk", "walnut 4 desk"];
+  assert.deepEqual(phraseCompletions("walnut d", sources), ["walnut desk legs"]);
+  assert.deepEqual(phraseCompletions("wal d", ["walnut writing desk"]), []);
+  assert.deepEqual(phraseCompletions("walnut w", ["walnut desk"]), []);
+  assert.deepEqual(phraseCompletions("wal wal", ["walnut writing desk"]), []);
+  assert.deepEqual(phraseCompletions("table b", ["table cutting board", "brackets for table"]), []);
+  assert.deepEqual(rankSearchTags("walnut d", ["walnut_writing_desk"]), []);
+});
+
+test("an optional space needs a complete supplied label and leaves server ranking unchanged", () => {
+  const sample = title => pageSearchPhrases([{ id: "x", title }]).split("|");
+  assert.deepEqual(phraseCompletions("litterbox", sample("Walnut Litter Box Cabinet")), []);
+  assert.deepEqual(phraseCompletions("PiCtUreFrame", sample("Oak Picture Frame")), ["picture frame"]);
+  assert.deepEqual(phraseCompletions("coffeetable", ["coffee-table", "Coffee-Table"]), ["coffee table"]);
+  assert.deepEqual(phraseCompletions("litterbox", ["litter-box", "litterbox-cover"]), ["litterbox cover"]);
+  assert.deepEqual(phraseCompletions("litterbox", ["litter-box", "lit-terbox"]), []);
+  assert.deepEqual(rankSearchTags("litterbox", ["litter-box"]), []);
+});
+
+test("a single unrecognized split or a known full term cannot supply a joined-word choice", () => {
+  for (const [typed, labels] of [
+    ["keyboard", ["key-board"]], ["cardboard", ["card-board", "card-board-box"]],
+    ["bookshelf", ["book-shelf", "oak-book-shelf"]], ["nightstand", ["night-stand"]],
+    ["litterbox", ["litter-box"]], ["litterbox", ["litter-box", "litter-box-cabinet"]],
+    ["pictureframe", ["picture-frame", "pictureframe"]],
+    ["pictureframe", ["picture-frame", "pic-tureframe"]],
+  ]) assert.deepEqual(phraseCompletions(typed, labels), [], typed);
+  assert.deepEqual(phraseCompletions("tvstand", ["tv-stand"]), ["tv stand"]);
+  assert.deepEqual(phraseCompletions("coffeemug", ["coffee-mug"]), ["coffee mug"]);
+  assert.deepEqual(phraseCompletions("walnutdesk", ["walnut-desk"]), ["walnut desk"]);
+  assert.deepEqual(phraseCompletions("walnutdesk", ["walnut", "desk"]), []);
+});
