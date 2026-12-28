@@ -69,6 +69,7 @@ import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 import { ChevronRight } from "@/components/icons";
 
 const PAGE_SIZE = 24;
+const TAG_HINT_LIMIT = 20;
 const BROWSE_MAX_PAGE = 500;
 const MAX_SHIPS_WITHIN_DAYS = 365;
 const MAX_BROWSE_RADIUS_MILES = 500;
@@ -318,15 +319,14 @@ async function BrowseContent({
   const boundedMaxCents = maxCents ?? undefined;
 
   // Partial tag matches use cached popular tags instead of per-request unnest.
-  let partialTagMatches: string[] = [];
+  let matchingTags: string[] = [];
   if (q) {
     const searchWords = q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
     if (searchWords.length > 0) {
       const lowerWords = searchWords.flatMap((word) => searchWordForms(word));
-      partialTagMatches = popularTags
+      matchingTags = popularTags
         .filter(isPublicCatalogTagCandidate)
-        .filter((tag) => lowerWords.some((word) => tag.toLowerCase().includes(word)))
-        .slice(0, 20);
+        .filter((tag) => lowerWords.some((word) => tag.toLowerCase().includes(word)));
     }
   }
 
@@ -346,14 +346,14 @@ async function BrowseContent({
       locationRadiusMiles: radiusFilter!,
     } : {}),
   };
-  const catalogFilter: ListingPublicCatalogFilter = {
+  let catalogFilter: ListingPublicCatalogFilter = {
     ...explicitFilters,
     ...(q ? {
       query: q,
       ...(normalizedDisplayNameQuery
         ? { normalizedSellerQuery: normalizedDisplayNameQuery }
         : {}),
-      ...(partialTagMatches.length > 0 ? { partialTagMatches } : {}),
+      ...(matchingTags.length > 0 ? { partialTagMatches: matchingTags.slice(0, TAG_HINT_LIMIT) } : {}),
     } : {}),
     sort,
   };
@@ -375,6 +375,18 @@ async function BrowseContent({
       (pageNum - 1) * PAGE_SIZE,
       PAGE_SIZE,
     );
+  // Never replace a hint on a nonempty search. A blank page can still have
+  // earlier results. Only try an exact phrase omitted by the catalog limit.
+  if (!invalidFilters && catalogPage.total === 0 && matchingTags.length > TAG_HINT_LIMIT
+    && (!userId || meDbId !== null)) {
+    const slug = q.toLowerCase().replace(/\s+/gu, "-");
+    // PostgreSQL character classes vary by locale. Keep Unicode in the
+    // ordinary search and avoid introducing an unverified extra hint.
+    if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && matchingTags.indexOf(slug) >= TAG_HINT_LIMIT) {
+      catalogFilter = { ...catalogFilter, partialTagMatches: [slug] };
+      catalogPage = await listingPublicCatalogPage(meDbId, catalogFilter, (pageNum - 1) * PAGE_SIZE, PAGE_SIZE);
+    }
+  }
   const total = catalogPage.total;
   const totalPages = Math.min(BROWSE_MAX_PAGE, Math.max(1, Math.ceil(total / PAGE_SIZE)));
   const clampedPage = Math.min(Math.max(pageNum, 1), totalPages);
