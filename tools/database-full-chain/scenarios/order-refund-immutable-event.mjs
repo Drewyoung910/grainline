@@ -27,7 +27,7 @@ async function asRuntime(database, sql, params = []) {
   }
 }
 
-async function seedRefundFixture(database, seller, { suffix = "predecessor" } = {}) {
+export async function seedRefundFixture(database, seller, { suffix = "predecessor" } = {}) {
   const now = new Date();
   const safeSuffix =
     suffix.replace(/[^a-z0-9_-]/giu, "_").slice(0, 40) || "default";

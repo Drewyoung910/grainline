@@ -214,8 +214,11 @@ function validateEvidenceForClaim(
     && (
       evidence.transferReversalId === null
       || evidence.transferReversalAmountCents === null
-      || evidence.transferReversalAmountCents
-        !== expectedTransferReversalAmountCents
+      // Stripe fees may already have been taken from the maker's transfer.
+      // The database requires the exact remaining amount.
+      || evidence.transferReversalAmountCents > expectedTransferReversalAmountCents
+      || (claim.source !== "SELLER"
+        && evidence.transferReversalAmountCents !== expectedTransferReversalAmountCents)
     )
   ) {
     throw new TypeError(

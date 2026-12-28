@@ -3657,6 +3657,43 @@ SELECT format(
  WHERE to_regprocedure(function_signature) IS NOT NULL;
 \gexec
 
+-- Maker fees are private provider money state. Runtime receives only the
+-- claim, save, finish and own-order read operations. Helpers stay owner-only.
+WITH order_maker_fee_function(function_signature) AS (
+  VALUES
+    ('public."grainline_order_maker_fee_queue"()'),
+    ('public."grainline_order_maker_fee_refund_guard"()'),
+    ('public."grainline_order_maker_fee_taken_cents"(text)'),
+    ('public."grainline_order_maker_fee_claim"()'),
+    ('public."grainline_order_maker_fee_quote"(text,bigint,integer,integer)'),
+    ('public."grainline_order_maker_fee_finish"(text,bigint,text,text,text)'),
+    ('public."grainline_order_maker_fee_seller_read"(text,text)')
+)
+SELECT format(
+  'REVOKE ALL ON FUNCTION %s FROM PUBLIC, %I',
+  function_signature,
+  :'runtime_role'
+)
+  FROM order_maker_fee_function
+ WHERE to_regprocedure(function_signature) IS NOT NULL;
+\gexec
+
+WITH order_maker_fee_service(function_signature) AS (
+  VALUES
+    ('public."grainline_order_maker_fee_claim"()'),
+    ('public."grainline_order_maker_fee_quote"(text,bigint,integer,integer)'),
+    ('public."grainline_order_maker_fee_finish"(text,bigint,text,text,text)'),
+    ('public."grainline_order_maker_fee_seller_read"(text,text)')
+)
+SELECT format(
+  'GRANT EXECUTE ON FUNCTION %s TO %I',
+  function_signature,
+  :'runtime_role'
+)
+  FROM order_maker_fee_service
+ WHERE to_regprocedure(function_signature) IS NOT NULL;
+\gexec
+
 -- Stripe-dispute seller-funds recovery is private, generation-fenced provider
 -- state. Runtime receives only the four exact claim/finalize/health operations.
 WITH order_dispute_recovery_service(function_signature) AS (
@@ -4156,6 +4193,7 @@ FROM (
     ('CaseOpenApplication'),
     ('DirectUploadReference'),
     ('OrderDisputeRecovery'),
+    ('OrderMakerFee'),
     ('OrderRefundReconciliation'),
     ('OrderSellerPayout'),
     ('OrderSellerPayoutAttempt'),

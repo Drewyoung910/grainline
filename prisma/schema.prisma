@@ -838,6 +838,7 @@ model Order {
   shippingRateQuotes    OrderShippingRateQuote[]
   paymentEvents         OrderPaymentEvent[]
   disputeRecoveries     OrderDisputeRecovery[]
+  makerFee              OrderMakerFee?
   refundReconciliations OrderRefundReconciliation[]
   sellerPayout          OrderSellerPayout?
 
@@ -1001,6 +1002,27 @@ model OrderSellerPayoutAttempt {
 // Private immutable evidence for manual classification of ambiguous
 // generation-fenced Order refunds. The table is FORCE RLS with no policies;
 // ordinary runtime access exists only through the fixed ADMIN operations.
+// Stripe card and tax cost passed on to the maker, one row per paid order.
+// FORCE RLS without policies. Access only through fixed operations.
+model OrderMakerFee {
+  orderId       String    @id
+  order         Order     @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  status        String    @default("PENDING") @db.VarChar(16)
+  generation    BigInt    @default(0)
+  attempts      Int       @default(0)
+  currency      String    @db.VarChar(3)
+  cardFeeCents  Int?
+  taxFeeCents   Int?
+  reversalId    String?   @unique @db.VarChar(255)
+  lastError     String?   @db.VarChar(500)
+  claimedAt     DateTime?
+  nextAttemptAt DateTime?
+  resolvedAt    DateTime?
+  createdAt     DateTime  @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)"))
+
+  @@index([status, nextAttemptAt])
+}
+
 model OrderRefundReconciliation {
   id                     String        @id
   orderId                String

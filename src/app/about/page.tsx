@@ -151,7 +151,7 @@ const PRINCIPLES = [
   },
   {
     title: "Fair to both sides",
-    body: "Makers pay one 5% fee on what they sell, with no listing fees or subscription. If an order goes wrong, buyers can open a case, and our team can step in.",
+    body: "Makers pay a 5% fee on what they sell, plus card costs, with no listing fees or subscription. If an order goes wrong, buyers can open a case, and our team can step in.",
   },
 ] as const;
 
@@ -169,7 +169,7 @@ const HOW_IT_WORKS = [
     steps: [
       { title: "Set up your shop", body: "Tell your story, add your workshop photos and connect Stripe to get paid." },
       { title: "List your work", body: "Sell pieces in stock or made to order. You set the price, policies and shipping." },
-      { title: "Get paid and grow", body: "Keep your sales minus one 5% fee. Earn Guild badges as your shop builds a record." },
+      { title: "Get paid and grow", body: "Keep your sales minus a 5% fee and card costs. Earn Guild badges as your shop builds a record." },
     ],
   },
 ] as const;

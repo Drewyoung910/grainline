@@ -1279,6 +1279,9 @@ describe("database grant inventory guardrails", () => {
     const orderSellerPayoutAudited = source(
       "scripts/audit-runtime-db-grants.mjs",
     ).includes('"OrderSellerPayout"');
+    const makerFeeAudited = source(
+      "scripts/audit-runtime-db-grants.mjs",
+    ).includes('"OrderMakerFee"');
     const userClerkLifecycleAudited = source(
       "scripts/audit-runtime-db-grants.mjs",
     ).includes('"UserClerkLifecycleSync"');
@@ -1293,6 +1296,7 @@ describe("database grant inventory guardrails", () => {
       "CaseOpenApplication",
       "DirectUploadReference",
       "OrderDisputeRecovery",
+      ...(makerFeeAudited ? ["OrderMakerFee"] : []),
       "OrderRefundReconciliation",
       ...(orderSellerPayoutAudited
         ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
@@ -1313,6 +1317,7 @@ describe("database grant inventory guardrails", () => {
       "CaseOpenApplication",
       "DirectUploadReference",
       "OrderDisputeRecovery",
+      ...(makerFeeAudited ? ["OrderMakerFee"] : []),
       "OrderRefundReconciliation",
       ...(orderSellerPayoutAudited
         ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
@@ -1869,6 +1874,7 @@ describe("database grant inventory guardrails", () => {
         "CaseOpenApplication",
         "DirectUploadReference",
         "OrderDisputeRecovery",
+        ...(makerFeeAudited ? ["OrderMakerFee"] : []),
         "OrderRefundReconciliation",
         ...(orderSellerPayoutAudited
           ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
@@ -1889,6 +1895,7 @@ describe("database grant inventory guardrails", () => {
         "CaseOpenApplication",
         "DirectUploadReference",
         "OrderDisputeRecovery",
+        ...(makerFeeAudited ? ["OrderMakerFee"] : []),
         "OrderRefundReconciliation",
         ...(orderSellerPayoutAudited
           ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
@@ -4579,6 +4586,18 @@ describe("database grant inventory guardrails", () => {
     ) && disputeRecoveryMigration.includes(
       'CREATE TYPE public."OrderDisputeRecoveryStatus" AS ENUM',
     );
+    const makerFeePrepared = existsSync(
+      "prisma/migrations/20261229010000_prepare_order_maker_fee/migration.sql",
+    );
+    const makerFeeFunctionNames = [
+      "grainline_order_maker_fee_claim",
+      "grainline_order_maker_fee_finish",
+      "grainline_order_maker_fee_queue",
+      "grainline_order_maker_fee_quote",
+      "grainline_order_maker_fee_refund_guard",
+      "grainline_order_maker_fee_seller_read",
+      "grainline_order_maker_fee_taken_cents",
+    ];
     const disputeRecoveryFunctionNames = [
       "grainline_order_dispute_recovery_claim_batch",
       "grainline_order_dispute_recovery_event_claim",
@@ -4958,7 +4977,8 @@ describe("database grant inventory guardrails", () => {
       (disputeRecoveryMigrationPresent ? 70 : 69)
         + (orderSellerPayoutSchemaPresent ? 2 : 0)
         + (userClerkLifecycleSchemaPresent ? 1 : 0)
-        + Number(inventory.tables.includes("MessageAttachment")),
+        + Number(inventory.tables.includes("MessageAttachment"))
+        + Number(inventory.tables.includes("OrderMakerFee")),
     );
     assert.equal(
       inventory.enums.length,
@@ -5016,6 +5036,7 @@ describe("database grant inventory guardrails", () => {
       "grainline_case_stripe_dispute_apply",
       "grainline_order_buyer_pii_prune_batch",
       ...(disputeRecoveryMigrationPresent ? disputeRecoveryFunctionNames : []),
+      ...(makerFeePrepared ? makerFeeFunctionNames : []),
       ...(orderSellerPayoutMigrationPresent
         ? orderSellerPayoutFunctionNames
         : []),
@@ -5248,6 +5269,7 @@ describe("database grant inventory guardrails", () => {
         + (sellerBuyerEmailProjectionMigrationPresent ? 2 : 0)
         + (orderOpsHealthMigrationPresent ? 1 : 0)
         + (disputeRecoveryMigrationPresent ? 5 : 0) // table plus four functions
+        + (makerFeePrepared ? 8 : 0) // table plus seven functions
         + (orderSellerPayoutMigrationPresent ? 5 : 0) // two tables plus four functions, grouped table revoke
         + (userClerkLifecycleMigrationPresent ? 3 : 0) // grouped table, enqueue, and worker revokes
         + (caseRefundProviderRecoveryMigrationPresent ? 5 : 0)
@@ -5831,6 +5853,7 @@ describe("database grant inventory guardrails", () => {
         ...(coreOrderRlsActivationExpected(inventory) ? ["Order"] : []),
         ...(disputeRecoveryMigrationPresent ? ["OrderDisputeRecovery"] : []),
         ...(orderItemRlsActivationExpected(inventory) ? ["OrderItem"] : []),
+        ...(makerFeePrepared ? ["OrderMakerFee"] : []),
         "OrderPaymentEvent",
         "OrderRefundReconciliation",
         ...(orderSellerPayoutMigrationPresent
@@ -5914,6 +5937,7 @@ describe("database grant inventory guardrails", () => {
         ...(coreOrderRlsForceExpected(inventory) ? ["Order"] : []),
         ...(disputeRecoveryMigrationPresent ? ["OrderDisputeRecovery"] : []),
         ...(orderItemRlsForceExpected(inventory) ? ["OrderItem"] : []),
+        ...(makerFeePrepared ? ["OrderMakerFee"] : []),
         "OrderPaymentEvent",
         "OrderRefundReconciliation",
         ...(orderSellerPayoutMigrationPresent
@@ -8104,6 +8128,9 @@ describe("database grant inventory guardrails", () => {
     );
     if (!userClerkLifecycleProvisioningPresent) {
       runtimePrivateTablesForProvision.add("UserClerkLifecycleSync");
+    }
+    if (!provision.includes("('OrderMakerFee')")) {
+      runtimePrivateTablesForProvision.add("OrderMakerFee");
     }
     assert.deepEqual(
       provisionedObjects(provision, "TABLE"),

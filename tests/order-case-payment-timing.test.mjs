@@ -51,6 +51,7 @@ async function render(role, amountCents, status, { messages = [], resolvedAt, is
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({}) },
     "@/lib/orderParticipantDetailAuthority": { readBuyerOrderDetail: readOrder, readSellerOrderDetail: readOrder },
+    "@/lib/makerFeeAuthority": { sellerMakerFee: async () => null },
     "@/lib/orderPaymentEventReadAuthority": { buyerRefundOutcomes: readPayment, sellerRefundOutcomes: readPayment },
     "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: readCase },
     "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages, isHistoricalPage }) },
