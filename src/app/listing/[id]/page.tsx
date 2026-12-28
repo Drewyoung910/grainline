@@ -615,7 +615,10 @@ export default async function ListingPage({
 
           {canBuy && newCheckoutEnabled && !checkoutHeldForViewer && !isPreview && isPublicListingDetail(listing)
             && listing.currency?.toLowerCase() === DEFAULT_CURRENCY && (
-            <p className="text-sm text-neutral-600">Check shipping availability and cost at checkout. U.S. addresses only.</p>
+            <p className="text-sm text-neutral-600">
+              Check shipping availability and cost at checkout. U.S. addresses only.
+              {listing.seller.allowLocalPickup && " Local pickup is free when available."}
+            </p>
           )}
 
           {/* Custom order */}
