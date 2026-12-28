@@ -32,7 +32,7 @@ function fixture(t, { mobile = false, phonePopup = false, history = false, pathn
   const stored = new Map(), pending = [], pushed = [], urls = [];
   globalThis.window = Object.assign(new EventTarget(), {
     setTimeout, clearTimeout,
-    location: { search },
+    location: { pathname, search },
     localStorage: {
       getItem: key => stored.get(key) ?? null,
       setItem: (key, value) => stored.set(key, value),
@@ -140,10 +140,14 @@ function fixture(t, { mobile = false, phonePopup = false, history = false, pathn
     change(value) { input().onChange({ target: { value } }); render(); },
     key(key) { input().onKeyDown({ key, nativeEvent: {}, preventDefault() {} }); render(); },
     tick(ms) { t.mock.timers.tick(ms); render(); },
-    navigate(href, { popstate = false } = {}) {
-      window.location = new URL(href, "https://grainline.test");
-      pathname = window.location.pathname;
+    navigate(href, { popstate = false, pathOnly = false, address = href } = {}) {
+      window.location = new URL(address, "https://grainline.test");
+      const previousPath = pathname;
+      pathname = new URL(href, "https://grainline.test").pathname;
       if (popstate) window.dispatchEvent(new Event("popstate"));
+      // The listener's effect receives the callback from the incoming render.
+      if (pathOnly || pathname !== previousPath) render();
+      if (pathOnly) return;
       tree.find(node => node.type === "query-listener").props.onChange(window.location.searchParams.toString());
       render();
     },
@@ -156,6 +160,129 @@ function fixture(t, { mobile = false, phonePopup = false, history = false, pathn
     },
   };
 }
+
+for (const mobile of [false, true]) {
+  test("route-bound header keeps inbox terms out while Browse is pending on " + (mobile ? "phone" : "desktop"), t => {
+    const f = fixture(t, { mobile, pathname: "/messages" });
+    f.navigate("/messages?q=inbox+words");
+    assert.equal(f.input().value, "");
+    // usePathname sees the new page before the query listener's passive effect.
+    const target = "/browse?q=walnut+desk&max=50&type=IN_STOCK";
+    f.navigate(target, { pathOnly: true, address: "/messages?q=inbox+words" });
+    assert.equal(f.input().value, "");
+    if (mobile) f.role("search")[0].onSubmit({ preventDefault() {} });
+    else f.key("Enter");
+    assert.deepEqual(f.pushed, [], "An unresolved Browse address keeps its filters");
+    f.navigate(target);
+    assert.equal(f.input().value, "walnut desk");
+    f.key("Enter");
+    assert.deepEqual(f.pushed, []);
+    assert.deepEqual(recent.loadRecentSearches(), []);
+  });
+}
+
+for (const mobile of [false, true]) {
+  test("route-bound header Clear preserves filters before the query listener reports on " + (mobile ? "phone" : "desktop"), t => {
+    const f = fixture(t, { mobile, pathname: "/messages" });
+    f.navigate("/messages?q=inbox+words");
+    const target = "/browse?q=walnut+desk&max=50&type=IN_STOCK&page=3";
+    f.navigate(target, { pathOnly: true });
+    f.change("oak");
+    f.clear();
+    f.navigate(target);
+    assert.equal(f.input().value, "");
+    assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK"]);
+    f.navigate(f.pushed[0]);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK"]);
+    assert.deepEqual(recent.loadRecentSearches(), []);
+  });
+}
+
+test("route-bound header cannot replay pending inbox text as a marketplace search", t => {
+  const f = fixture(t, { pathname: "/messages" });
+  f.navigate("/messages?q=inbox+words");
+  f.navigate("/browse", { pathOnly: true });
+  f.key("Enter");
+  assert.ok(f.pushed.every(href => !new URL(href, "https://browse.invalid").searchParams.has("q")), f.pushed.join(","));
+  assert.deepEqual(recent.loadRecentSearches(), []);
+});
+
+test("route-bound header still accepts an intentional edit before the new query arrives", t => {
+  const f = fixture(t, { pathname: "/messages" });
+  f.navigate("/messages?q=inbox+words");
+  f.navigate("/browse?q=desk&max=50", { pathOnly: true });
+  f.change("lamp");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=lamp"]);
+});
+
+for (const mobile of [false, true]) {
+  test("route-bound header keeps a newer edit for the arrival it belongs to on " + (mobile ? "phone" : "desktop"), t => {
+    const f = fixture(t, { mobile, pathname: "/messages" });
+    f.navigate("/messages?q=inbox+words");
+    const target = "/browse?q=walnut+desk&max=50&type=IN_STOCK";
+    f.navigate(target, { pathOnly: true });
+    f.change("oak bowl under $24 in stock");
+    f.navigate(target);
+    assert.equal(f.input().value, "oak bowl under $24 in stock");
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?max=24&type=IN_STOCK&q=oak+bowl"]);
+    f.navigate("/browse?q=bench");
+    assert.equal(f.input().value, "bench");
+  });
+}
+
+for (const address of ["/browse?type=IN_STOCK&max=50", "/browse?q=desk&max=50"]) {
+  test("route-bound header preserves an intentional fresh search while receiving " + address, t => {
+    const f = fixture(t, { pathname: "/messages" });
+    f.navigate(address, { pathOnly: true });
+    f.change("desk");
+    f.navigate(address);
+    assert.equal(f.input().value, "desk");
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=desk"]);
+  });
+}
+
+for (const popstate of [true, false]) {
+  test("route-bound header lets " + (popstate ? "history" : "another destination") + " replace a transient edit", t => {
+    const f = fixture(t, { pathname: "/messages" });
+    f.navigate("/messages?q=inbox+words");
+    const target = "/browse?q=walnut+desk&max=50";
+    // First the route renders. Only the history event supplies the new address.
+    f.navigate(target, { pathOnly: true, address: "/messages?q=inbox+words" });
+    f.change("lamp");
+    f.navigate(popstate ? target : "/browse?q=bench", { popstate });
+    assert.equal(f.input().value, popstate ? "walnut desk" : "bench");
+  });
+}
+
+test("route-bound header keeps edits at the same URL and restores different Back and Forward destinations", t => {
+  const f = fixture(t, { pathname: "/messages" });
+  f.navigate("/messages?q=inbox+words");
+  const target = "/browse?q=walnut+desk&max=50";
+  f.navigate(target, { pathOnly: true });
+  assert.equal(f.input().value, "walnut desk");
+  f.change("lamp");
+  f.navigate(target, { popstate: true });
+  assert.equal(f.input().value, "lamp");
+  f.navigate("/browse?q=birch&max=75", { popstate: true });
+  assert.equal(f.input().value, "birch");
+  f.navigate(target, { popstate: true });
+  assert.equal(f.input().value, "walnut desk");
+});
+
+test("route-bound header accepts identical query strings from different pages", t => {
+  const f = fixture(t, { pathname: "/messages" });
+  f.navigate("/messages?q=oak");
+  f.navigate("/browse?q=oak", { pathOnly: true, address: "/messages?q=oak" });
+  assert.equal(f.input().value, "");
+  f.navigate("/browse?q=oak");
+  assert.equal(f.input().value, "oak");
+  f.navigate("/messages", { pathOnly: true });
+  assert.equal(f.input().value, "");
+});
 
 const matches = { items: [{ type: "search", label: "desk", href: "/browse?q=desk" }] };
 for (const action of ["enter", "submit", "smart", "pointer"]) {

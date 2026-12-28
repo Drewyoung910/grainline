@@ -475,11 +475,28 @@ export default function SearchBar({
   // The phone search is only ever created by a tap, so it reads the address
   // straight away. Learning it a moment later looked like a page change and
   // closed the suggestions as soon as they opened.
-  const [searchQuery, setSearchQuery] = React.useState(() =>
-    autoFocus && typeof window !== "undefined"
+  // The pathname can change before the listener reports the new query.
+  // Never treat a previous page's local q (such as Messages) as a Browse search.
+  const [reported, setReported] = React.useState(() => ({
+    pathname,
+    query: autoFocus && typeof window !== "undefined" && window.location.pathname === pathname
       ? new URLSearchParams(window.location.search).toString()
       : "",
-  );
+  }));
+  const setSearchQuery = React.useCallback((query: string) => {
+    setReported(previous => previous.pathname === pathname && previous.query === query
+      ? previous
+      : { pathname, query });
+  }, [pathname]);
+  const awaitingBrowse = pathname === "/browse" && reported.pathname !== pathname;
+  React.useEffect(() => {
+    // During a route change the query listener may still be suspended. After
+    // commit, use the current Browse address so typing and Clear work at once.
+    if (awaitingBrowse && window.location.pathname === pathname) {
+      setSearchQuery(new URLSearchParams(window.location.search).toString());
+    }
+  }, [awaitingBrowse, pathname, setSearchQuery]);
+  const searchQuery = reported.pathname === pathname ? reported.query : "";
   const searchParams = React.useMemo(() => new URLSearchParams(searchQuery), [searchQuery]);
   const reactId = React.useId();
   const searchInputId = `${reactId}-site-search-input`;
@@ -1126,6 +1143,8 @@ export default function SearchBar({
   }
 
   function chooseOption(option: SearchOption | null) {
+    // The temporary blank field must not submit a new, unfiltered Browse request.
+    if (!option && awaitingBrowse && !editedRef.current) return;
     if (option?.kind !== "clearRecent") {
       if (!confirmDraftNavigation()) return;
       // The destination may have no q or already be the current URL.
