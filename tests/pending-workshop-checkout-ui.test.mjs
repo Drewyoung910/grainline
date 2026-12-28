@@ -1892,6 +1892,61 @@ for (const restored of [false, true]) {
   });
 }
 
+for (const [status, denial] of [
+  [403, { code: "ACCOUNT_SUSPENDED", error: "Your account has been suspended. Contact support@thegrainline.com" }],
+  [409, { code: "ACCOUNT_CHANGED", error: "Your account changed. Reload this page before continuing." }],
+]) {
+  for (const readFirst of [true, false]) {
+    test("cart refusal shields resumed payment on " + status + ", refusal first = " + readFirst, async t => {
+      const channel = { close() {} };
+      const resume = deferred(), read = deferred();
+      const f = await cartPayment(t, ["a", "b"], [], null, undefined, "buyer", () => resume.promise, channel);
+      f.view();
+      f.fetchMock.mock.mockImplementationOnce(() => read.promise);
+      channel.onmessage({ data: { type: "cart:updated" } });
+      const refuse = () => read.resolve(response(denial, status));
+      const open = () => resume.resolve(response({
+        clientSecrets: [{ sellerId: "b", sellerName: "Shop B", sessionId: "cs_b", secret: "cs_b_secret_mock" }],
+        completedSessionIds: ["cs_a"], processingSessions: [],
+        shippingAddress: { name: "Sample", line1: "Test lane", city: "Austin", state: "TX", postalCode: "78701" },
+      }));
+      const summary = () => f.view().some(n => n.props?.address?.line1 === "Test lane");
+      const hidden = () => {
+        assert.equal(summary(), false);
+        assert.equal(f.panel(), undefined);
+        assert.equal(f.button("Check payment status"), undefined);
+      };
+      (readFirst ? refuse : open)();
+      await flush();
+      hidden();
+      (readFirst ? open : refuse)();
+      await flush();
+      hidden();
+      assert.ok(cartAlertText(f.view()[0]).includes(denial.error));
+      const retry = deferred();
+      f.fetchMock.mock.mockImplementationOnce(() => retry.promise);
+      f.button("Check cart again").onClick();
+      hidden();
+      retry.resolve(response({ error: "Unavailable" }, 503));
+      await flush();
+      hidden();
+      f.button("Check cart again").onClick();
+      await flush();
+      assert.equal(summary(), true);
+      assert.equal(f.panel().clientSecret, "cs_b_secret_mock");
+      assert.ok(f.button("Check payment status"));
+      assert.deepEqual(f.fetchMock.mock.calls.map(({ arguments: [url, init] }) =>
+        [url, init.method ?? "GET", init.headers["X-Checkout-Viewer"]]).sort(), [
+        ...Array(4).fill(["/api/cart", "GET", "buyer"]),
+        ["/api/cart/checkout/resume", "GET", "buyer"],
+      ]);
+      assert.deepEqual(f.paths, ["/cart?step=payment"]);
+      f.panel().onComplete();
+      assert.equal(f.paths.at(-1), "/checkout/success?session_id=cs_b&session_ids=cs_a%2Ccs_b");
+    });
+  }
+}
+
 test("cart accepts each active form once and keeps earlier payments", async t => {
   const f = await cartPayment(t, ["a", "b"], ["cs_paid"]);
   assert.equal(f.button("Back to shipping"), undefined);
