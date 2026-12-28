@@ -813,16 +813,18 @@ function receiptClock(manualOnly = false) {
   const timers = new Map();
   const document = new EventTarget();
   const calls = [];
-  let now = 0, pending = false, latest;
+  const window = new EventTarget();
+  const pageShow = persisted => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
+  let now = 0, slept = 0, pending = false, latest;
   runtime.react.useTransition = () => [pending, run => { pending = true; run(); }];
   runtime.react.useEffectEvent = fn => { latest = fn; return () => latest(); };
   const Refresh = load("src/app/checkout/success/ProcessingRefresh.tsx", {
     react: runtime.react,
     "next/navigation": { useRouter: () => ({ refresh: () => calls.push(now) }) },
-  }, { document, performance: { now: () => now }, window: {
+  }, { document, Date: { now: () => now + slept }, performance: { now: () => now }, window: Object.assign(window, {
     setTimeout(fn, ms) { timers.set(fn, now + ms); return fn; },
     clearTimeout: fn => timers.delete(fn),
-  } }).default;
+  }) }).default;
   function render() {
     runtime.begin();
     const tree = Refresh({ manualOnly });
@@ -834,13 +836,20 @@ function receiptClock(manualOnly = false) {
     timers, calls, unmount: runtime.unmount,
     mode(manual) { manualOnly = manual; return render(); },
     settle() { pending = false; return render(); },
-    visible(value) {
+    restore(ms) {
+      slept += ms;
+      pageShow(true);
+      return render();
+    },
+    visible(value, sleepMs = 0) {
+      slept += sleepMs;
       document.hidden = !value;
       document.dispatchEvent(new Event("visibilitychange"));
       return render();
     },
-    advance(ms) {
+    advance(ms, initialPageShow = false) {
       now = ms;
+      if (initialPageShow) pageShow(false);
       for (const [fn, at] of [...timers]) {
         if (at <= now) { timers.delete(fn); fn(); }
       }
@@ -848,6 +857,89 @@ function receiptClock(manualOnly = false) {
     },
   };
 }
+
+test("a late first pageshow keeps the last scheduled receipt check", () => {
+  const clock = receiptClock();
+  const earlier = [2000, 4000, 8000, 15000, 30000];
+  for (const at of earlier) {
+    clock.advance(at);
+    clock.settle();
+  }
+  // Initial load finishes just as the last timer comes due.
+  clock.advance(60001, true);
+  assert.deepEqual(clock.calls, [...earlier, 60001]);
+  assert.equal(clock.timers.size, 0);
+  assert.match(text(clock.settle()), /Check again/);
+  clock.unmount();
+});
+
+test("visibility alone after device sleep leaves an old receipt on manual retry", () => {
+  const clock = receiptClock();
+  clock.visible(false);
+  // Wall time moved while performance.now() stayed put. No pageshow event.
+  const returned = clock.visible(true, 90_000);
+  clock.advance(2_000);
+  assert.deepEqual(clock.calls, []);
+  assert.equal(clock.timers.size, 0);
+  const button = nodes(returned).find(n => n.type === "button");
+  assert.equal(button.props.disabled, false);
+  button.props.onClick();
+  clock.settle();
+  clock.advance(70_000);
+  assert.deepEqual(clock.calls, [2_000]);
+  clock.unmount();
+});
+
+test("visibility alone after device sleep keeps the original deadline during a slow check", () => {
+  const clock = receiptClock();
+  clock.advance(2_000);
+  clock.visible(false);
+  const returned = clock.visible(true, 58_000);
+  assert.deepEqual(clock.calls, [2_000]);
+  assert.equal(clock.timers.size, 0);
+  assert.equal(nodes(returned).find(n => n.type === "button").props.disabled, true);
+  assert.equal(nodes(clock.settle()).find(n => n.type === "button").props.disabled, false);
+  clock.advance(60_000);
+  assert.deepEqual(clock.calls, [2_000]);
+  clock.unmount();
+});
+
+test("a restored receipt skips missed checks even when the device paused its clock", () => {
+  const clock = receiptClock();
+  clock.restore(12000);
+  clock.visible(true);
+  assert.deepEqual(clock.calls, [0]);
+  clock.settle();
+  clock.advance(3000);
+  clock.settle();
+  const restored = clock.restore(90000);
+  assert.deepEqual(clock.calls, [0, 3000]);
+  assert.equal(clock.timers.size, 0);
+  const button = nodes(restored).find(n => n.type === "button");
+  assert.equal(button.props.disabled, false);
+  button.props.onClick();
+  assert.deepEqual(clock.calls, [0, 3000, 3000]);
+  clock.unmount();
+});
+
+test("rapid manual checks coalesce without restarting automatic receipt checks", () => {
+  const clock = receiptClock(true);
+  const click = () => nodes(clock.advance(0)).find(n => n.type === "button").props.onClick;
+  const first = click();
+  first();
+  first();
+  clock.advance(100);
+  clock.settle();
+  assert.deepEqual(clock.calls, [0]);
+  const second = click();
+  second();
+  second();
+  clock.advance(100);
+  clock.settle();
+  assert.equal(clock.calls.length, 2);
+  assert.equal(clock.timers.size, 0);
+  clock.unmount();
+});
 
 for (const initialFailure of [true, false]) {
   test("manual receipt recovery stays manual through a pending reply, initial failure=" + initialFailure, () => {
