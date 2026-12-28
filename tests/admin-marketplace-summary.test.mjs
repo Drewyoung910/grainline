@@ -581,7 +581,10 @@ test("buyer returns count only disclosed outcomes in the latest completed period
   assert.match(visible, /10 of 40 \(25%\)/);
   assert.match(visible, /Nov 22/);
   assert.doesNotMatch(visible, /shop_sales|buyer_purchases|buyerId/);
+  assert.match(visible, /18 without a qualifying purchase in the latest period \(28 days\)/);
+  assert.match(visible, /30 without a qualifying purchase for both of the last two periods \(56 days\)/);
   rows[2].buyer_purchases = { continued: pair };
+  assert.doesNotMatch(await section(), /30 without a qualifying purchase/);
   assert.match(await section(), /Withheld/);
   for (const bad of [undefined, {}, [], { continued: { bought: 9, quiet: 10 } },
     { returned: { bought: 10, quiet: 9 } }, { returned: { sold: 10, quiet: 30 } },
@@ -610,7 +613,10 @@ test("shop sales use three fixed four-week periods with independent disclosure c
   assert.match(visible, /Oct 26/);
   assert.match(visible, /Nov 22/);
   assert.doesNotMatch(visible, /Nov 23|shop_sales|sellerId/);
+  assert.match(visible, /10 without a qualifying sale in the latest period \(28 days\)/);
+  assert.match(visible, /30 without a qualifying sale for both of the last two periods \(56 days\)/);
   last.shop_sales = { returned: results.returned };
+  assert.doesNotMatch(await section(), /10 without a qualifying sale/);
   assert.doesNotMatch(await section(), /15 of 25/);
   assert.match(await section(), /Withheld/);
   for (const bad of [undefined, {}, [], 42, { unknown: results.returned }, { returned: null },

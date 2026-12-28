@@ -96,7 +96,12 @@ function RequestCard({
                 Due within 24 hours
               </span>
             )}
-            <span className="text-xs text-neutral-500" title={request.id}>#{request.id.slice(-8)}</span>
+            <details className="min-w-0 max-w-full text-xs text-neutral-600">
+              <summary className="cursor-pointer py-1 underline underline-offset-2" title={request.id}>
+                #{request.id.slice(-8)} · Full ticket ID
+              </summary>
+              <span className="block select-all break-all font-mono">{request.id}</span>
+            </details>
           </div>
 
           <dl className="grid gap-2 text-sm text-neutral-700 sm:grid-cols-2">

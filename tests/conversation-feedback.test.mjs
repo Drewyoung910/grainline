@@ -14,6 +14,7 @@ import { messageRouteId, messageSearchQuery } from "../src/lib/messageInputState
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
 import { parseMessageCursor } from "../src/lib/messageCursor.ts";
 import * as navigation from "../src/lib/messageInboxNavigation.ts";
+import * as draftNavigation from "../src/lib/messageDraftNavigation.ts";
 import { parseConversationRailPage } from "../src/lib/messageInboxPage.ts";
 import {
   CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
@@ -761,6 +762,7 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     },
     "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { MESSAGE: "MESSAGE" } },
     "@/components/ActionForm": { default: "send-form" },
+    "@/components/MessageThreadBackLink": { default: "back-link" },
     "@/components/MessageComposer": { default: "message-composer" },
     "@/lib/sellerProfilePublicAccess": {
       sellerPublicProfile: async () => maker,
@@ -808,6 +810,7 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@/components/ConversationArchiveButton": { default: "archive-button", ThreadArchiveProvider: "archive-provider" },
   }).default;
   const tree = await Page({ params: Promise.resolve({ id: "thread" }), searchParams: Promise.resolve(search) });
+  state.back = nodes(tree).find(node => node.type === "back-link")?.props;
   state.composer = nodes(tree).find(node => node.type === "message-composer")?.props;
   const button = nodes(tree).find((node) => node.type === "archive-button");
   assert.ok(button, "thread exposes its protected archive and unarchive actions to the feedback control");
@@ -1225,6 +1228,7 @@ function desktopInbox(t) {
   const viewer = { user: { id: "original-viewer" } };
   const account = loadWithStubs(source("src/lib/renderedAccountPrecondition.ts"));
   const Rail = loadWithStubs(source("src/components/ConversationRail.tsx"), {
+    "@/lib/messageDraftNavigation": draftNavigation,
     react: { ...h.react, useLayoutEffect: h.react.useEffect, useCallback(fn, deps) {
       const memo = h.react.useRef(null);
       if (!memo.current || deps.some((value, i) => value !== memo.current.deps[i])) memo.current = { fn, deps };
@@ -1490,4 +1494,119 @@ test("starting a conversation requires the account that reviewed the recipient a
   banned = false;
   await assert.rejects(submit, /redirect \/messages\/thread\?listing=table/);
   assert.deepEqual(calls, [["rate", "local-buyer"], ["start", "local-buyer", "maker", "table"]]);
+});
+
+test("Back to conversations asks before leaving a reply and keeps the current inbox destination", async t => {
+  const { state, formId } = await serverArchiveFixture();
+  const previous = { window: globalThis.window, document: globalThis.document };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  let dirty = false;
+  let leave = false;
+  const prompts = [];
+  globalThis.window = { confirm: message => { prompts.push(message); return leave; } };
+  globalThis.document = { getElementById: id => id === formId ? {
+    querySelector: selector => dirty && selector === "[data-unsent-reply]" ? {} : null,
+  } : null };
+  const search = new URLSearchParams({ workspace: "account" });
+  const Back = loadWithStubs(source("src/components/MessageThreadBackLink.tsx"), {
+    "@/lib/messageDraftNavigation": draftNavigation,
+    "react/jsx-runtime": jsx,
+    "next/navigation": { useSearchParams: () => search },
+    "next/link": { default: "link" },
+    "@/lib/messageInboxNavigation": navigation,
+  }).default;
+  function follow(props) {
+    const { href, onNavigate } = Back(props).props;
+    let cancelled = false;
+    onNavigate?.({ preventDefault() { cancelled = true; } });
+    return cancelled ? null : href;
+  }
+  assert.equal(follow(state.back), "/messages?workspace=account");
+  assert.equal(prompts.length, 0);
+  dirty = true;
+  assert.equal(follow(state.back), null, "cancel stays with the draft");
+  assert.match(prompts[0], /draft/i);
+  const inbox = "/messages?workspace=workshop&tab=sent&q=oak&before=1000&beforeId=oak";
+  search.set("returnTo", inbox);
+  leave = true;
+  assert.equal(follow(state.back), inbox);
+  assert.equal(prompts.length, 2);
+  assert.equal(follow({ ...state.back, staffReview: true }), "/admin/reports");
+  dirty = false;
+  assert.equal(follow(state.back), inbox);
+  assert.equal(prompts.length, 2);
+  assert.deepEqual(state.sends, []);
+  assert.deepEqual(state.writes, []);
+});
+
+function departingReply(t) {
+  const f = desktopInbox(t);
+  let formId, dirty = false, leave = false;
+  const prompts = [];
+  window.confirm = message => { prompts.push(message); return leave; };
+  document.getElementById = id => id === formId ? {
+    querySelector: selector => dirty && selector === "[data-unsent-reply]" ? {} : null,
+  } : null;
+  return {
+    ...f, prompts,
+    edit(id) { formId = id; dirty = true; },
+    clear() { dirty = false; },
+    accept() { leave = true; },
+    follow(link) {
+      let stopped = false;
+      link.props.onNavigate?.({ preventDefault() { stopped = true; } });
+      return stopped ? null : link.props.href;
+    },
+  };
+}
+
+test("switching desktop conversations checks the current draft at activation and preserves the filtered destination", async t => {
+  const f = departingReply(t);
+  const { formId } = await serverArchiveFixture();
+  const Row = loadWithStubs(source("src/components/ConversationListItem.tsx"), {
+    "react/jsx-runtime": jsx,
+    "next/link": { default: "link" },
+    "@/lib/avatarInitials": { avatarInitials: () => "M" },
+  }).default;
+  const inbox = "/messages?workspace=workshop&tab=sent&q=oak&before=1000&beforeId=oak";
+  window.location.search = new URLSearchParams({ returnTo: inbox }).toString();
+  f.render();
+  f.render();
+  Object.assign(f.page, { hasMore: false, nextCursor: null });
+  const row = (await f.load()).find(n => n.type === "row" && n.props.id === "oak");
+  const link = nodes(Row(row.props)).find(n => n.type === "link");
+  const destination = "/messages/oak?returnTo=" + encodeURIComponent(inbox);
+  assert.equal(f.follow(link), destination);
+  assert.equal(f.prompts.length, 0);
+  f.edit(formId);
+  assert.equal(f.follow(link), null, "cancel keeps the reply in the current thread");
+  assert.match(f.prompts[0], /draft/i);
+  f.accept();
+  assert.equal(f.follow(link), destination);
+  f.clear();
+  assert.equal(f.follow(link), destination);
+  assert.equal(f.prompts.length, 2);
+});
+
+test("the desktop inbox fallback checks the decoded active composer only, including after a failed list load", async t => {
+  const f = departingReply(t);
+  window.location.pathname = "/messages/pair%3Atest";
+  window.location.search = "?workspace=account";
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  f.render();
+  f.render();
+  const link = (await f.load()).find(n => n.props.children === "open the inbox");
+  f.edit("message-composer-other");
+  assert.equal(f.follow(link), "/messages?workspace=account");
+  assert.equal(f.prompts.length, 0);
+  f.edit("message-composer-pair:test");
+  assert.equal(f.follow(link), null);
+  f.accept();
+  assert.equal(f.follow(link), "/messages?workspace=account");
+  assert.equal(f.prompts.length, 2);
 });

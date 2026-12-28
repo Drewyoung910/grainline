@@ -170,3 +170,35 @@ test("only suggest clearing an invalid override when the matching default can be
   assert.deepEqual(await rates(seller, cleared), []);
   assert.ok((await rates(seller, { ...cleared, packagedHeightCm: 15 })).length);
 });
+
+test("a saved oversized measurement still wins after setting a shop default", async () => {
+  const oversized = { ...item, packagedHeightCm: 1001 };
+  const withDefault = { ...address, defaultPkgHeightCm: 12 };
+  const cleared = { ...oversized, packagedHeightCm: null };
+  for (const [seller, listing, expected] of [
+    [address, oversized, false], [withDefault, oversized, false],
+    [withDefault, cleared, true], [address, item, true],
+  ]) {
+    const line = { listing, quantity: 1, priceCents: item.priceCents, priceVersion: item.priceVersion, variantKey: "" };
+    const cart = await quote([line], { mode: "cart", sellerId: item.sellerId }, { seller });
+    assert.equal(cart.status, 200);
+    assert.equal(cart.rates.length > 0, expected);
+    assert.equal((await rates(seller, listing)).length > 0, expected);
+  }
+  assert.match(await hintFor(withDefault, oversized), /Correct the packed height or clear/);
+  for (const height of [null, 1001]) {
+    const message = await hintFor({ ...address, defaultPkgHeightCm: height }, oversized);
+    assert.match(message, /Correct the packed height on this listing/);
+    assert.doesNotMatch(message, /set a shop default|clear|1001/);
+  }
+});
+
+test("package review distinguishes missing, unusable, and defaultable fields", async () => {
+  const seller = { ...address, allowLocalPickup: true, defaultPkgLengthCm: 32, defaultPkgWidthCm: 1001 };
+  const listing = { ...item, packagedHeightCm: null, packagedLengthCm: 1001, packagedWidthCm: 1001 };
+  assert.equal(await hintFor(seller, listing), "");
+  const message = await hintFor(seller, listing, { setup: "packages", packagePage: "1" });
+  assert.match(message, /Correct the packed width on this listing/);
+  assert.match(message, /packed height for one item or set a shop default/);
+  assert.match(message, /Correct the packed length or clear that field/);
+});

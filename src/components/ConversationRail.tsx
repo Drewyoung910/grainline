@@ -4,6 +4,7 @@ import * as React from "react";
 import { useUser } from "@clerk/nextjs";
 import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import Link from "next/link";
+import { guardReplyNavigation } from "@/lib/messageDraftNavigation";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import MessageInboxControls, { messageInboxHref, type MessageInboxTab } from "@/components/MessageInboxControls";
 import ConversationListItem from "@/components/ConversationListItem";
@@ -146,6 +147,7 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
   const failed = failedPath === inboxReturnPath;
   const newestPath = messageInboxPagePath(inboxReturnPath, null);
   const currentId = currentConversationId(pathname);
+  const leaveThread = guardReplyNavigation(currentId ? `message-composer-${currentId}` : null);
   const replaceInboxReturnPath = (nextPath: string) => {
     nextPath = messageInboxReturnPath(nextPath);
     setInboxReturnPath(nextPath);
@@ -221,7 +223,7 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
         <p role="status" className="px-2.5 py-3 text-sm text-neutral-600">
           Couldn&apos;t load your conversations.{" "}
           <button ref={retryRef} type="button" onClick={() => void load()} className="font-medium underline underline-offset-2">Try again</button>
-          {currentId && <> or <Link href={inboxReturnPath} className="underline underline-offset-2">open the inbox</Link></>}
+          {currentId && <> or <Link href={inboxReturnPath} onNavigate={leaveThread} className="underline underline-offset-2">open the inbox</Link></>}
         </p>
       )}
       {conversations !== null && conversations.length === 0 && (
@@ -253,6 +255,7 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
                 latestAt={conversation.latestAt}
                 unreadCount={conversation.unreadCount}
                 current={current}
+                onNavigate={leaveThread}
                 archived={tab === "archived"}
                 inboxReturnPath={inboxReturnPath}
               />

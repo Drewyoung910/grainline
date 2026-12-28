@@ -37,6 +37,11 @@ export default function FeaturedListingEditor({ listings, featuredIds }: {
           notifyFormDraftChange(rootRef.current);
         }}
       />
+      {/* Disabled checkboxes are absent from FormData. Keep their values
+          in ActionForm's draft if another field changes during a save. */}
+      {pending && listings.filter(({ id }) => chosen.includes(id)).map(({ id }) => (
+        <input key={id} type="hidden" name="featuredListingIds" value={id} />
+      ))}
     </div>
   );
 }

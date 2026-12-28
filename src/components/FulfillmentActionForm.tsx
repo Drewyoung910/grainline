@@ -33,6 +33,7 @@ export default function FulfillmentActionForm({
   const numberRef = useRef<HTMLInputElement>(null);
   const errorId = useId();
   const [pending, setPending] = useState(false);
+  const [submitted, setSubmitted] = useState<{ orderId: string; carrier: string; number: string } | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -48,6 +49,13 @@ export default function FulfillmentActionForm({
       }
     }
     if (!actions.begin()) return;
+    if (action === "shipped") {
+      setSubmitted({
+        orderId,
+        carrier: String(form.get("trackingCarrier") ?? ""),
+        number: String(form.get("trackingNumber") ?? "").trim(),
+      });
+    }
     setPending(true);
     try {
       const res = await fetch(`/api/orders/${orderId}/fulfillment`, {
@@ -91,9 +99,21 @@ export default function FulfillmentActionForm({
         <p>{result === "saved" ? "Update saved. Refreshing the order…"
           : result === "conflict" ? error
           : "We couldn’t confirm the update. Check the order before trying again."}</p>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
-          Check order status
-        </button>
+        {result !== "saved" && action === "shipped" && submitted?.orderId === orderId ? (
+          <>
+            <p className="wrap-anywhere">
+              Entered tracking · {submitted.carrier} · <span className="select-all">{submitted.number}</span>
+              <br />Check whether this number is already on the order before entering it again.
+            </p>
+            <a href={`/dashboard/sales/${encodeURIComponent(orderId)}`} target="_blank" rel="noopener noreferrer" className="underline">
+              Check order status (opens in a new tab)
+            </a>
+          </>
+        ) : (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
+            Check order status
+          </button>
+        )}
       </div>
     );
   }

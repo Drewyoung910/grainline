@@ -137,6 +137,45 @@ test("refreshing profile frees unavailable draft slots and keeps the other featu
   assert.ok(Object.values(view().boxes).every((box) => box.disabled));
 });
 
+test("shop profile: editing another field during a save preserves the featured draft", () => {
+  const Picker = loadWithStubs(source("src/components/ListingPicker.tsx")).default;
+  const listings = ["a", "b", "c", "d"].map((id) => ({ id, title: id }));
+  const featuredIds = ["c", "a"];
+  let pending = false;
+  let chosen = featuredIds;
+  const Editor = loadWithStubs(source("src/components/FeaturedListingEditor.tsx"), {
+    react: { useRef: (current) => ({ current }), useState: () => [chosen, (update) => { chosen = update(chosen); }] },
+    "react-dom": { useFormStatus: () => ({ pending }) },
+    "@/components/ListingPicker": { default: Picker }, "@/lib/sellerProfileLimits": limits,
+  }).default;
+
+  function snapshot() {
+    const fields = Editor({ listings, featuredIds }).props.children.flat();
+    const picker = fields.find((node) => node?.type === Picker);
+    const boxes = Picker(picker.props).props.children.map((tile) => tile.props.children.props.children[0]);
+    const form = new FormData();
+    for (const node of [...fields, ...boxes]) {
+      if (node?.type !== "input") continue;
+      const { name, value, type, disabled, checked } = node.props;
+      if (name && !disabled && (type !== "checkbox" || checked)) form.append(name, value);
+    }
+    return { form, onToggle: picker.props.onToggle };
+  }
+
+  const { onToggle } = snapshot();
+  onToggle("c", false);
+  onToggle("b", true);
+  const submitted = snapshot().form;
+  assert.deepEqual(submitted.getAll("featuredListingIds"), ["a", "b"]);
+  pending = true;
+  const draft = snapshot().form;
+  assert.deepEqual([...draft], [...submitted], "the pending draft keeps the same selection in picker order");
+  const parsed = drafts().readSellerProfileDrafts(draft);
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.drafts.listingsToUnfeature, ["c"]);
+  assert.deepEqual(parsed.drafts.listingsToFeature, ["b"]);
+});
+
 test("shop profile: another tab taking the last slot cannot silently lose its pick", async () => {
   const before = ["a", "b", "c", "d", "e"];
   const stored = [...before, "other-tab"];

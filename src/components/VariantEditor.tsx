@@ -226,6 +226,7 @@ export default function VariantEditor({
                   ? "Name this option or remove the group."
                   : "Name this option or remove it.";
               const labelErrorId = `${baseId}-group-${gi}-option-${oi}-label-error`;
+              const priceValue = priceDisplayValue(gi, oi, opt);
               const priceInvalid = focusedPriceKey !== key && isVariantPriceDraftInvalid(opt);
               const priceErrorId = `${baseId}-group-${gi}-option-${oi}-price-error`;
               return (
@@ -263,9 +264,9 @@ export default function VariantEditor({
                         title="Enter an amount like 25, -5.50 or 1,250.00"
                         aria-invalid={priceInvalid || undefined}
                         aria-describedby={priceInvalid ? priceErrorId : undefined}
-                        value={priceDisplayValue(gi, oi, opt)}
-                        // A failed save can refocus this field. Keep the error until typing resumes.
-                        onFocus={() => { if (!isVariantPriceDraftInvalid(opt)) setFocusedPriceKey(key); }}
+                        value={priceValue}
+                        // Preserve selection on focus. Only reveal a zero draft that formatted to blank.
+                        onFocus={() => { if (!priceValue && opt.priceDraft) setFocusedPriceKey(key); }}
                         onInvalid={() => {
                           if (focusedPriceKey === key && isVariantPriceDraftInvalid(opt)) setFocusedPriceKey(null);
                         }}

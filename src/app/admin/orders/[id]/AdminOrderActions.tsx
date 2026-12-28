@@ -62,7 +62,9 @@ export default function AdminOrderActions({
 }) {
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const [reviewState, reviewAction] = useActionState(markReviewed.bind(null, orderId), initialState);
-  const [labelState, labelAction] = useActionState(recordLabelVoided.bind(null, orderId), initialState);
+  const labelField = useRef<HTMLTextAreaElement>(null);
+  const submittedEvidence = useRef("");
+  const [labelState, labelAction, labelPending] = useActionState(recordLabelVoided.bind(null, orderId), initialState);
   const [noteState, noteAction] = useActionState(appendNote.bind(null, orderId), initialState);
   const [refundState, refundAction] = useActionState<RefundReconciliationActionState, FormData>(
     reconcileAmbiguousOrderRefund.bind(null, orderId),
@@ -77,6 +79,17 @@ export default function AdminOrderActions({
   useEffect(() => {
     if (noteState.ok) noteRef.current?.form?.reset();
   }, [noteState.ok]);
+
+  // React can reset the form before the new action result reaches onReset.
+  // Keep one local copy until this submission settles. Never echo it from the server.
+  useEffect(() => {
+    if (labelPending) return;
+    const field = labelField.current;
+    if (labelState.labelNotesFull && field && !field.value) {
+      field.value = submittedEvidence.current;
+    }
+    submittedEvidence.current = "";
+  }, [labelPending, labelState]);
 
   return (
     <div className="space-y-5">
@@ -148,15 +161,18 @@ export default function AdminOrderActions({
         <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-sm text-amber-900">
             Only use this after staff has voided or reconciled the carrier label outside Grainline.
+            Grainline records both outcomes as VOIDED. This does not void postage, settle its cost or issue a refund.
             This flags the order for review. Other refund checks still apply.
           </p>
           <form
             action={labelAction}
             className="space-y-2"
             onSubmit={(event) => {
-              if (!window.confirm("Confirm that the carrier label has already been voided or externally reconciled. This flags the order for review. Other refund checks still apply.")) {
+              if (!window.confirm("Confirm that the carrier label has already been voided or externally reconciled. Grainline records both outcomes as VOIDED. This flags the order for review. Other refund checks still apply.")) {
                 event.preventDefault();
+                return;
               }
+              submittedEvidence.current = labelField.current?.value ?? "";
             }}
           >
             <label htmlFor="label-void-evidence" className="block text-sm font-medium text-amber-950">
@@ -164,6 +180,8 @@ export default function AdminOrderActions({
             </label>
             <textarea
               id="label-void-evidence"
+              ref={labelField}
+              readOnly={labelPending}
               name="evidence"
               rows={3}
               minLength={10}
@@ -172,7 +190,7 @@ export default function AdminOrderActions({
               placeholder="Record the carrier confirmation, provider reference, or reconciliation details..."
               className="w-full rounded-md border border-amber-300 bg-white px-3 py-2 text-sm"
             />
-            <SubmitButton>Record Label Voided</SubmitButton>
+            <SubmitButton>Record Label Voided in Grainline</SubmitButton>
             <ActionMessage state={labelState} />
           </form>
         </div>

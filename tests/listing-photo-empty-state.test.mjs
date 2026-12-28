@@ -377,6 +377,32 @@ for (const scenario of ["normal", "legacy original", "reorder before confirmatio
   });
 }
 
+test("an alt-only refresh updates untouched captions without resetting a crop or an intentional blank", async t => {
+  const { render, cover, oak, pine, finish } = editGridFixture(t);
+  const initial = [{ ...cover, altText: null }, oak, pine];
+  await render(initial).openCrop();
+  const pending = render(initial).modal.onConfirm(new Blob(["crop"], { type: "image/jpeg" }));
+  finish();
+  await pending;
+  render(initial).openAlt();
+
+  const refreshed = initial.map(p => ({ ...p, altText: "Fresh " + p.id }));
+  const first = render(refreshed);
+  assert.deepEqual([first.caption.value, first.manifest.map(p => p.altText)],
+    ["Fresh oak", ["Fresh cover", "Fresh oak", "Fresh pine"]]);
+  assert.equal(first.changes, 1);
+
+  first.caption.onChange({ target: { value: "" } });
+  const second = render([{ ...cover, altText: "Grain" }, oak, { ...pine, altText: null }]);
+  assert.equal(second.caption.value, "");
+  assert.deepEqual(second.manifest.map(p => [p.url, p.altText]),
+    [["/cover", "Grain"], ["/cropped-oak", ""], ["/pine", ""]]);
+  assert.equal(second.changes, 2);
+
+  render([cover, pine]);
+  assert.equal(render(refreshed).manifest[1].altText, "Fresh oak");
+});
+
 test("the open Alt editor follows its photo through reordering and closes on removal", t => {
   const { render, cover, oak, pine } = editGridFixture(t);
   const initial = [cover, oak, pine], reordered = [cover, pine, oak];

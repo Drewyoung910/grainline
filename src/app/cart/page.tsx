@@ -2569,8 +2569,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               </span>
               <div className="flex max-w-full flex-wrap gap-2">
                 {heldCheckout.recentReceipt && (
-                  <Link href={heldCheckout.recentReceipt} replace prefetch={false} className="btn btn-secondary btn-sm">
-                    View recent receipt
+                  <Link href={heldCheckout.recentReceipt} target="_blank" rel="noopener noreferrer" prefetch={false} className="btn btn-secondary btn-sm">
+                    View recent receipt (opens in a new tab)
                   </Link>
                 )}
                 {heldCheckout.canReturnToCart && (

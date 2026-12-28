@@ -47,6 +47,33 @@ describe("copyable references", () => {
     assert.deepEqual(states, [{ value: "order_full_id", copied: false }]);
   });
 
+  it("makes the complete fallback ID selectable by keyboard without retrying the clipboard", async () => {
+    const value = "cmMapleFurnitureCustomFinish00000007";
+    let writes = 0;
+    let result = null;
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { clipboard: { writeText: async () => { writes++; throw new Error("denied"); } } },
+    });
+    const Copy = loadWithStubs("src/components/CopyReference.tsx", {
+      react: { useState: () => [result, next => { result = next; }] },
+    }).default;
+    const render = id => Copy({ value: id, label: "commission request ID" }).props.children;
+    await render(value)[0].props.onClick();
+    const field = render(value)[1].props.children.props.children.find(child => child?.props);
+    assert.equal(field.props.tabIndex, 0);
+    assert.equal(field.props.role, "textbox");
+    assert.equal(field.props["aria-readonly"], "true");
+    assert.equal(field.props["aria-label"], "commission request ID");
+    assert.equal(field.props.children, value);
+    const selected = [];
+    const element = { ownerDocument: { getSelection: () => ({ selectAllChildren: node => selected.push(node) }) } };
+    field.props.onFocus({ currentTarget: element });
+    assert.deepEqual(selected, [element]);
+    assert.equal(writes, 1);
+    assert.equal(render("another")[1].props.children, false);
+  });
+
   it("offers the exact full reference on buyer, seller, and support receipts", () => {
     const buyer = readFileSync("src/app/dashboard/orders/[id]/page.tsx", "utf8");
     const seller = readFileSync("src/app/dashboard/sales/[orderId]/page.tsx", "utf8");

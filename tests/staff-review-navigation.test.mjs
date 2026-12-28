@@ -11,7 +11,10 @@ import * as money from "../src/lib/money.ts";
 import * as queryParams from "../src/lib/queryParams.ts";
 import * as totals from "../src/lib/orderTotals.ts";
 
-const link = { default: ({ href, children }) => React.createElement("a", { href }, children) };
+const link = {
+  default: ({ href, target, rel, prefetch, children }) =>
+    React.createElement("a", { href, target, rel, "data-prefetch": prefetch === false ? "off" : undefined }, children),
+};
 const history = loadWithStubs("src/components/CaseMessageHistoryNav.tsx", { "next/link": link });
 const createdAt = new Date("2026-12-02T12:00:00Z");
 const order = {
@@ -25,7 +28,7 @@ const record = {
   status: "IN_DISCUSSION", reason: "OTHER", messageCount: 52,
 };
 
-async function render(page, search, { visibleCase = record, staff = { id: "staff" }, thread } = {}) {
+async function render(page, search, { visibleCase = record, detailOrder = order, staff = { id: "staff" }, thread } = {}) {
   let panel;
   const Page = loadWithStubs("src/app/admin/" + page + "/page.tsx", {
     "next/link": link,
@@ -41,7 +44,7 @@ async function render(page, search, { visibleCase = record, staff = { id: "staff
     }) },
     "@/lib/orderStaffReadAuthority": {
       readStaffOrderPage: async () => ({ orders: [order], totalCount: 51, safePage: 3 }),
-      readStaffOrderDetail: async () => order,
+      readStaffOrderDetail: async () => detailOrder,
     },
     "@/lib/orderPaymentEventReadAuthority": { staffOrderPaymentTimeline: async () => [] },
     "@/lib/caseReadAuthority": {
@@ -171,4 +174,33 @@ test("staff can tell an older page from the latest reply without losing their qu
     assert.equal(page.panel, undefined);
   }
   assert.doesNotMatch(page.html, /View older messages/);
+});
+
+for (const fulfillmentStatus of ["SHIPPED", "DELIVERED"]) {
+  test("staff see purchased shipping label guidance beside Case resolution after " + fulfillmentStatus, async () => {
+    const detailOrder = { ...order, labelStatus: "PURCHASED", fulfillmentStatus, shippedAt: createdAt,
+      deliveredAt: fulfillmentStatus === "DELIVERED" ? createdAt : null };
+    const origin = { casePage: "2", status: "IN_DISCUSSION" };
+    const current = await render("cases/[id]", origin, { detailOrder });
+    const resolution = current.html.split("Resolve Case").at(-1);
+    assert.match(resolution, /purchased shipping label/);
+    assert.match(resolution, /href="\/admin\/orders\/order%3A1\?casePage=2&amp;status=IN_DISCUSSION" target="_blank" rel="noopener noreferrer" data-prefetch="off">/);
+    assert.match(resolution, /Review the order for refund status and label records \(opens in a new tab\)<\/a>/);
+    assert.doesNotMatch(resolution, /Check the order for refund status|carrier void or external reconciliation/);
+    const ordinary = await render("cases/[id]", origin, { detailOrder: { ...detailOrder, labelStatus: null } });
+    assert.match(ordinary.html, /Check the order for refund status/);
+    assert.deepEqual(current.panel, ordinary.panel);
+  });
+}
+
+test("purchased postage guidance is only for the current staff decision", async () => {
+  const purchased = { ...order, labelStatus: "PURCHASED" };
+  for (const [query, options] of [
+    [{}, { staff: null }], [{ caseBefore: "older" }, {}],
+    [{}, { visibleCase: { ...record, status: "RESOLVED" } }],
+    ...[null, "EXPIRED", "VOIDED"].map(labelStatus => [{}, { detailOrder: { ...order, labelStatus } }]),
+  ]) {
+    const { html } = await render("cases/[id]", query, { detailOrder: purchased, ...options });
+    assert.doesNotMatch(html, /purchased shipping label|carrier void or external reconciliation/);
+  }
 });

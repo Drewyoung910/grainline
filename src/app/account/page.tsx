@@ -325,7 +325,7 @@ async function AccountPageContent() {
                   href={savedSearchHref(search)}
                   className="btn btn-sm btn-secondary w-fit"
                 >
-                  Browse
+                  Browse<span className="sr-only"> {savedSearchLabel(search)}</span>
                 </Link>
               </li>
             ))}

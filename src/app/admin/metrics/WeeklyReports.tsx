@@ -837,7 +837,15 @@ export function RepeatActivity({ rows, buyers = false }: { rows: Week[]; buyers?
     const pair = buyers ? snapshot?.buyer_purchases?.[segment] : snapshot?.shop_sales?.[segment];
     if (!pair) return "Withheld";
     const active = "bought" in pair ? pair.bought : pair.sold;
-    return portion(active, active + pair.quiet);
+    return (
+      <>
+        {portion(active, active + pair.quiet)}
+        <span className="block text-xs font-normal text-neutral-600">
+          {number.format(pair.quiet)} {buyers ? "without a qualifying purchase" : "without a qualifying sale"}{" "}
+          {segment === "returned" ? "for both of the last two periods (56 days)" : "in the latest period (28 days)"}
+        </span>
+      </>
+    );
   };
   const baseline = buyers ? "Of buyers who purchased" : "Of shops that sold";
   return (

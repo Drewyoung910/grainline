@@ -49,3 +49,18 @@ test("a stale write, a dismissal and a preparation conflict retain refresh guida
     assert.match(await refusal(...args), /Refresh and try again/);
   }
 });
+
+for (const resolution of ["REFUND_FULL", "REFUND_PARTIAL"]) {
+  test(resolution + " preparation refusal gives conditional postage guidance without diagnosing the cause", async () => {
+    const message = await refusal(resolution, "23514", true);
+    assert.match(message, /^Review the order’s payments, refunds and disputes\./);
+    assert.match(message, /If a shipping label was purchased, check for a recorded carrier void or external reconciliation\./);
+    assert.match(message, /Refresh and try again only after confirming the refund can proceed\.$/);
+  });
+}
+
+test("dismissals and stale writes keep the original preparation response", async () => {
+  for (const [resolution, code] of [["DISMISSED", "23514"], ["REFUND_PARTIAL", "40001"]]) {
+    assert.equal(await refusal(resolution, code, true), "Case or refund state changed. Refresh and try again.");
+  }
+});

@@ -53,6 +53,7 @@ const CASE_REFUND_PROVIDER_RETRY_AFTER_SECONDS = 30;
 function authorityFailureResponse(
   error: unknown,
   stage: "prepare" | "provider" | "finalize",
+  preparingRefund = false,
 ) {
   const sqlState = getPrismaRawSqlState(error);
   if (sqlState === null) return null;
@@ -85,7 +86,9 @@ function authorityFailureResponse(
       {
         error: stage === "provider"
           ? "Refund state requires staff reconciliation before this Case can be resolved."
-          : "Case or refund state changed. Refresh and try again.",
+          : preparingRefund && sqlState === "23514"
+            ? "Review the order’s payments, refunds and disputes. If a shipping label was purchased, check for a recorded carrier void or external reconciliation. Refresh and try again only after confirming the refund can proceed."
+            : "Case or refund state changed. Refresh and try again.",
       },
       { status: HTTP_STATUS.CONFLICT },
     );
@@ -225,7 +228,7 @@ export async function POST(
           throw recoveryLoadError;
         }
       } else {
-        const response = authorityFailureResponse(error, "prepare");
+        const response = authorityFailureResponse(error, "prepare", refunding);
         if (response) return response;
         throw error;
       }

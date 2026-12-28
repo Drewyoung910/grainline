@@ -12,6 +12,7 @@ async function render({ viewer = null, hidden = false, param = "cm123", resultId
   const calls = [];
   const route = loadWithStubs("src/app/commission/[param]/page.tsx", {
     "next/navigation": { notFound: () => { throw new Error("404"); } },
+    "@/components/CopyReference": { default: "copy-reference" },
     "@/lib/supportReference": reference,
     "@clerk/nextjs/server": { auth: () => ({ userId: viewer && "clerk" }) },
     "@/lib/userIdentityAccess": { userClerkCommissionContext: () => ({ id: viewer, sellerProfile: viewer === "maker" ? { id: "shop" } : null }) },
@@ -42,6 +43,26 @@ async function render({ viewer = null, hidden = false, param = "cm123", resultId
   assert.deepEqual(calls, param === "denver-co" ? [] : [[viewer, param]]);
   return all;
 }
+
+test("participants can deliberately copy their commission ID without forwarding it to Support", async () => {
+  const param = "cmExact7xQ4";
+  for (const input of [
+    { viewer: "owner" }, { viewer: "owner", status: "CLOSED" },
+    { viewer: "maker" }, { viewer: "maker", status: "FULFILLED" },
+    { viewer: "maker", expiresAt: new Date(0) },
+  ]) {
+    const all = await render({ ...input, param });
+    const copies = all.filter(n => n.type === "copy-reference");
+    assert.deepEqual(copies.map(n => n.props), [{ value: param, label: "commission request ID" }]);
+    const link = all.find(n => n.props.href?.startsWith("/support"));
+    assert.equal(link.props.href, "/support#topic=other");
+    assert.ok(all.indexOf(copies[0]) < all.indexOf(link));
+  }
+  for (const input of [{}, { viewer: "reader" }, { viewer: "owner", resultId: "different" },
+    { viewer: "maker", resultId: "different" }, { param: "denver-co" }]) {
+    assert.equal((await render(input)).some(n => n.type === "copy-reference"), false);
+  }
+});
 
 test("visible commission requests offer Support with only a public reference", async () => {
   for (const input of [
@@ -87,4 +108,10 @@ test("a stale or mismatched request can only open the generic Other topic", asyn
     const link = all.find(n => n.props.href?.startsWith("/support"));
     assert.equal(link.props.href, "/support#topic=other");
   }
+});
+
+test("the commission title wraps in both the breadcrumb and heading", async () => {
+  const titles = (await render()).filter(n => n.props.children === "Desk & shelf");
+  assert.deepEqual(titles.map(n => n.type), ["span", "h1"]);
+  for (const title of titles) assert.match(title.props.className, /\bwrap-anywhere\b/);
 });

@@ -26,7 +26,21 @@ export default function CopyReference({ value, label }: { value: string; label: 
       <span role="status" className="min-w-0 wrap-anywhere">
         {result?.value === value && (result.copied
           ? "Copied"
-          : <>Select and copy this ID manually: <span className="select-all break-all font-mono">{value}</span></>)}
+          : (
+            <>
+              Select the ID and copy it manually.{" "}
+              <span
+                role="textbox"
+                aria-readonly="true"
+                aria-label={label}
+                tabIndex={0}
+                onFocus={(event) => event.currentTarget.ownerDocument.getSelection()?.selectAllChildren(event.currentTarget)}
+                className="select-all break-all font-mono"
+              >
+                {value}
+              </span>
+            </>
+          ))}
       </span>
     </div>
   );

@@ -152,6 +152,7 @@ export default async function AdminCaseDetailPage({
   const canRestoreRefundStock = refundMayRestoreStock(caseRecord.order);
 
   const deadline = fmtDeadline(caseRecord.sellerRespondBy);
+  const orderHref = `/admin/orders/${encodeURIComponent(caseRecord.order.id)}${origin}`;
   const threadHref = `/admin/cases/${encodeURIComponent(caseRecord.id)}${origin}`;
 
   return (
@@ -200,7 +201,7 @@ export default async function AdminCaseDetailPage({
               label="Order ID"
               value={
                 <Link
-                  href={`/admin/orders/${encodeURIComponent(caseRecord.order.id)}${origin}`}
+                  href={orderHref}
                   className="font-mono font-medium text-[#2C1F1A] hover:underline"
                 >
                   #{caseRecord.order.id.slice(-8)}
@@ -348,8 +349,21 @@ export default async function AdminCaseDetailPage({
         {isActive && !caseMessageHistory.isHistoricalPage && (
           <Section title="Resolve Case">
             <p className="text-sm text-neutral-600 mb-4">
-              Resolving closes the Grainline case. Dismissing the case does not settle a bank dispute.
-              Check the order for refund status.
+              Resolving closes the Grainline case. Dismissing the case does not settle a bank dispute.{" "}
+              {caseRecord.order.labelStatus === "PURCHASED" ? (
+                <>
+                  This order shows a purchased shipping label.{" "}
+                  <Link
+                    href={orderHref}
+                    prefetch={false}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium underline"
+                  >
+                    Review the order for refund status and label records (opens in a new tab)
+                  </Link>.
+                </>
+              ) : "Check the order for refund status."}
             </p>
             <CaseResolutionPanel
               queueHref={queueHref}

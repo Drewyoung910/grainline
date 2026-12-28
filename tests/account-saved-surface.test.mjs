@@ -70,3 +70,54 @@ describe("account saved items surface", () => {
     assert.doesNotMatch(accountSkeleton, /border-t border-neutral-100 bg-white p-2/);
   });
 });
+
+describe("saved search action names", () => {
+  for (const overview of [true, false]) {
+    const path = overview ? "src/app/account/page.tsx" : "src/app/account/saved-searches/page.tsx";
+    it(`${path} identifies same-word searches by their filters on each action`, async () => {
+      const reads = [];
+      let pending = false;
+      const Page = loadWithStubs(path, {
+        "next/link": { default: ({ href, className, children }) => createElement("a", { href, className }, children) },
+        "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "buyer" }) },
+        "@/lib/orderParticipantReadAuthority": { readBuyerOrderSummaryPage: async () => ({ rows: [] }) },
+        "@/lib/sellerSavedListingAccess": { sellerOwnerSavedListingPage: async () => [] },
+        "@/lib/savedSearchOwnerAccess": {
+          listOwnerSavedSearches: async (viewer, _client, options) => {
+            reads.push([viewer, options]);
+            return [25, 50].map(max => ({
+              id: "search-" + max, query: "lamp", maxPrice: max * 100,
+              listingType: null, shipsWithinDays: null, tags: [], createdAt: new Date(0),
+            }));
+          },
+        },
+        "@/lib/savedSearchPresentation": loadWithStubs("src/lib/savedSearchPresentation.ts", {
+          "@/lib/money": loadWithStubs("src/lib/money.ts"),
+          "@/lib/listingAvailabilityFilter": loadWithStubs("src/lib/listingAvailabilityFilter.ts"),
+          "@/lib/browseSortOptions": loadWithStubs("src/lib/browseSortOptions.ts"),
+        }),
+        "@/components/InlineActionButton": loadWithStubs("src/components/InlineActionButton.tsx", {
+          "react-dom": { useFormStatus: () => ({ pending }) },
+        }),
+      }).default;
+      // The overview wraps its async content in Suspense.
+      const view = overview ? await Page().props.children.type() : await Page();
+      const html = renderToStaticMarkup(view);
+      for (const max of [25, 50]) {
+        const href = `href="/browse?q=lamp&amp;max=${max}.00"`;
+        const name = `&quot;lamp&quot; · up to $${max}`;
+        const row = html.match(/<li\b[^>]*>[\s\S]*?<\/li>/g)?.find(item => item.includes(href));
+        assert.ok(row?.includes(`>${name}</a>`));
+        assert.equal(row.split(href).length - 1, 2);
+        assert.ok(row.includes(`>Browse<span class="sr-only"> ${name}</span></a>`));
+        if (!overview) assert.ok(row.includes(`>Delete<span class="sr-only"> ${name}</span></button>`));
+      }
+      if (!overview) {
+        pending = true;
+        const busy = renderToStaticMarkup(view);
+        assert.equal(busy.match(/<button[^>]*disabled[^>]*>Deleting…<\/button>/g)?.length, 2);
+      }
+      assert.deepEqual(reads, [["buyer", overview ? { take: 3 } : undefined]]);
+    });
+  }
+});

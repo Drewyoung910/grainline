@@ -21,11 +21,16 @@ import {
   recordStaffOrderLabelVoided,
 } from "@/lib/orderStaffMutationAuthority";
 
-export type AdminOrderActionState = { ok: boolean; error?: string };
+export type AdminOrderActionState = { ok: boolean; error?: string; labelNotesFull?: true };
 
 const ORDER_NOTE_MAX_CHARS = 2_000;
 const ORDER_REVIEW_NOTE_MAX_CHARS = 10_000;
 const LABEL_VOID_EVIDENCE_MAX_CHARS = 1_000;
+const LABEL_RECORD_CAPACITY_ERROR = {
+  ok: false,
+  labelNotesFull: true,
+  error: "There isn’t enough room in this order’s review notes. Neither the evidence nor the label change was saved by this attempt. Keep the full carrier record for staff review.",
+} as const;
 
 class LabelVoidTransitionError extends Error {
   constructor(readonly status: string) {
@@ -127,10 +132,7 @@ export async function recordLabelVoided(
 
     if (result.noteStatus === "missing") return { ok: false, error: "Order not found." };
     if (result.noteStatus === "too_long") {
-      return {
-        ok: false,
-        error: `This order already has too many review notes. Keep total notes under ${ORDER_REVIEW_NOTE_MAX_CHARS.toLocaleString("en-US")} characters.`,
-      };
+      return LABEL_RECORD_CAPACITY_ERROR;
     }
     revalidatePath(`/admin/orders/${orderId}`);
     revalidatePath("/admin/flagged");
@@ -146,10 +148,7 @@ export async function recordLabelVoided(
         return { ok: false, error: "Resolve active label-cost reconciliation before voiding the label status." };
       }
       if (error.status === "too_long") {
-        return {
-          ok: false,
-          error: `This order already has too many review notes. Keep total notes under ${ORDER_REVIEW_NOTE_MAX_CHARS.toLocaleString("en-US")} characters.`,
-        };
+        return LABEL_RECORD_CAPACITY_ERROR;
       }
     }
     const pinExpired = adminPinExpiredActionState(error);
