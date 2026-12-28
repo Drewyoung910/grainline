@@ -6,6 +6,7 @@ export default function SellerOrderFees({ fee, beforeFeesCents, taxCents, curren
   fee: SellerMakerFee; beforeFeesCents: number; taxCents: number; currency: string;
 }) {
   if (fee.status === "SKIPPED") return null;
+  const waiting = fee.status === "PENDING" || fee.status === "MANUAL_REVIEW";
   const taken = fee.status === "TAKEN" && fee.cardFeeCents !== null && fee.taxFeeCents !== null;
   const rows: Array<[string, number]> = [["Grainline fee (5% of items)", fee.platformFeeCents]];
   if (taken) {
@@ -29,11 +30,14 @@ export default function SellerOrderFees({ fee, beforeFeesCents, taxCents, curren
         </div>
       ))}
       <div className="flex items-center justify-between gap-4 pt-1">
-        <span className="text-neutral-800">{fee.status === "PENDING" ? "Your share before card costs" : "Your share"}</span>
+        <span className="text-neutral-800">{waiting ? "Your share before card costs" : "Your share"}</span>
         <span className="text-base font-semibold">{formatCurrencyCents(received, currency)}</span>
       </div>
-      {fee.status === "PENDING" && (
-        <p className="text-xs text-neutral-500">Stripe&apos;s card and tax costs will appear here soon.</p>
+      {waiting && (
+        <p className="text-xs text-neutral-500">
+          {fee.status === "PENDING" ? "Stripe\u2019s card and tax costs will appear here soon."
+            : "We\u2019re still checking Stripe\u2019s card and tax costs for this order."}
+        </p>
       )}
       <p className="text-xs text-neutral-500">Shipping labels bought here are deducted separately.</p>
     </div>

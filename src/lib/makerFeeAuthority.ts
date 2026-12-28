@@ -35,6 +35,7 @@ function parseClaim(value: unknown): MakerFeeClaim | null {
       cardFeeCents: whole(row.cardFeeCents, "card cost", 1),
       taxFeeCents: whole(row.taxFeeCents, "tax cost", 0),
     },
+    savedAgeMs: row.cardFeeCents === null ? null : whole(row.quoteAgeMs, "saved age", 0),
   };
 }
 

@@ -28,7 +28,7 @@ async function collectMakerFees() {
     else if (outcome === "MANUAL_REVIEW") result.manualReview += 1;
     else result.other += 1;
     if (failure || outcome === "MANUAL_REVIEW") {
-      Sentry.captureMessage("Maker fee was not taken", {
+      Sentry.captureMessage("Maker fee deduction unconfirmed", {
         level: "warning",
         tags: { source: "cron_maker_fees" },
         extra: { orderId: claim.orderId, attempts: claim.attempts, outcome, errorName: failure instanceof Error ? failure.name : null },

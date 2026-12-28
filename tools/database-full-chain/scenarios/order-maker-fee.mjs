@@ -19,7 +19,8 @@ export async function proveOrderMakerFee({ database, connect, seller }) {
     [seller.userId, c.claimId, String(c.claimGeneration), f.refundId, f.reversalId, cents]);
   const row = async (id) => (await database.query(`SELECT * FROM public."OrderMakerFee" WHERE "orderId"=$1`, [id])).rows[0];
   const age = (id) => database.query(`UPDATE public."OrderMakerFee" SET
-    "claimedAt"="claimedAt" - interval '11 minutes', "nextAttemptAt"="nextAttemptAt" - interval '3 days' WHERE "orderId"=$1`, [id]);
+    "claimedAt"="claimedAt" - interval '11 minutes', "nextAttemptAt"="nextAttemptAt" - interval '3 days',
+    "quotedAt"="quotedAt" - interval '24 hours' WHERE "orderId"=$1`, [id]);
   const fixture = (suffix) => seedRefundFixture(database, seller, { suffix });
   const code = (expected) => (error) => { assert.equal(error.code, expected, error.message); return true; };
   // Only this proof's orders should be claimable.
@@ -41,6 +42,7 @@ export async function proveOrderMakerFee({ database, connect, seller }) {
   const a = await fixture("feetaken");
   const c1 = await claim();
   assert.equal(c1.orderId, a.orderId);
+  assert.equal(c1.quoteAgeMs, null);
   assert.equal(await claim(), null, "one order is never claimed twice");
   await assert.rejects(refundClaim(a.orderId), code("55P03"), "a refund waits while a fee is moving");
   await assert.rejects(quote(a.orderId, c1.generation, 900, 0), code("22023"));
@@ -76,6 +78,12 @@ export async function proveOrderMakerFee({ database, connect, seller }) {
   await age(c.orderId);
   const c3 = await claim();
   assert.deepEqual([c3.orderId, c3.cardFeeCents, c3.taxFeeCents, c3.attempts], [c.orderId, 68, 0, 2]);
+  // The age counts from the first save and survives a repeated one.
+  const day = 24 * 3_600_000;
+  assert.ok(c3.quoteAgeMs >= day && c3.quoteAgeMs < day + 120_000, String(c3.quoteAgeMs));
+  assert.equal(await quote(c.orderId, c3.generation, 68, 0), true);
+  const kept = await database.query(`SELECT "quotedAt" < now() AT TIME ZONE 'UTC' - interval '23 hours' k FROM public."OrderMakerFee" WHERE "orderId"=$1`, [c.orderId]);
+  assert.equal(kept.rows[0].k, true);
   assert.equal(await finish(c.orderId, c2.generation, "TAKEN", "trr_stale"), "STALE", "an old worker cannot finish");
   assert.equal(await finish(c.orderId, c3.generation, "MANUAL_REVIEW"), "MANUAL_REVIEW");
   assert.equal((await refundRecord(await refundClaim(c.orderId), c, 1200)).action, "recorded");

@@ -1010,6 +1010,7 @@ model OrderMakerFee {
   currency      String    @db.VarChar(3)
   cardFeeCents  Int?
   taxFeeCents   Int?
+  quotedAt      DateTime?
   reversalId    String?   @unique @db.VarChar(255)
   lastError     String?   @db.VarChar(500)
   claimedAt     DateTime?
