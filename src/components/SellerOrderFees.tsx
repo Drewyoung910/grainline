@@ -41,6 +41,13 @@ export default function SellerOrderFees({ fee, balancePaidCents, beforeFeesCents
             : "We\u2019re still checking Stripe\u2019s card and tax costs for this order."}
         </p>
       )}
+      {fee.status === "OWED" && (
+        <p className="text-xs text-neutral-600">
+          We couldn&rsquo;t take Stripe&rsquo;s card and tax costs
+          {fee.cardFeeCents !== null && ` (${formatCurrencyCents(fee.cardFeeCents + (fee.taxFeeCents ?? 0), currency)})`} from this
+          order. They were added to <Link href="/dashboard/balance" prefetch={false} className="underline">what you owe</Link>.
+        </p>
+      )}
       {balancePaidCents > 0 && (
         <p className="text-xs text-neutral-600">
           Part of this sale paid down <Link href="/dashboard/balance" prefetch={false} className="underline">what you owe</Link>.

@@ -196,9 +196,9 @@ test("the job settles new fees first, then debts, and reports both", async () =>
   const broken = cron({ fees: [{ outcome: "TAKEN" }], balanceError: new Error("missing") });
   assert.equal((await broken.run()).status, 500);
   assert.deepEqual([broken.log.done, broken.log.failed], [null, "missing"]);
-  const staff = cron({ fees: [{ outcome: "MANUAL_REVIEW" }, { outcome: "SKIPPED" }, { outcome: "SKIPPED" }] });
+  const staff = cron({ fees: [{ outcome: "OWED", refunded: false }, { outcome: "OWED", refunded: true }, { outcome: "SKIPPED" }, { outcome: "SKIPPED" }] });
   await staff.run();
-  assert.deepEqual([staff.log.done.manualReview, staff.log.done.failed, staff.log.done.other], [1, 0, 2]);
+  assert.deepEqual([staff.log.done.manualReview, staff.log.done.owed, staff.log.done.failed, staff.log.done.other], [1, 1, 0, 2]);
   assert.equal(staff.log.alerts.length, 1);
   const stranger = cron({ authorized: false });
   assert.equal((await stranger.run()).status, 401);
@@ -214,6 +214,11 @@ test("an order shows what went toward the debt and asks the maker to ship", () =
   const show = balancePaidCents => renderToStaticMarkup(React.createElement(Fees, { balancePaidCents, beforeFeesCents: 11000, taxCents: 800,
     currency: "usd", fee: { status: "TAKEN", platformFeeCents: 500, cardFeeCents: 372, taxFeeCents: 59 } }));
   assert.match(show(2000), /Toward what you owe.*\$20\.00.*Your share.*\$80\.69.*href="\/dashboard\/balance".*still ship/);
+  const owed = change => renderToStaticMarkup(React.createElement(Fees, { balancePaidCents: 0, beforeFeesCents: 11000, taxCents: 800,
+    currency: "usd", fee: { status: "OWED", platformFeeCents: 500, cardFeeCents: 372, taxFeeCents: 59, ...change } }));
+  assert.match(owed(), /Your share<.*\$105\.00.*tax costs \(\$4\.31\) from this.*href="\/dashboard\/balance"/);
+  assert.match(owed({ cardFeeCents: null, taxFeeCents: null }), /tax costs from this/);
+  assert.doesNotMatch(owed(), /still ship|before card costs/);
   assert.match(show(0), /Your share.*\$100\.69/);
   assert.doesNotMatch(show(0), /owe/);
 });

@@ -12,7 +12,7 @@ function session({ fee = 372, reason = "standard_rated", policy = MAKER_FEE_POLI
     payment_intent: { latest_charge: { id: "ch_1", balance_transaction: { amount, currency: "usd", fee, fee_details: details } } },
   };
 }
-const claim = (extra = {}) => ({ ...source, orderId: "order_1", generation: 1, attempts: 1, transferId: "tr_1", savedQuote: null, savedAgeMs: null, ...extra });
+const claim = (extra = {}) => ({ ...source, orderId: "order_1", generation: 1, attempts: 1, transferId: "tr_1", savedQuote: null, savedAgeMs: null, refunded: false, ...extra });
 const HOUR = 3_600_000;
 // A later attempt, with what the first one saved.
 const later = (w, savedAgeMs = 600_000, extra = {}) => claim({ attempts: 2, savedQuote: w.saved, savedAgeMs, ...extra });
@@ -100,11 +100,11 @@ test("a failed database write after payment is recovered once", async () => {
   assert.equal(w.reversals.length, 1);
 });
 
-test("an unanswered deduction keeps one key, waits, and only after a day goes to staff", async () => {
+test("an unanswered deduction keeps one key, waits, and only after a day becomes a debt", async () => {
   const w = world({ refuse: "once" });
   assert.equal((await settleMakerFee(claim(), w.stripe, w.store)).outcome, "RETRY");
   for (const [age, outcome, creates] of [[600_000, "RETRY", 2], [23 * HOUR - 1, "RETRY", 3], [23 * HOUR, "RETRY", 3],
-    [25 * HOUR - 1, "RETRY", 3], [25 * HOUR, "MANUAL_REVIEW", 3]]) {
+    [25 * HOUR - 1, "RETRY", 3], [25 * HOUR, "OWED", 3]]) {
     assert.equal((await settleMakerFee(later(w, age, { attempts: 50 }), w.stripe, w.store)).outcome, outcome, String(age));
     assert.equal(w.creates, creates, String(age));
   }
@@ -156,6 +156,22 @@ test("nothing is saved until Stripe's list has been read, and Stripe's text is n
   lost.store.saveQuote = async () => false;
   assert.equal((await settleMakerFee(claim(), lost.stripe, lost.store)).outcome, "RETRY");
   assert.equal(lost.creates, 0);
+});
+
+test("a fee missed by an early refund becomes a debt, and no money moves", async () => {
+  const w = world();
+  w.stripe.transfers.listReversals = async () => assert.fail("nothing to deduct from");
+  assert.equal((await settleMakerFee(claim({ refunded: true }), w.stripe, w.store)).outcome, "OWED");
+  assert.deepEqual([w.saved, w.creates, w.finished], [{ cardFeeCents: 372, taxFeeCents: 59 }, 0, [["OWED", null, null]]]);
+  // A crash after saving finishes with the same amount, without asking Stripe again.
+  w.stripe.checkout.sessions.retrieve = async () => assert.fail("already saved");
+  w.store.saveQuote = async () => assert.fail("already saved");
+  assert.equal((await settleMakerFee(later(w, 90 * HOUR, { refunded: true }), w.stripe, w.store)).outcome, "OWED");
+  const old = world({ checkout: session({ policy: null }) });
+  assert.equal((await settleMakerFee(claim({ refunded: true }), old.stripe, old.store)).outcome, "NOT_APPLICABLE");
+  const lost = world();
+  lost.store.saveQuote = async () => false;
+  assert.equal((await settleMakerFee(claim({ refunded: true }), lost.stripe, lost.store)).outcome, "RETRY");
 });
 
 test("two matching deductions stop everything for a person to look", async () => {

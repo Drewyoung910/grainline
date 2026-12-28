@@ -30,6 +30,7 @@ export type MakerBalanceCursor = Readonly<{ at: Date; id: string }>;
 
 const LABELS: Record<string, string> = {
   REFUND_CARD_FEE: "Card fee Stripe kept on a refunded order",
+  FEE_UNPAID: "Stripe’s card and tax costs from an order",
   DISPUTE_CARD_FEE: "Card fee Stripe kept on a disputed order",
   DISPUTE_FEE: "Stripe’s chargeback fee",
   SHORTFALL: "Costs above your share of the order",
