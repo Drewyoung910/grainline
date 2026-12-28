@@ -39,9 +39,13 @@ export default function EditPhotoGrid({
   const [photos, setPhotos] = useState(initialPhotos);
   const latestPhotos = useRef(photos);
   useEffect(() => { latestPhotos.current = photos; }, [photos]);
-  const [altTexts, setAltTexts] = useState<Record<string, string>>(
-    Object.fromEntries(initialPhotos.map((p) => [p.id, p.altText ?? ""]))
-  );
+  // Only text the maker changed (including a deliberate blank) overrides a
+  // refreshed description. Caption-only changes must not reset staged crops.
+  const [altEdits, setAltEdits] = useState<Record<string, string>>({});
+  const altTexts = {
+    ...Object.fromEntries(initialPhotos.map((p) => [p.id, p.altText ?? ""])),
+    ...altEdits,
+  };
   const [altPhotoId, setAltPhotoId] = useState<string | null>(null);
   const altDialogRef = useRef<HTMLDivElement>(null);
 
@@ -62,12 +66,10 @@ export default function EditPhotoGrid({
   const photosKey = initialPhotos.map((p) => `${p.id}:${p.url}`).join("|");
   useEffect(() => {
     setPhotos(initialPhotos);
-    setAltTexts((prev) => {
+    setAltEdits((prev) => {
       const next: Record<string, string> = {};
       for (const p of initialPhotos) {
-        // Keep the user's unsaved local edit if one exists, otherwise use the
-        // freshly-rendered server value.
-        next[p.id] = prev[p.id] ?? p.altText ?? "";
+        if (Object.hasOwn(prev, p.id)) next[p.id] = prev[p.id];
       }
       return next;
     });
@@ -83,9 +85,9 @@ export default function EditPhotoGrid({
     setPhotos(update);
     notifyFormDraftChange(rootRef.current);
   };
-  const editAltTexts: typeof setAltTexts = (update) => {
+  const editAltTexts: typeof setAltEdits = (update) => {
     if (savingRef.current) return;
-    setAltTexts(update);
+    setAltEdits(update);
     notifyFormDraftChange(rootRef.current);
   };
 

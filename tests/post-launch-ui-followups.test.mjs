@@ -435,7 +435,8 @@ describe("post-launch UI follow-ups", () => {
     assert.doesNotMatch(grid, /onReplace/);
     assert.doesNotMatch(grid, /onSaveAltTexts/);
     // Alt-text merge keeps in-progress local edits per existing photo id.
-    assert.match(grid, /next\[p\.id\] = prev\[p\.id\] \?\? p\.altText/);
+    assert.match(grid, /const altTexts = \{[\s\S]*?p\.altText \?\? ""[\s\S]*?\.\.\.altEdits,/);
+    assert.match(grid, /Object\.hasOwn\(prev, p\.id\).*next\[p\.id\] = prev\[p\.id\]/);
     assert.match(docs, /Do not reintroduce immediate server actions for reorder\/delete\/re-crop\/alt\s+text\./);
     assert.match(docs, /There is no separate "Save alt texts"\s+server action on the edit page\./);
     assert.doesNotMatch(docs, /Inline alt text editing per photo with "Save alt texts" button/);
