@@ -475,3 +475,31 @@ for (const [script, display, lookup] of [
     assert.equal(render().map.highlightedId, ids[0]);
   });
 }
+
+for (const [typed, stored] of [
+  ["Ｏａｋ ＆ Ｉｒｏｎ", "Oak & Iron"],
+  ["Oﬃce Woodworks", "Office Woodworks"],
+]) {
+  test("map finds the stored shop spelling from " + typed, () => {
+    const { render, ids, points } = fixture();
+    Object.assign(points[0], { name: stored, city: "San José", state: "CA" });
+    Object.assign(points[1], { name: "Oak Anderson Iron", privateName: stored, tagline: stored });
+    const search = value => {
+      render().input.onChange({ currentTarget: { value } });
+      const next = render();
+      assert.equal(next.input.value, value);
+      assert.equal(next.map.points, points);
+      assert.equal(next.map.fitRequest, null);
+      return next.cards.map(card => card.props.point.id);
+    };
+    assert.deepEqual(search(stored), [ids[0]]);
+    assert.deepEqual(search(typed), [ids[0]]);
+    assert.deepEqual(search(typed + " san jose ＣＡ"), [ids[0]]);
+    assert.deepEqual(search(typed + " OR"), []);
+    render().map.onVisiblePointsChange(ids.slice(1));
+    assert.deepEqual(search(typed), []);
+    assert.equal(render().label, "No matches in view");
+    render().show.onClick();
+    assert.deepEqual(render().map.fitRequest, [points[0]]);
+  });
+}
