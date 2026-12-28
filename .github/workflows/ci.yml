@@ -144,6 +144,7 @@ jobs:
         run: |
           set -euo pipefail
           mv prisma/migrations/20261229010000_prepare_order_maker_fee "$RUNNER_TEMP/order-maker-fee"
+          echo "ORDER_MAKER_FEE_MIGRATION_PATH=$RUNNER_TEMP/order-maker-fee/migration.sql" >> "$GITHUB_ENV"
           mv prisma/migrations/20261222010000_prepare_admin_seller_timeline \
             "$RUNNER_TEMP/admin-seller-timeline"
           echo "ADMIN_SELLER_TIMELINE_MIGRATION_PATH=$RUNNER_TEMP/admin-seller-timeline/migration.sql" >> "$GITHUB_ENV"
@@ -7395,6 +7396,7 @@ jobs:
           mv "$RUNNER_TEMP/usability-read-projections" \
             prisma/migrations/20261212010000_prepare_usability_read_projections
           mv "$RUNNER_TEMP/order-maker-fee" prisma/migrations/20261229010000_prepare_order_maker_fee
+          echo "ORDER_MAKER_FEE_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore private message attachments after historical release guards
         shell: bash
         run: |

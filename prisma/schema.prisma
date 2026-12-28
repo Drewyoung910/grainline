@@ -999,9 +999,6 @@ model OrderSellerPayoutAttempt {
   @@index([status, updatedAt])
 }
 
-// Private immutable evidence for manual classification of ambiguous
-// generation-fenced Order refunds. The table is FORCE RLS with no policies;
-// ordinary runtime access exists only through the fixed ADMIN operations.
 // Stripe card and tax cost passed on to the maker, one row per paid order.
 // FORCE RLS without policies. Access only through fixed operations.
 model OrderMakerFee {
@@ -1023,6 +1020,9 @@ model OrderMakerFee {
   @@index([status, nextAttemptAt])
 }
 
+// Private immutable evidence for manual classification of ambiguous
+// generation-fenced Order refunds. The table is FORCE RLS with no policies;
+// ordinary runtime access exists only through the fixed ADMIN operations.
 model OrderRefundReconciliation {
   id                     String        @id
   orderId                String
