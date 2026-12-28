@@ -114,3 +114,68 @@ test("deadline warnings cover the final 24 hours on open work only", async t => 
   assert.match(cards[2], /2026-12-18T00:00:00.000Z.*UTC/);
   assert.match(cards[3], /Internal follow-up/);
 });
+
+async function ticketCards(role) {
+  const suffix = "feed1234";
+  const ids = ["11111111-1111-4111-8111-1111", "22222222-2222-4222-8222-2222"].map(id => id + suffix);
+  const intake = {
+    id: ids[0], kind: "SUPPORT", status: "OPEN", topic: "other", email: "staff-fixture@example.test",
+    message: "Synthetic request", createdAt: new Date(0), slaDueAt: new Date(1),
+  };
+  const recent = { ...intake, id: ids[1], status: "CLOSED", kind: "DATA_REQUEST", topic: "provider-deletion" };
+  const reads = [];
+  const Page = loadWithStubs("src/app/admin/support/page.tsx", {
+    "next/link": { default: ({ href, children }) => React.createElement("a", { href }, children) },
+    "@/lib/adminPageAccess": { requireAdminPageAccess: async () => role ? { id: "staff", role } : null },
+    "@/components/AdminPinGate": { default: () => "Staff access required" },
+    "@/components/admin/AdminEmailForm": loadWithStubs("src/components/admin/AdminEmailForm.tsx"),
+    "@/lib/queryParams": loadWithStubs("src/lib/queryParams.ts"),
+    "@/lib/supportRequest": loadWithStubs("src/lib/supportRequest.ts"),
+    "@/lib/emailAddressNormalization": loadWithStubs("src/lib/emailAddressNormalization.ts"),
+    "@/lib/userStaffAccess": {
+      userStaffAdminLabels: async () => { reads.push("labels"); return []; },
+      userStaffEmailRecipient: async () => { reads.push("recipient"); return null; },
+    },
+    "@/lib/supportRequestAccess": {
+      readSupportRequestStaffState: async (...args) => {
+        reads.push(args);
+        return { activeCount: 51, active: [intake], recent: [recent] };
+      },
+    },
+  }).default;
+  const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ page: "2" }) }));
+  return { html, ids, reads, suffix };
+}
+
+for (const role of ["EMPLOYEE", "ADMIN"]) {
+  test(role + " can distinguish matching ticket suffixes without opening Reply", async () => {
+    const { html, ids, reads, suffix } = await ticketCards(role);
+    assert.deepEqual(reads, [["staff", 2, 50, 20], "labels", ...(role === "ADMIN" ? ["recipient"] : [])]);
+    assert.match(html, /Page 2 of 2/);
+    assert.match(html, /Older ones are kept but not listed here/);
+    const cards = html.match(/<article [\s\S]*?<\/article>/g) ?? [];
+    assert.equal(cards.length, 2);
+    assert.match(cards[0], />Reply<\/button>/);
+    assert.doesNotMatch(cards[1], />Reply<\/button>/);
+    assert.equal(html.includes("Find user"), role === "ADMIN");
+    for (const [i, card] of cards.entries()) {
+      assert.ok(card.includes('title="' + ids[i] + '"'));
+      assert.ok(card.includes("#" + suffix));
+      assert.ok(!card.includes(ids[1 - i]));
+      const matches = card.match(/<details\b[^>]*>[\s\S]*?<\/details>/g) ?? [];
+      assert.equal(matches.length, 1, "one native ticket disclosure per loaded card");
+      const [disclosure] = matches;
+      assert.doesNotMatch(disclosure, /<details[^>]*\bopen\b|<a\b|<form|<button/);
+      assert.match(disclosure, /<summary[^>]*>#feed1234 · Full ticket ID<\/summary>/);
+      assert.match(disclosure, /min-w-0 max-w-full/);
+      assert.match(disclosure, /select-all break-all/);
+      assert.ok(disclosure.includes(">" + ids[i] + "</span>"));
+    }
+  });
+}
+
+test("the staff PIN gate withholds ticket references before queue reads", async () => {
+  const { html, reads } = await ticketCards(null);
+  assert.deepEqual(reads, []);
+  assert.equal(html, "Staff access required");
+});
