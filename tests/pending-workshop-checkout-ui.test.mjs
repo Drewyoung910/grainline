@@ -1686,6 +1686,30 @@ for (const denied of [401, 403, 409]) {
   }
 }
 
+test("checking a recent receipt leaves the unverified cart available for status checks", async t => {
+  const f = await cartPayment(t, [], [], null, undefined, "buyer", () => response({
+    clientSecrets: [], completedSessionIds: ["cs_prior"], processingSessions: [],
+    checkoutSource: "history", shippingAddress: null,
+  }));
+  f.changeStep("");
+  const recent = () => f.view().find(n => n.props?.href ===
+    "/checkout/success?session_id=cs_prior&session_ids=cs_prior")?.props;
+  assert.equal(recent().target, "_blank");
+  assert.equal(recent().rel, "noopener noreferrer");
+  assert.equal(recent().replace, undefined);
+  assert.equal(recent().prefetch, false);
+  assert.match(recent().children, /opens in a new tab/);
+  assert.ok(f.button("Return to cart"));
+  assert.equal(f.panel(), undefined);
+  f.button("Check payment status").onClick();
+  await flush();
+  assert.ok(recent());
+  assert.deepEqual(f.paths, ["/cart"]);
+  assert.equal(f.panel(), undefined);
+  assert.deepEqual(f.fetchMock.mock.calls.map(({ arguments: [url, init] }) => [init.method ?? "GET", url]).sort(),
+    [["GET", "/api/cart"], ["GET", "/api/cart/checkout/resume"], ["GET", "/api/cart/checkout/resume"]]);
+});
+
 for (const paid of [true, false]) {
   test("a late status lookup keeps its own recovery after restored cart access, paid = " + paid, async t => {
     const channel = { close() {} };
