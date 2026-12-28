@@ -254,6 +254,31 @@ function visiblePagePhrases() {
   return null;
 }
 
+// Keep the first readable spelling in server order. A second number form
+// keeps its place only when it costs no other product family a slot.
+function recommendedLabels(labels: string[]): string[] {
+  const limit = 8;
+  const unique = new Map<string, string>();
+  for (const label of labels) {
+    const text = humanizeSearchTag(label);
+    const key = text.normalize("NFC").toLowerCase();
+    if (key && !unique.has(key)) unique.set(key, text);
+  }
+  const tags = [...unique.values()];
+  if (tags.length <= limit) return tags;
+
+  const families = tags.map(menuPhraseFamily);
+  const remaining = new Set(families);
+  const shown: string[] = [];
+  for (const [i, family] of families.entries()) {
+    const first = remaining.delete(family);
+    if (!first && remaining.size >= limit - shown.length) continue;
+    shown.push(tags[i]);
+    if (shown.length === limit) break;
+  }
+  return shown;
+}
+
 type SearchRecommendations = Readonly<{
   tags: string[];
   expiresAt: number;
@@ -475,11 +500,28 @@ export default function SearchBar({
   // The phone search is only ever created by a tap, so it reads the address
   // straight away. Learning it a moment later looked like a page change and
   // closed the suggestions as soon as they opened.
-  const [searchQuery, setSearchQuery] = React.useState(() =>
-    autoFocus && typeof window !== "undefined"
+  // The pathname can change before the listener reports the new query.
+  // Never treat a previous page's local q (such as Messages) as a Browse search.
+  const [reported, setReported] = React.useState(() => ({
+    pathname,
+    query: autoFocus && typeof window !== "undefined" && window.location.pathname === pathname
       ? new URLSearchParams(window.location.search).toString()
       : "",
-  );
+  }));
+  const setSearchQuery = React.useCallback((query: string) => {
+    setReported(previous => previous.pathname === pathname && previous.query === query
+      ? previous
+      : { pathname, query });
+  }, [pathname]);
+  const awaitingBrowse = pathname === "/browse" && reported.pathname !== pathname;
+  React.useEffect(() => {
+    // During a route change the query listener may still be suspended. After
+    // commit, use the current Browse address so typing and Clear work at once.
+    if (awaitingBrowse && window.location.pathname === pathname) {
+      setSearchQuery(new URLSearchParams(window.location.search).toString());
+    }
+  }, [awaitingBrowse, pathname, setSearchQuery]);
+  const searchQuery = reported.pathname === pathname ? reported.query : "";
   const searchParams = React.useMemo(() => new URLSearchParams(searchQuery), [searchQuery]);
   const reactId = React.useId();
   const searchInputId = `${reactId}-site-search-input`;
@@ -614,7 +656,7 @@ export default function SearchBar({
   // can't reappear over the new page. On Browse, a shopper can already be
   // typing the next search when the previous one reaches the address bar.
   const editedRef = React.useRef(false);
-  const ownNavigationRef = React.useRef<{ key: string; keepInput: boolean } | null>(null);
+  const ownNavigationRef = React.useRef<{ key: string; keepInput: boolean; href: string } | null>(null);
   const routeKey = `${pathname}?${searchParams.toString()}`;
   const lastRouteKeyRef = React.useRef(routeKey);
   React.useEffect(() => {
@@ -748,6 +790,7 @@ export default function SearchBar({
   // Refetch suggestions after the viewer’s block list changes.
   React.useEffect(() => {
     function onBlocksChanged() {
+      if (ownNavigationRef.current?.keepInput === false) ownNavigationRef.current = null;
       cancelSuggestions();
       resetSharedSearchRecommendations();
       popularLoadIdRef.current += 1;
@@ -778,7 +821,8 @@ export default function SearchBar({
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
     editedRef.current = true;
-    if (ownNavigationRef.current) ownNavigationRef.current.keepInput = true;
+    if (pathname !== "/browse") ownNavigationRef.current = null;
+    else if (ownNavigationRef.current) ownNavigationRef.current.keepInput = true;
     const v = e.target.value.slice(0, MAX_SEARCH_QUERY_LENGTH);
     const q = normalizeSearchQuery(v);
     setValue(v);
@@ -859,11 +903,11 @@ export default function SearchBar({
   }
 
   const visiblePopularTags = React.useMemo(
-    () => popularSearchPresentation({
+    () => recommendedLabels(popularSearchPresentation({
       loaded: popularLoaded,
-      tags: popularTags.slice(0, 8),
+      tags: popularTags,
       fallback: FALLBACK_POPULAR_SEARCHES,
-    }),
+    })),
     [popularLoaded, popularTags],
   );
   const completions = React.useMemo(() => {
@@ -1058,7 +1102,7 @@ export default function SearchBar({
       setActiveIndex(options.length - 1);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      chooseOption(activeOption);
+      if (!e.repeat) chooseOption(activeOption);
     }
   }
 
@@ -1070,7 +1114,12 @@ export default function SearchBar({
   function pushBrowse(href: string, keepInput = false) {
     const target = new URL(href, "https://browse.invalid");
     const key = `${target.pathname}?${target.searchParams.toString()}`;
-    ownNavigationRef.current = pathname === "/browse" && key !== routeKey ? { key, keepInput } : null;
+    ownNavigationRef.current = { key, keepInput, href };
+    // Selecting the current address produces no new query report.
+    if (key === routeKey && !keepInput) {
+      editedRef.current = false;
+      setValue(target.searchParams.get("q") ?? "");
+    }
     router.push(href);
   }
 
@@ -1126,6 +1175,8 @@ export default function SearchBar({
   }
 
   function chooseOption(option: SearchOption | null) {
+    // The temporary blank field must not submit a new, unfiltered Browse request.
+    if (!option && awaitingBrowse && !editedRef.current) return;
     if (option?.kind !== "clearRecent") {
       if (!confirmDraftNavigation()) return;
       // The destination may have no q or already be the current URL.
@@ -1136,6 +1187,13 @@ export default function SearchBar({
       // A fresh edit, even back to those words, still starts a new header search.
       // Clear leaves the search panel open. Its empty value can arrive before the URL.
       const pending = ownNavigationRef.current;
+      // A retry before the URL changes must use the chosen filters, even
+      // if no navigation ever finishes. Editing or Clear retires the retry.
+      if (pending && !pending.keepInput) {
+        closeDropdown();
+        router.push(pending.href);
+        return;
+      }
       const unchanged = pending ? pending.keepInput && !value : value === (searchParams.get("q") ?? "");
       if (pathname === "/browse" && unchanged && !editedRef.current
         && ["min", "max", "type", "ships", "rating", "category", "tag", "lat", "lng",

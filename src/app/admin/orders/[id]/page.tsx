@@ -10,7 +10,7 @@ import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
-import { caseResolutionLabel } from "@/lib/caseLabels";
+import { caseResolutionLabel, caseStatusLabel } from "@/lib/caseLabels";
 import { orderPaymentEventTypeLabel } from "@/lib/orderPaymentEventLabels";
 import { getVisibleCaseByOrderId } from "@/lib/caseReadAuthority";
 import { staffOrderPaymentTimeline } from "@/lib/orderPaymentEventReadAuthority";
@@ -128,7 +128,7 @@ export default async function AdminOrderDetailPage({
             {order.fulfillmentMethod && ` · ${order.fulfillmentMethod}`}
             {caseRecord && (
               <Link className="ml-2 underline" href={`/admin/cases/${encodeURIComponent(caseRecord.id)}${origin}`}>
-                View Case
+                View Case ({caseStatusLabel(caseRecord.status)})
               </Link>
             )}
           </p>
@@ -475,6 +475,17 @@ export default async function AdminOrderDetailPage({
 
       {/* Review note */}
       <Section title="Review Notes">
+        {order.reviewNote && (
+          order.labelClawbackStatus === "RETRY_PENDING"
+          || order.labelClawbackStatus === "RETRYING"
+          || order.labelClawbackStatus === "MANUAL_REVIEW"
+          || order.labelClawbackStatus === "REVERSED"
+        ) && (
+          <p className="mb-2 text-sm text-neutral-700">
+            {order.labelClawbackStatus === "REVERSED" && "Grainline records a transfer reversal for the label cost. "}
+            Earlier retry instructions do not authorize a label deduction.
+          </p>
+        )}
         {order.reviewNote ? (
           <pre className="whitespace-pre-wrap font-mono text-xs text-neutral-700 bg-neutral-50 rounded p-3 border border-neutral-100">
             {order.reviewNote}

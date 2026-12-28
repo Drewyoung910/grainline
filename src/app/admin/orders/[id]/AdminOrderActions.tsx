@@ -142,7 +142,18 @@ export default function AdminOrderActions({
 
       {reviewNeeded && !canMarkReviewed && (
         <p className="text-sm text-amber-900">
-          This review must stay open while the shipping label cost is unresolved.
+          {labelClawbackStatus === "MANUAL_REVIEW" ? (
+            <>
+              Shipping label cost needs manual review. Match any transfer reversal to the exact label purchase.
+              The order and amount alone cannot prove a match. This page cannot settle the deduction.
+            </>
+          ) : (
+            <>
+              Shipping label cost is unresolved.{" "}
+              {labelClawbackStatus === "RETRY_PENDING" ? "Grainline has marked the deduction for retry." : "The deduction is marked in progress."}
+            </>
+          )}{" "}
+          Keep this review open. Do not start a separate deduction.
         </p>
       )}
       {reviewNeeded && canMarkReviewed && (

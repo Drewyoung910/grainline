@@ -103,7 +103,7 @@ export async function PATCH(
     return privateJson({ error: "Not found" }, { status: HTTP_STATUS.NOT_FOUND });
   }
   if (r.sellerReplyAt) {
-    return privateJson({ error: "Locked: seller has replied" }, { status: HTTP_STATUS.FORBIDDEN });
+    return privateJson({ error: "Locked: seller has replied", code: "REVIEW_REPLY_LOCKED" }, { status: HTTP_STATUS.FORBIDDEN });
   }
   const days = (Date.now() - new Date(r.createdAt).getTime()) / (1000 * 60 * 60 * 24);
   if (days > 90) {

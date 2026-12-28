@@ -1,7 +1,7 @@
 // src/app/dashboard/listings/new/page.tsx
 import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { ensureSeller, existingSellerForEdit } from "@/lib/ensureSeller";
@@ -22,6 +22,7 @@ import ListingDeliveryHint from "@/components/ListingDeliveryHint";
 import { ListingStatus } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
 import { publicListingPath } from "@/lib/publicPaths";
+import { savedListingText } from "@/lib/listingEditState";
 import { listingCreationPhotos } from "@/lib/listingPhotoInput";
 import {
   listingDimensions,
@@ -56,6 +57,7 @@ import {
   createListingOwner,
   listingOwnerActionState,
   listingOwnerAiReviewContext,
+  listingOwnerEditor,
 } from "@/lib/listingOwnerAccess";
 import type { Metadata } from "next";
 
@@ -421,15 +423,36 @@ async function createListing(displayedSellerId: string, _prevState: unknown, for
   redirect(`${publicListingPath(created.id, created.title)}?preview=1`);
 }
 
+async function newListingContext(userId: string, params: Record<string, string | string[]>) {
+  const { copyText, fromShop } = params;
+  if (copyText === undefined && fromShop === undefined) {
+    return { seller: (await ensureSeller()).seller, text: null };
+  }
+
+  // A stale copy link must never create a shop for another signed-in account.
+  if (typeof copyText !== "string" || !copyText || typeof fromShop !== "string" || !fromShop) notFound();
+  const seller = await existingSellerForEdit(userId, fromShop);
+  if (!seller) notFound();
+  const source = await listingOwnerEditor(seller.userId, copyText);
+  if (!source || source.id !== copyText || source.sellerId !== seller.id) notFound();
+  const text = savedListingText(source);
+  if (!text) notFound();
+  return { seller, text };
+}
+
 export default async function NewListingPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[]>>;
 }) {
+  const sp = await searchParams;
   const { userId } = await auth();
-  if (!userId) redirect("/sign-in?redirect_url=/dashboard/listings/new");
+  if (!userId) {
+    if (sp.copyText !== undefined || sp.fromShop !== undefined) notFound();
+    redirect("/sign-in?redirect_url=/dashboard/listings/new");
+  }
 
-  const { seller } = await ensureSeller();
+  const { seller, text } = await newListingContext(userId, sp);
   const chargesEnabled = seller.chargesEnabled;
   const vacationMode = seller.vacationMode;
   const publishBlockedMessage = !chargesEnabled
@@ -438,7 +461,6 @@ export default async function NewListingPage({
       ? PUBLISH_REQUIRES_ACTIVE_SHOP_MESSAGE
       : undefined;
 
-  const sp = await searchParams;
   const errorMessage = sp.error === "stripe"
     ? PUBLISH_REQUIRES_STRIPE_MESSAGE
     : null;
@@ -462,15 +484,22 @@ export default async function NewListingPage({
 
       <h1 className="font-display page-title mb-6">Create a listing</h1>
 
+      {text && (
+        <p className="mb-4 text-sm text-neutral-700">
+          Only the saved title, description and search description were copied.
+          Review the text, add new photos and set the price, options and delivery details before saving.
+        </p>
+      )}
+
       <ActionForm
-        key={seller.id}
+        key={text ? JSON.stringify([seller.id, sp.copyText]) : seller.id}
         action={createListing.bind(null, seller.id)}
         className="space-y-4"
         preventEnterSubmit preserveOnError warnOnUnsavedChanges
       >
         <div>
           <label htmlFor="listing-title" className="block text-sm font-medium text-neutral-700 mb-1">Title</label>
-          <InputCharCounter id="listing-title" name="title" maxLength={100} required />
+          <InputCharCounter id="listing-title" name="title" maxLength={100} defaultValue={text?.title} required />
         </div>
 
         <div>
@@ -493,6 +522,7 @@ export default async function NewListingPage({
           <CharCounter
             id="listing-description"
             name="description"
+            defaultValue={text?.description}
             maxLength={2000}
             rows={6}
             placeholder="Materials, dimensions, technique, the story behind it"
@@ -544,6 +574,7 @@ export default async function NewListingPage({
           <CharCounter
             id="listing-meta-description"
             name="metaDescription"
+            defaultValue={text?.metaDescription}
             maxLength={160}
             rows={2}
             placeholder="Briefly describe your piece for Google search results (160 chars max)"

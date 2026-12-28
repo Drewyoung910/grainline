@@ -56,7 +56,7 @@ function renderedValue(props) {
 
 test("the phone search starts with the page's query, so learning it later can't close the panel", () => {
   const previous = globalThis.window;
-  globalThis.window = { location: { search: "?q=walnut&category=FURNITURE" } };
+  globalThis.window = { location: { pathname: "/browse", search: "?q=walnut&category=FURNITURE" } };
   try {
     assert.equal(renderedValue({ autoFocus: true }), "walnut");
     // The desktop box is in the server HTML, which has no query string, so its
@@ -70,4 +70,15 @@ test("the phone search starts with the page's query, so learning it later can't 
 
 test("the phone search still renders where there is no window", () => {
   assert.equal(renderedValue({ autoFocus: true }), "");
+});
+
+test("a phone search mounting for Browse never starts with another route's query", () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL("https://grainline.test/messages?q=inbox+words") };
+  try {
+    assert.equal(renderedValue({ autoFocus: true }), "");
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
 });

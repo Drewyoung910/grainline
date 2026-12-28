@@ -32,7 +32,7 @@ function fixture(t, { mobile = false, phonePopup = false, history = false, pathn
   const stored = new Map(), pending = [], pushed = [], urls = [];
   globalThis.window = Object.assign(new EventTarget(), {
     setTimeout, clearTimeout,
-    location: { search },
+    location: { pathname, search },
     localStorage: {
       getItem: key => stored.get(key) ?? null,
       setItem: (key, value) => stored.set(key, value),
@@ -140,10 +140,14 @@ function fixture(t, { mobile = false, phonePopup = false, history = false, pathn
     change(value) { input().onChange({ target: { value } }); render(); },
     key(key) { input().onKeyDown({ key, nativeEvent: {}, preventDefault() {} }); render(); },
     tick(ms) { t.mock.timers.tick(ms); render(); },
-    navigate(href, { popstate = false } = {}) {
-      window.location = new URL(href, "https://grainline.test");
-      pathname = window.location.pathname;
+    navigate(href, { popstate = false, pathOnly = false, address = href } = {}) {
+      window.location = new URL(address, "https://grainline.test");
+      const previousPath = pathname;
+      pathname = new URL(href, "https://grainline.test").pathname;
       if (popstate) window.dispatchEvent(new Event("popstate"));
+      // The listener's effect receives the callback from the incoming render.
+      if (pathOnly || pathname !== previousPath) render();
+      if (pathOnly) return;
       tree.find(node => node.type === "query-listener").props.onChange(window.location.searchParams.toString());
       render();
     },
@@ -156,6 +160,129 @@ function fixture(t, { mobile = false, phonePopup = false, history = false, pathn
     },
   };
 }
+
+for (const mobile of [false, true]) {
+  test("route-bound header keeps inbox terms out while Browse is pending on " + (mobile ? "phone" : "desktop"), t => {
+    const f = fixture(t, { mobile, pathname: "/messages" });
+    f.navigate("/messages?q=inbox+words");
+    assert.equal(f.input().value, "");
+    // usePathname sees the new page before the query listener's passive effect.
+    const target = "/browse?q=walnut+desk&max=50&type=IN_STOCK";
+    f.navigate(target, { pathOnly: true, address: "/messages?q=inbox+words" });
+    assert.equal(f.input().value, "");
+    if (mobile) f.role("search")[0].onSubmit({ preventDefault() {} });
+    else f.key("Enter");
+    assert.deepEqual(f.pushed, [], "An unresolved Browse address keeps its filters");
+    f.navigate(target);
+    assert.equal(f.input().value, "walnut desk");
+    f.key("Enter");
+    assert.deepEqual(f.pushed, []);
+    assert.deepEqual(recent.loadRecentSearches(), []);
+  });
+}
+
+for (const mobile of [false, true]) {
+  test("route-bound header Clear preserves filters before the query listener reports on " + (mobile ? "phone" : "desktop"), t => {
+    const f = fixture(t, { mobile, pathname: "/messages" });
+    f.navigate("/messages?q=inbox+words");
+    const target = "/browse?q=walnut+desk&max=50&type=IN_STOCK&page=3";
+    f.navigate(target, { pathOnly: true });
+    f.change("oak");
+    f.clear();
+    f.navigate(target);
+    assert.equal(f.input().value, "");
+    assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK"]);
+    f.navigate(f.pushed[0]);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK"]);
+    assert.deepEqual(recent.loadRecentSearches(), []);
+  });
+}
+
+test("route-bound header cannot replay pending inbox text as a marketplace search", t => {
+  const f = fixture(t, { pathname: "/messages" });
+  f.navigate("/messages?q=inbox+words");
+  f.navigate("/browse", { pathOnly: true });
+  f.key("Enter");
+  assert.ok(f.pushed.every(href => !new URL(href, "https://browse.invalid").searchParams.has("q")), f.pushed.join(","));
+  assert.deepEqual(recent.loadRecentSearches(), []);
+});
+
+test("route-bound header still accepts an intentional edit before the new query arrives", t => {
+  const f = fixture(t, { pathname: "/messages" });
+  f.navigate("/messages?q=inbox+words");
+  f.navigate("/browse?q=desk&max=50", { pathOnly: true });
+  f.change("lamp");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=lamp"]);
+});
+
+for (const mobile of [false, true]) {
+  test("route-bound header keeps a newer edit for the arrival it belongs to on " + (mobile ? "phone" : "desktop"), t => {
+    const f = fixture(t, { mobile, pathname: "/messages" });
+    f.navigate("/messages?q=inbox+words");
+    const target = "/browse?q=walnut+desk&max=50&type=IN_STOCK";
+    f.navigate(target, { pathOnly: true });
+    f.change("oak bowl under $24 in stock");
+    f.navigate(target);
+    assert.equal(f.input().value, "oak bowl under $24 in stock");
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?max=24&type=IN_STOCK&q=oak+bowl"]);
+    f.navigate("/browse?q=bench");
+    assert.equal(f.input().value, "bench");
+  });
+}
+
+for (const address of ["/browse?type=IN_STOCK&max=50", "/browse?q=desk&max=50"]) {
+  test("route-bound header preserves an intentional fresh search while receiving " + address, t => {
+    const f = fixture(t, { pathname: "/messages" });
+    f.navigate(address, { pathOnly: true });
+    f.change("desk");
+    f.navigate(address);
+    assert.equal(f.input().value, "desk");
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=desk"]);
+  });
+}
+
+for (const popstate of [true, false]) {
+  test("route-bound header lets " + (popstate ? "history" : "another destination") + " replace a transient edit", t => {
+    const f = fixture(t, { pathname: "/messages" });
+    f.navigate("/messages?q=inbox+words");
+    const target = "/browse?q=walnut+desk&max=50";
+    // First the route renders. Only the history event supplies the new address.
+    f.navigate(target, { pathOnly: true, address: "/messages?q=inbox+words" });
+    f.change("lamp");
+    f.navigate(popstate ? target : "/browse?q=bench", { popstate });
+    assert.equal(f.input().value, popstate ? "walnut desk" : "bench");
+  });
+}
+
+test("route-bound header keeps edits at the same URL and restores different Back and Forward destinations", t => {
+  const f = fixture(t, { pathname: "/messages" });
+  f.navigate("/messages?q=inbox+words");
+  const target = "/browse?q=walnut+desk&max=50";
+  f.navigate(target, { pathOnly: true });
+  assert.equal(f.input().value, "walnut desk");
+  f.change("lamp");
+  f.navigate(target, { popstate: true });
+  assert.equal(f.input().value, "lamp");
+  f.navigate("/browse?q=birch&max=75", { popstate: true });
+  assert.equal(f.input().value, "birch");
+  f.navigate(target, { popstate: true });
+  assert.equal(f.input().value, "walnut desk");
+});
+
+test("route-bound header accepts identical query strings from different pages", t => {
+  const f = fixture(t, { pathname: "/messages" });
+  f.navigate("/messages?q=oak");
+  f.navigate("/browse?q=oak", { pathOnly: true, address: "/messages?q=oak" });
+  assert.equal(f.input().value, "");
+  f.navigate("/browse?q=oak");
+  assert.equal(f.input().value, "oak");
+  f.navigate("/messages", { pathOnly: true });
+  assert.equal(f.input().value, "");
+});
 
 const matches = { items: [{ type: "search", label: "desk", href: "/browse?q=desk" }] };
 for (const action of ["enter", "submit", "smart", "pointer"]) {
@@ -2596,5 +2723,193 @@ for (const mobile of [false, true]) {
     f.navigate(f.pushed[2]);
     f.change("walnut bowl"); submit(f);
     assert.deepEqual(f.pushed.slice(2), ["/browse?max=20&q=oak+table", "/browse?q=walnut%20bowl"]);
+  });
+}
+
+for (const mobile of [false, true]) {
+  test("empty recommendations reserve room for distinct supplied products on " + (mobile ? "phone" : "desktop"), async t => {
+    const tags = ["walnut-desks", "walnut-desk", "oak-shelf", "oak-shelves", "mug", "mugs",
+      "bookcase", "bookcases", "walnut-table", "clock", "chair", "tray", "wallet"];
+    const f = fixture(t, { mobile, tags, pagePhrases: "walnut cabinet" });
+    await settleTags(f);
+    assert.deepEqual(menu(f).map(row => row.label), [
+      "walnut desks", "oak shelf", "mug", "bookcase", "walnut table", "clock", "chair", "tray",
+    ]);
+    assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+    if (mobile) {
+      touchRow(f, 4);
+      touchRow(f, 4, "onPointerUp");
+      mousePress(f, 4);
+      assert.deepEqual(f.pushed, ["/browse?q=walnut%20table"]);
+    } else {
+      f.key("End"); f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=tray"]);
+    }
+  });
+}
+
+test("empty recommendations keep the earliest repeats when fewer than eight families exist", async t => {
+  const f = fixture(t, { tags: ["desk", "desks", "bowl", "bowls", "shelf", "shelves", "walker", "walkers", "tray"] });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["desk", "desks", "bowl", "bowls", "shelf", "walker", "walkers", "tray"]);
+});
+
+test("sparse recommendations keep both spellings and leave priced phrase choices alone", async t => {
+  const f = fixture(t, { tags: ["wallets", "wallet", "oak-desk"], pagePhrases: "walnut desk" });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["wallets", "wallet", "oak desk"]);
+  f.change("Wal under $50 in stock");
+  const row = f.role("option").find(o => o["aria-label"] === "Search for walnut desk up to $50 in stock");
+  assert.ok(row);
+  row.children.props.onMouseDown({ preventDefault() {} });
+  assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+desk"]);
+});
+
+test("empty recommendations do not promote a separator-only tag into a spare slot", async t => {
+  const tags = ["desk", "desks", "bowl", "shelf", "chair", "bench", "tray", "table", "---", "clock"];
+  const f = fixture(t, { tags });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["desk", "bowl", "shelf", "chair", "bench", "tray", "table", "clock"]);
+});
+
+test("empty recommendations skip blank and repeated visible labels in a sparse list", async t => {
+  const tags = ["---", "Oak-Table", "oak--table", "-oak-table-", "bowl", "bowls"];
+  const f = fixture(t, { tags });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["Oak Table", "bowl", "bowls"]);
+  f.key("Home"); f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=Oak%20Table"]);
+});
+
+test("empty recommendations reserve a spare slot for a different spelling over an identical label", async t => {
+  const tags = ["oak-table", "oak--table", "desk", "desks", "shelf", "chair", "bench", "tray", "wallet", "---"];
+  const f = fixture(t, { tags, mobile: true });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), [
+    "oak table", "desk", "desks", "shelf", "chair", "bench", "tray", "wallet",
+  ]);
+});
+
+test("empty recommendations skip blank and repeated visible labels before allocating spare slots", async t => {
+  const tags = ["desk", "desks", "oak-table", "oak--table", "shelf", "chair", "bench", "tray", "clock", "---", "wallet"];
+  const f = fixture(t, { tags, mobile: true });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), [
+    "desk", "oak table", "shelf", "chair", "bench", "tray", "clock", "wallet",
+  ]);
+  f.change("W");
+  assert.deepEqual(menu(f).map(row => row.label), ["W", "wallet"]);
+  assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+});
+
+test("empty recommendations skip blank labels without turning unrelated words into suggestions", async t => {
+  const f = fixture(t, { tags: ["---", "-", "--"] });
+  await settleTags(f);
+  assert.deepEqual(menu(f), []);
+  f.change("W");
+  assert.deepEqual(menu(f).map(row => row.label), ["W"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=W"]);
+});
+
+for (const mobile of [false, true]) {
+  for (const choice of ["recent", "tag"]) {
+    for (const crowded of [false, true]) {
+      test(`same-label recent and recommendation: ${choice} on ${mobile ? "phone" : "keyboard"} (${crowded ? "crowded" : "sparse"})`, async t => {
+        const tags = crowded ? ["desk", "desks", "bowl", "bowls", "shelf", "chair", "bench", "tray", "oak-table"] : ["oak-table"];
+        const f = fixture(t, { mobile, tags });
+        await settleTags(f);
+        const term = "oak table";
+        const filtered = "/browse?category=FURNITURE&q=oak+table";
+        f.change(term);
+        mousePress(f, menu(f).findIndex(row => row.kind === "smart"));
+        assert.deepEqual(f.pushed, [filtered]);
+        f.tick(150);
+        f.navigate(filtered);
+        f.change("");
+        assert.deepEqual(recent.loadRecentSearches(), [{ term, href: filtered }]);
+
+        const rows = menu(f);
+        assert.deepEqual(rows.filter(row => row.label === term).map(row => [row.kind, row.section, row.href]), [
+          ["recent", "Recent", filtered], ["tag", "Recommended searches", undefined],
+        ]);
+        assert.equal(f.role("option").at(-1)["aria-label"], "Search for oak table");
+        const index = choice === "recent" ? 0 : rows.length - 1;
+        if (mobile) {
+          touchRow(f, index);
+          touchRow(f, index, "onPointerUp");
+          mousePress(f, index);
+        } else {
+          f.key(choice === "recent" ? "Home" : "End");
+          assert.equal(f.input()["aria-activedescendant"], f.role("option")[index].id);
+          f.key("Enter");
+        }
+        const href = choice === "recent" ? filtered : "/browse?q=oak%20table";
+        assert.deepEqual(f.pushed, [filtered, href]);
+        assert.deepEqual(recent.loadRecentSearches(), [{ term, href }]);
+      });
+    }
+  }
+}
+
+for (const source of ["browse", "home", "same"]) {
+  test("Retry chosen area with price and stock before a URL report from " + source, async t => {
+    const href = "/browse?max=400&type=IN_STOCK&q=No+knots+walnut+table&lat=0.12&lng=-0.24&radius=50&area=austin-tx";
+    const f = fixture(t, { pathname: source === "home" ? "/" : "/browse" });
+    if (source === "same") f.navigate(href);
+    f.change("No knots walnut table under $400 in stock near Austin");
+    f.tick(150);
+    await f.answer({ areas: [austin] });
+    f.key("ArrowUp"); f.key("Enter");
+    assert.deepEqual(f.pushed, [href]);
+    f.key("Enter");
+    f.tick(500); f.input().onFocus(); f.render();
+    f.role("search")[0].onSubmit({ preventDefault() {} }); f.render();
+    assert.deepEqual(f.pushed, [href, href, href]);
+    assert.deepEqual(recent.loadRecentSearches(), []);
+    f.navigate(href);
+    f.key("Enter");
+    assert.equal(f.pushed.at(-1), href);
+    if (source !== "same") assert.equal(f.pushed.length, 3);
+    assert.equal(f.input().value, "No knots walnut table");
+  });
+}
+
+test("Retry chosen destination ignores key auto-repeat and honors a new choice or edit", t => {
+  const f = fixture(t);
+  f.change(term); f.key("ArrowDown"); f.key("Enter");
+  f.input().onKeyDown({ key: "Enter", repeat: true, nativeEvent: {}, preventDefault() {} });
+  f.render();
+  assert.deepEqual(f.pushed, [plain]);
+  f.key("ArrowDown"); f.key("ArrowDown"); f.key("Enter");
+  assert.deepEqual(f.pushed, [plain, filtered]);
+  f.change("oak bowl under $25"); f.key("Enter");
+  assert.equal(f.pushed.at(-1), "/browse?max=25&q=oak+bowl");
+});
+
+for (const [row, target] of [["literal", plain], ["Smart", filtered]]) {
+  test("Retry chosen " + row + " destination until retyping", t => {
+    const f = fixture(t);
+    f.change(term); f.key("ArrowDown");
+    if (row === "Smart") f.key("ArrowDown");
+    f.key("Enter"); f.tick(500); f.key("Enter");
+    assert.deepEqual(f.pushed, [target, target]);
+    assert.deepEqual(recent.loadRecentSearches(), [{ term, href: target }]);
+    f.change(""); f.change(term); f.key("Enter");
+    assert.equal(f.pushed.at(-1), direct);
+  });
+}
+
+for (const action of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed", "Back", "Clear", "change"]) {
+  test("Retry chosen destination retires on " + action, t => {
+    const f = fixture(t, { pathname: "/" });
+    f.change(term); f.key("ArrowDown"); f.key("ArrowDown"); f.key("Enter");
+    if (action === "Clear") f.clear();
+    else if (action === "Back") f.navigate("/", { popstate: true });
+    else if (action === "change") f.change("oak bowl under $10");
+    else { window.dispatchEvent(new Event(action)); f.render(); }
+    f.key("Enter");
+    const expected = action === "Clear" ? "/browse" : action === "change" ? "/browse?max=10&q=oak+bowl" : direct;
+    assert.deepEqual(f.pushed, [filtered, expected]);
   });
 }

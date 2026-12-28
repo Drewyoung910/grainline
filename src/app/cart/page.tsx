@@ -526,7 +526,7 @@ async function rollbackCheckoutSessions(
 
 type RestoreFailure = { message: string; retry: AnonymousCartItem[]; review?: boolean };
 type CartError = string | RestoreFailure | { message: string; viewOrders: true };
-type CartReadFailure = "access" | "temporary";
+type CartReadFailure = "access" | "temporary" | "background";
 
 function CartPage({ viewerId }: { viewerId: string | null }) {
   const searchParams = useSearchParams();
@@ -606,22 +606,26 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     cartMessage?: string;
   } | null>(null);
   // Cart restoration and payment recovery can finish in either order.
-  // Reading or editing the cart cannot settle an earlier payment.
-  function setError(next: CartError | null, source?: "cart" | "access") {
+  // Neither a failed attempt nor an error reset settles a prior payment.
+  // A confirmed receipt takes over this page. Only an opened payment form
+  // can retire the reminder while the same buyer stays in this cart.
+  function setError(next: CartError | null, source?: "cart" | "access" | "opened") {
     if (next && typeof next === "object" && "viewOrders" in next) {
       setOrderReminder(next.message);
       return;
     }
-    setCartError(next);
-    if (!source) setOrderReminder(null);
+    // A parallel cart read may already have returned an access refusal.
+    if (source === "opened") setOrderReminder(null);
+    else setCartError(next);
   }
   const reviewingSavedItems = typeof cartError === "object" && !!cartError?.review;
   // Hide the warning until this viewer can read the cart again. A different
   // account gets a fresh CartPage, and stale lookups cannot set a reminder.
   const reminder = !viewerId || needsSignIn || cartReadFailure === "access" ? null : orderReminder;
   // Return to cart and Undo can clear a message without confirming the rows.
+  const retryableRead = cartReadFailure === "temporary" || cartReadFailure === "background";
   const retryRead = step === "review" && items.length > 0 && !loading && !needsSignIn
-    && !heldCheckout && cartReadFailure === "temporary";
+    && !heldCheckout && retryableRead;
   const error = cartError ?? (step === "shipping" ? rateReview?.message
     : retryRead ? "We couldn’t refresh your cart." : null);
   // Shipping rate selection per seller
@@ -794,6 +798,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setHeldCheckout(null);
       setClientSecrets(openSecrets);
       setCurrentPaymentIndex(0);
+      setError(null, "opened");
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
       return "payment";
@@ -848,7 +853,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       if (signal?.aborted) throw signal.reason;
       if (res.status === 401) {
         setClientSecrets([]);
-        setHeldCheckout(null);
+        // Hide the hold until the same buyer regains access. Keep an
+        // unresolved status, never a stale cancel or payment action.
+        const expected = expectedIds();
+        setHeldCheckout(heldCheckout?.processing || heldCheckout?.unverified
+          ? heldCheckout
+          : expected.length ? { sellerIds: [], sessionIds: [], unverified: true, reviewSessionIds: expected } : null);
         setStep("review");
         setNeedsSignIn(true);
         router.replace("/cart", { scroll: false });
@@ -987,6 +997,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setClientSecrets(resumedSecrets);
       setCurrentPaymentIndex(0);
       setCompletedSessionIds(new Set(resumedCompletedIds));
+      setError(null, "opened");
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
       return "resumed";
@@ -1226,7 +1237,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
-  async function load(mode: "refresh" | "restore" | "discard" = "refresh", retry?: AnonymousCartItem[]) {
+  async function load(mode: "refresh" | "background" | "restore" | "discard" = "refresh", retry?: AnonymousCartItem[]) {
     if (!routeActiveRef.current) return;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
@@ -1237,13 +1248,20 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     setLoading(true);
     // Keep the saved-item choices mounted when another tab refreshes the cart.
     // The response will reconcile them against the latest cart.
-    if (mode !== "refresh" || !reviewingSavedItems) setError(null, "cart");
+    const refreshing = mode === "refresh" || mode === "background";
+    if (!refreshing || !reviewingSavedItems) setError(null, "cart");
     // Keep the last successful details during a passive refresh. A failed
     // read stays unconfirmed until its replacement actually succeeds.
     let failure: CartReadFailure | null = null;
     try {
       const anonymousItems = readAnonymousCartItems();
-      const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
+      // Bound each GET separately. Restoring saved items may take time
+      // between the first read and the confirmation of a partial write.
+      const readCart = () => fetch("/api/cart", {
+        headers: checkoutViewerHeaders(viewerId), cache: "no-store",
+        signal: checkoutSignal("standard"),
+      });
+      const res = await readCart();
       if (isStale()) return;
       if (res.status === 401) {
         setError(null, "access");
@@ -1254,12 +1272,19 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         setItems(cartItemsFromAnonymous(anonymousItems));
         return;
       }
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => null);
       if (isStale()) return;
       if (!res.ok) {
         if (res.status === 403 || res.status === 409) failure = "access";
+        // A completed background error cannot invalidate a separate, buyer-bound
+        // payment confirmation. Keep the rows stale for all cart operations.
+        else if (mode === "background" && viewerId && !needsSignIn && items.length > 0 &&
+          !pendingRestoreRef.current && (res.status === 429 || res.status >= 500)) {
+          failure = "background";
+        }
         throw new Error(data?.error || "Failed to load cart");
       }
+      if (!Array.isArray(data?.items)) throw new Error("We couldn’t confirm your cart. Try again.");
       // An HTTP error is not evidence that a guest signed in.
       setNeedsSignIn(false);
       applyCheckoutAvailability(data);
@@ -1335,7 +1360,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         pendingRestoreRef.current = previous
           ? (toRestore.length ? { ...previous, retry: toRestore } : null)
           : pending([], "");
-        if (mode === "refresh" || cleanupWarning || waiting.length || (previous?.review && !retry)) {
+        if (refreshing || cleanupWarning || waiting.length || (previous?.review && !retry)) {
           setError(pendingRestoreRef.current ?? cleanupWarning, "cart");
         }
       }
@@ -1357,7 +1382,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         const message = notice || "Saved cart items could not be restored right now.";
         const uncertain = mergeResult.retryableFailure ? reconcile(mergeResult.remainingItems, data.items, "before").missing : [];
         pendingRestoreRef.current = pending(uncertain, notice || (uncertain.length ? message : ""));
-        const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
+        const refreshed = await readCart();
         if (!refreshed.ok) {
           if ([401, 403, 409].includes(refreshed.status)) failure = "access";
           const data = await refreshed.json().catch(() => ({}));
@@ -1365,6 +1390,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         }
         const refreshedData = await refreshed.json();
         if (isStale()) return;
+        if (!Array.isArray(refreshedData?.items)) throw new Error("We couldn’t confirm your cart. Try again.");
         if (mergeResult.retryableFailure) {
           const { missing, confirmed } = reconcile(uncertain, refreshedData.items, "after");
           const verified = confirmed > 0 && confirmed === mergeResult.remainingItems.length
@@ -1385,7 +1411,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setItems(data.items || []);
     } catch (e) {
       if (isStale()) return;
-      const message = (e as Error).message || "Failed to load cart";
+      const message = e instanceof DOMException && e.name === "TimeoutError"
+        ? "The cart check timed out. Try again."
+        : (e as Error).message || "Failed to load cart";
       const remaining = pendingRestoreRef.current?.retry ?? retry;
       failure ??= "temporary";
       setError(remaining ? { ...pendingRestoreRef.current, message, retry: remaining } : message,
@@ -1393,7 +1421,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     } finally {
       if (!isStale()) {
         // A subsequent network error cannot confirm that access returned.
-        setCartReadFailure(previous => previous === "access" && failure === "temporary" ? previous : failure);
+        setCartReadFailure(previous => previous === "access" && failure ? previous : failure);
         setLoading(false);
         setHasLoadedCart(true);
       }
@@ -1422,7 +1450,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     channel.onmessage = (event) => {
       if (event.data?.type !== "cart:updated") return;
       const current = crossTabStateRef.current;
-      if (current.step === "review" && !current.busy) void current.load();
+      if (current.step === "review" && !current.busy) void current.load("background");
     };
     return () => channel.close();
   }, []);
@@ -1712,6 +1740,36 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
   if (hasPayment && loading) return <CartLoadingSkeleton />;
+  // An unresolved read, transport failure or failed initial load still blocks.
+  // Only the existing payment can continue after a failed background refresh.
+  if (hasPayment && cartReadFailure === "temporary") {
+    return (
+      <main className="mx-auto max-w-2xl space-y-4 p-4 sm:p-8">
+        <h1 className="font-display text-2xl font-semibold">We couldn’t check your cart</h1>
+        <p role="alert">Check your orders before paying again.</p>
+        {separateOrdersLink}
+        <div className="flex flex-wrap gap-3">
+          <button type="button" className="btn btn-primary" onClick={() => void load()}>
+            Check cart again
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => {
+            // Leave the sessions alone. A fresh status check must account
+            // for these forms before we offer another checkout.
+            setHeldCheckout({
+              sellerIds: [], sessionIds: [], unverified: true,
+              reviewSessionIds: clientSecrets.map(entry => entry.sessionId),
+            });
+            setClientSecrets([]);
+            setCurrentPaymentIndex(0);
+            setStep("review");
+            router.replace("/cart", { scroll: false });
+          }}>
+            Back to cart
+          </button>
+        </div>
+      </main>
+    );
+  }
 
   // While a reload, a quantity change or a removal is in flight, quantity
   // and Remove controls wait, so two updates (and their reloads) cannot race.
@@ -1790,18 +1848,28 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     </button>
   );
 
+  // An empty cart cannot tell us whether the other shop's payment finished.
+  const emptyPaymentHelp = viewerId && !needsSignIn && cartReadFailure !== "access" && !reminder &&
+    (hasPayment || heldCheckout?.recentReceipt || heldCheckout?.processing || heldCheckout?.unverified) && (
+      <>
+        <p role="status">Check your orders before paying again.</p>
+        {separateOrdersLink}
+      </>
+    );
+
   // A failed restore needs its own retry/discard actions, even for an empty cart.
   if (items.length === 0 && cartReadFailure && typeof error === "string") {
     return (
       <CartEmptyState
         title="We couldn't load your cart"
-        description="Your items are still saved. Check your connection and try again."
+        description="We couldn’t confirm what’s in your cart. Try again."
       >
         {reminder && (
           <p role="alert">
             {reminder} <Link href="/account/orders" prefetch={false} className="underline">View orders</Link>
           </p>
         )}
+        {emptyPaymentHelp}
         <button type="button" className="btn btn-primary" disabled={loading} onClick={() => void load("restore")}>
           Try again
         </button>
@@ -1813,6 +1881,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   if (items.length === 0 && !heldCheckout && !resumingCheckout && !error && !reminder) {
     return (
       <CartEmptyState>
+        {emptyPaymentHelp}
         <Link href="/browse" className="btn btn-primary">
           Browse the workshop
         </Link>
@@ -2182,10 +2251,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         />
         {heldCheckout && (
           <p className="mt-2 text-xs text-amber-700">
-            {heldCheckout.unverified
+            {heldCheckout.unverified || heldCheckout.processing
               ? "Check payment status before changing gift options."
-              : heldCheckout.processing
-              ? "Gift options can't be changed while payment is processing. Check payment status first."
               : "Cancel this checkout before changing gift options."}
           </p>
         )}
@@ -2309,6 +2376,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       setClientSecrets(secrets);
       setCurrentPaymentIndex(0);
+      setError(null, "opened");
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
@@ -2501,7 +2569,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
         >
-          {step === "review" && !heldCheckout && (reminder || (typeof error === "string" && items.length === 0)) && (
+          {!heldCheckout && (reminder || (step === "review" && typeof error === "string" && items.length === 0)) && (
             <Link href="/account/orders" prefetch={false} className="mr-2 underline">View orders</Link>
           )}
           {reminder}
@@ -2532,7 +2600,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               )}
             </>
           )}
-          {step === "review" && !heldCheckout && cartReadFailure === "temporary" && typeof error === "string" && (
+          {step === "review" && !heldCheckout && retryableRead && typeof error === "string" && (
             <button type="button" className="btn btn-secondary ml-2" disabled={cartBusy}
               onClick={() => void load()}>
               Try again
@@ -2563,7 +2631,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                   ? "We couldn’t verify every payment. Check your orders before paying again."
                   : heldCheckout.cleanupOnly
                   ? heldCheckout.processing
-                    ? "Your payment is still processing. Your pieces remain held while we wait for confirmation."
+                    ? "A payment was processing. Check its status before paying again."
                     : "Checkout cleanup needs another try before you can change this cart."
                   : "You have a checkout in progress. Your pieces are held for you until it finishes or expires."}
               </span>

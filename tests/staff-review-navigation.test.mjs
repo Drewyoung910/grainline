@@ -204,3 +204,45 @@ test("purchased postage guidance is only for the current staff decision", async 
     assert.doesNotMatch(html, /purchased shipping label|carrier void or external reconciliation/);
   }
 });
+
+for (const [status, sellerRefundId, sellerRefundAmountCents, labelStatus] of [
+  ["OPEN", "re_external", 1300, null],
+  ["UNDER_REVIEW", "re_prior", 1300, null],
+  ["UNDER_REVIEW", "re_partial", 300, "PURCHASED"],
+  ["OPEN", "external:evt_reference", null, "VOIDED"],
+]) {
+  test("staff see an existing refund reference before deciding " + status + " with " + sellerRefundId, async () => {
+    const origin = { casePage: "2", status };
+    const visibleCase = { ...record, status };
+    const original = { ...order, chargedTotalCents: 1300, labelStatus };
+    const detailOrder = { ...original, sellerRefundState: "RECORDED", sellerRefundId, sellerRefundAmountCents };
+    const current = await render("cases/[id]", origin, { visibleCase, detailOrder });
+    const decision = current.html.split("Resolve Case").at(-1);
+    assert.match(decision, /A refund reference is already on file\./);
+    assert.equal(decision.match(/target="_blank"/g)?.length, 1);
+    assert.ok(decision.includes('href="/admin/orders/order%3A1?casePage=2&amp;status=' + status +
+      '" target="_blank" rel="noopener noreferrer" data-prefetch="off">'));
+    assert.match(decision, labelStatus === "PURCHASED"
+      ? /Review the order for refund status and label records \(opens in a new tab\)/
+      : /Review refund details on the order \(opens in a new tab\)/);
+    assert.equal(decision.includes("purchased shipping label"), labelStatus === "PURCHASED");
+    assert.doesNotMatch(decision, /Check the order for refund status|fully refunded|refund issued|refund succeeded/i);
+    assert.ok(!current.html.includes(sellerRefundId));
+    const prior = await render("cases/[id]", origin, { visibleCase, detailOrder: original });
+    assert.deepEqual(current.panel, prior.panel);
+    assert.equal(current.panel.caseId, visibleCase.id);
+  });
+}
+
+test("saved refund guidance stays with the current staff decision and a recorded reference", async () => {
+  const paid = { ...order, sellerRefundState: "RECORDED", sellerRefundId: "re_prior" };
+  for (const [query, options] of [
+    [{}, { staff: null }], [{ caseBefore: "older" }, {}],
+    ...["RESOLVED", "CLOSED"].map(status => [{}, { visibleCase: { ...record, status } }]),
+    ...["NONE", "PROCESSING", "AMBIGUOUS", "RECORDED"].map(sellerRefundState =>
+      [{}, { detailOrder: { ...order, sellerRefundState, sellerRefundId: null } }]),
+  ]) {
+    const { html } = await render("cases/[id]", query, { detailOrder: paid, ...options });
+    assert.doesNotMatch(html, /refund reference is already on file|opens in a new tab|re_prior/);
+  }
+});
