@@ -500,7 +500,7 @@ export default async function ThreadPage({
             on mobile, contained on desktop. */}
         <header className="sticky top-0 z-10 shrink-0 border-b border-stone-200/70 bg-white/95 px-3 py-2.5 backdrop-blur-sm sm:px-5 sm:py-3">
           <div className="flex items-center gap-3 min-w-0">
-            <MessageThreadBackLink staffReview={isStaffReviewMode} />
+            <MessageThreadBackLink staffReview={isStaffReviewMode} composerFormId={messageComposerFormId} />
 
             {sellerProfileHref ? (
               <Link

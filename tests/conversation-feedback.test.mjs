@@ -761,6 +761,7 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     },
     "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { MESSAGE: "MESSAGE" } },
     "@/components/ActionForm": { default: "send-form" },
+    "@/components/MessageThreadBackLink": { default: "back-link" },
     "@/components/MessageComposer": { default: "message-composer" },
     "@/lib/sellerProfilePublicAccess": {
       sellerPublicProfile: async () => maker,
@@ -808,6 +809,7 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@/components/ConversationArchiveButton": { default: "archive-button", ThreadArchiveProvider: "archive-provider" },
   }).default;
   const tree = await Page({ params: Promise.resolve({ id: "thread" }), searchParams: Promise.resolve(search) });
+  state.back = nodes(tree).find(node => node.type === "back-link")?.props;
   state.composer = nodes(tree).find(node => node.type === "message-composer")?.props;
   const button = nodes(tree).find((node) => node.type === "archive-button");
   assert.ok(button, "thread exposes its protected archive and unarchive actions to the feedback control");
@@ -1490,4 +1492,51 @@ test("starting a conversation requires the account that reviewed the recipient a
   banned = false;
   await assert.rejects(submit, /redirect \/messages\/thread\?listing=table/);
   assert.deepEqual(calls, [["rate", "local-buyer"], ["start", "local-buyer", "maker", "table"]]);
+});
+
+test("Back to conversations asks before leaving a reply and keeps the current inbox destination", async t => {
+  const { state, formId } = await serverArchiveFixture();
+  const previous = { window: globalThis.window, document: globalThis.document };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  let dirty = false;
+  let leave = false;
+  const prompts = [];
+  globalThis.window = { confirm: message => { prompts.push(message); return leave; } };
+  globalThis.document = { getElementById: id => id === formId ? {
+    querySelector: selector => dirty && selector === "[data-unsent-reply]" ? {} : null,
+  } : null };
+  const search = new URLSearchParams({ workspace: "account" });
+  const Back = loadWithStubs(source("src/components/MessageThreadBackLink.tsx"), {
+    "react/jsx-runtime": jsx,
+    "next/navigation": { useSearchParams: () => search },
+    "next/link": { default: "link" },
+    "@/lib/messageInboxNavigation": navigation,
+  }).default;
+  function follow(props) {
+    const { href, onNavigate } = Back(props).props;
+    let cancelled = false;
+    onNavigate?.({ preventDefault() { cancelled = true; } });
+    return cancelled ? null : href;
+  }
+  assert.equal(follow(state.back), "/messages?workspace=account");
+  assert.equal(prompts.length, 0);
+  dirty = true;
+  assert.equal(follow(state.back), null, "cancel stays with the draft");
+  assert.match(prompts[0], /draft/i);
+  const inbox = "/messages?workspace=workshop&tab=sent&q=oak&before=1000&beforeId=oak";
+  search.set("returnTo", inbox);
+  leave = true;
+  assert.equal(follow(state.back), inbox);
+  assert.equal(prompts.length, 2);
+  assert.equal(follow({ ...state.back, staffReview: true }), "/admin/reports");
+  dirty = false;
+  assert.equal(follow(state.back), inbox);
+  assert.equal(prompts.length, 2);
+  assert.deepEqual(state.sends, []);
+  assert.deepEqual(state.writes, []);
 });
