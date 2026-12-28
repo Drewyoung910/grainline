@@ -913,6 +913,27 @@ for (const action of ["Enter", "literal", "Smart", "in Austin", "near Austin"]) 
   });
 }
 
+for (const action of ["Enter", "literal", "area"]) {
+  test("city with a hyphenated stock filter via " + action, async t => {
+    const f = fixture(t, { mobile: action === "area" });
+    const input = "oak cuttingboard under $500 in-stock in Austin";
+    f.change(input); f.tick(150);
+    await f.answer({ areas: [austin] });
+    if (action === "Enter") f.key("Enter");
+    else {
+      const index = menu(f).findIndex(row => row.kind === (action === "literal" ? "query" : "area"));
+      assert.ok(index >= 0, action);
+      f.role("option")[index].children.props.onMouseDown({ preventDefault() {} });
+    }
+    const filters = { max: "500", type: "IN_STOCK" };
+    const expected = action === "literal" ? { q: input }
+      : action === "Enter" ? { ...filters, q: "oak cuttingboard in Austin" }
+      : { ...filters, q: "oak cuttingboard", lat: "0.12", lng: "-0.24", radius: "50", area: austin.slug };
+    assert.equal(f.pushed.length, 1);
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://browse.invalid").searchParams), expected);
+  });
+}
+
 for (const [input, label, expected] of [
   ["walnut d under $50", "walnut desk up to $50", { max: "50" }],
   ["in stock walnut under $500", "walnut desk up to $500 in stock", { max: "500", type: "IN_STOCK" }],
