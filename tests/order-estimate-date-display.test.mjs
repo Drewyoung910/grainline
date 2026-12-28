@@ -76,6 +76,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
   };
   const LocalDate = loadWithStubs(source("src/components/LocalDate.tsx")).default;
   const Timeline = loadWithStubs(source("src/components/OrderTimeline.tsx"), {
+    "@/components/LocalDate": { default: LocalDate },
     "@/lib/money": money, "@/lib/deliveryEstimate": estimateModule,
   }).default;
   const actor = kind === "buyer" ? "buyer" : "maker";
@@ -518,10 +519,21 @@ for (const kind of ["buyer", "seller"]) {
     }
   });
 
+  test(`${kind}: timeline and detail agree across midnight on the server`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+    const result = await detail(kind, order({
+      shippedAt: new Date("2026-11-05T02:30:00Z"),
+      estimatedDeliveryDate: new Date("2026-11-10T02:30:00Z"),
+    }));
+    assert.match(result.timelineHtml, /<time dateTime="2026-11-05T02:30:00\.000Z">Nov 4, 2026, 8:30 PM<\/time>/);
+    assert.match(result.timelineHtml, /Estimated delivery: <time dateTime="2026-11-10T02:30:00\.000Z">Nov 9, 2026<\/time>/);
+    assert.match(result.html, /Estimated delivery(?: to buyer)?: <time dateTime="2026-11-10T02:30:00\.000Z">Nov 9, 2026, 8:30 PM<\/time>/);
+  });
+
   test(`${kind}: an on-time shipment still undelivered after its estimate is historical in both places`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
     const result = await detail(kind, order());
-    assert.match(result.timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Original estimate: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.timelineHtml, /Estimated delivery:/);
     assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
     assert.match(result.html, kind === "buyer" ? /original estimate.*has passed/ : /Original estimate:/);
@@ -530,7 +542,7 @@ for (const kind of ["buyer", "seller"]) {
   test(`${kind}: a future estimate stays a forecast without changing tracking or processing context`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
     const result = await detail(kind, order());
-    assert.match(result.timelineHtml, /Estimated delivery: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Estimated delivery: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.timelineHtml, /Original estimate:/);
     assert.match(result.html, /Estimated delivery(?: to buyer)?:/);
     assert.match(result.timelineHtml, /Ships in 3-5 days/);
@@ -540,7 +552,7 @@ for (const kind of ["buyer", "seller"]) {
   test(`${kind}: an estimate on the current UTC day has not passed even after its instant`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-10T23:59:59Z") });
     const result = await detail(kind, order());
-    assert.match(result.timelineHtml, /Estimated delivery: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Estimated delivery: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.html, /Original estimate:|original estimate.*has passed/);
   });
 
@@ -549,14 +561,14 @@ for (const kind of ["buyer", "seller"]) {
     const result = await detail(kind, order(), count => {
       if (count === 1) t.mock.timers.setTime(new Date("2026-11-11T00:00:01Z").getTime());
     });
-    assert.match(result.timelineHtml, /Estimated delivery: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Estimated delivery: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.html, /Original estimate:|original estimate.*has passed/);
   });
 
   test(`${kind}: shipment after the estimate remains historical even with an earlier display clock`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
     const result = await detail(kind, order({ shippedAt: new Date("2026-11-15T12:00:00Z") }));
-    assert.match(result.timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Original estimate: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
   });
 
@@ -573,7 +585,7 @@ for (const kind of ["buyer", "seller"]) {
   test(`${kind}: an overdue unshipped order does not advertise its original estimate as current`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
     const result = await detail(kind, order({ fulfillmentStatus: "PENDING", shippedAt: null }));
-    assert.match(result.timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Original estimate: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
   });
 
