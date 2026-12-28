@@ -503,3 +503,64 @@ for (const [typed, stored] of [
     assert.deepEqual(render().map.fitRequest, [points[0]]);
   });
 }
+
+test("a public shop symbol is a search term, even without letters", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { name: "🪵 Boards", city: "San José", state: "CA" });
+  Object.assign(points[1], { name: "🎨 Boards", city: "San José", state: "CA" });
+  Object.assign(points[2], { name: "Boards", privateName: "🪵", tagline: "🪵" });
+  Object.assign(points[3], { name: "🪵 Workshop", state: "OR" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    const next = render();
+    assert.equal(next.input.value, value);
+    assert.equal(next.map.points, points);
+    assert.equal(next.map.fitRequest, null);
+    return next.cards.map(card => card.props.point.id);
+  };
+  assert.deepEqual(search("Boards"), ids.slice(0, 3));
+  assert.deepEqual(search("🪵"), [ids[0], ids[3]]);
+  assert.deepEqual(search("🪵 Boards"), [ids[0]]);
+  assert.deepEqual(search("🪵 san jose CA"), [ids[0]]);
+  assert.deepEqual(search("🪚"), []);
+  assert.equal(render().label, "No matches on this map");
+  assert.equal(search("").length, 24);
+  render().map.onVisiblePointsChange(ids.slice(1));
+  assert.deepEqual(search("🪵 Boards"), []);
+  assert.equal(render().label, "No matches in view");
+  render().show.onClick();
+  assert.deepEqual(render().map.fitRequest, [points[0]]);
+});
+
+test("pasted maker names keep a tool symbol across presentation styles", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { name: "🛠️André" });
+  Object.assign(points[1], { name: "André" });
+  Object.assign(points[2], { name: "👩‍🔧 Studio" });
+  Object.assign(points[3], { name: "👩 Studio 🔧" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(row => row.props.point.id);
+  };
+  assert.deepEqual(search("🛠️André"), [ids[0]]);
+  assert.deepEqual(search("🛠 Andre"), [ids[0]]);
+  assert.deepEqual(search("And"), ids.slice(0, 2));
+  assert.deepEqual(search("👩‍🔧"), [ids[2]]);
+});
+
+test("a flag or joined symbol filters shop names independently of the state", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { name: "🇺🇸 Studio", state: "CA" });
+  Object.assign(points[1], { name: "🇨🇦 Studio", state: "OR" });
+  Object.assign(points[2], { name: "👩🏽‍🔧 Studio", state: "CA" });
+  Object.assign(points[3], { name: "👩‍🔧 Studio", state: "CA" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(row => row.props.point.id);
+  };
+  assert.deepEqual(search("🇨🇦"), [ids[1]]);
+  assert.deepEqual(search("🇨🇦 CA"), []);
+  assert.deepEqual(search("🇨🇦 OR"), [ids[1]]);
+  assert.deepEqual(search("👩🏽‍🔧"), [ids[2]]);
+  assert.deepEqual(search("👩‍🔧"), [ids[3]]);
+});
