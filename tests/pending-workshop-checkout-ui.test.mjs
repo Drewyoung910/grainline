@@ -3484,3 +3484,136 @@ for (const sellers of [[], ["a"]]) {
     assert.equal(f.panel(), undefined);
   });
 }
+
+function resumedShop() {
+  return response({
+    clientSecrets: [{ sellerId: "a", sellerName: "A", sessionId: "cs_a", secret: "cs_a_secret_mock" }],
+    completedSessionIds: [], processingSessions: [], shippingAddress: address,
+  });
+}
+
+for (const exit of ["retry", "back"]) {
+  test("cart recovery: an overdue cross-tab read offers a safe " + exit, async t => {
+    const timeouts = [];
+    t.mock.method(AbortSignal, "timeout", ms => {
+      const c = new AbortController();
+      timeouts.push({ c, ms });
+      return c.signal;
+    });
+    const channel = { close() {} };
+    const f = await cartPayment(t, ["a"], [], () => {}, undefined, "buyer", resumedShop, channel);
+    f.changeStep("");
+    f.view();
+    await flush();
+    f.view();
+    let read;
+    f.fetchMock.mock.mockImplementationOnce((url, init) => new Promise((_, reject) => {
+      read = { url, init, deadline: timeouts.at(-1) };
+      init.signal?.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    }));
+    channel.onmessage({ data: { type: "cart:updated" } });
+    await flush();
+    f.fetchMock.mock.mockImplementationOnce(resumedShop);
+    f.button("Continue to payment").onClick();
+    await flush();
+    f.changeStep("payment");
+    assert.equal(f.panel(), undefined);
+    assert.equal(read.url, "/api/cart");
+    assert.equal(read.init.headers["X-Checkout-Viewer"], "buyer");
+    assert.ok(read.init.signal instanceof AbortSignal);
+    assert.equal(read.deadline.ms, 45_000);
+    read.deadline.c.abort(new DOMException("read expired", "TimeoutError"));
+    assert.equal(read.init.signal.aborted, true);
+    await flush();
+    assert.equal(f.panel(), undefined);
+    assert.equal(f.view().some(n => n.props?.address), false);
+    assert.ok(f.view().some(n => n.props?.href === "/account/orders"));
+    assert.ok(f.button("Back to cart"));
+    if (exit === "retry") {
+      f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Access changed" }, 409));
+      f.button("Check cart again").onClick();
+      await flush();
+      assert.equal(f.panel(), undefined);
+      assert.equal(f.button("Back to cart"), undefined);
+      f.button("Check cart again").onClick();
+      await flush();
+      assert.equal(f.panel().clientSecret, "cs_a_secret_mock");
+    } else {
+      f.button("Back to cart").onClick();
+      f.changeStep("");
+      assert.equal(f.panel(), undefined);
+      assert.equal(f.button("Continue to address"), undefined);
+      assert.ok(f.button("Check payment status"));
+      assert.equal(f.paths.at(-1), "/cart");
+    }
+    assert.ok(f.fetchMock.mock.calls.every(({ arguments: [, init] }) => (init.method ?? "GET") === "GET"));
+  });
+}
+
+for (const [status, code] of [[429], [500], [409, "PRICE_CHANGED"], [409, "SHIPPING_CHANGED"]]) {
+  test("cart recovery: an unsuccessful new checkout retains the unpaid reminder " + (code ?? status), async t => {
+    const f = await cartPayment(t, ["a"], [], null, undefined, "buyer",
+      () => response({ clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null }));
+    f.changeStep("");
+    const reminder = () => assert.match(cartAlertText(f.view()[0]), /Check your orders before paying again/);
+    reminder();
+    f.button("Continue to address").onClick();
+    f.view().find(n => n.type === "address-form").props.onConfirm(address);
+    f.view().find(n => n.type === "rate-picker").props.onSelect({ objectId: "pickup", token: "pickup", amountCents: 0 });
+    const refused = deferred();
+    f.fetchMock.mock.mockImplementationOnce(() => refused.promise);
+    const submit = () => f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    const creating = submit();
+    refused.resolve(response({ error: "Cannot start checkout", code }, status));
+    await creating;
+    await flush();
+    assert.equal(f.panel(), undefined);
+    reminder();
+    assert.ok(f.view().some(n => n.props?.href === "/account/orders"));
+    if (status === 429) {
+      await submit();
+      await flush();
+      assert.equal(f.panel().clientSecret, "cs_new_secret_mock");
+      assert.doesNotMatch(cartAlertText(f.view()[0]), /Check your orders before paying again/);
+    }
+  });
+}
+
+test("cart recovery: the same buyer recovers an unresolved status check after sign-in", async t => {
+  const channel = { close() {} };
+  const f = await cartPayment(t, ["a"], [], null, undefined, "buyer",
+    () => response({ error: "Status unavailable" }, 503), channel);
+  f.changeStep("");
+  const text = () => cartAlertText(f.view()[0]);
+  assert.match(text(), /before paying again/);
+  f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Sign in" }, 401));
+  f.button("Check payment status").onClick();
+  await flush();
+  assert.doesNotMatch(text(), /before paying again/);
+  assert.equal(f.button("Check payment status"), undefined);
+  channel.onmessage({ data: { type: "cart:updated" } });
+  await flush();
+  assert.match(text(), /before paying again/);
+  assert.ok(f.button("Check payment status"));
+  assert.equal(f.button("Continue to address"), undefined);
+});
+
+for (const processing of [true, false]) {
+  test("cart recovery: empty failed read keeps the unresolved warning, processing = " + processing, async t => {
+    const channel = { close() {} };
+    const f = await cartPayment(t, [], [], null, undefined, "buyer", () => processing
+      ? response({ clientSecrets: [], completedSessionIds: [], checkoutSource: "active",
+        processingSessions: [{ sellerId: "a", sessionId: "cs_a" }], shippingAddress: null })
+      : response({ error: "Status unavailable" }, 503), channel);
+    f.changeStep("");
+    assert.ok(f.button("Check payment status"));
+    f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Cart unavailable" }, 503));
+    channel.onmessage({ data: { type: "cart:updated" } });
+    await flush();
+    const view = f.view();
+    assert.ok(f.button("Try again"));
+    assert.match(cartAlertText(view[0]), /Check your orders before paying again/);
+    assert.equal(view.filter(n => n.props?.href === "/account/orders").length, 1);
+    assert.equal(f.panel(), undefined);
+  });
+}

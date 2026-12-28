@@ -606,14 +606,17 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     cartMessage?: string;
   } | null>(null);
   // Cart restoration and payment recovery can finish in either order.
-  // Reading or editing the cart cannot settle an earlier payment.
-  function setError(next: CartError | null, source?: "cart" | "access") {
+  // Neither a failed attempt nor an error reset settles a prior payment.
+  // A confirmed receipt takes over this page. Only an opened payment form
+  // can retire the reminder while the same buyer stays in this cart.
+  function setError(next: CartError | null, source?: "cart" | "access" | "opened") {
     if (next && typeof next === "object" && "viewOrders" in next) {
       setOrderReminder(next.message);
       return;
     }
-    setCartError(next);
-    if (!source) setOrderReminder(null);
+    // A parallel cart read may already have returned an access refusal.
+    if (source === "opened") setOrderReminder(null);
+    else setCartError(next);
   }
   const reviewingSavedItems = typeof cartError === "object" && !!cartError?.review;
   // Hide the warning until this viewer can read the cart again. A different
@@ -794,6 +797,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setHeldCheckout(null);
       setClientSecrets(openSecrets);
       setCurrentPaymentIndex(0);
+      setError(null, "opened");
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
       return "payment";
@@ -848,7 +852,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       if (signal?.aborted) throw signal.reason;
       if (res.status === 401) {
         setClientSecrets([]);
-        setHeldCheckout(null);
+        // Hide the hold until the same buyer regains access. Keep an
+        // unresolved status, never a stale cancel or payment action.
+        const expected = expectedIds();
+        setHeldCheckout(heldCheckout?.processing || heldCheckout?.unverified
+          ? heldCheckout
+          : expected.length ? { sellerIds: [], sessionIds: [], unverified: true, reviewSessionIds: expected } : null);
         setStep("review");
         setNeedsSignIn(true);
         router.replace("/cart", { scroll: false });
@@ -987,6 +996,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setClientSecrets(resumedSecrets);
       setCurrentPaymentIndex(0);
       setCompletedSessionIds(new Set(resumedCompletedIds));
+      setError(null, "opened");
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
       return "resumed";
@@ -1243,7 +1253,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     let failure: CartReadFailure | null = null;
     try {
       const anonymousItems = readAnonymousCartItems();
-      const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
+      // Bound each GET separately. Restoring saved items may take time
+      // between the first read and the confirmation of a partial write.
+      const readCart = () => fetch("/api/cart", {
+        headers: checkoutViewerHeaders(viewerId), cache: "no-store",
+        signal: checkoutSignal("standard"),
+      });
+      const res = await readCart();
       if (isStale()) return;
       if (res.status === 401) {
         setError(null, "access");
@@ -1254,12 +1270,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         setItems(cartItemsFromAnonymous(anonymousItems));
         return;
       }
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => null);
       if (isStale()) return;
       if (!res.ok) {
         if (res.status === 403 || res.status === 409) failure = "access";
         throw new Error(data?.error || "Failed to load cart");
       }
+      if (!Array.isArray(data?.items)) throw new Error("We couldn’t confirm your cart. Try again.");
       // An HTTP error is not evidence that a guest signed in.
       setNeedsSignIn(false);
       applyCheckoutAvailability(data);
@@ -1357,7 +1374,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         const message = notice || "Saved cart items could not be restored right now.";
         const uncertain = mergeResult.retryableFailure ? reconcile(mergeResult.remainingItems, data.items, "before").missing : [];
         pendingRestoreRef.current = pending(uncertain, notice || (uncertain.length ? message : ""));
-        const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
+        const refreshed = await readCart();
         if (!refreshed.ok) {
           if ([401, 403, 409].includes(refreshed.status)) failure = "access";
           const data = await refreshed.json().catch(() => ({}));
@@ -1365,6 +1382,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         }
         const refreshedData = await refreshed.json();
         if (isStale()) return;
+        if (!Array.isArray(refreshedData?.items)) throw new Error("We couldn’t confirm your cart. Try again.");
         if (mergeResult.retryableFailure) {
           const { missing, confirmed } = reconcile(uncertain, refreshedData.items, "after");
           const verified = confirmed > 0 && confirmed === mergeResult.remainingItems.length
@@ -1385,7 +1403,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setItems(data.items || []);
     } catch (e) {
       if (isStale()) return;
-      const message = (e as Error).message || "Failed to load cart";
+      const message = e instanceof DOMException && e.name === "TimeoutError"
+        ? "The cart check timed out. Try again."
+        : (e as Error).message || "Failed to load cart";
       const remaining = pendingRestoreRef.current?.retry ?? retry;
       failure ??= "temporary";
       setError(remaining ? { ...pendingRestoreRef.current, message, retry: remaining } : message,
@@ -1712,6 +1732,34 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
   if (hasPayment && loading) return <CartLoadingSkeleton />;
+  if (hasPayment && cartReadFailure === "temporary") {
+    return (
+      <main className="mx-auto max-w-2xl space-y-4 p-4 sm:p-8">
+        <h1 className="font-display text-2xl font-semibold">We couldn’t check your cart</h1>
+        <p role="alert">Check your orders before paying again.</p>
+        {separateOrdersLink}
+        <div className="flex flex-wrap gap-3">
+          <button type="button" className="btn btn-primary" onClick={() => void load()}>
+            Check cart again
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => {
+            // Leave the sessions alone. A fresh status check must account
+            // for these forms before we offer another checkout.
+            setHeldCheckout({
+              sellerIds: [], sessionIds: [], unverified: true,
+              reviewSessionIds: clientSecrets.map(entry => entry.sessionId),
+            });
+            setClientSecrets([]);
+            setCurrentPaymentIndex(0);
+            setStep("review");
+            router.replace("/cart", { scroll: false });
+          }}>
+            Back to cart
+          </button>
+        </div>
+      </main>
+    );
+  }
 
   // While a reload, a quantity change or a removal is in flight, quantity
   // and Remove controls wait, so two updates (and their reloads) cannot race.
@@ -1792,7 +1840,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
   // An empty cart cannot tell us whether the other shop's payment finished.
   const emptyPaymentHelp = viewerId && !needsSignIn && cartReadFailure !== "access" && !reminder &&
-    (hasPayment || heldCheckout?.recentReceipt || (heldCheckout?.unverified && completedSessionIds.size > 0)) && (
+    (hasPayment || heldCheckout?.recentReceipt || heldCheckout?.processing || heldCheckout?.unverified) && (
       <>
         <p role="status">Check your orders before paying again.</p>
         {separateOrdersLink}
@@ -2318,6 +2366,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       setClientSecrets(secrets);
       setCurrentPaymentIndex(0);
+      setError(null, "opened");
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
@@ -2510,7 +2559,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
         >
-          {step === "review" && !heldCheckout && (reminder || (typeof error === "string" && items.length === 0)) && (
+          {!heldCheckout && (reminder || (step === "review" && typeof error === "string" && items.length === 0)) && (
             <Link href="/account/orders" prefetch={false} className="mr-2 underline">View orders</Link>
           )}
           {reminder}

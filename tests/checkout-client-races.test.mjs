@@ -228,7 +228,11 @@ function cartLoadFixture(response, ports = {}) {
     setCheckoutDisabledMessage: record("disabledMessage"), setItems: record("items"),
     setHasLoadedCart: record("loaded"), applyCheckoutAvailability: record("availability"),
     readAnonymousCartItems: () => [], cartItemsFromAnonymous: (items) => items,
-    fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
+    fetch: async (url, { signal, ...options }) => {
+      // AbortSignal itself does not survive structuredClone of the call log.
+      calls.push(["fetch", url, { ...options, timedRead: signal instanceof AbortSignal && !signal.aborted }]);
+      return response();
+    },
     mergeAnonymousCartIntoAccount: async () => { throw new Error("Unexpected saved-cart restore"); },
     notifyCartUpdated: record("notify"), ...ports,
   };
@@ -264,6 +268,7 @@ test("an older cart body cannot replace checkout availability after the latest l
   const first = f.load();
   await flush();
   await f.load();
+  assert.deepEqual(f.calls.filter(([name]) => name === "fetch").map(([, , init]) => init.timedRead), [true, true]);
   const beforeLateBody = structuredClone(f.calls);
   body.resolve(old);
   await first;

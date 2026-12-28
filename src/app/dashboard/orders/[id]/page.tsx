@@ -398,9 +398,16 @@ export default async function BuyerOrderDetailPage({
           "The maker is unavailable for messages. Contact support for help with this order."
         ) : lateShipmentHelp ? (
           <>
-            The delivery estimate has passed. This order hasn’t been marked as shipped.{" "}
+            Original delivery estimate: <LocalDate date={order.estimatedDeliveryDate!} dateOnly />.{" "}
+            This order hasn’t been marked as shipped.{" "}
             <a href={`#${lateShipmentHelp.id}`} className="underline hover:text-neutral-900">Get help with this order</a>.
           </>
+        ) : status === "PENDING" && estimateHasPassed ? (
+          order.fulfillmentMethod === "PICKUP" && !order.pickupReadyAt && !order.pickedUpAt
+            ? "This order hasn’t been marked as ready for pickup."
+            : order.fulfillmentMethod === "SHIPPING" && !order.shippedAt && !order.deliveredAt
+              ? "This order hasn’t been marked as shipped."
+              : "Check the order details below for updates."
         ) : (
           <>
             {status === "PENDING" && "It's in the workshop. Your maker is on it."}
@@ -691,8 +698,8 @@ export default async function BuyerOrderDetailPage({
             status === "SHIPPED" ? (
               estimateHasPassed ? (
                 <div className="mt-2 text-blue-700">
-                  <span className="font-medium">In transit.</span> The original estimate (
-                  <LocalDate date={order.estimatedDeliveryDate} dateOnly />) has passed.
+                  <span className="font-medium">In transit.</span> Original estimate:{" "}
+                  <LocalDate date={order.estimatedDeliveryDate} dateOnly />
                 </div>
               ) : (
                 <div className="mt-2 text-blue-700">

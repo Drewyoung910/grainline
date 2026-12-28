@@ -945,6 +945,7 @@ function runFailedRollbackRecovery(rollback, attemptedSecrets) {
   const calls = [];
   let completed = new Set();
   const scope = {
+    setError: (...args) => calls.push(["error", ...args]),
     setCompletedSessionIds: (update) => {
       completed = typeof update === "function" ? update(completed) : update;
       calls.push(["completed", [...completed]]);
@@ -1065,6 +1066,8 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
     secrets.slice(0, 1),
   );
   assert.equal(open.result, "payment");
+  assert.deepEqual(open.calls.filter(([kind]) => kind === "error"), [["error", null, "opened"]]);
+  assert.equal(processing.calls.some(([kind]) => kind === "error"), false);
   assert.deepEqual(
     open.calls.find(([kind]) => kind === "secrets"),
     ["secrets", secrets.slice(0, 1)],

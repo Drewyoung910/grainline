@@ -615,7 +615,10 @@ for (const kind of ["buyer", "seller"]) {
     assert.match(result.timelineHtml, /Original estimate: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.timelineHtml, /Estimated delivery:/);
     assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
-    assert.match(result.html, kind === "buyer" ? /original estimate.*has passed/ : /Original estimate:/);
+    assert.match(result.html, kind === "buyer"
+      ? /In transit\.<\/span> Original estimate: <time [^>]+>Nov 10, 2026<\/time>/
+      : /Original estimate:/);
+    assert.doesNotMatch(result.html, /original estimate.*has passed/i);
   });
 
   test(`${kind}: a future estimate stays a forecast without changing tracking or processing context`, async t => {
@@ -742,7 +745,8 @@ test("buyer late shipment help points to the existing Case, label or closed-wind
     const { html, timelineHtml } = await detail("buyer", { ...pending, ...changes });
     assert.match(timelineHtml, /Original estimate:/);
     assert.doesNotMatch(html, /Your maker is on it/);
-    assert.match(html, /The delivery estimate has passed.*marked as shipped.*href="#order-help"/);
+    assert.match(html, /Original delivery estimate: <time [^>]+>Nov 10, 2026<\/time>\. This order hasn’t been marked as shipped\. <a href="#order-help"/);
+    assert.doesNotMatch(html, /The delivery estimate has passed/);
     assert.equal((html.match(/id="order-help"/g) ?? []).length, 1);
     return html.slice(html.indexOf('id="order-help"'));
   };
@@ -774,7 +778,7 @@ test("buyer late shipment notice respects the existing UTC forecast and stronger
     { sellerRefundState: "PROCESSING" }, { sellerUserId: null }, { deauthorizedCaseAccess: true },
     { caseOpenLabelBlocked: true, reviewNeeded: true },
   ]) {
-    assert.doesNotMatch(await render(change), /(?:href="#|id=")order-help"|The delivery estimate has passed/);
+    assert.doesNotMatch(await render(change), /(?:href="#|id=")order-help"|The delivery estimate has passed|Original delivery estimate:/);
   }
   const existing = await render({}, { id: "case", status: "OPEN", reason: "OTHER" });
   assert.match(existing, /This order has an open case.*id="case-thread"/);
@@ -1576,5 +1580,73 @@ for (const [fulfillmentMethod, fulfillmentStatus] of [
     assert.doesNotMatch(done, /Contact support before (shipping|handoff)|Coordinate pickup|Fulfillment actions/);
     assert.match(done, pickup ? /Refund recorded\. Do not hand over this order/ : /Refund recorded\. Do not ship this order/);
     assert.match(done, /Contact support about the staff review/);
+  });
+}
+
+for (const [day, visible] of [["2026-12-30", "Dec 30, 2026"], ["2026-07-10", "Jul 10, 2026"]]) {
+  for (const status of ["PENDING", "SHIPPED"]) {
+    test(`buyer estimate wording at UTC midnight on the same Chicago date: ${status} ${day}`, async t => {
+      const cutoff = Date.parse(day + "T00:00:00Z") + 86_400_000;
+      t.mock.timers.enable({ apis: ["Date"], now: cutoff - 1 });
+      const pending = status === "PENDING";
+      const fixture = order({
+        createdAt: new Date(cutoff - 10 * 86_400_000), paidAt: new Date(cutoff - 10 * 86_400_000),
+        estimatedDeliveryDate: new Date(day + "T20:00:00Z"), fulfillmentStatus: status,
+        shippedAt: pending ? null : new Date(cutoff - 2 * 86_400_000),
+        trackingNumber: pending ? null : "tracking-fixture", trackingCarrier: pending ? null : "UPS",
+      });
+      const before = await detail("buyer", fixture);
+      assert.match(before.timelineHtml, /Estimated delivery:/);
+      assert.doesNotMatch(before.html, /href="#order-help"/);
+      for (const now of [cutoff, cutoff + 30 * 60_000]) {
+        t.mock.timers.setTime(now);
+        const { html, timelineHtml } = await detail("buyer", fixture);
+        assert.match(timelineHtml, /Original estimate:/);
+        assert.ok(timelineHtml.includes(visible));
+        assert.doesNotMatch(html, /has passed|Your maker is on it/);
+        assert.equal(html.includes("Open case fixture"), before.html.includes("Open case fixture"));
+        if (pending) {
+          assert.match(html, /marked as shipped.*href="#order-help"/);
+          assert.equal((html.match(/id="order-help"/g) ?? []).length, 1);
+          assert.match(html, /Open case fixture/);
+        } else {
+          assert.match(html, /In transit.*Original estimate: <time/);
+          assert.match(html, /tracknum=tracking-fixture/);
+          assert.doesNotMatch(html, /href="#order-help"/);
+        }
+      }
+    });
+  }
+}
+
+for (const scenario of ["dismissed", "closed", "partial refund", "pickup"]) {
+  test(`buyer estimate wording keeps pending facts and existing options after ${scenario}`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-31T00:30:00Z") });
+    const pickup = scenario === "pickup";
+    const partial = scenario === "partial refund";
+    const thread = pickup || partial ? null : {
+      id: "case", reason: "OTHER", status: scenario === "closed" ? "CLOSED" : "RESOLVED",
+      resolution: scenario === "dismissed" ? "DISMISSED" : null,
+    };
+    const fixture = order({
+      createdAt: new Date("2026-12-15T20:00:00Z"), paidAt: new Date("2026-12-15T20:00:00Z"),
+      fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null,
+      estimatedDeliveryDate: new Date("2026-12-20T20:00:00Z"),
+      ...(pickup && { fulfillmentMethod: "PICKUP", shippingAmountCents: 0 }),
+      ...(partial && { sellerRefundState: "RECORDED", sellerRefundAmountCents: 2000 }),
+    });
+    const outcome = partial ? { amountCents: 2000, currency: "usd", status: "succeeded" } : null;
+    const { html } = await detail("buyer", fixture, null, outcome, thread);
+    assert.doesNotMatch(html, /Your maker is on it|has passed|(?:href="#|id=")order-help"/);
+    assert.match(html, /Message maker/);
+    if (pickup) {
+      assert.match(html, /marked as ready for pickup/);
+      assert.match(html, /Open case fixture/);
+      assert.doesNotMatch(html, /marked as shipped|Original estimate:/);
+    } else {
+      assert.match(html, /marked as shipped/);
+      assert.doesNotMatch(html, /Open case fixture/);
+      assert.match(html, partial ? /Partially refunded.*\$20\.00/ : /id="case-thread".*This case is/);
+    }
   });
 }
