@@ -1,5 +1,6 @@
 import { canOfferGiftWrapping } from "@/lib/cartGiftSelection";
 import { auth } from "@clerk/nextjs/server";
+import { createCheckoutTaxCustomer, TAX_ADDRESS_REJECTED_MESSAGE } from "@/lib/checkoutTaxCustomer";
 import {
   checkoutRecoveryOptions,
   requireUnpaidExpiry,
@@ -477,6 +478,16 @@ export async function POST(req: Request) {
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
+    // Before the lock and the stock hold, so a refused address leaves nothing behind.
+    const taxCustomerId = await createCheckoutTaxCustomer(
+      { buyerId: me.id, email: me.email, address: shippingAddress }, stripe,
+    );
+    if (!taxCustomerId) {
+      return privateJson(
+        { code: "ADDRESS_REJECTED", error: TAX_ADDRESS_REJECTED_MESSAGE },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     const checkoutLockOwnerTokenValue = await acquireCheckoutLock(checkoutLockKeyValue, payloadHash);
     checkoutLockOwnerToken = checkoutLockOwnerTokenValue;
     checkoutLockAcquired = checkoutLockOwnerTokenValue !== null;
@@ -622,7 +633,6 @@ export async function POST(req: Request) {
     }
 
     // Buyer email (for Stripe receipt)
-    const buyerEmail = me.email ?? undefined;
 
     // Statement descriptor: shows seller name on buyer's card statement
     const descriptorSuffix = stripeStatementDescriptorSuffix(sp.displayName);
@@ -683,7 +693,8 @@ export async function POST(req: Request) {
       payment_method_types: ["card"],
       line_items,
       shipping_options: [checkoutShippingOption(body.selectedRate, currency)],
-      customer_email: buyerEmail,
+      // Its shipping address decides the sales tax. See checkoutTaxCustomer.ts.
+      customer: taxCustomerId,
       automatic_tax: {
         enabled: true,
         liability: { type: "self" as const },

@@ -1,4 +1,5 @@
 import { reviewedCartSchema, cartReviewChanged } from "../../src/lib/cartPriceReviewState.ts";
+import * as checkoutTaxCustomer from "../../src/lib/checkoutTaxCustomer.ts";
 import * as checkoutAmounts from "../../src/lib/checkoutAmounts.ts";
 import { loadWithStubs } from "./load-with-stubs.mjs";
 import * as addressFields from "../../src/lib/addressFields.ts";
@@ -28,6 +29,7 @@ const reservationAuthority = loadWithStubs("src/lib/checkoutStockReservationAuth
 export function checkoutRouteFixture(path, {
   listingType = "IN_STOCK",
   createSession,
+  createCustomer,
   listingOverrides = {},
   cartItems,
   shippingToken,
@@ -175,11 +177,20 @@ export function checkoutRouteFixture(path, {
       checkoutStockReservationMetadata: () => ({}),
       restoreBuyerExpiredCheckoutStockOnce: async () => {},
     },
+    "@/lib/checkoutTaxCustomer": checkoutTaxCustomer,
     "@/lib/stripe": {
       stripe: {
+        customers: {
+          create: async (params) => {
+            state.taxCustomer = params;
+            state.locksBeforeCustomer = state.lockAcquisitions;
+            return createCustomer ? createCustomer() : { id: "cus_fixture" };
+          },
+        },
         checkout: {
           sessions: {
             create: async (params, options) => {
+              state.sessionParams = params;
               state.lines = params.line_items;
               state.metadata = params.metadata;
               state.shippingOptions = params.shipping_options;
