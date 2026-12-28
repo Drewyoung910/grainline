@@ -531,6 +531,32 @@ async function reviewDetail(changes = {}, viewer = {}, fulfillmentStatus = "DELI
   return html;
 }
 
+test("only makers see how the paid order total differs from fees and postage", async () => {
+  const render = async (kind, changes = {}, outcome) =>
+    (await detail(kind, order(changes), null, outcome)).html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const original = "Your payout may differ from this total because of taxes, fees, refunds or disputes.";
+  const shipping = "Postage may differ from the delivery price shown here.";
+  const sale = await render("seller", { taxAmountCents: 177, giftWrapping: true, giftWrappingPriceCents: 250 },
+    { amountCents: 1500, currency: "usd", status: "succeeded" });
+  assert.ok(sale.includes(original), original);
+  // No estimated fee or earnings claim between the order total and the buyer refund.
+  assert.ok(sale.includes(`Order total $59.27 ${original} ${shipping} Refund issued $15.00`));
+  for (const [fulfillmentMethod, fulfillmentStatus] of [
+    ["PICKUP", "PENDING"], [null, "PENDING"], [null, "SHIPPED"],
+    ["SHIPPING", "READY_FOR_PICKUP"], ["SHIPPING", "PICKED_UP"],
+  ]) {
+    const local = await render("seller", {
+      fulfillmentMethod, fulfillmentStatus, shippingAmountCents: 0, trackingNumber: null, shippedAt: null,
+    });
+    assert.ok(local.includes(original));
+    assert.ok(!local.includes(shipping), `Unexpected postage guidance for ${fulfillmentMethod} ${fulfillmentStatus}`);
+  }
+  for (const other of [await render("buyer"), await render("seller", { paidAt: null })]) {
+    assert.ok(!other.includes(original));
+    assert.ok(!other.includes(shipping));
+  }
+});
+
 for (const kind of ["buyer", "seller"]) {
   test(`${kind}: receipt names the selected delivery option without implying shipment`, async () => {
     for (const [fulfillmentMethod, shippingTitle, shippingAmountCents, expected] of [
