@@ -1323,6 +1323,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const lateReadProjectionPresence = [
       "20261222010000_prepare_admin_seller_timeline",
       "20261222020000_prepare_admin_marketplace_activity",
+      "20261226010000_accept_external_refunds_in_seller_queue",
       "20261212020000_correct_seller_refund_queue",
       "20261212010000_prepare_usability_read_projections",
     ].map((migration) => existsSync(path.join(root, "prisma/migrations", migration)));
