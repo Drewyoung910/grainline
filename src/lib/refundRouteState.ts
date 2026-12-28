@@ -321,4 +321,4 @@ export function shouldReactivateRefundedListing(listing: {
 
 /** The database refuses a refund (55P03) while Stripe's fees for the order are unconfirmed. */
 export const ORDER_FEES_UNCONFIRMED_MESSAGE =
-  "Stripe is still confirming the fees on this order. This usually takes a few minutes, but can take up to a day. No refund was started. Try again later.";
+  "Stripe is still confirming the fees on this order. This usually takes a few minutes. Nothing was changed. Try again later.";
