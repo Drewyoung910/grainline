@@ -16,7 +16,7 @@ const claim = (extra = {}) => ({ ...source, orderId: "order_1", generation: 1, a
 
 // Stripe remembers reversals and idempotency keys, and can lose its reply.
 function world({ checkout = session(), loseReply = false, refuse = false, failFinish = 0 } = {}) {
-  const w = { reversals: [], keys: new Map(), creates: 0, saved: null, finished: [], failFinish };
+  const w = { reversals: [], keys: new Map(), used: [], creates: 0, saved: null, finished: [], failFinish };
   w.stripe = {
     checkout: { sessions: { retrieve: async () => checkout } },
     transfers: {
@@ -24,6 +24,10 @@ function world({ checkout = session(), loseReply = false, refuse = false, failFi
       createReversal: async (id, params, options) => {
         assert.deepEqual(w.saved && w.saved.cardFeeCents + w.saved.taxFeeCents, params.amount, "amount saved before Stripe is asked");
         w.creates += 1;
+        w.used.push(options.idempotencyKey);
+        // Stripe replays the first reply for a key, failures included.
+        if (refuse === "once") { refuse = false; w.keys.set(options.idempotencyKey, new Error("api error")); }
+        if (w.keys.get(options.idempotencyKey) instanceof Error) throw w.keys.get(options.idempotencyKey);
         if (refuse) throw new Error("insufficient funds in acct_private");
         if (!w.keys.has(options.idempotencyKey)) {
           const made = { id: `trr_${w.reversals.length + 1}`, currency: "usd", source_refund: null, ...params };
@@ -99,6 +103,25 @@ test("repeated refusals go to staff only after checking Stripe, without Stripe's
   assert.doesNotMatch(w.finished[0][2], /acct_/);
   assert.equal((await settleMakerFee(claim({ attempts: 7, savedQuote: w.saved }), w.stripe, w.store)).outcome, "MANUAL_REVIEW");
   assert.equal(w.creates, 1);
+});
+
+test("a failure Stripe keeps replaying is retried with a fresh key once nothing was taken", async () => {
+  const w = world({ refuse: "once" });
+  const outcomes = [];
+  for (const attempts of [1, 2, 3, 4]) {
+    outcomes.push((await settleMakerFee(claim({ attempts, savedQuote: w.saved }), w.stripe, w.store)).outcome);
+  }
+  assert.deepEqual(outcomes, ["RETRY", "RETRY", "RETRY", "TAKEN"]);
+  assert.deepEqual(w.used, ["maker-fee:order_1", "maker-fee:order_1", "maker-fee:order_1", "maker-fee:order_1:again"]);
+  assert.equal(w.reversals.length, 1);
+});
+
+test("two matching deductions stop everything for a person to look", async () => {
+  const w = world();
+  for (const id of ["trr_a", "trr_b"]) w.reversals.push({ id, amount: 431, currency: "usd", metadata: { orderId: "order_1", reason: "stripe_fees" } });
+  assert.equal((await settleMakerFee(claim(), w.stripe, w.store)).outcome, "RETRY");
+  assert.match(w.finished[0][2], /more than once/);
+  assert.equal(w.creates, 0);
 });
 
 test("another deduction on the same transfer is left alone", async () => {

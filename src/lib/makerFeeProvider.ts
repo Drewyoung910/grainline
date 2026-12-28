@@ -32,16 +32,44 @@ export type MakerFeeStore = {
 };
 
 const MAX_ATTEMPTS = 6;
+const SAME_KEY_ATTEMPTS = 3;
 const options = (idempotencyKey?: string): Options => ({
   timeout: 5_000, maxNetworkRetries: 0, ...(idempotencyKey ? { idempotencyKey } : {}),
 });
 
-function checkedReversal(reversal: Reversal, claim: MakerFeeClaim, amount: number) {
+type Deduction = Pick<MakerFeeClaim, "orderId" | "transferId" | "currency" | "attempts">;
+
+function checkedReversal(reversal: Reversal, claim: Deduction, amount: number) {
   if (!/^trr_[A-Za-z0-9]+$/.test(reversal.id) || reversal.amount !== amount
     || reversal.currency !== claim.currency || reversal.source_refund != null) {
     throw new MakerFeeError("Stripe's fee deduction does not match the saved amount.");
   }
   return reversal.id;
+}
+
+/**
+ * Takes one amount from one order's transfer, at most once. The caller saves
+ * the amount first. Null means Stripe kept refusing and nothing was taken.
+ */
+export async function deductOnce(stripe: MakerFeeStripeClient, claim: Deduction, { amount, reason, key }: {
+  amount: number; reason: string; key: string;
+}) {
+  // A lost reply may hide a deduction that worked. Look before making one.
+  const listed = await stripe.transfers.listReversals(claim.transferId, { limit: 100 }, options());
+  if (listed.has_more) throw new MakerFeeError("This transfer has too many reversals to check.");
+  const matches = listed.data.filter((item) => item.metadata?.orderId === claim.orderId && item.metadata.reason === reason);
+  if (matches.length > 1) throw new MakerFeeError("Stripe shows this deduction more than once for this order.");
+  if (matches[0]) return checkedReversal(matches[0], claim, amount);
+  if (claim.attempts > MAX_ATTEMPTS) return null;
+
+  // Stripe answers a used key with its first reply, even a failure, for a day
+  // or more. Attempts are ten minutes apart, so by now the list above has
+  // settled that nothing went through, and a fresh key can really try again.
+  const suffix = claim.attempts > SAME_KEY_ATTEMPTS ? ":again" : "";
+  const created = await stripe.transfers.createReversal(claim.transferId, {
+    amount, metadata: { orderId: claim.orderId, reason },
+  }, options(`${key}:${claim.orderId}${suffix}`));
+  return checkedReversal(created, claim, amount);
 }
 
 async function takeFee(claim: MakerFeeClaim, stripe: MakerFeeStripeClient, store: MakerFeeStore): Promise<{
@@ -60,21 +88,9 @@ async function takeFee(claim: MakerFeeClaim, stripe: MakerFeeStripeClient, store
   }
 
   const amount = quote.cardFeeCents + quote.taxFeeCents;
-  // A lost reply may hide a deduction that worked. Look before making one.
-  const listed = await stripe.transfers.listReversals(claim.transferId, { limit: 100 }, options());
-  if (listed.has_more) throw new MakerFeeError("This transfer has too many reversals to check.");
-  const matches = listed.data.filter((item) => item.metadata?.orderId === claim.orderId
-    && item.metadata.reason === MAKER_FEE_REVERSAL_REASON);
-  if (matches.length > 1) throw new MakerFeeError("Stripe shows more than one fee deduction for this order.");
-  if (matches[0]) return { outcome: "TAKEN", reversalId: checkedReversal(matches[0], claim, amount), error: null };
-  if (claim.attempts > MAX_ATTEMPTS) {
-    return { outcome: "MANUAL_REVIEW", reversalId: null, error: "Stripe refused the fee deduction repeatedly." };
-  }
-
-  const created = await stripe.transfers.createReversal(claim.transferId, {
-    amount, metadata: { orderId: claim.orderId, reason: MAKER_FEE_REVERSAL_REASON },
-  }, options(`maker-fee:${claim.orderId}`));
-  return { outcome: "TAKEN", reversalId: checkedReversal(created, claim, amount), error: null };
+  const reversalId = await deductOnce(stripe, claim, { amount, reason: MAKER_FEE_REVERSAL_REASON, key: "maker-fee" });
+  if (reversalId) return { outcome: "TAKEN", reversalId, error: null };
+  return { outcome: "MANUAL_REVIEW", reversalId: null, error: "Stripe refused the fee deduction repeatedly." };
 }
 
 /** Takes one claimed fee. Money moves only after the amounts are saved. */
