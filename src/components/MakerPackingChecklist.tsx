@@ -40,7 +40,7 @@ export default function MakerPackingChecklist({ shortOrderId, giftWrapping, hasG
       h1 { font: 2rem Georgia, serif; margin: 0; }
       section { position: relative; padding: 1rem 0 1rem 2rem; border-top: 1px solid #aaa; break-inside: avoid; }
       span { position: absolute; left: 0; font-size: 1.5rem; line-height: 1; }
-      section p { margin: .2rem 0 0; }
+      section p { margin: .2rem 0 0; white-space: pre-wrap; }
       button { padding: .7rem 1rem; font: inherit; cursor: pointer; }
       @media print {
         footer { display: none; }

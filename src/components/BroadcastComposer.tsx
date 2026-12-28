@@ -23,6 +23,7 @@ async function readHistoryPage(response: Response): Promise<{ broadcasts: Broadc
   return data;
 }
 
+const HISTORY_CHANGED = "Past updates may have changed. Reload your history to check.";
 const UNCONFIRMED_UPDATE = "We couldn't confirm that update. Check your shop page before sending again.";
 
 function broadcastErrorMessage(data: { error?: unknown; nextAvailableAt?: unknown } | null) {
@@ -63,7 +64,7 @@ export default function BroadcastComposer({
   const [sellersOnly, setSellersOnly] = React.useState(false);
   const [broadcasts, setBroadcasts] = React.useState<Broadcast[] | null>(null);
   const [loadingHistory, setLoadingHistory] = React.useState(false);
-  const [historyFailed, setHistoryFailed] = React.useState(false);
+  const [historyError, setHistoryError] = React.useState<string | null>(null);
   const [historyTotal, setHistoryTotal] = React.useState(0);
   const [historyPage, setHistoryPage] = React.useState(1);
   const [loadingOlder, setLoadingOlder] = React.useState(false);
@@ -88,14 +89,17 @@ export default function BroadcastComposer({
       .then(readHistoryPage)
       .then(({ broadcasts, total }) => {
         if (controller.signal.aborted) return;
-        if (broadcasts.length === 0 && total > 0) throw new Error("Broadcast history changed");
-        setHistoryFailed(false);
+        if (broadcasts.length > total || (broadcasts.length === 0 && total > 0)) {
+          setHistoryError(HISTORY_CHANGED);
+          return;
+        }
+        setHistoryError(null);
         setBroadcasts(broadcasts);
         setHistoryTotal(total);
       })
       .catch((error) => {
         if (!controller.signal.aborted && !(error instanceof DOMException && error.name === "AbortError")) {
-          setHistoryFailed(true);
+          setHistoryError("Past updates could not be loaded.");
         }
       })
       .finally(() => {
@@ -122,12 +126,16 @@ export default function BroadcastComposer({
       });
       const data = await readHistoryPage(res);
       if (generation !== historyGenerationRef.current) return;
+      // Adding or removing an update can shift the offsets of already loaded rows.
+      if (data.total !== historyTotal || data.broadcasts.length === 0) {
+        setHistoryError(HISTORY_CHANGED);
+        return;
+      }
       setOlderFailed(false);
       setBroadcasts((current) => {
         const seen = new Set((current ?? []).map((b) => b.id));
         return [...(current ?? []), ...data.broadcasts.filter((b) => !seen.has(b.id))];
       });
-      setHistoryTotal(data.total);
       setHistoryPage(next);
     } catch {
       if (generation === historyGenerationRef.current) setOlderFailed(true);
@@ -244,9 +252,9 @@ export default function BroadcastComposer({
       {/* History */}
       {loadingHistory ? (
         <p className="text-sm text-neutral-500">Loading history…</p>
-      ) : historyFailed ? (
+      ) : historyError ? (
         <div className="space-y-2">
-          <p role="alert" className="text-sm text-red-600">Past updates could not be loaded.</p>
+          <p role="alert" className="text-sm text-red-600">{historyError}</p>
           <button type="button" onClick={reloadHistory} className="btn btn-secondary btn-sm">
             Retry history
           </button>
@@ -280,7 +288,7 @@ export default function BroadcastComposer({
           )}
         </div>
       ) : broadcasts && broadcasts.length === 0 ? (
-        <p className="text-sm text-neutral-500">No updates sent yet.</p>
+        <p className="text-sm text-neutral-500">No past updates to show.</p>
       ) : null}
     </div>
   );

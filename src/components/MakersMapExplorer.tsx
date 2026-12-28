@@ -40,10 +40,16 @@ const STATE_WORDS = new Map<string, string[]>(
 
 function mapSearchText(value: string) {
   // As in normalizeDisplayNameForLookup, joiners shape a name without separating words.
-  return value.normalize("NFD").toLowerCase()
+  // Match the compatibility spellings saved by profile normalization while separating accents.
+  const text = value.normalize("NFKD").toLowerCase().replace(/[\uFE0E\uFE0F]/gu, "");
+  // Keep the symbols shoppers see in a name. A joined emoji is one term,
+  // and symbols still separate adjacent words for state and name prefixes.
+  const symbols = text.match(/\p{Extended_Pictographic}\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}?)*|\p{Regional_Indicator}{2}/gu);
+  const words = text
     .replace(/[\u0300-\u036f\u200C\u200D'’]/gu, "")
     .replaceAll("&", " and ")
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
+  return symbols ? [...symbols, words].join(" ").trim() : words;
 }
 
 function shopListLabel(search: string, visible: number, total: number, hasBounds: boolean) {

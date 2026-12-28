@@ -123,6 +123,56 @@ const dispute = { ...first, id: "event-2", stripeEventId: "evt_dispute", stripeO
   status: "under_review", amountCents: 1150 };
 const dismissal = { id: "case", status: "RESOLVED", resolution: "DISMISSED", resolvedAt: at };
 
+test("older retry instructions remain in the notes without authorizing a label deduction", async () => {
+  const reviewNote = "Staff must retry or manually reconcile the seller payout.";
+  for (const labelClawbackStatus of ["RETRY_PENDING", "RETRYING", "MANUAL_REVIEW", "REVERSED"]) {
+    const { history } = await render({
+      ...recorded, labelStatus: "PURCHASED", labelClawbackStatus, reviewNote,
+      reviewNeeded: labelClawbackStatus !== "REVERSED",
+    }, [first]);
+    assert.match(history, /Earlier retry instructions do not authorize a label deduction.*Staff must retry or manually reconcile/);
+    assert.equal(history.includes("Grainline records a transfer reversal for the label cost"), labelClawbackStatus === "REVERSED");
+  }
+});
+
+test("a review note alone cannot establish a label cost reversal", async () => {
+  for (const fields of [
+    { reviewNote: "Old note about a reversal.", labelClawbackStatus: null },
+    { reviewNote: "Unrelated note.", labelClawbackStatus: "UNKNOWN" },
+    { reviewNote: null, labelClawbackStatus: "MANUAL_REVIEW" },
+  ]) {
+    const { summary } = await render(fields, []);
+    assert.doesNotMatch(summary, /Earlier retry instructions|Grainline records a transfer reversal/);
+  }
+});
+
+test("a full refund record can leave the linked Case open", async () => {
+  const { summary, history } = await render(
+    { ...recorded, sellerRefundAmountCents: 1150, reviewNeeded: true },
+    [{ ...first, amountCents: 1150 }],
+    { id: "case", status: "OPEN", resolution: null },
+  );
+  assert.match(summary, /View Case \(Open\)/);
+  assert.match(summary, /Order refund amount \$11\.50/);
+  assert.doesNotMatch(summary, /Case decision|reopened|reconciled/i);
+  assert.match(history, /Refund · succeeded/);
+});
+
+test("a won dispute cannot supply the status of the linked Case", async () => {
+  for (const [status, label] of [["UNDER_REVIEW", "Under Review"], ["RESOLVED", "Resolved"]]) {
+    const { summary, history } = await render(
+      { ...recorded, sellerRefundAmountCents: 1150 },
+      [{ ...dispute, status: "won" }, { ...first, amountCents: 1150 }],
+      { id: "case", status, resolution: status === "RESOLVED" ? "REFUND_FULL" : null, refundAmountCents: status === "RESOLVED" ? 1150 : null },
+    );
+    assert.ok(summary.includes(`View Case (${label})`));
+    assert.equal(summary.includes("Case decision"), status === "RESOLVED");
+    assert.match(history, /Dispute · won/);
+  }
+  const { summary } = await render(recorded, [{ ...dispute, status: "won" }]);
+  assert.doesNotMatch(summary, /View Case/);
+});
+
 test("staff distinguish the Grainline decision from a bank dispute", async () => {
   const active = { id: "case", status: "UNDER_REVIEW" };
   const { history } = await render({}, [dispute], active);

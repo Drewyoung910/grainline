@@ -207,19 +207,24 @@ test("a changed To ship count never drops a working Previous from page three", a
   const cursor = history.buildOrderHistoryCursor({
     page: 3, direction: "older", boundary: history.orderListCursorFromRow(rows[49]),
   });
-  // A newer sale moved to Sent, or the oldest moved and a newer sale arrived.
-  for (const total of [75, 76]) {
+  // In both shrinking tabs a newer sale moved to Sent. In the last case
+  // the oldest moved out and a newer sale arrived, keeping the count steady.
+  for (const [total, end] of [[59, 60], [75, 76], [76, 75]]) {
     const { html } = await renderTabbedSales({
-      tab: "to-ship", cursor, rows: rows.slice(50, total === 75 ? 76 : 75),
+      tab: "to-ship", cursor, rows: rows.slice(50, end),
       counts: { ALL: total + 1, TO_SHIP: total, SENT: 1, DONE: 0 },
     });
     const previous = html.match(/tab=to-ship&amp;cursor=([^"]+)">Previous</);
-    assert.ok(previous);
+    assert.ok(previous, `Expected Previous with ${total} sales left to ship`);
     assert.deepEqual(history.parseOrderHistoryCursor(previous[1]), {
       page: 2, direction: "newer", boundary: history.orderListCursorFromRow(rows[50]),
     });
     assert.doesNotMatch(html, /cursor=[^"]+">Next</);
-    if (total === 76) assert.match(html, /View the latest orders/);
+    if (total === 59) {
+      assert.match(html, /href="\/dashboard\/sales\/order_59"/);
+      assert.doesNotMatch(html, /Page 3 of 3|To ship \(59\)/);
+    }
+    if (total !== 75) assert.match(html, /href="\/dashboard\/sales\?tab=to-ship">View the latest orders/);
   }
 });
 

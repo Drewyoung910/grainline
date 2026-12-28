@@ -149,6 +149,8 @@ export default async function AdminCaseDetailPage({
     }, new Map<string, { listingId: string; title: string; quantity: number }>())
       .values(),
   );
+  const hasRefundReference = order.sellerRefundState === "RECORDED" && Boolean(order.sellerRefundId);
+  const hasPurchasedLabel = order.labelStatus === "PURCHASED";
   const canRestoreRefundStock = refundMayRestoreStock(caseRecord.order);
 
   const deadline = fmtDeadline(caseRecord.sellerRespondBy);
@@ -350,9 +352,10 @@ export default async function AdminCaseDetailPage({
           <Section title="Resolve Case">
             <p className="text-sm text-neutral-600 mb-4">
               Resolving closes the Grainline case. Dismissing the case does not settle a bank dispute.{" "}
-              {caseRecord.order.labelStatus === "PURCHASED" ? (
+              {hasRefundReference && "A refund reference is already on file. "}
+              {hasPurchasedLabel || hasRefundReference ? (
                 <>
-                  This order shows a purchased shipping label.{" "}
+                  {hasPurchasedLabel && "This order shows a purchased shipping label. "}
                   <Link
                     href={orderHref}
                     prefetch={false}
@@ -360,7 +363,9 @@ export default async function AdminCaseDetailPage({
                     rel="noopener noreferrer"
                     className="font-medium underline"
                   >
-                    Review the order for refund status and label records (opens in a new tab)
+                    {hasPurchasedLabel
+                      ? "Review the order for refund status and label records (opens in a new tab)"
+                      : "Review refund details on the order (opens in a new tab)"}
                   </Link>.
                 </>
               ) : "Check the order for refund status."}
