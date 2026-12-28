@@ -19,7 +19,7 @@ const PackingSlot = () => null;
 const root = process.env.ORDER_DATE_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
 const caseThread = loadWithStubs(source("src/components/CaseThreadActivity.tsx"));
-const Link = ({ children, href }) => React.createElement("a", { href }, children);
+const Link = ({ children, href, className }) => React.createElement("a", { href, className }, children);
 const noOperation = () => { throw new Error("No database, provider or navigation operation is allowed in this display fixture"); };
 
 const buyerReceiptForm = loadWithStubs(source("src/components/BuyerReceiptConfirmationForm.tsx"), {
@@ -223,6 +223,38 @@ function packingOrder(changes = {}) {
     itemsSubtotalCents: 5226,
     items: participantOrderItemsFromValue([base, { ...base, id: "second", quantity: 1, selectedVariants: null }]),
     ...changes,
+  });
+}
+
+for (const kind of ["buyer", "seller"]) {
+  test(`${kind} order rows keep similar titles and long finishes with the right amount`, async () => {
+    const [base] = packingOrder().items;
+    const items = ["Small", "Large"].map((size, i) => ({
+      ...base,
+      id: "item-" + i, listingId: "tray-" + i, listingLinkAvailable: i === 0, quantity: i + 1,
+      snapshot: { ...base.snapshot, title: "Handmade oak tray with walnut handles · " + size },
+      selectedVariants: [{ groupName: "Finish", optionLabel: "HandRubbedNaturalWalnutOilSatinFinish" + size, priceAdjustCents: 0 }],
+    }));
+    const { html, packing, print } = await detail(kind, packingOrder({ items }));
+    const rows = [...html.matchAll(/<li\b.*?<\/li>/gs)].map(match => match[0])
+      .filter(row => row.includes("Handmade oak tray"));
+    assert.equal(rows.length, 2);
+    items.forEach(({ snapshot, quantity, selectedVariants, listingLinkAvailable, listingId }, i) => {
+      const option = "Finish: " + selectedVariants[0].optionLabel;
+      const amount = i === 0 ? "$17.42" : "$34.84";
+      const row = rows[i];
+      assert.ok(row.includes(snapshot.title) && row.includes(option));
+      assert.ok(row.includes("$17.42 × " + quantity) && row.includes(">" + amount + "</div>"));
+      assert.equal(row.match(/href="([^"]+)"/)?.[1], listingLinkAvailable ? "/listing/" + listingId : undefined);
+      assert.match(row, /<div class="[^"]*\bwrap-anywhere\b[^"]*">\s*<(?:a|span)\b/);
+      assert.doesNotMatch(row, /\btruncate\b/);
+      if (kind === "seller") {
+        assert.deepEqual(packing.items[i], { title: snapshot.title, quantity, options: [option] });
+      } else {
+        assert.equal(print.items[i].options, option);
+        assert.equal(print.items[i].amount, amount);
+      }
+    });
   });
 }
 

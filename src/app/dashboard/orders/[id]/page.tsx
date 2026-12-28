@@ -486,16 +486,16 @@ export default async function BuyerOrderDetailPage({
                 ) : (
                   <div className="h-16 w-16 rounded bg-neutral-100" />
                 )}
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 wrap-anywhere">
                   {it.listingLinkAvailable ? (
                     <Link
                       href={publicListingPath(it.listingId, it.snapshot.title)}
-                      className="block truncate text-sm font-medium hover:underline"
+                      className="block text-sm font-medium hover:underline"
                     >
                       {it.snapshot.title}
                     </Link>
                   ) : (
-                    <span className="block truncate text-sm font-medium text-neutral-500">
+                    <span className="block text-sm font-medium text-neutral-500">
                       {it.snapshot.title}
                     </span>
                   )}
