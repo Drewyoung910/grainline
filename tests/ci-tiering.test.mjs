@@ -71,6 +71,15 @@ test("fast CI includes its baseline, directly changed tests, and source-linked t
   assert.ok(selected.length >= 6);
 });
 
+test("CI health probes stay outside the migration database during owner session checks", () => {
+  const { jobs } = load(readFileSync(".github/workflows/ci.yml", "utf8"));
+  for (const name of ["full_chain", "production-postgres17", "fast_check"]) {
+    const service = jobs[name].services.postgres;
+    assert.equal(service.env.POSTGRES_DB, "grainline_ci", name);
+    assert.match(service.options, /--health-cmd "pg_isready -U ci -d postgres"/u, name);
+  }
+});
+
 test("the required check fails closed over exactly one selected CI tier", () => {
   const { jobs } = load(readFileSync(".github/workflows/ci.yml", "utf8"));
   assert.equal(jobs.scope.outputs.run_full_chain, "${{ steps.scope.outputs.run_full_chain }}");
