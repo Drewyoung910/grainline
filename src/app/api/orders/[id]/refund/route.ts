@@ -11,6 +11,7 @@ import {
   safeRateLimit,
 } from "@/lib/ratelimit";
 import {
+  ORDER_FEES_UNCONFIRMED_MESSAGE,
   sellerRefundPreflightConflictResponse,
 } from "@/lib/refundRouteState";
 import {
@@ -170,6 +171,9 @@ export async function POST(
           { error: "The refund details changed. Reload the order to check its status." },
           { status: HTTP_STATUS.CONFLICT },
         );
+      }
+      if (getPrismaRawSqlState(error) === "55P03") {
+        return privateJson({ error: ORDER_FEES_UNCONFIRMED_MESSAGE }, { status: HTTP_STATUS.CONFLICT });
       }
       // The shared Order constraint closes the final label/refund race after
       // both requests have loaded an eligible row. Prisma's pg adapter retains

@@ -19,6 +19,7 @@ import { finalizeCaseStaffResolutionWithSideEffects } from "@/lib/caseStaffResol
 import { rateLimitResponse, adminActionRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { releaseCaseLegacyRefundLock } from "@/lib/orderLegacyRefundLockAuthority";
 import {
+  ORDER_FEES_UNCONFIRMED_MESSAGE,
   partialRefundInputError,
 } from "@/lib/refundRouteState";
 import {
@@ -62,6 +63,9 @@ function authorityFailureResponse(
       { error: "Your staff authority changed. Refresh and try again." },
       { status: HTTP_STATUS.FORBIDDEN },
     );
+  }
+  if (stage === "prepare" && sqlState === "55P03") {
+    return privateJson({ error: ORDER_FEES_UNCONFIRMED_MESSAGE }, { status: HTTP_STATUS.CONFLICT });
   }
   if (stage === "prepare" && sqlState === "22023") {
     return privateJson(

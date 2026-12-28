@@ -10,6 +10,8 @@ export type MakerFeeClaim = MakerFeeSource & {
   transferId: string;
   /** Saved before the first Stripe request. Later attempts must reuse it. */
   savedQuote: MakerFeeQuote | null;
+  /** Time since that save, by the database clock. Null until it is saved. */
+  savedAgeMs: number | null;
 };
 export type MakerFeeOutcome = "TAKEN" | "RETRY" | "NOT_APPLICABLE" | "SKIPPED" | "MANUAL_REVIEW";
 
@@ -31,13 +33,16 @@ export type MakerFeeStore = {
   finish: (claim: MakerFeeClaim, outcome: MakerFeeOutcome, reversalId: string | null, error: string | null) => Promise<string>;
 };
 
-const MAX_ATTEMPTS = 6;
-const SAME_KEY_ATTEMPTS = 3;
+// The same limits as refunds. Stripe remembers a key for at least 24 hours, so
+// repeating a request is safe for 23. By 25, a request that ever worked shows
+// in Stripe's list.
+const SAFE_RESEND_MS = 23 * 3_600_000;
+const SETTLED_MS = 25 * 3_600_000;
 const options = (idempotencyKey?: string): Options => ({
   timeout: 5_000, maxNetworkRetries: 0, ...(idempotencyKey ? { idempotencyKey } : {}),
 });
 
-type Deduction = Pick<MakerFeeClaim, "orderId" | "transferId" | "currency" | "attempts">;
+type Deduction = Pick<MakerFeeClaim, "orderId" | "transferId" | "currency" | "savedAgeMs">;
 
 function checkedReversal(reversal: Reversal, claim: Deduction, amount: number) {
   if (!/^trr_[A-Za-z0-9]+$/.test(reversal.id) || reversal.amount !== amount
@@ -48,27 +53,33 @@ function checkedReversal(reversal: Reversal, claim: Deduction, amount: number) {
 }
 
 /**
- * Takes one amount from one order's transfer, at most once. The caller saves
- * the amount first. Null means Stripe kept refusing and nothing was taken.
+ * Takes one amount from one order's transfer, at most once. Null means a day
+ * has passed, Stripe shows no deduction, and nothing was taken.
  */
-export async function deductOnce(stripe: MakerFeeStripeClient, claim: Deduction, { amount, reason, key }: {
+export async function deductOnce(stripe: MakerFeeStripeClient, claim: Deduction, { amount, reason, key, save }: {
   amount: number; reason: string; key: string;
+  /** Saves the amount before the first request. False if another worker took over. */
+  save: () => Promise<boolean>;
 }) {
   // A lost reply may hide a deduction that worked. Look before making one.
   const listed = await stripe.transfers.listReversals(claim.transferId, { limit: 100 }, options());
   if (listed.has_more) throw new MakerFeeError("This transfer has too many reversals to check.");
   const matches = listed.data.filter((item) => item.metadata?.orderId === claim.orderId && item.metadata.reason === reason);
   if (matches.length > 1) throw new MakerFeeError("Stripe shows this deduction more than once for this order.");
-  if (matches[0]) return checkedReversal(matches[0], claim, amount);
-  if (claim.attempts > MAX_ATTEMPTS) return null;
 
-  // Stripe answers a used key with its first reply, even a failure, for a day
-  // or more. Attempts are ten minutes apart, so by now the list above has
-  // settled that nothing went through, and a fresh key can really try again.
-  const suffix = claim.attempts > SAME_KEY_ATTEMPTS ? ":again" : "";
+  if (claim.savedAgeMs === null) {
+    if (!await save()) throw new MakerFeeError("Another worker took over this deduction.");
+  } else if (!matches[0] && claim.savedAgeMs >= SAFE_RESEND_MS) {
+    if (claim.savedAgeMs >= SETTLED_MS) return null;
+    throw new MakerFeeError("Waiting for Stripe to settle an unanswered deduction.");
+  }
+  if (matches[0]) return checkedReversal(matches[0], claim, amount);
+
+  // Always the same key. An empty list cannot rule out an earlier request
+  // that is still on its way, and a new key would let both go through.
   const created = await stripe.transfers.createReversal(claim.transferId, {
     amount, metadata: { orderId: claim.orderId, reason },
-  }, options(`${key}:${claim.orderId}${suffix}`));
+  }, options(`${key}:${claim.orderId}`));
   return checkedReversal(created, claim, amount);
 }
 
@@ -82,15 +93,15 @@ async function takeFee(claim: MakerFeeClaim, stripe: MakerFeeStripeClient, store
     }, options()) as MakerFeeSession;
     quote = makerFeeQuote(session, claim);
     if (!quote) return { outcome: "NOT_APPLICABLE", reversalId: null, error: null };
-    if (!await store.saveQuote(claim, quote)) {
-      throw new MakerFeeError("Another worker took over this fee.");
-    }
   }
 
-  const amount = quote.cardFeeCents + quote.taxFeeCents;
-  const reversalId = await deductOnce(stripe, claim, { amount, reason: MAKER_FEE_REVERSAL_REASON, key: "maker-fee" });
+  const confirmed = quote;
+  const reversalId = await deductOnce(stripe, claim, {
+    amount: confirmed.cardFeeCents + confirmed.taxFeeCents, reason: MAKER_FEE_REVERSAL_REASON, key: "maker-fee",
+    save: () => store.saveQuote(claim, confirmed),
+  });
   if (reversalId) return { outcome: "TAKEN", reversalId, error: null };
-  return { outcome: "MANUAL_REVIEW", reversalId: null, error: "Stripe refused the fee deduction repeatedly." };
+  return { outcome: "MANUAL_REVIEW", reversalId: null, error: "Stripe shows no fee deduction a day after it was requested." };
 }
 
 /** Takes one claimed fee. Money moves only after the amounts are saved. */

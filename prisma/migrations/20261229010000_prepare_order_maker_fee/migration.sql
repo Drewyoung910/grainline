@@ -28,6 +28,8 @@ CREATE TABLE public."OrderMakerFee" (
   currency varchar(3) NOT NULL,
   "cardFeeCents" integer,
   "taxFeeCents" integer,
+  -- Set just before the first Stripe request, so its age bounds every retry.
+  "quotedAt" timestamp(3),
   "reversalId" varchar(255),
   "lastError" varchar(500),
   "claimedAt" timestamp(3),
@@ -38,6 +40,7 @@ CREATE TABLE public."OrderMakerFee" (
     ('PENDING','PROCESSING','TAKEN','SKIPPED','NOT_APPLICABLE','MANUAL_REVIEW')),
   CONSTRAINT "OrderMakerFee_money_chk" CHECK (
     ("cardFeeCents" IS NULL) = ("taxFeeCents" IS NULL)
+    AND ("cardFeeCents" IS NULL) = ("quotedAt" IS NULL)
     AND ("cardFeeCents" IS NULL OR ("cardFeeCents" > 0 AND "taxFeeCents" >= 0))),
   CONSTRAINT "OrderMakerFee_taken_chk" CHECK (
     (status = 'TAKEN') = ("reversalId" IS NOT NULL)
@@ -151,7 +154,9 @@ BEGIN
       'sessionId', source_order."stripeSessionId", 'chargeId', source_order."stripeChargeId",
       'transferId', source_order."stripeTransferId", 'currency', fee.currency,
       'chargedTotalCents', source_order."chargedTotalCents",
-      'cardFeeCents', fee."cardFeeCents", 'taxFeeCents', fee."taxFeeCents");
+      'cardFeeCents', fee."cardFeeCents", 'taxFeeCents', fee."taxFeeCents",
+      'quoteAgeMs', pg_catalog.floor(EXTRACT(EPOCH FROM
+        (pg_catalog.clock_timestamp() AT TIME ZONE 'UTC') - fee."quotedAt") * 1000)::bigint);
   END LOOP;
   RETURN NULL;
 END
@@ -189,7 +194,8 @@ BEGIN
     RAISE EXCEPTION 'Maker fee exceeds the expected Stripe cost' USING ERRCODE = '22023';
   END IF;
   UPDATE public."OrderMakerFee" SET "cardFeeCents" = p_card_fee_cents,
-    "taxFeeCents" = p_tax_fee_cents WHERE "orderId" = p_order_id;
+    "taxFeeCents" = p_tax_fee_cents,
+    "quotedAt" = pg_catalog.clock_timestamp() AT TIME ZONE 'UTC' WHERE "orderId" = p_order_id;
   RETURN true;
 END
 $grainline_order_maker_fee_quote$;
@@ -220,7 +226,8 @@ BEGIN
     status = CASE p_outcome WHEN 'RETRY' THEN 'PENDING' ELSE p_outcome END,
     "claimedAt" = NULL, "reversalId" = p_reversal_id, "lastError" = p_error,
     "nextAttemptAt" = CASE WHEN p_outcome = 'RETRY' THEN now_utc + CASE
-      WHEN "cardFeeCents" IS NOT NULL OR attempts <= 3 THEN interval '10 minutes'
+      WHEN attempts <= 3 OR ("cardFeeCents" IS NOT NULL AND attempts <= 6) THEN interval '10 minutes'
+      WHEN "cardFeeCents" IS NOT NULL THEN interval '1 hour'
       WHEN attempts <= 6 THEN interval '2 hours' ELSE interval '24 hours' END END,
     "resolvedAt" = CASE WHEN p_outcome <> 'RETRY' THEN now_utc END
    WHERE "orderId" = p_order_id;

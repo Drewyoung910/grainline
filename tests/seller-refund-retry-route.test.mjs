@@ -75,6 +75,7 @@ function fixture({ decisions, claimResult = { ...claim, action: decisions[0] ===
       rateLimitResponse: () => Response.json({}, { status: 429 }),
     },
     "@/lib/refundRouteState": {
+      ORDER_FEES_UNCONFIRMED_MESSAGE: "FEES_UNCONFIRMED",
       sellerRefundPreflightConflictResponse: (decision) => (
         decision === "READY" ? null : { status: 409, error: decision }
       ),
@@ -283,6 +284,10 @@ test("a label bought while a refund starts is explained, and any other database 
   assert.equal(reply.status, 409);
   assert.equal((await reply.json()).error, "LABEL_BLOCKED");
   assert.equal(label.state.providerCalls, 0);
+  // The order's fees are unconfirmed: the maker is told, and Stripe is not asked.
+  const fees = fixture({ decisions: ["READY"], claimError: refusal("55P03") });
+  const wait = await fees.post();
+  assert.deepEqual([wait.status, (await wait.json()).error, fees.state.providerCalls], [409, "FEES_UNCONFIRMED", 0]);
   for (const [decisions, claimError] of [
     [["READY", "READY"], refusal("23514")],
     [["READY", "RECORDED"], refusal("23514")],
