@@ -254,6 +254,31 @@ function visiblePagePhrases() {
   return null;
 }
 
+// Keep the first readable spelling in server order. A second number form
+// keeps its place only when it costs no other product family a slot.
+function recommendedLabels(labels: string[]): string[] {
+  const limit = 8;
+  const unique = new Map<string, string>();
+  for (const label of labels) {
+    const text = humanizeSearchTag(label);
+    const key = text.normalize("NFC").toLowerCase();
+    if (key && !unique.has(key)) unique.set(key, text);
+  }
+  const tags = [...unique.values()];
+  if (tags.length <= limit) return tags;
+
+  const families = tags.map(menuPhraseFamily);
+  const remaining = new Set(families);
+  const shown: string[] = [];
+  for (const [i, family] of families.entries()) {
+    const first = remaining.delete(family);
+    if (!first && remaining.size >= limit - shown.length) continue;
+    shown.push(tags[i]);
+    if (shown.length === limit) break;
+  }
+  return shown;
+}
+
 type SearchRecommendations = Readonly<{
   tags: string[];
   expiresAt: number;
@@ -876,11 +901,11 @@ export default function SearchBar({
   }
 
   const visiblePopularTags = React.useMemo(
-    () => popularSearchPresentation({
+    () => recommendedLabels(popularSearchPresentation({
       loaded: popularLoaded,
-      tags: popularTags.slice(0, 8),
+      tags: popularTags,
       fallback: FALLBACK_POPULAR_SEARCHES,
-    }),
+    })),
     [popularLoaded, popularTags],
   );
   const completions = React.useMemo(() => {

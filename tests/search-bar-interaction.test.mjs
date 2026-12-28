@@ -2725,3 +2725,129 @@ for (const mobile of [false, true]) {
     assert.deepEqual(f.pushed.slice(2), ["/browse?max=20&q=oak+table", "/browse?q=walnut%20bowl"]);
   });
 }
+
+for (const mobile of [false, true]) {
+  test("empty recommendations reserve room for distinct supplied products on " + (mobile ? "phone" : "desktop"), async t => {
+    const tags = ["walnut-desks", "walnut-desk", "oak-shelf", "oak-shelves", "mug", "mugs",
+      "bookcase", "bookcases", "walnut-table", "clock", "chair", "tray", "wallet"];
+    const f = fixture(t, { mobile, tags, pagePhrases: "walnut cabinet" });
+    await settleTags(f);
+    assert.deepEqual(menu(f).map(row => row.label), [
+      "walnut desks", "oak shelf", "mug", "bookcase", "walnut table", "clock", "chair", "tray",
+    ]);
+    assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+    if (mobile) {
+      touchRow(f, 4);
+      touchRow(f, 4, "onPointerUp");
+      mousePress(f, 4);
+      assert.deepEqual(f.pushed, ["/browse?q=walnut%20table"]);
+    } else {
+      f.key("End"); f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=tray"]);
+    }
+  });
+}
+
+test("empty recommendations keep the earliest repeats when fewer than eight families exist", async t => {
+  const f = fixture(t, { tags: ["desk", "desks", "bowl", "bowls", "shelf", "shelves", "walker", "walkers", "tray"] });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["desk", "desks", "bowl", "bowls", "shelf", "walker", "walkers", "tray"]);
+});
+
+test("sparse recommendations keep both spellings and leave priced phrase choices alone", async t => {
+  const f = fixture(t, { tags: ["wallets", "wallet", "oak-desk"], pagePhrases: "walnut desk" });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["wallets", "wallet", "oak desk"]);
+  f.change("Wal under $50 in stock");
+  const row = f.role("option").find(o => o["aria-label"] === "Search for walnut desk up to $50 in stock");
+  assert.ok(row);
+  row.children.props.onMouseDown({ preventDefault() {} });
+  assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+desk"]);
+});
+
+test("empty recommendations do not promote a separator-only tag into a spare slot", async t => {
+  const tags = ["desk", "desks", "bowl", "shelf", "chair", "bench", "tray", "table", "---", "clock"];
+  const f = fixture(t, { tags });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["desk", "bowl", "shelf", "chair", "bench", "tray", "table", "clock"]);
+});
+
+test("empty recommendations skip blank and repeated visible labels in a sparse list", async t => {
+  const tags = ["---", "Oak-Table", "oak--table", "-oak-table-", "bowl", "bowls"];
+  const f = fixture(t, { tags });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["Oak Table", "bowl", "bowls"]);
+  f.key("Home"); f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=Oak%20Table"]);
+});
+
+test("empty recommendations reserve a spare slot for a different spelling over an identical label", async t => {
+  const tags = ["oak-table", "oak--table", "desk", "desks", "shelf", "chair", "bench", "tray", "wallet", "---"];
+  const f = fixture(t, { tags, mobile: true });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), [
+    "oak table", "desk", "desks", "shelf", "chair", "bench", "tray", "wallet",
+  ]);
+});
+
+test("empty recommendations skip blank and repeated visible labels before allocating spare slots", async t => {
+  const tags = ["desk", "desks", "oak-table", "oak--table", "shelf", "chair", "bench", "tray", "clock", "---", "wallet"];
+  const f = fixture(t, { tags, mobile: true });
+  await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), [
+    "desk", "oak table", "shelf", "chair", "bench", "tray", "clock", "wallet",
+  ]);
+  f.change("W");
+  assert.deepEqual(menu(f).map(row => row.label), ["W", "wallet"]);
+  assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+});
+
+test("empty recommendations skip blank labels without turning unrelated words into suggestions", async t => {
+  const f = fixture(t, { tags: ["---", "-", "--"] });
+  await settleTags(f);
+  assert.deepEqual(menu(f), []);
+  f.change("W");
+  assert.deepEqual(menu(f).map(row => row.label), ["W"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=W"]);
+});
+
+for (const mobile of [false, true]) {
+  for (const choice of ["recent", "tag"]) {
+    for (const crowded of [false, true]) {
+      test(`same-label recent and recommendation: ${choice} on ${mobile ? "phone" : "keyboard"} (${crowded ? "crowded" : "sparse"})`, async t => {
+        const tags = crowded ? ["desk", "desks", "bowl", "bowls", "shelf", "chair", "bench", "tray", "oak-table"] : ["oak-table"];
+        const f = fixture(t, { mobile, tags });
+        await settleTags(f);
+        const term = "oak table";
+        const filtered = "/browse?category=FURNITURE&q=oak+table";
+        f.change(term);
+        mousePress(f, menu(f).findIndex(row => row.kind === "smart"));
+        assert.deepEqual(f.pushed, [filtered]);
+        f.tick(150);
+        f.navigate(filtered);
+        f.change("");
+        assert.deepEqual(recent.loadRecentSearches(), [{ term, href: filtered }]);
+
+        const rows = menu(f);
+        assert.deepEqual(rows.filter(row => row.label === term).map(row => [row.kind, row.section, row.href]), [
+          ["recent", "Recent", filtered], ["tag", "Recommended searches", undefined],
+        ]);
+        assert.equal(f.role("option").at(-1)["aria-label"], "Search for oak table");
+        const index = choice === "recent" ? 0 : rows.length - 1;
+        if (mobile) {
+          touchRow(f, index);
+          touchRow(f, index, "onPointerUp");
+          mousePress(f, index);
+        } else {
+          f.key(choice === "recent" ? "Home" : "End");
+          assert.equal(f.input()["aria-activedescendant"], f.role("option")[index].id);
+          f.key("Enter");
+        }
+        const href = choice === "recent" ? filtered : "/browse?q=oak%20table";
+        assert.deepEqual(f.pushed, [filtered, href]);
+        assert.deepEqual(recent.loadRecentSearches(), [{ term, href }]);
+      });
+    }
+  }
+}
