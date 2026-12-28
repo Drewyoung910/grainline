@@ -2231,3 +2231,96 @@ test("partial joins yield to a late direct match while Enter stays literal", asy
   f.key("Enter");
   assert.deepEqual(f.pushed, ["/browse?q=oak%20coffeet"]);
 });
+
+function touchRow(f, index, handler = "onPointerDown") {
+  f.role("option")[index].children.props[handler]?.({ pointerType: "touch", isPrimary: true });
+  f.render();
+}
+
+function mousePress(f, index) {
+  f.role("option")[index].children.props.onMouseDown({ preventDefault() {} });
+  f.render();
+}
+
+async function touchBeforeReply(t) {
+  const f = fixture(t, { mobile: true, tags: [], pagePhrases: "oak coffee table" });
+  await settleTags(f);
+  f.change("oak coffeet");
+  assert.equal(menu(f)[1].label, "oak coffee table");
+  touchRow(f, 1);
+  f.tick(150);
+  await f.answer({ items: [{ type: "tag", label: "oak coffeetable", href: "/tag/oak-coffeetable" }] });
+  assert.deepEqual(f.pushed, []);
+  return f;
+}
+
+test("a late direct match cannot replace the phrase under a finger before mousedown", async t => {
+  const f = await touchBeforeReply(t);
+  touchRow(f, 1, "onPointerUp");
+  assert.deepEqual(f.pushed, []);
+  assert.equal(menu(f)[1].label, "oak coffee table");
+  mousePress(f, 1);
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20coffee%20table"]);
+});
+
+for (const cancel of ["scroll", "no mouse event", "edit", LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  test("a canceled search press releases suggestions and ignores its trailing mousedown after " + cancel, async t => {
+    const f = await touchBeforeReply(t);
+    if (cancel === "scroll") touchRow(f, 1, "onPointerCancel");
+    else if (cancel === "no mouse event") { touchRow(f, 1, "onPointerUp"); f.tick(1000); }
+    else if (cancel === "edit") f.change("walnut");
+    else { window.dispatchEvent(new Event(cancel)); f.render(); }
+    const simple = cancel === "scroll" || cancel === "no mouse event";
+    assert.deepEqual(menu(f).map(row => row.label), simple ? ["oak coffeet", "oak coffeetable"]
+      : [cancel === "edit" ? "walnut" : "oak coffeet"]);
+    mousePress(f, 0);
+    assert.deepEqual(f.pushed, []);
+    const index = simple ? 1 : 0;
+    touchRow(f, index);
+    touchRow(f, index, "onPointerUp");
+    mousePress(f, index);
+    assert.deepEqual(f.pushed, [simple ? "/browse?q=oak%20coffeetable"
+      : cancel === "edit" ? "/browse?q=walnut" : "/browse?q=oak%20coffeet"]);
+  });
+}
+
+test("an earlier Browse navigation retires the pressed page phrase but keeps newer text", async t => {
+  const f = fixture(t, { tags: [], pagePhrases: "walnut chair" });
+  await settleTags(f);
+  f.change("walnut"); f.key("Enter");
+  f.change("Wa");
+  assert.equal(menu(f)[1].label, "walnut chair");
+  touchRow(f, 1);
+  f.navigate(f.pushed[0]);
+  assert.deepEqual(menu(f).map(row => row.label), ["Wa"]);
+  mousePress(f, 0);
+  assert.deepEqual(f.pushed, ["/browse?q=walnut"]);
+  f.key("Enter");
+  assert.equal(f.pushed[1], "/browse?q=Wa");
+});
+
+test("releasing over a different action does not choose it or block a new mouse press", async t => {
+  const f = await touchBeforeReply(t);
+  touchRow(f, 1, "onPointerUp");
+  mousePress(f, 0);
+  assert.deepEqual(f.pushed, []);
+  f.role("option")[0].children.props.onPointerDown?.({ pointerType: "mouse", isPrimary: true });
+  f.render();
+  mousePress(f, 0);
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20coffeet"]);
+});
+
+test("a pressed phrase keeps its price and stock limits when popular tags arrive", async t => {
+  const delay = Promise.withResolvers();
+  const f = fixture(t, { mobile: true, tags: () => delay.promise, pagePhrases: "oak coffee table" });
+  f.change("oak coffeet under $500 in stock");
+  const label = "oak coffee table up to $500 in stock";
+  const index = menu(f).findIndex(row => row.label === label);
+  assert.ok(index > 0);
+  touchRow(f, index);
+  delay.resolve(["oak-coffeetable"]); await settleTags(f);
+  assert.equal(menu(f)[index].label, label);
+  touchRow(f, index, "onPointerUp");
+  mousePress(f, index);
+  assert.deepEqual(f.pushed, ["/browse?max=500&type=IN_STOCK&q=oak+coffee+table"]);
+});

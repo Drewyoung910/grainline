@@ -499,6 +499,25 @@ export default function SearchBar({
   const [resolvedQuery, setResolvedQuery] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const [activeKey, setActiveKey] = React.useState<string | null>(null);
+  // Touch browsers send mousedown after finger-up. Keep the pressed menu
+  // still while new answers arrive, without choosing a row on scroll.
+  const [press, setPress] = React.useState<{
+    key: string;
+    rows: SearchOption[];
+    waiting: boolean;
+    released: boolean;
+  } | "cancelled" | null>(null);
+  const held = press === "cancelled" ? null : press;
+  const cancelPress = React.useCallback(() => {
+    // Ignore a trailing mousedown even if a replacement row is under it.
+    setPress(current => current && "cancelled");
+  }, []);
+  React.useEffect(() => {
+    // Some gestures (e.g. a long press) never produce a mouse event.
+    if (!held?.released) return;
+    const timer = window.setTimeout(cancelPress, 700);
+    return () => window.clearTimeout(timer);
+  }, [held, cancelPress]);
   const [popularTags, setPopularTags] = React.useState<string[]>([]);
   const [popularLoaded, setPopularLoaded] = React.useState(false);
   const [recentSearches, setRecentSearches] = React.useState<RecentSearch[]>([]);
@@ -552,10 +571,11 @@ export default function SearchBar({
   }, []);
 
   const cancelSuggestions = React.useCallback(() => {
+    cancelPress();
     if (debounceRef.current) clearTimeout(debounceRef.current);
     suggestionsAbortRef.current?.abort();
     suggestionsRequestRef.current += 1;
-  }, []);
+  }, [cancelPress]);
 
   const closeDropdown = React.useCallback(() => {
     // An answer still on its way must not reopen the panel over the page.
@@ -599,13 +619,14 @@ export default function SearchBar({
   const lastRouteKeyRef = React.useRef(routeKey);
   React.useEffect(() => {
     // Back or Forward can land on the exact URL we were waiting for.
-    function onPopState() { ownNavigationRef.current = null; }
+    function onPopState() { ownNavigationRef.current = null; cancelPress(); }
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  }, [cancelPress]);
   React.useEffect(() => {
     if (lastRouteKeyRef.current === routeKey) return;
     lastRouteKeyRef.current = routeKey;
+    cancelPress();
     setPagePhrases(null);
     const pending = ownNavigationRef.current;
     ownNavigationRef.current = null;
@@ -622,7 +643,7 @@ export default function SearchBar({
     setResolvedQuery(null);
     setActiveKey(null);
     closeDropdown();
-  }, [pathname, searchParams, routeKey, closeDropdown, catalogTags]);
+  }, [pathname, searchParams, routeKey, closeDropdown, catalogTags, cancelPress]);
 
   const loadPopularTags = React.useCallback(async () => {
     const panel = dropdownStateRef.current;
@@ -852,7 +873,7 @@ export default function SearchBar({
     const allowAlternate = popularLoaded && (!!typedFilters || !waitingForResults);
     return phraseCompletions(prefix, [...catalogTags, ...(pagePhrases ?? [])], allowAlternate);
   }, [catalogTags, pagePhrases, popularLoaded, query, typedFilters, waitingForResults]);
-  const options = React.useMemo<SearchOption[]>(() => {
+  const latestOptions = React.useMemo<SearchOption[]>(() => {
     // Keep typed choices ready for the arrow that reopens a closed list.
     // Empty input gets fresh history on open, so wait before selecting it.
     if (!open && !query) return [];
@@ -971,6 +992,9 @@ export default function SearchBar({
     ];
   }, [activeKey, areas, blogs, catalogTags, categories, completions, hasCurrentItems, items, open, query, recentSearches, smartSearch, suggestionPhase, typedFilters, visiblePopularTags]);
 
+  const options = held?.rows ?? latestOptions;
+  const showWaiting = held?.waiting ?? waitingForResults;
+
   // A late answer can put an exact maker above the selected phrase. Follow
   // the actual choice instead of opening whatever took its position.
   const activeIndex = options.findIndex(option => option.key === activeKey);
@@ -993,6 +1017,7 @@ export default function SearchBar({
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
+    cancelPress();
     if (e.key === "Escape") {
       closeDropdown();
     } else if (e.key === "Tab") {
@@ -1258,7 +1283,8 @@ export default function SearchBar({
           ref={listRef}
           id={searchListboxId}
           role="listbox"
-          aria-busy={showRecommendationSkeleton || waitingForResults || undefined}
+          aria-busy={showRecommendationSkeleton || showWaiting || undefined}
+          onScroll={cancelPress}
           onMouseLeave={() => setActiveKey(null)}
           // Scrollable, so browsers would make it a Tab stop; arrow keys on
           // the input drive it instead.
@@ -1312,11 +1338,26 @@ export default function SearchBar({
                   type="button"
                   aria-label={searchOptionLabel(option)}
                   tabIndex={-1}
+                  onPointerDown={(e) => {
+                    if (!e.isPrimary) return cancelPress();
+                    setPress(e.pointerType === "touch"
+                      ? { key: option.key, rows: options, waiting: showWaiting, released: false }
+                      : null);
+                  }}
+                  onPointerCancel={cancelPress}
+                  onPointerUp={() => {
+                    if (held) setPress({ ...held, released: true });
+                  }}
                   // An arriving row can fire mouseenter under a stationary cursor.
                   onMouseMove={() => setActiveIndex(index)}
                   onClick={(e) => { if (listboxOpen && e.detail === 0) chooseOption(option); }}
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    if (!listboxOpen || press === "cancelled" || (held && held.key !== option.key)) {
+                      cancelPress();
+                      return;
+                    }
+                    setPress(null);
                     chooseOption(option);
                   }}
                   className={`min-h-11 w-full rounded-xl px-3.5 py-2.5 text-left text-[15px] transition-colors duration-150 ${
@@ -1331,7 +1372,7 @@ export default function SearchBar({
               </li>
             </React.Fragment>
           ))}
-          {waitingForResults && (
+          {showWaiting && (
             <li role="status" className="px-3 pb-2 pt-1 text-xs text-neutral-500">
               Finding matches…
             </li>
