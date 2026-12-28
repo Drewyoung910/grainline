@@ -394,7 +394,7 @@ async function SalesContent({
           {historyCursor && !showCounts && (
             <p className="text-sm text-neutral-600">
               This page no longer matches the order count.{" "}
-              {missingNext && previousHref && previousHref !== salesHref(group) && (
+              {historyCursor.direction === "older" && previousHref && previousHref !== salesHref(group) && (
                 <Link href={previousHref} className="mr-4 underline">Previous</Link>
               )}
               <Link href={salesHref(group)} className="underline">View the latest orders</Link>
