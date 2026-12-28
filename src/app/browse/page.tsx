@@ -111,12 +111,14 @@ function StarsInline({ value }: { value: number }) {
 type ListingRow = ListingPublicCatalogItem;
 type ListingWithIncludes = ListingRow & { seller: SellerPublicListingCard };
 
-// Prefer exact spacing. Only a known plural can fall back to a displayed singular.
+// Prefer exact spacing. Keep a typed singular even when only the plural is displayed.
 function spacedTitlePhrase(q: string, rows: readonly ListingRow[]) {
   if (!/^[a-z]{6,32}$/i.test(q)) return null;
   const joined = q.toLowerCase();
-  const allowPlural = joined.endsWith("s") && !productNames.has(joined) && !materialNames.has(joined);
+  const canInflect = !productNames.has(joined) && !materialNames.has(joined);
+  const allowPlural = canInflect && joined.endsWith("s");
   const alternatives = new Set<string>();
+  const singulars = new Set<string>();
   let match: string | null = null;
   for (const row of rows) {
     const words = row.title.toLowerCase().split(/[\s-]+/);
@@ -132,10 +134,20 @@ function spacedTitlePhrase(q: string, rows: readonly ListingRow[]) {
         const plural = joined.slice(left.length);
         if (!productNames.has(left + " " + plural) && !(materialNames.has(left) && productNames.has(plural))) continue;
         if (pageSearchPhrases([row]).split("|").includes(phrase)) alternatives.add(phrase);
+      } else if (canInflect && joined.startsWith(left) && productNames.has(phrase)) {
+        // Require the product word itself to match at the destination.
+        // A qualifier alone can match an unrelated title.
+        const noun = joined.slice(left.length);
+        if (!right.startsWith(noun)) continue;
+        const typed = left + " " + noun;
+        if (productNames.has(typed) && productPlural(typed) === phrase
+          && pageSearchPhrases([row]).split("|").includes(phrase)) singulars.add(typed);
       }
     }
   }
-  return match ?? (alternatives.size === 1 ? [...alternatives][0] : null);
+  const displayed = match ?? (alternatives.size === 1 ? [...alternatives][0] : null);
+  if (displayed) return { phrase: displayed, onCard: true };
+  return !alternatives.size && singulars.size === 1 ? { phrase: [...singulars][0], onCard: false } : null;
 }
 
 async function hydrateSellerCards(viewerUserId: string | null, rows: ListingRow[]) {
@@ -610,14 +622,16 @@ async function BrowseContent({
       ? await listingPublicCatalogPage(meDbId, { ...explicitFilters, sort: "popular" }, 0, 4)
       : { listings: [] };
     const featured = await hydrateSellerCards(meDbId, [...featuredPage.listings]);
-    const spaced = measureSearch && rawParams.q === q && (!userId || meDbId !== null)
+    const spacing = measureSearch && rawParams.q === q && (!userId || meDbId !== null)
       && featured.length === featuredPage.listings.length
       && (hasLocationFilter || !(sp.area || sp.lat || sp.lng || sp.radius))
       ? spacedTitlePhrase(q, featured) : null;
     // Give only a recognized compound on a displayed card the stronger label.
     // Keep material splits and competing whole terms among neutral suggestions.
-    const correction = spaced && productNames.has(spaced)
-      && !selectedTags.includes(q.toLowerCase()) && !popularTags.some(tag => tag.toLowerCase() === q.toLowerCase())
+    const wholeTag = spacing && (selectedTags.includes(q.toLowerCase())
+      || popularTags.some(tag => tag.toLowerCase() === q.toLowerCase()));
+    const spaced = spacing && (spacing.onCard || !wholeTag) ? spacing.phrase : null;
+    const correction = spaced && spacing?.onCard && !wholeTag && productNames.has(spaced)
       && featured.some(row => pageSearchPhrases([row]).split("|").includes(spaced))
       ? spaced : null;
     const fallbackTags = visiblePopularTags.slice(0, 3).filter(t => humanizeSearchTag(t).toLowerCase() !== spaced);

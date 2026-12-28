@@ -1259,3 +1259,72 @@ test("repeating a popular pill preserves the latest filters and sends its destin
   f.click(f.Link({ href: "/browse?q=bench", changes: { q: "bench" } }));
   assert.equal(f.sent[1], "q=bench&max=35&tag=oak&tag=maple");
 });
+
+test("Joined singular keeps the buyer's words when only the plural is displayed", async () => {
+  const q = "cuttingboard";
+  const query = { q, ...nearby, tag: ["walnut", "oak"], page: "1", min: "19.01", max: "49.95",
+    type: "IN_STOCK", rating: "4", ships: "3", category: "KITCHEN", sort: "price_asc", view: "list" };
+  const popularTags = ["walnut", "tray", "bowl"];
+  const f = await render(query, { viewer: "buyer", popularTags, featured: [{ ...feature, title: "Walnut Cutting Boards" }] });
+  assert.equal(f.heading, 'No pieces found for "cuttingboard"');
+  assert.deepEqual(f.observations, [[0, true]]);
+  assert.equal(nodes(f.tree).filter(node => node.type === "save-search").length, 1);
+  assert.deepEqual(f.calls.map(c => [c.viewer, c.limit]), [["buyer", 24], ["buyer", 4]]);
+  assert.equal(f.calls[0].filter.query, q);
+  const choice = joined(f.tree);
+  assert.equal(choice?.props.changes.q, "cutting board");
+  assert.equal(text(choice), "cutting board");
+  assert.equal(choice.props.forQuery, q);
+  assert.equal(choice.props.prefetch, false);
+  const params = URLFor(choice.props.href);
+  assert.deepEqual(params.getAll("tag"), query.tag);
+  assert.equal(params.has("page"), false);
+  for (const [key, value] of Object.entries(query)) {
+    if (key !== "tag" && key !== "page") assert.equal(params.get(key), key === "q" ? "cutting board" : value);
+  }
+  const links = nodes(f.tree).filter(n => n.type === "query-link" && n.props.changes?.q);
+  assert.deepEqual(links.map(n => n.props.changes.q), ["cutting board", ...popularTags]);
+});
+
+test("Joined singular keeps both terms when the approved plural contains the product word", async () => {
+  for (const [q, title, expected] of [
+    ["wallshelf", "Oak Wall Shelf", "Did you mean wall shelf?"],
+    ["jewelrybox", "Jewelry Boxes, Walnut", "jewelry box"],
+    ["coffeetable", "Coffee-Tables", "coffee table"],
+  ]) {
+    const f = await render({ q }, { featured: [{ ...feature, title }] });
+    assert.equal(text(joined(f.tree)), expected);
+    assert.equal(joined(f.tree).props.changes.q.replace(" ", ""), q);
+  }
+});
+
+test("Joined singular needs an unopposed whole product on one eligible card", async () => {
+  const sample = { ...feature, title: "Cutting Boards" };
+  const query = { q: "cuttingboard", ...nearby };
+  for (const changes of [{ page: "2" }, { max: "49.94" }, { radius: "49" }, { tag: ["cuttingboard"] },
+    { q: ["cuttingboard", "cuttingboard"] }, { min: "bad" }]) {
+    assert.equal(joined((await render({ ...query, ...changes }, { featured: [sample] })).tree), undefined);
+  }
+  for (const opts of [{ cards: [] }, { cards: [{ listingId: sample.id, sellerProfileId: "other" }] },
+    { popularTags: ["cuttingboard"] }, { featured: [], popularTags: ["cutting-boards"] },
+    { pieces: [{ ...sample, title: "Cuttingboard", sellerId: "maker" }] }]) {
+    assert.equal(joined((await render(query, { featured: [sample], ...opts })).tree), undefined);
+  }
+  for (const [q, ...titles] of [
+    ["cuttingboard", "Cutting Boards Cover"], ["cuttingboard", "Oil for Cutting Boards"],
+    ["cuttingboard", "Cutting, Boards"], ["cuttingboard", "Cutting", "Boards"],
+    ["cuttingboard", "Cutting Boardsets"], ["cuttingbord", "Cutting Boards"],
+    ["ashtray", "Ash Trays"], ["sideboard", "Side Boards"], ["coffeetable", "Coffee Tables Hardware"],
+    ["caster", "Coasters"], ["canes", "Canoes"], ["litterbox", "Litter Boxes"],
+  ]) {
+    const featured = titles.map((title, i) => ({ ...feature, title, id: String(i) }));
+    assert.equal(joined((await render({ q }, { featured })).tree), undefined, q);
+  }
+});
+
+test("a spaced singular cannot rely on the first word alone at its destination", async () => {
+  for (const [q, title] of [["wallshelf", "Oak Wall Shelves"], ["floatingshelf", "Floating Shelves"]]) {
+    const result = await render({ q }, { featured: [{ ...feature, title }] });
+    assert.equal(joined(result.tree), undefined, title);
+  }
+});
