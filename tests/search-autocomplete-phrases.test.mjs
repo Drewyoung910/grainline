@@ -218,3 +218,12 @@ test("partial joins yield to direct choices and require one known product with t
     ["litterb", ["litter-box"]],
   ]) assert.deepEqual(phraseCompletions(typed, labels), [], typed);
 });
+
+test("menu families keep the first supplied wording and do not collapse arbitrary tag slugs", () => {
+  const tags = ["wallets", "wallet", "walker", "walkers", "walnut-table"];
+  assert.deepEqual(rankSearchTags("Wal", tags), tags.slice(0, 4));
+  assert.deepEqual(phraseCompletions("Wal", tags), ["wallets", "walker", "walkers", "walnut table"]);
+  assert.deepEqual(phraseCompletions("Wal", ["walnut wallets"]), ["walnut wallets"]);
+  assert.deepEqual(phraseCompletions("W", ["walnut bookcases", "walnut bookcase", "walnut bookcase legs"]),
+    ["walnut bookcases", "walnut bookcase legs"]);
+});

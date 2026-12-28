@@ -2974,6 +2974,18 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           ) : (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-500">
               <p>Finish the remaining payments to complete checkout.</p>
+              {viewerId && !needsSignIn && cartReadFailure !== "access" &&
+                payingShop && !completedSessionIds.has(payingShop.sessionId) && (
+                  <Link
+                    href="/account/orders"
+                    prefetch={false}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2"
+                  >
+                    View orders (opens in a new tab)
+                  </Link>
+                )}
               {/* Each maker's payment expires about 31 minutes after checkout
                   opened, so a later one can lapse while earlier ones are paid.
                   This re-reads them: paid ones stay paid, expired ones drop out,

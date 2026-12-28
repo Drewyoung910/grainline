@@ -1244,6 +1244,10 @@ function fulfillmentFields(props) {
       findNode(tree, node => node.props?.role === "radio" && node.props.children === label).props.onClick();
       render();
     },
+    description(name) {
+      const id = inputs.get(name)["aria-describedby"];
+      return id && findNode(tree, node => node.type === "p" && node.props.id === id)?.props.children;
+    },
     restoreAfterRefusal() {
       // React resets plain fields. ActionForm restores only submitted names.
       for (const [name, input] of inputs) if (input.disabled) uncontrolled.delete(name);
@@ -1255,6 +1259,24 @@ function fulfillmentFields(props) {
     },
   };
 }
+
+test("processing guidance explains the minimum-only refusal before a maker saves", async () => {
+  const fields = fulfillmentFields({});
+  const minimumHelp = fields.description("processingTimeMinDays");
+  const maximumHelp = fields.description("processingTimeMaxDays");
+  fields.change("processingTimeMinDays", "9");
+  const { action, contentUpdates } = await loadEditAction({ listing: { ...baseListing, isPrivate: true } });
+  const refused = await action(null, formWith({ ...validForm, ...fields.values() }));
+  assert.match(refused.error, /Add a maximum processing time/);
+  assert.equal(contentUpdates.length, 0);
+  assert.match(minimumHelp ?? "", /If you enter a minimum, add a maximum/);
+  assert.equal(maximumHelp, minimumHelp);
+  fields.change("processingTimeMinDays", "");
+  fields.change("processingTimeMaxDays", "12");
+  await assert.rejects(action(refused, formWith({ ...validForm, ...fields.values() })), /edit\?saved=1/);
+  assert.equal(contentUpdates[0].processingTimeMinDays, null);
+  assert.equal(contentUpdates[0].processingTimeMaxDays, 12);
+});
 
 test("made-to-order lead times survive a round trip through in-stock and reach the edit action", async () => {
   const fields = fulfillmentFields({ minDays: 2, maxDays: 6 });

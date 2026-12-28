@@ -25,8 +25,7 @@ import {
 } from "@/lib/searchSuggestionResults";
 import {
   phraseCompletions,
-  phraseFamily,
-  retiredPageFamily,
+  menuPhraseFamily,
   popularSearchPresentation,
   searchSuggestionPhase,
 } from "@/lib/searchSuggestionPresentation";
@@ -247,7 +246,7 @@ function visiblePagePhrases() {
       (context === undefined && prior.route !== route))) continue;
     const retired = prior?.retired;
     if (retired === null) continue;
-    const words = pageWords(value).filter(word => !retired?.has(retiredPageFamily(word)));
+    const words = pageWords(value).filter(word => !retired?.has(menuPhraseFamily(word)));
     if (retired && !words.length) continue;
     pagePhraseOwners.set(page, { value, route, retired });
     return words;
@@ -276,7 +275,7 @@ function resetSharedSearchRecommendations() {
     const value = page.dataset.searchPhrases ?? "";
     const retired = new Set(prior?.retired);
     for (const word of [...pageWords(prior?.value ?? ""), ...pageWords(value)]) {
-      retired.add(retiredPageFamily(word));
+      retired.add(menuPhraseFamily(word));
     }
     // Bound retained state to one menu vocabulary. After overflow, wait
     // for a replacement node rather than evicting an older protection.
@@ -928,8 +927,8 @@ export default function SearchBar({
     const picked = activeKey?.startsWith("phrase:") ? activeKey.slice("phrase:".length) : "";
     const phrases = [...completions];
     if (picked && !phrases.includes(picked)) {
-      const family = phraseFamily(picked);
-      const index = phrases.findIndex(label => phraseFamily(label) === family);
+      const family = menuPhraseFamily(picked);
+      const index = phrases.findIndex(label => menuPhraseFamily(label) === family);
       phrases[index < 0 ? Math.min(phrases.length, 3) : index] = picked;
     }
     const phraseRows = phrases.map(label => phraseOption(label, typedFilters));

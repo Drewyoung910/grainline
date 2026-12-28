@@ -154,6 +154,7 @@ export default function MakersMapExplorer({
   // Filter the list locally. Keep the pin source stable so typing never
   // rebuilds the map or changes the chosen area. No card fetch is needed to match.
   const search = mapSearchText(query);
+  const typingWord = /[\p{L}\p{M}]$/u.test(query);
   const matches = React.useMemo(() => {
     if (!search) return orderedPoints;
     const terms = search.split(" ");
@@ -162,9 +163,13 @@ export default function MakersMapExplorer({
       const stateWords = STATE_WORDS.get(state);
       // Keep known states out of substring matching, whether stored as a code or name.
       const text = mapSearchText([point.name, point.city, stateWords ? "" : state].join(" "));
-      return terms.every(term => {
+      return terms.every((term, index) => {
         const code = term.toUpperCase();
-        if (term === "and") return text.split(" ").includes(term);
+        if (term === "and") {
+          // Keep André while typing "And". A literal & or a finished word still needs a whole match.
+          const prefix = typingWord && index === terms.length - 1;
+          return text.split(" ").some(word => prefix ? word.startsWith(term) : word === term);
+        }
         if (STATE_WORDS.has(code)) {
           // Keep "ma" in Maple or Madison, without matching "in" in Austin.
           return code === state || text.split(" ").some(word => word.startsWith(term));
@@ -173,7 +178,7 @@ export default function MakersMapExplorer({
           || (term.length >= 3 && stateWords?.some(word => word.startsWith(term)));
       });
     });
-  }, [orderedPoints, search]);
+  }, [orderedPoints, search, typingWord]);
   const byId = React.useMemo(() => new Map(matches.map((point) => [point.id, point])), [matches]);
   const inView = visibleIds
     ? visibleIds.map((id) => byId.get(id)).filter((point): point is Point => point !== undefined)

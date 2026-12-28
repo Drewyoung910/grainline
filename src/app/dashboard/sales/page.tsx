@@ -176,6 +176,8 @@ async function SalesContent({
   const { cursor: rawCursor, tab: rawTab } = await searchParams;
   const historyCursor = parseOrderHistoryCursor(rawCursor);
   const page = historyCursor?.page ?? 1;
+  // A full bookmarked page can still be the last one after newer orders arrive.
+  const summaryLimit = historyCursor?.direction === "older" ? PAGE_SIZE + 1 : PAGE_SIZE;
   // Tabs need the grouped database functions. Until that release is applied,
   // show the single list exactly as before.
   let groupCounts: SellerOrderGroupCounts | null = null;
@@ -189,7 +191,7 @@ async function SalesContent({
   const group: SellerOrderListGroup = groupCounts ? requestedGroup : "ALL";
   const pageInput = {
     actorUserId: me.id,
-    limit: PAGE_SIZE,
+    limit: summaryLimit,
     cursor: historyCursor?.boundary ?? null,
     direction: historyCursor?.direction ?? "older",
   } as const;
@@ -198,14 +200,16 @@ async function SalesContent({
     ? await readSellerOrderGroupPage({ ...pageInput, group })
     : await readSellerOrderSummaryPage(pageInput);
   const totalPages = Math.max(1, Math.ceil(groupTotal / PAGE_SIZE));
-  const orders = orderPage.rows;
+  const orders = orderPage.rows.slice(0, PAGE_SIZE);
   if (historyCursor && (page > totalPages || (groupTotal > 0 && orders.length === 0))) {
     redirect(salesHref(group));
   }
   // Counts can change between reads. On a bookmark even a fresh count
   // can disagree with the old page number because the boundary stays fixed.
   const expectedRows = Math.min(groupTotal - (page - 1) * PAGE_SIZE, PAGE_SIZE);
-  const showCounts = orders.length === expectedRows;
+  const missingNext = historyCursor?.direction === "older" && page < totalPages
+    && orderPage.rows.length === PAGE_SIZE;
+  const showCounts = orders.length === expectedRows && !missingNext;
   const nowMs = Date.now();
   const refundOutcomes = await sellerRefundOutcomes(
     me.id,
@@ -390,6 +394,9 @@ async function SalesContent({
           {historyCursor && !showCounts && (
             <p className="text-sm text-neutral-600">
               This page no longer matches the order count.{" "}
+              {missingNext && previousHref && previousHref !== salesHref(group) && (
+                <Link href={previousHref} className="mr-4 underline">Previous</Link>
+              )}
               <Link href={salesHref(group)} className="underline">View the latest orders</Link>
             </p>
           )}

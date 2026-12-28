@@ -72,6 +72,7 @@ function fixture(t, kind, initial = ["A", "B", "C"]) {
   const loaded = loadWithStubs(source(`src/components/${kind === "customer" ? "CustomerPhotosGallery" : kind === "seller" ? "SellerGallery" : "ImageLightbox"}.tsx`), {
     react: hooks, "react/jsx-runtime": jsx, "next/link": { default: "link" },
     "@/components/MediaImage": { default: "media-image" }, "@/lib/dialogFocus": guards,
+    "@/lib/usePhotoNavigation": loadWithStubs(source("src/lib/usePhotoNavigation.ts"), { react: hooks, "@/lib/dialogFocus": guards }),
     "@/lib/usePhotoViewerMotion": motion, "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
   });
   const Component = loaded.ImageLightbox ?? loaded.default;
@@ -119,14 +120,14 @@ function fixture(t, kind, initial = ["A", "B", "C"]) {
       assert.ok(buttons[index]); buttons[index].props.onClick(); return f.render();
     },
     action(label) { const control = nodes(f.dialog()).find(node => node.props?.["aria-label"] === label); assert.ok(control, label); control.props.onClick(event()); return f.render(); },
-    key(key) { const e = event({ key, target: document.activeElement }); for (const fn of documentHandlers.get("keydown") ?? []) fn(e); for (const fn of windowHandlers.get("keydown") ?? []) fn(e); return f.render(); },
+    key(key, modifiers = {}) { const e = event({ key, ...modifiers, target: document.activeElement }); for (const fn of documentHandlers.get("keydown") ?? []) fn(e); for (const fn of windowHandlers.get("keydown") ?? []) fn(e); return f.render(); },
     finishClose() { assert.ok(shrinks.length); shrinks.at(-1)[3](); return f.render(); },
     swipe(dx, dy, { scale = 1, remaining = false } = {}) {
       window.visualViewport.scale = scale;
-      const touch = (x, y) => ({ clientX: x, clientY: y });
+      const touch = (x, y) => ({ identifier: 1, clientX: x, clientY: y });
       const dialog = f.dialog(); assert.ok(dialog);
-      dialog.props.onTouchStart(event({ targetTouches: [touch(500, 500)] }));
-      dialog.props.onTouchMove?.(event({ targetTouches: [touch(500 - dx, 500 - dy)] }));
+      dialog.props.onTouchStart(event({ touches: [touch(500, 500)], targetTouches: [touch(500, 500)] }));
+      dialog.props.onTouchMove?.(event({ touches: [touch(500 - dx, 500 - dy)], targetTouches: [touch(500 - dx, 500 - dy)] }));
       dialog.props.onTouchEnd(event({ touches: remaining ? [touch(500 - dx, 500 - dy)] : [], changedTouches: [touch(500 - dx, 500 - dy)] }));
       return f.render();
     },
@@ -193,6 +194,45 @@ for (const kind of ["customer", "seller", "reference"]) {
   test(`${kind}: zoomed panning and incomplete multi-touch gestures do not select another photo`, t => {
     const f = fixture(t, kind); f.open(0); f.swipe(100, 10, { scale: 2 }); assert.equal(f.source(), url("A"));
     f.swipe(100, 10, { remaining: true }); assert.equal(f.source(), url("A"));
+  });
+  test(`${kind}: finishing a pinch cannot select a different photo`, t => {
+    const f = fixture(t, kind);
+    f.open();
+    const touch = (identifier, clientX) => ({ identifier, clientX, clientY: 80 });
+    const first = touch(1, 260), second = touch(2, 40), end = touch(1, 160);
+    const dialog = f.dialog().props;
+    dialog.onTouchStart(event({ touches: [first], targetTouches: [first] }));
+    dialog.onTouchStart(event({ touches: [first, second], targetTouches: [first, second] }));
+    dialog.onTouchEnd(event({ touches: [end], changedTouches: [second] }));
+    dialog.onTouchEnd(event({ touches: [], changedTouches: [end] }));
+    f.render();
+    assert.equal(f.source(), url("A"));
+    dialog.onTouchStart(event({ touches: [first], targetTouches: [first] }));
+    dialog.onTouchMove(event({ touches: [first, second] }));
+    dialog.onTouchEnd(event({ touches: [], changedTouches: [end] }));
+    f.render();
+    assert.equal(f.source(), url("A"));
+    dialog.onTouchStart(event({ touches: [first], targetTouches: [first] }));
+    dialog.onTouchEnd(event({ touches: [], changedTouches: [second] }));
+    f.render();
+    assert.equal(f.source(), url("A"));
+    dialog.onTouchStart(event({ touches: [first], targetTouches: [first] }));
+    dialog.onTouchCancel();
+    dialog.onTouchEnd(event({ touches: [], changedTouches: [end] }));
+    f.render();
+    assert.equal(f.source(), url("A"));
+    f.swipe(100, 0);
+    assert.equal(f.source(), url("B"));
+  });
+  test(`${kind}: modified, composing or consumed arrows leave the photo alone`, t => {
+    const f = fixture(t, kind);
+    f.open();
+    for (const flag of ["altKey", "metaKey", "ctrlKey", "shiftKey", "isComposing", "defaultPrevented"]) {
+      f.key("ArrowLeft", { [flag]: true });
+      assert.equal(f.source(), url("A"), flag);
+    }
+    f.key("ArrowLeft");
+    assert.equal(f.source(), url("C"));
   });
   test(`${kind}: ordinary keyboard navigation and Escape retain existing guard cleanup`, t => {
     const f = fixture(t, kind); f.open(0); f.key("ArrowLeft"); assert.equal(f.source(), url("C"));

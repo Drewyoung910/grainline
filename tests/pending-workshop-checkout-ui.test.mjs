@@ -1870,6 +1870,28 @@ test("the last cart payment clears the saved gift draft even when receipt naviga
   assert.deepEqual(restoreCartGifts("buyer"), {});
 });
 
+for (const restored of [false, true]) {
+  test("cart offers order history beside a later shop without replacing checkout, restored = " + restored, async t => {
+    const f = restored ? await cartPayment(t, ["b"], ["cs_a"]) : await cartPayment(t, ["a", "b"]);
+    const orders = () => f.view().filter(n => n.props?.href === "/account/orders");
+    const reads = f.fetchMock.mock.calls.length;
+    if (!restored) {
+      assert.equal(orders().length, 0);
+      f.panel().onComplete();
+    }
+    assert.equal(f.panel().sellerName, "b");
+    assert.ok(f.button("Check payment status"));
+    assert.deepEqual(orders().map(({ props: p }) => [p.children, p.target, p.rel, p.prefetch]), [
+      ["View orders (opens in a new tab)", "_blank", "noopener noreferrer", false],
+    ]);
+    assert.equal(f.paths.length, 0);
+    assert.equal(f.fetchMock.mock.calls.length, reads);
+    f.panel().onComplete();
+    assert.deepEqual(f.paths, ["/checkout/success?session_id=cs_b&session_ids=cs_a%2Ccs_b"]);
+    assert.deepEqual(orders().map(n => n.props.children), ["View orders"]);
+  });
+}
+
 test("cart accepts each active form once and keeps earlier payments", async t => {
   const f = await cartPayment(t, ["a", "b"], ["cs_paid"]);
   assert.equal(f.button("Back to shipping"), undefined);

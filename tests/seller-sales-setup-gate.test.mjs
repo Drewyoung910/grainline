@@ -130,7 +130,7 @@ async function renderTabbedSales({ tab, cursor, rows, outcome, counts = { ALL: 3
     "@/lib/orderParticipantReadAuthority": {
       countSellerOrders: async () => counts.ALL,
       readSellerOrderGroupCounts: async () => counts,
-      readSellerOrderGroupPage: async (input) => { calls.push(input); return { rows }; },
+      readSellerOrderGroupPage: async (input) => { calls.push(input); return { rows: rows.slice(0, input.limit) }; },
       readSellerOrderSummaryPage: async () => { throw new Error("predecessor list must not be used"); },
     },
     "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => outcome ? new Map([[rows[0].id, outcome]]) : new Map() },
@@ -180,17 +180,47 @@ test("a bookmarked sales page keeps matching orders when a newer order shifts th
     const cursor = history.buildOrderHistoryCursor({
       page: 2, direction: "older", boundary: history.orderListCursorFromRow(boundary),
     });
-    const older = rows.filter(row => row.createdAt < boundary.createdAt).slice(0, 25);
+    const older = rows.filter(row => row.createdAt < boundary.createdAt);
     return renderTabbedSales({ tab: "to-ship", cursor, counts, rows: older });
   };
   const stale = await readSecondPage(rows[49]);
   assert.match(stale.html, /href="\/dashboard\/sales\/order_50"/);
   assert.doesNotMatch(stale.html, /Page 2 of 3|>Next<|To ship \(51\)/);
   assert.match(stale.html, /href="\/dashboard\/sales\?tab=to-ship"[^>]*>View the latest orders/);
+  // A bookmark saved with 50 orders still returns 25 after the 51st arrives.
+  const full = await readSecondPage(rows[25]);
+  assert.match(full.html, /href="\/dashboard\/sales\/order_50"/);
+  assert.match(full.html, /href="\/dashboard\/sales\?tab=to-ship"[^>]*>View the latest orders/);
+  assert.doesNotMatch(full.html, /Page 2 of 3|>Next<|To ship \(51\)/);
   const current = await readSecondPage(rows[24]);
+  assert.equal(current.calls[0].limit, 26);
+  assert.doesNotMatch(current.html, /order_50/);
   assert.match(current.html, /51 orders · Page 2 of 3/);
   assert.match(current.html, /tab=to-ship&amp;cursor=[^"]+"[^>]*>Next</);
   assert.doesNotMatch(current.html, /View the latest orders/);
+});
+
+test("a changed To ship count never drops a working Previous from page three", async () => {
+  const rows = Array.from({ length: 76 }, (_, i) => orderRow({
+    id: "order_" + i, createdAt: new Date(Date.UTC(2027, 0, 1) - i * 1000),
+  }));
+  const cursor = history.buildOrderHistoryCursor({
+    page: 3, direction: "older", boundary: history.orderListCursorFromRow(rows[49]),
+  });
+  // A newer sale moved to Sent, or the oldest moved and a newer sale arrived.
+  for (const total of [75, 76]) {
+    const { html } = await renderTabbedSales({
+      tab: "to-ship", cursor, rows: rows.slice(50, total === 75 ? 76 : 75),
+      counts: { ALL: total + 1, TO_SHIP: total, SENT: 1, DONE: 0 },
+    });
+    const previous = html.match(/tab=to-ship&amp;cursor=([^"]+)">Previous</);
+    assert.ok(previous);
+    assert.deepEqual(history.parseOrderHistoryCursor(previous[1]), {
+      page: 2, direction: "newer", boundary: history.orderListCursorFromRow(rows[50]),
+    });
+    assert.doesNotMatch(html, /cursor=[^"]+">Next</);
+    if (total === 76) assert.match(html, /View the latest orders/);
+  }
 });
 
 test("a stale second page returns to the first page of the same tab", async () => {

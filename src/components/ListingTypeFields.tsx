@@ -34,6 +34,7 @@ export default function ListingTypeFields({
   const [dispatchDays, setDispatchDays] = React.useState(String(shipsWithinDays ?? ""));
   const listingTypeLabelId = React.useId();
   const categoryId = React.useId();
+  const processingHintId = `${listingTypeLabelId}-processing`;
   const madeToOrderRef = React.useRef<HTMLButtonElement>(null);
   const inStockRef = React.useRef<HTMLButtonElement>(null);
 
@@ -138,6 +139,7 @@ export default function ListingTypeFields({
               <div className="mb-1 text-neutral-700">Min days</div>
               <input
                 name="processingTimeMinDays"
+                aria-describedby={processingHintId}
                 type="number"
                 inputMode="numeric"
                 step="1"
@@ -153,6 +155,7 @@ export default function ListingTypeFields({
               <div className="mb-1 text-neutral-700">Max days</div>
               <input
                 name="processingTimeMaxDays"
+                aria-describedby={processingHintId}
                 type="number"
                 inputMode="numeric"
                 step="1"
@@ -165,8 +168,8 @@ export default function ListingTypeFields({
               />
             </label>
           </div>
-          <p className="text-xs text-neutral-500">
-            How long you need to prepare the item before shipping.
+          <p id={processingHintId} className="text-xs text-neutral-500">
+            How long you need to prepare the item before shipping. If you enter a minimum, add a maximum too.
           </p>
         </div>
       </fieldset>

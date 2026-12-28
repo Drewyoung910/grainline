@@ -2324,3 +2324,44 @@ test("a pressed phrase keeps its price and stock limits when popular tags arrive
   mousePress(f, index);
   assert.deepEqual(f.pushed, ["/browse?max=500&type=IN_STOCK&q=oak+coffee+table"]);
 });
+
+for (const input of ["W", "Wal", "Wal under $50 in stock"]) {
+  test("menu families leave room for distinct visible choices at " + input, async t => {
+    const constrained = input.includes("$");
+    const pagePhrases = pageSearchPhrases([
+      "Walnut Bookcase", "Walnut Bookcases", "Walnut Credenza", "Walnut Credenzas", "Walnut Desk", "Walnut Table",
+    ].map((title, i) => ({ id: String(i), title })));
+    const f = fixture(t, { mobile: constrained, tags: [], pagePhrases });
+    await new Promise(resolve => setImmediate(resolve));
+    f.change(input); f.tick(160);
+    const expected = ["walnut bookcase", "walnut credenza", "walnut desk", "walnut table"];
+    const suffix = constrained ? " up to $50 in stock" : "";
+    assert.deepEqual(menu(f).filter(o => o.kind === "tag").map(o => o.label), expected.map(s => s + suffix));
+    if (input === "W") {
+      assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+      f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=W"]);
+    } else if (constrained) {
+      const desk = f.role("option").find(o => o["aria-label"] === "Search for walnut desk" + suffix);
+      desk.children.props.onMouseDown({ preventDefault() {} });
+      assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+desk"]);
+    } else {
+      f.key("End"); f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=walnut%20table"]);
+    }
+  });
+}
+
+test("menu families keep the chosen plural when a singular tag arrives", async t => {
+  const f = fixture(t, { tags: [], pagePhrases: "walnut bookcases|walnut desk|walnut table|walnut tray" });
+  f.change("Wal"); f.tick(150);
+  f.key("ArrowDown"); f.key("ArrowDown");
+  assert.equal(f.role("option")[1]["aria-selected"], true);
+  await f.answer({ items: [{ type: "tag", label: "walnut bookcase", href: "/tag/walnut-bookcase" }] });
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut bookcases", "walnut desk", "walnut table", "walnut tray"]);
+  const chosen = f.role("option").find(o => o["aria-selected"]);
+  assert.equal(chosen["aria-label"], "Search for walnut bookcases");
+  assert.equal(f.input()["aria-activedescendant"], chosen.id);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20bookcases"]);
+});

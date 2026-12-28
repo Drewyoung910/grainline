@@ -44,20 +44,24 @@ export default async function AccountOrdersPage({
   const { cursor: rawCursor } = await searchParams;
   const historyCursor = parseOrderHistoryCursor(rawCursor);
   const page = historyCursor?.page ?? 1;
+  // A full bookmarked page can still be the last one after newer orders arrive.
+  const summaryLimit = historyCursor?.direction === "older" ? PAGE_SIZE + 1 : PAGE_SIZE;
   const [totalOrders, orderPage] = await Promise.all([
     countBuyerOrders(me.id),
     readBuyerOrderSummaryPage({
       actorUserId: me.id,
-      limit: PAGE_SIZE,
+      limit: summaryLimit,
       cursor: historyCursor?.boundary ?? null,
       direction: historyCursor?.direction ?? "older",
     }),
   ]);
   const totalPages = Math.max(1, Math.ceil(totalOrders / PAGE_SIZE));
-  const orders = orderPage.rows;
+  const orders = orderPage.rows.slice(0, PAGE_SIZE);
   if (historyCursor && (page > totalPages || (totalOrders > 0 && orders.length === 0))) {
     redirect("/account/orders");
   }
+  const missingNext = historyCursor?.direction === "older" && page < totalPages
+    && orderPage.rows.length <= PAGE_SIZE;
   const refundOutcomes = await buyerRefundOutcomes(
     me.id,
     orders.map((order) => order.id),
@@ -107,6 +111,10 @@ export default async function AccountOrdersPage({
       {orders.length === 0 ? (
         <div className="card-section p-8 text-center space-y-3">
           <p className="text-neutral-600">No orders yet.</p>
+          <p className="text-sm text-neutral-600">
+            Just paid? Your order may take a moment to appear. If you see a charge, please don’t pay again.{" "}
+            <Link href="/support" prefetch={false} className="underline underline-offset-4">Get help with a missing order</Link>
+          </p>
           <Link
             href="/browse"
             className="group btn btn-primary btn-sm inline-flex items-center gap-1"
@@ -231,7 +239,15 @@ export default async function AccountOrdersPage({
       )}
 
       {/* Pagination */}
-      {totalPages > 1 && (
+      {missingNext ? (
+        <p className="mt-8 text-center text-sm text-neutral-600">
+          This page no longer matches the order count.{" "}
+          {previousHref && previousHref !== "/account/orders" && (
+            <Link href={previousHref} className="mr-4 underline">← Previous</Link>
+          )}
+          <Link href="/account/orders" className="underline">View the latest orders</Link>
+        </p>
+      ) : totalPages > 1 && (
         <div className="mt-8 flex items-center justify-center gap-4">
           {previousHref && (
             <Link

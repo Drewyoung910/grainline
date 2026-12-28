@@ -19,6 +19,7 @@ async function renderShop(query, {
   categoryCounts = [],
   listings = [],
   ownerActions = [],
+  cards = [],
 } = {}) {
   const offsets = [];
   const publicReads = [];
@@ -81,7 +82,7 @@ async function renderShop(query, {
     "@/lib/favoriteAccess": { ownerFavoriteListingIds: async () => new Set() },
     "@/lib/sellerFollowAccess": { sellerPublicFollowState: async () => null },
     "@/components/ClickTracker": { default: ({ children }) => children },
-    "@/components/ListingCard": { default: () => null },
+    "@/components/ListingCard": { default: props => { cards.push(props); return null; } },
     "@/components/GuildBadge": { default: () => null },
     "@/components/FoundingMakerBadge": { default: () => null },
     "@/components/PublicShareButton": { default: ({ url }) => createElement("span", { "data-share": url }) },
@@ -97,6 +98,25 @@ async function renderShop(query, {
   const tree = await Page({ params: { id: routeId }, searchParams: query });
   return { html: renderToStaticMarkup(tree), offsets, sortLinks, publicReads };
 }
+
+test("owner Shop cards use Workshop previews only for unpublished listings", async () => {
+  const preview = ["DRAFT", "HIDDEN", "PENDING_REVIEW", "REJECTED"];
+  const rows = [...preview, "ACTIVE", "SOLD", "SOLD_OUT"].map(status => ({
+    id: status.toLowerCase(), title: "Oak desk", status, photos: [],
+  }));
+  const cards = [];
+  const owner = await renderShop({}, { owner: true, listings: rows, total: rows.length, cards });
+  assert.deepEqual(owner.publicReads, []);
+  assert.deepEqual(cards.map(card => card.href), [
+    ...preview.map(status => "/listing/" + status.toLowerCase() + "?preview=1"),
+    undefined, undefined, undefined,
+  ]);
+  const visitor = [];
+  await renderShop({ status: "PENDING_REVIEW" }, {
+    listings: rows.filter(row => row.status === "ACTIVE"), total: 1, cards: visitor,
+  });
+  assert.deepEqual(visitor.map(card => [card.href, card.hideFavorite]), [[undefined, false]]);
+});
 
 const listings = [
   { id: "a", title: "Maple desk", status: "DRAFT", photos: [] },

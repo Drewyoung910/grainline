@@ -134,3 +134,46 @@ test("blocked or unavailable recipients keep Workshop without a pair read or sta
   assert.equal((await nodes(tree).find(n => n.type === "confirm").props.action()).ok, false);
   assert.deepEqual(limited.calls, [["pair", "maker", "buyer"], ["rate", "maker"]]);
 });
+
+test("the phone Messages link returns to view on reveal and narrowing without resetting manual scroll", async t => {
+  const active = { offsetLeft: 0, offsetWidth: 0 };
+  const row = { clientWidth: 0, scrollLeft: 0, querySelector: () => active };
+  let resize, cleanup;
+  const original = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "ResizeObserver", original);
+    else delete globalThis.ResizeObserver;
+  });
+  globalThis.ResizeObserver = class {
+    constructor(callback) { resize = callback; }
+    observe(node) { assert.equal(node, row); }
+    disconnect() { resize = null; }
+  };
+  const Sidebar = loadWithStubs("src/components/WorkspaceSidebar.tsx", {
+    react: { useEffect() {}, useRef: () => ({ current: row }), useLayoutEffect: fn => { cleanup = fn(); } },
+    "next/navigation": { usePathname: () => "/messages/pair%3Atest" },
+    "@/lib/workspaceNav": await import("../src/lib/workspaceNav.ts"),
+  }).default;
+  Sidebar({ kind: "account" });
+  function size(width) {
+    row.clientWidth = width;
+    resize?.();
+  }
+  assert.equal(row.scrollLeft, 0, "hidden row");
+  Object.assign(active, { offsetLeft: 725, offsetWidth: 110 });
+  size(1023);
+  assert.equal(row.scrollLeft, 0, "already visible");
+  size(320);
+  assert.equal(row.scrollLeft, 620, "clipped on the right");
+  row.scrollLeft = 120;
+  size(320);
+  size(390);
+  assert.equal(row.scrollLeft, 120, "the reader scrolled to a different link");
+  size(0);
+  active.offsetLeft = 340;
+  row.scrollLeft = 358;
+  size(1023);
+  assert.equal(row.scrollLeft, 0, "clipped on the left after desktop");
+  cleanup();
+  assert.equal(resize, null);
+});

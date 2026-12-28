@@ -493,7 +493,9 @@ export default async function ListingPage({
       <div className="bg-amber-50 border-b border-amber-200 px-4 py-3 text-sm text-amber-800 text-center">
         {listing.status === "PENDING_REVIEW"
           ? "Under review. Your listing goes live once our team approves it. This is how buyers will see it."
-          : "Preview: this is how your listing appears to buyers. It isn't published yet."}
+          : "Preview: this is how your listing appears to buyers."}
+        {(listing.status === "DRAFT" || listing.status === "HIDDEN" || listing.status === "REJECTED") &&
+          " It isn't published yet."}
         {listing.status === "PENDING_REVIEW" && listing.rejectionReason && (
           <p className="mt-1">Why it was held: {listing.rejectionReason}</p>
         )}
