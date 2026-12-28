@@ -190,6 +190,8 @@ type CartItem = {
   priceChanged?: boolean;
   variantUnavailable?: boolean;
   stockExceeded?: boolean;
+  // A cached quantity cap can outlive the request that set the sign-in prompt.
+  fromSnapshot?: true;
   sharedStock?: { available: number; inCart: number } | null;
   variantLabels?: string[];
   // Used to put a removed line back exactly as it was (Undo).
@@ -200,6 +202,7 @@ type CartItem = {
     sellerId: string;
     currency?: string;
     listingType?: string;
+    processingLabel?: string | null;
     maxQuantity?: number;
     status?: string;
     sellerName?: string;
@@ -211,11 +214,17 @@ type CartItem = {
   };
 };
 
-function cartStockMessage({ listing, quantity, sharedStock }: CartItem) {
+function cartStockMessage({ listing, quantity, sharedStock, fromSnapshot }: CartItem) {
   if (listing.listingType === "MADE_TO_ORDER") {
     return quantity > 1
       ? "Reduce the quantity to one for this made-to-order piece."
       : "Remove the extra option to keep one selection for this custom piece.";
+  }
+  if (fromSnapshot) {
+    if ((sharedStock?.available ?? listing.maxQuantity) === 0) return "This piece may be out of stock.";
+    return sharedStock
+      ? `Try ${sharedStock.available} across all options (${sharedStock.inCart} in your cart).`
+      : `There may be fewer than ${quantity} available.`;
   }
   if ((sharedStock?.available ?? listing.maxQuantity) === 0) {
     return "None available right now";
@@ -278,6 +287,7 @@ function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
       priceChanged: false,
       variantUnavailable: false,
       stockExceeded: item.quantity > maxQuantity,
+      fromSnapshot: true,
       sharedStock,
       variantLabels: item.snapshot.variantLabels ?? [],
       selectedVariantOptionIds: item.selectedVariantOptionIds,
@@ -406,7 +416,8 @@ type ResumeCheckoutResult =
   | "aborted";
 
 async function rollbackCheckoutSessions(
-  sessionIds: string[],
+  sessionIds: readonly string[],
+  viewerId: string | null,
 ): Promise<CheckoutRollbackResult> {
   const uniqueSessionIds = [...new Set(sessionIds.filter(Boolean))];
   if (uniqueSessionIds.length === 0) {
@@ -434,7 +445,8 @@ async function rollbackCheckoutSessions(
       const response = await fetch("/api/cart/checkout/rollback", {
         method: "POST",
         keepalive: true,
-        headers: { "content-type": "application/json" },
+        // A different signed-in buyer cannot confirm that this checkout ended.
+        headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
         body: JSON.stringify({ sessionIds: batchSessionIds }),
       });
       if (response.ok) result = await response.json().catch(() => null);
@@ -513,6 +525,8 @@ async function rollbackCheckoutSessions(
 }
 
 type RestoreFailure = { message: string; retry: AnonymousCartItem[]; review?: boolean };
+type CartError = string | RestoreFailure | { message: string; viewOrders: true };
+type CartReadFailure = "access" | "temporary";
 
 function CartPage({ viewerId }: { viewerId: string | null }) {
   const searchParams = useSearchParams();
@@ -542,13 +556,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     (itemId, quantity, expected) => setQuantity(itemId, quantity, expected),
   );
   const [loading, setLoading] = React.useState(true);
-  const [cartError, setError] = React.useState<string | RestoreFailure | null>(null);
+  const [cartError, setCartError] = React.useState<string | RestoreFailure | null>(null);
+  const [orderReminder, setOrderReminder] = React.useState<string | null>(null);
   // This cart remounts on account changes. A background read must not lose
   // the remaining retry choices or broaden them to the entire browser cart.
   const pendingRestoreRef = React.useRef<RestoreFailure | null>(null);
   // Set when the cart itself could not be read, so an empty list means
   // "unknown" rather than "your cart is empty".
-  const [cartLoadFailed, setCartLoadFailed] = React.useState(false);
+  const [cartReadFailure, setCartReadFailure] = React.useState<CartReadFailure | null>(null);
   const [needsSignIn, setNeedsSignIn] = React.useState(false);
   const [newCheckoutEnabled, setNewCheckoutEnabled] = React.useState<
     boolean | null
@@ -590,7 +605,25 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     message: string;
     cartMessage?: string;
   } | null>(null);
-  const error = cartError ?? (step === "shipping" ? rateReview?.message : null);
+  // Cart restoration and payment recovery can finish in either order.
+  // Reading or editing the cart cannot settle an earlier payment.
+  function setError(next: CartError | null, source?: "cart" | "access") {
+    if (next && typeof next === "object" && "viewOrders" in next) {
+      setOrderReminder(next.message);
+      return;
+    }
+    setCartError(next);
+    if (!source) setOrderReminder(null);
+  }
+  const reviewingSavedItems = typeof cartError === "object" && !!cartError?.review;
+  // Hide the warning until this viewer can read the cart again. A different
+  // account gets a fresh CartPage, and stale lookups cannot set a reminder.
+  const reminder = !viewerId || needsSignIn || cartReadFailure === "access" ? null : orderReminder;
+  // Return to cart and Undo can clear a message without confirming the rows.
+  const retryRead = step === "review" && items.length > 0 && !loading && !needsSignIn
+    && !heldCheckout && cartReadFailure === "temporary";
+  const error = cartError ?? (step === "shipping" ? rateReview?.message
+    : retryRead ? "We couldn’t refresh your cart." : null);
   // Shipping rate selection per seller
   const [selectedRates, setSelectedRates] = React.useState<
     Record<string, SelectedShippingRate>
@@ -933,9 +966,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         clearCompletedCheckoutSessions();
         setStep("review");
         router.replace("/cart", { scroll: false });
-        setError(
-          "That checkout is no longer available. Check your orders before paying again.",
-        );
+        setError({
+          message: "That checkout is no longer available. Check your orders before paying again.",
+          viewOrders: true,
+        });
         return "absent";
       }
       if (returnToCart) {
@@ -1030,9 +1064,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     setCancellingHeldCheckout(true);
     setError(null);
     try {
-      const rollback = await rollbackCheckoutSessions([
-        ...heldCheckout.sessionIds,
-      ]);
+      const rollback = await rollbackCheckoutSessions(heldCheckout.sessionIds, viewerId);
       // The buyer left while this was cancelling: don't navigate them back.
       if (!routeActiveRef.current) return;
       const finishedSessionIds = [
@@ -1125,9 +1157,17 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlStep, receipt]);
 
-  // Safety guards
+  // History can reach an address step without pressing Continue. Return to
+  // review before the address form mounts, leaving payment recovery alone.
+  const blockedAddressStep = (needsSignIn || cartReadFailure === "access")
+    && (step === "address" || step === "shipping") && !creatingSession;
   React.useEffect(() => {
     if (receipt) return;
+    if (blockedAddressStep) {
+      setStep("review");
+      router.replace("/cart", { scroll: false });
+      return;
+    }
     if (step === "shipping" && !shippingAddress) {
       setStep("address");
       router.replace("/cart?step=address", { scroll: false });
@@ -1141,7 +1181,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       router.replace("/cart?step=shipping", { scroll: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, shippingAddress, clientSecrets, resumingCheckout, receipt]);
+  }, [step, shippingAddress, clientSecrets, resumingCheckout, receipt, blockedAddressStep]);
 
   // Do not let a deep link or stale client-side navigation send someone
   // through address and rate selection when new Checkout Sessions are closed.
@@ -1195,13 +1235,18 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     const isStale = () =>
       !routeActiveRef.current || requestId !== loadRequestRef.current;
     setLoading(true);
-    setError(null);
-    setCartLoadFailed(false);
+    // Keep the saved-item choices mounted when another tab refreshes the cart.
+    // The response will reconcile them against the latest cart.
+    if (mode !== "refresh" || !reviewingSavedItems) setError(null, "cart");
+    // Keep the last successful details during a passive refresh. A failed
+    // read stays unconfirmed until its replacement actually succeeds.
+    let failure: CartReadFailure | null = null;
     try {
       const anonymousItems = readAnonymousCartItems();
       const res = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
       if (isStale()) return;
       if (res.status === 401) {
+        setError(null, "access");
         pendingRestoreRef.current = null;
         setNeedsSignIn(true);
         setNewCheckoutEnabled(null);
@@ -1209,14 +1254,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         setItems(cartItemsFromAnonymous(anonymousItems));
         return;
       }
-      // Cleared only once the server answers, so a reload never flashes the
-      // signed-in layout over a signed-out cart.
-      setNeedsSignIn(false);
       const data = await res.json().catch(() => ({}));
       if (isStale()) return;
       if (!res.ok) {
+        if (res.status === 403 || res.status === 409) failure = "access";
         throw new Error(data?.error || "Failed to load cart");
       }
+      // An HTTP error is not evidence that a guest signed in.
+      setNeedsSignIn(false);
       applyCheckoutAvailability(data);
 
       // Only a fresh account read after the attempt can confirm a lost reply.
@@ -1269,7 +1314,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             : null;
         }
         setItems(data.items);
-        setError(pendingRestoreRef.current);
+        setError(pendingRestoreRef.current, "cart");
         return;
       }
       // If a restore was interrupted, an absent row can mean either an unsent
@@ -1291,7 +1336,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           ? (toRestore.length ? { ...previous, retry: toRestore } : null)
           : pending([], "");
         if (mode === "refresh" || cleanupWarning || waiting.length || (previous?.review && !retry)) {
-          setError(pendingRestoreRef.current ?? cleanupWarning);
+          setError(pendingRestoreRef.current ?? cleanupWarning, "cart");
         }
       }
       // Refreshing after removal or payment must never add that line back.
@@ -1314,6 +1359,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         pendingRestoreRef.current = pending(uncertain, notice || (uncertain.length ? message : ""));
         const refreshed = await fetch("/api/cart", { headers: checkoutViewerHeaders(viewerId), cache: "no-store" });
         if (!refreshed.ok) {
+          if ([401, 403, 409].includes(refreshed.status)) failure = "access";
           const data = await refreshed.json().catch(() => ({}));
           throw new Error(data?.error || "Failed to load cart");
         }
@@ -1324,11 +1370,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           const verified = confirmed > 0 && confirmed === mergeResult.remainingItems.length
             && !mergeResult.rejectedCount && !mergeResult.adjusted;
           pendingRestoreRef.current = pending(missing, verified ? "" : message);
-          setError(pendingRestoreRef.current ?? cleanupWarning ?? (verified ? null : message));
+          setError(pendingRestoreRef.current ?? cleanupWarning ?? (verified ? null : message), "cart");
         } else if (waiting.length) {
-          setError(pendingRestoreRef.current);
+          setError(pendingRestoreRef.current, "cart");
         } else if (notice) {
-          setError(notice);
+          setError(notice, "cart");
         }
         applyCheckoutAvailability(refreshedData);
         setItems(refreshedData.items || []);
@@ -1341,10 +1387,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       if (isStale()) return;
       const message = (e as Error).message || "Failed to load cart";
       const remaining = pendingRestoreRef.current?.retry ?? retry;
-      setError(remaining ? { ...pendingRestoreRef.current, message, retry: remaining } : message);
-      setCartLoadFailed(!remaining);
+      failure ??= "temporary";
+      setError(remaining ? { ...pendingRestoreRef.current, message, retry: remaining } : message,
+        failure === "access" ? "access" : "cart");
     } finally {
       if (!isStale()) {
+        // A subsequent network error cannot confirm that access returned.
+        setCartReadFailure(previous => previous === "access" && failure === "temporary" ? previous : failure);
         setLoading(false);
         setHasLoadedCart(true);
       }
@@ -1380,12 +1429,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
   async function setQuantity(cartItemId: string, quantity: number, expectedQuantity: number) {
     if (heldCheckout?.processing || heldCheckout?.unverified) return false;
-    setError(null);
+    setError(null, "cart");
     if (needsSignIn) {
       const result = updateAnonymousCartItem(cartItemId, quantity, undefined, expectedQuantity);
       if (!result.ok) {
         setItems(cartItemsFromAnonymous(result.items));
-        setError(result.stockChanged ? "Your cart changed. Check the quantities and try again." : "Could not update your saved cart in this browser.");
+        setError(result.stockChanged ? "Your cart changed. Check the quantities and try again." : "Could not update your saved cart in this browser.", "cart");
         return false;
       }
       setItems(cartItemsFromAnonymous(result.items));
@@ -1406,9 +1455,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       // Changing the cart ends the checkout built from it. Release its hold
       // first, or the update is judged against stock this buyer is holding.
       if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([
-          ...heldCheckout.sessionIds,
-        ]);
+        const rollback = await rollbackCheckoutSessions(heldCheckout.sessionIds, viewerId);
         if (rollback.processingSessionIds.length > 0) {
           setHeldCheckout({
             ...heldCheckout,
@@ -1455,7 +1502,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       return true;
     } catch (e) {
       if (updateSent && routeActiveRef.current) await load();
-      setError((e as Error).message);
+      setError((e as Error).message, "cart");
       return false;
     } finally {
       setPendingQuantities((current) => {
@@ -1473,7 +1520,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     removed: CartItem,
     anonymousEntry: { item: AnonymousCartItem; index: number } | null,
   ) {
-    setError(null);
+    setError(null, "cart");
     try {
       if (anonymousEntry) {
         const current = readAnonymousCartItems();
@@ -1530,14 +1577,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     if (changedItems.length === 0 || acceptingPricesRef.current) return;
     acceptingPricesRef.current = true;
     setAcceptingPrices(true);
-    setError(null);
+    setError(null, "cart");
     let requestedPrice = false;
     try {
       // The open checkout has the old price, and it holds the stock this is judged against.
       if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([
-          ...heldCheckout.sessionIds,
-        ]);
+        const rollback = await rollbackCheckoutSessions(heldCheckout.sessionIds, viewerId);
         if (rollback.processingSessionIds.length > 0) {
           setHeldCheckout({
             ...heldCheckout,
@@ -1587,13 +1632,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       clearCompletedCheckoutSessions();
     } catch (e) {
       const message = (e as Error).message;
-      setError(message);
+      setError(message, "cart");
       // Each line saves on its own, so some may already be accepted: reload
       // so the cart shows which, and a retry starts from the rest. The reload
       // clears errors, so the refusal is shown again after it.
       if (requestedPrice) {
         await load().catch(() => {});
-        setError(message);
+        setError(message, "cart");
       }
     } finally {
       acceptingPricesRef.current = false;
@@ -1615,7 +1660,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
-  if ((loading && !hasLoadedCart) || checkingHeldCheckout)
+  if ((loading && !hasLoadedCart) || checkingHeldCheckout || blockedAddressStep)
     return <CartLoadingSkeleton />;
 
   // While a reload, a quantity change or a removal is in flight, quantity
@@ -1624,6 +1669,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     pendingQuantities.size > 0 || removingIds.size > 0 || stepDrafts.size > 0;
   const cartBusy = loading || holdControlsBusy || Boolean(heldCheckout?.processing || heldCheckout?.unverified);
 
+  // Native disabled drops keyboard focus. A passive read must still block both actions.
+  const preserveReviewFocus = loading && reviewingSavedItems;
   const removeItem = (cartItemId: string) => {
     if (removingIds.has(cartItemId)) return;
     const removed = items.find((item) => item.id === cartItemId);
@@ -1682,20 +1729,38 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
-  if (items.length === 0 && cartLoadFailed) {
+  const reloadCart = step === "review" && !needsSignIn && !heldCheckout && cartReadFailure === "access" && (
+    <button type="button" className="btn btn-secondary" disabled={cartBusy}
+      onClick={() => {
+        if (!cartBusy && window.confirm("Reload the page? You may lose unsaved changes.")) {
+          window.location.reload();
+        }
+      }}>
+      Reload page
+    </button>
+  );
+
+  // A failed restore needs its own retry/discard actions, even for an empty cart.
+  if (items.length === 0 && cartReadFailure && typeof error === "string") {
     return (
       <CartEmptyState
         title="We couldn't load your cart"
         description="Your items are still saved. Check your connection and try again."
       >
-        <button type="button" className="btn btn-primary" onClick={() => void load("restore")}>
+        {reminder && (
+          <p role="alert">
+            {reminder} <Link href="/account/orders" prefetch={false} className="underline">View orders</Link>
+          </p>
+        )}
+        <button type="button" className="btn btn-primary" disabled={loading} onClick={() => void load("restore")}>
           Try again
         </button>
+        {reloadCart}
       </CartEmptyState>
     );
   }
 
-  if (items.length === 0 && !heldCheckout && !resumingCheckout && !error) {
+  if (items.length === 0 && !heldCheckout && !resumingCheckout && !error && !reminder) {
     return (
       <CartEmptyState>
         <Link href="/browse" className="btn btn-primary">
@@ -1740,9 +1805,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   );
   const hasVariantUnavailable = items.some((i) => i.variantUnavailable);
   const heldSellerIds = new Set(heldCheckout?.sellerIds ?? []);
+  // A cross-tab refresh can leave the last good rows visible beside a load
+  // error. Preserve the cart and its controls without claiming current terms.
+  const cartDetailsCurrent = !cartReadFailure;
   const hasStockExceeded = items.some(
     (i) => i.stockExceeded && !heldSellerIds.has(i.listing.sellerId),
   );
+  const guestStockReview = items.filter(i => i.fromSnapshot && i.stockExceeded);
   const hasMixedCurrencies =
     new Set(
       items.map((i) => (i.listing.currency || DEFAULT_CURRENCY).toLowerCase()),
@@ -1783,6 +1852,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           const img = i.listing.photos?.[0]?.url;
           const unitPriceCents = i.livePriceCents ?? i.priceCents;
           const lineCents = unitPriceCents * i.quantity;
+          const suggestedQuantity = needsSignIn && i.fromSnapshot && i.stockExceeded
+            ? i.listing.maxQuantity : undefined;
           const listingIsActive =
             !i.listing.status || i.listing.status === "ACTIVE";
 
@@ -1791,6 +1862,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               key={i.id}
               className={`cart-row${removingIds.has(i.id) ? " cart-row-leaving" : ""}`}
               aria-busy={removingIds.has(i.id) || undefined}
+              tabIndex={i.fromSnapshot ? -1 : undefined}
             >
               <div className="cart-row-content flex gap-4 py-4">
                 {img ? (
@@ -1809,12 +1881,12 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                   {listingIsActive ? (
                     <Link
                       href={publicListingPath(i.listing.id, i.listing.title)}
-                      className="line-clamp-2 min-w-0 text-sm font-medium hover:underline"
+                      className="line-clamp-2 min-w-0 wrap-anywhere text-sm font-medium hover:underline"
                     >
                       {i.listing.title}
                     </Link>
                   ) : (
-                    <span className="line-clamp-2 min-w-0 text-sm font-medium text-neutral-700">
+                    <span className="line-clamp-2 min-w-0 wrap-anywhere text-sm font-medium text-neutral-700">
                       {i.listing.title}
                     </span>
                   )}
@@ -1826,8 +1898,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                     </div>
                   </div>
                   {(i.variantLabels ?? []).length > 0 && (
-                    <p className="text-xs text-neutral-500 mt-0.5">
+                    <p className="wrap-anywhere text-xs text-neutral-500 mt-0.5">
                       {(i.variantLabels ?? []).join(" · ")}
+                    </p>
+                  )}
+
+                  {cartDetailsCurrent && i.listing.processingLabel && !heldSellerIds.has(i.listing.sellerId) && (
+                    <p className="mt-0.5 text-xs text-neutral-600">
+                      {i.listing.processingLabel}
                     </p>
                   )}
 
@@ -1861,7 +1939,23 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                       </div>
                     ) : (
                       <div className="text-xs text-red-600 mt-0.5">
-                        {cartStockMessage(i)}
+                        {cartDetailsCurrent || i.fromSnapshot ? cartStockMessage(i) : "Stock not confirmed"}
+                        {suggestedQuantity !== undefined && suggestedQuantity > 0 && (
+                          <button
+                            type="button"
+                            aria-label={`Change to ${suggestedQuantity} for ${[i.listing.title, ...(i.variantLabels ?? [])].join(", ")}`}
+                            aria-disabled={cartBusy || undefined}
+                            className="block min-h-11 font-medium underline underline-offset-2 aria-disabled:opacity-50"
+                            onClick={(event) => {
+                              if (cartBusy) return;
+                              // The suggestion disappears after a successful keyboard choice.
+                              if (event.detail === 0) event.currentTarget.closest("li")?.focus({ preventScroll: true });
+                              void stepQuantity(i.id, suggestedQuantity, i.quantity);
+                            }}
+                          >
+                            Change to {suggestedQuantity}
+                          </button>
+                        )}
                       </div>
                     ))}
 
@@ -1898,9 +1992,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                             Qty {i.quantity}
                             {i.listing.listingType === "MADE_TO_ORDER"
                               ? " · Made to order"
-                              : i.sharedStock
-                                ? ""
-                                : " · only one available"}
+                              : cartDetailsCurrent && !i.fromSnapshot && listingIsActive && i.listing.maxQuantity === 1 && !i.sharedStock &&
+                                  !i.stockExceeded && !i.variantUnavailable && !i.listing.sellerUnavailable &&
+                                  !i.listing.sellerVacationMode && !heldSellerIds.has(i.listing.sellerId)
+                                ? " · only one available"
+                                : ""}
                           </span>
                         );
                       }
@@ -1913,7 +2009,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                       const atLeast = controlsWait || shownQuantity <= 1;
                       const madeToOrder = i.listing.listingType === "MADE_TO_ORDER";
                       const stockLimit = madeToOrder ? 1 : Math.min(99, i.listing.maxQuantity ?? 99);
-                      const pickerLimit = madeToOrder ? 1 : Math.max(shownQuantity, stockLimit);
+                      // Keep the original quantity selected until the shopper chooses a change.
+                      const pickerLimit = madeToOrder || (i.fromSnapshot && stockLimit > 0)
+                        ? stockLimit : Math.max(shownQuantity, stockLimit);
                       const atMost =
                         controlsWait || shownQuantity >= stockLimit;
                       return (
@@ -1956,11 +2054,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                               onChange={(event) => void stepQuantity(i.id, Number(event.target.value), i.quantity)}
                             >
                               {shownQuantity > pickerLimit && (
-                                <option value={shownQuantity} disabled>{shownQuantity} (in cart)</option>
+                                <option value={shownQuantity} disabled hidden={i.fromSnapshot}>{shownQuantity} (in cart)</option>
                               )}
                               {Array.from({ length: pickerLimit }, (_, index) => (
                                 <option key={index + 1} value={index + 1}>
-                                  {index + 1}{index + 1 > stockLimit ? " (over stock)" : ""}
+                                  {index + 1}{!i.fromSnapshot && index + 1 > stockLimit && (!cartDetailsCurrent ? " (over saved limit)" : " (over stock)")}
                                 </option>
                               ))}
                             </select>
@@ -2156,7 +2254,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         // The buyer went back while this was being prepared.
         // Keep the creation lock until bounded server cleanup settles, so a
         // replacement checkout cannot race the old sessions' release.
-        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds, viewerId);
         return;
       }
       setClientSecrets(secrets);
@@ -2165,7 +2263,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
       if (attempt !== checkoutAttemptRef.current) {
-        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds, viewerId);
         return;
       }
       const message = (e as Error).message;
@@ -2180,7 +2278,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         });
       };
       if (openedSessionIds.length > 0) {
-        const rollback = await rollbackCheckoutSessions(openedSessionIds);
+        const rollback = await rollbackCheckoutSessions(openedSessionIds, viewerId);
         if (attempt !== checkoutAttemptRef.current) return;
         if (!rollback.ok) {
           const recovery = applyFailedRollbackRecovery(rollback, secrets);
@@ -2254,6 +2352,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         clientSecrets
           .map((entry) => entry.sessionId)
           .filter((sessionId) => !completedSessionIds.has(sessionId)),
+        viewerId,
       );
       if (!routeActiveRef.current) return;
       if (!rollback.ok) {
@@ -2347,37 +2446,47 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       {/* Only this part is replaced from step to step; the heading and the bar
           above stay put. */}
       <div key={step} data-step-content className="space-y-6">
-      {error && (
+      {(reminder || error) && (
         <div
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
         >
-          {step === "review" && items.length === 0 && !heldCheckout && typeof error === "string" && (
+          {step === "review" && !heldCheckout && (reminder || (typeof error === "string" && items.length === 0)) && (
             <Link href="/account/orders" prefetch={false} className="mr-2 underline">View orders</Link>
           )}
-          {typeof error === "string" ? error : (
+          {reminder}
+          {reminder && error && <br />}
+          {!error || typeof error === "string" ? error : (
             <>
               {error.message}
-              {error.review && <ul className="my-2">
+              {error.review && <ul className="my-2 wrap-anywhere">
                 {error.retry.map(item => <li key={item.lineKey}>
                   {item.quantity} × {item.snapshot.title} {item.snapshot.variantLabels?.join(", ")}
                 </li>)}
               </ul>}
               {step === "review" && !heldCheckout && (
                 <>
-                  <button type="button" className="btn btn-secondary ml-2" disabled={cartBusy}
-                    onClick={() => void load("restore", error.retry)}>
+                  <button type="button" className="btn btn-secondary ml-2 aria-disabled:opacity-50"
+                    disabled={cartBusy && !preserveReviewFocus} aria-disabled={cartBusy || undefined}
+                    onClick={() => { if (!cartBusy) void load("restore", error.retry); }}>
                     {error.review ? "Restore saved items" : "Try again"}
                   </button>
                   {error.review && (
-                    <button type="button" className="btn btn-secondary ml-2" disabled={cartBusy}
-                      onClick={() => void load("discard", error.retry)}>
+                    <button type="button" className="btn btn-secondary ml-2 aria-disabled:opacity-50"
+                      disabled={cartBusy && !preserveReviewFocus} aria-disabled={cartBusy || undefined}
+                      onClick={() => { if (!cartBusy) void load("discard", error.retry); }}>
                       Discard saved items
                     </button>
                   )}
                 </>
               )}
             </>
+          )}
+          {step === "review" && !heldCheckout && cartReadFailure === "temporary" && typeof error === "string" && (
+            <button type="button" className="btn btn-secondary ml-2" disabled={cartBusy}
+              onClick={() => void load()}>
+              Try again
+            </button>
           )}
         </div>
       )}
@@ -2478,10 +2587,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               items before continuing.
             </div>
           )}
-          {hasStockExceeded && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              Some quantities exceed current stock. Adjust those quantities
-              before continuing.
+          {hasStockExceeded && (cartDetailsCurrent || guestStockReview.length > 0) && (
+            <div className="wrap-anywhere rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              {guestStockReview.length
+                ? guestStockReview.length === 1
+                  ? `Sign in to check availability for ${guestStockReview[0].listing.title}.`
+                  : "Sign in to check availability for these items."
+                : "Some quantities exceed current stock. Adjust those quantities before continuing."}
             </div>
           )}
           {hasPriceChanged && (
@@ -2531,7 +2643,18 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             >
               Sign in to check out
             </Link>
-          ) : heldCheckout ? null : newCheckoutEnabled === false ? (
+          ) : heldCheckout ? null : cartReadFailure === "access" ? (
+            <button
+              type="button"
+              disabled={holdControlsBusy}
+              aria-disabled={cartBusy || undefined}
+              aria-busy={loading || undefined}
+              className="btn btn-secondary w-full"
+              onClick={() => { if (!cartBusy) void load(); }}
+            >
+              Check cart again
+            </button>
+          ) : newCheckoutEnabled === false ? (
             <button
               type="button"
               disabled
@@ -2559,6 +2682,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </button>
           )}
+          {reloadCart}
           </div>
           </div>
         </>
@@ -2572,6 +2696,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             Shipping address
           </h2>
           <ShippingAddressForm
+            viewerId={viewerId}
             isSignedIn={!needsSignIn}
             initialAddress={shippingAddress}
             onBack={() => {

@@ -8,10 +8,22 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import MessageInboxControls, { messageInboxHref, type MessageInboxTab } from "@/components/MessageInboxControls";
 import ConversationListItem from "@/components/ConversationListItem";
 import { messageInboxPagePath, messageInboxReturnPath, threadInboxPath } from "@/lib/messageInboxNavigation";
+import { messageRouteId } from "@/lib/messageInputState";
 import { parseConversationRailPage, type ConversationRailPage } from "@/lib/messageInboxPage";
 
 const DESKTOP = "(min-width: 1024px)";
 const REFRESH_AFTER_SEND_MS = 500;
+
+// Order links encode the thread segment. Inbox rows carry the decoded ID.
+function currentConversationId(pathname: string) {
+  const segment = pathname.split("/")[2];
+  if (!segment) return null;
+  try {
+    return messageRouteId(decodeURIComponent(segment));
+  } catch {
+    return null;
+  }
+}
 
 // The list beside an open thread, desktop only. It loads separately so opening
 // a conversation never blanks it, and it refreshes when the thread changes,
@@ -133,7 +145,7 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
   const olderPath = page?.path === inboxReturnPath ? page.olderPath : null;
   const failed = failedPath === inboxReturnPath;
   const newestPath = messageInboxPagePath(inboxReturnPath, null);
-  const currentId = pathname.split("/")[2] ?? null;
+  const currentId = currentConversationId(pathname);
   const replaceInboxReturnPath = (nextPath: string) => {
     nextPath = messageInboxReturnPath(nextPath);
     setInboxReturnPath(nextPath);

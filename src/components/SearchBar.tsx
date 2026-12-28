@@ -26,6 +26,7 @@ import {
 import {
   phraseCompletions,
   phraseFamily,
+  retiredPageFamily,
   popularSearchPresentation,
   searchSuggestionPhase,
 } from "@/lib/searchSuggestionPresentation";
@@ -56,7 +57,7 @@ type SearchOption =
   | { kind: "clearRecent"; key: string; section: "Recent"; label: string }
   | { kind: "area"; key: string; section: "Search"; label: string; href: string }
   | { kind: "smart"; key: string; section: "Search"; label: string; smart: SmartSearch }
-  | { kind: "tag"; key: string; section: "Recommended searches" | "Suggestions"; label: string; href?: string }
+  | { kind: "tag"; key: string; section: "Recommended searches" | "Suggestions"; label: string; href?: string; phrase?: string }
   | { kind: "category"; key: string; section: "Categories"; value: string; label: string }
   | { kind: "item"; key: string; section: SuggestionSection; item: HeaderItem; label: string }
   | {
@@ -98,12 +99,12 @@ function phraseOption(phrase: string, filters: URLSearchParams | null): SearchOp
   if (!filters) return row;
   const params = new URLSearchParams(filters);
   params.set("q", phrase);
-  return { ...row, label: filteredLabel(phrase, params), href: `/browse?${params}` };
+  return { ...row, phrase, label: filteredLabel(phrase, params), href: `/browse?${params}` };
 }
 
 // Try the displayed prefix first. Only a unique alternate spelling can add
 // a local category choice. Keep the original words for every text search.
-function localCategories(prefix: string) {
+function localCategories(prefix: string, allowOmission: boolean) {
   const entries = Object.entries(CATEGORY_LABELS);
   const direct = entries.filter(([, label]) => label.toLowerCase().startsWith(prefix));
   if (direct.length) return direct;
@@ -115,7 +116,20 @@ function localCategories(prefix: string) {
     const words = label.toLowerCase().split(" & ");
     return words.join(" ").startsWith(spaced) || words.join("") === text || words.join("and") === text;
   });
-  return matches.length === 1 ? matches : [];
+  if (matches.length) return matches.length === 1 ? matches : [];
+
+  // Offer a department only. Product words, tags and maker names never
+  // supply spellings. Keep both ends of a single public label intact.
+  if (!allowOmission || !/^[a-z]{5,}$/.test(prefix)) return [];
+  const nearby = entries.filter(([, label]) => {
+    const word = label.toLowerCase();
+    if (word.length !== prefix.length + 1 || !/^[a-z]+$/.test(word)) return false;
+    for (let i = 1; i < word.length - 1; i++) {
+      if (word.slice(0, i) + word.slice(i + 1) === prefix) return true;
+    }
+    return false;
+  });
+  return nearby.length === 1 ? nearby : [];
 }
 
 function browseCategoryUrl(category: string, filters: URLSearchParams | null): string {
@@ -233,7 +247,7 @@ function visiblePagePhrases() {
       (context === undefined && prior.route !== route))) continue;
     const retired = prior?.retired;
     if (retired === null) continue;
-    const words = pageWords(value).filter(word => !retired?.has(phraseFamily(word)));
+    const words = pageWords(value).filter(word => !retired?.has(retiredPageFamily(word)));
     if (retired && !words.length) continue;
     pagePhraseOwners.set(page, { value, route, retired });
     return words;
@@ -262,7 +276,7 @@ function resetSharedSearchRecommendations() {
     const value = page.dataset.searchPhrases ?? "";
     const retired = new Set(prior?.retired);
     for (const word of [...pageWords(prior?.value ?? ""), ...pageWords(value)]) {
-      retired.add(phraseFamily(word));
+      retired.add(retiredPageFamily(word));
     }
     // Bound retained state to one menu vocabulary. After overflow, wait
     // for a replacement node rather than evicting an older protection.
@@ -311,6 +325,25 @@ function searchOptionLabel(option: SearchOption): string | undefined {
   return `Search for ${item.label}`;
 }
 
+// Emphasize only a direct continuation. Keep the original label, including
+// any typed limits, and never put a style boundary inside a visible character.
+const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("en", { granularity: "grapheme" }) : null;
+
+function completionLabel(label: string, query: string, phrase = label) {
+  const prefix = humanizeSearchTag(query).replace(/\s+/gu, " ");
+  const end = prefix.length;
+  if (!end || end >= phrase.length || !label.startsWith(phrase)
+    || phrase.slice(0, end).toLowerCase() !== prefix.toLowerCase()
+    || graphemes?.segment(phrase).containing(end)?.index !== end) return label;
+  return (
+    <>
+      {label.slice(0, end)}
+      <span className="font-semibold">{label.slice(end, phrase.length)}</span>
+      {label.slice(phrase.length)}
+    </>
+  );
+}
+
 function SearchOptionContent({ option, query }: { option: SearchOption; query: string }) {
   switch (option.kind) {
     case "area":
@@ -354,7 +387,9 @@ function SearchOptionContent({ option, query }: { option: SearchOption; query: s
       return (
         <>
           <Search size={14} className="shrink-0 text-neutral-500" />
-          <span className={option.href ? "min-w-0 break-words" : "min-w-0 truncate"}>{humanizeSearchTag(option.label)}</span>
+          <span className={option.href ? "min-w-0 break-words" : "min-w-0 truncate"}>
+            {completionLabel(humanizeSearchTag(option.label), query, option.phrase)}
+          </span>
         </>
       );
     case "query":
@@ -464,6 +499,25 @@ export default function SearchBar({
   const [resolvedQuery, setResolvedQuery] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const [activeKey, setActiveKey] = React.useState<string | null>(null);
+  // Touch browsers send mousedown after finger-up. Keep the pressed menu
+  // still while new answers arrive, without choosing a row on scroll.
+  const [press, setPress] = React.useState<{
+    key: string;
+    rows: SearchOption[];
+    waiting: boolean;
+    released: boolean;
+  } | "cancelled" | null>(null);
+  const held = press === "cancelled" ? null : press;
+  const cancelPress = React.useCallback(() => {
+    // Ignore a trailing mousedown even if a replacement row is under it.
+    setPress(current => current && "cancelled");
+  }, []);
+  React.useEffect(() => {
+    // Some gestures (e.g. a long press) never produce a mouse event.
+    if (!held?.released) return;
+    const timer = window.setTimeout(cancelPress, 700);
+    return () => window.clearTimeout(timer);
+  }, [held, cancelPress]);
   const [popularTags, setPopularTags] = React.useState<string[]>([]);
   const [popularLoaded, setPopularLoaded] = React.useState(false);
   const [recentSearches, setRecentSearches] = React.useState<RecentSearch[]>([]);
@@ -517,10 +571,11 @@ export default function SearchBar({
   }, []);
 
   const cancelSuggestions = React.useCallback(() => {
+    cancelPress();
     if (debounceRef.current) clearTimeout(debounceRef.current);
     suggestionsAbortRef.current?.abort();
     suggestionsRequestRef.current += 1;
-  }, []);
+  }, [cancelPress]);
 
   const closeDropdown = React.useCallback(() => {
     // An answer still on its way must not reopen the panel over the page.
@@ -564,13 +619,14 @@ export default function SearchBar({
   const lastRouteKeyRef = React.useRef(routeKey);
   React.useEffect(() => {
     // Back or Forward can land on the exact URL we were waiting for.
-    function onPopState() { ownNavigationRef.current = null; }
+    function onPopState() { ownNavigationRef.current = null; cancelPress(); }
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  }, [cancelPress]);
   React.useEffect(() => {
     if (lastRouteKeyRef.current === routeKey) return;
     lastRouteKeyRef.current = routeKey;
+    cancelPress();
     setPagePhrases(null);
     const pending = ownNavigationRef.current;
     ownNavigationRef.current = null;
@@ -587,7 +643,7 @@ export default function SearchBar({
     setResolvedQuery(null);
     setActiveKey(null);
     closeDropdown();
-  }, [pathname, searchParams, routeKey, closeDropdown, catalogTags]);
+  }, [pathname, searchParams, routeKey, closeDropdown, catalogTags, cancelPress]);
 
   const loadPopularTags = React.useCallback(async () => {
     const panel = dropdownStateRef.current;
@@ -812,9 +868,12 @@ export default function SearchBar({
     if (!query) return [];
     const prefix = typedFilters ? typedFilters.get("q") : query;
     if (!prefix || (typedFilters && (!canSuggest(query) || areaRequest(prefix, typedFilters)))) return [];
-    return phraseCompletions(prefix, [...catalogTags, ...(pagePhrases ?? [])]);
-  }, [catalogTags, pagePhrases, query, typedFilters]);
-  const options = React.useMemo<SearchOption[]>(() => {
+    // A highlighted phrase keeps its slot. Wait for direct matches before
+    // offering an alternate name. Filtered input uses only the local labels.
+    const allowAlternate = popularLoaded && (!!typedFilters || !waitingForResults);
+    return phraseCompletions(prefix, [...catalogTags, ...(pagePhrases ?? [])], allowAlternate);
+  }, [catalogTags, pagePhrases, popularLoaded, query, typedFilters, waitingForResults]);
+  const latestOptions = React.useMemo<SearchOption[]>(() => {
     // Keep typed choices ready for the arrow that reopens a closed list.
     // Empty input gets fresh history on open, so wait before selecting it.
     if (!open && !query) return [];
@@ -880,9 +939,12 @@ export default function SearchBar({
     const fallback = suggestionPhase === "fallback" &&
       (!phraseRows.length || activeKey?.startsWith("category:"));
     if (typedFilters || fallback) {
-      const prefix = (typedFilters ? typedFilters.get("q") : query)?.toLowerCase();
+      const term = typedFilters ? typedFilters.get("q") : query;
+      const prefix = term?.toLowerCase();
+      const allowOmission = fallback === true && term === prefix &&
+        (activeKey?.startsWith("category:") || !catalogTags.some(tag => tag.toLowerCase() === prefix));
       choices = prefix && canSuggest(query) && (!typedFilters || !areaRequest(prefix, typedFilters))
-        ? localCategories(prefix)
+        ? localCategories(prefix, allowOmission)
           .map(([value, label]) => ({ value, label }))
         : [];
     }
@@ -928,7 +990,10 @@ export default function SearchBar({
         readingTimeMinutes: blog.readingTimeMinutes,
       })),
     ];
-  }, [activeKey, areas, blogs, categories, completions, hasCurrentItems, items, open, query, recentSearches, smartSearch, suggestionPhase, typedFilters, visiblePopularTags]);
+  }, [activeKey, areas, blogs, catalogTags, categories, completions, hasCurrentItems, items, open, query, recentSearches, smartSearch, suggestionPhase, typedFilters, visiblePopularTags]);
+
+  const options = held?.rows ?? latestOptions;
+  const showWaiting = held?.waiting ?? waitingForResults;
 
   // A late answer can put an exact maker above the selected phrase. Follow
   // the actual choice instead of opening whatever took its position.
@@ -952,6 +1017,7 @@ export default function SearchBar({
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
+    cancelPress();
     if (e.key === "Escape") {
       closeDropdown();
     } else if (e.key === "Tab") {
@@ -1217,7 +1283,8 @@ export default function SearchBar({
           ref={listRef}
           id={searchListboxId}
           role="listbox"
-          aria-busy={showRecommendationSkeleton || waitingForResults || undefined}
+          aria-busy={showRecommendationSkeleton || showWaiting || undefined}
+          onScroll={cancelPress}
           onMouseLeave={() => setActiveKey(null)}
           // Scrollable, so browsers would make it a Tab stop; arrow keys on
           // the input drive it instead.
@@ -1271,23 +1338,41 @@ export default function SearchBar({
                   type="button"
                   aria-label={searchOptionLabel(option)}
                   tabIndex={-1}
+                  onPointerDown={(e) => {
+                    if (!e.isPrimary) return cancelPress();
+                    setPress(e.pointerType === "touch"
+                      ? { key: option.key, rows: options, waiting: showWaiting, released: false }
+                      : null);
+                  }}
+                  onPointerCancel={cancelPress}
+                  onPointerUp={() => {
+                    if (held) setPress({ ...held, released: true });
+                  }}
                   // An arriving row can fire mouseenter under a stationary cursor.
                   onMouseMove={() => setActiveIndex(index)}
                   onClick={(e) => { if (listboxOpen && e.detail === 0) chooseOption(option); }}
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    if (!listboxOpen || press === "cancelled" || (held && held.key !== option.key)) {
+                      cancelPress();
+                      return;
+                    }
+                    setPress(null);
                     chooseOption(option);
                   }}
                   className={`min-h-11 w-full rounded-xl px-3.5 py-2.5 text-left text-[15px] transition-colors duration-150 ${
                     activeIndex === index ? "bg-[#F0EBE2]/70" : option.kind === "smart" ? "bg-[#F7F5F0]" : ""
                   } ${option.kind === "smart" ? "my-1 grid gap-2" : "flex items-center gap-3"}`}
                 >
-                  <SearchOptionContent option={option} query={query} />
+                  <SearchOptionContent
+                    option={option}
+                    query={option.kind === "tag" ? typedFilters?.get("q") ?? query : query}
+                  />
                 </button>
               </li>
             </React.Fragment>
           ))}
-          {waitingForResults && (
+          {showWaiting && (
             <li role="status" className="px-3 pb-2 pt-1 text-xs text-neutral-500">
               Finding matches…
             </li>

@@ -53,7 +53,10 @@ for (const first of ["refund", "fulfillment"]) {
     });
     const Form = loadWithStubs("src/components/FulfillmentActionForm.tsx", {
       "@/components/SellerOrderActions": actions,
-      react: { useState: value => [value, () => {}], useRef: current => ({ current }), useId: () => "hint" },
+      react: {
+        useSyncExternalStore: (_, snapshot) => snapshot(),
+        useState: value => [value, () => {}], useRef: current => ({ current }), useId: () => "hint",
+      },
       "next/navigation": { useRouter: () => ({ refresh() {} }) },
     }).default;
     const form = () => Form({ orderId: "order", action: "ready_for_pickup" });
@@ -152,13 +155,34 @@ function labelPicker(actions, shippingAmountCents = 1000) {
     const all = controls(tree);
     return {
       html: renderToStaticMarkup(tree),
-      buy: all.find(node => node.type === "button" && renderToStaticMarkup(node).includes("Purchase"))?.props.onClick,
+      buy: all.find(node => node.type === "button" && /Get label rates|Purchase/.test(renderToStaticMarkup(node)))?.props.onClick,
       choose: all.find(node => node.type === "input")?.props.onChange,
+      cancel: all.find(node => node.type === "button" && node.props.children === "Cancel")?.props.onClick,
     };
   };
 }
 
 const rate = { label: "Ground", amountCents: 1200, currency: "usd", objectId: "ground" };
+test("requesting label rates is distinct from selecting and buying postage", async t => {
+  const actions = sellerOrderActions();
+  const p = panel(t, {}, actions);
+  const picker = labelPicker(actions, 900);
+  const start = picker();
+  assert.match(start.html, />Get label rates<\/button>/);
+  assert.doesNotMatch(start.html, /Purchase label/i);
+  const pending = start.buy();
+  assert.match(picker().html, /Checking rates…/);
+  assert.deepEqual(p.requests.map(r => r.body), [{}]);
+  p.requests[0].resolve(Response.json({ requiresRateSelection: true, rates: [rate] }, { status: 202 }));
+  await pending;
+  assert.match(picker().html, /<button[^>]*disabled[^>]*>Purchase label<\/button>/);
+  picker().choose();
+  assert.match(picker().html, /Purchase label for \$12\.00/);
+  picker().cancel();
+  assert.equal(picker().html, start.html);
+  assert.equal(p.requests.length, 1);
+});
+
 test("free delivery for the buyer still shows the current label price", async t => {
   const actions = sellerOrderActions();
   const p = panel(t, {}, actions);

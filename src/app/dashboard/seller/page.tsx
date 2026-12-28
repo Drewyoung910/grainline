@@ -58,6 +58,7 @@ import {
 } from "@/lib/listingPackageInput";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { withDbUserContext } from "@/lib/dbUserContext";
+import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 import Link from "next/link";
@@ -292,6 +293,7 @@ export default async function SellerSettingsPage({
 
   const stripeParams = await searchParams;
   const fromSetup = stripeParams.from === "setup";
+  const setupSuffix = fromSetup ? "&from=setup" : "";
   const rawSection = Array.isArray(stripeParams.section) ? stripeParams.section[0] : stripeParams.section;
   if (rawSection === "updates") redirect("/dashboard/updates");
   const section: SellerSettingsSection = rawSection === "shipping"
@@ -348,9 +350,9 @@ export default async function SellerSettingsPage({
             value={section}
             className="shrink-0"
             options={[
-              { value: "operations", label: "Payouts & vacation", href: "/dashboard/seller?section=operations" },
-              { value: "shipping", label: "Shipping & pickup", href: "/dashboard/seller?section=shipping" },
-              { value: "notifications", label: "Notifications", href: "/dashboard/seller?section=notifications" },
+              { value: "operations", label: "Payouts & vacation", href: `/dashboard/seller?section=operations${setupSuffix}` },
+              { value: "shipping", label: "Shipping & pickup", href: `/dashboard/seller?section=shipping${setupSuffix}` },
+              { value: "notifications", label: "Notifications", href: `/dashboard/seller?section=notifications${setupSuffix}` },
             ]}
           />
         </ScrollFadeRow>
@@ -542,7 +544,7 @@ export default async function SellerSettingsPage({
             </label>
           </div>
           <p className="text-xs text-neutral-500">
-            If no flat rate is set, Grainline keeps live calculated shipping as the safe default.
+            Without a flat rate, checkout can request live rates only with a ship-from address and packed measurements.
             The free-shipping threshold applies only when a flat rate is configured. A saved flat
             rate is also used if the carrier quote provider is temporarily unavailable.
           </p>
@@ -657,6 +659,12 @@ export default async function SellerSettingsPage({
           </div>
         </div>
 
+        {currentRow && !sellerDeliveryReady(currentRow) && (
+          <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Your saved settings leave checkout with no delivery option. Allow local pickup, set a flat rate,
+            or add a ship-from address and packed measurements for live rates.
+          </p>
+        )}
         <SubmitButton className="btn btn-primary" pendingLabel="Saving…">
           {fromSetup ? "Save and return to setup" : "Save settings"}
         </SubmitButton>

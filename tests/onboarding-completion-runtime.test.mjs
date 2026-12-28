@@ -275,6 +275,7 @@ function summaryVisit(t) {
   let i;
   const Wizard = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
     react: {
+      useSyncExternalStore: (_, snapshot) => snapshot(),
       useEffect() {},
       useRef: current => ({ current }),
       useState(initial) {

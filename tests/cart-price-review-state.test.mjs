@@ -246,6 +246,26 @@ test("competing options of one private commission cannot form two cart lines", a
   assert.deepEqual([...lines.values()][0].selectedVariantOptionIds, accepted.selectedVariantOptionIds);
 });
 
+function cartRead(items) {
+  const { GET } = loadWithStubs("src/app/api/cart/route.ts", {
+    "@clerk/nextjs/server": { auth: () => ({ userId: "buyer" }) },
+    "@/lib/cartGiftSelection": { canOfferGiftWrapping: () => false },
+    "@/lib/checkoutRequest": checkoutRequest,
+    "@/lib/ensureUser": { ensureUserByClerkId: () => ({ id: "buyer" }), isAccountAccessError: () => false },
+    "@/lib/listingVariants": variants,
+    "@/lib/listingFulfillmentDays": loadWithStubs("src/lib/listingFulfillmentDays.ts"),
+    "@/lib/stockMutationState": stockState,
+    "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+    "@/lib/money": {},
+    "@/lib/privateResponse": responses,
+    "@/lib/serverErrorLogger": { logServerError: error => { throw error; } },
+    "@/lib/httpStatus": status,
+    "@/lib/marketplaceTransactionGate": { marketplaceTransactionsEnabled: () => true },
+    "@/lib/cartOwnerAccess": { ownerCartForDisplay: () => ({ items }) },
+  });
+  return async () => (await (await GET(new Request("https://example.test/api/cart"))).json()).items;
+}
+
 test("legacy duplicate private commission lines remain visible until only one option remains", async () => {
   const { listing } = addFixture({ madeToOrder: true });
   Object.assign(listing, { isPrivate: true, reservedForUserId: "buyer", photos: [] });
@@ -256,22 +276,7 @@ test("legacy duplicate private commission lines remain visible until only one op
     priceCents: 1050,
     priceVersion: 1,
   }));
-  const { GET } = loadWithStubs("src/app/api/cart/route.ts", {
-    "@clerk/nextjs/server": { auth: () => ({ userId: "buyer" }) },
-    "@/lib/cartGiftSelection": { canOfferGiftWrapping: () => false },
-    "@/lib/checkoutRequest": checkoutRequest,
-    "@/lib/ensureUser": { ensureUserByClerkId: () => ({ id: "buyer" }), isAccountAccessError: () => false },
-    "@/lib/listingVariants": variants,
-    "@/lib/stockMutationState": stockState,
-    "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
-    "@/lib/money": {},
-    "@/lib/privateResponse": responses,
-    "@/lib/serverErrorLogger": { logServerError: error => { throw error; } },
-    "@/lib/httpStatus": status,
-    "@/lib/marketplaceTransactionGate": { marketplaceTransactionsEnabled: () => true },
-    "@/lib/cartOwnerAccess": { ownerCartForDisplay: () => ({ items }) },
-  });
-  const read = async () => (await (await GET(new Request("https://example.test/api/cart"))).json()).items;
+  const read = cartRead(items);
 
   assert.deepEqual((await read()).map(item => item.stockExceeded), [true, true]);
   items.pop();
@@ -352,4 +357,34 @@ test("header count rejects a stale viewer and reads only the current owner's agg
   assert.match(response.headers.get("cache-control"), /no-store/);
   assert.deepEqual(await response.json(), { count: 7 });
   assert.deepEqual(reads, ["current", "owner"]);
+});
+
+test("cart preparation uses each current listing and option without inventing an arrival time", async () => {
+  const { listing } = addFixture();
+  const base = {
+    ...listing, photos: [], shipsWithinDays: 2,
+    seller: { ...listing.seller, acceptingNewOrders: true, vacationMode: false, allowLocalPickup: true },
+  };
+  const line = (id, changes) => ({
+    ...oak, id, listingId: id, priceCents: 1050, priceVersion: 1, listing: { ...base, id, ...changes },
+  });
+  const made = { listingType: "MADE_TO_ORDER", processingTimeMinDays: 5, processingTimeMaxDays: 9 };
+  const items = [line("tray", {}), line("custom", { ...made, isPrivate: true, reservedForUserId: "buyer" }),
+    line("desk", { ...made, processingTimeMinDays: null }), line("no-time", { shipsWithinDays: null })];
+  const read = cartRead(items);
+  assert.deepEqual((await read()).map(row => row.listing.processingLabel),
+    ["Ready within 2 days", "Ready in 5–9 days", "Ready within 9 days", null]);
+  items[0].listing.shipsWithinDays = 1;
+  assert.equal((await read())[0].listing.processingLabel, "Ready within 1 day");
+  for (const changes of [
+    { status: "SOLD_OUT" }, { stockQuantity: 0 }, { isPrivate: true, reservedForUserId: "someone-else" },
+    { variantGroups: [{ id: "wood", options: [{ id: "oak", inStock: false, priceAdjustCents: 50 }] }] },
+    { ...made, processingTimeMinDays: 10 }, { priceVersion: 2 },
+    ...[{ vacationMode: true }, { acceptingNewOrders: false }, { chargesEnabled: false },
+      { ownerAccountActive: false }, { stripeAccountSupported: false }, { userId: "buyer" }]
+      .map(change => ({ seller: { ...base.seller, ...change } })),
+  ]) {
+    items[0] = line("tray", changes);
+    assert.equal((await read())[0].listing.processingLabel, null, JSON.stringify(changes));
+  }
 });

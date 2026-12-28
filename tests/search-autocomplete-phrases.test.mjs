@@ -130,3 +130,91 @@ test("a single unrecognized split or a known full term cannot supply a joined-wo
   assert.deepEqual(phraseCompletions("walnutdesk", ["walnut-desk"]), ["walnut desk"]);
   assert.deepEqual(phraseCompletions("walnutdesk", ["walnut", "desk"]), []);
 });
+
+test("alternate names use one supplied phrase, preserving qualifiers and number", () => {
+  const cards = pageSearchPhrases([{ id: "n", title: "Black Walnut Bedside Tables" }]).split("|");
+  assert.deepEqual(phraseCompletions("Black walnut nightstands", cards), ["black walnut bedside tables"]);
+  assert.deepEqual(phraseCompletions("SOFA", ["Couch", "couch"]), ["Couch"]);
+  assert.deepEqual(phraseCompletions("couches", ["sofas", "sofa"]), ["sofas"]);
+  assert.deepEqual(phraseCompletions("cutting board", ["chopping-board"]), ["chopping board"]);
+  assert.deepEqual(rankSearchTags("sofa", ["couch"]), []);
+});
+
+test("alternate names never mix labels or drop an unmatched word", () => {
+  for (const [q, labels] of [
+    ["sofa", []], ["sofa", ["couch-cover"]], ["sof", ["couch"]],
+    ["oak sofa", ["oak", "couch", "walnut couch"]], ["sofas", ["couch"]],
+    ["sofa legs", ["couch"]], ["sofa in Austin", ["couch"]],
+    ["sofa 48", ["couch-48"]], ["sofa $45", ["couch"]],
+    ["nightstand", ["night-stand"]], ["bookshelf", ["book-shelf"]],
+  ]) assert.deepEqual(phraseCompletions(q, labels), [], q);
+});
+
+test("alternate names only fill a spare slot behind every direct completion", () => {
+  const direct = ["sofa-bed", "sofa-table", "oak-sofa", "sofa-cover"];
+  for (const length of [1, 2, 3, 4]) {
+    const input = direct.slice(0, length);
+    const original = phraseCompletions("sofa", input);
+    assert.equal(original.length, length);
+    assert.deepEqual(phraseCompletions("sofa", ["couch", ...input]), [...original, "couch"].slice(0, 4));
+  }
+});
+
+test("material spacing needs the whole supplied label, exactly one extra space and no direct hit", () => {
+  const cards = (...titles) => pageSearchPhrases(titles.map((title, i) => ({ id: String(i), title }))).split("|");
+  assert.deepEqual(phraseCompletions("Oak CuttingBoard", cards("Oak Cutting Board")), ["oak cutting board"]);
+  assert.deepEqual(phraseCompletions("brass wallclocks", ["brass-wall-clocks"]), ["brass wall clocks"]);
+  assert.deepEqual(rankSearchTags("brass wallclocks", ["brass-wall-clocks"]), []);
+  assert.deepEqual(phraseCompletions("oak cuttingboard", ["oak-cutting-board", "oak-cuttingboard-set"]), ["oak cuttingboard set"]);
+  for (const [typed, labels] of [
+    ["oak cuttingboard", cards("Oak Desk", "Maple Cutting Board")],
+    ["oak coffeetable", cards("Oak Coffee Table Legs")],
+    ["oak coffeetable", ["oak-coffee-table", "oak-coffeetable"]],
+    ["oak coffeetable", ["oak-coffee-table", "coffeetable"]],
+    ["oak coffeetable", ["oak-coffee-table", "oak-cof-feetable"]],
+    ["oak coffeetable", ["oak-coffee-table-cover"]],
+    ["oaK coffeetable", ["oak-coffee-table"]],
+    ["oak coffeetable", ["oak-coffee-tables"]],
+    ["oak coffeetable near me", ["oak-coffee-table"]],
+    ["oak bookshelf", ["oak-book-shelf"]],
+    ["walnut ashtray", ["walnut-ash-tray"]],
+    ["red oak keyboard", ["red-oak-key-board"]],
+    ["custom deskpad", ["custom-desk-pad"]],
+    ["oak walnutdesk", ["oak-walnut-desk"]],
+    ["oak 48desk", ["oak-48-desk"]],
+  ]) assert.deepEqual(phraseCompletions(typed, labels), [], typed);
+});
+
+test("partial joins keep a supplied compound visible from the first letter of its second word", () => {
+  const labels = pageSearchPhrases([{ id: "x", title: "Walnut Cutting Board by Maple Works" }]).split("|");
+  for (const prefix of ["", "walnut "]) {
+    for (const suffix of ["b", "bo", "boa", "boar", "board"]) {
+      const query = prefix + "cutting" + suffix;
+      assert.deepEqual(phraseCompletions(query, labels), [prefix + "cutting board"], query);
+      assert.deepEqual(rankSearchTags(query, ["cutting-board", "walnut-cutting-board"]), []);
+    }
+  }
+  assert.deepEqual(phraseCompletions("Oak COFFEET", ["Oak-Coffee-Table", "oak coffee table"]), ["Oak Coffee Table"]);
+  assert.deepEqual(phraseCompletions("brass wallcl", ["brass-wall-clock"]), ["brass wall clock"]);
+});
+
+test("partial joins yield to direct choices and require one known product with the same complete material", () => {
+  const source = "oak-coffee-table";
+  const direct = ["oak-coffeetable", "oak-coffeetime"];
+  assert.deepEqual(phraseCompletions("oak coffeet", [source, ...direct]), ["oak coffeetable", "oak coffeetime"]);
+  for (const other of ["oak-coffee-tables", "oak-cof-feetable", "oak-coffee-table-cover", "coffeetable", "oak-coffeet"]) {
+    for (const labels of [[source, other], [other, source]]) {
+      assert.deepEqual(phraseCompletions("oak coffeet", labels), [], other);
+    }
+  }
+  for (const [typed, labels] of [
+    ["oak coffeet", ["oak", "coffee-table", "walnut-coffee-table"]],
+    ["oak coffeet", ["oak-coffee-table-cover"]],
+    ["oak coffeet", pageSearchPhrases([{ id: "x", title: "Oak Coffee Table Legs" }]).split("|")],
+    ["oak coffeetable", ["oak-coffee-tables"]],
+    ["brass wallc", ["brass-wall-clock"]],
+    ["walnutd", ["walnut-desk"]],
+    ["custom coffeet", ["custom-coffee-table"]],
+    ["litterb", ["litter-box"]],
+  ]) assert.deepEqual(phraseCompletions(typed, labels), [], typed);
+});

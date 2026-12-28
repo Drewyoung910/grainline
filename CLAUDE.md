@@ -359,7 +359,7 @@ Client component rendered in the seller order detail page (`src/app/dashboard/sa
 
 - **Purchased** — green "Download Label" button opening `/api/orders/[id]/label` in a new tab, which re-verifies the label with Shippo and redirects to it, plus carrier, tracking number, and purchase timestamp.
 - **Rate picker** (shown after a 202 re-quote response) — radio list of up to 4 rates showing carrier, service, estimated days, and cost. Confirming a selection re-calls the label route with `{ rateObjectId }`.
-- **Default** (no label yet, order not yet shipped) — "Purchase Label" button requests current rates. The displayed amount is the shipping charge at checkout. The maker chooses a rate before purchase.
+- **Default** (no label yet, order not yet shipped) — "Get label rates" requests current rates. The displayed amount is the shipping charge at checkout. The maker chooses a rate before purchase.
 
 The existing "Mark as Shipped" manual tracking form remains below, under the heading "Already shipped? Enter tracking manually".
 

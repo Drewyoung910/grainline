@@ -18,7 +18,7 @@ function nodes(tree) {
   return tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 }
 
-async function renderRatings(piece, otherPieces = [], { listing, seller } = {}) {
+async function renderRatings(piece, otherPieces = [], { listing, seller, checkout = false } = {}) {
   const shop = [...piece, ...otherPieces];
   const average = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const prisma = {
@@ -66,7 +66,7 @@ async function renderRatings(piece, otherPieces = [], { listing, seller } = {}) 
     }) },
     "@/lib/blocks": { getBlockedUserIdsFor: () => new Set() },
     "@/lib/marketplaceTransactionGate": {
-      marketplaceTransactionsEnabled: () => false,
+      marketplaceTransactionsEnabled: () => checkout,
       MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE: "Checkout off",
     },
     "@/lib/listingPublicCatalogAccess": { listingPublicCatalogPage: async () => ({ listings: [] }) },
@@ -86,10 +86,13 @@ async function renderRatings(piece, otherPieces = [], { listing, seller } = {}) 
   const product = tree.filter((node) => node.type === "script" && node.props.type === "application/ld+json")
     .map((node) => JSON.parse(node.props.dangerouslySetInnerHTML.__html)).find((data) => data["@type"] === "Product");
   return {
+    guidance: tree.filter(node => node.type === "p" && typeof node.props.children === "string")
+      .map(node => node.props.children).filter(text => text.includes("shipping availability")),
     shop: renderToStaticMarkup(shopRow ?? null),
     purchase: renderToStaticMarkup(React.createElement(panel, tree.find((node) => node.type === "panel").props)),
     reviews: renderToStaticMarkup(await reviews(tree.find((node) => node.type === "reviews").props)),
     aggregate: product.aggregateRating,
+    availability: product.offers.availability,
     details: tree.filter(node => node.type === "dd").map(node => node.props.children),
   };
 }
@@ -202,6 +205,27 @@ test("listing details and purchase panel keep the maker's upper bound without pr
   }
 });
 
+test("listing type stays separate from availability when a required option sells out", async () => {
+  const wood = inStock => [{ id: "wood", name: "Wood", options: [
+    { id: "oak", label: "Oak", priceAdjustCents: 0, inStock },
+    { id: "ash", label: "Ash", priceAdjustCents: 0, inStock: false },
+  ] }];
+  for (const [listing, available] of [
+    [{ variantGroups: wood(false) }, false],
+    [{ stockQuantity: 0 }, false],
+    [{ status: "SOLD_OUT", stockQuantity: 3 }, false],
+    [{ variantGroups: wood(true) }, true],
+  ]) {
+    const { purchase, details, availability } = await renderRatings([], [], { listing });
+    assert.equal(availability, available ? "https://schema.org/InStock" : "https://schema.org/OutOfStock");
+    assert.match(purchase, available ? /In Stock · 1 available/ : /Out of Stock/);
+    assert.ok(!details.includes("In stock"), `${availability} with Details type In stock`);
+    assert.ok(details.includes("Ready-made"));
+  }
+  const made = await renderRatings([], [], { listing: { listingType: "MADE_TO_ORDER" } });
+  assert.ok(made.details.includes("Made to order"));
+});
+
 test("paused makers and unavailable pieces have no public processing estimate", async () => {
   for (const [listing, acceptingNewOrders] of [
     [{ shipsWithinDays: 7 }, false],
@@ -229,4 +253,27 @@ test("listing tags keep the maker's words and only link to supported tag pages",
     ["a", "dj table", urls.publicTagPath("dj_table")],
     ["a", "dj ᛮ", urls.publicTagPath("dj-ᛮ")],
   ]);
+});
+
+test("a public listing explains where to check shipping without promising a rate", async () => {
+  const guide = async ({ listing, seller, checkout = true } = {}) => (await renderRatings([], [], {
+    listing, checkout, seller: { chargesEnabled: true, stripeAccountSupported: true, ...seller },
+  })).guidance;
+  const copy = ["Check shipping availability and cost at checkout. U.S. addresses only."];
+  const wood = { id: "wood", name: "Wood", options: [
+    { id: "oak", label: "Oak", inStock: true, priceAdjustCents: 500 },
+    { id: "ash", label: "Ash", inStock: false, priceAdjustCents: 0 },
+  ] };
+  const unavailable = { ...wood, id: "finish", name: "Finish", options: [
+    { id: "oil", label: "Oil", inStock: false, priceAdjustCents: 0 },
+  ] };
+  assert.deepEqual(await guide(), copy);
+  assert.deepEqual(await guide({ listing: { variantGroups: [wood] }, seller: { allowLocalPickup: true } }), copy);
+  assert.deepEqual(await guide({ listing: { listingType: "MADE_TO_ORDER" },
+    seller: { allowLocalPickup: true, shippingPolicy: "Ask before ordering." } }), copy);
+  for (const changes of [
+    { checkout: false }, { seller: { acceptingNewOrders: false } }, { seller: { chargesEnabled: false } },
+    { listing: { status: "SOLD_OUT" } }, { listing: { stockQuantity: 0 } }, { listing: { currency: "cad" } },
+    { listing: { variantGroups: [wood, unavailable] } },
+  ]) assert.deepEqual(await guide(changes), []);
 });

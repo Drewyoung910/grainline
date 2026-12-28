@@ -633,9 +633,9 @@ function shipping(t, request, initialAddress = address) {
   const confirmations = [];
   let back = 0;
   const f = fixture(t, "src/components/ShippingAddressForm.tsx", {
-    isSignedIn: true, initialAddress,
+    viewerId: "buyer", isSignedIn: true, initialAddress,
     onConfirm: (value) => confirmations.push(value), onBack: () => { back += 1; },
-  }, request, { "@/lib/usStates": states, "@/lib/checkoutAddress": checkoutAddress, "@/lib/checkoutRequest": checkoutRequest });
+  }, request, { "@/lib/renderedAccountPrecondition": renderedAccount, "@/lib/usStates": states, "@/lib/checkoutAddress": checkoutAddress, "@/lib/checkoutRequest": checkoutRequest });
   f.render();
   const saveBox = () => nodes(f.render()).find((node) => node.props?.type === "checkbox").props;
   return { ...f, confirmations, backCount: () => back,
@@ -727,6 +727,109 @@ test("a fresh checkout keeps the usual save default and respects an opt-out", as
   assert.deepEqual(f.requests.map(r => r.method ?? "GET"), ["GET"]);
 });
 
+for (const status of [401, 403, 409]) {
+  for (const phase of ["load", "retry", "save"]) {
+    test("address " + phase + " pauses after an account response of " + status, async t => {
+      let calls = 0;
+      const f = shipping(t, async () => {
+        calls++;
+        return response({}, phase === "retry" && calls === 1 ? 503 : status);
+      }, phase === "save" ? address : null);
+      await flush();
+      if (phase === "retry") {
+        nodes(f.render()).find(n => n.props?.children === "Try again").props.onClick();
+        await flush();
+      }
+      if (phase === "save") { f.optIn(); await f.submit(); }
+      const view = nodes(f.render());
+      const message = view.find(n => n.props?.role === "alert")?.props.children;
+      assert.match(message, status === 401 ? /sign in/i : /reload/i);
+      assert.equal(view.some(n => n.type === "input" || n.props?.type === "submit"), false);
+      view.find(n => n.props?.onClick && String(n.props.children).includes("Back")).props.onClick();
+      assert.equal(f.backCount(), 1);
+      assert.equal(calls, phase === "retry" ? 2 : 1);
+      assert.deepEqual(f.confirmations, []);
+    });
+  }
+}
+
+for (const status of [401, 403, 409]) {
+  test("account recheck keeps checkout edits private until the original viewer returns after " + status, async t => {
+    const pending = deferred();
+    const replies = [response({}, status), response({}, 409), response({}, 503),
+      response({ ...address }), pending.promise, response({ ok: true })];
+    const f = shipping(t, async () => replies.shift());
+    const view = () => nodes(f.render());
+    const field = key => view().find(n => n.props?.id === "sa-" + key)?.props;
+    const retry = () => view().find(n => n.props?.children === "Check account again")?.props;
+    const draft = "A different street";
+    field("line1").onChange({ target: { value: draft } });
+    f.optIn();
+    await f.submit();
+    assert.equal(field("line1"), undefined);
+    const signIn = view().find(n => n.props?.href === "/sign-in");
+    if (status === 401) {
+      assert.equal(signIn?.props.target, "_blank");
+      assert.match(signIn.props.rel, /noopener/);
+    } else assert.equal(signIn, undefined);
+    assert.ok(retry(), "account refusal must not force the buyer to discard a draft");
+    for (let i = 0; i < 3; i++) {
+      await retry().onClick();
+      await flush();
+      assert.equal(field("line1"), undefined);
+      assert.equal(f.confirmations.length, 0);
+    }
+    const button = retry();
+    const checking = button.onClick();
+    await button.onClick();
+    assert.equal(f.requests.length, 5);
+    assert.equal(field("line1"), undefined);
+    pending.resolve(response({ ...address, accountConfirmed: true }));
+    await checking;
+    await flush();
+    assert.equal(field("line1").value, draft);
+    assert.equal(f.confirmations.length, 0);
+    assert.equal(f.saveBox().checked, false, "never resume a failed save automatically");
+    for (const req of f.requests.slice(1)) {
+      assert.equal(req.url, "/api/account/shipping-address");
+      assert.equal(new Headers(req.headers).get(renderedAccount.RENDERED_ACCOUNT_HEADER), "buyer");
+      assert.equal(req.method ?? "GET", "GET");
+      assert.equal(req.body, undefined);
+      assert.equal(req.cache, "no-store");
+      assert.equal(req.redirect, "error");
+    }
+    f.optIn();
+    await f.submit();
+    assert.equal(f.requests.length, 6);
+    assert.equal(f.confirmations[0].line1, draft);
+    assert.equal(JSON.parse(f.requests.at(-1).body).line1, draft);
+  });
+}
+
+test("a buyer who lost sign-in before editing gets a sign-in link without a draft recovery action", async t => {
+  const f = shipping(t, async () => response({}, 401), null);
+  await flush();
+  const view = nodes(f.render());
+  assert.ok(view.some(n => n.props?.href === "/sign-in"));
+  assert.ok(!view.some(n => n.props?.children === "Check account again"));
+  assert.equal(f.requests.length, 1);
+});
+
+test("an unmounted form cannot advance after checking an edited address", async t => {
+  const pending = deferred();
+  const f = shipping(t, async req => req.method === "PUT" ? response({}, 409) : pending.promise);
+  f.optIn();
+  await f.submit();
+  const button = nodes(f.render()).find(n => n.props?.children === "Check account again");
+  assert.ok(button);
+  const checking = button.props.onClick();
+  f.unmount();
+  pending.resolve(response({ ...address, accountConfirmed: true }));
+  await checking;
+  assert.deepEqual(f.confirmations, []);
+  assert.equal(f.requests.length, 2);
+});
+
 test("a failed saved-address read leaves saving off until a successful retry", async (t) => {
   let attempts = 0;
   const f = shipping(t, async req => req.method === "PUT"
@@ -739,6 +842,11 @@ test("a failed saved-address read leaves saving off until a successful retry", a
   await f.submit();
   assert.deepEqual(f.confirmations, [address]);
   assert.deepEqual(f.requests.map(r => r.method ?? "GET"), ["GET", "GET", "PUT"]);
+  for (const req of f.requests) {
+    assert.equal(new Headers(req.headers).get(renderedAccount.RENDERED_ACCOUNT_HEADER), "buyer");
+    assert.equal(req.url, "/api/account/shipping-address");
+    assert.equal(req.redirect, "error");
+  }
 });
 
 async function afterFailedAddressLoad(t, next) {
@@ -914,12 +1022,27 @@ test("invalid address input still refuses the save before any request", async (t
   assert.equal(nodes(f.render()).find((node) => node.props?.id === "sa-name-error").props.children, "Full name is required");
 });
 
-async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], shippingRequest = null, cartRows = items => items, viewerId = "buyer", resumeResponse = null) {
+async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], shippingRequest = null, cartRows = items => items, viewerId = "buyer", resumeResponse = null, channel = null, saved = null) {
   const previous = globalThis.window;
   const previousDocument = globalThis.document;
   globalThis.window = new EventTarget();
   globalThis.document = { querySelector: () => null };
-  const h = hooks(), pending = deferred(), requests = [], paths = [];
+  if (channel) {
+    globalThis.window.BroadcastChannel = t.mock.method(globalThis, "BroadcastChannel", function () {
+      return channel;
+    });
+  }
+  const h = hooks(), pending = deferred(), requests = [], paths = [], toasts = [];
+  const guest = viewerId === null;
+  const browserCart = await import("../src/lib/anonymousCart.ts");
+  if (saved) globalThis.window.localStorage = {
+    getItem: key => key === browserCart.ANONYMOUS_CART_KEY ? saved.raw : null,
+    setItem: (_, value) => { saved.raw = value; },
+    removeItem: () => { saved.raw = null; },
+  };
+  if (guest && !saved) globalThis.window.localStorage = {
+    getItem: key => key === browserCart.ANONYMOUS_CART_KEY ? JSON.stringify(cartRows([])) : null,
+  };
   t.after(() => {
     h.unmount();
     if (previousDocument === undefined) delete globalThis.document; else globalThis.document = previousDocument;
@@ -931,10 +1054,17 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
   const items = sellers.map(sellerId => ({
     id: sellerId, quantity: 1, priceCents: 100, listing: { id: sellerId, sellerId, title: "Tray", currency: "usd" },
   }));
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url === "/api/cart") return response({ items: cartRows(items) });
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (guest) {
+      requests.push([init.method ?? "GET", url]);
+      return response({}, 401);
+    }
+    if (url === "/api/cart") {
+      if (saved?.wait) await saved.wait;
+      return response({ items: cartRows(items) });
+    }
     if (shippingRequest) {
-      if (url === "/api/cart/checkout/resume?open=1") return response({ clientSecrets: [], processingSessions: [], completedSessionIds: [] });
+      if (url === "/api/cart/checkout/resume?open=1") return resumeResponse?.() ?? response({ clientSecrets: [], processingSessions: [], completedSessionIds: [] });
       if (url !== "/api/cart/checkout/rollback") return shippingRequest(url, JSON.parse(init.body), init.headers);
     }
     if (url === "/api/cart/checkout/resume" && resumeResponse) return resumeResponse();
@@ -947,20 +1077,24 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
     return requests.length === 1 ? pending.promise
       : response({ results: requests.at(-1).map(sessionId => ({ sessionId, status: "restored" })) });
   });
-  let query = shippingRequest ? "step=address" : "step=payment";
+  let query = guest ? "" : shippingRequest ? "step=address" : "step=payment";
   const router = { replace: path => paths.push(path), push: path => paths.push(path) };
   const Wrapper = loadWithStubs(source("src/app/cart/page.tsx"), {
     react: { ...h.react, useLayoutEffect: h.react.useEffect, useReducer: () => [0, () => {}] },
     "react/jsx-runtime": jsx, "react-dom": { flushSync: fn => fn() },
     "next/dynamic": { default: () => "payment-panel" },
     "next/navigation": { useRouter: () => router, useSearchParams: () => new URLSearchParams(query) },
-    "@clerk/nextjs": { useUser: () => ({ isLoaded: true, user: { id: viewerId } }) },
-    "@/components/Toast": { useToast: () => ({}) },
+    "@clerk/nextjs": { useUser: () => ({ isLoaded: true, user: guest ? null : { id: viewerId } }) },
+    "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args), dismiss() {} }) },
     "@/components/ShippingRateSelector": { default: "rate-picker" },
     "@/components/ShippingAddressForm": { default: "address-form" },
-    "@/lib/anonymousCart": { readAnonymousCartItems: () => [] },
+    "@/lib/anonymousCart": guest || saved ? browserCart : { readAnonymousCartItems: () => [] },
+    "@/lib/anonymousCartMerge": await import("../src/lib/anonymousCartMerge.ts"),
+    "@/lib/internalReturnUrl": internalReturnUrl,
     "@/lib/cartSessionStorage": await import("../src/lib/cartSessionStorage.ts"),
-    "@/lib/useQuantitySteps": { useQuantitySteps: () => ({ drafts: new Map() }) },
+    "@/lib/useQuantitySteps": guest
+      ? loadWithStubs(source("src/lib/useQuantitySteps.ts"), { react: h.react })
+      : { useQuantitySteps: () => ({ drafts: new Map() }) },
     "@/lib/checkoutRequest": checkoutRequest, "@/lib/checkoutSessionHandle": handles,
     "@/lib/cartCheckoutHold": await import("../src/lib/cartCheckoutHold.ts"),
     "@/lib/cartGiftSelection": await import("../src/lib/cartGiftSelection.ts"),
@@ -974,10 +1108,192 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
   const button = label => view().find(node => node.type === "button" && String(node.props.children).includes(label))?.props;
   view();
   await flush();
-  if (!shippingRequest && !resumeResponse) assert.equal(panel().sellerName, sellers[0]);
+  if (!guest && !shippingRequest && !resumeResponse) assert.equal(panel().sellerName, sellers[0]);
   paths.length = 0;
-  return { view, button, panel, paths, requests, pending, writes: h.writes, changeStep: step => { query = "step=" + step; } };
+  return { view, button, panel, paths, requests, pending, fetchMock, toasts, writes: h.writes, unmount: h.unmount, changeStep: step => { query = step ? "step=" + step : ""; } };
 }
+
+for (const held of [false, true]) {
+  test("single item stock copy follows availability, held = " + held, async t => {
+    const cases = [
+      { name: "empty", stockExceeded: true, listing: { maxQuantity: 0 } },
+      { name: "last", listing: { processingLabel: "Ready within 1 day" } },
+      { name: "gone", listing: { status: "SOLD_OUT" } },
+      { name: "paused", listing: { sellerVacationMode: true } },
+      { name: "unavailable", listing: { sellerUnavailable: true } },
+      { name: "finish", variantUnavailable: true },
+      { name: "custom", listing: { listingType: "MADE_TO_ORDER" } },
+      { name: "shared", sharedStock: { available: 2, inCart: 2 } },
+    ];
+    const f = await cartPayment(t, ["a"], [], () => assert.fail("no quote expected"),
+      ([item]) => cases.map(({ name, listing, ...flags }) => ({
+        ...item, ...flags, id: name,
+        listing: { ...item.listing, id: name, title: name, maxQuantity: 1, listingType: "IN_STOCK", status: "ACTIVE", ...listing },
+      })), "buyer", held ? () => response({
+        clientSecrets: [{ sellerId: "a", sessionId: "cs_a", sellerName: "a", secret: "cs_a_secret_mock" }],
+        processingSessions: [], completedSessionIds: [],
+      }) : null);
+    f.view().find(n => n.type === "address-form")?.props.onBack();
+    const rows = f.view().filter(n => n.type === "li" && n.props.className?.includes("cart-row")).map(cartAlertText);
+    assert.equal(rows.length, cases.length);
+    assert.ok(rows[0].includes(held ? "Held for you in your checkout" : "None available right now"));
+    assert.equal(rows[1].includes("Ready within 1 day"), !held);
+    assert.doesNotMatch(rows[1], /Maker preparation/);
+    assert.match(rows[6], /Made to order/);
+    rows.forEach((row, i) => {
+      assert.equal(row.includes("only one available"), !held && cases[i].name === "last", row);
+    });
+  });
+}
+
+test("a failed cross-tab refresh keeps cart rows without stale stock or preparation details", async t => {
+  const channel = { close() {} };
+  let days = 2;
+  const f = await cartPayment(t, ["a"], [], () => assert.fail("no checkout expected"),
+    ([line]) => [
+      { ...line, listing: { ...line.listing, status: "ACTIVE", listingType: "IN_STOCK", maxQuantity: 1,
+        processingLabel: `Ready within ${days} days` } },
+      { ...line, id: "other", stockExceeded: true, listing: { ...line.listing, id: "other",
+        status: "ACTIVE", listingType: "IN_STOCK", maxQuantity: 0 } },
+    ], "buyer", null, channel);
+  f.view().find(n => n.type === "address-form").props.onBack();
+  const text = () => f.view().map(cartAlertText).join(" ");
+  const refresh = async () => {
+    channel.onmessage({ data: { type: "cart:updated" } });
+    f.view();
+    await flush();
+    return text();
+  };
+  assert.match(text(), /Ready within 2 days.*only one available/);
+  f.fetchMock.mock.mockImplementationOnce(async url => {
+    assert.equal(url, "/api/cart");
+    return response({ error: "Cart refresh failed" }, 503);
+  });
+  const failed = await refresh();
+  assert.match(failed, /Cart refresh failed/);
+  assert.match(failed, /Tray/);
+  assert.doesNotMatch(failed, /Maker preparation|Ready (?:within|in) |only one available|None available right now|exceed current stock/);
+
+  assert.equal(f.button("Continue to address").disabled, true);
+  assert.equal(f.button("Try again")?.disabled, false);
+  days = 4;
+  f.button("Try again").onClick();
+  await flush();
+  const fresh = text();
+  assert.doesNotMatch(fresh, /Cart refresh failed|Ready within 2 days/);
+  assert.match(fresh, /Ready within 4 days.*only one available/);
+  assert.match(fresh, /None available right now/);
+  assert.equal(f.panel(), undefined);
+});
+
+test("a routine cart refresh keeps the last confirmed details until the reply", async t => {
+  const channel = { close() {} };
+  const gate = deferred();
+  const f = await cartPayment(t, ["a"], [], () => assert.fail("no checkout expected"),
+    ([row]) => [{ ...row, stockExceeded: true, listing: { ...row.listing,
+      status: "ACTIVE", listingType: "IN_STOCK", maxQuantity: 0, processingLabel: "Ready within 3 days" } }],
+    "buyer", null, channel);
+  f.view().find(n => n.type === "address-form").props.onBack();
+  const text = () => cartAlertText(f.view()[0]);
+  const before = text();
+  assert.match(before, /Ready within 3 days/);
+  assert.match(before, /exceed current stock/);
+  f.fetchMock.mock.mockImplementationOnce(() => gate.promise);
+  channel.onmessage({ data: { type: "cart:updated" } });
+  await flush();
+  assert.equal(text(), before);
+  assert.equal(f.button("Continue to address").disabled, true);
+  gate.resolve(response({ error: "Try later" }, 503));
+  await flush();
+  assert.match(text(), /Stock not confirmed/);
+  assert.doesNotMatch(text(), /Ready within|exceed current stock/);
+});
+
+test("signed-out cart shows saved quantities without claiming current stock", async t => {
+  const line = (listingId, maxQuantity, quantity = 1, extra = {}, option) => ({
+    listingId, quantity, selectedVariantOptionIds: option ? [option] : [],
+    snapshot: { sellerId: "maker", sellerName: "Turner", title: listingId, priceCents: 1800,
+      listingType: "IN_STOCK", maxQuantity, ...extra },
+  });
+  const saved = [
+    line("Bowl", 1), line("Spoon", 1, 1, { listingType: "MADE_TO_ORDER" }),
+    line("Vase", 3, 2), line("Tray", 0), line("Plate", 1, 2),
+    line("Desk", 1, 1, {}, "oak"), line("Desk", 1, 1, {}, "maple"),
+  ];
+  const f = await cartPayment(t, [], [], null, () => saved, null);
+  const view = f.view();
+  const rows = view.filter(n => n.type === "li" && n.props.className?.includes("cart-row")).map(cartAlertText);
+  assert.equal(rows.length, saved.length);
+  assert.match(rows[0], /Qty 1/);
+  assert.match(rows[1], /Qty 1 · Made to order/);
+  const picker = title => view.find(n => n.props?.["aria-label"] === "Change quantity of " + title);
+  assert.equal(picker("Bowl"), undefined);
+  assert.equal(picker("Vase").props.value, 2);
+  assert.deepEqual(nodes(picker("Vase")).filter(n => n.type === "option").map(n => n.props.value), [1, 2, 3]);
+  assert.equal(picker("Plate").props.value, 2);
+  assert.equal(view.find(n => n.props?.children === "Sign in to check out")?.props.href, "/sign-in?redirect_url=%2Fcart");
+  assert.deepEqual(f.requests.sort(), [["GET", "/api/cart"], ["GET", "/api/cart/checkout/resume?open=1"]]);
+  assert.equal(f.panel(), undefined);
+  const text = cartAlertText(view[0]);
+  assert.doesNotMatch(text, /only one available|currently available|available right now|available across|over stock|exceed current stock/i);
+  assert.doesNotMatch(text, /saved (quantity )?limit|over saved|limits saved on this device|you can order up to|Change to 0/i);
+  assert.match(rows[3], /may be out of stock/);
+  assert.match(rows[4], /fewer than 2 available.*Change to 1/);
+  for (const row of rows.slice(5)) assert.match(row, /Try 1 across all options .*2 in your cart/);
+  assert.match(text, /Sign in to check availability/);
+});
+
+test("a guest can lower one line to the suggested quantity without changing the rest of the cart", async t => {
+  const title = "Walnut Cutting Board";
+  const board = {
+    listingId: "board", quantity: 3, addedAt: 1, selectedVariantOptionIds: ["oak"],
+    snapshot: { sellerId: "maker", sellerName: "Turner", title, priceCents: 1800, maxQuantity: 2 },
+  };
+  const other = { ...board, listingId: "spoon", quantity: 1, snapshot: { ...board.snapshot, title: "Spoon" } };
+  const saved = { raw: JSON.stringify([board, other]) };
+  const before = saved.raw;
+  const f = await cartPayment(t, [], [], null, undefined, null, null, null, saved);
+  const picker = () => f.view().find(n => n.props?.["aria-label"] === "Change quantity of " + title);
+  const action = () => f.view().find(n => n.type === "button" && cartAlertText(n) === "Change to 2");
+  assert.equal(picker().props.value, 3);
+  assert.match(cartAlertText(f.view()[0]), /Sign in to check availability for Walnut Cutting Board/);
+  const opts = nodes(picker()).filter(n => n.type === "option");
+  assert.deepEqual(opts.filter(n => !n.props.disabled).map(n => n.props.value), [1, 2]);
+  assert.ok(opts.some(n => n.props.value === 3 && n.props.hidden && n.props.disabled));
+  assert.equal(saved.raw, before);
+  const button = action().props;
+  assert.equal(button.type, "button");
+  assert.match(button["aria-label"], /Change to 2.*Walnut Cutting Board/);
+  const focus = [];
+  button.onClick({ detail: 0, currentTarget: { closest: selector => {
+    assert.equal(selector, "li");
+    return { focus: opts => focus.push(opts) };
+  } } });
+  assert.deepEqual(focus, [{ preventScroll: true }]);
+  await flush();
+  assert.equal(picker().props.value, 2);
+  assert.equal(action(), undefined);
+  assert.deepEqual(JSON.parse(saved.raw).map(i => [i.listingId, i.quantity, i.selectedVariantOptionIds]), [
+    ["board", 2, ["oak"]], ["spoon", 1, ["oak"]],
+  ]);
+  assert.deepEqual(f.requests.map(([method]) => method), ["GET", "GET"]);
+});
+
+test("a stale guest suggestion cannot overwrite another tab's quantity", async t => {
+  const line = { listingId: "bowl", quantity: 5, selectedVariantOptionIds: [],
+    snapshot: { sellerId: "maker", sellerName: "Turner", title: "Bowl", priceCents: 1800, maxQuantity: 2 } };
+  const saved = { raw: JSON.stringify([line]) };
+  const f = await cartPayment(t, [], [], null, undefined, null, null, null, saved);
+  const button = f.view().find(n => n.type === "button" && cartAlertText(n) === "Change to 2");
+  assert.ok(button);
+  const newer = JSON.stringify([{ ...line, quantity: 1 }]);
+  saved.raw = newer;
+  button.props.onClick({ detail: 1 });
+  await flush();
+  assert.equal(saved.raw, newer);
+  assert.match(cartAlertText(f.view()[0]), /Your cart changed.*try again/);
+  assert.deepEqual(f.requests.map(([method]) => method), ["GET", "GET"]);
+});
 
 test("cart Back retires the active form before a late completion can advance to a cancelling shop", async t => {
   const f = await cartPayment(t);
@@ -1051,6 +1367,402 @@ test("cart completion first prevents an old Back action from cancelling the next
   void back();
   assert.deepEqual(f.requests, []);
   assert.equal(f.panel().sellerName, "b");
+});
+
+for (const sellers of [[], ["a"], ["a", "b"]]) {
+  test("an unavailable payment link offers order history, cart lines left = " + sellers.length, async t => {
+    const f = await cartPayment(t, sellers, [], null, undefined, "buyer", () => response({
+      clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+    }));
+    const alert = f.view().find(n => n.props?.role === "alert");
+    assert.ok(alert);
+    assert.ok(alert.props.children.some(child => typeof child === "string" &&
+      child.includes("Check your orders before paying again.")));
+    const links = nodes(alert).filter(n => n.props?.href);
+    assert.deepEqual(links.map(n => [n.props.href, n.props.prefetch, n.props.children]),
+      [["/account/orders", false, "View orders"]]);
+    assert.equal(f.panel(), undefined);
+    assert.equal(f.button("Continue to address").disabled, sellers.length === 0);
+    assert.deepEqual(f.requests, []);
+    assert.deepEqual(globalThis.fetch.mock.calls.map(call => call.arguments[0]).sort(),
+      ["/api/cart", "/api/cart/checkout/resume"]);
+  });
+}
+
+test("an unavailable payment reminder survives another tab adding a piece until a new checkout", async t => {
+  const channel = { close() {} };
+  let added = false;
+  const f = await cartPayment(t, ["a"], [], null, ([line]) => added
+    ? [line, { ...line, id: "b", listing: { ...line.listing, id: "b", title: "Bowl" } }]
+    : [line], "buyer", () => response({
+      clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+    }), channel);
+  f.changeStep("");
+  const reminder = () => f.view().find(n => n.props?.role === "alert" &&
+    cartAlertText(n).includes("Check your orders before paying again."));
+  assert.ok(reminder());
+  added = true;
+  channel.onmessage({ data: { type: "cart:updated" } });
+  await flush();
+  assert.equal(f.view().filter(n => n.type === "li" && n.props.className?.includes("cart-row")).length, 2);
+  const alert = reminder();
+  assert.ok(alert, "a cart refresh cannot resolve a prior payment");
+  assert.deepEqual(nodes(alert).filter(n => n.props?.href).map(n => [n.props.href, n.props.prefetch, n.props.children]),
+    [["/account/orders", false, "View orders"]]);
+  assert.deepEqual(f.fetchMock.mock.calls.map(({ arguments: [url, init] }) => [init?.method ?? "GET", url]).sort(),
+    [["GET", "/api/cart"], ["GET", "/api/cart"], ["GET", "/api/cart/checkout/resume"]]);
+  assert.equal(f.panel(), undefined);
+  assert.deepEqual(f.paths, []);
+
+  f.button("Continue to address").onClick();
+  f.view().find(n => n.type === "address-form").props.onConfirm(address);
+  f.view().find(n => n.type === "rate-picker").props.onSelect({ objectId: "pickup", token: "pickup", amountCents: 0 });
+  await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+  assert.ok(f.panel());
+  assert.equal(reminder(), undefined);
+  assert.deepEqual(f.fetchMock.mock.calls.slice(3).map(call => call.arguments[0]), ["/api/cart/checkout-seller"]);
+});
+
+for (const cartFirst of [true, false]) {
+  test("saved-item choices and the order reminder coexist, cart first = " + cartFirst, async t => {
+    const gate = deferred();
+    const channel = { close() {} };
+    const saved = {
+      wait: cartFirst ? null : gate.promise,
+      raw: JSON.stringify([{ listingId: "oak", quantity: 2, selectedVariantOptionIds: [], addedAt: 8, restorePending: true,
+        snapshot: { title: "Oak", sellerId: "shop", sellerName: "Maker", priceCents: 800 } }]),
+    };
+    const absent = response({ clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null });
+    let stock = 1;
+    const f = await cartPayment(t, ["a"], [], null,
+      ([line]) => [{ ...line, stockExceeded: !stock, listing: { ...line.listing, maxQuantity: stock, status: "ACTIVE", listingType: "IN_STOCK" } }],
+      "buyer", () => cartFirst ? gate.promise : absent, channel, saved);
+    gate.resolve(absent);
+    await flush();
+    f.changeStep("");
+    const orders = () => f.view().filter(n => n.props?.href === "/account/orders")
+      .map(n => [n.props.children, n.props.prefetch]);
+    const both = () => {
+      assert.deepEqual(orders(), [["View orders", false]], "order history remains available");
+      assert.match(cartAlertText(f.view()[0]), /Check your orders before paying again/);
+      assert.equal(f.button("Restore saved items")?.disabled, false, "restore remains available");
+      assert.equal(f.button("Discard saved items")?.disabled, false);
+    };
+    both();
+    stock = 0;
+    const refresh = deferred();
+    saved.wait = refresh.promise;
+    channel.onmessage({ data: { type: "cart:updated" } });
+    await flush();
+    const original = saved.raw;
+    for (const label of ["Restore saved items", "Discard saved items"]) {
+      const control = f.button(label);
+      assert.ok(control, label + " remains mounted during a passive refresh");
+      assert.equal(control.disabled, false, "the focused control stays focusable");
+      assert.equal(control["aria-disabled"], true);
+      control.onClick();
+    }
+    assert.equal(saved.raw, original);
+    assert.equal(f.fetchMock.mock.calls.length, 3, "only the passive read starts");
+    refresh.resolve();
+    await flush();
+    both();
+    assert.equal(f.button("Discard saved items")["aria-disabled"], undefined);
+    assert.equal(f.button("Continue to address").disabled, true);
+    assert.doesNotMatch(cartAlertText(f.view()[0]), /only one available/);
+    assert.ok(f.fetchMock.mock.calls.every(call => (call.arguments[1]?.method ?? "GET") === "GET"));
+
+    const posts = [];
+    f.fetchMock.mock.mockImplementation(async (url, init) => {
+      if (url === "/api/cart/add") {
+        posts.push(JSON.parse(init.body).restore);
+        return response({ ok: true });
+      }
+      assert.equal(url, "/api/cart");
+      return response({ items: posts.map(row => ({ ...row, id: "oak", priceCents: 800,
+        listing: { id: "oak", title: "Oak", sellerId: "shop", currency: "usd" } })) });
+    });
+    f.button(cartFirst ? "Restore saved items" : "Discard saved items").onClick();
+    await flush();
+    assert.deepEqual(posts, cartFirst ? [{ listingId: "oak", quantity: 2, selectedVariantOptionIds: [] }] : []);
+    assert.equal(saved.raw, null);
+    assert.equal(f.button("Restore saved items"), undefined);
+    assert.equal(f.button("Discard saved items"), undefined);
+    assert.deepEqual(orders(), [["View orders", false]]);
+    assert.equal(f.panel(), undefined);
+  });
+}
+
+for (const status of [401, 403, 409]) {
+  test("a cross-tab account refusal hides the payment reminder until access returns on " + status, async t => {
+    const channel = { close() {} };
+    const f = await cartPayment(t, ["a"], [], null, undefined, "buyer", () => response({
+      clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+    }), channel);
+    f.changeStep("");
+    const text = () => cartAlertText(f.view()[0]);
+    assert.match(text(), /Check your orders before paying again/);
+    const refresh = async () => {
+      channel.onmessage({ data: { type: "cart:updated" } });
+      await flush();
+      return text();
+    };
+    const message = status === 409 ? "Your account changed" : "Account unavailable";
+    f.fetchMock.mock.mockImplementationOnce(async () => response({ error: message }, status));
+    const failed = await refresh();
+    assert.ok(failed.includes(status === 401 ? "Sign in" : message));
+    assert.doesNotMatch(failed, /Check your orders|View orders/);
+    const recovered = await refresh();
+    assert.match(recovered, /Continue to address/);
+    assert.doesNotMatch(recovered, /Your account changed|Account unavailable/);
+    assert.match(recovered, /Check your orders before paying again/);
+    assert.equal(f.view().filter(n => n.props?.href === "/account/orders" && n.props.prefetch === false).length, 1);
+    assert.equal(f.panel(), undefined);
+  });
+}
+
+for (const status of [403, 409]) {
+  test("cart access refusal blocks a new address until a successful read on " + status, async t => {
+    const channel = { close() {} };
+    const f = await cartPayment(t, ["a"], [], null, undefined, "buyer", () => response({
+      clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+    }), channel);
+    f.changeStep("");
+    assert.equal(f.button("Continue to address").disabled, false);
+    f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Account unavailable" }, status));
+    channel.onmessage({ data: { type: "cart:updated" } });
+    await flush();
+    const start = f.button("Continue to address");
+    if (start && !start.disabled) start.onClick();
+    assert.equal(f.view().some(node => node.type === "address-form"), false);
+    const retry = deferred();
+    f.fetchMock.mock.mockImplementationOnce(() => retry.promise);
+    f.button("Check cart again").onClick();
+    const waiting = f.button("Check cart again");
+    assert.equal(waiting.disabled, false, "keep the focused retry button in the tab order");
+    assert.equal(waiting["aria-disabled"], true);
+    assert.equal(waiting["aria-busy"], true);
+    const reads = f.fetchMock.mock.calls.length;
+    waiting.onClick();
+    assert.equal(f.fetchMock.mock.calls.length, reads);
+    retry.resolve(response({ error: "Offline" }, 503));
+    await flush();
+    assert.equal(f.button("Continue to address"), undefined);
+    const again = f.button("Check cart again");
+    assert.equal(again["aria-disabled"], undefined);
+    assert.equal(again["aria-busy"], undefined);
+    again.onClick();
+    await flush();
+    assert.deepEqual(f.fetchMock.mock.calls.slice(2).map(({ arguments: [url, init] }) =>
+      [url, init.method ?? "GET", init.headers["X-Checkout-Viewer"]]), Array(3).fill(["/api/cart", "GET", "buyer"]));
+    f.button("Continue to address").onClick();
+    assert.equal(f.view().find(node => node.type === "address-form")?.props.isSignedIn, true);
+    assert.equal(f.view().find(node => node.type === "address-form").props.viewerId, "buyer");
+    assert.equal(f.panel(), undefined);
+  });
+
+  test("cart access refusal keeps history navigation out of address and shipping on " + status, async t => {
+    const channel = { close() {} };
+    const f = await cartPayment(t, ["a"], [], null, undefined, "buyer", () => response({
+      clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+    }), channel);
+    f.changeStep("");
+    f.view();
+    f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Account unavailable" }, status));
+    channel.onmessage({ data: { type: "cart:updated" } });
+    await flush();
+    for (const step of ["address", "shipping"]) {
+      f.changeStep(step);
+      for (let render = 0; render < 3; render++) {
+        assert.equal(f.view().some(node => node.type === "address-form" || node.type === "rate-picker"), false);
+      }
+      assert.equal(f.paths.at(-1), "/cart");
+      assert.ok(f.button("Check cart again"));
+      f.changeStep("");
+      f.view();
+    }
+  });
+}
+
+for (const failure of [503, 429, "offline"]) {
+  test("a failed cart read cannot settle the earlier payment, failure = " + failure, async t => {
+    const channel = { close() {} };
+    const pending = deferred();
+    const absent = response({ clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null });
+    const f = await cartPayment(t, ["a"], [], null, undefined, "buyer",
+      () => failure === 503 ? pending.promise : absent, channel);
+    const text = () => cartAlertText(f.view()[0]);
+    text();
+    f.fetchMock.mock.mockImplementationOnce(async url => {
+      assert.equal(url, "/api/cart");
+      if (failure === "offline") throw new TypeError("Cart read failed");
+      return response({ error: "Cart read failed" }, failure);
+    });
+    channel.onmessage({ data: { type: "cart:updated" } });
+    await flush();
+    pending.resolve(absent);
+    await flush();
+    f.changeStep("");
+    const checkReminder = () => {
+      assert.match(text(), /Check your orders before paying again/);
+      assert.deepEqual(f.view().filter(n => n.props?.href === "/account/orders")
+        .map(n => [n.props.children, n.props.prefetch]), [["View orders", false]]);
+      assert.equal(f.panel(), undefined);
+    };
+    assert.match(text(), /Cart read failed/);
+    checkReminder();
+    f.button("Try again").onClick();
+    await flush();
+    assert.doesNotMatch(text(), /Cart read failed/);
+    checkReminder();
+    assert.deepEqual(f.fetchMock.mock.calls.map(({ arguments: [url, init] }) => [init?.method ?? "GET", url]).sort(),
+      [["GET", "/api/cart"], ["GET", "/api/cart"], ["GET", "/api/cart"], ["GET", "/api/cart/checkout/resume"]]);
+  });
+}
+
+const savedTray = () => JSON.stringify([{ listingId: "tray", quantity: 1, selectedVariantOptionIds: [],
+  addedAt: 42, snapshot: { title: "Tray", sellerId: "shop", sellerName: "Maker", priceCents: 700 } }]);
+
+test("a failed background read cannot sign a guest into the checkout UI", async t => {
+  const channel = { close() {} };
+  const saved = { raw: savedTray() };
+  const f = await cartPayment(t, [], [], null, undefined, null, null, channel, saved);
+  const text = () => cartAlertText(f.view()[0]);
+  assert.match(text(), /Sign in to check out/);
+  f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Offline" }, 503));
+  channel.onmessage({ data: { type: "cart:updated" } });
+  await flush();
+  assert.match(text(), /Sign in to check out/);
+  assert.equal(f.button("Continue to address"), undefined);
+  assert.equal(saved.raw, savedTray());
+});
+
+for (const denied of [401, 403, 409]) {
+  for (const order of ["during refusal", "after retry", "after offline retry"]) {
+    test("the original buyer recovers a payment reminder resolved " + order + " on " + denied, async t => {
+      const channel = { close() {} };
+      const gate = deferred();
+      const saved = { raw: null };
+      const f = await cartPayment(t, ["a"], [], null, undefined, "buyer", () => gate.promise, channel, saved);
+      f.view();
+      saved.raw = savedTray();
+      const refresh = async status => {
+        if (status !== 200) {
+          f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Cart unavailable" }, status));
+        }
+        channel.onmessage({ data: { type: "cart:updated" } });
+        await flush();
+        f.view();
+      };
+      const hidden = () => {
+        assert.doesNotMatch(cartAlertText(f.view()[0]), /Check your orders before paying again|View orders/);
+        assert.equal(f.button("Continue to address"), undefined);
+        assert.equal(f.panel(), undefined);
+      };
+      await refresh(denied);
+      hidden();
+      if (order === "after retry") await refresh(200);
+      if (order === "after offline retry") await refresh(503);
+      gate.resolve(response({ clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null }));
+      await flush();
+      f.changeStep("");
+      if (order !== "after retry") {
+        hidden();
+        await refresh(200);
+      }
+      const view = f.view();
+      assert.match(cartAlertText(view[0]), /Check your orders before paying again/);
+      assert.deepEqual(view.filter(n => n.props?.href === "/account/orders")
+        .map(n => [n.props.children, n.props.prefetch]), [["View orders", false]]);
+      assert.equal(f.button("Continue to address").disabled, false);
+      assert.equal(f.panel(), undefined);
+      assert.equal(saved.raw, savedTray());
+      assert.deepEqual(f.fetchMock.mock.calls.map(({ arguments: [url, init] }) =>
+        [url, init.method ?? "GET", init.headers["X-Checkout-Viewer"]]).sort(), [
+        ...Array(order === "after offline retry" ? 4 : 3).fill(["/api/cart", "GET", "buyer"]),
+        ["/api/cart/checkout/resume", "GET", "buyer"],
+      ]);
+    });
+  }
+}
+
+for (const paid of [true, false]) {
+  test("a late status lookup keeps its own recovery after restored cart access, paid = " + paid, async t => {
+    const channel = { close() {} };
+    const gate = deferred();
+    const f = await cartPayment(t, ["a"], [], null, undefined, "buyer", () => gate.promise, channel);
+    f.view();
+    f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Account changed" }, 409));
+    for (let read = 0; read < 2; read++) {
+      channel.onmessage({ data: { type: "cart:updated" } });
+      await flush();
+      f.view();
+    }
+    gate.resolve(paid ? response({ clientSecrets: [], completedSessionIds: ["cs_a"], processingSessions: [],
+      shippingAddress: null, checkoutSource: "history" }) : response({ error: "Cannot verify payment" }, 503));
+    await flush();
+    f.changeStep("");
+    const view = f.view();
+    assert.doesNotMatch(cartAlertText(view[0]), /That checkout is no longer available/);
+    assert.match(cartAlertText(view[0]), paid ? /View recent receipt/ : /Cannot verify payment/);
+    assert.equal(view.some(n => n.props?.href?.startsWith("/checkout/success")), paid);
+    assert.ok(f.button("Check payment status"));
+    assert.equal(f.button("Continue to address"), undefined);
+    assert.equal(f.panel(), undefined);
+    assert.deepEqual(f.paths, ["/cart"]);
+  });
+}
+
+for (const outcome of ["absent", "paid", "refused"]) {
+  test("a late payment lookup cannot write after the buyer cart unmounts: " + outcome, async t => {
+    const gate = deferred();
+    const f = await cartPayment(t, ["a"], [], null, undefined, "buyer", () => gate.promise);
+    f.unmount();
+    const writes = f.writes.length;
+    gate.resolve(outcome === "refused" ? response({ error: "Account changed" }, 409) : response({
+      clientSecrets: [], completedSessionIds: outcome === "paid" ? ["cs_a"] : [], processingSessions: [], shippingAddress: null,
+    }));
+    await flush();
+    assert.equal(f.writes.length, writes);
+    assert.deepEqual(f.paths, []);
+  });
+}
+
+test("an empty cart load failure still offers order history for an unavailable payment", async t => {
+  const channel = { close() {} };
+  const f = await cartPayment(t, [], [], null, undefined, "buyer", () => response({
+    clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+  }), channel);
+  f.changeStep("");
+  f.view();
+  f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Try later" }, 503));
+  channel.onmessage({ data: { type: "cart:updated" } });
+  await flush();
+  assert.match(cartAlertText(f.view()[0]), /Check your orders before paying again/);
+  assert.ok(f.button("Try again"));
+  assert.equal(f.view().filter(n => n.props?.href === "/account/orders").length, 1);
+  assert.equal(f.panel(), undefined);
+});
+
+test("a failed restore read keeps both the retry choice and order history", async t => {
+  const saved = { raw: JSON.stringify([{ listingId: "oak", quantity: 1, selectedVariantOptionIds: [],
+    addedAt: 42, restorePending: true, snapshot: { title: "Oak", sellerId: "shop", sellerName: "Maker", priceCents: 700 } }]) };
+  const f = await cartPayment(t, ["a"], [], null, undefined, "buyer", () => response({
+    clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+  }), null, saved);
+  f.changeStep("");
+  const original = saved.raw;
+  f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Read interrupted" }, 503));
+  f.button("Restore saved items").onClick();
+  await flush();
+  const failed = cartAlertText(f.view()[0]);
+  assert.match(failed, /Read interrupted/);
+  assert.match(failed, /Check your orders before paying again/);
+  assert.ok(f.button("Restore saved items"));
+  assert.ok(f.button("Discard saved items"));
+  assert.equal(saved.raw, original);
+  assert.equal(f.panel(), undefined);
+  assert.ok(f.fetchMock.mock.calls.every(call => (call.arguments[1]?.method ?? "GET") === "GET"));
 });
 
 test("a receipt in transit never offers a fresh checkout on the just-paid cart", async t => {
@@ -1257,6 +1969,7 @@ for (const [code, lookup, refusal] of [
     const get = type => view().find(n => n.type === type)?.props;
     view();
     await flush();
+    assert.equal(get("address-form").viewerId, props.viewerId);
     get("address-form").onConfirm({ ...address, name: "Fixture" });
     get("rates").onSelect({
       objectId: "pickup", amountCents: 0, displayName: "Pickup", carrier: "pickup", currency: "usd",
@@ -1757,7 +2470,8 @@ for (const pickup of [true, false]) {
     assert.equal(f.get("rates").selectedRate, null);
     assert.equal(f.proceed().disabled, true);
     assert.ok(nodes(f.render()).some(n => n.props.role === "alert" && n.props.children === "Choose again"));
-    assert.ok(next.view().some(n => n.props.role === "status" && /choose again/i.test(n.props.children)));
+    assert.ok(next.view().some(n => n.props.role === "status" &&
+      cartAlertText(n) === "We refreshed your shipping options. Choose again before paying."));
     next.view().filter(n => n.props.type === "radio")[pickup ? 0 : 1].props.onChange();
     assert.equal(f.get("rates").selectedRate.objectId, pickup ? "ground" : "pickup");
     assert.equal(f.get("rates").selectedRate.amountCents, pickup ? 1300 : 0);
@@ -1792,7 +2506,7 @@ test("closing Buy Now after a shipping refusal releases the review and fetches f
 
 // Use the real rollback route's response. Only account lookup, rate limit,
 // inventory and provider calls are local substitutes.
-async function rollbackReply(f, session, buyerId = "buyer") {
+async function rollbackReply(f, session, buyerId = "buyer", expectedStatus = 200) {
   const actions = [];
   const { POST } = loadWithStubs(source("src/app/api/cart/checkout/rollback/route.ts"), {
     "@/lib/concurrency": rollbackConcurrency,
@@ -1804,7 +2518,7 @@ async function rollbackReply(f, session, buyerId = "buyer") {
     "@/lib/httpStatus": await import("../src/lib/httpStatus.ts"),
     "@/lib/requestBody": await import("../src/lib/requestBody.ts"),
     "@/lib/requestOriginGuard": await import("../src/lib/requestOriginGuard.ts"),
-    "@clerk/nextjs/server": { auth: async () => ({ userId: "signed-in" }) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
     "@/lib/stripe": { stripe: { checkout: { sessions: {
@@ -1821,11 +2535,41 @@ async function rollbackReply(f, session, buyerId = "buyer") {
   });
   const { body, method, headers } = f.requests.find((r) => r.url.endsWith("/rollback"));
   const res = await POST(new Request("https://example.invalid/api/cart/checkout/rollback", { body, method, headers }));
-  assert.equal(res.status, 200);
+  assert.equal(res.status, expectedStatus);
   assert.match(res.headers.get("cache-control"), /no-store/);
   assert.deepEqual(actions, session.status === "open" && buyerId === "buyer"
     ? [["expire", f.id], ["restore", f.id, "buyer"]] : []);
   return res;
+}
+
+for (const changed of [true, false]) {
+  test("Cart Back confirms the displayed buyer before clearing a hold, account changed = " + changed, async t => {
+    const displayed = changed ? "previous-buyer" : "clerk";
+    const f = await cartPayment(t, ["a"], [], null, undefined, displayed);
+    const closing = f.button("Back to shipping").onClick();
+    const [url, init] = f.fetchMock.mock.calls.find(c => c.arguments[0].endsWith("/rollback")).arguments;
+    const request = { id: "cs_a", requests: [{ url, ...init }] };
+    const result = await rollbackReply(request, { status: "open", payment_status: "unpaid" },
+      changed ? "previous-owner" : "buyer", changed ? 409 : 200);
+    f.pending.resolve(result);
+    await closing;
+    assert.equal(f.panel(), undefined);
+    if (changed) {
+      assert.ok(f.button("Cancel checkout"), "a refused cancellation still needs recovery");
+      assert.doesNotMatch(cartAlertText(f.view()[0]), /no longer payable/i);
+      assert.deepEqual(f.paths, ["/cart"]);
+      f.button("Cancel checkout").onClick();
+      await flush();
+    } else {
+      assert.deepEqual(f.paths, ["/cart?step=shipping"]);
+    }
+    const sent = f.fetchMock.mock.calls.map(c => c.arguments).filter(([path]) => path.endsWith("/rollback"));
+    assert.equal(sent.length, changed ? 2 : 1);
+    for (const [, call] of sent) {
+      assert.equal(new Headers(call.headers).get("X-Checkout-Viewer"), displayed);
+      assert.deepEqual(JSON.parse(call.body), { sessionIds: ["cs_a"] });
+    }
+  });
 }
 
 test("closing and reopening during creation retains a paid result for a late reused session", async (t) => {
@@ -1949,6 +2693,8 @@ for (const [state, laterResume] of Object.entries({
     f.view();
     f.props.isOpen = true;
     f.view();
+    const details = () => f.view().find(n => n.props.children === "View payment details");
+    assert.equal(details(), undefined);
     const check = f.view().find(n => n.props.children === "Check payment status");
     check.props.onClick();
     check.props.onClick();
@@ -1961,8 +2707,47 @@ for (const [state, laterResume] of Object.entries({
     assert.equal(f.get("payment-panel"), undefined);
     assert.deepEqual(f.navigations, state === "paid" ? ["/checkout/success?session_id=" + f.id] : []);
     if (state !== "paid") assert.ok(f.view().some(n => n.props.children === "Check payment status"));
+    if (state !== "missing") return assert.equal(details(), undefined);
+
+    // A webhook can retire the lock. Only the original receipt can tell us
+    // whether that particular payment succeeded. Never start a new checkout.
+    const action = details();
+    assert.equal(action?.type, "button");
+    assert.equal(action.props.href, undefined);
+    const requests = f.requests.length;
+    action.props.onClick();
+    action.props.onClick();
+    assert.equal(f.props.isOpen, false);
+    assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+    assert.equal(f.requests.length, requests);
   });
 }
+
+test("Buy Now discards stale payment details actions on retry or dismissal", async t => {
+  const f = await buyNowBack(t);
+  await f.answer(await rollbackReply(f, { status: "complete", payment_status: "unpaid" }));
+  const click = label => f.view().find(n => n.props.children === label)?.props.onClick;
+  const recheck = async () => {
+    click("Check payment status")();
+    f.view();
+    await flush();
+    return click("View payment details");
+  };
+  const first = await recheck();
+  assert.equal(typeof first, "function");
+  const second = await recheck();
+  assert.equal(typeof second, "function");
+  first();
+  assert.equal(f.props.isOpen, true);
+  f.props.onClose();
+  f.view();
+  f.props.isOpen = true;
+  assert.equal(click("View payment details"), undefined);
+  second();
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.equal(f.requests.filter(r => r.method === "POST").length, 2);
+});
 
 test("Buy Now preserves hydration but drops the dialog on sign-out, account or listing change", () => {
   let viewer = {};
@@ -2218,3 +3003,187 @@ test("an earlier receipt lets the buyer return to review without starting or can
   assert.deepEqual(f.requests, []);
   assert.deepEqual(f.paths, ["/cart"]);
 });
+
+test("cart preparation stays with its own row in a mixed cart", async t => {
+  const labels = ["Ready within 2 days", "Ready in 5–9 days", null, undefined];
+  const f = await cartPayment(t, ["a", "b", "c", "d"], [], () => assert.fail("no quote expected"),
+    rows => rows.map((item, i) => ({ ...item, listing: { ...item.listing, status: "ACTIVE",
+      sellerId: i < 2 ? "a" : "b", title: "Piece " + i, processingLabel: labels[i] } })));
+  f.view().find(n => n.type === "address-form").props.onBack();
+  const lines = f.view().filter(n => n.type === "li" && n.props.className?.includes("cart-row"));
+  assert.equal(lines.length, labels.length);
+  lines.forEach((row, i) => {
+    const text = cartAlertText(row);
+    assert.ok(text.includes("Piece " + i));
+    assert.doesNotMatch(text, /Maker preparation/);
+    assert.deepEqual(text.match(/Ready (?:in|within) [0-9–]+ days/g) ?? [], labels[i] ? [labels[i]] : []);
+    assert.doesNotMatch(text, /arrival|arrives|dispatch by|ships by|business days/i);
+  });
+});
+
+function assertPaymentAdvice(view) {
+  assert.match(cartAlertText(view[0]), /Check your orders before paying again/);
+  assert.deepEqual(view.filter(n => n.props?.href === "/account/orders")
+    .map(n => [n.props.children, n.props.prefetch]), [["View orders", false]]);
+}
+
+for (const action of ["Remove", "Accept updated prices"]) {
+  test("a refused cart edit keeps payment advice after " + action, async t => {
+    const f = await cartPayment(t, ["a"], [], null, ([line]) => [{
+      ...line, priceChanged: action !== "Remove", livePriceCents: 125, livePriceVersion: 2,
+    }], "buyer", () => response({ clientSecrets: [], completedSessionIds: [], processingSessions: [] }));
+    f.changeStep("");
+    assertPaymentAdvice(f.view());
+    window.matchMedia = () => ({ matches: true });
+    f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Edit refused" }, 409));
+    const button = f.button(action);
+    assert.equal(button.disabled, false);
+    button.onClick();
+    await flush();
+    assert.match(cartAlertText(f.view()[0]), /Edit refused/);
+    assert.deepEqual(f.fetchMock.mock.calls.slice(2).map(({ arguments: [url, init] }) =>
+      [url, init.method ?? "GET", init.headers["X-Checkout-Viewer"]]),
+      [["/api/cart/update", "POST", "buyer"], ["/api/cart", "GET", "buyer"]]);
+    assertPaymentAdvice(f.view());
+  });
+}
+
+test("guest cart edits hide prior payment advice until the same buyer regains access", async t => {
+  const channel = { close() {} };
+  const saved = { raw: null };
+  const f = await cartPayment(t, ["a"], [], null, undefined, "buyer", () => response({
+    clientSecrets: [], completedSessionIds: [], processingSessions: [],
+  }), channel, saved);
+  f.changeStep("");
+  assertPaymentAdvice(f.view());
+  saved.raw = savedTray();
+
+  async function refresh(status) {
+    if (status) f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Access unavailable" }, status));
+    channel.onmessage({ data: { type: "cart:updated" } });
+    await flush();
+    f.view();
+  }
+  function assertHidden() {
+    assert.doesNotMatch(cartAlertText(f.view()[0]), /Check your orders|View orders/);
+    assert.equal(f.button("Continue to address"), undefined);
+    assert.equal(f.panel(), undefined);
+  }
+
+  await refresh(401);
+  assertHidden();
+  window.matchMedia = () => ({ matches: true });
+  f.button("Remove").onClick();
+  await flush();
+  assertHidden();
+  assert.equal(JSON.parse(saved.raw ?? "[]").length, 0);
+  const undo = f.toasts[0]?.[2]?.action;
+  assert.equal(undo.label, "Undo");
+  undo.onClick();
+  await flush();
+  assertHidden();
+  assert.equal(JSON.parse(saved.raw)[0].listingId, "tray");
+
+  await refresh(503);
+  assertHidden();
+  await refresh();
+  assertPaymentAdvice(f.view());
+  assert.equal(JSON.parse(saved.raw)[0].listingId, "tray");
+  assert.deepEqual(f.fetchMock.mock.calls.map(({ arguments: [url, init] }) =>
+    [url, init.method ?? "GET", init.headers["X-Checkout-Viewer"]]).sort(), [
+    ...Array(4).fill(["/api/cart", "GET", "buyer"]),
+    ["/api/cart/checkout/resume", "GET", "buyer"],
+  ]);
+});
+
+for (const path of ["Return to cart", "refused Undo"]) {
+  test("cart recovery keeps Try again after " + path + " clears a stale stock error", async t => {
+    const channel = { close() {} };
+    const undo = path === "refused Undo";
+    let valid = false;
+    const f = await cartPayment(t, ["a", "b"], [], null, ([line, other]) => [
+      { ...line, stockExceeded: !valid, listing: { ...line.listing, status: "ACTIVE",
+        listingType: "IN_STOCK", maxQuantity: valid ? 1 : 0 } }, ...(valid && undo ? [] : [other]),
+    ], "buyer", () => response({ clientSecrets: [], completedSessionIds: undo ? [] : ["cs_old"],
+      processingSessions: [], checkoutSource: undo ? undefined : "history" }), channel);
+    f.changeStep("");
+    f.view();
+    if (undo) assertPaymentAdvice(f.view());
+    const fail = async () => response({ error: "Cart read failed" }, 503);
+    if (undo) {
+      window.matchMedia = () => ({ matches: true });
+      f.fetchMock.mock.mockImplementationOnce(async () => response({ ok: true }));
+      f.fetchMock.mock.mockImplementationOnce(fail, f.fetchMock.mock.calls.length + 1);
+      const remove = f.view().filter(n => n.props?.children === "Remove").at(-1);
+      assert.equal(remove.props.disabled, false);
+      remove.props.onClick();
+      await flush();
+      const action = f.toasts[0]?.[2]?.action;
+      assert.equal(action?.label, "Undo");
+      f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Unavailable" }, 409));
+      action.onClick();
+      await flush();
+      assert.equal(f.toasts.at(-1)[0], "Unavailable");
+      assert.deepEqual(f.fetchMock.mock.calls.slice(2).map(c => c.arguments[0]),
+        ["/api/cart/update", "/api/cart", "/api/cart/add"]);
+    } else {
+      f.fetchMock.mock.mockImplementationOnce(fail);
+      channel.onmessage({ data: { type: "cart:updated" } });
+      await flush();
+      assert.equal(f.button("Try again"), undefined);
+      f.button("Return to cart").onClick();
+      await flush();
+    }
+    assert.match(cartAlertText(f.view()[0]), /Stock not confirmed/);
+    assert.equal(f.button("Continue to address").disabled, true);
+    assert.equal(f.button("Reload page"), undefined);
+    if (undo) assertPaymentAdvice(f.view());
+    const retry = f.button("Try again");
+    assert.ok(retry, "lost stock retry");
+    assert.equal(retry.disabled, false);
+    const reads = f.fetchMock.mock.calls.length;
+    valid = true;
+    retry.onClick();
+    await flush();
+    assert.deepEqual(f.fetchMock.mock.calls.slice(reads).map(({ arguments: [url, init] }) =>
+      [url, init.method ?? "GET", init.headers["X-Checkout-Viewer"]]), [["/api/cart", "GET", "buyer"]]);
+    assert.equal(f.button("Try again"), undefined);
+    assert.doesNotMatch(cartAlertText(f.view()[0]), /Stock not confirmed/);
+    assert.equal(f.button("Continue to address").disabled, false);
+    if (undo) assertPaymentAdvice(f.view());
+    assert.equal(f.panel(), undefined);
+  });
+}
+
+for (const sellers of [[], ["a"]]) {
+  test("cart recovery offers explicit reload after repeated 409, rows = " + sellers.length, async t => {
+    const channel = { close() {} };
+    const f = await cartPayment(t, sellers, [], null, undefined, "buyer", () => response({
+      clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+    }), channel);
+    let agree = false, reloads = 0;
+    window.location = { reload: () => { reloads++; } };
+    window.confirm = message => { assert.match(message, /unsaved/i); return agree; };
+    f.changeStep("");
+    f.view();
+    const refuse = async () => response({ code: "ACCOUNT_CHANGED", error: "Reload this page" }, 409);
+    f.fetchMock.mock.mockImplementationOnce(refuse);
+    channel.onmessage({ data: { type: "cart:updated" } });
+    await flush();
+    const check = sellers.length ? "Check cart again" : "Try again";
+    f.fetchMock.mock.mockImplementationOnce(refuse);
+    f.button(check).onClick();
+    await flush();
+    assert.equal(f.button("Continue to address"), undefined);
+    assert.equal(reloads, 0);
+    const reload = f.button("Reload page");
+    assert.ok(reload, "missing explicit reload");
+    reload.onClick();
+    assert.equal(reloads, 0);
+    agree = true;
+    reload.onClick();
+    assert.equal(reloads, 1);
+    assert.equal(f.fetchMock.mock.calls.length, 4);
+    assert.equal(f.panel(), undefined);
+  });
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
@@ -38,6 +38,12 @@ interface Props {
   reviewPackages: boolean;
 }
 
+// Keep drafts editable before hydration. Outside a dialog the form's
+// native submit cannot navigate with named fields in the URL.
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
 const TOTAL_STEPS = 5;
 
 export default function OnboardingWizard({
@@ -63,6 +69,7 @@ export default function OnboardingWizard({
   latestListing,
 }: Props) {
   const router = useRouter();
+  const ready = useSyncExternalStore(subscribe, clientReady, serverReady);
   const [step, setStep] = useState(initialStep);
   const [loading, setLoading] = useState(false);
   const [connectingStripe, setConnectingStripe] = useState(false);
@@ -166,7 +173,7 @@ export default function OnboardingWizard({
 
   async function handleStep1Submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (loading || photoBusy) return;
+    if (!ready || loading || photoBusy) return;
     await saveStep1Form(e.currentTarget);
   }
 
@@ -205,7 +212,7 @@ export default function OnboardingWizard({
 
   async function handleStep2Submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (loading) return;
+    if (!ready || loading) return;
     const submitter = (e.nativeEvent as SubmitEvent).submitter;
     const openShipping = submitter instanceof HTMLButtonElement &&
       submitter.name === "next" && submitter.value === "shipping";
@@ -329,7 +336,7 @@ export default function OnboardingWizard({
             <p className="text-sm text-neutral-500 mb-6">
               This is how buyers will know you. Tell them about your craft.
             </p>
-            <form ref={profileForm} onSubmit={handleStep1Submit} className="space-y-5">
+            <form ref={profileForm} method="dialog" onSubmit={handleStep1Submit} className="space-y-5">
               <div>
                 <label className="block text-sm font-medium mb-1" htmlFor="displayName">
                   Shop name
@@ -405,7 +412,7 @@ export default function OnboardingWizard({
                 >
                   Skip for now
                 </button>
-                <button type="submit" disabled={loading || photoBusy} className={`group inline-flex items-center gap-1 ${btnPrimary}`}>
+                <button type="submit" disabled={!ready || loading || photoBusy} className={`group inline-flex items-center gap-1 ${btnPrimary}`}>
                   {loading ? "Saving…" : (
                     <>
                       Save & Continue
@@ -433,7 +440,7 @@ export default function OnboardingWizard({
             <p className="text-sm text-neutral-500 mb-6">
               Help buyers know what to expect when shopping with you.
             </p>
-            <form onSubmit={handleStep2Submit} className="space-y-5">
+            <form method="dialog" onSubmit={handleStep2Submit} className="space-y-5">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium mb-1" htmlFor="city">
@@ -569,7 +576,7 @@ export default function OnboardingWizard({
                 >
                   Skip for now
                 </button>
-                <button type="submit" disabled={loading} className={`group inline-flex items-center gap-1 ${btnPrimary}`}>
+                <button type="submit" disabled={!ready || loading} className={`group inline-flex items-center gap-1 ${btnPrimary}`}>
                   {loading ? "Saving…" : (
                     <>
                       Save & Continue
@@ -583,7 +590,7 @@ export default function OnboardingWizard({
                   type="submit"
                   name="next"
                   value="shipping"
-                  disabled={loading}
+                  disabled={!ready || loading}
                   className="text-sm font-medium underline underline-offset-4"
                 >
                   Save and set delivery options

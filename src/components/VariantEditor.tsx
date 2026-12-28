@@ -17,6 +17,9 @@ export type { VariantGroupData, VariantOptionData } from "@/lib/variantEditorSta
 const MAX_GROUPS = 3;
 const MAX_OPTIONS = 10;
 
+// Keep this prompt state with the group when an earlier group is removed.
+type EditorGroup = VariantGroupData & { deferOptionError?: boolean };
+
 function variantLabel(kind: "group" | "option", index: number, name: string) {
   return `${kind} ${index + 1}${name.trim() ? ` (${name.trim()})` : ""}`;
 }
@@ -28,7 +31,7 @@ export default function VariantEditor({
   initialGroups?: VariantGroupData[];
   listingType?: "MADE_TO_ORDER" | "IN_STOCK";
 }) {
-  const [groups, setGroups] = useState<VariantGroupData[]>(initialGroups);
+  const [groups, setGroups] = useState<EditorGroup[]>(initialGroups);
   const [focusedPriceKey, setFocusedPriceKey] = useState<string | null>(null);
   const baseId = useId();
   const isMadeToOrder = listingType === "MADE_TO_ORDER";
@@ -56,7 +59,7 @@ export default function VariantEditor({
     if (groups.length >= MAX_GROUPS) return;
     setGroups((prev) => [
       ...prev,
-      { name: "", options: [{ label: "", priceAdjustCents: 0, inStock: true }] },
+      { name: "", deferOptionError: true, options: [{ label: "", priceAdjustCents: 0, inStock: true }] },
     ]);
     draftChanged();
   }, [groups.length, draftChanged]);
@@ -99,6 +102,7 @@ export default function VariantEditor({
           i === gi
             ? {
                 ...g,
+                deferOptionError: false,
                 options: g.options.map((o, j) =>
                   j === oi ? { ...o, [field]: value } : o
                 ),
@@ -211,6 +215,11 @@ export default function VariantEditor({
               const optionLabel = `${variantLabel("option", oi, opt.label)} in ${variantLabel("group", gi, group.name)}`;
               const needsOption = oi === 0 && Boolean(group.name.trim()) && !group.options.some(variantOptionHasInput);
               const labelMissing = !opt.label.trim() && (needsOption || variantOptionHasInput(opt));
+              const hintOnly = needsOption && group.deferOptionError;
+              const labelInvalid = labelMissing && !hintOnly;
+              const revealOptionError = hintOnly ? () => {
+                setGroups((prev) => prev.map((g, i) => i === gi ? { ...g, deferOptionError: false } : g));
+              } : undefined;
               const labelError = needsOption
                 ? "Add at least one option or remove this group."
                 : group.options.length === 1
@@ -230,10 +239,12 @@ export default function VariantEditor({
                       type="text"
                       value={opt.label}
                       onChange={(e) => updateOption(gi, oi, "label", e.target.value)}
+                      onBlur={revealOptionError}
+                      onInvalid={revealOptionError}
                       required={labelMissing}
                       pattern={labelMissing ? ".*\\S.*" : undefined}
-                      title={labelMissing ? labelError : undefined}
-                      aria-invalid={labelMissing || undefined}
+                      title={labelInvalid ? labelError : undefined}
+                      aria-invalid={labelInvalid || undefined}
                       aria-describedby={labelMissing ? labelErrorId : undefined}
                       placeholder="Option name"
                       maxLength={50}
@@ -253,8 +264,15 @@ export default function VariantEditor({
                         aria-invalid={priceInvalid || undefined}
                         aria-describedby={priceInvalid ? priceErrorId : undefined}
                         value={priceDisplayValue(gi, oi, opt)}
-                        onFocus={() => setFocusedPriceKey(key)}
-                        onChange={(e) => updateOption(gi, oi, "priceDraft", e.target.value)}
+                        // A failed save can refocus this field. Keep the error until typing resumes.
+                        onFocus={() => { if (!isVariantPriceDraftInvalid(opt)) setFocusedPriceKey(key); }}
+                        onInvalid={() => {
+                          if (focusedPriceKey === key && isVariantPriceDraftInvalid(opt)) setFocusedPriceKey(null);
+                        }}
+                        onChange={(e) => {
+                          setFocusedPriceKey(key);
+                          updateOption(gi, oi, "priceDraft", e.target.value);
+                        }}
                         onBlur={(e) => {
                           const typed = { ...opt, priceDraft: e.target.value };
                           if (!isVariantPriceDraftInvalid(typed)) {
@@ -299,8 +317,13 @@ export default function VariantEditor({
                       </svg>
                     </button>
                   </div>
-                  {labelMissing && (
-                    <p id={labelErrorId} className="mt-1 text-xs text-red-600">
+                  {hintOnly && (
+                    <p id={labelErrorId} className="mt-1 text-xs text-neutral-500">
+                      Add at least one option for this group.
+                    </p>
+                  )}
+                  {labelInvalid && (
+                    <p id={labelErrorId} role={needsOption ? "alert" : undefined} className="mt-1 text-xs text-red-600">
                       {labelError}
                     </p>
                   )}

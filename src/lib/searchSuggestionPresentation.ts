@@ -87,6 +87,21 @@ export function phraseFamily(label: string): string {
   return key.slice(0, start) + singular(key.slice(start));
 }
 
+// A reset must cover both forms of every product the page can supply.
+// Keep this broader check out of tag ranking and ordinary completions.
+const pageSingulars = new Map(products.map(product => [productPlural(product), product]));
+export function retiredPageFamily(label: string): string {
+  const key = phraseFamily(label);
+  const words = key.split(" ");
+  for (let i = 0; i <= Math.min(2, words.length - 1); i++) {
+    const material = words.slice(0, i).join(" ");
+    if (i && !materialNames.has(material)) continue;
+    const product = pageSingulars.get(words.slice(i).join(" "));
+    if (product) return material ? material + " " + product : product;
+  }
+  return key;
+}
+
 // Keep explicitly requested parts. Only demote them when completing the
 // name of the furniture itself. A whole word avoids matching "baseball".
 const part = /(?:mats?|pads?|legs?|covers?|protectors?|organi[sz]ers?|tops?|parts?|plans?|stands?|bases?|kits?|patterns?|templates?|brackets?|hardware|replacements?|accessor(?:y|ies)|runners?|cushions?|slipcovers?)/u.source;
@@ -164,24 +179,77 @@ export function rankedPhraseSources(query: string, labels: readonly string[], in
   return result;
 }
 
-export function phraseCompletions(query: string, labels: readonly string[]): string[] {
-  const phrases = rankedPhraseSources(query, labels, false).map(labelText);
-  if (phrases.length || !/^[a-z]{6,32}$/i.test(query)) return phrases;
+// Distinct product names from the catalog's curated related phrases.
+// These pairs only identify an existing menu label, never a query expansion.
+const alternateProducts = new Map<string, string>();
+for (const [a, b] of [
+  ["nightstand", "bedside table"], ["bookcase", "bookshelf"],
+  ["coffee table", "cocktail table"], ["end table", "side table"],
+  ["sofa", "couch"], ["cutting board", "chopping board"],
+  ["charcuterie board", "serving board"], ["tv stand", "media console"],
+  ["entryway table", "foyer table"], ["coat rack", "coat stand"],
+]) {
+  alternateProducts.set(a, b).set(b, a);
+  alternateProducts.set(productPlural(a), productPlural(b)).set(productPlural(b), productPlural(a));
+}
 
-  // Offer only one supplied phrase with the same letters. Keep a literal
-  // spelling, competing splits and ordinary completions ahead of this hint.
-  const joined = query.toLowerCase();
+function alternatePhrase(query: string, labels: readonly string[]) {
+  if (query.length > SEARCH_SUGGESTION_QUERY_MAX_CHARS || !/^[a-z]+(?:[ -][a-z]+){0,3}$/i.test(query)) return;
+  const words = keyOf(query).split(" ");
+  for (const width of [0, 1, 2]) {
+    const material = words.slice(0, width).join(" ");
+    if (width && !materialNames.has(material)) continue;
+    const alternate = alternateProducts.get(words.slice(width).join(" "));
+    if (!alternate) continue;
+    const target = material ? material + " " + alternate : alternate;
+    return labels.find(label => keyOf(label) === target);
+  }
+}
+
+export function phraseCompletions(query: string, labels: readonly string[], allowAlternate = true): string[] {
+  const phrases = rankedPhraseSources(query, labels, false).map(labelText);
+  if (allowAlternate && phrases.length < 4) {
+    const alternate = alternatePhrase(query, labels);
+    if (alternate) phrases.push(labelText(alternate));
+  }
+  if (phrases.length || query.length > 32 || !/^(?:[a-z]+ ){0,2}[a-z]{6,}$/i.test(query)) return phrases;
+
+  // Only split the last word. Keep a supplied material intact and require
+  // the whole label so separate cards cannot supply different parts.
+  const offset = query.lastIndexOf(" ") + 1;
+  const prefix = query.slice(0, offset).toLowerCase();
+  if (prefix && !materialNames.has(prefix.slice(0, -1))) return [];
+  const joined = query.slice(offset).toLowerCase();
   if (productNames.has(joined) || materialNames.has(joined)) return [];
   let choice = "";
+  let partial = "";
+  let competing = false;
   for (const label of labels) {
     const key = keyOf(label);
-    if (key === joined) return [];
-    if (key.replace(" ", "") !== joined) continue;
+    if (key === joined || key === prefix + joined) return [];
+    if (key.startsWith(joined)) competing = true;
+    if (!key.startsWith(prefix)) continue;
+    const compact = key.slice(offset).replace(" ", "");
+    if (!compact.startsWith(joined)) continue;
+    if (compact !== joined) {
+      if (partial && keyOf(partial) !== key) competing = true;
+      partial ||= labelText(label);
+      continue;
+    }
     if (choice && keyOf(choice) !== key) return [];
     choice ||= labelText(label);
   }
-  if (!choice) return [];
+  if (!choice) {
+    // Keep one supplied compound visible while its second word is being
+    // typed. Never extend a complete singular to a plural this way.
+    if (!partial || competing) return [];
+    const product = keyOf(partial).slice(offset);
+    const space = product.indexOf(" ");
+    if (space < 1 || space >= joined.length || !productNames.has(product)) return [];
+    return productNames.has(product.slice(0, joined.length + 1)) ? [] : [partial];
+  }
   const key = keyOf(choice);
+  if (prefix) return productNames.has(key.slice(offset)) ? [choice] : [];
   const [first, last] = key.split(" ");
   // Require the supplied phrase to also fit an existing product name
   // or material and product pair used for public page suggestions.

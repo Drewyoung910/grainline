@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as vocabulary from "../src/lib/searchSuggestionPresentation.ts";
+import * as phrases from "../src/lib/searchTagMatches.ts";
+import * as suggestions from "../src/lib/searchSuggestionResults.ts";
 import * as catalogFilter from "../src/lib/listingPublicCatalogFilter.ts";
 import * as searchAreas from "../src/lib/searchAreas.ts";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,7 +12,7 @@ const RollingNumber = loadWithStubs("src/components/RollingNumber.tsx", {
   "@/components/RollingText": loadWithStubs("src/components/RollingText.tsx"),
 });
 
-async function browse(params, matches, { missingCard = false, failFeatured = false, listing, acceptingNewOrders = true } = {}) {
+async function browse(params, matches, { missingCard = false, failFeatured = false, listing, acceptingNewOrders = true, popularTags = [] } = {}) {
   const observations = [];
   const queries = [];
   const Page = loadWithStubs("src/app/browse/page.tsx", {
@@ -25,7 +28,10 @@ async function browse(params, matches, { missingCard = false, failFeatured = fal
     "@/lib/listingPublicCatalogFilter": catalogFilter,
     "@/lib/searchAreas": searchAreas,
     "@/lib/searchWordForms": { searchWordForms: word => [word] },
-    "@/lib/popularTags": { getPopularListingTags: async () => [] },
+    "@/lib/searchSuggestionPresentation": vocabulary,
+    "@/lib/searchSuggestionResults": suggestions,
+    "@/lib/searchTagMatches": phrases,
+    "@/lib/popularTags": { getPopularListingTags: async () => popularTags },
     "@/lib/browsePriceInput": loadWithStubs("src/lib/browsePriceInput.ts"),
     "@/lib/money": { parseMoneyInputToCents: n => n ? Number(n) * 100 : null,
       formatCurrencyCents: String },
@@ -35,7 +41,7 @@ async function browse(params, matches, { missingCard = false, failFeatured = fal
         if (limit === 4 && failFeatured) throw new Error("featured query failed");
         const total = limit === 4 ? 4 : matches;
         const listings = Array.from({ length: Math.min(limit, Math.max(0, total-offset)) },
-          (_, i) => ({ id: "listing_" + i, sellerId: "maker", photos: [], ...listing }));
+          (_, i) => ({ id: "listing_" + i, sellerId: "maker", title: "Desk", photos: [], ...listing }));
         return { listings, total };
       },
     },
@@ -188,4 +194,47 @@ test("the phrase marker ignores extra copies of single-value filters just like B
   assert.deepEqual(duplicate.queries, original.queries);
   const marker = page => page.tree.props.children.props["data-search-context"];
   assert.equal(marker(duplicate), marker(original));
+});
+
+for (const q of ["cuttingboard", "cuttingboards"]) {
+  test("Browse correction asks about one supplied product before the filters for " + q, async () => {
+    const params = { q, tag: ["cutting-board", "oak"], max: "50", lat: "1", lng: "-2", radius: "25" };
+    const { tree, queries, observations } = await browse(params, 0, {
+      listing: { title: "Walnut Cutting Board" }, popularTags: ["chair", "cutting-board", "desk"],
+    });
+    const all = nodes(tree);
+    const links = all.filter(node => node.props.changes?.q);
+    assert.deepEqual(links.map(node => node.props.changes.q), ["cutting board", "chair", "desk"]);
+    const [offer] = links;
+    assert.equal(renderToStaticMarkup(offer.props.children), "Did you mean <strong>cutting board</strong>?");
+    const heading = all.find(node => node.type === "h1");
+    assert.equal(heading.props.children, 'No pieces found for "' + q + '"');
+    assert.ok(all.some(node => Array.isArray(node.props.children) &&
+      node.props.children[0] === heading && node.props.children.includes(offer)));
+    assert.equal(offer.props.forQuery, q);
+    assert.equal(offer.props.prefetch, false);
+    const destination = new URL(offer.props.href, "https://example.test").searchParams;
+    assert.deepEqual(destination.getAll("tag"), params.tag);
+    assert.equal(destination.get("q"), "cutting board");
+    for (const key of ["max", "lat", "lng", "radius"]) assert.equal(destination.get(key), params[key]);
+    assert.deepEqual(queries.map(read => read.limit), [24, 4]);
+    assert.equal(queries[0].filter.query, q);
+    assert.deepEqual(observations, [[0, true]]);
+  });
+}
+
+test("Browse correction never labels a tag, a whole word, a part or an uncertain split as a correction", async () => {
+  for (const [q, title, tags, matches, missingCard] of [
+    ["cuttingboard", "Wooden Bowl", ["cutting-board"]],
+    ["cuttingboard", "Walnut Cutting Board", ["CuttingBoard"]],
+    ["cuttingboard", "Cutting Board Cover"],
+    ["cuttingboard", "Oil for Cutting Board"],
+    ["cuttingboard", "Cutting Board", [], 0, true],
+    ["cuttingboard", "Cutting Board", [], 1],
+    ["ashtray", "Handmade Ash Tray"], ["carpet", "Car Pet"], ["pineapple", "Pine Apple"],
+  ]) {
+    const { tree } = await browse({ q }, matches ?? 0, { listing: { title }, popularTags: tags, missingCard });
+    const labels = nodes(tree).filter(n => n.props.changes?.q).map(n => renderToStaticMarkup(n.props.children));
+    assert.ok(!labels.some(label => label.includes("Did you mean")), title);
+  }
 });

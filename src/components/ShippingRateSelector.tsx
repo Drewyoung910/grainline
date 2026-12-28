@@ -31,6 +31,18 @@ function rateTitle(rate: SelectedShippingRate): string {
   return shippingServiceTitle(rate);
 }
 
+function transitTime(days: number) {
+  return days === 1 ? "1 business day" : `${days} business days`;
+}
+
+// Only descriptive text survives a quote refresh. Never reuse a previous token.
+function choiceSummary(rate: SelectedShippingRate) {
+  const price = rate.amountCents === 0 ? "Free" : formatCurrencyCents(rate.amountCents, rate.currency);
+  const transit = rate.objectId !== "pickup" && rate.estDays != null
+    ? ` · ${transitTime(rate.estDays)} in transit` : "";
+  return `${rateTitle(rate)} · ${price}${transit}`;
+}
+
 type Props = {
   viewerId: string | null;
   quoteRevision?: number;
@@ -85,13 +97,21 @@ export default function ShippingRateSelector({
   const [warningMessage, setWarningMessage] = useState("");
   const [requestRevision, setRequestRevision] = useState(0);
   const [hadSelection, setHadSelection] = useState(initialChoiceRequired || !!selectedRate);
+  const [previousChoice, setPreviousChoice] = useState("");
   const selectedRateRef = useRef<SelectedShippingRate | null>(selectedRate);
 
   const quoteBodyStr = JSON.stringify(quoteBodyExtra ?? null);
 
   useEffect(() => {
+    setPreviousChoice("");
+  }, [viewerId, sellerId, address.postalCode, address.state, address.city, quoteBodyStr]);
+
+  useEffect(() => {
     selectedRateRef.current = selectedRate;
-    if (selectedRate) setHadSelection(true);
+    if (selectedRate) {
+      setHadSelection(true);
+      setPreviousChoice(choiceSummary(selectedRate));
+    }
   }, [selectedRate]);
 
   const disabledRef = useRef(disabled);
@@ -323,8 +343,9 @@ export default function ShippingRateSelector({
         </div>
       )}
       {hadSelection && !selectedRate && (
-        <p role="status" className="text-sm text-amber-900">
-          Please review the updated options and choose again before paying.
+        <p role="status" className="wrap-anywhere text-sm text-amber-900">
+          We refreshed your shipping options. {previousChoice && `You had ${previousChoice}. `}
+          Choose again before paying.
         </p>
       )}
       {rates.map((rate) => {
@@ -354,7 +375,7 @@ export default function ShippingRateSelector({
                   </span>
                 ) : rate.estDays != null && (
                   <span className="block text-xs font-normal text-neutral-600">
-                    In transit after shipping · {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
+                    In transit after shipping · {transitTime(rate.estDays)}
                   </span>
                 )}
               </span>

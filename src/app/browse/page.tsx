@@ -51,6 +51,7 @@ import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import { countSearchResults } from "@/lib/searchCoverage";
 import { pageSearchPhrases } from "@/lib/searchTagMatches";
+import { materialNames, productNames, productPlural } from "@/lib/searchSuggestionPresentation";
 import { searchWordForms } from "@/lib/searchWordForms";
 import {
   listingPublicCatalogPage,
@@ -108,6 +109,33 @@ function StarsInline({ value }: { value: number }) {
 
 type ListingRow = ListingPublicCatalogItem;
 type ListingWithIncludes = ListingRow & { seller: SellerPublicListingCard };
+
+// Prefer exact spacing. Only a known plural can fall back to a displayed singular.
+function spacedTitlePhrase(q: string, rows: readonly ListingRow[]) {
+  if (!/^[a-z]{6,32}$/i.test(q)) return null;
+  const joined = q.toLowerCase();
+  const allowPlural = joined.endsWith("s") && !productNames.has(joined) && !materialNames.has(joined);
+  const alternatives = new Set<string>();
+  let match: string | null = null;
+  for (const row of rows) {
+    const words = row.title.toLowerCase().split(/[\s-]+/);
+    for (let i = 1; i < words.length; i++) {
+      // Keep a comma between the two words as a boundary.
+      const left = words[i - 1], right = words[i].replace(/,$/, "");
+      if (left.length < 2 || right.length < 2) continue;
+      const phrase = left + " " + right;
+      if (left + right === joined) {
+        if (match && match !== phrase) return null;
+        match = phrase;
+      } else if (allowPlural && joined === left + productPlural(right)) {
+        const plural = joined.slice(left.length);
+        if (!productNames.has(left + " " + plural) && !(materialNames.has(left) && productNames.has(plural))) continue;
+        if (pageSearchPhrases([row]).split("|").includes(phrase)) alternatives.add(phrase);
+      }
+    }
+  }
+  return match ?? (alternatives.size === 1 ? [...alternatives][0] : null);
+}
 
 async function hydrateSellerCards(viewerUserId: string | null, rows: ListingRow[]) {
   const cards = await sellerPublicListingCards(viewerUserId, rows.map((listing) => listing.id));
@@ -570,6 +598,18 @@ async function BrowseContent({
       ? await listingPublicCatalogPage(meDbId, { ...explicitFilters, sort: "popular" }, 0, 4)
       : { listings: [] };
     const featured = await hydrateSellerCards(meDbId, [...featuredPage.listings]);
+    const spaced = measureSearch && rawParams.q === q && (!userId || meDbId !== null)
+      && featured.length === featuredPage.listings.length
+      && (hasLocationFilter || !(sp.area || sp.lat || sp.lng || sp.radius))
+      ? spacedTitlePhrase(q, featured) : null;
+    // Give only a recognized compound on a displayed card the stronger label.
+    // Keep material splits and competing whole terms among neutral suggestions.
+    const correction = spaced && productNames.has(spaced)
+      && !selectedTags.includes(q.toLowerCase()) && !popularTags.some(tag => tag.toLowerCase() === q.toLowerCase())
+      && featured.some(row => pageSearchPhrases([row]).split("|").includes(spaced))
+      ? spaced : null;
+    const fallbackTags = visiblePopularTags.slice(0, 3).filter(t => humanizeSearchTag(t).toLowerCase() !== spaced);
+    const suggestedTerms = spaced && !correction ? [spaced, ...fallbackTags] : fallbackTags;
     const [featuredFavorites, featuredRatings] = await Promise.all([
       meDbId && featured.length > 0
         ? ownerFavoriteListingIds(meDbId, featured.map((listing) => listing.id))
@@ -595,6 +635,17 @@ async function BrowseContent({
                   {heading}
                 </h1>
                 {resultCount}
+                {correction && (
+                  <BrowseQueryLink
+                    href={`/browse?${currentBrowseParams(correction)}`}
+                    changes={{ q: correction }}
+                    forQuery={q}
+                    prefetch={false}
+                    className="inline-block py-1 text-base underline underline-offset-4"
+                  >
+                    Did you mean <strong>{correction}</strong>?
+                  </BrowseQueryLink>
+                )}
               </div>
               <p role={filterError ? "alert" : undefined} className="text-neutral-500 text-sm">
                 {filterError ?? "Try broadening your search or browse all makers."}
@@ -626,15 +677,17 @@ async function BrowseContent({
               </div>
             )}
 
-            {showSuggestions && visiblePopularTags.length > 0 && (
+            {showSuggestions && suggestedTerms.length > 0 && (
               <div>
                 <div className="font-medium mb-2">Try searching for:</div>
                 <div className="flex flex-wrap gap-2">
-                  {visiblePopularTags.slice(0, 3).map((t) => (
+                  {suggestedTerms.map((t) => (
                     <BrowseQueryLink
                       key={t}
                       href={`/browse?${currentBrowseParams(t)}`}
                       changes={{ q: t }}
+                      forQuery={t === spaced ? q : undefined}
+                      prefetch={t === spaced ? false : undefined}
                       className="rounded-full bg-[#EFEAE0] px-3 py-1 text-sm font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors"
                     >
                       {humanizeSearchTag(t)}

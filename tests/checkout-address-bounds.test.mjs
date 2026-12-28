@@ -7,6 +7,7 @@ import * as httpStatus from "../src/lib/httpStatus.ts";
 import * as money from "../src/lib/money.ts";
 import * as orderTotals from "../src/lib/orderTotals.ts";
 import * as privateResponse from "../src/lib/privateResponse.ts";
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 import * as requestBody from "../src/lib/requestBody.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import { US_STATES } from "../src/lib/usStates.ts";
@@ -17,16 +18,22 @@ const address = { name: "Buyer", line1: "1 Main", city: "Austin", state: "TX", p
 // NFKC expands the fraction to three characters. The last character matters.
 const apartment = (length) => "½" + "x".repeat(length - 9) + " Apt 4B9";
 
-function accountFixture() {
+function accountFixture(viewer = "clerk", signedIn = "clerk") {
+  const headers = viewer === null ? {} : { [renderedAccount.RENDERED_ACCOUNT_HEADER]: viewer };
+  let lookups = 0;
   const writes = [];
   const { GET, PUT } = loadWithStubs("src/app/api/account/shipping-address/route.ts", {
     zod,
+    "@/lib/renderedAccountPrecondition": renderedAccount,
     "@/lib/addressFields": addressFields,
     "@/lib/httpStatus": httpStatus,
     "@/lib/requestBody": requestBody,
     "@/lib/privateResponse": privateResponse,
-    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
-    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer", shippingState: writes.at(-1)?.state }) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: signedIn }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: async () => {
+      lookups++;
+      return { id: "buyer", shippingState: writes.at(-1)?.state };
+    } },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
     "@/lib/userOwnerPrivateAccess": {
       updateUserOwnerShippingAddress: async (_, input) => { writes.push(input); return true; },
@@ -34,11 +41,30 @@ function accountFixture() {
   });
   return {
     writes,
-    get: () => GET(new Request("https://example.test/address")),
+    lookups: () => lookups,
+    get: () => GET(new Request("https://example.test/address", { headers })),
     put: (input) => PUT(new Request("https://example.test/address", {
-      method: "PUT", body: JSON.stringify(input),
+      method: "PUT", headers, body: JSON.stringify(input),
     })),
   };
+}
+
+for (const [who, viewer, current, status] of [
+  ["previous checkout", "previous", "clerk", 409],
+  ["older tab", null, "clerk", 409],
+  ["unknown viewer", "", "clerk", 409],
+  ["signed out", "clerk", null, 401],
+]) {
+  test("saved address reads and saves wait for a matching account · " + who, async () => {
+    const account = accountFixture(viewer, current);
+    for (const response of [await account.get(), await account.put(address)]) {
+      assert.equal(response.status, status);
+      assert.match(response.headers.get("cache-control"), /no-store/);
+      assert.deepEqual(Object.keys(await response.json()), ["error"]);
+    }
+    assert.equal(account.lookups(), 0);
+    assert.deepEqual(account.writes, []);
+  });
 }
 
 test("account saves every supported state code and reads it back in uppercase", async () => {
@@ -48,7 +74,9 @@ test("account saves every supported state code and reads it back in uppercase", 
       assert.equal((await account.put({ ...address, state })).status, 200, state);
       assert.equal(account.writes.at(-1).state, code);
       const saved = await account.get();
-      assert.equal((await saved.json()).state, code);
+      const data = await saved.json();
+      assert.equal(data.accountConfirmed, true);
+      assert.equal(data.state, code);
     }
   }
 });

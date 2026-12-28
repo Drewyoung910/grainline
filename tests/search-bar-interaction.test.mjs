@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
 import { CATEGORY_LABELS } from "../src/lib/categories.ts";
 import { browsePhraseContext, normalizeSearchQueryParameter } from "../src/lib/queryParams.ts";
 import * as areas from "../src/lib/searchAreas.ts";
@@ -8,6 +9,7 @@ import { safeInternalPath } from "../src/lib/internalReturnUrl.ts";
 import * as recent from "../src/lib/recentSearches.ts";
 import * as smart from "../src/lib/smartSearch.ts";
 import * as results from "../src/lib/searchSuggestionResults.ts";
+import { pageSearchPhrases } from "../src/lib/searchTagMatches.ts";
 import * as presentation from "../src/lib/searchSuggestionPresentation.ts";
 import { isPublicCatalogTagCandidate } from "../src/lib/listingPublicCatalogFilter.ts";
 import * as requests from "../src/lib/searchSuggestionState.ts";
@@ -1840,4 +1842,485 @@ test("a full reset guard never drops earlier phrases to make room for more", asy
   current = { ...page, dataset: { ...page.dataset, searchPhrases: "walnut stool" } };
   refocus(f); f.change("Wal");
   assert.deepEqual(menu(f).map(r => r.label), ["Wal", "walnut stool"]);
+});
+
+for (const event of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  for (const reverse of [false, true]) {
+    test("retired page products cannot return as " + (reverse ? "singulars" : "plurals") + " after " + event, async t => {
+      const f = fixture(t, { tags: [] });
+      await settleTags(f);
+      const products = ["nightstand", "bookcase", "media console"];
+      const phrases = (plural, materials) => pageSearchPhrases(materials.flatMap(material =>
+        products.map(product => ({
+          id: material + product, title: material + " " + (plural ? presentation.productPlural(product) : product),
+        }))
+      ));
+      const page = {
+        getClientRects: () => [{}],
+        dataset: { searchContext: "browse:desk", searchPhrases: phrases(reverse, ["black walnut"]) },
+      };
+      let current = page;
+      document.querySelectorAll = () => [current];
+      f.navigate("/browse?q=desk");
+      refocus(f); f.change("black walnut");
+      const choices = () => menu(f).filter(row => row.kind === "tag").map(row => row.label);
+      assert.equal(choices().length, 3);
+      window.dispatchEvent(new Event(event)); f.render();
+      page.dataset.searchPhrases = phrases(!reverse, ["black walnut", "oak"]);
+      refocus(f); f.change("black walnut");
+      assert.deepEqual(choices(), []);
+      f.change("oak");
+      assert.equal(choices().length, 3);
+      current = { ...page };
+      refocus(f); f.change("black walnut");
+      assert.equal(choices().length, 3);
+    });
+  }
+}
+
+for (const [q, label, action, expected] of [
+  ["furnture", "Furniture", "Enter", { q: "furnture" }],
+  ["furnture", "Furniture", "keys", { category: "FURNITURE" }],
+  ["kithen", "Kitchen", "tap", { category: "KITCHEN" }],
+  ["jewlry", "Jewelry", "keys", { category: "JEWELRY" }],
+  ["outdor", "Outdoor", "keys", { category: "OUTDOOR" }],
+  ["furnture $19.01–$25.90 in stock", "Furniture", "tap", { category: "FURNITURE", min: "19.01", max: "25.90", type: "IN_STOCK" }],
+  ["furnture under $50", "Furniture", "Enter", { q: "furnture", max: "50" }],
+]) {
+  test("optional department after one missing interior letter via " + action + " on " + q, async t => {
+    const f = fixture(t, { mobile: action === "tap", tags: [], pathname: "/blog" });
+    await settleTags(f);
+    f.change(q); f.tick(150);
+    assert.ok(!menu(f).some(row => row.kind === "category"));
+    await f.answer({});
+    const i = menu(f).findIndex(row => row.kind === "category");
+    assert.ok(i > 0);
+    assert.ok(f.role("option")[i]["aria-label"].startsWith("Browse " + label));
+    assert.equal(f.input().value, q);
+    assert.deepEqual(f.pushed, []);
+    assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header",
+      "/api/search/suggestions?q=" + encodeURIComponent(q) + "&scope=header"]);
+    if (action === "tap") f.role("option")[i].children.props.onMouseDown({ preventDefault() {} });
+    else {
+      if (action === "keys") f.key("End");
+      f.key("Enter");
+    }
+    assert.equal(f.pushed.length, 1);
+    const target = new URL(f.pushed[0], "https://example.test");
+    assert.equal(target.pathname, "/browse");
+    assert.deepEqual(Object.fromEntries(target.searchParams), expected);
+  });
+}
+
+test("missing-letter choices stay out of products, names, tags, sizes and areas", async t => {
+  const f = fixture(t, { tags: ["kitchn", "outdor-light", "cabinet", "planter"] });
+  await settleTags(f);
+  for (const q of ["chiel", "cabnet", "hanle", "wedgee", "clampp", "stars", "canes", "caster", "plans", "gates",
+    "planer", "credensa", "Furnture", "kitchn", "outdor", "gits", "furnture 24in", "furnture in Austin", "homeoffce"]) {
+    f.change(q); f.tick(150); await f.answer({});
+    assert.ok(!menu(f).some(row => row.kind === "category"), q);
+  }
+  f.change("furnture"); f.tick(150);
+  await f.answer({ items: [{ type: "maker", label: "Furnture", href: "/seller/maker" }] });
+  assert.ok(menu(f).some(row => row.kind === "item"));
+  assert.ok(!menu(f).some(row => row.kind === "category"));
+  assert.deepEqual(f.pushed, []);
+});
+
+for (const action of ["Enter", "literal", "keys", "tap"]) {
+  test("alternate name keeps typed price and stock on " + action, async t => {
+    const f = fixture(t, { mobile: action === "tap", tags: ["leather-couch"] });
+    await settleTags(f);
+    const text = "leather sofa under $500 in stock";
+    f.change(text);
+    const at = menu(f).findIndex(row => row.label === "leather couch up to $500 in stock");
+    assert.ok(at > 0);
+    assert.equal(f.input().value, text);
+    assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+    if (action === "tap") f.role("option")[at].children.props.onMouseDown({ preventDefault() {} });
+    else {
+      if (action === "keys" || action === "literal") {
+        for (let i = 0; i <= (action === "literal" ? 0 : at); i++) f.key("ArrowDown");
+      }
+      f.key("Enter");
+    }
+    const expected = action === "literal" ? "/browse?q=" + encodeURIComponent(text)
+      : "/browse?max=500&type=IN_STOCK&q=leather+" + (action === "Enter" ? "sofa" : "couch");
+    assert.deepEqual(f.pushed, [expected]);
+  });
+}
+
+test("alternate names leave the explicit city destination intact", async t => {
+  const f = fixture(t, { tags: ["couch"] });
+  await settleTags(f);
+  f.change("sofa under $500 in stock in Austin"); f.tick(150);
+  await f.answer({ areas: [austin] });
+  assert.ok(!menu(f).some(row => row.label.includes("couch")));
+  f.key("ArrowUp"); f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?max=500&type=IN_STOCK&q=sofa&lat=0.12&lng=-0.24&radius=50&area=austin-tx"]);
+});
+
+for (const event of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  test("alternate name disappears with its retired source after " + event, async t => {
+    const f = fixture(t, { tags: [] });
+    await settleTags(f);
+    const page = { getClientRects: () => [{}], dataset: { searchPhrases: "bedside table" } };
+    document.querySelectorAll = () => [page];
+    refocus(f); f.change("nightstand"); f.tick(150); await f.answer({});
+    f.key("ArrowUp");
+    assert.equal(f.role("option").at(-1)["aria-label"], "Search for bedside table");
+    window.dispatchEvent(new Event(event)); f.render();
+    page.dataset.searchPhrases += "|walnut desk";
+    refocus(f); f.change("nightstand"); f.tick(150); await f.answer({});
+    assert.ok(!menu(f).some(row => row.label === "bedside table"));
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=nightstand"]);
+  });
+}
+
+test("alternate name cannot displace the fourth direct result on a late reply", async t => {
+  const f = fixture(t, { tags: ["couch"] });
+  await settleTags(f);
+  f.change("sofa"); f.tick(150); f.key("ArrowUp");
+  const labels = ["sofa bed", "sofa pillow", "sofa blanket", "sofa cover"];
+  await f.answer({ items: labels.map(label => ({ type: "tag", label, href: "/tag/" + label.replace(" ", "-") })) });
+  assert.deepEqual(menu(f).filter(row => row.kind === "tag").map(row => row.label), labels);
+});
+
+test("alternate name waits for late tags, then opens the supplied label only on selection", async t => {
+  const delay = Promise.withResolvers();
+  const f = fixture(t, { tags: () => delay.promise, pagePhrases: "bedside table" });
+  f.change("nightstand"); f.tick(150); await f.answer({});
+  assert.ok(!menu(f).some(row => row.label === "bedside table"));
+  delay.resolve(["nightstand-lamp"]); await settleTags(f);
+  assert.deepEqual(menu(f).filter(row => row.kind === "tag").map(row => row.label), ["nightstand lamp", "bedside table"]);
+  f.key("ArrowUp"); f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=bedside%20table"]);
+  assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header", "/api/search/suggestions?q=nightstand&scope=header"]);
+});
+
+test("alternate name leaves plain Enter and a newly edited query alone", async t => {
+  const f = fixture(t, { tags: ["couch"], search: "?tag=old&page=3&max=100" });
+  await settleTags(f);
+  f.change("sofa"); f.tick(150); await f.answer({});
+  assert.ok(menu(f).some(row => row.label === "couch"));
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=sofa"]);
+  f.change("sofa"); f.tick(150); await f.answer({});
+  f.key("ArrowUp"); f.change("sofa legs");
+  assert.ok(!menu(f).some(row => row.label === "couch"));
+  f.key("Enter");
+  assert.equal(f.pushed.at(-1), "/browse?q=sofa%20legs");
+});
+
+for (const action of ["Enter", "literal", "keyboard", "tap"]) {
+  test("material spacing retains typed limits and waits for a choice via " + action, async t => {
+    const pagePhrases = pageSearchPhrases([{ id: "x", title: "Black Walnut Coffee Table" }]);
+    const f = fixture(t, { tags: [], pagePhrases, mobile: action === "tap", search: "?tag=old&page=3&max=100" });
+    await settleTags(f);
+    const typed = "black walnut coffeetable $19.01–$25.90 in stock";
+    f.change(typed);
+    assert.equal(menu(f)[0].label, typed);
+    const choice = f.role("option").find(row => row["aria-label"] === "Search for black walnut coffee table $19.01–$25.90 in stock");
+    if (action === "keyboard" || action === "tap") assert.ok(choice);
+    assert.equal(f.input().value, typed);
+    assert.deepEqual(f.pushed, []);
+    assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+    if (action === "tap") choice.children.props.onMouseDown({ preventDefault() {} });
+    else {
+      if (action === "literal") f.key("ArrowDown");
+      if (action === "keyboard") {
+        f.key("ArrowUp");
+        assert.equal(f.input()["aria-activedescendant"], choice.id);
+      }
+      f.key("Enter");
+    }
+    assert.equal(f.pushed.length, 1);
+    const q = action === "Enter" ? "black walnut coffeetable" : "black walnut coffee table";
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://example.test").searchParams),
+      action === "literal" ? { q: typed } : { q, min: "19.01", max: "25.90", type: "IN_STOCK" });
+  });
+}
+
+test("material spacing preserves a keyboard choice across a late direct tag", async t => {
+  const delay = Promise.withResolvers();
+  const f = fixture(t, { tags: () => delay.promise, pagePhrases: "oak cutting board|cutting board" });
+  f.change("oak cuttingboard");
+  assert.deepEqual(menu(f).map(row => row.label), ["oak cuttingboard", "oak cutting board"]);
+  f.key("ArrowUp");
+  delay.resolve(["oak-cuttingboard-set"]); await settleTags(f);
+  f.tick(150); await f.answer({});
+  assert.equal(f.role("option").find(row => row["aria-selected"])?.["aria-label"], "Search for oak cutting board");
+  assert.equal(f.input().value, "oak cuttingboard");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20cutting%20board"]);
+});
+
+test("material spacing respects the public tag limit, city intent and subsequent edits", async t => {
+  const f = fixture(t, { tags: ["black-walnut-coffee-table", "oak-cutting-board"] });
+  await settleTags(f);
+  f.change("black walnut coffeetable");
+  assert.deepEqual(menu(f).map(row => row.label), ["black walnut coffeetable"]);
+  f.change("oak cuttingboard");
+  assert.deepEqual(menu(f).map(row => row.label), ["oak cuttingboard", "oak cutting board"]);
+  f.key("ArrowUp"); f.change("oak cuttingboard legs");
+  assert.ok(!f.role("option").some(row => row["aria-selected"]));
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20cuttingboard%20legs"]);
+  f.change("oak cuttingboard under $500 in stock in Austin"); f.tick(150);
+  await f.answer({ areas: [austin] });
+  assert.ok(!menu(f).some(row => row.label.includes("oak cutting board")));
+  f.key("ArrowUp"); f.key("Enter");
+  assert.equal(f.pushed.at(-1), "/browse?max=500&type=IN_STOCK&q=oak+cuttingboard&lat=0.12&lng=-0.24&radius=50&area=austin-tx");
+});
+
+for (const event of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  test("material spacing cannot revive a retired page phrase after " + event, async t => {
+    const f = fixture(t, { tags: [] });
+    await settleTags(f);
+    const page = { getClientRects: () => [{}], dataset: { searchPhrases: "white oak wall shelf|wall shelf" } };
+    document.querySelectorAll = () => [page];
+    refocus(f); f.change("white oak wallshelf"); f.key("ArrowUp");
+    assert.equal(f.role("option").find(row => row["aria-selected"])?.["aria-label"], "Search for white oak wall shelf");
+    window.dispatchEvent(new Event(event)); f.render();
+    page.dataset.searchPhrases += "|walnut desk";
+    refocus(f); f.change("white oak wallshelf");
+    assert.deepEqual(menu(f).map(row => row.label), ["white oak wallshelf"]);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=white%20oak%20wallshelf"]);
+  });
+}
+
+test("material spacing retires an unselected hint when a matching whole term arrives", async t => {
+  const delay = Promise.withResolvers();
+  const f = fixture(t, { tags: () => delay.promise, pagePhrases: "oak coffee table" });
+  f.change("oak coffeetable");
+  assert.deepEqual(menu(f).map(row => row.label), ["oak coffeetable", "oak coffee table"]);
+  delay.resolve(["oak-coffeetable"]); await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["oak coffeetable"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20coffeetable"]);
+});
+
+function phraseAppearance(f, label) {
+  const name = "Search for " + label;
+  const row = f.role("option").find(item => item["aria-label"] === name);
+  assert.ok(row, name);
+  const button = row.children.props;
+  assert.equal(button["aria-label"], name);
+  const html = renderToStaticMarkup(button.children);
+  assert.equal(html.replace(/<[^>]+>/g, ""), label);
+  return html;
+}
+
+test("predicted suffix follows the exact supplied prefix without changing keyboard selection", async t => {
+  const f = fixture(t, { tags: ["walnut-desk", "walnut-bowl"] });
+  await settleTags(f);
+  assert.doesNotMatch(phraseAppearance(f, "walnut desk"), /font-semibold/);
+  f.change("W");
+  assert.match(phraseAppearance(f, "walnut desk"), /w<span class="font-semibold">alnut desk<\/span>/);
+  f.change("Wal");
+  assert.match(phraseAppearance(f, "walnut bowl"), /wal<span class="font-semibold">nut bowl<\/span>/);
+  f.key("ArrowDown"); f.key("ArrowDown");
+  f.input().onKeyDown({ key: "Enter", nativeEvent: { isComposing: true } });
+  assert.equal(f.input().value, "Wal");
+  assert.deepEqual(f.pushed, []);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20desk"]);
+});
+
+test("predicted suffix excludes typed limits on a phone choice", async t => {
+  const f = fixture(t, { tags: ["walnut-desk"], mobile: true });
+  await settleTags(f);
+  const typed = "Wal under $50 in stock";
+  f.change(typed);
+  const label = "walnut desk up to $50 in stock";
+  assert.match(phraseAppearance(f, label), /wal<span class="font-semibold">nut desk<\/span> up to \$50 in stock/);
+  assert.equal(f.input().value, typed);
+  const target = f.role("option").find(row => row["aria-label"] === "Search for " + label);
+  target.children.props.onMouseDown({ preventDefault() {} });
+  assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+desk"]);
+});
+
+test("predicted suffix leaves nonprefix choices and literal emoji input alone", async t => {
+  const f = fixture(t, { tags: ["oak-coffee-table", "coffee-table", "walnut-desk", "couch"] });
+  await settleTags(f);
+  for (const [typed, label] of [["desk", "walnut desk"], ["oak coffeetable", "oak coffee table"], ["sofa", "couch"]]) {
+    f.change(typed); f.tick(150); await f.answer({});
+    assert.doesNotMatch(phraseAppearance(f, label), /font-semibold/);
+  }
+  f.change("🪵");
+  assert.equal(f.input().value, "🪵");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=" + encodeURIComponent("🪵")]);
+});
+
+test("partial joins keep the literal first as the shopper types and retire on an edit", async t => {
+  const pagePhrases = pageSearchPhrases([{ id: "x", title: "Walnut Cutting Board by Maple Works" }]);
+  const f = fixture(t, { tags: [], pagePhrases });
+  await settleTags(f);
+  for (const typed of ["W", "Wal", "walnut cutting", "walnut cuttingb", "walnut cuttingbo",
+    "walnut cuttingboa", "walnut cuttingboar", "walnut cuttingboard", "walnut cuttingbo"]) {
+    f.change(typed);
+    assert.deepEqual(menu(f).map(row => row.label), [typed, "walnut cutting board"]);
+    assert.equal(f.input().value, typed);
+  }
+  assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+  f.key("ArrowUp"); f.change("walnut cuttingbox");
+  assert.deepEqual(menu(f).map(row => row.label), ["walnut cuttingbox"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20cuttingbox"]);
+});
+
+for (const action of ["Enter", "keyboard", "tap"]) {
+  test("partial joins keep the typed budget and stock via " + action, async t => {
+    const f = fixture(t, { mobile: action === "tap", tags: ["white-oak-coffee-table"] });
+    await settleTags(f);
+    const typed = "white oak coffeet under $500 in stock";
+    f.change(typed);
+    assert.equal(f.input().value, typed);
+    assert.equal(menu(f)[0].label, typed);
+    if (action === "tap") {
+      const row = f.role("option").find(row => row["aria-label"] === "Search for white oak coffee table up to $500 in stock");
+      assert.ok(row);
+      row.children.props.onMouseDown({ preventDefault() {} });
+    } else {
+      if (action === "keyboard") f.key("ArrowUp");
+      f.key("Enter");
+    }
+    const query = action === "Enter" ? "white+oak+coffeet" : "white+oak+coffee+table";
+    assert.deepEqual(f.pushed, ["/browse?max=500&type=IN_STOCK&q=" + query]);
+  });
+}
+
+test("partial joins retire when an exact tag arrives late", async t => {
+  const delay = Promise.withResolvers();
+  const f = fixture(t, { tags: () => delay.promise, pagePhrases: "oak coffee table" });
+  f.change("oak coffeet");
+  assert.deepEqual(menu(f).map(row => row.label), ["oak coffeet", "oak coffee table"]);
+  delay.resolve(["oak-coffeet"]); await settleTags(f);
+  assert.deepEqual(menu(f).map(row => row.label), ["oak coffeet"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20coffeet"]);
+});
+
+for (const event of [LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  test("partial joins drop a selected phrase after " + event, async t => {
+    const f = fixture(t, { tags: [] });
+    await settleTags(f);
+    const page = { getClientRects: () => [{}], dataset: { searchPhrases: "oak coffee table" } };
+    document.querySelectorAll = () => [page];
+    refocus(f); f.change("oak coffeet"); f.key("ArrowUp");
+    assert.equal(f.role("option").find(row => row["aria-selected"])?.["aria-label"], "Search for oak coffee table");
+    window.dispatchEvent(new Event(event)); f.render();
+    refocus(f); f.change("oak coffeet");
+    assert.deepEqual(menu(f).map(row => row.label), ["oak coffeet"]);
+    f.key("Enter");
+    assert.deepEqual(f.pushed, ["/browse?q=oak%20coffeet"]);
+  });
+}
+
+test("partial joins yield to a late direct match while Enter stays literal", async t => {
+  const f = fixture(t, { tags: [], pagePhrases: "oak coffee table" });
+  await settleTags(f);
+  f.change("oak coffeet");
+  assert.deepEqual(menu(f).map(row => row.label), ["oak coffeet", "oak coffee table"]);
+  f.tick(150);
+  await f.answer({ items: [{ type: "tag", label: "oak coffeetable", href: "/tag/oak-coffeetable" }] });
+  assert.deepEqual(menu(f).map(row => row.label), ["oak coffeet", "oak coffeetable"]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20coffeet"]);
+});
+
+function touchRow(f, index, handler = "onPointerDown") {
+  f.role("option")[index].children.props[handler]?.({ pointerType: "touch", isPrimary: true });
+  f.render();
+}
+
+function mousePress(f, index) {
+  f.role("option")[index].children.props.onMouseDown({ preventDefault() {} });
+  f.render();
+}
+
+async function touchBeforeReply(t) {
+  const f = fixture(t, { mobile: true, tags: [], pagePhrases: "oak coffee table" });
+  await settleTags(f);
+  f.change("oak coffeet");
+  assert.equal(menu(f)[1].label, "oak coffee table");
+  touchRow(f, 1);
+  f.tick(150);
+  await f.answer({ items: [{ type: "tag", label: "oak coffeetable", href: "/tag/oak-coffeetable" }] });
+  assert.deepEqual(f.pushed, []);
+  return f;
+}
+
+test("a late direct match cannot replace the phrase under a finger before mousedown", async t => {
+  const f = await touchBeforeReply(t);
+  touchRow(f, 1, "onPointerUp");
+  assert.deepEqual(f.pushed, []);
+  assert.equal(menu(f)[1].label, "oak coffee table");
+  mousePress(f, 1);
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20coffee%20table"]);
+});
+
+for (const cancel of ["scroll", "no mouse event", "edit", LOCAL_ACCOUNT_STATE_CLEARED_EVENT, "grainline:blocks-changed"]) {
+  test("a canceled search press releases suggestions and ignores its trailing mousedown after " + cancel, async t => {
+    const f = await touchBeforeReply(t);
+    if (cancel === "scroll") touchRow(f, 1, "onPointerCancel");
+    else if (cancel === "no mouse event") { touchRow(f, 1, "onPointerUp"); f.tick(1000); }
+    else if (cancel === "edit") f.change("walnut");
+    else { window.dispatchEvent(new Event(cancel)); f.render(); }
+    const simple = cancel === "scroll" || cancel === "no mouse event";
+    assert.deepEqual(menu(f).map(row => row.label), simple ? ["oak coffeet", "oak coffeetable"]
+      : [cancel === "edit" ? "walnut" : "oak coffeet"]);
+    mousePress(f, 0);
+    assert.deepEqual(f.pushed, []);
+    const index = simple ? 1 : 0;
+    touchRow(f, index);
+    touchRow(f, index, "onPointerUp");
+    mousePress(f, index);
+    assert.deepEqual(f.pushed, [simple ? "/browse?q=oak%20coffeetable"
+      : cancel === "edit" ? "/browse?q=walnut" : "/browse?q=oak%20coffeet"]);
+  });
+}
+
+test("an earlier Browse navigation retires the pressed page phrase but keeps newer text", async t => {
+  const f = fixture(t, { tags: [], pagePhrases: "walnut chair" });
+  await settleTags(f);
+  f.change("walnut"); f.key("Enter");
+  f.change("Wa");
+  assert.equal(menu(f)[1].label, "walnut chair");
+  touchRow(f, 1);
+  f.navigate(f.pushed[0]);
+  assert.deepEqual(menu(f).map(row => row.label), ["Wa"]);
+  mousePress(f, 0);
+  assert.deepEqual(f.pushed, ["/browse?q=walnut"]);
+  f.key("Enter");
+  assert.equal(f.pushed[1], "/browse?q=Wa");
+});
+
+test("releasing over a different action does not choose it or block a new mouse press", async t => {
+  const f = await touchBeforeReply(t);
+  touchRow(f, 1, "onPointerUp");
+  mousePress(f, 0);
+  assert.deepEqual(f.pushed, []);
+  f.role("option")[0].children.props.onPointerDown?.({ pointerType: "mouse", isPrimary: true });
+  f.render();
+  mousePress(f, 0);
+  assert.deepEqual(f.pushed, ["/browse?q=oak%20coffeet"]);
+});
+
+test("a pressed phrase keeps its price and stock limits when popular tags arrive", async t => {
+  const delay = Promise.withResolvers();
+  const f = fixture(t, { mobile: true, tags: () => delay.promise, pagePhrases: "oak coffee table" });
+  f.change("oak coffeet under $500 in stock");
+  const label = "oak coffee table up to $500 in stock";
+  const index = menu(f).findIndex(row => row.label === label);
+  assert.ok(index > 0);
+  touchRow(f, index);
+  delay.resolve(["oak-coffeetable"]); await settleTags(f);
+  assert.equal(menu(f)[index].label, label);
+  touchRow(f, index, "onPointerUp");
+  mousePress(f, index);
+  assert.deepEqual(f.pushed, ["/browse?max=500&type=IN_STOCK&q=oak+coffee+table"]);
 });

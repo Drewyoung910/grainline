@@ -287,3 +287,59 @@ test("map links require one exact coordinate pair before honoring zoom", async (
   assert.match(await read({ near: "30,-97", zoom: "7" }), /"initialZoom":7/u);
   assert.match(await read({ near: "30,-97", zoom: "99" }), /"initialZoom":18/u);
 });
+
+async function mapFeed(size, signedIn, near) {
+  const viewer = signedIn ? "local-viewer" : null;
+  const reads = [];
+  const Page = loadWithStubs("src/app/map/page.tsx", {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: signedIn ? "identity" : null }) },
+    "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: viewer }) },
+    "@/lib/queryParams": queryParams,
+    "@/components/MakersMapExplorer": { default: "explorer" },
+    "@/components/MapNearMeButton": { default: "near-me" },
+    "next/link": { default: "a" },
+    "@/lib/sellerProfilePublicAccess": {
+      sellerPublicMapMetros: async user => {
+        reads.push(["metros", user]);
+        return [{ id: "metro", slug: "austin", name: "Austin", state: "TX" }];
+      },
+      sellerPublicMapPoints: async (user, limit) => {
+        reads.push(["points", user, limit]);
+        return Array.from({ length: size }, (_, i) => ({
+          id: String(i), displayName: "Shop " + i, publicLat: 30, publicLng: -97, city: "Austin", state: "TX",
+        }));
+      },
+    },
+  }).default;
+  const tree = await Page({ searchParams: Promise.resolve({ near }) });
+  assert.deepEqual(reads, [["metros", viewer], ["points", viewer, 500]]);
+  const items = nodes(tree);
+  assert.ok(items.some(el => el.props?.href === "/makers/austin"));
+  return { items, body: JSON.stringify(tree) };
+}
+
+test("an empty map offers Browse without mounting a location action or forwarding coordinates", async () => {
+  for (const signedIn of [false, true]) {
+    const { items, body } = await mapFeed(0, signedIn, "30,-97");
+    assert.doesNotMatch(body, /"explorer"|"near-me"|Move the map|30,-97|nearby makers may be missing/);
+    assert.match(body, /No shops to show on this map/);
+    const link = items.find(el => el.props?.href === "/browse");
+    assert.equal(link?.props.prefetch, false);
+  }
+});
+
+test("the map explains the search limit only when the public feed reaches its cap", async () => {
+  for (const count of [1, 499, 500]) {
+    const { items, body } = await mapFeed(count, count === 500, "30,-97");
+    const props = items.find(el => el.type === "explorer").props;
+    assert.equal(props.points.length, count);
+    assert.deepEqual(props.initialCenter, { lat: 30, lng: -97 });
+    assert.ok(items.some(el => el.type === "near-me"));
+    assert.doesNotMatch(body, /No shops to show|"href":"\/browse"/);
+    if (count < 500) assert.doesNotMatch(body, /nearby makers may be missing/);
+    else {
+      assert.match(body, /search covers up to/);
+      assert.match(body, /nearby makers may be missing/);
+    }
+  }
+});

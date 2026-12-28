@@ -369,7 +369,9 @@ export default async function SellerOrderDetailPage({
       ) : order.reviewNeeded && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {status === "PENDING" || status === "READY_FOR_PICKUP"
-            ? "This order needs staff review before fulfillment. Contact support before shipping."
+            ? suppressActiveFulfillment
+              ? `Refund recorded. Do not ${isPickup ? "hand over" : "ship"} this order. Contact support about the staff review.`
+              : `This order needs staff review before fulfillment. Contact support before ${isPickup ? "handoff" : "shipping"}.`
             : "This order needs staff review. Grainline staff will contact you if they need anything."}
         </div>
       )}
@@ -712,7 +714,7 @@ export default async function SellerOrderDetailPage({
           <div className="card-section px-4 py-3 text-sm">
             <div className="font-medium text-neutral-800">{pickupUnconfirmed ? "Pickup details" : "Local pickup selected"}</div>
             <div className="text-neutral-700">
-              {pickupUnconfirmed ? (
+              {pickupUnconfirmed || (status === "READY_FOR_PICKUP" && order.buyerId && !canOfferReceiptConfirmation) ? (
                 <><Link href="/support" className="underline">Contact support</Link> to verify pickup before handoff.</>
               ) : order.buyerId
                 ? "Coordinate pickup with the buyer via Messages."

@@ -117,10 +117,20 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
         <section className="rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm">
           <h2 className="font-medium">Check packages for calculated shipping</h2>
           <p className="mt-1">
-            Check the weight and size of one packed item on each active listing or draft.
-            Blank fields use your shop defaults.
+            {filterCounts.active === 0 && filterCounts.draft === 0 ? (
+              "No active listings or drafts to check. You can set the weight and size of one packed item in Shop defaults."
+            ) : filter === "active" && filterCounts.active === 0 ? (
+              <>No active listings to check. <Link href={hrefFor("draft")} prefetch={false} className="underline">Check draft packages</Link></>
+            ) : filter === "draft" && filterCounts.draft === 0 ? (
+              <>No drafts to check. <Link href={hrefFor("active")} prefetch={false} className="underline">Check active listings</Link></>
+            ) : (
+              "Check the weight and size of one packed item on each active listing or draft. Blank fields use your shop defaults."
+            )}
           </p>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+            {listings.length === 0 && filterCounts.all > 0 && (
+              <Link href={hrefFor("all")} prefetch={false} className="underline">See all listings</Link>
+            )}
             <Link href="/dashboard/seller?section=shipping" className="underline">Shop defaults</Link>
             <Link href="/dashboard/listings" className="underline">Finish checking packages</Link>
           </div>
@@ -165,7 +175,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
         </DismissibleBanner>
       )}
 
-      {listings.length === 0 ? (
+      {listings.length === 0 && !reviewingPackages && (
         <div className="card-section p-8 text-neutral-600">
           {filterCounts.all === 0 ? (
             <>Nothing listed yet. An empty bench doesn&apos;t sell much.</>
@@ -173,7 +183,8 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
             <>Nothing here right now. <Link href={hrefFor("all")} className="underline underline-offset-2">See all listings</Link></>
           )}
         </div>
-      ) : (
+      )}
+      {listings.length > 0 && (
         <ul id="workshop-listings-results" tabIndex={-1} aria-label="Your listings" className="card-section divide-y divide-neutral-100 focus:outline-none">
           {listings.map((l) => {
             const restockNotice = listingRestockNotice(l, l._count.stockNotifications);

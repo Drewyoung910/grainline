@@ -32,6 +32,7 @@ function wizard(t, initialStep) {
   };
   const Wizard = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
     react: {
+      useSyncExternalStore: (_, snapshot) => snapshot(),
       useEffect(fn) { effects.push(fn); },
       useRef(initial) { return slots[i++] ??= { current: initial }; },
       useState(initial) {

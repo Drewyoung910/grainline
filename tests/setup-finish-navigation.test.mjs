@@ -48,6 +48,7 @@ function setup({ completed = true, transport = false } = {}) {
   let cursor;
   const Wizard = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
     react: {
+      useSyncExternalStore: (_, snapshot) => snapshot(),
       useEffect() {},
       useRef: current => ({ current }),
       useState(initial) {

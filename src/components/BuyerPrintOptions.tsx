@@ -18,13 +18,13 @@ type Receipt = {
 const sheet = `
   body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; color: #2c1f1a;
     font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
-  header { text-transform: uppercase; letter-spacing: .18em; font-size: .8rem; font-weight: 700; }
+  article header, main header > div { text-transform: uppercase; letter-spacing: .18em; font-size: .8rem; font-weight: 700; }
   h1 { font: 2.25rem/1.2 Georgia, serif; margin: .5rem 0 1rem; }
   p { margin: .4rem 0; }
   section { display: flex; justify-content: space-between; gap: 1rem; padding: .5rem 0;
     border-bottom: 1px solid #ddd5ca; break-inside: avoid; font-variant-numeric: tabular-nums; }
   section > span:last-child { white-space: nowrap; }
-  section:last-child { font-weight: 700; }
+  main > div:last-child section:last-child { font-weight: 700; }
   small { display: block; font-size: .9rem; }
   article { text-align: center; padding: 2rem 1rem; border: 1px solid #9b806b; }
   article h1 { margin-top: 2rem; }
@@ -32,7 +32,16 @@ const sheet = `
   footer { margin: 2rem 0; }
   button { padding: .75rem 1rem; background: #2c1f1a; color: white; font: inherit;
     border: none; border-radius: .5rem; cursor: pointer; }
-  @media print { footer { display: none; } body { margin: 0 auto; padding: 0; } }
+  @media print {
+    footer { display: none; }
+    body { margin: 0 auto; padding: 0; }
+    main { display: table; table-layout: fixed; width: 100%; }
+    main header { display: table-header-group; break-inside: avoid; }
+    main header > * { display: inline-block; margin: 0 1rem .5rem 0; max-width: 100%; }
+    main h1 { font-size: 1.25rem; }
+    section { padding: .375rem 0; }
+    main > div:last-child { break-inside: avoid; }
+  }
 `;
 
 function add(parent: HTMLElement, tag: string, text = "") {
@@ -53,16 +62,19 @@ function giftInsert(body: HTMLElement, pieces: number) {
 
 function buyerReceipt(body: HTMLElement, receipt: Receipt) {
   const main = add(body, "main");
-  add(main, "header", "Grainline");
-  add(main, "h1", "Order receipt");
-  add(main, "p", `Order #${receipt.reference}`);
+  const heading = add(main, "header");
+  add(heading, "div", "Grainline");
+  add(heading, "h1", "Order receipt");
+  add(heading, "p", `Order #${receipt.reference}`);
   // Match the order page in the viewer's time zone, including near midnight.
   const placed = new Date(receipt.placed).toLocaleDateString("en-US", {
     month: "short", day: "numeric", year: "numeric",
   });
-  add(main, "p", `Placed ${placed}`);
+  add(heading, "p", `Placed ${placed}`);
+  const items = add(main, "div");
+  const totals = add(main, "div");
   function row(label: string, amount: string, item?: Receipt["items"][number]) {
-    const line = add(main, "section");
+    const line = add(item ? items : totals, "section");
     const text = add(line, "span", label);
     if (item) {
       add(text, "small", `Maker: ${item.maker}`);

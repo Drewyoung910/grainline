@@ -140,8 +140,7 @@ export default function LabelSection({
         body: JSON.stringify({ rateObjectId }),
       });
       const data = await res.json();
-      // Only the pre-claim quote can report this. Keep this tab locked:
-      // the next POST can buy stored postage without showing a rate picker.
+      // Only this exact pre-claim response confirms an empty quote. Keep the tab locked.
       if (!rateObjectId && res.status === 502 && data?.code === "LABEL_RATES_UNAVAILABLE"
         && data.orderId === orderId && data.error === NO_RATES && Object.keys(data).length === 3) {
         setRatesUnavailable(true);
@@ -244,7 +243,7 @@ export default function LabelSection({
     );
   }
 
-  // --- Default: purchase button ---
+  // --- Default: request rates ---
   return (
     <div className="space-y-1.5">
       <button
@@ -253,7 +252,7 @@ export default function LabelSection({
         disabled={actions.busy}
         className="btn btn-primary btn-sm"
       >
-        {loading ? "Checking label…" : "Purchase Label"}
+        {loading ? "Checking rates…" : "Get label rates"}
       </button>
       <p className="text-xs text-neutral-500">
         {checkoutShipping}. The label price may differ.

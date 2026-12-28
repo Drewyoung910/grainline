@@ -1,9 +1,15 @@
 "use client";
 
 import { useSellerOrderActions } from "@/components/SellerOrderActions";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { readApiErrorMessage } from "@/lib/apiError";
+
+// Keep drafts editable before hydration. Outside a dialog the form's
+// native submit cannot navigate with named fields in the URL.
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
 
 // Posts with fetch so a refusal (an open case or dispute, a bad tracking
 // number) shows here on the order page instead of a raw JSON page.
@@ -15,6 +21,7 @@ export default function FulfillmentActionForm({
   action: "shipped" | "ready_for_pickup";
 }) {
   const router = useRouter();
+  const ready = useSyncExternalStore(subscribe, clientReady, serverReady);
   const actions = useSellerOrderActions();
   const [result, setResult] = useState<"saved" | "unknown" | "conflict" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +36,7 @@ export default function FulfillmentActionForm({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (actions.busy) return;
+    if (!ready || actions.busy) return;
     const form = new FormData(event.currentTarget);
     setError(null);
     if (action === "shipped") {
@@ -92,7 +99,7 @@ export default function FulfillmentActionForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-2">
+    <form method="dialog" onSubmit={handleSubmit} noValidate className="space-y-2">
       {action === "shipped" ? (
         <div className="flex flex-wrap gap-2">
           <select
@@ -126,12 +133,12 @@ export default function FulfillmentActionForm({
             onChange={() => setMissing((current) => (current === "number" ? null : current))}
             className={`rounded-md border bg-white px-3 py-2 text-sm ${missing === "number" ? "border-red-600!" : "border-neutral-200"}`}
           />
-          <button type="submit" className="btn btn-secondary btn-sm" disabled={actions.busy}>
+          <button type="submit" className="btn btn-secondary btn-sm" disabled={!ready || actions.busy}>
             {pending ? "Saving…" : "Mark shipped"}
           </button>
         </div>
       ) : (
-        <button type="submit" className="btn btn-secondary btn-sm" disabled={actions.busy}>
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={!ready || actions.busy}>
           {pending ? "Saving…" : "Mark ready for pickup"}
         </button>
       )}

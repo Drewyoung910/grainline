@@ -138,6 +138,7 @@ export default function BuyNowCheckoutModal({
   } | null>(null);
   const [rollingBackSession, setRollingBackSession] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
+  const [detailsRequest, setDetailsRequest] = useState<number | null>(null);
   const processingId = rollbackNotice?.outcome === "processing" ? rollbackNotice.id : null;
   const [error, setError] = useState<string | { review: "price" | "listing" } | null>(null);
   const review = error !== null && typeof error === "object" ? error.review : null;
@@ -223,6 +224,7 @@ export default function BuyNowCheckoutModal({
       setSessionId(null);
       setResumedEarlierSession(false);
       setCheckingPayment(false);
+      setDetailsRequest(null);
       setSelectedRate(null);
       // Closing may invalidate a request, but it can still create a Session.
       // Do not allow another creation until that request has settled/rolled back.
@@ -363,9 +365,14 @@ export default function BuyNowCheckoutModal({
           throw new Error("Unconfirmed checkout");
         // A completed payment can outlive its lock. An empty lookup or a new
         // form for the same listing must never clear the previous payment.
-        if (processingId && data.completedSessionId !== processingId && data.processingSessionId !== processingId)
-          throw new Error("Previous payment not confirmed");
         const noForm = data.clientSecret === null && data.sessionId === null;
+        if (processingId && data.completedSessionId !== processingId && data.processingSessionId !== processingId) {
+          // Only an explicit empty reply permits a buyer-initiated lookup of
+          // the original session. The receipt page verifies ownership and status.
+          if (noForm && data.completedSessionId === null && data.processingSessionId === null &&
+              data.cancellationSessionId == null) setDetailsRequest(requestId);
+          throw new Error("Previous payment not confirmed");
+        }
         if (noForm && isCheckoutSessionId(data.completedSessionId) && data.processingSessionId === null) {
           completedRef.current = true;
           onCloseRef.current();
@@ -677,8 +684,24 @@ export default function BuyNowCheckoutModal({
                   <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
                   {processingId && (
                     <button type="button" className="btn btn-secondary" disabled={checkingPayment}
-                      onClick={() => setCheckingPayment(true)}>
+                      onClick={() => {
+                        resumeSessionRequestRef.current += 1;
+                        setDetailsRequest(null);
+                        setCheckingPayment(true);
+                      }}>
                       Check payment status
+                    </button>
+                  )}
+                  {isSignedIn && resumeFailed && !checkingPayment && detailsRequest !== null && isCheckoutSessionId(processingId) && (
+                    <button type="button" className="btn btn-secondary"
+                      onClick={() => {
+                        if (!mountedRef.current || !isOpenRef.current || completedRef.current ||
+                            rollbackSessionPromiseRef.current || detailsRequest !== resumeSessionRequestRef.current) return;
+                        resumeSessionRequestRef.current += 1;
+                        onCloseRef.current();
+                        router.replace(`/checkout/success?session_id=${encodeURIComponent(processingId)}`);
+                      }}>
+                      View payment details
                     </button>
                   )}
                   {rollbackNotice.outcome === "unknown" && (
@@ -695,6 +718,7 @@ export default function BuyNowCheckoutModal({
           {/* Step 1: Address */}
           {showSteps && step === "address" && (
             <ShippingAddressForm
+              viewerId={viewerId}
               isSignedIn={isSignedIn}
               initialAddress={shippingAddress}
               onConfirm={handleAddressConfirmed}

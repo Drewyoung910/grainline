@@ -105,7 +105,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = 
   }).default;
   const QueryLink = loadWithStubs("src/components/BrowseQueryLink.tsx", {
     "react/jsx-runtime": jsx, "next/link": { default: "a" },
-    "next/navigation": { useRouter: () => ({ push: (...args) => navigations.push(args) }) },
+    "next/navigation": { useRouter: () => ({ push: (...args) => navigations.push(args) }), useSearchParams: () => searchParams },
     "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => queryContext },
     "@/lib/browsePendingQuery": pendingQueries,
     "@/lib/photoMotion": loadWithStubs("src/lib/photoMotion.ts"),
