@@ -434,7 +434,7 @@ describe("shipping quote state helpers", () => {
 
     assert.match(labelRoute, /isPickupRateObjectId,[\s\S]*isQuoteOnlyRateObjectId,[\s\S]*from "@\/lib\/shippingQuoteState"/);
     assert.match(labelRoute, /!isQuoteOnlyRateObjectId\(value\)/);
-    assert.match(labelRoute, /if \(!selectedRateId\) \{\s*const \{ rates, shipmentId \} = await shippoRatesMultiPiece\(/);
+    assert.match(labelRoute, /if \(!selectedRateId\) \{(?:(?!claimSellerLabelPurchase)[\s\S])*?const \{ rates, shipmentId \} = await shippoRatesMultiPiece\(/);
     assert.doesNotMatch(labelRoute, /preflight\.storedRateUsable/);
     assert.match(labelRoute, /replaceSellerLabelQuote\(\{/);
     assert.match(labelRoute, /to: \{[\s\S]*\.\.\.preflight\.shipTo/);
