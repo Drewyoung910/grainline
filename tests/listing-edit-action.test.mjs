@@ -315,10 +315,11 @@ test("older line endings do not inflate listing counters or the public edit limi
   }
 });
 
-async function loadCreateAction(kind, postSave = null) {
+async function loadCreateAction(kind, postSave = null, copy = null) {
+  const reads = [];
   const events = [];
   const writes = [];
-  const current = { id: "shop", userId: "maker", chargesEnabled: true, vacationMode: false };
+  const current = { id: copy ? "seller-1" : "shop", userId: "maker", chargesEnabled: true, vacationMode: false };
   const calls = { bootstrap: 0, media: 0 };
   const { existingSellerForEdit } = loadWithStubs("src/lib/ensureSeller.ts", {
     "@/lib/userIdentityAccess": { userClerkGate: async (_db, clerk) => ({
@@ -329,7 +330,7 @@ async function loadCreateAction(kind, postSave = null) {
   });
   const Page = loadWithStubs(`src/app/dashboard/listings/${kind}/page.tsx`, {
     "@prisma/client": { ListingStatus },
-    "@clerk/nextjs/server": { auth: async () => ({ userId: current.userId === "maker" ? "clerk" : "clerk-2" }) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: copy?.signedOut ? null : current.userId === "maker" ? "clerk" : "clerk-2" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
     "@/lib/ensureSeller": {
       existingSellerForEdit,
@@ -344,9 +345,16 @@ async function loadCreateAction(kind, postSave = null) {
       startActorConversation: () => ({ conversationId: "thread" }),
       findLatestActorCustomOrderRequest: () => null,
     },
+    "@/lib/listingEditState": editState,
+    "@/components/CharCounter": loadWithStubs("src/components/CharCounter.tsx"),
     "@/lib/listingOwnerAccess": {
+      listingOwnerEditor: async (actor, id) => {
+        reads.push([actor, id]);
+        return copy.source;
+      },
       createListingOwner: async (_userId, input) => {
         writes.push(input);
+        if (copy) return { ...baseListing, id: "new-listing", title: input.title };
         return postSave && postSave.stage !== "not-created" ? baseListing : null;
       },
       listingOwnerAiReviewContext: async () => {
@@ -393,7 +401,10 @@ async function loadCreateAction(kind, postSave = null) {
     "@/lib/foundingMaker": { maybeGrantFoundingMaker: async () => events.push("badge") },
     "@/lib/firstListingEmail": { sendFirstListingCongratsIfFirst: async () => events.push("firstListing") },
     "next/server": { after: () => events.push("followersScheduled") },
-    "next/navigation": { redirect: path => { throw new Error(`redirect:${path}`); } },
+    "next/navigation": {
+      redirect: path => { throw new Error(`redirect:${path}`); },
+      notFound: () => { throw new Error("not found"); },
+    },
     "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
     "@/lib/uploadPersistenceVerification": { verifyFirstPartyMediaUrlPairsForUser: ({ urls }) => {
       calls.media++;
@@ -410,9 +421,9 @@ async function loadCreateAction(kind, postSave = null) {
     "@/lib/sanitize": sanitize,
     "@/lib/categories": { CATEGORY_VALUES: [] },
   }).default;
-  const tree = await Page({ searchParams: Promise.resolve({ conversationId: "thread", buyerId: "buyer" }) });
-  const { action } = findNode(tree, node => typeof node.props?.action === "function").props;
-  return { action, writes, current, calls, events };
+  const tree = await Page({ searchParams: Promise.resolve(copy?.params ?? { conversationId: "thread", buyerId: "buyer" }) });
+  const form = findNode(tree, node => typeof node.props?.action === "function");
+  return { action: form.props.action, writes, current, calls, events, reads, form };
 }
 
 function newListingForm(...intents) {
@@ -420,6 +431,96 @@ function newListingForm(...intents) {
   for (const intent of intents) data.append("saveAsDraft", intent);
   return data;
 }
+
+const savedTextSource = {
+  ...baseListing, status: ListingStatus.ACTIVE, reservedForUserId: null, customOrderConversationId: null,
+  title: "Tall walnut desk", description: "Wax finish\r\nMade by hand", metaDescription: "Handmade desk",
+  listingType: "IN_STOCK", stockQuantity: 11, priceCents: 9567, tags: ["oldtag"],
+  materials: ["oldmaterial"], packagedLengthCm: 61, productWidthIn: 23,
+};
+
+test("the active ordinary editor offers a separate new listing from saved text only", async () => {
+  const tree = await loadEditAction({ listing: savedTextSource, renderOnly: {} });
+  const link = findNode(tree, n => n.props?.href?.startsWith("/dashboard/listings/new?"));
+  assert.ok(link, "missing saved text link");
+  assert.equal(link.props.target, "_blank");
+  assert.equal(link.props.prefetch, false);
+  assert.match(link.props.children, /saved text.*new tab/i);
+  const params = Object.fromEntries(new URL(link.props.href, "https://example.test").searchParams);
+  assert.deepEqual(params, { copyText: savedTextSource.id, fromShop: savedTextSource.sellerId });
+  const source = { ...savedTextSource, photos: [{ url: "source-photo" }], variantGroups: [{ name: "source-option" }] };
+  const copy = await loadCreateAction("new", null, { params, source });
+  assert.equal(copy.calls.bootstrap, 0);
+  assert.equal(copy.calls.media, 0);
+  assert.deepEqual(copy.reads, [["maker", source.id]]);
+  assert.deepEqual(copy.writes, []);
+  const field = name => findNode(copy.form, n => n.props?.name === name);
+  assert.equal(field("title").props.defaultValue, source.title);
+  assert.match(renderToStaticMarkup(field("title")), /value="Tall walnut desk"/);
+  assert.match(renderToStaticMarkup(field("description")), /Wax finish\nMade by hand/);
+  assert.equal(field("description").props.defaultValue, "Wax finish\nMade by hand");
+  assert.equal(field("metaDescription").props.defaultValue, source.metaDescription);
+  for (const name of ["price", "materials", "productWidthIn"]) assert.equal(field(name).props.defaultValue, undefined);
+  assert.doesNotMatch(JSON.stringify(copy.form.props.children), /source-photo|source-option|9567|oldtag|oldmaterial/);
+  const blank = await loadCreateAction("new", null, { params: {} });
+  const another = await loadCreateAction("new", null, {
+    params: { ...params, copyText: "two" }, source: { ...source, id: "two" },
+  });
+  assert.equal(new Set([copy.form.key, blank.form.key, another.form.key]).size, 3);
+  assert.equal(findNode(blank.form, n => n.props?.name === "title").props.defaultValue, undefined);
+  assert.deepEqual(blank.reads, []);
+  const form = newListingForm("true");
+  form.set("title", "Edited walnut desk");
+  form.set("description", field("description").props.defaultValue);
+  form.delete("imageUrls");
+  assert.match((await copy.action(null, form)).error, /photo/i);
+  assert.deepEqual(copy.writes, []);
+  form.set("imageUrlsJson", JSON.stringify(["fresh-photo"]));
+  form.set("imageOriginalUrlsJson", JSON.stringify(["fresh-photo"]));
+  form.set("imageAltTextsJson", JSON.stringify(["New desk"]));
+  await assert.rejects(copy.action(null, form), /^Error: redirect:\/listing\/new-listing\?preview=1$/);
+  assert.deepEqual(copy.events, []);
+  assert.equal(copy.writes.length, 1);
+  const [draft] = copy.writes;
+  assert.equal(draft.status, "DRAFT");
+  assert.equal(draft.isPrivate, false);
+  assert.equal(draft.reservedForUserId, null);
+  assert.equal(draft.customOrderConversationId, null);
+  assert.equal(draft.title, "Edited walnut desk");
+  assert.equal(draft.description, "Wax finish\nMade by hand");
+  assert.deepEqual(draft.photos.map(p => p.url), ["fresh-photo"]);
+  assert.deepEqual(draft.variantGroups, []);
+  assert.equal(draft.stockQuantity, null);
+  assert.equal(draft.priceCents, 10000);
+  Object.assign(another.current, { id: "other-shop", userId: "other" });
+  assert.match((await another.action(null, form)).error, /shop changed/i);
+  assert.deepEqual(another.writes, []);
+});
+
+test("a text copy cannot open from an unavailable, private or mismatched source", async () => {
+  const params = { copyText: savedTextSource.id, fromShop: savedTextSource.sellerId };
+  const attempt = (source, input = params) => loadCreateAction("new", null, { params: input, source });
+  for (const delta of [
+    { isPrivate: true }, { reservedForUserId: "buyer" }, { customOrderConversationId: "thread" },
+    { status: "DRAFT" }, { status: "HIDDEN" }, { status: "SOLD_OUT" }, { status: "REJECTED" },
+    { status: "SOLD" }, { status: "PENDING_REVIEW" },
+    { title: "x".repeat(101) }, { description: "x".repeat(2001) }, { metaDescription: "x".repeat(161) },
+  ]) {
+    const listing = { ...savedTextSource, ...delta };
+    const tree = await loadEditAction({ listing, renderOnly: {} });
+    assert.equal(findNode(tree, n => n.props?.href?.startsWith("/dashboard/listings/new?")), null);
+    await assert.rejects(attempt(listing), /not found/);
+  }
+  for (const delta of [{ archivedAt: new Date() }, { id: "another" }, { sellerId: "other" }]) {
+    await assert.rejects(attempt({ ...savedTextSource, ...delta }), /not found/);
+  }
+  await assert.rejects(attempt(null), /not found/);
+  await assert.rejects(loadCreateAction("new", null, { params, source: savedTextSource, signedOut: true }), /not found/);
+  for (const input of [{ copyText: params.copyText }, { ...params, fromShop: "other" },
+    { ...params, copyText: ["one", "two"] }, { ...params, fromShop: ["shop", "shop"] }]) {
+    await assert.rejects(attempt(savedTextSource, input), /not found/);
+  }
+});
 
 test("custom listing recovery cannot claim a save before the buyer and write are confirmed", async () => {
   const { action, events, writes } = await loadCreateAction("custom", { stage: "not-created" });

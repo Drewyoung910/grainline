@@ -31,6 +31,36 @@ for (const status of ["RETRY_PENDING", "RETRYING", "MANUAL_REVIEW"]) {
   });
 }
 
+test("manual label cost review needs purchase evidence even after a carrier void", () => {
+  for (const labelStatus of ["PURCHASED", "VOIDED"]) {
+    const text = render("MANUAL_REVIEW", { labelStatus });
+    assert.match(text, /Shipping label cost needs manual review/);
+    assert.match(text, /transfer reversal.*exact label purchase/);
+    assert.match(text, /order and amount alone/i);
+    assert.match(text, /Do not start a separate deduction/);
+    assert.doesNotMatch(text, /Mark as Reviewed|Resolve label-cost reconciliation|Retry deduction/);
+  }
+});
+
+for (const [status, description] of [
+  ["RETRY_PENDING", "Grainline has marked the deduction for retry"],
+  ["RETRYING", "The deduction is marked in progress"],
+]) {
+  test(`label cost ${status} is distinct from manual review`, () => {
+    const text = render(status);
+    assert.ok(text.includes(description));
+    assert.match(text, /Do not start a separate deduction/);
+    assert.doesNotMatch(text, /needs manual review|Mark as Reviewed|Record Label Voided/);
+  });
+}
+
+test("no manual resolution advice follows from an unrelated or absent review", () => {
+  for (const status of [null, "REVERSED", "NOT_REQUIRED", "UNKNOWN"]) {
+    assert.doesNotMatch(render(status), /exact label purchase|Do not start a separate deduction/);
+  }
+  assert.doesNotMatch(render("MANUAL_REVIEW", { reviewNeeded: false }), /exact label purchase/);
+});
+
 test("ordinary review keeps its own controls and respects the refund permission", () => {
   for (const status of [null, "REVERSED"]) {
     const text = render(status, { refundClaimState: "pending" });

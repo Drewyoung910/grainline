@@ -691,8 +691,14 @@ export default async function SellerOrderDetailPage({
             <span className="text-neutral-800">Order total</span>
             <span className="text-base font-semibold">{fmtMoney(orderTotal, currency)}</span>
           </div>
-          {makerFee && !hasRefund && (
+          {makerFee && !hasRefund ? (
             <SellerOrderFees {...makerFee} beforeFeesCents={orderTotal - tax} taxCents={tax} currency={currency} />
+          ) : order.paidAt && (
+            <p className="text-xs text-neutral-600">
+              Your payout may differ from this total because of taxes, fees, refunds or disputes.
+              {order.fulfillmentMethod === "SHIPPING" && status !== "READY_FOR_PICKUP" && status !== "PICKED_UP"
+                && " Postage may differ from the delivery price shown here."}
+            </p>
           )}
           {hasRefund && (refundCents != null || conflict) && (
             <>

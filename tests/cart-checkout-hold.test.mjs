@@ -83,7 +83,7 @@ test("an open session is a hold; a finished one is not", () => {
   assert.match(cartPage, /Cancel this checkout before changing gift options\./);
   assert.match(
     cartPage,
-    /Gift options can't be changed while payment is processing\. Check payment status first\./,
+    /heldCheckout\.unverified \|\| heldCheckout\.processing\s*\? "Check payment status before changing gift options\."/,
   );
   const giftNote = readFileSync("src/components/GiftNoteSection.tsx", "utf8");
   assert.equal(giftNote.match(/disabled=\{disabled\}/g)?.length, 3);
@@ -945,6 +945,7 @@ function runFailedRollbackRecovery(rollback, attemptedSecrets) {
   const calls = [];
   let completed = new Set();
   const scope = {
+    setError: (...args) => calls.push(["error", ...args]),
     setCompletedSessionIds: (update) => {
       completed = typeof update === "function" ? update(completed) : update;
       calls.push(["completed", [...completed]]);
@@ -1065,6 +1066,8 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
     secrets.slice(0, 1),
   );
   assert.equal(open.result, "payment");
+  assert.deepEqual(open.calls.filter(([kind]) => kind === "error"), [["error", null, "opened"]]);
+  assert.equal(processing.calls.some(([kind]) => kind === "error"), false);
   assert.deepEqual(
     open.calls.find(([kind]) => kind === "secrets"),
     ["secrets", secrets.slice(0, 1)],

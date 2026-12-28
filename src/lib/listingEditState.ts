@@ -1,5 +1,6 @@
 import { ListingStatus } from "@prisma/client";
-import { sanitizeText, truncateText } from "./sanitize.ts";
+import type { ListingOwnerEditorState } from "./listingOwnerAccess";
+import { normalizeFormLineBreaks, sanitizeText, truncateText } from "./sanitize.ts";
 
 const STAFF_REMOVAL_REJECTION_REASON = "Removed by Grainline staff.";
 
@@ -9,6 +10,21 @@ export type EditableListingState = {
   archivedAt?: Date | string | null;
   rejectionReason?: string | null;
 };
+
+// Only seed text that fits the ordinary new form. Never clip an older listing.
+export function savedListingText(listing: ListingOwnerEditorState) {
+  if (
+    listing.status !== ListingStatus.ACTIVE || listing.archivedAt !== null ||
+    listing.isPrivate !== false || listing.reservedForUserId !== null || listing.customOrderConversationId !== null
+  ) return null;
+  const title = listing.title;
+  const description = normalizeFormLineBreaks(listing.description);
+  const metaDescription = normalizeFormLineBreaks(listing.metaDescription ?? "");
+  if (/[\r\n]/.test(title) || title.length > 100 || description.length > 2000 || metaDescription.length > 160) {
+    return null;
+  }
+  return { title, description, metaDescription };
+}
 
 export function listingEditBlockReason(listing: EditableListingState): string | null {
   if (listing.archivedAt) {

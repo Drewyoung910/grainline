@@ -18,7 +18,7 @@ import { ListingStatus, type ListingType } from "@prisma/client";
 import { normalizeFormLineBreaks, sanitizeText, truncateText } from "@/lib/sanitize";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingRestockNotice } from "@/lib/listingActionState";
-import { listingEditBlockReason } from "@/lib/listingEditState";
+import { listingEditBlockReason, savedListingText } from "@/lib/listingEditState";
 import {
   listingDimensions,
   listingCategoryInput,
@@ -770,6 +770,20 @@ export default async function EditListingPage(props: {
   return (
     <main className="max-w-4xl mx-auto p-8">
       <h1 className="font-display page-title mb-6">Edit listing</h1>
+
+      {listing.sellerId === sellerCore.sellerProfileId && savedListingText(listing) && (
+        <p className="mb-4 text-sm">
+          <Link
+            href={`/dashboard/listings/new?copyText=${encodeURIComponent(listing.id)}&fromShop=${encodeURIComponent(listing.sellerId)}`}
+            className="underline underline-offset-4"
+            prefetch={false}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Start a new listing with the saved text (opens in a new tab)
+          </Link>
+        </p>
+      )}
 
       {deliveryNotice}
       {savedFlag === "1" && (

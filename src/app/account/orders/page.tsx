@@ -188,9 +188,10 @@ export default async function AccountOrdersPage({
                         <div className="flex-1 min-w-0">
                           <Link
                             href={publicListingPath(item.listingId, item.title)}
-                            className="text-sm font-medium hover:underline truncate block"
+                            className="block wrap-anywhere text-sm font-medium"
                           >
-                            {item.title}
+                            <span className="underline underline-offset-2">{item.title}</span>{" "}
+                            <span className="block text-xs font-normal text-neutral-600">{item.sellerName}</span>
                           </Link>
                           <p className="text-xs text-neutral-500 mt-0.5">
                             Qty {item.quantity} ·{" "}
