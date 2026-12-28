@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import type { MakerBalanceClaim, MakerBalanceStore } from "@/lib/makerBalanceCollection";
 import type { MakerBalance, MakerBalanceCursor, StaffMakerBalance } from "@/lib/makerBalanceState";
 import { isTextWithinCodePointRange } from "@/lib/textLength";
 
@@ -92,4 +93,57 @@ export async function cancelMakerBalance(
   `);
   const result = rows.length === 1 ? rows[0].result : null;
   return result === "CANCELED" || result === "CHANGED" ? result : invalid("result");
+}
+
+async function single(client: Client, query: Prisma.Sql) {
+  const rows = await client.$queryRaw<Array<{ result: unknown }>>(query);
+  return rows.length === 1 ? rows[0].result : invalid("row count");
+}
+
+function positive(value: unknown, label: string) {
+  const amount = cents(value, label);
+  return amount > 0 ? amount : invalid(label);
+}
+
+/** One sale that can pay its maker's debt, with the amount already held. */
+export async function claimMakerBalance(client: Client = prisma): Promise<MakerBalanceClaim | null> {
+  const value = await single(client, Prisma.sql`SELECT public.grainline_maker_balance_collection_claim() AS result`);
+  if (value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) invalid("claim");
+  const row = value as Row;
+  const reservedCents = positive(row.reservedCents, "reserved amount");
+  const savedCents = row.savedCents === null ? null : positive(row.savedCents, "saved amount");
+  if (savedCents !== null && savedCents > reservedCents) invalid("saved amount");
+  return {
+    orderId: id(row.orderId, "order"),
+    generation: positive(row.generation, "generation"),
+    attempts: positive(row.attempts, "attempt count"),
+    transferId: typeof row.transferId === "string" && /^tr_[A-Za-z0-9]{1,200}$/.test(row.transferId) ? row.transferId : invalid("transfer"),
+    currency: currency(row.currency),
+    reservedCents, savedCents,
+  };
+}
+
+export const makerBalanceStore: MakerBalanceStore = {
+  async saveAmount(claim, amount) {
+    return await single(prisma, Prisma.sql`
+      SELECT public.grainline_maker_balance_collection_amount(${claim.orderId}::text,
+        ${claim.generation}::bigint, ${amount}::integer) AS result
+    `) === true;
+  },
+  async finish(claim, outcome, reversalId, error) {
+    const result = await single(prisma, Prisma.sql`
+      SELECT public.grainline_maker_balance_collection_finish(${claim.orderId}::text,
+        ${claim.generation}::bigint, ${outcome}::text, ${reversalId}::text, ${error}::text) AS result
+    `);
+    return result === "TAKEN" || result === "RETRY" || result === "RELEASED" || result === "STALE" ? result : invalid("outcome");
+  },
+};
+
+/** What one of the maker's own sales paid toward their debt. */
+export async function makerBalancePaidByOrder(actorUserId: string, orderId: string, client: Client = prisma) {
+  const paid = cents(await single(client, Prisma.sql`
+    SELECT public.grainline_maker_balance_order_paid(${actorUserId}::text, ${orderId}::text) AS result
+  `), "order payment");
+  return paid >= 0 ? paid : invalid("order payment");
 }

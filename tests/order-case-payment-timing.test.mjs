@@ -52,6 +52,7 @@ async function render(role, amountCents, status, { messages = [], resolvedAt, is
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({}) },
     "@/lib/orderParticipantDetailAuthority": { readBuyerOrderDetail: readOrder, readSellerOrderDetail: readOrder },
     "@/lib/makerFeeAuthority": { sellerMakerFee: async () => null },
+    "@/lib/makerBalanceAuthority": { makerBalancePaidByOrder: async () => 0, makerBalanceOwed: async () => ({ owedCents: 0, currency: "usd" }) },
     "@/lib/orderPaymentEventReadAuthority": { buyerRefundOutcomes: readPayment, sellerRefundOutcomes: readPayment },
     "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: readCase },
     "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages, isHistoricalPage }) },

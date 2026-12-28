@@ -4,6 +4,8 @@ import { verifyCronRequest } from "@/lib/cronAuth";
 import { withSentryCronMonitor } from "@/lib/cronMonitor";
 import { beginCronRun, completeCronRun, failCronRun, skippedCronRunResponse } from "@/lib/cronRun";
 import { HTTP_STATUS } from "@/lib/httpStatus";
+import { claimMakerBalance, makerBalanceStore } from "@/lib/makerBalanceAuthority";
+import { collectMakerBalance, type MakerBalanceStripeClient } from "@/lib/makerBalanceCollection";
 import { claimMakerFee, makerFeeStore } from "@/lib/makerFeeAuthority";
 import { settleMakerFee, type MakerFeeStripeClient } from "@/lib/makerFeeProvider";
 import { stripe } from "@/lib/stripe";
@@ -11,11 +13,35 @@ import { stripe } from "@/lib/stripe";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const RUN_BUDGET_MS = 30_000;
+// Both steps share one clock. The last claim can still need about 20 seconds.
+const FEES_UNTIL_MS = 25_000;
+const BALANCES_UNTIL_MS = 38_000;
 const MAX_ORDERS = 25;
 
-async function collectMakerFees() {
-  const deadline = Date.now() + RUN_BUDGET_MS;
+// Older debts, paid from sales whose own fees are settled.
+async function collectMakerBalances(deadline: number) {
+  const result = { scanned: 0, taken: 0, released: 0, failed: 0, other: 0 };
+  while (result.scanned < MAX_ORDERS && Date.now() < deadline) {
+    const claim = await claimMakerBalance();
+    if (!claim) break;
+    result.scanned += 1;
+    const { outcome, failure } = await collectMakerBalance(claim, stripe as unknown as MakerBalanceStripeClient, makerBalanceStore);
+    if (outcome === "TAKEN") result.taken += 1;
+    else if (outcome === "RELEASED") result.released += 1;
+    else if (outcome === "RETRY") result.failed += 1;
+    else result.other += 1;
+    if (failure) {
+      Sentry.captureMessage("Maker debt was not collected", {
+        level: "warning",
+        tags: { source: "cron_maker_balances" },
+        extra: { orderId: claim.orderId, attempts: claim.attempts, outcome, errorName: failure instanceof Error ? failure.name : null },
+      });
+    }
+  }
+  return result;
+}
+
+async function collectMakerFees(deadline: number) {
   const result = { ok: true, scanned: 0, taken: 0, failed: 0, manualReview: 0, other: 0 };
   // Claim one at a time so a slow Stripe call never strands a batch.
   while (result.scanned < MAX_ORDERS && Date.now() < deadline) {
@@ -44,11 +70,15 @@ export async function GET(request: NextRequest) {
   }
 
   return withSentryCronMonitor("maker-fees", { value: "*/10 * * * *", maxRuntimeMinutes: 1 }, async () => {
+    const startedAt = Date.now();
     const cronRun = await beginCronRun("maker-fees", new Date().toISOString().slice(0, 15));
     if (!cronRun.acquired) return NextResponse.json(skippedCronRunResponse(cronRun));
 
     try {
-      const result = await collectMakerFees();
+      const fees = await collectMakerFees(startedAt + FEES_UNTIL_MS);
+      const balances = await collectMakerBalances(startedAt + BALANCES_UNTIL_MS);
+      // Health checks read the top-level failure count.
+      const result = { ...fees, failed: fees.failed + balances.failed, balances };
       await completeCronRun(cronRun, result);
       return NextResponse.json(result);
     } catch (error) {

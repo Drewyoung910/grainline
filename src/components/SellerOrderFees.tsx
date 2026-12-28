@@ -1,9 +1,10 @@
+import Link from "next/link";
 import type { SellerMakerFee } from "@/lib/makerFeeAuthority";
 import { formatCurrencyCents } from "@/lib/money";
 
 /** What the maker keeps from one order, and where the rest went. */
-export default function SellerOrderFees({ fee, beforeFeesCents, taxCents, currency }: {
-  fee: SellerMakerFee; beforeFeesCents: number; taxCents: number; currency: string;
+export default function SellerOrderFees({ fee, balancePaidCents, beforeFeesCents, taxCents, currency }: {
+  fee: SellerMakerFee; balancePaidCents: number; beforeFeesCents: number; taxCents: number; currency: string;
 }) {
   if (fee.status === "SKIPPED") return null;
   const taken = fee.status === "TAKEN" && fee.cardFeeCents !== null && fee.taxFeeCents !== null;
@@ -12,6 +13,7 @@ export default function SellerOrderFees({ fee, beforeFeesCents, taxCents, curren
     rows.push(["Card processing", fee.cardFeeCents!]);
     if (fee.taxFeeCents! > 0) rows.push(["Sales tax calculation", fee.taxFeeCents!]);
   }
+  if (balancePaidCents > 0) rows.push(["Toward what you owe", balancePaidCents]);
   const received = beforeFeesCents - rows.reduce((sum, [, cents]) => sum + cents, 0);
 
   return (
@@ -34,6 +36,12 @@ export default function SellerOrderFees({ fee, beforeFeesCents, taxCents, curren
       </div>
       {fee.status === "PENDING" && (
         <p className="text-xs text-neutral-500">Stripe&apos;s card and tax costs will appear here soon.</p>
+      )}
+      {balancePaidCents > 0 && (
+        <p className="text-xs text-neutral-600">
+          Part of this sale paid down <Link href="/dashboard/balance" prefetch={false} className="underline">what you owe</Link>.
+          Please still ship it on time.
+        </p>
       )}
       <p className="text-xs text-neutral-500">Shipping labels bought here are deducted separately.</p>
     </div>

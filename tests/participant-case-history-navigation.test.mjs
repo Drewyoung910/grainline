@@ -45,6 +45,7 @@ for (const role of ["buyer", "seller"]) {
       "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({}) },
       "@/lib/orderParticipantDetailAuthority": { readBuyerOrderDetail: async () => order, readSellerOrderDetail: async () => order },
       "@/lib/makerFeeAuthority": { sellerMakerFee: async () => null },
+      "@/lib/makerBalanceAuthority": { makerBalancePaidByOrder: async () => 0, makerBalanceOwed: async () => ({ owedCents: 0, currency: "usd" }) },
       "@/lib/orderPaymentEventReadAuthority": { buyerRefundOutcomes: async () => new Map(), sellerRefundOutcomes: async () => new Map() },
       "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => ({ id: "case", status: "IN_DISCUSSION" }) },
       "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ status: "IN_DISCUSSION" }) },
