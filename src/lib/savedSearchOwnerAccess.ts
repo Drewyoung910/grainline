@@ -100,8 +100,10 @@ export async function listOwnerSavedSearches(
   const normalizedUserId = normalizeDbUserContextUserId(userId);
   const takeValue = typeof take === "number" ? take : null;
   const searchIdValue = typeof searchId === "string" ? searchId : null;
+  // Pin the prepared result shape when the RPC gains another output column.
   const rows = await db.$queryRaw<unknown[]>`
-    SELECT *
+    SELECT id, "userId", query, category, "minPrice", "maxPrice", tags, "notifyEmail",
+           "createdAt", "listingType", "shipsWithinDays", "minRating", lat, lng, "radiusMiles", sort
       FROM public.grainline_saved_search_list(
         ${normalizedUserId}::text,
         ${takeValue}::integer,

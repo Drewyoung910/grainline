@@ -78,6 +78,29 @@ describe("SavedSearch owner RPC access", () => {
     assert.deepEqual(db.calls[0].values, ["user_a", 20, "search_a"]);
   });
 
+  it("keeps the 16-column result shape for ordinary and canary reads", async () => {
+    const row = savedSearchRow({ futureColumn: "unrequested" });
+    const db = rawQueryClient([[row], [row]]);
+    assert.deepEqual(await listOwnerSavedSearches("user_a", db.client), [savedSearchRow()]);
+    assert.deepEqual(await inspectOwnerSavedSearchCanary("user_a", "search_a", db.client), {
+      exactMatch: true,
+      matchCount: 1,
+    });
+
+    assert.deepEqual(db.calls.map(call => call.values), [
+      ["user_a", null, null],
+      ["user_a", 2, "search_a"],
+    ]);
+    for (const call of db.calls) {
+      const fields = call.sql.match(/^\s*SELECT\s+(.+?)\s+FROM public\.grainline_saved_search_list\(/s);
+      assert.ok(fields);
+      assert.deepEqual(fields[1].split(",").map(field => field.trim()), [
+        "id", '"userId"', "query", "category", '"minPrice"', '"maxPrice"', "tags", '"notifyEmail"',
+        '"createdAt"', '"listingType"', '"shipsWithinDays"', '"minRating"', "lat", "lng", '"radiusMiles"', "sort",
+      ]);
+    }
+  });
+
   it("passes SQL nulls when the optional list filters are omitted", async () => {
     const db = rawQueryClient([[]]);
 
