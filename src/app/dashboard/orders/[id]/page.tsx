@@ -348,6 +348,12 @@ export default async function BuyerOrderDetailPage({
   const estimateOutlastsWindow = isTerminal && order.estimatedDeliveryDate != null
     && caseWindowClosedAt != null && order.estimatedDeliveryDate >= caseWindowClosedAt;
   const canShowCaseTiming = order.paidAt != null && order.sellerRefundState === "NONE" && !hasRefund;
+  const lateShipmentHelp = canShowCaseTiming && !activeCase && estimateHasPassed
+    && !fulfillmentStopped && !reviewedPendingLabel
+    && order.fulfillmentStatus === "PENDING" && order.fulfillmentMethod === "SHIPPING"
+    && !order.shippedAt && !order.deliveredAt
+    ? { id: "order-help", tabIndex: -1 }
+    : undefined;
   // The buyer projection masks the pending-order exemption while a label blocks filing.
   const needsCaseHelp = canShowCaseTiming && (order.caseOpenLabelBlocked ||
     (!caseWindowClosed && (estimateOutlastsWindow || (status === "PENDING" && !order.estimatedDeliveryDate))));
@@ -390,6 +396,11 @@ export default async function BuyerOrderDetailPage({
           </>
         ) : pendingMakerUnavailable ? (
           "The maker is unavailable for messages. Contact support for help with this order."
+        ) : lateShipmentHelp ? (
+          <>
+            The delivery estimate has passed. This order hasn’t been marked as shipped.{" "}
+            <a href={`#${lateShipmentHelp.id}`} className="underline hover:text-neutral-900">Get help with this order</a>.
+          </>
         ) : (
           <>
             {status === "PENDING" && "It's in the workshop. Your maker is on it."}
@@ -899,7 +910,7 @@ export default async function BuyerOrderDetailPage({
           )}
         </section>
       ) : canOpenCase ? (
-        <section className="space-y-2">
+        <section {...lateShipmentHelp} className="scroll-mt-28 space-y-2">
           {caseWindowClosedAt && !deauthorizedPendingCaseAccess && (
             <p className="text-sm text-neutral-700">
               Submit your case by <LocalDate date={caseWindowClosedAt} precise />.
@@ -908,7 +919,7 @@ export default async function BuyerOrderDetailPage({
           <OpenCaseForm key={order.id} orderId={order.id} allowNotReceived={!isTerminal} />
         </section>
       ) : needsCaseHelp ? (
-        <div className="space-y-1 rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">
+        <div {...lateShipmentHelp} className="scroll-mt-28 space-y-1 rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">
           <p>
             {order.caseOpenLabelBlocked
               ? "The shipping status prevents opening a case here right now."
@@ -923,7 +934,7 @@ export default async function BuyerOrderDetailPage({
           <p>A support request does not open a case or extend the deadline.</p>
         </div>
       ) : canShowCaseTiming && caseWindowClosed && caseWindowClosedAt ? (
-        <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
+        <div {...lateShipmentHelp} className="scroll-mt-28 rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
           The case window for this order closed on <LocalDate date={caseWindowClosedAt} precise />.{" "}
           <Link href="/support" className="underline hover:text-neutral-900">Contact support</Link> if you still need help.
         </div>

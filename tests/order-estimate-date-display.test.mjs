@@ -735,6 +735,52 @@ test("non-purchased terminal labels still do not offer purchase", () => {
   assert.equal(labelHtml(null, false, null, "DELIVERED"), "");
 });
 
+test("buyer late shipment help points to the existing Case, label or closed-window guidance", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null });
+  const render = async changes => {
+    const { html, timelineHtml } = await detail("buyer", { ...pending, ...changes });
+    assert.match(timelineHtml, /Original estimate:/);
+    assert.doesNotMatch(html, /Your maker is on it/);
+    assert.match(html, /The delivery estimate has passed.*marked as shipped.*href="#order-help"/);
+    assert.equal((html.match(/id="order-help"/g) ?? []).length, 1);
+    return html.slice(html.indexOf('id="order-help"'));
+  };
+  const ordinary = await render({ sellerUserId: "returning-maker" });
+  assert.match(ordinary, /Submit your case by .*Open case fixture/);
+  assert.match(ordinary, /href="\/messages\/pair%3Atest\?workspace=account"/);
+  const blocked = await render({ caseOpenLabelBlocked: true });
+  assert.match(blocked, /shipping status prevents.*href="\/support".*does not open a case/);
+  assert.doesNotMatch(blocked, /Open case fixture/);
+  t.mock.timers.setTime(Date.parse("2026-12-10T12:00:00.001Z"));
+  const expired = await render({});
+  assert.match(expired, /case window for this order closed.*href="\/support"/);
+  assert.match(expired, /href="\/messages\/new\?to=maker&amp;workspace=account"/);
+  assert.doesNotMatch(expired, /Open case fixture/);
+});
+
+test("buyer late shipment notice respects the existing UTC forecast and stronger order states", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-10T23:59:59Z") });
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null });
+  const render = async (changes, thread = null) => (await detail("buyer", { ...pending, ...changes }, null, null, thread)).html;
+  const sameDay = await render({});
+  assert.match(sameDay, /Your maker is on it.*Open case fixture/);
+  assert.doesNotMatch(sameDay, /href="#order-help"/);
+  t.mock.timers.setTime(Date.parse("2026-11-11T00:00:00Z"));
+  assert.match(await render({}), /href="#order-help"/);
+  for (const change of [
+    { fulfillmentStatus: null }, { fulfillmentMethod: "PICKUP" }, { fulfillmentMethod: null }, { estimatedDeliveryDate: null },
+    { paidAt: null }, { shippedAt: new Date("2026-11-06") }, { deliveredAt: new Date("2026-11-09") },
+    { sellerRefundState: "PROCESSING" }, { sellerUserId: null }, { deauthorizedCaseAccess: true },
+    { caseOpenLabelBlocked: true, reviewNeeded: true },
+  ]) {
+    assert.doesNotMatch(await render(change), /(?:href="#|id=")order-help"|The delivery estimate has passed/);
+  }
+  const existing = await render({}, { id: "case", status: "OPEN", reason: "OTHER" });
+  assert.match(existing, /This order has an open case.*id="case-thread"/);
+  assert.doesNotMatch(existing, /Open case fixture|href="#order-help"/);
+});
+
 test("Message maker opens the existing conversation in the buyer's Account", async () => {
   const { html } = await detail("buyer", order({ sellerUserId: "returning-maker" }));
   assert.match(html, /href="\/messages\/pair%3Atest\?workspace=account"[^>]*>Message maker/);
