@@ -3492,6 +3492,45 @@ function resumedShop() {
   });
 }
 
+for (const status of [503, 429]) {
+  for (const refreshFirst of [false, true]) {
+    test("a confirmed payment survives a background cart error " + status + ", refresh first = " + refreshFirst, async t => {
+      const channel = { close() {} };
+      const f = await cartPayment(t, ["a"], [], () => assert.fail("no new checkout"), undefined, "buyer", resumedShop, channel);
+      f.changeStep("");
+      f.view();
+      await flush();
+      f.view();
+      const read = deferred(), resume = deferred();
+      f.fetchMock.mock.mockImplementationOnce(() => read.promise);
+      channel.onmessage({ data: { type: "cart:updated" } });
+      await flush();
+      f.fetchMock.mock.mockImplementationOnce(() => resume.promise);
+      f.button("Continue to payment").onClick();
+      const unavailable = () => read.resolve(response({ error: "Cart not available" }, status));
+      const confirm = () => resume.resolve(resumedShop());
+      (refreshFirst ? unavailable : confirm)();
+      await flush();
+      assert.equal(f.panel(), undefined);
+      (refreshFirst ? confirm : unavailable)();
+      await flush();
+      f.changeStep("payment");
+      assert.equal(f.panel()?.clientSecret, "cs_a_secret_mock");
+      assert.equal(f.button("Check cart again"), undefined);
+      assert.deepEqual(f.fetchMock.mock.calls.slice(-2).map(({ arguments: [path, init] }) =>
+        [path, init.method ?? "GET", init.headers["X-Checkout-Viewer"]]), [
+        ["/api/cart", "GET", "buyer"],
+        ["/api/cart/checkout/resume", "GET", "buyer"],
+      ]);
+      assert.equal(f.fetchMock.mock.calls.length, 4);
+      const form = f.panel();
+      form.onComplete();
+      form.onComplete();
+      assert.deepEqual(f.paths, ["/cart?step=payment", "/checkout/success?session_id=cs_a&session_ids=cs_a"]);
+    });
+  }
+}
+
 for (const exit of ["retry", "back"]) {
   test("cart recovery: an overdue cross-tab read offers a safe " + exit, async t => {
     const timeouts = [];
