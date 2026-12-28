@@ -78,14 +78,14 @@ export default async function AccountSavedSearchesPage() {
                       href={href}
                       className="btn btn-secondary btn-sm"
                     >
-                      Browse
+                      Browse<span className="sr-only"> {savedSearchLabel(search)}</span>
                     </Link>
                     <InlineActionButton
                       action={deleteSavedSearch.bind(null, search.id)}
                       className="btn btn-danger btn-sm"
                       pendingLabel="Deleting…"
                     >
-                      Delete
+                      Delete<span className="sr-only"> {savedSearchLabel(search)}</span>
                     </InlineActionButton>
                   </div>
                 </div>
