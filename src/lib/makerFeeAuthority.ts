@@ -35,6 +35,7 @@ function parseClaim(value: unknown): MakerFeeClaim | null {
       cardFeeCents: whole(row.cardFeeCents, "card cost", 1),
       taxFeeCents: whole(row.taxFeeCents, "tax cost", 0),
     },
+    refunded: row.refunded === true,
     savedAgeMs: row.cardFeeCents === null ? null : whole(row.quoteAgeMs, "saved age", 0),
   };
 }
@@ -67,7 +68,7 @@ export const makerFeeStore: MakerFeeStore = {
 };
 
 export type SellerMakerFee = {
-  status: "PENDING" | "TAKEN" | "SKIPPED" | "NOT_APPLICABLE" | "MANUAL_REVIEW";
+  status: "PENDING" | "TAKEN" | "OWED" | "SKIPPED" | "NOT_APPLICABLE" | "MANUAL_REVIEW";
   platformFeeCents: number;
   cardFeeCents: number | null;
   taxFeeCents: number | null;
@@ -82,7 +83,7 @@ export async function sellerMakerFee(actorUserId: string, orderId: string): Prom
   const row = rows[0];
   if (!row) return null;
   const status = row.status === "PROCESSING" ? "PENDING" : row.status;
-  if (status !== "PENDING" && status !== "TAKEN" && status !== "SKIPPED"
+  if (status !== "PENDING" && status !== "TAKEN" && status !== "OWED" && status !== "SKIPPED"
     && status !== "NOT_APPLICABLE" && status !== "MANUAL_REVIEW") throw new TypeError("Maker fee status is invalid");
   return {
     status,

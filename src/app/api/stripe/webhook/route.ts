@@ -41,6 +41,8 @@ import {
 } from "@/lib/checkoutStockRestore";
 import { requireUnpaidExpiry } from "@/lib/checkoutStockReservationRepairState";
 import { isCheckoutSessionId } from "@/lib/checkoutSessionHandle";
+import { makerBalancePaymentStore } from "@/lib/makerBalanceAuthority";
+import { MAKER_BALANCE_PAYMENT_KEY, settleMakerBalancePayment } from "@/lib/makerBalancePayment";
 import { releaseBlockedCheckoutLegacyRefundLock } from "@/lib/orderLegacyRefundLockAuthority";
 import { stripeWebhookCreatedSeconds } from "@/lib/stripeConnectV2";
 import { processStripePayoutFailedEvent } from "@/lib/stripePayoutWebhook";
@@ -526,6 +528,19 @@ export async function POST(req: Request) {
   type CheckoutLineItem = CheckoutStockRestoreLineItem;
 
   try {
+    // A maker paying what they owe. Not a sale: no order, stock or transfer.
+    if (event.type === "checkout.session.completed" || event.type === "checkout.session.expired") {
+      const session = event.data.object as Stripe.Checkout.Session;
+      if (session.metadata && MAKER_BALANCE_PAYMENT_KEY in session.metadata) {
+        return await processIdempotentEvent(async () => {
+          if (!await settleMakerBalancePayment(session, makerBalancePaymentStore)) {
+            throw new Error("A finished balance payment is still unpaid.");
+          }
+          return NextResponse.json({ ok: true });
+        });
+      }
+    }
+
     if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
       type StripeSession = {
         id: string;

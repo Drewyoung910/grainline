@@ -97,6 +97,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
       readSellerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
     },
     "@/lib/makerFeeAuthority": { sellerMakerFee: async () => null },
+    "@/lib/makerBalanceAuthority": { makerBalancePaidByOrder: async () => 0, makerBalanceOwed: async () => ({ owedCents: 0, currency: "usd" }) },
     "@/lib/orderPaymentEventReadAuthority": {
       buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
       sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),

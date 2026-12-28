@@ -31,6 +31,7 @@ async function sale(buyerId) {
         currency: "usd", sellerRefundState: "NONE", fulfillmentStatus: "SHIPPED", fulfillmentMethod: "SHIPPING" };
     } },
     "@/lib/makerFeeAuthority": { sellerMakerFee: async () => null },
+    "@/lib/makerBalanceAuthority": { makerBalancePaidByOrder: async () => 0, makerBalanceOwed: async () => ({ owedCents: 0, currency: "usd" }) },
     "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: () => new Map() },
     "@/lib/orderPaymentPresentation": payment, "@/lib/orderTotals": totals, "@/lib/money": money,
   }).default;

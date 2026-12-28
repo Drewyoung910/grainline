@@ -1,4 +1,5 @@
 const ALLOWED_STRIPE_REDIRECT_HOSTS = new Set([
+  "checkout.stripe.com",
   "connect.stripe.com",
   "dashboard.stripe.com",
 ]);

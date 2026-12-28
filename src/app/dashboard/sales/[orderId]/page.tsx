@@ -20,6 +20,7 @@ import CopyReference from "@/components/CopyReference";
 import SellerRefundPanel from "@/components/SellerRefundPanel";
 import { logServerError } from "@/lib/serverErrorLogger";
 import SellerOrderFees from "@/components/SellerOrderFees";
+import { makerBalancePaidByOrder } from "@/lib/makerBalanceAuthority";
 import { sellerMakerFee } from "@/lib/makerFeeAuthority";
 import { sellerNotesVersion } from "@/lib/orderFulfillmentAuthority";
 import SellerNotesForm from "@/components/SellerNotesForm";
@@ -190,7 +191,9 @@ export default async function SellerOrderDetailPage({
     await sellerRefundOutcomes(me.id, [order.id])
   ).get(order.id) ?? null;
   // The breakdown is extra detail. A failed read must not hide the order.
-  const makerFee = await sellerMakerFee(me.id, order.id).catch((error) => {
+  const makerFee = await Promise.all([
+    sellerMakerFee(me.id, order.id), makerBalancePaidByOrder(me.id, order.id),
+  ]).then(([fee, balancePaidCents]) => fee && { fee, balancePaidCents }).catch((error) => {
     logServerError(error, { source: "seller_order_fees", extra: { orderId: order.id } });
     return null;
   });
@@ -689,7 +692,7 @@ export default async function SellerOrderDetailPage({
             <span className="text-base font-semibold">{fmtMoney(orderTotal, currency)}</span>
           </div>
           {makerFee && !hasRefund ? (
-            <SellerOrderFees fee={makerFee} beforeFeesCents={orderTotal - tax} taxCents={tax} currency={currency} />
+            <SellerOrderFees {...makerFee} beforeFeesCents={orderTotal - tax} taxCents={tax} currency={currency} />
           ) : order.paidAt && (
             <p className="text-xs text-neutral-600">
               Your payout may differ from this total because of taxes, fees, refunds or disputes.

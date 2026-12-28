@@ -12,8 +12,11 @@ export type MakerFeeClaim = MakerFeeSource & {
   savedQuote: MakerFeeQuote | null;
   /** Time since that save, by the database clock. Null until it is saved. */
   savedAgeMs: number | null;
+  /** Refunded before Stripe's fee was taken. Nothing is left to deduct from. */
+  refunded: boolean;
 };
-export type MakerFeeOutcome = "TAKEN" | "RETRY" | "NOT_APPLICABLE" | "SKIPPED" | "MANUAL_REVIEW";
+// OWED means the fee was not taken, so it goes on what the maker owes.
+export type MakerFeeOutcome = "TAKEN" | "OWED" | "RETRY" | "NOT_APPLICABLE" | "SKIPPED" | "MANUAL_REVIEW";
 
 type Options = { timeout: number; maxNetworkRetries: number; idempotencyKey?: string };
 type Reversal = {
@@ -96,12 +99,19 @@ async function takeFee(claim: MakerFeeClaim, stripe: MakerFeeStripeClient, store
   }
 
   const confirmed = quote;
+  if (claim.refunded) {
+    // Stripe keeps its fee on a refund. No money moves here.
+    if (!claim.savedQuote && !await store.saveQuote(claim, confirmed)) {
+      throw new MakerFeeError("Another worker took over this fee.");
+    }
+    return { outcome: "OWED", reversalId: null, error: null };
+  }
   const reversalId = await deductOnce(stripe, claim, {
     amount: confirmed.cardFeeCents + confirmed.taxFeeCents, reason: MAKER_FEE_REVERSAL_REASON, key: "maker-fee",
     save: () => store.saveQuote(claim, confirmed),
   });
   if (reversalId) return { outcome: "TAKEN", reversalId, error: null };
-  return { outcome: "MANUAL_REVIEW", reversalId: null, error: "Stripe shows no fee deduction a day after it was requested." };
+  return { outcome: "OWED", reversalId: null, error: "Stripe shows no fee deduction a day after it was requested." };
 }
 
 /** Takes one claimed fee. Money moves only after the amounts are saved. */
