@@ -444,14 +444,78 @@ test("unreadable older shop updates leave the same page available for retry", as
   assert.ok(f.has("News last"));
 });
 
+test("shop history offers a fresh first page after removal without losing the draft or audience", async t => {
+  const remaining = [...Array.from({ length: 9 }, (_, i) => historyRow(String(i + 1))), historyRow("last")];
+  const pages = [firstHistory(), response({ broadcasts: [], total: 10 }), response({ broadcasts: remaining, total: 10 })];
+  const f = await shopHistory(t, async () => pages.shift());
+  const makers = () => nodes(f.render()).filter(node => node.props?.name === "audience")[1].props;
+  f.form("textarea").onChange({ target: { value: "Unsent draft" } });
+  makers().onChange();
+  assert.ok(f.has("News 0"));
+  await f.click("Show older updates");
+  assert.equal(f.has("News 0"), false);
+  assert.match(f.alerts().join(" "), /past updates may have changed/i);
+  assert.equal(f.requests.length, 2);
+  await f.click("Retry history");
+  assert.deepEqual(f.alerts(), []);
+  assert.ok(!f.has("News 0") && f.has("News last") && !f.has("Show older updates"));
+  assert.equal(f.form("textarea").value, "Unsent draft");
+  assert.equal(makers().checked, true);
+  assert.deepEqual(f.requests.map(r => r.url), ["/api/seller/broadcast", "/api/seller/broadcast?page=2", "/api/seller/broadcast"]);
+  assert.ok(f.requests.every(r => (r.method ?? "GET") === "GET" && r.headers[renderedAccount.RENDERED_ACCOUNT_HEADER] === "maker"));
+});
+
+test("shop history can become empty after removal without claiming an update was never sent", async t => {
+  const pages = [firstHistory(), response({ broadcasts: [], total: 0 }), response({ broadcasts: [], total: 0 })];
+  const f = await shopHistory(t, async () => pages.shift(), "Paused");
+  await f.click("Show older updates");
+  await f.click("Retry history");
+  assert.equal(f.form("form"), undefined);
+  assert.ok(f.has("No past updates to show."));
+  assert.ok(!f.has("No updates sent yet.") && !f.has("News 0"));
+  assert.equal(f.requests.length, 3);
+});
+
+test("shop history rejects a removed row racing the first page count", async t => {
+  const pages = [response({ broadcasts: [historyRow("old")], total: 0 }), response({ broadcasts: [], total: 0 })];
+  const f = await shopHistory(t, async () => pages.shift());
+  assert.equal(f.has("News old"), false);
+  await f.click("Retry history");
+  assert.ok(f.has("No past updates to show."));
+});
+
+test("shop history does not attach shifted rows when a new update moves the page boundary", async t => {
+  const shifted = response({ broadcasts: [historyRow("9"), historyRow("last")], total: 12 });
+  const pages = [firstHistory(), shifted, response({}, 503), firstHistory(), finalHistory()];
+  const f = await shopHistory(t, async () => pages.shift());
+  await f.click("Show older updates");
+  assert.equal(f.has("News last"), false);
+  await f.click("Retry history");
+  assert.deepEqual(f.alerts(), ["Past updates could not be loaded."]);
+  await f.click("Retry history");
+  await f.click("Show older updates");
+  assert.ok(f.has("News last") && !f.has("Show older updates"));
+  assert.deepEqual(f.alerts(), []);
+});
+
+test("shop history restarts on an empty older page even if its count has not caught up", async t => {
+  const pages = [firstHistory(), response({ broadcasts: [], total: 11 }), firstHistory()];
+  const f = await shopHistory(t, async () => pages.shift());
+  await f.click("Show older updates");
+  assert.ok(!f.has("Show older updates") && f.has("Retry history"));
+  await f.click("Retry history");
+  assert.ok(f.has("Show older updates"));
+  assert.equal(f.requests.at(-1).url, "/api/seller/broadcast");
+});
+
 test("shop history retry after an unreadable first page keeps a draft and only reloads history", async t => {
   const pages = [response({}), response({}, 500), response({ broadcasts: [], total: 0 })];
   const f = await shopHistory(t, async () => pages.shift());
   f.form("textarea").onChange({ target: { value: "Draft during outage" } });
-  assert.equal(f.has("No updates sent yet."), false);
+  assert.equal(f.has("No past updates to show."), false);
   await f.click("Retry history");
   await f.click("Retry history");
-  assert.ok(f.has("No updates sent yet."));
+  assert.ok(f.has("No past updates to show."));
   assert.equal(f.form("textarea").value, "Draft during outage");
   assert.equal(f.requests.length, 3);
   assert.ok(f.requests.every(r => r.method !== "POST" && r.headers[renderedAccount.RENDERED_ACCOUNT_HEADER] === "maker"));
