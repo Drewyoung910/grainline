@@ -57,7 +57,8 @@ async function collectMakerBalances(deadline: number) {
     else if (outcome === "RELEASED") result.released += 1;
     else if (outcome === "RETRY") result.failed += 1;
     else result.other += 1;
-    if (failure) {
+    // A saved amount let go after a day means Stripe never confirmed it. Staff should check.
+    if (failure || (outcome === "RELEASED" && claim.savedCents !== null)) {
       Sentry.captureMessage("Maker debt was not collected", {
         level: "warning",
         tags: { source: "cron_maker_balances" },

@@ -180,7 +180,7 @@ function cron({ fees = [], balances = [], payments = [], authorized = true, acqu
 
 test("the job settles new fees first, then debts, and reports both", async () => {
   const c = cron({ fees: [{ outcome: "TAKEN" }, { outcome: "RETRY", failure: new Error("x") }],
-    balances: [{ outcome: "TAKEN" }, { outcome: "RELEASED" }, { outcome: "RETRY", failure: new Error("x") }, { outcome: "STALE" }, { outcome: "STALE" }] });
+    balances: [{ outcome: "TAKEN" }, { outcome: "RELEASED", savedCents: null }, { outcome: "RETRY", failure: new Error("x") }, { outcome: "STALE" }, { outcome: "STALE" }] });
   assert.equal((await c.run()).status, 200);
   assert.deepEqual(c.log.order, ["fee", "fee", "fee", ...Array(6).fill("balance"), "payment"]);
   assert.deepEqual([c.log.done.taken, c.log.done.failed], [1, 2]);
@@ -190,6 +190,9 @@ test("the job settles new fees first, then debts, and reports both", async () =>
   await pay.run();
   assert.deepEqual([pay.log.done.payments, pay.log.done.failed], [{ scanned: 3, settled: 1, failed: 1 }, 1]);
   assert.deepEqual(pay.log.alerts, ["Maker balance payment could not be checked"]);
+  const unclear = cron({ balances: [{ outcome: "RELEASED", savedCents: 2000 }, { outcome: "RELEASED", savedCents: null }] });
+  await unclear.run();
+  assert.deepEqual(unclear.log.alerts, ["Maker debt was not collected"]);
   const broken = cron({ fees: [{ outcome: "TAKEN" }], balanceError: new Error("missing") });
   assert.equal((await broken.run()).status, 500);
   assert.deepEqual([broken.log.done, broken.log.failed], [null, "missing"]);
