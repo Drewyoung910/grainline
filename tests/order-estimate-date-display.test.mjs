@@ -283,6 +283,27 @@ test("maker packing preview limits order details to the short number and gift fl
   ]);
 });
 
+test("maker packing preserves internal spacing in recorded monograms beside each quantity", async () => {
+  const items = participantOrderItemsFromValue(["A B", "A   B"].map((optionLabel, i) => ({
+    id: "item-" + i, listingId: "same-tray", listingLinkAvailable: false, priceCents: 1742, quantity: 2 - i,
+    listingSnapshot: { title: "Tray", sellerName: "Hidden maker", imageUrls: [], tags: [], priceCents: 1742 },
+    selectedVariants: [{ groupName: "Monogram", optionLabel, priceAdjustCents: 0 }],
+  })));
+  const { packing } = await detail("seller", packingOrder({ items }));
+  const Checklist = loadWithStubs(source("src/components/MakerPackingChecklist.tsx"), {
+    react: { ...React, useState: () => [false, () => {}] },
+  }).default;
+  const [tab] = previewTabs([nodes(Checklist(packing)).find(node => node.type === "button")]);
+  const rows = tab.main.children.filter(node => node.tag === "section");
+  assert.deepEqual(rows.map(row => row.children.map(node => node.text)), [
+    ["□", "Tray", "Quantity 2", "Monogram: A B"],
+    ["□", "Tray", "Quantity 1", "Monogram: A   B"],
+  ]);
+  // Preserving the text node alone still lets the default stylesheet collapse adjacent spaces.
+  const css = tab.document.head.children.find(node => node.tag === "style").text;
+  assert.match(css, /section p\s*\{[^}]*white-space:\s*pre-wrap\b/);
+});
+
 test("maker packing keeps gift note reminders independent of wrapping and fees", async () => {
   const Checklist = loadWithStubs(source("src/components/MakerPackingChecklist.tsx"), {
     react: { ...React, useState: () => [false, () => {}] },
