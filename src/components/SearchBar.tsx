@@ -1084,6 +1084,7 @@ export default function SearchBar({
   }
 
   function handleClear() {
+    editedRef.current = false;
     ownNavigationRef.current = null;
     cancelSuggestions();
     setValue("");
@@ -1133,8 +1134,10 @@ export default function SearchBar({
     if (!option) {
       // Repeating the applied words keeps the current Browse settings, including a chosen area.
       // A fresh edit, even back to those words, still starts a new header search.
-      if (pathname === "/browse" && value && value === searchParams.get("q")
-        && !editedRef.current && !ownNavigationRef.current
+      // Clear leaves the search panel open. Its empty value can arrive before the URL.
+      const pending = ownNavigationRef.current;
+      const unchanged = pending ? pending.keepInput && !value : value === (searchParams.get("q") ?? "");
+      if (pathname === "/browse" && unchanged && !editedRef.current
         && ["min", "max", "type", "ships", "rating", "category", "tag", "lat", "lng",
           "radius", "area", "sort", "page", "view"].some(key => searchParams.has(key))) {
         closeDropdown();

@@ -561,7 +561,7 @@ export default async function ListingPage({
 
         {/* Right: purchase panel */}
         <div className="-mx-1 space-y-5 px-1 min-w-0 overflow-x-hidden">
-          <h1 className="font-display text-[clamp(1.75rem,2.6vw,2.2rem)] font-normal leading-tight text-neutral-900">{listing.title}</h1>
+          <h1 className="font-display text-[clamp(1.75rem,2.6vw,2.2rem)] font-normal leading-tight text-neutral-900 wrap-anywhere">{listing.title}</h1>
 
           {/* Private listing banners */}
           {reservedForMe && (

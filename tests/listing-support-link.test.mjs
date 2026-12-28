@@ -47,6 +47,7 @@ async function render({ viewer = null, preview, piece = {}, blocked = false } = 
   const all = nodes(tree);
   return {
     text: all.flatMap(n => n.props.children).filter(child => typeof child === "string").join(""),
+    heading: all.find(n => n.type === "h1"),
     support: all.filter(n => n.props.href?.startsWith("/support")),
     reports: all.filter(n => n.type === "report"),
   };
@@ -109,5 +110,13 @@ test("an old maker preview link reflects the current listing after approval", as
     assert.match(text, /Preview:/, status);
     assert.doesNotMatch(text, /Under review|Fixture hold reason/, status);
     assert.equal(text.includes("It isn't published yet."), ["DRAFT", "HIDDEN", "REJECTED"].includes(status), status);
+  }
+});
+
+test("public and reserved piece titles can wrap inside the purchase column", async () => {
+  for (const piece of [{}, { isPrivate: true, reservedForUserId: "buyer" }]) {
+    const { heading } = await render({ viewer: "buyer", piece });
+    assert.equal(heading.props.children, "Oak & ash");
+    assert.match(heading.props.className, /\bwrap-anywhere\b/);
   }
 });

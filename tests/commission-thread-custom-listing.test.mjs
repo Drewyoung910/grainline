@@ -143,3 +143,14 @@ test("custom listing recovery sends old failed-delivery links to drafts after ch
   await assert.rejects(render({ readyLink: "unavailable", buyerId: "other" }), { message: "/dashboard" });
   assert.deepEqual(reads, []);
 });
+
+test("selected commission and custom requests can wrap long finish names", async () => {
+  const finish = "BookmatchedWhiteOakWithQuarterSawnWalnutInlayBurnishedHoney";
+  for (const card of [commission, direct]) {
+    const body = card === commission ? { commissionTitle: finish } : { description: finish };
+    const { render } = listingFixture([{ ...card, body: JSON.stringify(body) }]);
+    const html = await render({ requestId: card.id, requestAt: String(instant) });
+    assert.match(html, /<div class="[^"]*wrap-anywhere[^"]*">[^]*?<p [^>]*>BookmatchedWhiteOak/);
+    assert.ok(html.includes(finish));
+  }
+});

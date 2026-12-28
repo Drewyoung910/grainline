@@ -464,7 +464,7 @@ export default async function CustomListingPage({
         </p>
       )}
       {requestData && (
-        <div className="mb-6 space-y-2 rounded-2xl bg-[#EFEAE0] p-4">
+        <div className="mb-6 space-y-2 rounded-2xl bg-[#EFEAE0] p-4 wrap-anywhere">
           <div className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
             <Palette size={14} />
             {requestData.kind === "commission" ? "Commission request" : "Buyer\u2019s request"}

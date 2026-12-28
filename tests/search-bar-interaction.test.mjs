@@ -2533,3 +2533,68 @@ test("resubmit untouched Browse does not swallow a newer edit matching the arriv
   f.key("Enter");
   assert.deepEqual(f.pushed, ["/browse?max=40&q=desk", "/browse?q=desk"]);
 });
+
+for (const mobile of [false, true]) {
+  const bar = mobile ? "phone submit" : "desktop Enter";
+  const city = "/browse?max=49.95&type=IN_STOCK&q=walnut+bowl&lat=0.12&lng=-0.24&radius=50&area=austin-tx";
+  const cleared = city.replace("&q=walnut+bowl", "");
+  function submit(f) {
+    if (mobile) f.role("search")[0].onSubmit({ preventDefault() {} });
+    else f.key("Enter");
+    f.render();
+  }
+  for (const arrived of [false, true]) {
+    test("Browse Clear and " + bar + " retain the chosen area " + (arrived ? "after" : "before") + " arrival", async t => {
+      let dismissed = 0;
+      const f = fixture(t, { mobile, onNavigate: () => dismissed++ });
+      f.change(areaTerm); f.tick(150);
+      await f.answer({ areas: [austin] });
+      f.key("ArrowUp"); f.key("Enter");
+      assert.deepEqual(f.pushed, [city]);
+      f.navigate(city);
+      f.change("oak tray"); f.tick(150);
+      f.clear();
+      assert.equal(f.input().value, "");
+      assert.equal(f.input()["aria-expanded"], true);
+      assert.equal(f.pending[0].signal.aborted, true);
+      assert.equal(dismissed, 1);
+      if (arrived) f.navigate(cleared);
+      await f.answer(matches);
+      submit(f);
+      assert.deepEqual(f.pushed, [city, cleared]);
+      assert.equal(dismissed, 2);
+      assert.equal(f.input()["aria-expanded"], false);
+      assert.deepEqual(recent.loadRecentSearches(), []);
+      if (!arrived) f.navigate(cleared);
+      f.navigate(city, { popstate: true });
+      assert.equal(f.input().value, "walnut bowl");
+      submit(f);
+      assert.deepEqual(f.pushed, [city, cleared]);
+    });
+  }
+  test("Browse Clear and " + bar + " after Back keep queryless filters, tags and manual sort", t => {
+    const f = fixture(t, { mobile });
+    f.navigate(cleared + "&sort=price_asc&tag=oak&tag=craft&view=list", { popstate: true });
+    submit(f);
+    assert.deepEqual(f.pushed, []);
+    f.change("ash tray under $15"); submit(f);
+    assert.deepEqual(f.pushed, ["/browse?max=15&q=ash+tray"]);
+  });
+  test("Browse Clear and " + bar + " keep the next edit fresh even when the words return", t => {
+    const f = fixture(t, { mobile });
+    f.navigate(city);
+    f.clear();
+    f.change("ash tray"); f.change("walnut bowl");
+    f.navigate(cleared);
+    submit(f);
+    assert.deepEqual(f.pushed, [cleared, "/browse?q=walnut%20bowl"]);
+    f.navigate(f.pushed[1]);
+    f.navigate(city, { popstate: true });
+    submit(f);
+    assert.equal(f.pushed.length, 2);
+    f.change("oak table under $20"); submit(f);
+    f.navigate(f.pushed[2]);
+    f.change("walnut bowl"); submit(f);
+    assert.deepEqual(f.pushed.slice(2), ["/browse?max=20&q=oak+table", "/browse?q=walnut%20bowl"]);
+  });
+}

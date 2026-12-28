@@ -88,3 +88,9 @@ test("a stale or mismatched request can only open the generic Other topic", asyn
     assert.equal(link.props.href, "/support#topic=other");
   }
 });
+
+test("the commission title wraps in both the breadcrumb and heading", async () => {
+  const titles = (await render()).filter(n => n.props.children === "Desk & shelf");
+  assert.deepEqual(titles.map(n => n.type), ["span", "h1"]);
+  for (const title of titles) assert.match(title.props.className, /\bwrap-anywhere\b/);
+});
