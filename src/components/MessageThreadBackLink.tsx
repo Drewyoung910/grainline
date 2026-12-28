@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { guardReplyNavigation } from "@/lib/messageDraftNavigation";
 import { useSearchParams } from "next/navigation";
 import { ChevronLeft } from "@/components/icons";
 import { threadInboxPath } from "@/lib/messageInboxNavigation";
@@ -20,13 +21,7 @@ export default function MessageThreadBackLink({ staffReview, composerFormId }: {
   return (
     <Link
       href={href}
-      onNavigate={(event) => {
-        if (staffReview) return;
-        const form = document.getElementById(composerFormId);
-        if (form?.querySelector("[data-unsent-reply]") && !window.confirm(
-          "Leave this conversation? You could lose your draft. If you pressed Send, check the conversation before trying again.",
-        )) event.preventDefault();
-      }}
+      onNavigate={guardReplyNavigation(staffReview ? null : composerFormId)}
       className={`-ml-2 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-0.5 rounded-full text-sm font-medium text-neutral-700 transition-colors hover:bg-[#F3EFE7] hover:text-neutral-950 ${
         staffReview ? "pr-3" : "lg:hidden"
       }`}

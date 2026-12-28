@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link, { type LinkProps } from "next/link";
 import MediaImage from "@/components/MediaImage";
 import MessageTime from "@/components/MessageTime";
 import { avatarInitials } from "@/lib/avatarInitials";
@@ -14,6 +14,7 @@ export default function ConversationListItem({
   archived = false,
   contextThumb = null,
   inboxReturnPath = "/messages",
+  onNavigate,
 }: {
   id: string;
   title: string;
@@ -25,6 +26,7 @@ export default function ConversationListItem({
   archived?: boolean;
   contextThumb?: string | null;
   inboxReturnPath?: string;
+  onNavigate?: LinkProps["onNavigate"];
 }) {
   // The active thread is already in view; keep unread emphasis on the rows
   // that still need the reader's attention.
@@ -105,7 +107,7 @@ export default function ConversationListItem({
       {current ? (
         <div className={rowClass} aria-current="page">{content}</div>
       ) : (
-        <Link href={threadHref} className={rowClass}>{content}</Link>
+        <Link href={threadHref} onNavigate={onNavigate} className={rowClass}>{content}</Link>
       )}
     </li>
   );
