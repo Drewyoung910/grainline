@@ -9,6 +9,7 @@ import {
 import { settleLabelClawback } from "@/lib/labelClawbackProvider";
 import { labelPayoutLeftCents } from "@/lib/labelPayoutLimit";
 import { formatCurrencyCents } from "@/lib/money";
+import { paymentsAndPostageModesMatch } from "@/lib/providerMode";
 import { finalizeSellerLabelProviderResult } from "@/lib/orderLabelFinalization";
 import {
   claimSellerLabelPurchase,
@@ -210,6 +211,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
     }
     if (preflight.outcome === "conflict") return conflictResponse(preflight.reason);
+
+    if (!paymentsAndPostageModesMatch()) {
+      Sentry.captureMessage("Stripe and Shippo are not in the same mode", {
+        level: "error", tags: { source: "provider_mode_mismatch" }, extra: { orderId },
+      });
+      return privateJson(
+        { error: "Labels are paused while we update our payment setup. No label was bought. Try again later, or buy postage elsewhere and enter its tracking number on this order." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
 
     const selectedRateId = payload.rateObjectId ?? null;
     // After a rejection the stored rate ID can refer to a different price

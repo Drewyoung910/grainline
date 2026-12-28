@@ -57,6 +57,7 @@ async function produce(problem, emailCheck) {
     "@/lib/emailServiceAccess": { emailServiceOpsHealth: emailCheck ?? (() => ({
       staleEmailCount: 0, deadEmailCount: problem ? 2 : 0, stalledResendCount: 0,
     })) },
+    "@/lib/providerMode": { paymentsAndPostageModesMatch: () => !problem },
     "@/lib/supportRequestAccess": { overdueSupportRequestCount: () => 0 },
     "@/lib/stripeWebhookMaintenance": { stripeWebhookHealthSummary: () => lease },
     "@/lib/clerkWebhookMaintenance": { clerkWebhookHealthSummary: () => lease },
@@ -94,7 +95,8 @@ test("restricted projection matches the job and does not return raw diagnostic f
     { at: start + 2000 });
   const snapshot = await readOpsSnapshot();
   assert.equal(snapshot.state, "complete");
-  assert.equal(snapshot.issues.length, 6);
+  assert.equal(snapshot.issues.length, 7);
+  assert.ok(snapshot.issues.some(x => /Stripe and Shippo in different modes/.test(x.label) && x.count === 1));
   assert.deepEqual(snapshot.issues.flatMap(issue => issue.href ?? []), ["/admin/orders?filter=labels"]);
   assert.ok(snapshot.issues.some(x => /Label purchases or costs/.test(x.label) && x.count === 1));
   assert.deepEqual(snapshot.issues.filter(x => x.capped).map(x => x.count).sort(), [25, 25, 50]);

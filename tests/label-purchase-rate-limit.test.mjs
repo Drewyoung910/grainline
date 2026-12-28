@@ -7,6 +7,7 @@ import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import * as payoutLimit from "../src/lib/labelPayoutLimit.ts";
 import * as money from "../src/lib/money.ts";
+import { paymentsAndPostageModesMatch } from "../src/lib/providerMode.ts";
 import * as shippoRateEvidence from "../src/lib/shippoRateEvidence.ts";
 import { isShippoObjectId, safeProviderShippingCents } from "../src/lib/shippingQuoteState.ts";
 
@@ -17,9 +18,9 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready", stored = false, claim, carrier, record, quote, transferId, transfer } = {}) {
+function fixture({ blocked = [], preflight = "ready", stored = false, claim, carrier, record, quote, transferId, transfer, modesMatch = true } = {}) {
   const spent = [];
-  const state = { quotes: 0, claims: 0, preflights: 0, payoutReads: 0, records: [], selected: [], offers: [], transactions: [] };
+  const state = { quotes: 0, claims: 0, preflights: 0, payoutReads: 0, alerts: [], records: [], selected: [], offers: [], transactions: [] };
   const purchaseLimiter = { name: "purchase" };
   const requestLimiter = { name: "request" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -102,6 +103,8 @@ function fixture({ blocked = [], preflight = "ready", stored = false, claim, car
         return carrier;
       },
     },
+    "@sentry/nextjs": { captureException: () => {}, captureMessage: message => state.alerts.push(message) },
+    "@/lib/providerMode": { paymentsAndPostageModesMatch: () => modesMatch },
     "@/lib/labelPayoutLimit": payoutLimit, "@/lib/money": money,
     "@/lib/stripe": { stripe: { transfers: { retrieve: async id => {
       state.payoutReads += 1;
@@ -157,6 +160,29 @@ test("no usable rates are reported for this order before any purchase claim", as
     });
     assert.deepEqual(subject.spent, ["request"]);
     assert.equal(subject.state.claims, 0);
+  }
+});
+
+test("payments and postage must both be real or both be test", () => {
+  const match = (STRIPE_SECRET_KEY, SHIPPO_API_KEY) => paymentsAndPostageModesMatch({ STRIPE_SECRET_KEY, SHIPPO_API_KEY });
+  for (const kind of ["sk", "rk"]) {
+    assert.equal(match(kind + "_test_x", "shippo_test_x"), true);
+    assert.equal(match(kind + "_live_x", "shippo_live_x"), true);
+    assert.equal(match(kind + "_live_x", "shippo_test_x"), false);
+    assert.equal(match(kind + "_test_x", "shippo_live_x"), false);
+  }
+  for (const keys of [[undefined, "shippo_test_x"], ["sk_test_x", undefined], ["pk_test_x", "shippo_test_x"], ["sk_test_x", "test"]]) {
+    assert.throws(() => match(...keys), /does not declare/);
+  }
+});
+
+test("no rates and no label while payments and postage are in different modes", async () => {
+  for (const body of [{}, { rateObjectId: "rate" }]) {
+    const subject = fixture({ modesMatch: false });
+    const response = await subject.post(body);
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /Labels are paused.*No label was bought/);
+    assert.deepEqual([subject.state.quotes, subject.state.claims, subject.state.alerts.length], [0, 0, 1]);
   }
 });
 

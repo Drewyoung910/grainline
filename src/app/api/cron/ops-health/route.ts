@@ -19,6 +19,7 @@ import { orderOpsHealthSummary } from "@/lib/orderOpsHealth";
 import { orderDisputeRecoveryHealthSummary } from "@/lib/orderDisputeRecoveryAuthority";
 import { overdueSupportRequestCount as readOverdueSupportRequestCount } from "@/lib/supportRequestAccess";
 import { emailServiceOpsHealth } from "@/lib/emailServiceAccess";
+import { paymentsAndPostageModesMatch } from "@/lib/providerMode";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -174,6 +175,7 @@ export async function GET(request: Request) {
         orderDisputeRecoveryOverdueRetryCount:
           orderDisputeRecoveryHealth.overdueRetryCount,
         savedSearchRlsCanaryIssueCount: savedSearchRlsCanary.issueCount,
+        paymentsAndPostageModeMismatchCount: paymentsAndPostageModesMatch() ? 0 : 1,
       };
 
       if (
@@ -190,7 +192,8 @@ export async function GET(request: Request) {
         issues.accountDeletionSideEffectFailureCount > 0 ||
         issues.orderOpsHealthIssueCount > 0 ||
         issues.orderDisputeRecoveryIssueCount > 0 ||
-        issues.savedSearchRlsCanaryIssueCount > 0
+        issues.savedSearchRlsCanaryIssueCount > 0 ||
+        issues.paymentsAndPostageModeMismatchCount > 0
       ) {
         Sentry.captureMessage("Ops health check found actionable issues", {
           level: "warning",
