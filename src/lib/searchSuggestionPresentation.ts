@@ -88,7 +88,7 @@ export function phraseFamily(label: string): string {
 }
 
 // Keep both forms of a recognized product together in the menu and on
-// reset. Raw tag ranking and page extraction keep their original keys.
+// reset. Raw tag ranking and page occurrence counts keep their original keys.
 const pageSingulars = new Map(products.map(product => [productPlural(product), product]));
 export function menuPhraseFamily(label: string): string {
   const key = phraseFamily(label);
@@ -193,6 +193,12 @@ for (const [a, b] of [
 ]) {
   alternateProducts.set(a, b).set(b, a);
   alternateProducts.set(productPlural(a), productPlural(b)).set(productPlural(b), productPlural(a));
+}
+
+// Joined-word and alternate-name suggestions require the exact supplied
+// spelling, even when a shorter label belongs to the same menu family.
+export function needsPageSpelling(phrase: string): boolean {
+  return phrase.includes(" ") || alternateProducts.has(phrase);
 }
 
 function alternatePhrase(query: string, labels: readonly string[]) {

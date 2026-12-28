@@ -2386,3 +2386,62 @@ test("menu families keep the chosen plural when a singular tag arrives", async t
   f.key("Enter");
   assert.deepEqual(f.pushed, ["/browse?q=walnut%20bookcases"]);
 });
+
+function crowdedSearchCards() {
+  const oak = ["bookcase", "credenza", "dresser", "vase", "mug", "planter", "mirror", "sideboard"];
+  return [...oak.flatMap(p => ["Oak " + p, "Oak " + presentation.productPlural(p)]),
+    "Walnut Desk by Sample Studio", "Walnut Table with carved leaves",
+  ].map((title, i) => ({ id: "product-" + i, title }));
+}
+
+for (const input of ["W", "Wal", "Wal under $50 in stock"]) {
+  test("crowded marker keeps distinct phrases at " + input, async t => {
+    const mobile = input.includes("$");
+    const pagePhrases = pageSearchPhrases(crowdedSearchCards());
+    assert.equal(pagePhrases.split("|").length, 32);
+    assert.doesNotMatch(pagePhrases, /sample|studio|product-|carved/);
+    const f = fixture(t, { mobile, tags: [], pagePhrases });
+    await settleTags(f);
+    f.change(input); f.tick(160);
+    const suffix = mobile ? " up to $50 in stock" : "";
+    const choices = () => menu(f).filter(o => o.kind === "tag").map(o => o.label);
+    assert.deepEqual(choices(), ["walnut desk" + suffix, "walnut table" + suffix]);
+    if (input === "W") {
+      assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+      f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=W"]);
+    } else if (mobile) {
+      const desk = f.role("option").find(o => o["aria-label"] === "Search for walnut desk" + suffix);
+      desk.children.props.onMouseDown({ preventDefault() {} });
+      assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+desk"]);
+    } else {
+      f.key("End");
+      await f.answer({ items: [{ type: "listing", label: "Sample Studio", href: "/listing/product-17" }] });
+      assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut desk", "walnut table"]);
+      f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=walnut%20table"]);
+    }
+  });
+}
+
+test("crowded marker preserves popular variants, skips duplicate IDs and stays ordered", () => {
+  const cards = crowdedSearchCards();
+  const phrases = rows => pageSearchPhrases(rows).split("|");
+  const popular = [...cards, { id: "another", title: "Oak Sideboards" }, { id: "third", title: "Oak Sideboard" }];
+  const labels = phrases(popular);
+  assert.deepEqual(labels, phrases([...popular].reverse()));
+  assert.deepEqual(labels, phrases([...popular, ...popular]));
+  assert.deepEqual(labels.slice(0, 4), ["oak sideboard", "oak sideboards", "sideboard", "sideboards"]);
+  assert.equal(new Set(labels.map(presentation.menuPhraseFamily)).size, 20);
+  assert.deepEqual(phrases(cards.slice(0, 2)), ["bookcase", "bookcases", "oak bookcase", "oak bookcases"]);
+});
+
+test("crowded marker retains precise joined words and supplied alternatives", () => {
+  const labels = pageSearchPhrases(crowdedSearchCards()).split("|");
+  assert.deepEqual(presentation.phraseCompletions("oakvases", labels), ["oak vases"]);
+  const names = ["Bookcase", "Bookcases", "Bowl", "Rack", "Tray", "Shelf", "Sideboard", "Lamp", "Mirror",
+    "Chair", "Desk", "Cabinet", "Sofa", "Vase", "Dresser", "Stool", "Planter"];
+  const aliases = pageSearchPhrases(names.map((name, i) => ({ id: String(i), title: "Oak " + name }))).split("|");
+  assert.deepEqual(presentation.phraseCompletions("bookshelves", aliases), ["bookcases"]);
+  assert.deepEqual(presentation.phraseCompletions("oak bookshelves", aliases), ["oak bookcases"]);
+});
