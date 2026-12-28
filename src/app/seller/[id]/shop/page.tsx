@@ -480,7 +480,8 @@ export default async function SellerShopPage({
                     hideMaker
                     hideFavorite={isOwner}
                     href={
-                      isOwner && l.status === "DRAFT"
+                      isOwner && (l.status === "DRAFT" || l.status === "HIDDEN" ||
+                        l.status === "PENDING_REVIEW" || l.status === "REJECTED")
                         ? `${publicListingPath(l.id, l.title)}?preview=1`
                         : undefined
                     }

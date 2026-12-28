@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState, useTransition } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 // Seconds after arrival to look again. The payment webhook creates the order
@@ -16,7 +16,16 @@ export default function ProcessingRefresh({ manualOnly = false }: { manualOnly?:
   const [finished, setFinished] = useState(false);
   const stopped = manualOnly || finished;
   const [pending, startTransition] = useTransition();
-  const refresh = () => startTransition(() => router.refresh());
+  // A second activation can arrive before the pending state renders.
+  const inFlight = useRef(false);
+  useEffect(() => {
+    if (!pending) inFlight.current = false;
+  });
+  const refresh = () => {
+    if (pending || inFlight.current) return;
+    inFlight.current = true;
+    startTransition(() => router.refresh());
+  };
   const check = useEffectEvent(() => {
     if (!pending && !stopped) refresh();
   });
@@ -24,6 +33,7 @@ export default function ProcessingRefresh({ manualOnly = false }: { manualOnly?:
   useEffect(() => {
     if (stopped) return;
     const started = performance.now();
+    const arrivedAt = Date.now();
     let next = 0;
     let timer: number | undefined;
 
@@ -32,7 +42,8 @@ export default function ProcessingRefresh({ manualOnly = false }: { manualOnly?:
     function schedule(event?: Event) {
       window.clearTimeout(timer);
       if (document.hidden || next === RECHECK_AFTER_SECONDS.length) return;
-      const elapsed = performance.now() - started;
+      // Some browsers pause the monotonic clock during device sleep.
+      const elapsed = Math.max(performance.now() - started, Date.now() - arrivedAt);
       if (elapsed >= RECHECK_AFTER_SECONDS[next] * 1000) {
         do {
           next++;
@@ -47,11 +58,18 @@ export default function ProcessingRefresh({ manualOnly = false }: { manualOnly?:
       timer = window.setTimeout(schedule, Math.ceil(RECHECK_AFTER_SECONDS[next] * 1000 - elapsed));
     }
 
+    // A slow initial pageshow must not consume the last scheduled check.
+    function onRestore(event: PageTransitionEvent) {
+      if (event.persisted) schedule(event);
+    }
+
     schedule();
     document.addEventListener("visibilitychange", schedule);
+    window.addEventListener("pageshow", onRestore);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", schedule);
+      window.removeEventListener("pageshow", onRestore);
     };
   }, [stopped]);
 

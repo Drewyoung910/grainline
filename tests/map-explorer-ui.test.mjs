@@ -395,3 +395,83 @@ for (const [query, fallback] of [["carvers and co", false], ["san jose", true]])
     assert.deepEqual(moves, []);
   });
 }
+
+test("typing And keeps maker and city prefixes in view without fitting the map", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { name: "André Studio" });
+  Object.assign(points[1], { city: "Andover" });
+  Object.assign(points[2], { name: "Sandstone", city: "Portland" });
+  Object.assign(points[3], { name: "Andersen Wood" });
+  render().map.onVisiblePointsChange([ids[1], ids[2], ids[0]]);
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    const next = render();
+    assert.equal(next.map.points, points);
+    assert.equal(next.map.fitRequest, null);
+    return next.cards.map(card => card.props.point.id);
+  };
+  assert.deepEqual(search("An"), [ids[1], ids[2], ids[0]]);
+  assert.deepEqual(search("And"), [ids[1], ids[0]]);
+  assert.deepEqual(search("Andr"), [ids[0]]);
+  assert.deepEqual(search("Andre"), [ids[0]]);
+  assert.deepEqual(search("Anders"), []);
+  assert.equal(render().label, "No matches in view");
+  render().show.onClick();
+  assert.deepEqual(render().map.fitRequest, [points[3]]);
+});
+
+test("a literal ampersand or completed and still requires a whole word", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { name: "Oak & Iron" });
+  Object.assign(points[1], { name: "Oak Anderson Iron" });
+  Object.assign(points[2], { name: "Oak", city: "Portland" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(card => card.props.point.id);
+  };
+  assert.deepEqual(search("oak &"), [ids[0]]);
+  assert.deepEqual(search("oak AND"), [ids[0], ids[1]]);
+  assert.deepEqual(search("oak and "), [ids[0]]);
+  assert.deepEqual(search("oak and,"), [ids[0]]);
+  assert.deepEqual(search("oak and iron"), [ids[0]]);
+  assert.deepEqual(search("oak & iron"), [ids[0]]);
+  assert.deepEqual(search("oak anders"), [ids[1]]);
+});
+
+for (const [script, display, lookup] of [
+  ["Persian", "خانه\u200Cچوب", "خانهچوب"],
+  ["Indic", "अक्\u200Dषर", "अक्षर"],
+]) {
+  test("map finds the same " + script + " shop name with or without its joiner", () => {
+    const { render, points, ids, nodes } = fixture();
+    const spaced = display.replace(/[\u200C\u200D]/u, " ");
+    Object.assign(points[0], { name: display, city: "Salem", state: "OR" });
+    Object.assign(points[1], { name: lookup + " Studio", city: "Salem", state: "MA" });
+    Object.assign(points[2], { name: spaced + " Works" });
+    Object.assign(points[3], { name: "Second Street", privateName: lookup });
+    const search = value => {
+      render().input.onChange({ currentTarget: { value } });
+      const next = render();
+      assert.equal(next.input.value, value);
+      assert.equal(next.map.points, points);
+      assert.equal(next.map.fitRequest, null);
+      return next.cards.map(card => card.props.point.id);
+    };
+    assert.deepEqual(search(lookup), ids.slice(0, 2));
+    assert.deepEqual(search(display), ids.slice(0, 2));
+    assert.deepEqual(search(spaced), ids.slice(0, 3));
+    const report = render().map.onVisiblePointsChange;
+    report([ids[1], ids[2], ids[3]]);
+    assert.deepEqual(search(lookup + " OR"), []);
+    assert.equal(render().label, "No matches in view");
+    render().show.onClick();
+    assert.deepEqual(render().map.fitRequest, [points[0]]);
+    report([ids[1], ids[0]]);
+    const [card] = render().cards;
+    const row = card.type(card.props);
+    assert.ok(nodes(row).some(el => el.props.children === display));
+    assert.equal(nodes(row).find(el => el.type === "a").props.href, publicPaths.publicSellerPath(ids[0], display));
+    row.props.onFocus();
+    assert.equal(render().map.highlightedId, ids[0]);
+  });
+}

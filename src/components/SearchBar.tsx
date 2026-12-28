@@ -25,8 +25,7 @@ import {
 } from "@/lib/searchSuggestionResults";
 import {
   phraseCompletions,
-  phraseFamily,
-  retiredPageFamily,
+  menuPhraseFamily,
   popularSearchPresentation,
   searchSuggestionPhase,
 } from "@/lib/searchSuggestionPresentation";
@@ -247,7 +246,7 @@ function visiblePagePhrases() {
       (context === undefined && prior.route !== route))) continue;
     const retired = prior?.retired;
     if (retired === null) continue;
-    const words = pageWords(value).filter(word => !retired?.has(retiredPageFamily(word)));
+    const words = pageWords(value).filter(word => !retired?.has(menuPhraseFamily(word)));
     if (retired && !words.length) continue;
     pagePhraseOwners.set(page, { value, route, retired });
     return words;
@@ -276,7 +275,7 @@ function resetSharedSearchRecommendations() {
     const value = page.dataset.searchPhrases ?? "";
     const retired = new Set(prior?.retired);
     for (const word of [...pageWords(prior?.value ?? ""), ...pageWords(value)]) {
-      retired.add(retiredPageFamily(word));
+      retired.add(menuPhraseFamily(word));
     }
     // Bound retained state to one menu vocabulary. After overflow, wait
     // for a replacement node rather than evicting an older protection.
@@ -614,6 +613,7 @@ export default function SearchBar({
   // closes the panel and drops its pending answer and old rows, so they
   // can't reappear over the new page. On Browse, a shopper can already be
   // typing the next search when the previous one reaches the address bar.
+  const editedRef = React.useRef(false);
   const ownNavigationRef = React.useRef<{ key: string; keepInput: boolean } | null>(null);
   const routeKey = `${pathname}?${searchParams.toString()}`;
   const lastRouteKeyRef = React.useRef(routeKey);
@@ -639,6 +639,7 @@ export default function SearchBar({
       });
       return;
     }
+    editedRef.current = false;
     setValue(pathname === "/browse" ? (searchParams.get("q") ?? "") : "");
     setResolvedQuery(null);
     setActiveKey(null);
@@ -776,6 +777,7 @@ export default function SearchBar({
   }, []);
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
+    editedRef.current = true;
     if (ownNavigationRef.current) ownNavigationRef.current.keepInput = true;
     const v = e.target.value.slice(0, MAX_SEARCH_QUERY_LENGTH);
     const q = normalizeSearchQuery(v);
@@ -928,8 +930,8 @@ export default function SearchBar({
     const picked = activeKey?.startsWith("phrase:") ? activeKey.slice("phrase:".length) : "";
     const phrases = [...completions];
     if (picked && !phrases.includes(picked)) {
-      const family = phraseFamily(picked);
-      const index = phrases.findIndex(label => phraseFamily(label) === family);
+      const family = menuPhraseFamily(picked);
+      const index = phrases.findIndex(label => menuPhraseFamily(label) === family);
       phrases[index < 0 ? Math.min(phrases.length, 3) : index] = picked;
     }
     const phraseRows = phrases.map(label => phraseOption(label, typedFilters));
@@ -1129,6 +1131,15 @@ export default function SearchBar({
       onNavigate?.();
     }
     if (!option) {
+      // Repeating the applied words keeps the current Browse settings, including a chosen area.
+      // A fresh edit, even back to those words, still starts a new header search.
+      if (pathname === "/browse" && value && value === searchParams.get("q")
+        && !editedRef.current && !ownNavigationRef.current
+        && ["min", "max", "type", "ships", "rating", "category", "tag", "lat", "lng",
+          "radius", "area", "sort", "page", "view"].some(key => searchParams.has(key))) {
+        closeDropdown();
+        return;
+      }
       submitSearch(value);
       return;
     }

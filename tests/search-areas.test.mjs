@@ -418,3 +418,34 @@ test("shipping times, ambiguous text and ordinary shipping requests stay literal
     assert.deepEqual(areaChoices(input, areas), [], input);
   }
 });
+
+test("a supported stock token is not an extra place before an explicit city", () => {
+  for (const [input, q, max] of [
+    ["in-stock lamp under $49.95 in Austin", "lamp", "49.95"],
+    ["oak cuttingboard under $500 in-stock near Austin", "oak cuttingboard", "500"],
+    ["lamp under $49.95 in  stock in Austin, TX", "lamp", "49.95"],
+  ]) {
+    const [choice] = areaChoices(input, areas);
+    assert.equal(choice?.slug, "austin-tx", input);
+    assert.equal(selectedAreaHref(input, null, areas), null);
+    assert.equal(selectedAreaHref(input + " style", choice, areas), null);
+    assert.equal(selectedAreaHref(input, choice, []), null);
+    const href = selectedAreaHref(input, choice, areas);
+    assert.deepEqual(Object.fromEntries(new URL(href, "https://browse.invalid").searchParams), {
+      q, max, type: "IN_STOCK", lat: "0.12", lng: "-0.24", radius: "50", area: "austin-tx",
+    });
+    const pending = new URLSearchParams({ q: input, max: "20", type: "MADE_TO_ORDER" });
+    const edited = areaTools.browseAreaChanges(pending.toString(), areas[0]);
+    assert.equal(edited.q, choice.words);
+    assert.equal(edited.max, undefined);
+    assert.equal(edited.type, undefined);
+  }
+});
+
+test("a hyphen cannot resolve a competing place, origin, delivery, compound or stock request", () => {
+  for (const words of [
+    "desk-in-stock under $100", "desk in-stock-room", "desk in-stock in Dallas", "lamp not in-stock",
+    "tray in-stock delivered", "box made in-stock", "in-stock lamp made to order",
+    "in-stock lamp in stock", "lamp in-stock ready to ship", "lamp in-stock in-stock",
+  ]) assert.deepEqual(areaChoices(words + " in Austin", areas), [], words);
+});

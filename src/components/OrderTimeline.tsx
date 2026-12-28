@@ -1,11 +1,13 @@
 "use client";
 
+import type { ReactNode } from "react";
+import LocalDate from "@/components/LocalDate";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 
 type Step = {
   label: string;
   date?: string | Date | null;
-  detail?: string | null;
+  detail?: ReactNode;
   completed: boolean;
   current: boolean;
   isRefund?: boolean;
@@ -46,24 +48,6 @@ function carrierTrackingUrl(
   if (c.includes("DHL"))
     return `https://www.dhl.com/us-en/home/tracking.html?tracking-id=${trackingParam}`;
   return null;
-}
-
-function fmtDate(d: string | Date): string {
-  return new Date(d).toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
-function fmtDateOnly(d: string | Date): string {
-  return new Date(d).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
 }
 
 function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
@@ -155,9 +139,12 @@ function buildSteps(props: Props): Step[] {
     // Keep an expired checkout estimate as history, never a fresh forecast.
     const shippedDetail = !estimatedDeliveryDate || deliveredCompleted
       ? null
-      : estimateHasPassed
-        ? `Original estimate: ${fmtDateOnly(estimatedDeliveryDate)}`
-        : `Estimated delivery: ${fmtDateOnly(estimatedDeliveryDate)}`;
+      : (
+        <>
+          {estimateHasPassed ? "Original estimate: " : "Estimated delivery: "}
+          <LocalDate date={estimatedDeliveryDate} dateOnly />
+        </>
+      );
     const shippedStep: Step = {
       label: shippedCompleted ? "Shipped" : "Awaiting shipment",
       date: shippedAt,
@@ -266,7 +253,7 @@ export default function OrderTimeline(props: Props) {
                 </div>
                 {step.date && (
                   <div className="text-xs text-neutral-500 mt-0.5">
-                    {fmtDate(step.date)}
+                    <LocalDate date={step.date} />
                   </div>
                 )}
                 {step.detail && (

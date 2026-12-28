@@ -213,10 +213,13 @@ describe("post-launch UI follow-ups", () => {
     assert.match(buyerOrder, /href=\{messageHref\}/);
     assert.doesNotMatch(buyerOrder, /href="\/messages"[\s\S]*Message maker/);
     assert.match(gallery, /touch-pan-y/);
-    assert.match(gallery, /addEventListener\("touchmove"/);
-    assert.match(gallery, /passive: false/);
-    assert.match(gallery, /horizontalLocked/);
-    assert.match(gallery, /event\.preventDefault\(\)/);
+    const navigation = source("src/lib/usePhotoNavigation.ts");
+    assert.match(gallery, /usePhotoSwipe[\s\S]*mainPhotoRef : undefined/);
+    assert.match(gallery, /usePhotoNavigation\(lightboxOpen, photos.length, setLightboxIndex, dialogRef\)/);
+    assert.match(navigation, /addEventListener\("touchmove"/);
+    assert.match(navigation, /passive: false/);
+    assert.match(navigation, /horizontalLocked/);
+    assert.match(navigation, /event\.preventDefault\(\)/);
     assert.match(gallery, /aria-label="Previous photo"/);
     assert.match(gallery, /aria-label="Next photo"/);
     assert.match(gallery, /left-0 top-0 inline-flex h-11 w-11/);

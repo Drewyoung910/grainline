@@ -132,7 +132,24 @@ export default function WorkspaceSidebar({
     const row = phoneRowRef.current;
     const active = row?.querySelector<HTMLElement>('[aria-current="page"]');
     if (!row || !active) return;
-    row.scrollLeft = Math.max(0, active.offsetLeft - (row.clientWidth - active.offsetWidth) / 2);
+    let width = row.clientWidth;
+    const center = () => {
+      row.scrollLeft = Math.max(0, active.offsetLeft - (width - active.offsetWidth) / 2);
+    };
+    if (width) center();
+
+    // Desktop hides this row. When it reappears or narrows, move it only
+    // if the current link is clipped. Leave ordinary sideways scrolling alone.
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const previous = width;
+      width = row.clientWidth;
+      if (!width || (previous && width >= previous)) return;
+      const left = active.offsetLeft - row.scrollLeft;
+      if (left < 0 || left + active.offsetWidth > width) center();
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
   }, [current]);
 
   return (

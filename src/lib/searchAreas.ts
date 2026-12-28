@@ -50,9 +50,13 @@ export function areaRequest(raw: string, applied?: URLSearchParams) {
   if (product !== words && (endsWithOriginWord(product)
       || !parseSmartSearch(words, { allowFilterOnly: true })?.explicitFilter)) return null;
   if (/\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y)?|pick[ -]?up)\b/iu.test(product)) return null;
-  // "48 in. wide in Austin" has one city. Ignore the unit only while
-  // checking for a second location. Preserve the original search words.
-  const locationText = words.replace(/\b\d+(?:\.\d+)?\s+in\.?(?=\s+(?:wide|tall|long|high|deep)\b)/gi, "inches");
+  // Ignore one standalone “in-stock” or extra-spaced “in stock” only when
+  // Smart Search applies it. Keep the original words for the selected city.
+  const withoutStock = words.replace(/(?:^|\s)in(?:-|\s{2,})stock(?![\p{L}\p{N}_-])/iu, " ");
+  if (withoutStock !== words && (product !== words || /\bin stock\b/i.test(withoutStock)
+      || endsWithOriginWord(withoutStock) || areaSearchParams(words).get("type") !== "IN_STOCK")) return null;
+  // “48 in. wide in Austin” has one city. Ignore the unit for this check.
+  const locationText = withoutStock.replace(/\b\d+(?:\.\d+)?\s+in\.?(?=\s+(?:wide|tall|long|high|deep)\b)/gi, "inches");
   if (/\b(?:not|except|outside|without|near|in(?! stock\b))\b/i.test(locationText)) return null;
   // An accepted product alternative or "$X or less" can precede a city.
   // Keep unresolved alternatives out of the nearby choices.

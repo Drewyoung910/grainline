@@ -27,7 +27,7 @@ function text(tree) {
 // Actual async Browse page, price parser, range helper and rendered branches.
 // Auth, public catalog/projections and JSX are explicit ports; no database or
 // browser is used and no claim is made about actual catalog authorization.
-async function render(query, { total = 0, popularTags = [], featured = [], viewer = null, pieces = [], cards, cities = [area] } = {}) {
+async function render(query, { total = 0, popularTags = [], featured = [], viewer = null, pieces = [], cards, cities = [area], catalog } = {}) {
   const calls = [];
   const observations = [];
   const money = loadWithStubs(source("src/lib/money.ts"));
@@ -70,6 +70,7 @@ async function render(query, { total = 0, popularTags = [], featured = [], viewe
     "@/lib/listingPublicCatalogAccess": {
       listingPublicCatalogPage: async (viewer, filter, offset, limit) => {
         calls.push({ viewer, filter, offset, limit });
+        if (catalog) return catalog(filter, offset, limit);
         if (limit !== 4 && pieces.length) return { total: pieces.length, listings: pieces, categoryCounts: [] };
         // The primary text has no match. Simulate the popular read with two
         // hard bounds and assert the entire catalog request separately.
@@ -454,6 +455,83 @@ test("a saved maximum uses the same inclusive wording as the Browse chip", () =>
   const search = { maxPrice: 4999, listingType: null, shipsWithinDays: null, tags: [] };
   assert.equal(savedSearchLabel(search), "up to $49.99");
   assert.equal(savedSearchHref(search), "/browse?max=49.99");
+});
+
+const firstTwenty = Array.from({ length: 20 }, (_, i) => "desk-" + i);
+const crowded = [...firstTwenty, "walnut-desk"];
+
+test("an exact popular phrase outside the hint limit can recover an empty search with the same filters", async () => {
+  const query = {
+    q: "walnut desk", ...nearby, max: "50", min: "10", type: "IN_STOCK", ships: "3",
+    tag: ["oak"], category: "FURNITURE", rating: "4.5", sort: "price_asc",
+  };
+  const piece = { id: "bureau", title: "Blackwood bureau", sellerId: "maker" };
+  const f = await render(query, { viewer: "buyer", popularTags: crowded, catalog: filter => {
+    const listings = filter.partialTagMatches?.includes("walnut-desk") ? [piece] : [];
+    return { total: listings.length, listings, categoryCounts: [] };
+  } });
+  assert.deepEqual(f.calls[0].filter.partialTagMatches, firstTwenty);
+  assert.equal(f.calls.length, 2);
+  const primary = f.calls[0];
+  assert.equal(primary.viewer, "buyer");
+  assert.equal(primary.filter.maxPriceCents, 5000);
+  assert.equal(primary.filter.listingType, "IN_STOCK");
+  assert.deepEqual(f.calls[1], {
+    ...primary, filter: { ...primary.filter, partialTagMatches: ["walnut-desk"] },
+  });
+  assert.deepEqual(nodes(f.tree).filter(node => node.props?.l).map(node => node.props.l.id), ["bureau"]);
+  assert.deepEqual(f.observations, [[1, true]]);
+});
+
+test("existing matches keep all 20 hints even on an out-of-range page", async () => {
+  const f = await render({ q: "walnut desk", page: "10" }, { popularTags: crowded, total: 200 });
+  assert.deepEqual(f.calls.map(c => c.offset), [216, 192]);
+  for (const call of f.calls) assert.deepEqual(call.filter.partialTagMatches, firstTwenty);
+  assert.deepEqual(f.observations, []);
+});
+
+test("a recovered keyword page keeps its exact hint when clamped", async () => {
+  const f = await render({ q: "walnut desk", page: "4" }, { popularTags: crowded, catalog: filter => ({
+    total: filter.partialTagMatches?.includes("walnut-desk") ? 40 : 0, listings: [], categoryCounts: [],
+  }) });
+  assert.deepEqual(f.calls.map(c => [c.offset, c.filter.partialTagMatches]), [
+    [72, firstTwenty], [72, ["walnut-desk"]], [24, ["walnut-desk"]],
+  ]);
+  assert.deepEqual(f.observations, []);
+});
+
+test("only an omitted exact public tag justifies another keyword read", async () => {
+  for (const popularTags of [firstTwenty, ["walnut-desk", ...firstTwenty], [...firstTwenty, "walnut-desk-lamp", "walnut_desk"]]) {
+    const f = await render({ q: "walnut desk" }, { popularTags });
+    assert.deepEqual(f.calls.map(c => c.limit), [24, 4]);
+  }
+  const invalid = await render({ q: "walnut desk", max: "25", min: "50" }, { popularTags: crowded });
+  assert.deepEqual(invalid.calls, []);
+  const miss = await render({ q: "walnut desk", max: "50" }, { popularTags: crowded });
+  assert.deepEqual(miss.calls.map(c => [c.limit, c.filter.maxPriceCents]), [[24, 5000], [24, 5000], [4, 5000]]);
+  assert.deepEqual(miss.observations, [[0, true]]);
+});
+
+test("the extra hint stays within portable slug characters without changing existing Unicode hints", async () => {
+  const popularTags = ["dj-青", ...Array.from({ length: 19 }, (_, i) => "dj-" + i), "dj-ᛮ"];
+  const f = await render({ q: "dj ᛮ" }, { popularTags });
+  assert.deepEqual(f.calls[0].filter.partialTagMatches, popularTags.slice(0, 20));
+  assert.deepEqual(f.calls.map(c => c.limit), [24, 4]);
+});
+
+test("a failed catalog read is never treated as an empty result or a reason to discard filters", async () => {
+  for (const failureAt of [1, 2]) {
+    let reads = 0;
+    await assert.rejects(render({ q: "walnut desk", max: "50" }, {
+      popularTags: crowded,
+      catalog: filter => {
+        assert.equal(filter.maxPriceCents, 5000);
+        if (++reads === failureAt) throw new Error("catalog unavailable");
+        return { total: 0, listings: [], categoryCounts: [] };
+      },
+    }), /catalog unavailable/);
+    assert.equal(reads, failureAt);
+  }
 });
 
 test("one unsupported cached tag cannot break Browse or displace a usable filter", async () => {

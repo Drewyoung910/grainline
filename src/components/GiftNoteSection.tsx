@@ -45,7 +45,7 @@ export default function GiftNoteSection({
           onChange={(e) => handleGiftToggle(e.target.checked)}
           className="h-4 w-4 accent-[#2C1F1A]"
         />
-        <span>This is a gift</span>
+        <span>{offersGiftWrapping ? "Add a gift note or choose wrapping" : "Add a gift note"}</span>
       </label>
 
       {isGift && (

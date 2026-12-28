@@ -110,3 +110,33 @@ test("a gift draft restored after mount is visible before checkout", () => {
   assert.equal(giftToggle(render("Private restored note"))?.props.checked, false);
   assert.equal(giftToggle(render("Private restored note"))?.props.checked, true);
 });
+
+test("opening gift options alone sends no gift request, so label the available choices", () => {
+  for (const offersGiftWrapping of [false, true]) {
+    let open = false;
+    const changes = [];
+    const GiftNoteSection = loadWithStubs("src/components/GiftNoteSection.tsx", {
+      react: {
+        useId: () => "gift",
+        useState: () => [open, value => { open = value; }],
+        useEffect() {},
+      },
+      "react/jsx-runtime": jsx,
+      "@/lib/money": { DEFAULT_CURRENCY: "USD", formatCurrencyCents: () => "$2.75" },
+    }).default;
+    const render = () => GiftNoteSection({
+      offersGiftWrapping,
+      giftWrappingPriceCents: offersGiftWrapping ? 275 : null,
+      giftNote: "",
+      giftWrapping: false,
+      onChange: (...args) => changes.push(args),
+    });
+    const toggle = findFirst(render(), node => node.type === "label");
+    findFirst(toggle, node => node.type === "input").props.onChange({ target: { checked: true } });
+    const revealed = render();
+    assert.ok(findFirst(revealed, node => node.type === "textarea"));
+    assert.deepEqual(changes, []);
+    assert.equal(findFirst(toggle, node => node.type === "span").props.children,
+      offersGiftWrapping ? "Add a gift note or choose wrapping" : "Add a gift note");
+  }
+});

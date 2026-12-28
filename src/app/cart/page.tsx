@@ -1646,6 +1646,17 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
   }
 
+  // Delay only the help link. A slow read doesn't grant access or settle payment.
+  const hasPayment = step === "payment" && clientSecrets.length > 0;
+  const waitingForCart = hasPayment && loading && !!viewerId && !needsSignIn && cartReadFailure !== "access";
+  const [showOrderHelp, setShowOrderHelp] = React.useState(false);
+  if (!waitingForCart && showOrderHelp) setShowOrderHelp(false);
+  React.useEffect(() => {
+    if (!waitingForCart) return;
+    const timer = setTimeout(() => setShowOrderHelp(true), 5_000);
+    return () => clearTimeout(timer);
+  }, [waitingForCart]);
+
   if (receipt) {
     return (
       <main className="mx-auto max-w-3xl space-y-4 px-4 py-10">
@@ -1660,8 +1671,47 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
+  const separateOrdersLink = (
+    <Link href="/account/orders" prefetch={false} target="_blank" rel="noopener noreferrer"
+      className="underline underline-offset-2">
+      View orders (opens in a new tab)
+    </Link>
+  );
+  if (waitingForCart && showOrderHelp) {
+    return (
+      <main className="mx-auto max-w-2xl space-y-4 p-4 sm:p-8">
+        <p role="status">We’re still checking your cart. If you already paid, check your orders before paying again.</p>
+        {separateOrdersLink}
+      </main>
+    );
+  }
+
   if ((loading && !hasLoadedCart) || checkingHeldCheckout || blockedAddressStep)
     return <CartLoadingSkeleton />;
+
+  // A cart read can overlap a payment resume. Wait for it before mounting
+  // the form. A refusal hides this checkout without cancelling the session.
+  if (hasPayment && (needsSignIn || cartReadFailure === "access")) {
+    return (
+      <main className="mx-auto max-w-2xl space-y-4 p-4 sm:p-8">
+        <h1 className="font-display text-2xl font-semibold">Check your account</h1>
+        <p role="alert" className="wrap-anywhere">
+          {needsSignIn ? "Sign in with the account you used at checkout."
+            : (typeof error === "string" ? error : error?.message) || "We couldn’t confirm access to your cart."}
+        </p>
+        <p>If you already paid, check your orders before paying again.</p>
+        {needsSignIn ? (
+          <Link href={signInPathForRedirect("/cart")} className="btn btn-primary">Sign in</Link>
+        ) : (
+          <button type="button" className="btn btn-primary" disabled={loading}
+            onClick={() => void load()}>
+            Check cart again
+          </button>
+        )}
+      </main>
+    );
+  }
+  if (hasPayment && loading) return <CartLoadingSkeleton />;
 
   // While a reload, a quantity change or a removal is in flight, quantity
   // and Remove controls wait, so two updates (and their reloads) cannot race.
@@ -2974,6 +3024,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           ) : (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-500">
               <p>Finish the remaining payments to complete checkout.</p>
+              {viewerId && !needsSignIn && cartReadFailure !== "access" &&
+                payingShop && !completedSessionIds.has(payingShop.sessionId) && separateOrdersLink}
               {/* Each maker's payment expires about 31 minutes after checkout
                   opened, so a later one can lapse while earlier ones are paid.
                   This re-reads them: paid ones stay paid, expired ones drop out,

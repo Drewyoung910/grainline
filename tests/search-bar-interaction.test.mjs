@@ -913,6 +913,27 @@ for (const action of ["Enter", "literal", "Smart", "in Austin", "near Austin"]) 
   });
 }
 
+for (const action of ["Enter", "literal", "area"]) {
+  test("city with a hyphenated stock filter via " + action, async t => {
+    const f = fixture(t, { mobile: action === "area" });
+    const input = "oak cuttingboard under $500 in-stock in Austin";
+    f.change(input); f.tick(150);
+    await f.answer({ areas: [austin] });
+    if (action === "Enter") f.key("Enter");
+    else {
+      const index = menu(f).findIndex(row => row.kind === (action === "literal" ? "query" : "area"));
+      assert.ok(index >= 0, action);
+      f.role("option")[index].children.props.onMouseDown({ preventDefault() {} });
+    }
+    const filters = { max: "500", type: "IN_STOCK" };
+    const expected = action === "literal" ? { q: input }
+      : action === "Enter" ? { ...filters, q: "oak cuttingboard in Austin" }
+      : { ...filters, q: "oak cuttingboard", lat: "0.12", lng: "-0.24", radius: "50", area: austin.slug };
+    assert.equal(f.pushed.length, 1);
+    assert.deepEqual(Object.fromEntries(new URL(f.pushed[0], "https://browse.invalid").searchParams), expected);
+  });
+}
+
 for (const [input, label, expected] of [
   ["walnut d under $50", "walnut desk up to $50", { max: "50" }],
   ["in stock walnut under $500", "walnut desk up to $500 in stock", { max: "500", type: "IN_STOCK" }],
@@ -2323,4 +2344,192 @@ test("a pressed phrase keeps its price and stock limits when popular tags arrive
   touchRow(f, index, "onPointerUp");
   mousePress(f, index);
   assert.deepEqual(f.pushed, ["/browse?max=500&type=IN_STOCK&q=oak+coffee+table"]);
+});
+
+for (const input of ["W", "Wal", "Wal under $50 in stock"]) {
+  test("menu families leave room for distinct visible choices at " + input, async t => {
+    const constrained = input.includes("$");
+    const pagePhrases = pageSearchPhrases([
+      "Walnut Bookcase", "Walnut Bookcases", "Walnut Credenza", "Walnut Credenzas", "Walnut Desk", "Walnut Table",
+    ].map((title, i) => ({ id: String(i), title })));
+    const f = fixture(t, { mobile: constrained, tags: [], pagePhrases });
+    await new Promise(resolve => setImmediate(resolve));
+    f.change(input); f.tick(160);
+    const expected = ["walnut bookcase", "walnut credenza", "walnut desk", "walnut table"];
+    const suffix = constrained ? " up to $50 in stock" : "";
+    assert.deepEqual(menu(f).filter(o => o.kind === "tag").map(o => o.label), expected.map(s => s + suffix));
+    if (input === "W") {
+      assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+      f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=W"]);
+    } else if (constrained) {
+      const desk = f.role("option").find(o => o["aria-label"] === "Search for walnut desk" + suffix);
+      desk.children.props.onMouseDown({ preventDefault() {} });
+      assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+desk"]);
+    } else {
+      f.key("End"); f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=walnut%20table"]);
+    }
+  });
+}
+
+test("menu families keep the chosen plural when a singular tag arrives", async t => {
+  const f = fixture(t, { tags: [], pagePhrases: "walnut bookcases|walnut desk|walnut table|walnut tray" });
+  f.change("Wal"); f.tick(150);
+  f.key("ArrowDown"); f.key("ArrowDown");
+  assert.equal(f.role("option")[1]["aria-selected"], true);
+  await f.answer({ items: [{ type: "tag", label: "walnut bookcase", href: "/tag/walnut-bookcase" }] });
+  assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut bookcases", "walnut desk", "walnut table", "walnut tray"]);
+  const chosen = f.role("option").find(o => o["aria-selected"]);
+  assert.equal(chosen["aria-label"], "Search for walnut bookcases");
+  assert.equal(f.input()["aria-activedescendant"], chosen.id);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20bookcases"]);
+});
+
+function crowdedSearchCards() {
+  const oak = ["bookcase", "credenza", "dresser", "vase", "mug", "planter", "mirror", "sideboard"];
+  return [...oak.flatMap(p => ["Oak " + p, "Oak " + presentation.productPlural(p)]),
+    "Walnut Desk by Sample Studio", "Walnut Table with carved leaves",
+  ].map((title, i) => ({ id: "product-" + i, title }));
+}
+
+for (const input of ["W", "Wal", "Wal under $50 in stock"]) {
+  test("crowded marker keeps distinct phrases at " + input, async t => {
+    const mobile = input.includes("$");
+    const pagePhrases = pageSearchPhrases(crowdedSearchCards());
+    assert.equal(pagePhrases.split("|").length, 32);
+    assert.doesNotMatch(pagePhrases, /sample|studio|product-|carved/);
+    const f = fixture(t, { mobile, tags: [], pagePhrases });
+    await settleTags(f);
+    f.change(input); f.tick(160);
+    const suffix = mobile ? " up to $50 in stock" : "";
+    const choices = () => menu(f).filter(o => o.kind === "tag").map(o => o.label);
+    assert.deepEqual(choices(), ["walnut desk" + suffix, "walnut table" + suffix]);
+    if (input === "W") {
+      assert.deepEqual(f.urls, ["/api/search/popular-tags?scope=header"]);
+      f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=W"]);
+    } else if (mobile) {
+      const desk = f.role("option").find(o => o["aria-label"] === "Search for walnut desk" + suffix);
+      desk.children.props.onMouseDown({ preventDefault() {} });
+      assert.deepEqual(f.pushed, ["/browse?max=50&type=IN_STOCK&q=walnut+desk"]);
+    } else {
+      f.key("End");
+      await f.answer({ items: [{ type: "listing", label: "Sample Studio", href: "/listing/product-17" }] });
+      assert.deepEqual(menu(f).map(o => o.label), ["Wal", "walnut desk", "walnut table"]);
+      f.key("Enter");
+      assert.deepEqual(f.pushed, ["/browse?q=walnut%20table"]);
+    }
+  });
+}
+
+test("crowded marker preserves popular variants, skips duplicate IDs and stays ordered", () => {
+  const cards = crowdedSearchCards();
+  const phrases = rows => pageSearchPhrases(rows).split("|");
+  const popular = [...cards, { id: "another", title: "Oak Sideboards" }, { id: "third", title: "Oak Sideboard" }];
+  const labels = phrases(popular);
+  assert.deepEqual(labels, phrases([...popular].reverse()));
+  assert.deepEqual(labels, phrases([...popular, ...popular]));
+  assert.deepEqual(labels.slice(0, 4), ["oak sideboard", "oak sideboards", "sideboard", "sideboards"]);
+  assert.equal(new Set(labels.map(presentation.menuPhraseFamily)).size, 20);
+  assert.deepEqual(phrases(cards.slice(0, 2)), ["bookcase", "bookcases", "oak bookcase", "oak bookcases"]);
+});
+
+test("crowded marker retains precise joined words and supplied alternatives", () => {
+  const labels = pageSearchPhrases(crowdedSearchCards()).split("|");
+  assert.deepEqual(presentation.phraseCompletions("oakvases", labels), ["oak vases"]);
+  const names = ["Bookcase", "Bookcases", "Bowl", "Rack", "Tray", "Shelf", "Sideboard", "Lamp", "Mirror",
+    "Chair", "Desk", "Cabinet", "Sofa", "Vase", "Dresser", "Stool", "Planter"];
+  const aliases = pageSearchPhrases(names.map((name, i) => ({ id: String(i), title: "Oak " + name }))).split("|");
+  assert.deepEqual(presentation.phraseCompletions("bookshelves", aliases), ["bookcases"]);
+  assert.deepEqual(presentation.phraseCompletions("oak bookshelves", aliases), ["oak bookcases"]);
+});
+
+for (const mobile of [false, true]) {
+  test("resubmit untouched Browse keeps the chosen city, price and stock on " + (mobile ? "phone" : "desktop"), async t => {
+    let dismissals = 0;
+    const f = fixture(t, { mobile, onNavigate: () => dismissals++ });
+    f.change(areaTerm);
+    f.tick(150);
+    await f.answer({ areas: [austin] });
+    f.key("ArrowUp"); f.key("Enter");
+    const [href] = f.pushed;
+    assert.deepEqual(Object.fromEntries(new URL(href, "https://grainline.test").searchParams), {
+      q: "walnut bowl", max: "49.95", type: "IN_STOCK", lat: "0.12", lng: "-0.24",
+      radius: "50", area: austin.slug,
+    });
+    f.navigate(href);
+    assert.equal(f.input().value, "walnut bowl");
+    if (mobile) f.role("search")[0].onSubmit({ preventDefault() {} });
+    else f.key("Enter");
+    assert.deepEqual(f.pushed, [href]);
+    assert.equal(dismissals, 2);
+    assert.deepEqual(recent.loadRecentSearches(), []);
+  });
+}
+
+test("resubmit untouched Browse keeps the completed phrase, range and recent destination", t => {
+  const f = fixture(t, { pagePhrases: "walnut desk" });
+  f.change("W $19.01–$25.90 in stock");
+  f.key("ArrowUp"); f.key("Enter");
+  const [href] = f.pushed;
+  assert.deepEqual(Object.fromEntries(new URL(href, "https://grainline.test").searchParams),
+    { q: "walnut desk", min: "19.01", max: "25.90", type: "IN_STOCK" });
+  f.navigate(href);
+  assert.equal(f.input().value, "walnut desk");
+  const saved = recent.loadRecentSearches();
+  f.key("Enter");
+  assert.deepEqual(f.pushed, [href]);
+  assert.deepEqual(recent.loadRecentSearches(), saved);
+});
+
+test("resubmit untouched Browse preserves the applied cap until Smart is chosen", t => {
+  const f = fixture(t, { mobile: true, search: "?max=75&q=" + encodeURIComponent(term) });
+  assert.equal(f.input().value, term);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, []);
+  assert.deepEqual(recent.loadRecentSearches(), []);
+  f.tick(150);
+  f.input().onFocus(); f.render();
+  f.key("ArrowDown"); f.key("ArrowDown"); f.key("Enter");
+  assert.deepEqual(f.pushed, [filtered]);
+});
+
+test("resubmit untouched Browse after Back keeps tags and paging, editing back starts fresh", t => {
+  const f = fixture(t);
+  const route = "/browse?q=walnut+desk&tag=craft&tag=oak&max=75&sort=price_asc&page=3&view=list";
+  f.navigate(route, { popstate: true });
+  f.key("Enter");
+  assert.deepEqual(f.pushed, []);
+  f.change("walnut"); f.change("walnut desk"); f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20desk"]);
+});
+
+test("resubmit untouched Browse does not change an explicit literal row or a new search", t => {
+  const f = fixture(t, { mobile: true, search: "?q=walnut+desk&max=75&tag=craft" });
+  f.key("ArrowDown"); f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20desk"]);
+  f.navigate(f.pushed[0]);
+  f.change("oak bowl under $60");
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?q=walnut%20desk", "/browse?max=60&q=oak+bowl"]);
+});
+
+test("resubmit untouched Browse leaves normal price parsing on unfiltered and tracking URLs", t => {
+  const f = fixture(t, { mobile: true, search: "?q=" + encodeURIComponent(term) });
+  f.key("Enter");
+  f.navigate(plain + "&utm_source=example", { popstate: true });
+  f.key("Enter");
+  assert.deepEqual(f.pushed, [direct, direct]);
+});
+
+test("resubmit untouched Browse does not swallow a newer edit matching the arriving keywords", t => {
+  const f = fixture(t);
+  f.change("desk under $40"); f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?max=40&q=desk"]);
+  f.change("desk");
+  f.navigate(f.pushed[0]);
+  f.key("Enter");
+  assert.deepEqual(f.pushed, ["/browse?max=40&q=desk", "/browse?q=desk"]);
 });

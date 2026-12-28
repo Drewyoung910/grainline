@@ -87,10 +87,10 @@ export function phraseFamily(label: string): string {
   return key.slice(0, start) + singular(key.slice(start));
 }
 
-// A reset must cover both forms of every product the page can supply.
-// Keep this broader check out of tag ranking and ordinary completions.
+// Keep both forms of a recognized product together in the menu and on
+// reset. Raw tag ranking and page occurrence counts keep their original keys.
 const pageSingulars = new Map(products.map(product => [productPlural(product), product]));
-export function retiredPageFamily(label: string): string {
+export function menuPhraseFamily(label: string): string {
   const key = phraseFamily(label);
   const words = key.split(" ");
   for (let i = 0; i <= Math.min(2, words.length - 1); i++) {
@@ -135,7 +135,9 @@ function completes(terms: string[], parts: string[], key: string) {
   return true;
 }
 
-export function rankedPhraseSources(query: string, labels: readonly string[], includeExact: boolean) {
+export function rankedPhraseSources(
+  query: string, labels: readonly string[], includeExact: boolean, familyOf = phraseFamily,
+) {
   const prefix = keyOf(query);
   if (!/^(?:\p{L}|\d+ )/u.test(prefix) || Array.from(query).length > SEARCH_SUGGESTION_QUERY_MAX_CHARS) return [];
   const terms = prefix.split(" ");
@@ -170,7 +172,7 @@ export function rankedPhraseSources(query: string, labels: readonly string[], in
   const seen = new Set<string>();
   const result: string[] = [];
   for (const { label } of ranked.sort((a, b) => a.priority - b.priority)) {
-    const family = phraseFamily(label);
+    const family = familyOf(label);
     if (seen.has(family)) continue;
     seen.add(family);
     result.push(label);
@@ -193,6 +195,12 @@ for (const [a, b] of [
   alternateProducts.set(productPlural(a), productPlural(b)).set(productPlural(b), productPlural(a));
 }
 
+// Joined-word and alternate-name suggestions require the exact supplied
+// spelling, even when a shorter label belongs to the same menu family.
+export function needsPageSpelling(phrase: string): boolean {
+  return phrase.includes(" ") || alternateProducts.has(phrase);
+}
+
 function alternatePhrase(query: string, labels: readonly string[]) {
   if (query.length > SEARCH_SUGGESTION_QUERY_MAX_CHARS || !/^[a-z]+(?:[ -][a-z]+){0,3}$/i.test(query)) return;
   const words = keyOf(query).split(" ");
@@ -207,7 +215,7 @@ function alternatePhrase(query: string, labels: readonly string[]) {
 }
 
 export function phraseCompletions(query: string, labels: readonly string[], allowAlternate = true): string[] {
-  const phrases = rankedPhraseSources(query, labels, false).map(labelText);
+  const phrases = rankedPhraseSources(query, labels, false, menuPhraseFamily).map(labelText);
   if (allowAlternate && phrases.length < 4) {
     const alternate = alternatePhrase(query, labels);
     if (alternate) phrases.push(labelText(alternate));

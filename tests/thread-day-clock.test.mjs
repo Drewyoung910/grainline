@@ -567,6 +567,22 @@ test("a staff reviewer is never addressed as the buyer of a new commission", t =
   assert.match(card, /Oak Studio.*commission request/);
 });
 
+test("staff can read the full participant name above a request card in a narrow thread", t => {
+  const f = fixture(t, "2026-12-19T15:00:00Z");
+  const authorLabel = "NorthernPineWoodwork".repeat(4) + " · Participant A";
+  const h = f.thread([{
+    ...initialMessage("2026-11-01T15:00:00Z"), kind: "commission_interest_card",
+    body: JSON.stringify({ commissionTitle: "Oak shelf" }),
+  }], { liveUpdates: false, meId: "staff" });
+  h.props.canCreateCustomListings = false;
+  h.props.reviewParticipants = [{ id: "maker", authorLabel, align: "left" }];
+  h.render();
+  const author = nodes(h.tree).find(node => node.type?.name === "ReviewAuthorLabel");
+  const label = author.type(author.props);
+  assert.equal(text(label), authorLabel);
+  assert.match(label.props.className, /\bbreak-words\b/);
+});
+
 test("the newest saved own custom request carries Sent until a newer reply replaces it", t => {
   const f = fixture(t, "2026-12-19T15:00:00Z");
   const mine = { ...initialMessage("2026-12-19T14:00:00Z", "old"), senderId: "buyer", recipientId: "maker" };

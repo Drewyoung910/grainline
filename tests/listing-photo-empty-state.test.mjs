@@ -51,10 +51,11 @@ function runtime() {
   react.useCallback = (fn, deps) => react.useMemo(() => fn, deps);
   return {
     react,
-    render(Component, props) {
+    render(Component, props, commit) {
       for (let turn = 0; turn < 30; turn += 1) {
         cursor = 0; changed = false; effects = []; tree = Component(props);
         if (changed) continue;
+        commit?.(tree);
         for (const effect of effects) effect();
         if (!changed) return tree;
       }
@@ -63,16 +64,17 @@ function runtime() {
     cleanup() { for (const slot of slots) slot?.cleanup?.(); },
   };
 }
-function galleryFixture(photos = [], saveControl = { type: "save-button", props: {} }) {
+function galleryFixture(photos = [], saveControl = { type: "save-button", props: {} }, { commit, isPageZoomed = () => false } = {}) {
   const r = runtime(), locks = []; let currentPhotos = photos;
   const Component = loadWithStubs(source("src/components/ListingGallery.tsx"), {
     react: r.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: tree => tree }, "next/image": { default: "next-image" },
     "@/components/ListingPhotoPlaceholder": { default: "photo-placeholder" }, "@/lib/photoMotion": motion,
-    "@/lib/dialogFocus": { useBodyScrollLock: active => locks.push(active), useDialogFocus: () => {}, isPageZoomed: () => false },
+    "@/lib/dialogFocus": { useBodyScrollLock: active => locks.push(active), useDialogFocus: () => {}, isPageZoomed },
+    "@/lib/usePhotoNavigation": loadWithStubs(source("src/lib/usePhotoNavigation.ts"), { react: r.react, "@/lib/dialogFocus": { isPageZoomed } }),
     "@/lib/urlValidation": { isFirstPartyMediaUrl: () => false },
     "@/lib/usePhotoViewerMotion": { usePhotoViewerMotion: options => ({ closeViewer: options.onClosed }) },
   }).default;
-  return { locks, cleanup: r.cleanup, render: () => r.render(Component, { photos: currentPhotos, title: "Custom oak piece", saveControl }), replace: photos => { currentPhotos = photos; } };
+  return { locks, cleanup: r.cleanup, render: () => r.render(Component, { photos: currentPhotos, title: "Custom oak piece", saveControl }, commit), replace: photos => { currentPhotos = photos; } };
 }
 for (const saveControl of [null, { type: "save-button", props: { listingId: "custom" } }]) {
   test(`photo-less gallery: ${saveControl ? "buyer" : "owner"} gets a real reserved frame, not a detached save control`, () => {
@@ -209,6 +211,104 @@ test("gallery thumbnail arrows move keyboard focus along with the selection", t 
     assert.equal(buttons()[to].props["aria-current"], "true");
     assert.deepEqual(focus, []);
   }
+});
+
+test("listing and lightbox keep pinches, scrolling and shortcuts separate from photo navigation", t => {
+  const photos = ["a", "b", "c"].map(id => ({ id, url: "/" + id }));
+  const moves = new Map();
+  let zoomed = false;
+  const f = galleryFixture(photos, undefined, {
+    isPageZoomed: () => zoomed,
+    commit(tree) {
+      for (const { props } of nodes(tree)) {
+        if (!props?.onTouchStart || props.ref.current) continue;
+        const role = props.role;
+        props.ref.current = {
+          addEventListener(type, fn, options) {
+            assert.equal(type, "touchmove");
+            assert.equal(options.passive, false);
+            moves.set(role, fn);
+          },
+          removeEventListener(type, fn) {
+            assert.equal(type, "touchmove");
+            assert.equal(moves.get(role), fn);
+            moves.delete(role);
+          },
+        };
+      }
+    },
+  });
+  t.after(f.cleanup);
+  const get = label => nodes(f.render()).find(n => n.props?.["aria-label"] === label)?.props;
+  const photo = () => nodes(f.render()).find(n => n.props?.["data-active-photo"] === "true").props.src;
+  const main = () => get("Open Custom oak piece photo gallery");
+  const dialog = () => get("Image lightbox");
+  const finger = (x, y = 40, identifier = 1) => ({ clientX: x, clientY: y, identifier });
+  const start = (p, ...touches) => p.onTouchStart({ touches, targetTouches: touches });
+  const end = (p, touch, ...touches) => p.onTouchEnd({ touches, changedTouches: [touch] });
+  function drag(p, ...touches) {
+    let locked = false;
+    moves.get(p.role)({ touches, cancelable: true, preventDefault() { locked = true; } });
+    return locked;
+  }
+  function pinch(p) {
+    const first = finger(200), second = finger(240, 40, 2), last = finger(100);
+    start(p, first);
+    start(p, first, second);
+    assert.equal(drag(p, last, second), false);
+    end(p, second, last);
+    end(p, last);
+    return photo();
+  }
+  const observed = { mainPinch: pinch(main()) };
+  get("View photo 1").onClick();
+  start(main(), finger(200));
+  assert.equal(drag(main(), finger(180, 130)), false);
+  end(main(), finger(110, 140));
+  assert.equal(photo(), "/a");
+  start(main(), finger(200));
+  assert.equal(drag(main(), finger(150)), true);
+  assert.equal(drag(main(), finger(150, 110)), true);
+  end(main(), finger(150));
+  assert.equal(photo(), "/b");
+  main().onClick();
+  assert.equal(dialog(), undefined);
+  start(main(), finger(150));
+  end(main(), finger(150));
+  main().onClick();
+  assert.ok(dialog());
+  observed.dialogPinch = pinch(dialog());
+  function arrow(extra) {
+    const before = photo();
+    for (const [fn, type] of listeners) if (type === "keydown") fn({ key: "ArrowRight", preventDefault() {}, ...extra });
+    return photo() !== before;
+  }
+  observed.modified = arrow({ altKey: true });
+  observed.consumed = arrow({ defaultPrevented: true });
+  observed.composing = arrow({ isComposing: true });
+  assert.deepEqual(observed, { mainPinch: "/a", dialogPinch: "/b", modified: false, consumed: false, composing: false });
+  assert.equal(arrow({}), true);
+  assert.equal(photo(), "/c");
+  start(dialog(), finger(200));
+  zoomed = true;
+  assert.equal(drag(dialog(), finger(100)), false);
+  zoomed = false;
+  end(dialog(), finger(100));
+  assert.equal(photo(), "/c");
+  start(dialog(), finger(200));
+  end(dialog(), finger(150));
+  assert.equal(photo(), "/c");
+  start(dialog(), finger(200));
+  assert.equal(drag(dialog(), finger(149)), true);
+  end(dialog(), finger(149));
+  assert.equal(photo(), "/a");
+  get("Close").onClick();
+  assert.equal(dialog(), undefined);
+  assert.deepEqual([...moves.keys()], ["button"]);
+  assert.equal(arrow({ shiftKey: true }), false);
+  assert.equal(arrow({ isComposing: true }), false);
+  get("View photo 1").onKeyDown({ key: "ArrowRight", shiftKey: true, preventDefault: assert.fail });
+  assert.equal(photo(), "/a");
 });
 
 function editGridFixture(t) {

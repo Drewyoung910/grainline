@@ -46,6 +46,7 @@ async function render({ viewer = null, preview, piece = {}, blocked = false } = 
   });
   const all = nodes(tree);
   return {
+    text: all.flatMap(n => n.props.children).filter(child => typeof child === "string").join(""),
     support: all.filter(n => n.props.href?.startsWith("/support")),
     reports: all.filter(n => n.type === "report"),
   };
@@ -94,4 +95,19 @@ test("a listing with unsaved variant options stays open without including those 
   assert.equal(support[0].props.target, "_blank");
   assert.equal(support[0].props.rel, "noopener noreferrer");
   assert.match(support[0].props.children, /opens in a new tab/);
+});
+
+test("an old maker preview link reflects the current listing after approval", async () => {
+  const preview = status => render({
+    viewer: "maker", preview: "1", piece: { status, rejectionReason: "Fixture hold reason" },
+  });
+  const pending = await preview("PENDING_REVIEW");
+  assert.match(pending.text, /Under review/);
+  assert.match(pending.text, /Why it was held: Fixture hold reason/);
+  for (const status of ["ACTIVE", "SOLD_OUT", "SOLD", "DRAFT", "HIDDEN", "REJECTED"]) {
+    const { text } = await preview(status);
+    assert.match(text, /Preview:/, status);
+    assert.doesNotMatch(text, /Under review|Fixture hold reason/, status);
+    assert.equal(text.includes("It isn't published yet."), ["DRAFT", "HIDDEN", "REJECTED"].includes(status), status);
+  }
 });

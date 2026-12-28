@@ -1,5 +1,5 @@
 import { isPublicCatalogTagCandidate } from "./listingPublicCatalogFilter.ts";
-import { isPartReference, materialNames, phraseFamily, productNames, rankedPhraseSources } from "./searchSuggestionPresentation.ts";
+import { isPartReference, materialNames, menuPhraseFamily, needsPageSpelling, phraseFamily, productNames, rankedPhraseSources } from "./searchSuggestionPresentation.ts";
 
 // Preserve valid raw slugs for the existing linked-tag API.
 export function rankSearchTags(query: string, tags: readonly string[]): string[] {
@@ -36,6 +36,25 @@ export function pageSearchPhrases(cards: readonly { id: string; title: string }[
       i = end;
     }
   }
-  return Array.from(counts.values()).sort((a, b) => b.count - a.count || a.phrase.localeCompare(b.phrase))
-    .slice(0, 32).map(row => row.phrase).join("|");
+  const ranked = Array.from(counts.values()).sort((a, b) => b.count - a.count || a.phrase.localeCompare(b.phrase));
+  const limit = 32;
+  const cutoff = ranked[limit - 1]?.count;
+  if (ranked.length <= limit || ranked[limit].count < cutoff) {
+    return ranked.slice(0, limit).map(row => row.phrase).join("|");
+  }
+  // Only break ties at the cutoff. Keep the first wording of each menu
+  // family before spending a second slot on a redundant bare noun.
+  const keep = new Set<string>();
+  const families = new Set<string>();
+  for (const { phrase, count } of ranked) {
+    if (count < cutoff || keep.size === limit) break;
+    const family = menuPhraseFamily(phrase);
+    if (count > cutoff || !families.has(family) || needsPageSpelling(phrase)) keep.add(phrase);
+    families.add(family);
+  }
+  for (const { phrase } of ranked) {
+    if (keep.size === limit) break;
+    keep.add(phrase);
+  }
+  return ranked.filter(row => keep.has(row.phrase)).map(row => row.phrase).join("|");
 }

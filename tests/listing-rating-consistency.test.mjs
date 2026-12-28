@@ -86,8 +86,8 @@ async function renderRatings(piece, otherPieces = [], { listing, seller, checkou
   const product = tree.filter((node) => node.type === "script" && node.props.type === "application/ld+json")
     .map((node) => JSON.parse(node.props.dangerouslySetInnerHTML.__html)).find((data) => data["@type"] === "Product");
   return {
-    guidance: tree.filter(node => node.type === "p" && typeof node.props.children === "string")
-      .map(node => node.props.children).filter(text => text.includes("shipping availability")),
+    guidance: tree.filter(node => node.type === "p")
+      .map(node => React.Children.toArray(node.props.children).join("")).filter(text => text.includes("shipping availability")),
     shop: renderToStaticMarkup(shopRow ?? null),
     purchase: renderToStaticMarkup(React.createElement(panel, tree.find((node) => node.type === "panel").props)),
     reviews: renderToStaticMarkup(await reviews(tree.find((node) => node.type === "reviews").props)),
@@ -267,13 +267,17 @@ test("a public listing explains where to check shipping without promising a rate
   const unavailable = { ...wood, id: "finish", name: "Finish", options: [
     { id: "oil", label: "Oil", inStock: false, priceAdjustCents: 0 },
   ] };
+  const pickup = [copy[0] + " Local pickup is free when available."];
   assert.deepEqual(await guide(), copy);
-  assert.deepEqual(await guide({ listing: { variantGroups: [wood] }, seller: { allowLocalPickup: true } }), copy);
+  assert.deepEqual(await guide({ seller: { allowLocalPickup: false } }), copy);
+  assert.deepEqual(await guide({ seller: { allowLocalPickup: true } }), pickup);
+  assert.deepEqual(await guide({ listing: { variantGroups: [wood] }, seller: { allowLocalPickup: true } }), pickup);
   assert.deepEqual(await guide({ listing: { listingType: "MADE_TO_ORDER" },
-    seller: { allowLocalPickup: true, shippingPolicy: "Ask before ordering." } }), copy);
+    seller: { allowLocalPickup: true, shippingPolicy: "Ask before ordering." } }), pickup);
   for (const changes of [
     { checkout: false }, { seller: { acceptingNewOrders: false } }, { seller: { chargesEnabled: false } },
     { listing: { status: "SOLD_OUT" } }, { listing: { stockQuantity: 0 } }, { listing: { currency: "cad" } },
     { listing: { variantGroups: [wood, unavailable] } },
+    { listing: { variantGroups: [wood, unavailable] }, seller: { allowLocalPickup: true } },
   ]) assert.deepEqual(await guide(changes), []);
 });

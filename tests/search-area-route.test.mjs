@@ -177,3 +177,11 @@ test("header distinguishes an empty city catalog from a matching city", async ()
     assert.deepEqual(result.areas, cities);
   }
 });
+
+test("the header returns only an available city after a hyphenated stock filter", async () => {
+  const term = "in-stock lamp under $49.95 in Austin";
+  const header = { scope: "header" };
+  const data = await suggest(term, async () => [city, { ...city, name: "Other", slug: "other" }], header);
+  assert.deepEqual(data.areas, [city]);
+  assert.deepEqual((await suggest(term, async () => [], header)).areas, []);
+});

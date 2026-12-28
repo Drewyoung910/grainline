@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
-import { isPageZoomed, useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
+import { usePhotoNavigation } from "@/lib/usePhotoNavigation";
+import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { publicListingPath } from "@/lib/publicPaths";
 import { ChevronRight } from "@/components/icons";
 
@@ -31,8 +32,6 @@ export default function CustomerPhotosGallery({ photos }: Props) {
       : found >= 0 ? found : Math.min(openIndex, photoIds.length - 1));
   }
   const dialogRef = useRef<HTMLDivElement>(null);
-  const touchStartX = useRef<number>(0);
-  const touchStartY = useRef<number>(0);
 
   const activePhoto = openIndex !== null ? photos[openIndex] : null;
   const open = !!activePhoto;
@@ -40,30 +39,12 @@ export default function CustomerPhotosGallery({ photos }: Props) {
   useDialogFocus(open, dialogRef, () => setOpenIndex(null));
   useBodyScrollLock(open);
 
-  useEffect(() => {
-    if (!open) return;
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === "ArrowRight") setOpenIndex((i) => (i === null ? 0 : (i + 1) % photos.length));
-      if (e.key === "ArrowLeft") setOpenIndex((i) => (i === null ? 0 : (i - 1 + photos.length) % photos.length));
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [open, photos.length]);
+  const navigation = usePhotoNavigation(
+    open, photos.length,
+    update => setOpenIndex(i => i === null ? null : update(i)),
+  );
 
   if (photos.length === 0) return null;
-
-  function handleTouchStart(e: React.TouchEvent) {
-    touchStartX.current = e.targetTouches[0].clientX;
-    touchStartY.current = e.targetTouches[0].clientY;
-  }
-  function handleTouchEnd(e: React.TouchEvent) {
-    if (e.touches.length > 0 || isPageZoomed()) return;
-    const diff = touchStartX.current - e.changedTouches[0].clientX;
-    const verticalDiff = touchStartY.current - e.changedTouches[0].clientY;
-    if (Math.abs(diff) <= 50 || Math.abs(diff) <= Math.abs(verticalDiff) * 1.5) return;
-    if (diff > 0) setOpenIndex((i) => (i === null ? 0 : (i + 1) % photos.length));
-    else setOpenIndex((i) => (i === null ? 0 : (i - 1 + photos.length) % photos.length));
-  }
 
   return (
     <>
@@ -98,8 +79,7 @@ export default function CustomerPhotosGallery({ photos }: Props) {
           tabIndex={-1}
           className="fixed inset-0 z-[9999] bg-black/90 flex items-center justify-center"
           onClick={() => setOpenIndex(null)}
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
+          {...navigation}
         >
           <button
             type="button"

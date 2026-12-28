@@ -19,7 +19,7 @@ const PackingSlot = () => null;
 const root = process.env.ORDER_DATE_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
 const caseThread = loadWithStubs(source("src/components/CaseThreadActivity.tsx"));
-const Link = ({ children, href }) => React.createElement("a", { href }, children);
+const Link = ({ children, href, className }) => React.createElement("a", { href, className }, children);
 const noOperation = () => { throw new Error("No database, provider or navigation operation is allowed in this display fixture"); };
 
 const buyerReceiptForm = loadWithStubs(source("src/components/BuyerReceiptConfirmationForm.tsx"), {
@@ -76,6 +76,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
   };
   const LocalDate = loadWithStubs(source("src/components/LocalDate.tsx")).default;
   const Timeline = loadWithStubs(source("src/components/OrderTimeline.tsx"), {
+    "@/components/LocalDate": { default: LocalDate },
     "@/lib/money": money, "@/lib/deliveryEstimate": estimateModule,
   }).default;
   const actor = kind === "buyer" ? "buyer" : "maker";
@@ -222,6 +223,38 @@ function packingOrder(changes = {}) {
     itemsSubtotalCents: 5226,
     items: participantOrderItemsFromValue([base, { ...base, id: "second", quantity: 1, selectedVariants: null }]),
     ...changes,
+  });
+}
+
+for (const kind of ["buyer", "seller"]) {
+  test(`${kind} order rows keep similar titles and long finishes with the right amount`, async () => {
+    const [base] = packingOrder().items;
+    const items = ["Small", "Large"].map((size, i) => ({
+      ...base,
+      id: "item-" + i, listingId: "tray-" + i, listingLinkAvailable: i === 0, quantity: i + 1,
+      snapshot: { ...base.snapshot, title: "Handmade oak tray with walnut handles · " + size },
+      selectedVariants: [{ groupName: "Finish", optionLabel: "HandRubbedNaturalWalnutOilSatinFinish" + size, priceAdjustCents: 0 }],
+    }));
+    const { html, packing, print } = await detail(kind, packingOrder({ items }));
+    const rows = [...html.matchAll(/<li\b.*?<\/li>/gs)].map(match => match[0])
+      .filter(row => row.includes("Handmade oak tray"));
+    assert.equal(rows.length, 2);
+    items.forEach(({ snapshot, quantity, selectedVariants, listingLinkAvailable, listingId }, i) => {
+      const option = "Finish: " + selectedVariants[0].optionLabel;
+      const amount = i === 0 ? "$17.42" : "$34.84";
+      const row = rows[i];
+      assert.ok(row.includes(snapshot.title) && row.includes(option));
+      assert.ok(row.includes("$17.42 × " + quantity) && row.includes(">" + amount + "</div>"));
+      assert.equal(row.match(/href="([^"]+)"/)?.[1], listingLinkAvailable ? "/listing/" + listingId : undefined);
+      assert.match(row, /<div class="[^"]*\bwrap-anywhere\b[^"]*">\s*<(?:a|span)\b/);
+      assert.doesNotMatch(row, /\btruncate\b/);
+      if (kind === "seller") {
+        assert.deepEqual(packing.items[i], { title: snapshot.title, quantity, options: [option] });
+      } else {
+        assert.equal(print.items[i].options, option);
+        assert.equal(print.items[i].amount, amount);
+      }
+    });
   });
 }
 
@@ -518,10 +551,21 @@ for (const kind of ["buyer", "seller"]) {
     }
   });
 
+  test(`${kind}: timeline and detail agree across midnight on the server`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+    const result = await detail(kind, order({
+      shippedAt: new Date("2026-11-05T02:30:00Z"),
+      estimatedDeliveryDate: new Date("2026-11-10T02:30:00Z"),
+    }));
+    assert.match(result.timelineHtml, /<time dateTime="2026-11-05T02:30:00\.000Z">Nov 4, 2026, 8:30 PM<\/time>/);
+    assert.match(result.timelineHtml, /Estimated delivery: <time dateTime="2026-11-10T02:30:00\.000Z">Nov 9, 2026<\/time>/);
+    assert.match(result.html, /Estimated delivery(?: to buyer)?: <time dateTime="2026-11-10T02:30:00\.000Z">Nov 9, 2026, 8:30 PM<\/time>/);
+  });
+
   test(`${kind}: an on-time shipment still undelivered after its estimate is historical in both places`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
     const result = await detail(kind, order());
-    assert.match(result.timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Original estimate: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.timelineHtml, /Estimated delivery:/);
     assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
     assert.match(result.html, kind === "buyer" ? /original estimate.*has passed/ : /Original estimate:/);
@@ -530,7 +574,7 @@ for (const kind of ["buyer", "seller"]) {
   test(`${kind}: a future estimate stays a forecast without changing tracking or processing context`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
     const result = await detail(kind, order());
-    assert.match(result.timelineHtml, /Estimated delivery: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Estimated delivery: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.timelineHtml, /Original estimate:/);
     assert.match(result.html, /Estimated delivery(?: to buyer)?:/);
     assert.match(result.timelineHtml, /Ships in 3-5 days/);
@@ -540,7 +584,7 @@ for (const kind of ["buyer", "seller"]) {
   test(`${kind}: an estimate on the current UTC day has not passed even after its instant`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-10T23:59:59Z") });
     const result = await detail(kind, order());
-    assert.match(result.timelineHtml, /Estimated delivery: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Estimated delivery: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.html, /Original estimate:|original estimate.*has passed/);
   });
 
@@ -549,14 +593,14 @@ for (const kind of ["buyer", "seller"]) {
     const result = await detail(kind, order(), count => {
       if (count === 1) t.mock.timers.setTime(new Date("2026-11-11T00:00:01Z").getTime());
     });
-    assert.match(result.timelineHtml, /Estimated delivery: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Estimated delivery: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.html, /Original estimate:|original estimate.*has passed/);
   });
 
   test(`${kind}: shipment after the estimate remains historical even with an earlier display clock`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
     const result = await detail(kind, order({ shippedAt: new Date("2026-11-15T12:00:00Z") }));
-    assert.match(result.timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Original estimate: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
   });
 
@@ -573,7 +617,7 @@ for (const kind of ["buyer", "seller"]) {
   test(`${kind}: an overdue unshipped order does not advertise its original estimate as current`, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
     const result = await detail(kind, order({ fulfillmentStatus: "PENDING", shippedAt: null }));
-    assert.match(result.timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.match(result.timelineHtml, /Original estimate: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
   });
 

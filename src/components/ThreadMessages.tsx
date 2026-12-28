@@ -210,7 +210,7 @@ function ReviewAuthorLabel({
   if (!presentation) return null;
   return (
     <div
-      className={`mb-1 text-[11px] font-semibold text-neutral-700 ${
+      className={`mb-1 break-words text-[11px] font-semibold text-neutral-700 ${
         presentation.alignRight ? "text-right" : "text-left"
       }`}
     >

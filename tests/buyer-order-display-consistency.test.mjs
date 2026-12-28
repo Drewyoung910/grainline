@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import ts from "typescript";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as money from "../src/lib/money.ts";
 import * as paymentPresentation from "../src/lib/orderPaymentPresentation.ts";
 import { orderTotalCents } from "../src/lib/orderTotals.ts";
@@ -496,7 +497,10 @@ describe("order timeline processing window wording (#1257)", () => {
   const timelineModule = { exports: {} };
   new Function("require", "module", "exports", "React", compiled)(
     (specifier) => {
-      const modules = { "@/lib/money": money };
+      const modules = {
+        "@/lib/money": money,
+        "@/components/LocalDate": loadWithStubs("src/components/LocalDate.tsx"),
+      };
       assert.ok(Object.hasOwn(modules, specifier), specifier);
       return modules[specifier];
     },
@@ -583,13 +587,13 @@ describe("order timeline processing window wording (#1257)", () => {
 
   it("labels an estimate a late shipment went past as the original one", () => {
     const html = shipped({ fulfillmentStatus: "SHIPPED", shippedAt: new Date("2026-11-20T12:00:00Z"), estimateHasPassed: true });
-    assert.match(html, /Original estimate: Nov 10, 2026/);
+    assert.match(html, /Original estimate: <time [^>]+>Nov 10, 2026<\/time>/);
     assert.doesNotMatch(html, /Estimated delivery/);
   });
 
   it("keeps a still-ahead estimate as the estimate", () => {
     const html = shipped({ fulfillmentStatus: "SHIPPED", shippedAt: new Date("2026-11-05T12:00:00Z"), estimateHasPassed: false });
-    assert.match(html, /Estimated delivery: Nov 10, 2026/);
+    assert.match(html, /Estimated delivery: <time [^>]+>Nov 10, 2026<\/time>/);
   });
 
   it("drops the estimate once delivered", () => {

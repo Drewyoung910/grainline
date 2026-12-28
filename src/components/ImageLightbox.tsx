@@ -1,7 +1,8 @@
 // src/components/ImageLightbox.tsx
 "use client";
-import { useState, useEffect, useRef } from "react";
-import { isPageZoomed, useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
+import { useState, useRef } from "react";
+import { usePhotoNavigation } from "@/lib/usePhotoNavigation";
+import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { usePhotoViewerMotion } from "@/lib/usePhotoViewerMotion";
 
 export function ImageLightbox({
@@ -28,8 +29,6 @@ export function ImageLightbox({
     if (images.length === 0) setOpen(false);
   }
   const dialogRef = useRef<HTMLDivElement>(null);
-  const touchStartX = useRef<number>(0);
-  const touchStartY = useRef<number>(0);
 
   const photoRef = useRef<HTMLImageElement>(null);
   const thumbnailsRef = useRef(new Map<number, HTMLElement>());
@@ -43,31 +42,9 @@ export function ImageLightbox({
   useDialogFocus(open, dialogRef, closeViewer);
   useBodyScrollLock(open);
 
-  useEffect(() => {
-    function handleKey(e: KeyboardEvent) {
-      if (!open) return;
-      if (e.key === "ArrowRight") setActiveIndex((i) => (i + 1) % images.length);
-      if (e.key === "ArrowLeft") setActiveIndex((i) => (i - 1 + images.length) % images.length);
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [open, images.length]);
+  const navigation = usePhotoNavigation(open, images.length, setActiveIndex);
 
   if (images.length === 0) return null;
-
-  function handleTouchStart(e: React.TouchEvent) {
-    touchStartX.current = e.targetTouches[0].clientX;
-    touchStartY.current = e.targetTouches[0].clientY;
-  }
-  function handleTouchEnd(e: React.TouchEvent) {
-    if (e.touches.length > 0 || isPageZoomed()) return;
-    const diff = touchStartX.current - e.changedTouches[0].clientX;
-    const verticalDiff = touchStartY.current - e.changedTouches[0].clientY;
-    if (Math.abs(diff) > 50 && Math.abs(diff) > Math.abs(verticalDiff) * 1.5) {
-      if (diff > 0) setActiveIndex((i) => (i + 1) % images.length);
-      else setActiveIndex((i) => (i - 1 + images.length) % images.length);
-    }
-  }
 
   return (
     <>
@@ -102,8 +79,7 @@ export function ImageLightbox({
           tabIndex={-1}
           className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/90"
           onClick={closeViewer}
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
+          {...navigation}
         >
           {/* Close button */}
           <button
