@@ -145,7 +145,7 @@ test("claims and answers from the database are checked before money moves", asyn
   for (const bad of [-1, null, "1"]) await assert.rejects(ask(one(bad), () => authority.makerBalancePaidByOrder("me", "o")), /order payment/);
 });
 
-function cron({ fees = [], balances = [], authorized = true, acquired = true, balanceError } = {}) {
+function cron({ fees = [], balances = [], payments = [], authorized = true, acquired = true, balanceError } = {}) {
   const log = { order: [], done: null, failed: null, alerts: [] };
   const { GET } = loadWithStubs("src/app/api/cron/maker-fees/route.ts", {
     "next/server": { NextResponse: Response }, "@/lib/httpStatus": { HTTP_STATUS: { UNAUTHORIZED: 401, INTERNAL_SERVER_ERROR: 500 } },
@@ -157,7 +157,9 @@ function cron({ fees = [], balances = [], authorized = true, acquired = true, ba
     "@/lib/makerFeeAuthority": { claimMakerFee: async () => { log.order.push("fee"); return fees.shift() ?? null; } },
     "@/lib/makerFeeProvider": { settleMakerFee: async c => c },
     "@/lib/makerBalanceAuthority": { claimMakerBalance: async () => {
-      log.order.push("balance"); if (balanceError) throw balanceError; return balances.shift() ?? null; } },
+      log.order.push("balance"); if (balanceError) throw balanceError; return balances.shift() ?? null; },
+      staleMakerBalancePayment: async () => { log.order.push("payment"); return payments.shift() ?? null; } },
+    "@/lib/makerBalancePayment": { reconcileMakerBalancePayment: async p => { if (p.error) throw p.error; return p; } },
     "@/lib/makerBalanceCollection": { collectMakerBalance: async c => c }, "@/lib/stripe": { stripe: {} },
   });
   return { log, run: () => GET({}) };
@@ -167,10 +169,14 @@ test("the job settles new fees first, then debts, and reports both", async () =>
   const c = cron({ fees: [{ outcome: "TAKEN" }, { outcome: "RETRY", failure: new Error("x") }],
     balances: [{ outcome: "TAKEN" }, { outcome: "RELEASED" }, { outcome: "RETRY", failure: new Error("x") }, { outcome: "STALE" }, { outcome: "STALE" }] });
   assert.equal((await c.run()).status, 200);
-  assert.deepEqual(c.log.order, ["fee", "fee", "fee", ...Array(6).fill("balance")]);
+  assert.deepEqual(c.log.order, ["fee", "fee", "fee", ...Array(6).fill("balance"), "payment"]);
   assert.deepEqual([c.log.done.taken, c.log.done.failed], [1, 2]);
   assert.deepEqual(c.log.done.balances, { scanned: 5, taken: 1, released: 1, failed: 1, other: 2 });
   assert.deepEqual(c.log.alerts, ["Maker fee was not taken", "Maker debt was not collected"]);
+  const pay = cron({ payments: [{ settled: true }, { error: new Error("x"), id: "p2" }, { settled: false }] });
+  await pay.run();
+  assert.deepEqual([pay.log.done.payments, pay.log.done.failed], [{ scanned: 3, settled: 1, failed: 1 }, 1]);
+  assert.deepEqual(pay.log.alerts, ["Maker balance payment could not be checked"]);
   const broken = cron({ fees: [{ outcome: "TAKEN" }], balanceError: new Error("missing") });
   assert.equal((await broken.run()).status, 500);
   assert.deepEqual([broken.log.done, broken.log.failed], [null, "missing"]);
@@ -198,14 +204,14 @@ test("an order shows what went toward the debt and asks the maker to ship", () =
 
 test("the job stops at its order and time limits, so it can always finish", async t => {
   const many = () => Array.from({ length: 40 }, () => ({ outcome: "TAKEN" }));
-  const full = cron({ fees: many(), balances: many() });
+  const full = cron({ fees: many(), balances: many(), payments: many() });
   await full.run();
-  assert.deepEqual([full.log.done.scanned, full.log.done.balances.scanned], [25, 25]);
+  assert.deepEqual([full.log.done.scanned, full.log.done.balances.scanned, full.log.done.payments.scanned], [25, 25, 5]);
   // Each claim takes seven seconds of a 60 second limit.
   t.mock.timers.enable({ apis: ["Date"], now: 0 });
-  const slow = cron({ fees: many(), balances: many() });
+  const slow = cron({ fees: many(), balances: many(), payments: many() });
   const push = slow.log.order.push.bind(slow.log.order);
   slow.log.order.push = name => { t.mock.timers.tick(7_000); return push(name); };
   await slow.run();
-  assert.deepEqual([slow.log.done.scanned, slow.log.done.balances.scanned], [4, 2]);
+  assert.deepEqual([slow.log.done.scanned, slow.log.done.balances.scanned, slow.log.done.payments.scanned], [4, 2, 0]);
 });

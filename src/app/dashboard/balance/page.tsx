@@ -14,20 +14,21 @@ export const metadata: Metadata = { title: "What you owe", robots: { index: fals
 const PAGE_SIZE = 25;
 
 export default async function MakerBalancePage({ searchParams }: {
-  searchParams: Promise<{ before?: string | string[] }>;
+  searchParams: Promise<{ before?: string | string[]; paid?: string | string[] }>;
 }) {
   const { userId } = await auth();
   const me = userId ? await userIdByClerkId(prisma, userId) : null;
   if (!me) redirect("/sign-in?redirect_url=/dashboard/balance");
   if (!await sellerOwnerCore(me.id)) redirect("/dashboard/seller");
 
-  const cursor = parseMakerBalanceCursor((await searchParams).before);
+  const params = await searchParams;
+  const cursor = parseMakerBalanceCursor(params.before);
   const balance = await makerBalance(me.id, cursor, PAGE_SIZE);
   return (
     <main className="mx-auto max-w-3xl">
       <WorkspacePageHeader title="What you owe"
         description="Stripe costs from refunds and chargebacks that an order couldn’t cover." />
-      <MakerBalance balance={balance} older={cursor !== null} />
+      <MakerBalance balance={balance} older={cursor !== null} returned={params.paid === "1"} />
     </main>
   );
 }

@@ -130,6 +130,8 @@ test("a cancel the database does not confirm is an error", async () => {
 const h = React.createElement;
 const ui = {
   "next/link": { default: ({ href, children, className }) => h("a", { href, className }, children) },
+  "@/components/PayBalanceButton": { default: ({ amountLabel }) => h("button", null, "Pay " + amountLabel) },
+  "@/lib/makerBalancePayment": { MIN_BALANCE_PAYMENT_CENTS: 50 },
   "@/components/LocalDate": { default: ({ date }) => h("time", null, date.toISOString().slice(0, 10)) },
   "@/lib/makerBalanceState": state, "@/lib/money": money,
   "@/lib/publicPaths": { publicSellerPath: id => "/seller/" + id },
@@ -139,7 +141,7 @@ const words = html => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 test("the maker sees what each line is for, which order, and what happens next", () => {
   const { default: View } = loadWithStubs("src/components/MakerBalance.tsx", ui);
-  const show = (balance, older = false) => renderToStaticMarkup(h(View, { balance: { ...total, entries: [], next: null, ...balance }, older }));
+  const show = (balance, older = false, returned = false) => renderToStaticMarkup(h(View, { balance: { ...total, entries: [], next: null, ...balance }, older, returned }));
   const html = show({ entries: [entry(1), entry(2, { kind: "COLLECTION", amountCents: -200 }),
     entry(3, { kind: "CANCELED", amountCents: -100, orderId: null, note: "Our mistake" }), entry(4, { kind: "constructor" })],
   next: { at, id: "e4" } });
@@ -152,7 +154,14 @@ test("the maker sees what each line is for, which order, and what happens next",
   assert.match(show({}, true), /Newest/);
   const clear = words(show({ owedCents: 0 }));
   assert.match(clear, /\$0\.00.*Nothing to pay/);
-  assert.doesNotMatch(clear, /next sale|History/);
+  assert.doesNotMatch(clear, /next sale|History|Pay \$/);
+  // Paying is offered only when Stripe can take the amount, and not right after paying.
+  assert.match(words(show({})), /Pay \$4\.31/);
+  assert.match(words(show({ owedCents: 50 })), /Pay \$0\.50/);
+  assert.doesNotMatch(words(show({ owedCents: 49 })), /Pay \$/);
+  assert.match(words(show({}, false, true)), /can take a minute.*Check again/);
+  assert.doesNotMatch(words(show({}, false, true)), /Pay \$/);
+  assert.doesNotMatch(words(show({ owedCents: 0 }, false, true)), /can take a minute/);
 });
 
 test("staff see who owes, since when, and only admins get the cancel button", () => {

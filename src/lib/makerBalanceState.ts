@@ -36,6 +36,7 @@ const LABELS: Record<string, string> = {
   COLLECTION: "Paid from a sale",
   COLLECTION_UNDONE: "That sale was refunded, so its payment here was undone",
   DISPUTE_WON: "Chargeback decided in your favor",
+  PAYMENT: "Your card payment",
   CANCELED: "Canceled by Grainline",
 };
 

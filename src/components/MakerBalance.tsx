@@ -1,20 +1,32 @@
 import Link from "next/link";
+import PayBalanceButton from "@/components/PayBalanceButton";
 import LocalDate from "@/components/LocalDate";
 import { makerBalanceCursorParam, makerBalanceLabel, type MakerBalance as Balance } from "@/lib/makerBalanceState";
+import { MIN_BALANCE_PAYMENT_CENTS } from "@/lib/makerBalancePayment";
 import { formatCurrencyCents } from "@/lib/money";
 
-export default function MakerBalance({ balance, older }: { balance: Balance; older: boolean }) {
+export default function MakerBalance({ balance, older, returned }: {
+  balance: Balance; older: boolean; returned: boolean;
+}) {
   const owes = balance.owedCents > 0;
+  const owedLabel = formatCurrencyCents(balance.owedCents, balance.currency);
   return (
     <div className="space-y-6">
+      {returned && owes && (
+        <p role="status" className="card-section p-4 text-sm text-neutral-700">
+          Thanks. Your payment can take a minute to show here.{" "}
+          <Link href="/dashboard/balance" prefetch={false} className="underline">Check again</Link>
+        </p>
+      )}
       <section className="card-section p-5">
         <p className="text-sm text-neutral-600">You owe</p>
-        <p className="mt-1 text-3xl font-semibold">{formatCurrencyCents(balance.owedCents, balance.currency)}</p>
+        <p className="mt-1 text-3xl font-semibold">{owedLabel}</p>
         <p className="mt-3 text-sm text-neutral-700">
           {owes
-            ? "Your next sale pays this first, up to your full share of the order. You keep the rest. Please still ship on time."
+            ? "Your next sale pays this first. You keep the rest, plus any shipping the buyer paid. Please still ship on time."
             : "Nothing to pay. If a refund or chargeback ever costs more than the order covers, it shows up here."}
         </p>
+        {!returned && balance.owedCents >= MIN_BALANCE_PAYMENT_CENTS && <PayBalanceButton amountLabel={owedLabel} />}
       </section>
 
       {balance.entries.length > 0 && (

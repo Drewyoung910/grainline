@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { MakerBalanceClaim, MakerBalanceStore } from "@/lib/makerBalanceCollection";
+import type { MakerBalancePayment, MakerBalancePaymentStore } from "@/lib/makerBalancePayment";
 import type { MakerBalance, MakerBalanceCursor, StaffMakerBalance } from "@/lib/makerBalanceState";
 import { isTextWithinCodePointRange } from "@/lib/textLength";
 
@@ -146,4 +147,46 @@ export async function makerBalancePaidByOrder(actorUserId: string, orderId: stri
     SELECT public.grainline_maker_balance_order_paid(${actorUserId}::text, ${orderId}::text) AS result
   `), "order payment");
   return paid >= 0 ? paid : invalid("order payment");
+}
+
+function payment(value: unknown): MakerBalancePayment {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) invalid("payment");
+  const row = value as Row;
+  return {
+    id: id(row.id, "payment"),
+    amountCents: positive(row.amountCents, "payment amount"),
+    currency: currency(row.currency),
+    createdAt: date(typeof row.createdAt === "string" ? new Date(row.createdAt) : row.createdAt, "date"),
+    sessionId: row.sessionId === null ? null
+      : typeof row.sessionId === "string" && /^cs_[A-Za-z0-9_]{1,250}$/.test(row.sessionId) ? row.sessionId : invalid("payment page"),
+  };
+}
+
+export const makerBalancePaymentStore: MakerBalancePaymentStore = {
+  async start(actorUserId) {
+    const value = await single(prisma, Prisma.sql`
+      SELECT public.grainline_maker_balance_payment_start(${actorUserId}::text) AS result
+    `);
+    return value === null ? null : payment(value);
+  },
+  async bind(paymentId, sessionId) {
+    return await single(prisma, Prisma.sql`
+      SELECT public.grainline_maker_balance_payment_bind(${paymentId}::text, ${sessionId}::text) AS result
+    `) === true;
+  },
+  async finish(paymentId, sessionId, outcome, amountCents, paymentIntentId) {
+    const result = await single(prisma, Prisma.sql`
+      SELECT public.grainline_maker_balance_payment_finish(${paymentId}::text, ${sessionId}::text,
+        ${outcome}::text, ${amountCents}::integer, ${paymentIntentId}::text) AS result
+    `);
+    return result === outcome ? outcome : invalid("payment outcome");
+  },
+};
+
+/** The least recently checked payment whose Stripe page should have closed. */
+export async function staleMakerBalancePayment(client: Client = prisma) {
+  const value = await single(client, Prisma.sql`SELECT public.grainline_maker_balance_payment_stale() AS result`);
+  if (value === null) return null;
+  const row = payment(value);
+  return row.sessionId ? { ...row, sessionId: row.sessionId } : invalid("payment page");
 }
