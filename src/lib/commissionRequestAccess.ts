@@ -617,7 +617,7 @@ export function createOwnerCommissionRequest(
     if (
       rows.length !== 1
       || created?.id !== requestId
-      || !validDate(created.expiresAt)
+      || !validNullableDate(created.expiresAt)
       || !validDate(created.createdAt)
     ) {
       throw new TypeError("Commission owner create authority returned an invalid result");

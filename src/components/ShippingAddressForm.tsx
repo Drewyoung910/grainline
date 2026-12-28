@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ChevronDown } from "@/components/icons";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import { checkoutSignal } from "@/lib/checkoutRequest";
 import { addressLengthErrors } from "@/lib/checkoutAddress";
 import type { ShippingAddress } from "@/types/checkout";
@@ -13,6 +14,7 @@ type Props = {
   onConfirm: (address: ShippingAddress) => void;
   onBack?: () => void;
   isSignedIn: boolean;
+  viewerId: string | null;
   /** The address already chosen for this checkout. "Change" reopens it as
    * entered instead of replacing it with the saved account address. */
   initialAddress?: ShippingAddress | null;
@@ -31,7 +33,18 @@ export function formatUsPhoneForInput(value: string): string {
   return `(${national.slice(0, 3)}) ${national.slice(3, 6)}-${national.slice(6)}`;
 }
 
-export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, initialAddress = null }: Props) {
+function accountIssue(status: number) {
+  return status === 401 || status === 403 || status === 409 ? status : null;
+}
+
+function readSavedAddress(viewerId: string | null, signal?: AbortSignal) {
+  return fetch("/api/account/shipping-address", {
+    headers: { [RENDERED_ACCOUNT_HEADER]: viewerId ?? "" },
+    redirect: "error", cache: "no-store", signal,
+  });
+}
+
+export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, viewerId, initialAddress = null }: Props) {
   const [name, setName] = useState(initialAddress?.name ?? "");
   const [line1, setLine1] = useState(initialAddress?.line1 ?? "");
   const [line2, setLine2] = useState(initialAddress?.line2 ?? "");
@@ -44,6 +57,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   const [saveAddress, setSaveAddress] = useState(!initialAddress);
   // A failed read is not the same as "no saved address". Say so, offer a
   // retry, and don't default to overwriting an address we couldn't see.
+  const [accountError, setAccountError] = useState<number | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -63,9 +77,10 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   // while the first read was failing.
   const loadSavedAddress = useCallback(async (signal: AbortSignal, replace = false): Promise<boolean> => {
     try {
-      const res = await fetch("/api/account/shipping-address", { cache: "no-store", signal });
+      const res = await readSavedAddress(viewerId, signal);
       if (!res.ok) {
         if (!signal.aborted) {
+          setAccountError(accountIssue(res.status));
           setLoadFailed(true);
           setSaveAddress(false);
         }
@@ -104,7 +119,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [viewerId]);
 
   useEffect(() => {
     if (!isSignedIn || initialAddress) {
@@ -130,7 +145,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (savingRef.current) return;
+    if (savingRef.current || accountError) return;
     const address: ShippingAddress = {
       name: name.trim(),
       line1: line1.trim(),
@@ -154,11 +169,13 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
           method: "PUT",
           redirect: "error",
           signal: checkoutSignal("standard"),
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", [RENDERED_ACCOUNT_HEADER]: viewerId ?? "" },
           body: JSON.stringify(address),
         });
         if (!mountedRef.current) return;
         if (!res.ok) {
+          const issue = accountIssue(res.status);
+          if (issue) { setAccountError(issue); return; }
           setSaveError("We couldn't save this address. Try again or uncheck save to continue.");
           return;
         }
@@ -182,6 +199,34 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     onConfirm(address);
   }
 
+  // Only restore the edits already in this form. Do not import a different
+  // saved address, replay the write or advance past review on a retry.
+  async function recheckAccount() {
+    if (!viewerId || !accountError || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    const failed = "We couldn’t confirm your account. Try again in a moment.";
+    try {
+      const res = await readSavedAddress(viewerId, checkoutSignal("standard"));
+      const result = res.ok ? await res.json() : null;
+      if (!mountedRef.current) return;
+      if (result?.accountConfirmed !== true) {
+        setAccountError(accountIssue(res.status) ?? accountError);
+        setSaveError(failed);
+        return;
+      }
+      setSaveAddress(false);
+      setLoadFailed(false);
+      setAccountError(null);
+    } catch {
+      if (mountedRef.current) setSaveError(failed);
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="space-y-4 animate-pulse">
@@ -193,6 +238,40 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   }
 
   const hasDraft = Boolean(name || line1 || line2 || city || state || postalCode || phone);
+  if (accountError) {
+    return (
+      <div className="space-y-4">
+        <p role="alert" className="text-sm text-neutral-800">
+          {accountError === 401
+            ? "Sign in again with the same account to continue."
+            : "We couldn’t confirm your account. Check again or reload the page."}
+        </p>
+        {accountError === 401 && (
+          <a href="/sign-in" target="_blank" rel="noopener noreferrer" className="inline-block text-sm underline">
+            Sign in (new tab)
+          </a>
+        )}
+        {hasDraft && (
+          <p className="text-sm text-neutral-600">
+            Your address is hidden. Check your account again to return to your edits. Reloading clears them.
+          </p>
+        )}
+        {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
+        <div className="flex flex-wrap items-center gap-3">
+          {onBack && <button type="button" onClick={onBack} className="btn btn-secondary">Back</button>}
+          {hasDraft && viewerId && (
+            <button type="button" disabled={saving} onClick={recheckAccount} className="btn btn-primary">
+              {saving ? "Checking…" : "Check account again"}
+            </button>
+          )}
+          <button type="button" onClick={() => window.location.reload()} className={hasDraft ? "btn btn-secondary" : "btn btn-primary"}>
+            Reload page
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <form noValidate onSubmit={handleSubmit} className="space-y-4">
       {loadFailed && (

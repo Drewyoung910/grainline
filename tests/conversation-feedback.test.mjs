@@ -1236,6 +1236,7 @@ function desktopInbox(t) {
     "@/components/ConversationListItem": { default: "row" },
     "next/navigation": { usePathname: () => location.pathname, useRouter: () => router, useSearchParams: () => location.searchParams },
     "@/lib/messageInboxNavigation": navigation, "@/lib/messageInboxPage": { parseConversationRailPage },
+    "@/lib/messageInputState": { messageRouteId },
     "@/components/MessageInboxControls": { ...controls, default: "controls" },
   }).default;
   const results = { focus() { document.activeElement = this; } };
@@ -1307,6 +1308,22 @@ test("removing a message listing follows the current inbox, including in-place f
   window.location.search = "listing=oak";
   check("/messages");
   assert.deepEqual(state.sends, []);
+});
+
+test("the inbox rail selects an encoded order link once and ignores malformed paths", async t => {
+  const f = desktopInbox(t);
+  f.page.conversations.push({ id: "pair:test", unreadCount: 1 });
+  await f.load();
+  const selected = path => {
+    window.location.pathname = path;
+    return f.render().filter(n => n.type === "row" && n.props.current).map(n => n.props.id);
+  };
+  assert.deepEqual(selected("/messages/pair%3Atest"), ["pair:test"]);
+  assert.deepEqual(selected("/messages/pair:test"), ["pair:test"]);
+  assert.deepEqual(selected("/messages/oak"), ["oak"]);
+  for (const path of ["/messages", "/messages/pair%253Atest", "/messages/oak%2F", "/messages/oak%", "/messages/%FF"]) {
+    assert.deepEqual(selected(path), [], path);
+  }
 });
 
 test("inbox rails send the rendered viewer and reset on account changes", async t => {

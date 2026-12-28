@@ -605,10 +605,9 @@ test("a stale checkout resume clears its held controls and explains how to resta
       ["replace", "/cart"],
     ],
   );
-  assert.match(
-    calls.filter(([kind]) => kind === "error").at(-1)[1],
-    /no longer available/i,
-  );
+  const notice = calls.filter(([kind]) => kind === "error").at(-1)[1];
+  assert.match(notice.message, /no longer available/i);
+  assert.equal(notice.viewOrders, true);
 });
 
 test("an open checkout without delivery details becomes cleanup-only", async () => {

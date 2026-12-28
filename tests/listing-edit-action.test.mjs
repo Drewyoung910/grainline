@@ -651,6 +651,38 @@ function variantFields(initialVariantGroups, listingType) {
   return field;
 }
 
+test("an invalid option price keeps its explanation when a failed save returns focus", () => {
+  const field = variantFields([{
+    name: "Wood", options: [{ id: "oak", label: "Oak", priceAdjustCents: 425, inStock: false }],
+  }], "IN_STOCK");
+  const byId = id => field(node => node.props?.id === id);
+  const price = () => byId("id-group-0-option-0-price");
+  const type = value => price().onChange({ target: { value } });
+  const option = () => JSON.parse(field(node => node.props?.name === "variantGroupsJson").value)[0].options[0];
+
+  price().onFocus();
+  type("12.345");
+  assert.equal(price()["aria-invalid"], undefined);
+  price().onBlur({ target: { value: "12.345" } });
+  const explanation = price()["aria-describedby"];
+  assert.ok(explanation);
+  assert.equal(byId(explanation).role, "alert");
+  price().onInvalid?.();
+  price().onFocus();
+  assert.equal(price()["aria-describedby"], explanation);
+  assert.equal(price()["aria-invalid"], true);
+  assert.equal(price().value, "12.345");
+  assert.equal(option().priceAdjustCents, null);
+
+  type("12.349");
+  assert.equal(price()["aria-invalid"], undefined);
+  price().onInvalid?.();
+  assert.equal(price()["aria-describedby"], explanation);
+  type("12.35");
+  assert.equal(price()["aria-describedby"], undefined);
+  assert.deepEqual(option(), { label: "Oak", priceAdjustCents: 1235, inStock: false });
+});
+
 test("a form reset keeps the visible stock choice aligned with the submitted variant", () => {
   for (const inStock of [true, false]) {
     const field = variantFields([{
@@ -669,6 +701,45 @@ test("a form reset keeps the visible stock choice aligned with the submitted var
     }
   }
 });
+
+for (const event of ["onBlur", "onInvalid"]) {
+  test(`a new group needs an option immediately but waits for ${event} to flag it`, () => {
+    const field = variantFields([], event === "onBlur" ? "MADE_TO_ORDER" : "IN_STOCK");
+    const byId = id => field(node => node.props?.id === id);
+    const label = i => byId(`id-group-${i}-option-0-label`);
+    const help = i => byId(label(i)["aria-describedby"]);
+    const json = () => field(node => node.props?.name === "variantGroupsJson").value;
+    const parse = () => listingInput.listingVariantInput(formWith({ variantGroupsJson: json() }));
+    const add = () => byId("id-add-group").onClick({ detail: 1 });
+    add();
+    add();
+    assert.equal(label(0).required, false);
+    for (const value of ["S", "Size"]) {
+      byId("variant-group-0-name").onChange({ target: { value } });
+      assert.equal(label(0).required, true);
+      assert.equal(parse().ok, false);
+      assert.equal(label(0)["aria-invalid"], undefined);
+      assert.equal(help(0).role, undefined);
+      assert.doesNotMatch(help(0).className, /text-red/);
+      assert.match(help(0).children, /at least one option/i);
+    }
+    const before = json();
+    label(0)[event]();
+    assert.equal(json(), before);
+    assert.equal(label(0)["aria-invalid"], true);
+    assert.equal(help(0).role, "alert");
+    assert.match(help(0).children, /remove this group/i);
+    byId("variant-group-1-name").onChange({ target: { value: "S" } });
+    field(node => node.props?.title === "Remove group").onClick({ detail: 1 });
+    assert.equal(label(0)["aria-invalid"], undefined);
+    assert.equal(label(0).required, true);
+    label(0).onChange({ target: { value: "L" } });
+    assert.equal(label(0)["aria-describedby"], undefined);
+    assert.equal(parse().ok, true);
+    label(0).onChange({ target: { value: "" } });
+    assert.equal(label(0)["aria-invalid"], true);
+  });
+}
 
 test("only the named group without an option needs a label, and either row can complete it", () => {
   const blank = { label: "", inStock: true, priceAdjustCents: 0 };

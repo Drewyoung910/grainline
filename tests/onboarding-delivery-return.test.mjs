@@ -26,6 +26,7 @@ function wizard(t, { ready = false, step = 2, state = null } = {}) {
   let i, resolve, reject;
   const Wizard = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
     react: {
+      useSyncExternalStore: (_, snapshot) => snapshot(),
       useEffect() {},
       useRef: current => ({ current }),
       useState(initial) {
@@ -133,6 +134,10 @@ test("only a successful setup-originated settings save returns to setup", async 
   }).default;
   const render = async from => nodes(await Page({ searchParams: Promise.resolve({ section: "shipping", from }) }));
   const origin = await render("setup"), form = origin.find(n => n.props.action);
+  const tabs = tree => tree.find(n => n.props.label === "Shop settings section").props.options;
+  for (const tab of tabs(origin)) {
+    assert.equal(tab.href, `/dashboard/seller?section=${tab.value}&from=setup`);
+  }
   assert.ok(origin.some(n => n.props.href === "/dashboard/onboarding"));
   const data = new FormData();
   data.set("expectedSellerId", origin.find(n => n.props.name === "expectedSellerId").props.value);
@@ -144,6 +149,7 @@ test("only a successful setup-originated settings save returns to setup", async 
   await assert.rejects(form.props.action(null, data), /redirect:\/dashboard\/onboarding/);
   assert.deepEqual(events, ["write", "/seller/shop", "/dashboard/seller", "/dashboard/onboarding"]);
   const normal = await render("elsewhere");
+  for (const tab of tabs(normal)) assert.equal(tab.href, `/dashboard/seller?section=${tab.value}`);
   assert.equal(normal.some(n => n.props.name === "from"), false);
   data.delete("from");
   assert.deepEqual(await normal.find(n => n.props.action).props.action(null, data), { ok: true });

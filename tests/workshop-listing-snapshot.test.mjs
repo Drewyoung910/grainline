@@ -11,7 +11,7 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 function fixture(counts, changeAfterRead = false, listing = {}) {
   const reads = [];
-  let status = listing.status ?? "ACTIVE";
+  let status = listing === null ? null : listing.status ?? "ACTIVE";
   const deps = {
     "@prisma/client": prisma,
     "@/lib/textLength": textLength,
@@ -30,13 +30,18 @@ function fixture(counts, changeAfterRead = false, listing = {}) {
             if (sql[0].includes("grainline_listing_owner_workshop_summary")) {
               queries.push("counts");
               if (changeAfterRead) status = "HIDDEN";
+              if (current === null) return [{
+                listingCount: 0n, liveListingCount: 0n, unpublishedCount: 0n,
+                statusCounts: {}, inStockCount: 0n, lowStock: [], underReviewTitle: null,
+              }];
               return [{
-                listingCount: 1n, liveListingCount: 1n, unpublishedCount: 0n,
+                listingCount: 1n, liveListingCount: current === "ACTIVE" ? 1n : 0n, unpublishedCount: current === "DRAFT" ? 1n : 0n,
                 statusCounts: { [current]: 1 }, inStockCount: 1n, lowStock: [], underReviewTitle: null,
               }];
             }
             assert.match(sql[0], /grainline_listing_owner_summary_page/);
             queries.push(params);
+            if (current === null || (params[0] && params[0] !== current)) return [];
             return [{
               id: "piece", title: "Sample", priceCents: 100, currency: "usd", status: current,
               listingType: "IN_STOCK", stockQuantity: 3, isPrivate: false, photos: [], ...listing,
@@ -55,7 +60,10 @@ function fixture(counts, changeAfterRead = false, listing = {}) {
     "@/components/ScrollFadeRow": { default: ({ children }) => children },
     "@/components/SegmentedControl": { default: ({ options }) =>
       React.createElement("aside", null, options.map(o => o.label).join("|")) },
-    "next/link": { default: ({ href, children }) => React.createElement("a", { href }, children) },
+    "next/link": { default: ({ href, children, prefetch }) => {
+      if (children === "Check draft packages" || children === "Check active listings") assert.equal(prefetch, false);
+      return React.createElement("a", { href }, children);
+    } },
   };
   deps["@/lib/listingActionState"] = loadWithStubs("src/lib/listingActionState.ts", deps);
   deps["@/lib/listingOwnerAccess"] = loadWithStubs("src/lib/listingOwnerAccess.ts", deps);
@@ -99,6 +107,41 @@ test("package review links use the clamped Workshop page and preserve the all ta
   assert.match(active, /edit\?setup=packages&amp;packagePage=1#package/);
   assert.doesNotMatch(await render({ status: "stock", setup: "packages" }), /#package/);
   assert.doesNotMatch(await render({}), /#package/);
+});
+
+for (const [empty, target, label, setup] of [
+  ["active", "draft", "Check draft packages", "draft-package"],
+  ["draft", "active", "Check active listings", "packages"],
+]) {
+  test("empty package review links to the available " + target + " tab", async () => {
+    const { render, reads } = fixture(async () => new Map(), false, { status: target.toUpperCase() });
+    const html = await render({ status: empty, setup: "packages", page: "3" });
+    const link = html.match(new RegExp('<a href="([^"]+)">' + label + '</a>'));
+    assert.equal(link?.[1], "/dashboard/listings?status=" + target + "&amp;setup=packages");
+    assert.match(html, /href="\/dashboard\/listings\?setup=packages">See all listings/);
+    assert.doesNotMatch(html, /Nothing here right now|#package/);
+    assert.deepEqual(reads, [["counts", [empty.toUpperCase(), null, false, 0, null, null, 30]]]);
+    const params = new URL(link[1].replaceAll("&amp;", "&"), "https://example.test").searchParams;
+    const next = await render(Object.fromEntries(params));
+    assert.ok(next.includes("piece/edit?setup=" + setup + "&amp;packagePage=1#package"));
+    assert.match(next, /Blank fields use your shop defaults/);
+    assert.doesNotMatch(await render({ status: empty }), /Check draft packages|Check active listings|setup=packages/);
+  });
+}
+
+test("package review points to defaults when no active listings or drafts exist", async () => {
+  const { render } = fixture(async () => new Map(), false, { status: "HIDDEN" });
+  const html = await render({ setup: "packages" });
+  assert.match(html, /No active listings or drafts to check/);
+  assert.match(html, /href="\/dashboard\/seller\?section=shipping">Shop defaults/);
+  assert.match(html, /href="\/dashboard\/listings">Finish checking packages/);
+  assert.doesNotMatch(html, /#package|on each active listing or draft/);
+  assert.doesNotMatch(await render({}), /No active listings or drafts to check/);
+  const empty = fixture(async () => new Map(), false, null);
+  const none = await empty.render({ setup: "packages" });
+  assert.match(none, /No active listings or drafts to check/);
+  assert.doesNotMatch(none, /Nothing listed yet|See all listings/);
+  assert.match(await empty.render({}), /Nothing listed yet/);
 });
 
 const soldOut = { status: "SOLD_OUT", stockQuantity: 0 };

@@ -7,6 +7,7 @@ import * as addresses from "../src/lib/addressFields.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import * as textLength from "../src/lib/textLength.ts";
 import { checkoutShippingOrigin } from "../src/lib/shippingQuoteState.ts";
+import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
 import * as settingsInput from "../src/lib/sellerShopSettingsInput.ts";
 
 const sellerSettings = readFileSync("src/app/dashboard/seller/page.tsx", "utf8");
@@ -30,14 +31,14 @@ describe("seller shipping settings guardrails", () => {
 
   it("explains the deployed flat, free, calculated, and provider-fallback precedence", () => {
     assert.match(sellerSettings, /Use live calculated shipping instead of the flat rate/);
-    assert.match(sellerSettings, /If no flat rate is set, Grainline keeps live calculated shipping as the safe default\./);
+    assert.match(sellerSettings, /Without a flat rate, checkout can request live rates only with a ship-from address and packed measurements\./);
     assert.match(sellerSettings, /The free-shipping threshold applies only when a flat rate is configured\./);
     assert.match(sellerSettings, /used if the carrier quote provider is temporarily unavailable\./);
   });
 
-  async function settingsForm() {
+  async function settingsForm(saved) {
     const writes = [];
-    const row = { defaultPkgLengthCm: 31.1, defaultPkgWidthCm: 94.3, defaultPkgHeightCm: 0.3, defaultPkgWeightGrams: 5557 };
+    const row = saved === undefined ? { defaultPkgLengthCm: 31.1, defaultPkgWidthCm: 94.3, defaultPkgHeightCm: 0.3, defaultPkgWeightGrams: 5557 } : saved;
     const owner = loadWithStubs("src/lib/ensureSeller.ts", {
       "@/lib/userIdentityAccess": { userClerkGate: (_, clerk) => clerk === "clerk" ? { id: "maker" } : null },
       "@/lib/sellerProfileOwnerAccess": {
@@ -56,6 +57,7 @@ describe("seller shipping settings guardrails", () => {
       "@/lib/sanitize": sanitize,
       "@/lib/sellerProfileText": loadWithStubs("src/lib/sellerProfileText.ts", { "./sanitize": sanitize }),
       "@/lib/sellerShopSettingsInput": settingsInput,
+      "@/lib/sellerDeliveryReadiness": delivery,
       "@/lib/dbUserContext": { withDbUserContext: (actor, fn) => fn({ actor }) },
       "@/lib/sellerOwnerPrivateAccess": {
         sellerOwnerShopSettingsState: () => row,
@@ -66,18 +68,45 @@ describe("seller shipping settings guardrails", () => {
     }).default;
     const tree = await page({ searchParams: Promise.resolve({ section: "shipping" }) });
     const inputs = new Map();
+    const notices = [];
     let action, expectedSellerId;
     function visit(node) {
       if (Array.isArray(node)) return node.forEach(visit);
       if (!node?.props) return;
       if (node.props.name === "expectedSellerId") expectedSellerId = node.props.value;
+      if (node.props.role === "status") notices.push(node.props.children);
       if (node.props.action) action = node.props.action;
       if (node.props.name?.startsWith("defaultPkg")) inputs.set(node.props.name, node.props);
       visit(node.props.children);
     }
     visit(tree);
-    return { action, expectedSellerId, inputs, row, writes };
+    return { action, expectedSellerId, inputs, row, writes, notices };
   }
+
+  it("warns after the last pickup or flat rate is removed without blocking the save", async () => {
+    for (const saved of [{ allowLocalPickup: true }, { shippingFlatRateCents: 0 }]) {
+      const form = await settingsForm(saved);
+      assert.deepEqual(form.notices, []);
+      const data = new FormData();
+      data.set("expectedSellerId", form.expectedSellerId);
+      data.set("freeShippingOver", "20");
+      assert.deepEqual(await form.action(null, data), { ok: true });
+      assert.equal(form.writes.length, 1);
+      const refreshed = await settingsForm(form.writes[0]);
+      assert.equal(refreshed.notices.length, 1);
+      assert.match(refreshed.notices[0], /saved settings.*no delivery option.*local pickup.*flat rate.*ship-from address.*packed measurements/i);
+    }
+  });
+
+  it("keeps valid shipping methods and unavailable settings free of missing-option warnings", async () => {
+    for (const row of [
+      null, { allowLocalPickup: true }, { shippingFlatRateCents: 0 },
+      { shippingFlatRateCents: 700, useCalculatedShipping: true },
+      { shipFromLine1: "1 Mill St", shipFromCity: "Austin", shipFromState: "TX", shipFromPostal: "78701", shipFromCountry: null },
+    ]) {
+      assert.deepEqual((await settingsForm(row)).notices, []);
+    }
+  });
 
   it("the public shop location can retain a state outside the setup choices", async () => {
     const { action, expectedSellerId, writes } = await settingsForm();

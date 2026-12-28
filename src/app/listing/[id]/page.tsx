@@ -4,6 +4,7 @@ import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import Link from "next/link";
+import { supportReferenceHref } from "@/lib/supportReference";
 import { notFound, permanentRedirect } from "next/navigation";
 import { auth } from "@clerk/nextjs/server";
 import { cookies } from "next/headers";
@@ -610,6 +611,11 @@ export default async function ListingPage({
             ratingCount={countReviews}
           />
 
+          {canBuy && newCheckoutEnabled && !checkoutHeldForViewer && !isPreview && isPublicListingDetail(listing)
+            && listing.currency?.toLowerCase() === DEFAULT_CURRENCY && (
+            <p className="text-sm text-neutral-600">Check shipping availability and cost at checkout. U.S. addresses only.</p>
+          )}
+
           {/* Custom order */}
           {!isOwnListing && !reservedForOther && listing.seller.acceptsCustomOrders && !listing.seller.vacationMode && listing.seller.acceptingNewOrders !== false && (
             <div className="border-t border-stone-200/60 pt-4 space-y-2">
@@ -751,6 +757,18 @@ export default async function ListingPage({
                 />
               )}
             </div>
+            {!userId && isPublicListingDetail(listing) && (
+              <a
+                href={supportReferenceHref("listingId", listing.id === listingId ? listingId : null)}
+                target={listing.variantGroups.length ? "_blank" : undefined}
+                rel="noopener noreferrer"
+                className="inline-block py-1 text-sm text-neutral-700 underline underline-offset-4 hover:text-neutral-950"
+              >
+                {listing.variantGroups.length
+                  ? "Report this listing to Support (opens in a new tab)"
+                  : "Report this listing to Support"}
+              </a>
+            )}
           </div>
 
         </div>
@@ -796,7 +814,7 @@ export default async function ListingPage({
                   )}
                   <dt className="text-neutral-500">Type</dt>
                   <dd className="text-neutral-800">
-                    {listing.listingType === "IN_STOCK" ? "In stock" : "Made to order"}
+                    {listing.listingType === "IN_STOCK" ? "Ready-made" : "Made to order"}
                   </dd>
                   {processingLabel && (
                     <>

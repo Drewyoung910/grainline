@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { ChevronRight, CheckCircle } from "@/components/icons";
+import { seedSupportReference } from "@/lib/supportReference";
 import CopyReference from "@/components/CopyReference";
 import { readApiErrorMessage } from "@/lib/apiError";
 
@@ -40,6 +41,10 @@ function formatDate(value: string | null) {
   });
 }
 
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
 const DEFINITE_REJECTION_STATUSES = new Set([400, 401, 403, 413, 429]);
 const REQUEST_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,190}$/i;
 
@@ -75,17 +80,24 @@ export default function SupportRequestForm({
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error" | "uncertain">("idle");
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const ready = useSyncExternalStore(subscribe, clientReady, serverReady);
+  const contactEmail = endpoint === "/api/legal/data-request" ? "legal@thegrainline.com" : "support@thegrainline.com";
   const mounted = useRef(false);
   const busy = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const commissionLine = useRef("");
   const errorRef = useRef<HTMLParagraphElement>(null);
   const receiptHeadingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     mounted.current = true;
+    if (endpoint === "/api/support" && includeOrderField && formRef.current && !commissionLine.current) {
+      commissionLine.current = seedSupportReference(formRef.current, window.location.hash);
+    }
     return () => {
       mounted.current = false;
     };
-  }, []);
+  }, [endpoint, includeOrderField]);
 
   useEffect(() => {
     if (status === "success") receiptHeadingRef.current?.focus();
@@ -94,10 +106,18 @@ export default function SupportRequestForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy.current) return;
+    if (!ready || busy.current) return;
 
     const form = event.currentTarget;
     const formData = new FormData(form);
+    if (commissionLine.current) {
+      const details = String(formData.get("message") ?? "").replace(commissionLine.current, "").trim();
+      if (Array.from(details).length < 10) {
+        setError("Add at least 10 characters describing your concern.");
+        setStatus("error");
+        return;
+      }
+    }
     busy.current = true;
     setError("");
     setStatus("loading");
@@ -181,8 +201,11 @@ export default function SupportRequestForm({
     );
   }
 
+  // Only the hydrated JSON handler can send. Outside a dialog, method="dialog"
+  // prevents native navigation and keeps contact details out of the URL.
   return (
-    <form onSubmit={handleSubmit} className="rounded-lg border border-neutral-200 bg-white p-5 shadow-sm">
+    <form ref={formRef} method="dialog" onSubmit={handleSubmit} className="rounded-lg border border-neutral-200 bg-white p-5 shadow-sm">
+      <noscript>Sending this form requires JavaScript.</noscript>
       {/* Fields lock while the request sends, so a late answer can't clear
           corrections typed in the meantime. */}
       <fieldset disabled={status === "loading"} className="m-0 min-w-0 border-0 p-0">
@@ -243,7 +266,7 @@ export default function SupportRequestForm({
           <>
             <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-amber-900">
               We couldn’t confirm your request. It may already be recorded. Before sending it again,
-              check with {endpoint === "/api/legal/data-request" ? "legal@thegrainline.com" : "support@thegrainline.com"}.
+              check with {contactEmail}.
             </p>
             <button
               type="button"
@@ -259,12 +282,17 @@ export default function SupportRequestForm({
         ) : (
           <button
             type="submit"
-            disabled={status === "loading"}
+            disabled={!ready || status === "loading"}
             className="group btn btn-primary inline-flex items-center gap-1"
           >
             {status === "loading" ? "Submitting..." : submitLabel}
             <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </button>
+        )}
+        {!ready && (
+          <p className="text-sm text-neutral-700">
+            If the button stays disabled, email <span className="break-all">{contactEmail}</span>.
+          </p>
         )}
         {status === "error" && error && (
           <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-red-700">

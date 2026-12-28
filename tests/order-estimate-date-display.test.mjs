@@ -181,9 +181,12 @@ function previewTabs(buttons) {
       assert.equal(url, "about:blank");
       assert.equal(target, "_blank");
       const tab = { text: [], prints: 0, print() { this.prints++; } };
-      const doc = tab.document = { documentElement: {}, createElement() {
-        return { ownerDocument: doc, append() {}, set textContent(value) { if (value) tab.text.push(value); },
+      const doc = tab.document = { documentElement: {}, createElement(tag) {
+        const element = { ownerDocument: doc, tag, children: [], append(child) { this.children.push(child); },
+          set textContent(value) { if (value) tab.text.push(value); this.text = value; },
           addEventListener(type, handler) { assert.equal(type, "click"); tab.printAction = handler; } };
+        if (tag === "main") tab.main = element;
+        return element;
       } };
       doc.head = doc.createElement();
       doc.body = doc.createElement();
@@ -346,6 +349,19 @@ test("buyer print previews isolate the receipt from the price-free gift insert",
     "Grainline", "A gift for you", "3 handmade pieces", "For help with this gift, please ask the sender to check their order.",
   ]);
   assert.doesNotMatch(gift.text.join(" "), /\$|Alex|Sam|Maker|Oak|Secret|order-fixture|tracking-fixture|Fixture street/);
+});
+
+test("buyer print groups the order reference with the heading and keeps the totals together", async () => {
+  const { print } = await detail("buyer", order({ reviewNeeded: false, giftWrapping: true, giftWrappingPriceCents: 200 }));
+  const [receipt, gift] = previews(print);
+  const [heading, items, totals] = receipt.main.children;
+  assert.equal(heading.tag, "header");
+  assert.ok(heading.children.some(node => node.text === "Order #" + print.reference));
+  assert.equal(items.children.length, print.items.length);
+  assert.deepEqual(totals.children.map(row => row.children[0].text), [
+    "Items subtotal", "Delivery", "Tax", "Gift wrapping", "Order total (USD)",
+  ]);
+  assert.equal(gift.main, undefined);
 });
 
 test("buyer print date matches the viewer’s local order day across UTC midnight", async () => {
@@ -604,7 +620,7 @@ for (const client of [false, true]) {
     assert.match(html, /href="\/api\/orders\/order-fixture\/label" target="_blank" rel="noopener noreferrer"/);
     assert.match(html, /Label purchased/);
     assert.match(html, /https:\/\/www\.ups\.com\/track\?tracknum=tracking-fixture/);
-    assert.doesNotMatch(html, /Purchase Label<\/button>/);
+    assert.doesNotMatch(html, /(?:Purchase [Ll]abel|Get label rates)<\/button>/);
   });
 }
 
@@ -618,7 +634,7 @@ test("an invalid purchased timestamp is not rendered as Invalid Date", () => {
 
 test("the label prompt identifies the buyer's shipping charge separately from postage", () => {
   const html = labelHtml(null, false, null);
-  assert.match(html, />Purchase Label<\/button>/);
+  assert.match(html, />Get label rates<\/button>/);
   assert.match(html, /Shipping charged at checkout: \$5\.00/);
   assert.doesNotMatch(html, /Estimated label cost/);
   assert.doesNotMatch(html, /Label purchased|Purchased:/);
@@ -742,13 +758,14 @@ for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
     });
     const reviewOnly = await detail("seller", pending);
     assert.match(reviewOnly.html, pickup ? /Coordinate pickup/ : /Ship by/);
+    assert.match(reviewOnly.html, pickup ? /Contact support before handoff/ : /Contact support before shipping/);
     assert.match(reviewOnly.html, pickup ? /Form: ready_for_pickup/ : /Form: shipped/);
     const { html } = await detail("seller", { ...pending, deauthorizedReviewHold: true });
     assert.match(html, /On hold/);
     assert.match(html, /Fulfillment is paused/);
     assert.match(html, /Staff must review payout/);
     assert.doesNotMatch(html, /To ship|To get ready|Ships in|Ship by|Overdue:|Estimated delivery|Ready for pickup|Coordinate pickup/);
-    assert.doesNotMatch(html, /Purchase Label|Form: (shipped|ready_for_pickup)/);
+    assert.doesNotMatch(html, /(?:Purchase [Ll]abel|Get label rates)|Form: (shipped|ready_for_pickup)/);
   });
 }
 
@@ -757,7 +774,7 @@ test("seller deauthorization preserves case, refund, postage and tracking messag
   const pending = order({ ...held, fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null });
   const open = await detail("seller", pending, null, undefined, { id: "case", status: "OPEN", reason: "OTHER" });
   assert.match(open.html, /This order has an open case/);
-  assert.doesNotMatch(open.html, /To ship|Purchase Label/);
+  assert.doesNotMatch(open.html, /To ship|(?:Purchase [Ll]abel|Get label rates)/);
   const processing = await detail("seller", { ...pending, sellerRefundState: "PROCESSING" });
   assert.match(processing.html, /Check the refund status/);
   const refunded = await detail("seller", { ...pending, sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 });
@@ -855,6 +872,8 @@ async function checkReceiptPrompts(method, fixture, canConfirm, thread = null, o
     assert.equal(seller.html.includes("Waiting for the buyer to confirm pickup"), canConfirm);
     assert.equal(seller.html.includes("Over to the buyer"), canConfirm);
     assert.equal(seller.html.includes("Pickup confirmation is paused"), !canConfirm);
+    assert.equal(seller.html.includes("Coordinate pickup with the buyer via Messages"), canConfirm);
+    assert.equal(seller.html.includes("to verify pickup before handoff"), !canConfirm);
   } else {
     for (const { html } of [buyer, seller]) assert.match(html, /tracknum=tracking-fixture/);
     assert.match(seller.html, /If tracking shows a problem, contact the buyer or support/);
@@ -960,7 +979,7 @@ for (const role of ["seller", "buyer"]) {
         assert.match(html, amountCents === 5500 ? /\$55\.00/ : /\$15\.00/);
         assert.match(html, /On hold/);
         assert.doesNotMatch(html, /Stripe is still processing|Stripe has not confirmed|awaiting confirmation|Refund issued|Net total|Fully refunded|Partially refunded/);
-        assert.doesNotMatch(html, /Confirm receipt|Fulfillment actions|Ship by|Overdue:|Coordinate pickup|Try the refund again|Refund in full|Purchase Label/);
+        assert.doesNotMatch(html, /Confirm receipt|Fulfillment actions|Ship by|Overdue:|Coordinate pickup|Try the refund again|Refund in full|(?:Purchase [Ll]abel|Get label rates)/);
         if (role === "seller") {
           assert.match(html, /Do not issue another refund/);
           if (sellerRefundState === "AMBIGUOUS") assert.match(html, /Staff must review/);
@@ -1182,7 +1201,7 @@ test("manual shipment history stays visible when postage arrives late", async ()
     const seller = (await detail("seller", fixture)).html;
     assert.match(seller, /MANUAL123/);
     assert.match(seller, /Do not use this label/);
-    assert.doesNotMatch(seller, /LATE456|Download Label|Enter tracking manually|Purchase Label/);
+    assert.doesNotMatch(seller, /LATE456|Download Label|Enter tracking manually|(?:Purchase [Ll]abel|Get label rates)/);
     const buyer = (await detail("buyer", fixture)).html;
     assert.match(buyer, /MANUAL123/);
     assert.doesNotMatch(buyer, /LATE456|Do not use this label|Download Label/);
@@ -1393,6 +1412,32 @@ test("a reviewed order with a pending payment hold keeps every dispatch prompt p
     assert.match(paused.html, /Do not ship or hand over this order/);
     assert.match(paused.html, /On hold/);
     assert.doesNotMatch(paused.html, /To ship|To get ready/);
-    assert.doesNotMatch(paused.html, /Fulfillment actions|Form: (shipped|ready_for_pickup)|Ship by |Ready by |Pickup preparation was due|should have shipped by|Coordinate pickup|Enter tracking manually|Estimated delivery to buyer|>Ship to<|Purchase Label|New order\.|Fully refunded/);
+    assert.doesNotMatch(paused.html, /Fulfillment actions|Form: (shipped|ready_for_pickup)|Ship by |Ready by |Pickup preparation was due|should have shipped by|Coordinate pickup|Enter tracking manually|Estimated delivery to buyer|>Ship to<|(?:Purchase [Ll]abel|Get label rates)|New order\.|Fully refunded/);
   }
 });
+
+for (const [fulfillmentMethod, fulfillmentStatus] of [
+  ["SHIPPING", "PENDING"], ["PICKUP", "PENDING"], ["PICKUP", "READY_FOR_PICKUP"],
+]) {
+  test(`seller review after a full refund gives no dispatch prompt on ${fulfillmentMethod} ${fulfillmentStatus}`, async () => {
+    const pickup = fulfillmentMethod === "PICKUP";
+    const amountCents = pickup ? 5000 : 5500;
+    const sale = order({
+      fulfillmentMethod, fulfillmentStatus, reviewNeeded: true,
+      shippedAt: null, trackingNumber: null, trackingCarrier: null,
+      pickupReadyAt: fulfillmentStatus === "READY_FOR_PICKUP" ? new Date("2026-11-06T12:00:00Z") : null,
+      shippingAmountCents: pickup ? 0 : 500, sellerRefundState: "RECORDED", sellerRefundAmountCents: amountCents,
+    });
+    const render = async status => (await detail("seller", sale, null, { amountCents, currency: "usd", status })).html;
+    const pending = await render("pending");
+    assert.match(pending, /Refund processing/);
+    assert.match(pending, pickup ? /Contact support before handoff/ : /Contact support before shipping/);
+    assert.doesNotMatch(pending, /Fully refunded|Refund recorded\. Do not/);
+    const done = await render("succeeded");
+    assert.match(done, /Fully refunded\. No fulfillment is needed/);
+    assert.match(done, /Review needed/);
+    assert.doesNotMatch(done, /Contact support before (shipping|handoff)|Coordinate pickup|Fulfillment actions/);
+    assert.match(done, pickup ? /Refund recorded\. Do not hand over this order/ : /Refund recorded\. Do not ship this order/);
+    assert.match(done, /Contact support about the staff review/);
+  });
+}

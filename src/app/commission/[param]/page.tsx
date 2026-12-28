@@ -10,6 +10,7 @@ import { userClerkCommissionContext, userIdByClerkId } from "@/lib/userIdentityA
 import { notFound } from "next/navigation";
 import { truncateText } from "@/lib/sanitize";
 import Link from "next/link";
+import { supportReferenceHref } from "@/lib/supportReference";
 import type { Metadata } from "next";
 import { auth } from "@clerk/nextjs/server";
 import { CATEGORY_LABELS } from "@/lib/categories";
@@ -454,6 +455,17 @@ async function CommissionDetailPage({ id }: { id: string }) {
       <section className="mb-6">
         <h2 className="font-display text-xl text-neutral-900 mb-2">Request Details</h2>
         <p className="text-sm text-neutral-700 whitespace-pre-wrap">{request.description}</p>
+        <p className="mt-3 text-sm text-neutral-700">
+          <a
+            href={supportReferenceHref("commissionId",
+              !readOnly && !request.isOwner && !request.alreadyInterested && request.id === id ? id : null,
+            )}
+            rel="noopener noreferrer"
+            className="inline-block py-1 underline underline-offset-4 hover:text-neutral-950"
+          >
+            {isOwner ? "Get help with this request" : "Report this request to Support"}
+          </a>
+        </p>
       </section>
 
       <section className="mb-6 pb-6 border-b border-neutral-100">

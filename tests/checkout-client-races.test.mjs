@@ -1,3 +1,4 @@
+import * as money from "../src/lib/money.ts";
 import * as handles from "../src/lib/checkoutSessionHandle.ts";
 import { cartItemExceedsLiveStock } from "../src/lib/stockMutationState.ts";
 import assert from "node:assert/strict";
@@ -211,13 +212,18 @@ import * as guest from "../src/lib/anonymousCart.ts";
 const { sameGuestChoice } = guestMerge;
 
 function cartLoadFixture(response, ports = {}) {
+  let failure = null;
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args]);
   const scope = {
     checkoutViewerHeaders, anonymousCartLineKey, sameGuestChoice, viewerId: "viewer",
     loadRequestRef: { current: 0 }, routeActiveRef: { current: true },
-    pendingRestoreRef: { current: null },
-    setLoading: record("loading"), setError: record("error"), setCartLoadFailed: record("failed"),
+    reviewingSavedItems: false, pendingRestoreRef: { current: null },
+    setLoading: record("loading"), setError: record("error"),
+    setCartReadFailure(next) {
+      failure = typeof next === "function" ? next(failure) : next;
+      record("failed")(failure);
+    },
     setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
     setCheckoutDisabledMessage: record("disabledMessage"), setItems: record("items"),
     setHasLoadedCart: record("loaded"), applyCheckoutAvailability: record("availability"),
@@ -228,6 +234,24 @@ function cartLoadFixture(response, ports = {}) {
   };
   return { calls, scope, load: bindSourceFunction("src/app/cart/page.tsx", "load", scope) };
 }
+
+test("an in-flight refresh retains the review until another tab's choice is known", async () => {
+  const reply = deferred();
+  const line = { lineKey: "oak:", listingId: "oak", selectedVariantOptionIds: [], quantity: 1, addedAt: 1, restorePending: true };
+  const pendingRestoreRef = { current: { review: true, message: "Check saved items", retry: [line] } };
+  let local = [line];
+  const f = cartLoadFixture(() => reply.promise, {
+    reviewingSavedItems: true, pendingRestoreRef, readAnonymousCartItems: () => local,
+  });
+  const refresh = f.load();
+  const updates = () => f.calls.filter(([key]) => key === "error");
+  assert.deepEqual(updates(), [], "no prompt reset before the read settles");
+  local = []; // A second tab discarded the saved line while this tab was refreshing.
+  reply.resolve({ ok: true, json: async () => ({ items: [] }) });
+  await refresh;
+  assert.equal(pendingRestoreRef.current, null);
+  assert.deepEqual(updates(), [["error", null, "cart"]]);
+});
 
 test("an older cart body cannot replace checkout availability after the latest load wins", async () => {
   const body = deferred();
@@ -373,6 +397,26 @@ test("explicit restore retry only sends unchanged missing options from the faile
   await f.load("restore", alert.retry);
   assert.deepEqual(attempts, [saved, [saved[5]]]);
   assert.equal(f.calls.filter(([key]) => key === "error").at(-1)[1], null);
+});
+
+test("the read after a restore distinguishes lost access from a temporary failure", async () => {
+  const line = { lineKey: "tray:", listingId: "tray", selectedVariantOptionIds: [], quantity: 1, addedAt: 1 };
+  for (const status of [401, 403, 409, 429, 503]) {
+    let reads = 0;
+    const f = cartLoadFixture(() => ++reads === 1
+      ? { ok: true, json: async () => ({ items: [] }) }
+      : { ok: false, status, json: async () => ({ error: "Could not read" }) }, {
+      readAnonymousCartItems: () => [line],
+      mergeAnonymousCartIntoAccount: async () => ({ mergedCount: 1, remainingItems: [], errors: [] }),
+    });
+    await f.load("restore");
+    assert.equal(reads, 2);
+    const lostAccess = [401, 403, 409].includes(status);
+    assert.deepEqual(f.calls.filter(([name]) => name === "failed"),
+      [["failed", lostAccess ? "access" : "temporary"]]);
+    assert.deepEqual(f.calls.filter(([name]) => name === "error").at(-1),
+      ["error", "Could not read", lostAccess ? "access" : "cart"]);
+  }
 });
 
 test("a passive refresh keeps only unresolved guest retries, including across a failed read", async () => {
@@ -1334,7 +1378,7 @@ function shippingFixture(t, oldResponse, nextRates) {
   const Selector = loadWithStubs(source("src/components/ShippingRateSelector.tsx"), {
     react,
     "react/jsx-runtime": { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: () => "$12.34" },
+    "@/lib/money": money,
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
     "@/lib/shippingRateBounds": shippingRateBounds,
@@ -1403,6 +1447,11 @@ test("an aborted old-address error body cannot clear the new quote or show its s
   assert.equal(f.render("78702").type, "fieldset", "the current rates remain usable, not a stale error state");
 });
 
+function shippingReviewText(tree) {
+  const status = tree.props.children.flat().find(node => node?.props?.role === "status");
+  return [status?.props.children].flat().join("");
+}
+
 const chosen = {
   objectId: "original", label: "Ground", amountCents: 6100, carrier: "Carrier", currency: "usd",
   estDays: 4, subjectHash: "subject", expiresAt: Math.floor(Date.now() / 1000) + 1800, token: "old",
@@ -1424,7 +1473,12 @@ for (const [change, patch] of Object.entries({
     assert.equal(f.selections.at(-1), null, "remove the old token while refreshing");
     await flush();
     assert.equal(f.selections.at(-1), null);
-    f.render("78701");
+    const tree = f.render("78701");
+    assert.equal(shippingReviewText(tree),
+      "We refreshed your shipping options. You had Ground · $61.00 · 4 business days in transit. Choose again before paying.");
+    const changed = JSON.stringify(tree);
+    if (change === "price") assert.match(changed, /\$270\.00/);
+    if (change === "transit") assert.match(changed, /4 business days in transit.*8 business days/);
     [...f.timers.values()][0]();
     f.render("78701");
     await flush();
@@ -1446,6 +1500,38 @@ test("refresh retains an identical service with a new ID and token, even alongsi
   await flush();
   assert.equal(f.selections.at(-1).objectId, "replacement");
   assert.equal(f.selections.at(-1).token, "new");
+  assert.equal(shippingReviewText(f.render("78701", f.selections.at(-1))), "");
+});
+
+test("a removed pickup is shown as the previous option without carrying it to a different destination", async t => {
+  const pickup = {
+    ...chosen, objectId: "pickup", amountCents: 0, label: "Local pickup", estDays: null,
+    token: "synthetic-pickup-token", subjectHash: "synthetic-subject",
+  };
+  const f = shippingFixture(t, { ok: true, json: async () => ({ rates: [pickup, chosen] }) }, [chosen]);
+  f.render("78701");
+  await flush();
+  const original = f.selections.at(-1);
+  const tree = f.render("78701", original);
+  const first = tree.props.children.flat().find(node => node?.type === "label");
+  first.props.children[0].props.children[0].props.onChange();
+  const picked = f.selections.at(-1);
+  assert.equal(picked.objectId, "pickup");
+  assert.equal(picked.token, "synthetic-pickup-token");
+  f.render("78701", picked);
+  [...f.timers.values()][0]();
+  f.render("78701", picked);
+  await flush();
+  assert.equal(f.selections.at(-1), null);
+  const options = f.render("78701");
+  assert.equal(shippingReviewText(options),
+    "We refreshed your shipping options. You had Local pickup · Free. Choose again before paying.");
+  const changed = JSON.stringify(options);
+  assert.doesNotMatch(changed, /Local pickup · Free ·|synthetic-pickup-token|synthetic-subject/);
+  f.render("78702");
+  await flush();
+  assert.doesNotMatch(JSON.stringify(f.render("78702")), /You had|Local pickup/);
+  assert.equal(f.selections.at(-1), null);
 });
 
 test("an overdue quote body cannot overwrite Retry with stale options", async t => {

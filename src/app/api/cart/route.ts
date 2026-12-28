@@ -10,6 +10,7 @@ import {
   exceedsPrivateCommissionLimit,
 } from "@/lib/stockMutationState";
 import { cartReadRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
+import { listingReadinessLabel } from "@/lib/listingFulfillmentDays";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
@@ -77,6 +78,14 @@ export async function GET(request: Request) {
             quantity: listingCartQuantity,
             stockQuantity: ci.listing.stockQuantity,
           });
+      const priceChanged = variantUnavailable || livePriceCents !== ci.priceCents
+        || ci.listing.priceVersion !== ci.priceVersion;
+      const sellerUnavailable = !seller?.chargesEnabled || !!seller?.vacationMode
+        || seller?.ownerAccountActive !== true;
+      // Preparation is per piece. A cart can mix pickup, shipping and different makers.
+      const showPreparation = ci.listing.status === "ACTIVE" && !stockExceeded && !priceChanged
+        && !sellerUnavailable && seller?.stripeAccountSupported && seller.acceptingNewOrders
+        && seller.userId !== me.id && (!ci.listing.isPrivate || ci.listing.reservedForUserId === me.id);
       return {
         id: ci.id,
         quantity: ci.quantity,
@@ -84,7 +93,7 @@ export async function GET(request: Request) {
         priceVersion: ci.priceVersion,
         livePriceCents,
         livePriceVersion: ci.listing.priceVersion,
-        priceChanged: variantUnavailable || livePriceCents !== ci.priceCents || ci.listing.priceVersion !== ci.priceVersion,
+        priceChanged,
         variantUnavailable,
         stockExceeded,
         // Set when other option lines of the same piece share its stock.
@@ -99,16 +108,14 @@ export async function GET(request: Request) {
           sellerId: ci.listing.sellerId,
           currency: ci.listing.currency || DEFAULT_CURRENCY,
           listingType: ci.listing.listingType,
+          processingLabel: showPreparation ? listingReadinessLabel(ci.listing) : null,
           maxQuantity,
           status: ci.listing.status,
           sellerName:
             seller?.displayName ??
             "Seller",
           sellerVacationMode: !!seller?.vacationMode,
-          sellerUnavailable:
-            !seller?.chargesEnabled ||
-            !!seller?.vacationMode ||
-            seller?.ownerAccountActive !== true,
+          sellerUnavailable,
           photos: ci.listing.photos.map((p) => ({ url: p.url })),
           // expose seller shipping knobs so Cart UI can display hints
           shippingFlatRate: shippingFlatRateCents != null ? shippingFlatRateCents / 100 : null,

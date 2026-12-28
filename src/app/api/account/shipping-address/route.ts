@@ -4,6 +4,7 @@ import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { shippingAddressRatelimit, safeRateLimit, rateLimitResponse } from "@/lib/ratelimit";
 import { checkAddressLengths, sanitizeAddressField, sanitizeAddressName, sanitizeOptionalAddressField } from "@/lib/addressFields";
+import { renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import {
   isInvalidJsonBodyError,
@@ -56,9 +57,12 @@ function normalizeShippingAddressInput(raw: z.infer<typeof RawAddressSchema>) {
   };
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Reload to confirm your account before using a saved address." }, { status: HTTP_STATUS.CONFLICT });
+  }
   let user: Awaited<ReturnType<typeof ensureUserByClerkId>>;
   try {
     user = await ensureUserByClerkId(userId);
@@ -72,6 +76,8 @@ export async function GET() {
   if (!success) return privateResponse(rateLimitResponse(reset, "Too many requests."));
 
   return privateJson({
+    // Older deployments returned an address without checking the rendered account.
+    accountConfirmed: true,
     name: user.shippingName ?? null,
     line1: user.shippingLine1 ?? null,
     line2: user.shippingLine2 ?? null,
@@ -88,6 +94,9 @@ export async function PUT(req: Request) {
   }
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+  if (!renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Reload to confirm your account before using a saved address." }, { status: HTTP_STATUS.CONFLICT });
+  }
   let user: Awaited<ReturnType<typeof ensureUserByClerkId>>;
   try {
     user = await ensureUserByClerkId(userId);

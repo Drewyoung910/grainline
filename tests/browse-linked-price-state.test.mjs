@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
+import * as vocabulary from "../src/lib/searchSuggestionPresentation.ts";
+import * as tagMatches from "../src/lib/searchTagMatches.ts";
 import * as tags from "../src/lib/tags.ts";
 import * as suggestions from "../src/lib/searchSuggestionResults.ts";
 import * as publicPaths from "../src/lib/publicPaths.ts";
@@ -37,6 +39,8 @@ async function render(query, { total = 0, popularTags = [], featured = [], viewe
     "@clerk/nextjs/server": { auth: async () => ({ userId: viewer ? "clerk-id" : null }) },
     "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: viewer }) },
     "@/lib/favoriteAccess": { ownerFavoriteListingIds: async () => new Set() },
+    "@/lib/searchSuggestionPresentation": vocabulary,
+    "@/lib/searchTagMatches": tagMatches,
     "@/lib/searchCoverage": { countSearchResults: async (...args) => observations.push(args) },
     "@/components/BrowseQueryLink": { default: "query-link" },
     "@/components/BrowseKeywords": { default: "keyword-editor" },
@@ -162,7 +166,7 @@ const nearby = { area: area.slug, lat: "0.12", lng: "-0.24", radius: "50" };
 for (const view of ["grid", "list"]) {
   test("filtered " + view + " shows a maker profile only for an exact visible shop without changing pieces", async () => {
     const query = { q: "oak hollow", ...nearby, max: "50", view };
-    const pieces = [{ id: "sign", sellerId: "other" }, { id: "desk", sellerId: "oak" }];
+    const pieces = [{ id: "sign", title: "Sign", sellerId: "other" }, { id: "desk", title: "Desk", sellerId: "oak" }];
     const cards = [
       { listingId: "sign", sellerProfileId: "other", displayName: "East Oak Hollow" },
       { listingId: "desk", sellerProfileId: "oak", displayName: "Oak Hollow" },
@@ -227,6 +231,127 @@ test("suggested searches change only the text and reset the page", async () => {
   assert.equal(link.props.href, "/browse?q=bowl&max=49.95");
   link.props.onClick({ preventDefault() {} });
   assert.deepEqual(links, ["q=bowl&max=35"]);
+});
+
+const joined = tree => nodes(tree).find(n => n.type === "query-link" && n.props.forQuery);
+const feature = { id: "one", title: "Oak Litter Box Cabinet", priceCents: 4995, miles: 50 };
+
+test("a joined word offers its exact spacing without changing search, location or price", async () => {
+  const query = { ...nearby, q: "litterbox", min: "19", max: "49.95", tag: ["oak", "maple"], type: "IN_STOCK", sort: "price_asc", view: "list" };
+  const f = await render(query, { featured: [feature], viewer: "buyer", popularTags: ["litter-box", "chair"] });
+  const choice = joined(f.tree);
+  assert.equal(choice?.props.changes.q, "litter box");
+  assert.equal(choice.props.prefetch, false);
+  assert.equal(f.heading, 'No pieces found for "litterbox"');
+  assert.deepEqual(f.observations, [[0, true]]);
+  assert.deepEqual(f.calls.map(c => c.viewer), ["buyer", "buyer"]);
+  assert.deepEqual(f.calls[1], { viewer: "buyer", offset: 0, limit: 4, filter: {
+    sort: "popular", selectedTags: query.tag, listingType: "IN_STOCK", minPriceCents: 1900, maxPriceCents: 4995,
+    locationLat: area.lat, locationLng: area.lng, locationRadiusMiles: 50,
+  } });
+  const params = new URL(choice.props.href, "https://example.test").searchParams;
+  assert.deepEqual(params.getAll("tag"), query.tag);
+  for (const [key, value] of Object.entries(query)) {
+    if (key !== "tag") assert.equal(params.get(key), key === "q" ? "litter box" : value);
+  }
+  assert.equal(nodes(f.tree).filter(n => n.type === "query-link" && text(n).includes("litter box")).length, 1);
+});
+
+test("a spacing offer respects newer filters and cannot replace a new query", async () => {
+  const f = await render({ q: "PiCtUreFrame" }, { featured: [{ ...feature, title: "Walnut Picture-Frame" }] });
+  const choice = joined(f.tree);
+  assert.equal(choice?.props.changes.q, "picture frame");
+  const sent = [], pendingParamsRef = { current: "q=PiCtUreFrame&max=35&page=2" };
+  let query = "q=PiCtUreFrame&max=50";
+  const Link = loadWithStubs("src/components/BrowseQueryLink.tsx", {
+    "next/link": { default: "a" },
+    "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => ({
+      query, pendingParamsRef, navigateQuery: value => sent.push(value),
+    }) },
+    "@/lib/browsePendingQuery": loadWithStubs("src/lib/browsePendingQuery.ts"),
+    "@/lib/photoMotion": { isPlainClick: () => true },
+  }).default;
+  const link = Link(choice.props);
+  link.props.onClick({ preventDefault() {} });
+  assert.deepEqual(sent, ["q=picture+frame&max=35"]);
+  pendingParamsRef.current = "q=bench";
+  link.props.onClick({ preventDefault() {} });
+  assert.equal(sent.length, 1);
+  query = "q=bench";
+  assert.equal(Link(choice.props), null);
+});
+
+test("an offered pair can end with a comma but never split across one", async () => {
+  const choice = async (q, title) => joined((await render({ q }, { featured: [{ ...feature, title }] })).tree);
+  assert.equal((await choice("litterbox", "Cat Litter Box, Walnut"))?.props.changes.q, "litter box");
+  assert.equal((await choice("pictureframe", "Picture-Frame, White Oak"))?.props.changes.q, "picture frame");
+  for (const title of ["Litter, Box", "Litter,Box", "Litter Box,Walnut", "Litter Boxwood, Oak"]) {
+    assert.equal(await choice("litterbox", title), undefined);
+  }
+  assert.equal(await choice("notable", "No table, Not able"), undefined);
+});
+
+test("a spacing choice stays in place through its own navigation without a second request", async () => {
+  const choice = joined((await render({ q: "litterbox" }, { featured: [feature] })).tree);
+  const pending = await import("../src/lib/browsePendingQuery.ts");
+  const initial = "q=litterbox&max=55";
+  const owner = pending.createBrowsePendingQuery(initial);
+  const ref = { current: initial };
+  const pushed = [];
+  const Link = loadWithStubs("src/components/BrowseQueryLink.tsx", {
+    "next/link": { default: "a" },
+    "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => ({
+      query: ref.current, pendingParamsRef: ref,
+      navigateQuery(next) { ref.current = owner.request(next); pushed.push(next); },
+    }) },
+    "@/lib/browsePendingQuery": pending,
+    "@/lib/photoMotion": loadWithStubs("src/lib/photoMotion.ts"),
+  }).default;
+  const click = (link, extra = {}) => {
+    let stopped = false;
+    link.props.onClick({ button: 0, preventDefault() { stopped = true; }, ...extra });
+    return stopped;
+  };
+  const first = Link(choice.props);
+  assert.equal(click(first, { metaKey: true }), false);
+  assert.equal(pushed.length, 0);
+  ref.current = owner.request("q=litterbox&max=35&page=2&tag=oak&tag=ash");
+  assert.equal(click(first), true);
+  const target = "q=litter+box&max=35&tag=oak&tag=ash";
+  assert.deepEqual(pushed, [target]);
+  const waiting = Link(choice.props);
+  assert.equal(waiting?.type, first.type);
+  assert.equal(waiting.props.href, "/browse?" + target);
+  assert.equal(waiting.props["aria-busy"], true);
+  assert.equal(click(first), true);
+  assert.equal(click(waiting), true);
+  for (const stale of ["q=bench", "", "q=litterbox&q=bench", "q=litter+box&q=bench"]) {
+    ref.current = owner.request(stale);
+    assert.equal(click(first), true);
+    assert.equal(Link(choice.props), null);
+  }
+  ref.current = owner.reset(initial);
+  assert.equal(Link(choice.props).props.href, first.props.href);
+  assert.equal(click(waiting), true);
+  assert.deepEqual(pushed, [target]);
+});
+
+test("spacing offers require one eligible title phrase, no real hits and no letter edits", async () => {
+  const q = { ...nearby, q: "litterbox", max: "49.95" };
+  for (const query of [{ ...q, radius: "49" }, { ...q, max: "49.94" }, { ...q, max: "bad" },
+      { ...q, lat: "bad" }, { ...q, page: "2" }, { ...q, q: "litterbox under $500" }]) {
+    assert.equal(joined((await render(query, { featured: [feature] })).tree), undefined);
+  }
+  const fixtures = [
+    { featured: [feature], cards: [] }, { popularTags: ["litter-box"] },
+    { featured: [feature], pieces: [{ id: "hit", title: "Litterbox", sellerId: "maker" }] },
+  ];
+  for (const options of fixtures) assert.equal(joined((await render(q, options)).tree), undefined);
+  for (const [typed, title] of [["notable", "No table not able"], ["litterbox", "Litter and box"],
+    ["cabnet", "Cabinet"], ["furnture", "Pine Furniture"], ["credensa", "Cherry Credenza"],
+    ["canes", "Canoes"], ["caster", "Coaster"], ["litterbox", "Litter Boxwood"]]) {
+    assert.equal(joined((await render({ q: typed }, { featured: [{ ...feature, title }] })).tree), undefined);
+  }
 });
 
 test("plain searches retain featured cards and filters alone cannot widen an empty result", async () => {
@@ -759,4 +884,300 @@ test("history, cancelled choices and typing before a choice still follow the des
     editor.commit(actual, actual, false, event === "before" || event === "cancelled");
     assert.equal(editor.input.value, event === "different" ? "lamp" : "desk", event);
   }
+});
+
+const boxHint = { featured: [{ ...feature, title: "Cat Litter Box, Walnut" }] };
+const termWithArea = "litterbox between $19.01 and $99.90 in stock in Austin";
+const URLFor = href => new URL(href, "https://example.test").searchParams;
+
+async function joint(initial, committed) {
+  const p = await import("../src/lib/browsePendingQuery.ts");
+  const owner = p.createBrowsePendingQuery(initial), sent = [], ref = { current: initial };
+  function navigateQuery(next) { sent.push(next); ref.current = owner.request(next); }
+  const Link = loadWithStubs("src/components/BrowseQueryLink.tsx", {
+    "next/link": { default: "a" },
+    "next/navigation": { useSearchParams: () => new URLSearchParams(committed?.() ?? ref.current) },
+    "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => ({
+      query: ref.current, pendingParamsRef: ref, navigateQuery,
+    }) },
+    "@/lib/browsePendingQuery": p,
+    "@/lib/photoMotion": loadWithStubs("src/lib/photoMotion.ts"),
+  }).default;
+  function click(link) {
+    let prevented = false;
+    link.props.onClick({ button: 0, preventDefault(){ prevented=true; } });
+    assert.equal(prevented, true);
+  }
+  return { Link, owner, sent, ref, click, navigateQuery };
+}
+
+test("joinfit offers exact spacing only after explicit city selection, equally via header and Browse", async () => {
+  const smart = await import("../src/lib/smartSearch.ts");
+  const p = await import("../src/lib/browsePendingQuery.ts");
+  const raw = URLFor(smart.parseSmartSearch(termWithArea).enterHref);
+  const plain = await render(Object.fromEntries(raw), boxHint);
+  // A range inside the sentence stays literal until Austin is selected.
+  assert.equal(raw.get("q"), "litterbox between $19.01 and $99.90 in Austin");
+  assert.equal(raw.get("type"), "IN_STOCK");
+  assert.equal(joined(plain.tree), undefined);
+  assert.equal(plain.calls[0].filter.locationRadiusMiles, undefined);
+  const direct = URLFor(areas.selectedAreaHref(termWithArea, areas.areaChoices(termWithArea, [area])[0], [area]));
+  for (const type of ["mobile-filters","filter-sidebar"]) {
+    const hint = nodes(plain.tree).find(n => n.type === type).props.cityHint;
+    assert.ok(hint);
+    const selected = areas.browseAreaChanges(raw.toString(), hint.area);
+    const delayed = new URLSearchParams(p.editBrowseQuery(raw.toString(), {changes:selected}));
+    assert.deepEqual(Object.fromEntries(delayed), Object.fromEntries(direct));
+  }
+  const options = await render(Object.fromEntries(direct), boxHint);
+  assert.equal(options.calls[0].filter.query, "litterbox");
+  assert.deepEqual(options.observations, [[0,true]]);
+  const suggestion = joined(options.tree);
+  assert.equal(suggestion.props.prefetch, false);
+  assert.deepEqual(Object.fromEntries(URLFor(suggestion.props.href)),
+    { ...nearby, min:"19.01", max:"99.90", type:"IN_STOCK", q:"litter box" });
+});
+
+test("joinfit keeps a newer price, edit and radius in either order, including both tags", async () => {
+  const fields = { ...nearby, q:"litterbox", min:"19.01", max:"99.90", type:"IN_STOCK", sort:"newest", view:"list" };
+  const result = await render({...fields, tag:["oak","maple"]}, boxHint);
+  const spacing = joined(result.tree);
+  const wider = nodes(result.tree).find(n => n.props?.widenFrom);
+  const initial = new URLSearchParams(fields)+"&tag=oak&tag=maple";
+  for (const order of [[spacing,wider],[wider,spacing]]) {
+    const f = await joint(initial);
+    const links = order.map(n=>f.Link(n.props));
+    const editor = keywordEditor(initial);
+    f.navigateQuery(initial.replace("99.90", "49.95")+"&page=2");
+    f.click(links[0]); f.click(links[1]);
+    assert.equal(f.sent.length,3);
+    const final=f.sent[2], params=new URLSearchParams(final);
+    assert.deepEqual(params.getAll("tag"), ["oak","maple"]);
+    assert.deepEqual(Object.fromEntries(params), {...fields, max:"49.95", radius:"100", q:"litter box", tag:"maple"});
+    editor.commit(initial,final);
+    assert.equal(editor.busy(),true);
+    f.owner.synchronize(f.sent[1]);
+    editor.commit(final,final,f.owner.isAreaSelection(final),f.owner.isRequested(final));
+    assert.equal(editor.input.value, "litter box");
+    editor.type("tray"); editor.submit();
+    params.set("q","tray");
+    assert.deepEqual(editor.requests,[params.toString()]);
+  }
+});
+
+test("joinfit stale link cannot replace Remove keywords or a submitted editor draft", async () => {
+  const fields = { ...nearby, q:"litterbox", max:"49.95" };
+  const result = await render(fields, boxHint);
+  const spacing = joined(result.tree);
+  const remove = nodes(result.tree).find(n=>n.type==="query-link"&&n.props.removeKeys?.includes("q"));
+  for(const target of ["", "maple tray"]) {
+    const initial = new URLSearchParams(fields).toString();
+    const f = await joint(initial), old = f.Link(spacing.props);
+    if (!target) f.click(f.Link(remove.props));
+    else {
+      const editor=keywordEditor(initial);editor.type(target);editor.submit();
+      f.navigateQuery(editor.requests[0]);
+    }
+    f.click(old); assert.equal(f.Link(spacing.props),null); assert.equal(f.sent.length,1);
+    assert.equal(new URLSearchParams(f.sent[0]).get("q") ?? "",target);
+  }
+});
+
+test("joinfit preserves newer typing entered while the spacing request is outstanding", async () => {
+  const fields = { ...nearby, q:"litterbox", max:"49.95", type:"IN_STOCK" };
+  const start = new URLSearchParams(fields).toString();
+  const result = await render(fields, boxHint), f = await joint(start);
+  const editor = keywordEditor(start);
+  f.click(f.Link(joined(result.tree).props));
+  const next=f.sent[0];
+  assert.equal(new URLSearchParams(next).get("q"), "litter box");
+  editor.commit(start,next);
+  assert.equal(editor.busy(),true);
+  editor.type("walnut cabinet"); editor.submit();
+  assert.deepEqual(editor.requests,[]);
+  editor.commit(next,next,f.owner.isAreaSelection(next),f.owner.isRequested(next));
+  assert.equal(editor.input.value, "walnut cabinet");
+  editor.submit();
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(editor.requests[0])),{...fields,q:"walnut cabinet"});
+});
+
+test("spacefit deliberately clearing the edit during spacing leaves filters applied and Back still restores the search", async () => {
+  const fields = { ...nearby, q: "litterbox", min: "19.01", max: "49.95", type: "IN_STOCK", sort: "newest" };
+  const initial = new URLSearchParams(fields) + "&tag=oak&tag=maple";
+  const result = await render({ ...fields, tag: ["oak","maple"] }, boxHint);
+  const editor = keywordEditor(initial), f = await joint(initial);
+  const spacing = joined(result.tree);
+  assert.equal(result.calls[0].filter.query, fields.q);
+  assert.deepEqual(f.sent, []);
+  f.click(f.Link(spacing.props));
+  const next = f.sent[0];
+  assert.equal(new URLSearchParams(next).get("q"), "litter box");
+  editor.commit(initial,next);
+  editor.type("");
+  editor.submit();
+  assert.deepEqual(editor.requests, []);
+  assert.equal(f.owner.isRequested(next), true);
+  assert.equal(f.owner.isAreaSelection(next), false);
+  editor.commit(next,next,f.owner.isAreaSelection(next),f.owner.isRequested(next));
+  assert.equal(editor.input.value, "");
+  editor.submit();
+  const onlyFilters = new URLSearchParams(initial);
+  onlyFilters.delete("q");
+  assert.deepEqual(editor.requests,[onlyFilters.toString()]);
+  f.owner.reset(initial);
+  editor.commit(initial,initial,f.owner.isAreaSelection(initial),f.owner.isRequested(initial));
+  assert.equal(editor.input.value, "litterbox");
+});
+
+test("spacefit does not silently rewrite literal text or guess ambiguous boundaries", async () => {
+  for (const [term,title] of [
+    ["litter box", "Cat Litter Box"],
+    ["notable", "No Table, Not Able"],
+    ["litterbox stand", "Litter Box Stand"],
+    ["litterbox near Austin", "Litter Box"],
+    ["litterbox under $50", "Litter Box"],
+  ]) {
+    const out = await render({ q: term }, { featured: [{ ...feature, title }] });
+    assert.equal(out.calls[0].filter.query, term);
+    assert.equal(joined(out.tree), undefined);
+    assert.equal(out.calls[0].filter.locationRadiusMiles, undefined);
+  }
+});
+
+test("a spacing choice keeps all three original fallback tags and the precise selected filters", async () => {
+  const filters = { ...nearby, category: "FURNITURE", rating: "4.5", ships: "3", sort: "newest",
+    min: "19.01", max: "99.90", type: "IN_STOCK", view: "list", page: "1" };
+  const tags = ["oak", "maple"];
+  const popularTags = ["tray", "chair", "bowl", "shelf"];
+  const f = await render({ ...filters, q: "litterbox", tag: tags }, { ...boxHint, popularTags });
+  const terms = nodes(f.tree).filter(n => n.type === "query-link" && n.props.changes?.q);
+  assert.deepEqual(terms.map(n => n.props.changes.q), ["litter box", ...popularTags.slice(0, 3)]);
+  const params = URLFor(terms[0].props.href);
+  assert.equal(params.has("page"), false);
+  assert.deepEqual(params.getAll("tag"), tags);
+  for (const [key, value] of Object.entries(filters)) {
+    if (key !== "page") assert.equal(params.get(key), value);
+  }
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[0].filter.query, "litterbox");
+  assert.equal(f.calls[1].limit, 4);
+});
+
+test("a stale spacing URL cannot open in a new tab during a pending edit", async () => {
+  const choice = joined((await render({ q: "litterbox" }, boxHint)).tree);
+  const f = await joint("q=litterbox&max=65");
+  const original = f.Link(choice.props);
+  const prevented = (link, middle) => {
+    let stopped = false;
+    const event = { button: middle ? 1 : 0, ctrlKey: !middle, preventDefault() { stopped = true; } };
+    if (middle) link.props.onAuxClick?.(event);
+    else link.props.onClick(event);
+    return stopped;
+  };
+  for (const middle of [false, true]) assert.equal(prevented(original, middle), false);
+  f.navigateQuery("q=litterbox&max=25");
+  const current = f.Link(choice.props);
+  assert.equal(current.props.href, "/browse?q=litter+box&max=25");
+  for (const middle of [false, true]) {
+    assert.equal(prevented(original, middle), true);
+    assert.equal(prevented(current, middle), false);
+  }
+  f.navigateQuery("q=bench&max=25");
+  for (const middle of [false, true]) assert.equal(prevented(current, middle), true);
+  assert.equal(f.Link(choice.props), null);
+  assert.equal(f.sent.length, 2);
+});
+
+test("Joined plural offers a visible singular without changing Save search, the count or filters", async () => {
+  const q = "cuttingboards";
+  const options = { viewer: "buyer", popularTags: ["walnut", "tray", "bowl"],
+    featured: [{ ...feature, title: "Walnut Cutting Board" }] };
+  const query = { q, ...nearby, tag: ["walnut", "oak"], page: "1", min: "19.01", max: "49.95",
+    type: "IN_STOCK", rating: "4", ships: "3", category: "KITCHEN", sort: "price_asc", view: "list" };
+  const f = await render(query, options);
+  assert.equal(f.heading, 'No pieces found for "cuttingboards"');
+  assert.deepEqual(f.observations, [[0,true]]);
+  assert.equal(nodes(f.tree).filter(node => node.type === "save-search").length, 1);
+  assert.equal(f.calls[0].filter.query, q);
+  assert.deepEqual(f.calls.map(c => [c.viewer, c.limit]), [["buyer",24],["buyer",4]]);
+  const choice = joined(f.tree);
+  assert.equal(choice?.props.changes.q, "cutting board");
+  assert.equal(choice.props.forQuery, q);
+  assert.equal(choice.props.prefetch, false);
+  const params = URLFor(choice.props.href);
+  assert.deepEqual(params.getAll("tag"), query.tag);
+  assert.equal(params.has("page"), false);
+  for (const [key,value] of Object.entries(query)) {
+    if (key !== "tag" && key !== "page") assert.equal(params.get(key), key === "q" ? "cutting board" : value);
+  }
+  const links = nodes(f.tree).filter(n => n.type === "query-link" && n.props.changes?.q);
+  assert.deepEqual(links.map(n => n.props.changes.q), ["cutting board", ...options.popularTags]);
+});
+
+test("Joined plural uses the approved forms on the same card and prefers exact spacing", async () => {
+  const offer = async (q, ...titles) => joined((await render({ q }, {
+    featured: titles.map((title,i) => ({...feature, title, id: String(i)})),
+  })).tree)?.props.changes.q;
+  assert.equal(await offer("cuttingboard", "Walnut Cutting Board"), "cutting board");
+  assert.equal(await offer("cuttingboards", "Cutting Board", "Cutting Boards"), "cutting boards");
+  assert.equal(await offer("jewelryboxes", "Cherry Jewelry Box"), "jewelry box");
+  assert.equal(await offer("wallshelves", "Wall Shelf"), "wall shelf");
+  assert.equal(await offer("walnutdesks", "Walnut desk"), "walnut desk");
+  for (const [q, ...titles] of [
+    ["cuttingboards", "Cutting Board Cover"], ["cuttingboards", "Oil for Cutting Board"],
+    ["cuttingboards", "Cutting, Board"], ["cuttingboards", "Cutting", "Board"],
+    ["cuttingboards", "Cutting Boardwood"], ["cuttingboards", "Kitchen tray"],
+    ["cuttingboardses", "Cutting Boards"], ["jewelryboxs", "Jewelry Box"],
+    ["litterboxes", "Litter Box"], ["sideboards", "Side Board"], ["cuttingbord", "Cutting Board"],
+    ["cutting bord", "Cutting Board"], ["cuttingboards under $50", "Cutting Board"],
+  ]) assert.equal(await offer(q, ...titles), undefined, q);
+});
+
+test("Joined plural cannot use cached tags alone, unavailable cards, out-of-scope titles or a real hit", async () => {
+  const sample = { ...feature, title: "Cutting Board" };
+  const q = { q:"cuttingboards", ...nearby };
+  for (const params of [{...q,page:"2"}, {...q,max:"49.94"}, {...q,min:"bad"}, {...q,radius:"49"},
+    {...q,q:[q.q,"desk"]}]) {
+    assert.equal(joined((await render(params,{featured:[sample]})).tree),undefined);
+  }
+  for (const options of [{popularTags:["cutting-board"]}, {featured:[sample],cards:[]},
+    {featured:[sample],cards:[{listingId:sample.id,sellerProfileId:"other"}]},
+    {featured:[sample],pieces:[{...sample,sellerId:"maker",title:"Cuttingboards"}]}]) {
+    assert.equal(joined((await render(q,options)).tree),undefined);
+  }
+});
+
+test("a retired correction keeps its space beside the chosen pill only until the new search arrives", async () => {
+  const initial = "q=litterbox&tag=oak&tag=maple&page=2";
+  let committed = initial;
+  const { Link, ref } = await joint(initial, () => committed);
+  const props = { href: "/browse?q=litter+box", forQuery: "litterbox", changes: { q: "litter box" },
+    className: "rounded-full px-3", children: "litter box" };
+  const first = Link(props);
+  const popular = Link({ href: "/browse?q=chair", changes: { q: "chair" } });
+  popular.props.onClick({ button: 0, preventDefault() {} });
+  const space = Link(props);
+  assert.equal(space?.type, "span");
+  assert.equal(space.props.className, first.props.className);
+  assert.equal(space.props.children, first.props.children);
+  assert.equal(space.props.style.visibility, "hidden");
+  assert.equal(space.props.href, undefined);
+  assert.equal(space.props.onClick, undefined);
+  committed = ref.current;
+  assert.equal(Link(props), null);
+  committed = ref.current = initial;
+  assert.equal(Link(props).props.href, first.props.href);
+});
+
+test("repeating a popular pill preserves the latest filters and sends its destination only once", async () => {
+  const f = await joint("q=litterbox&max=55&tag=oak&tag=maple&page=2");
+  const props = { href: "/browse?q=chair", changes: { q: "chair" } };
+  const first = f.Link(props);
+  f.ref.current = "q=litterbox&max=35&tag=oak&tag=maple&page=2";
+  f.click(first);
+  f.click(first);
+  f.click(f.Link(props));
+  assert.deepEqual(f.sent, ["q=chair&max=35&tag=oak&tag=maple"]);
+  f.click(f.Link({ href: "/browse?q=bench", changes: { q: "bench" } }));
+  assert.equal(f.sent[1], "q=bench&max=35&tag=oak&tag=maple");
 });

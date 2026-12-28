@@ -103,14 +103,29 @@ export default async function AllSellersMapPage({
               This link has an invalid location. The map opened with all available pins in view.
             </p>
           )}
-          <p className="text-sm text-neutral-500 mt-1">
-            Move the map and the list follows.
-          </p>
+          {points.length > 0 && (
+            <p className="text-sm text-neutral-500 mt-1">
+              Move the map and the list follows.
+              {points.length === MAP_SELLER_POINT_LIMIT && (
+                <> Map search covers up to {MAP_SELLER_POINT_LIMIT} shops. Some nearby makers may be missing.</>
+              )}
+            </p>
+          )}
         </div>
-        <MapNearMeButton />
+        {points.length > 0 && <MapNearMeButton />}
       </header>
 
-      <MakersMapExplorer points={points} initialCenter={initialCenter} initialZoom={initialZoom} />
+      {points.length > 0 ? (
+        <MakersMapExplorer points={points} initialCenter={initialCenter} initialZoom={initialZoom} />
+      ) : (
+        <section className="rounded-2xl bg-[#EFEAE0]/60 p-6">
+          <h2 className="font-display text-xl">No shops to show on this map</h2>
+          <p className="mt-2 text-sm text-neutral-600">
+            Makers choose whether to appear on the map. You can still browse listings.
+          </p>
+          <Link href="/browse" prefetch={false} className="btn btn-secondary mt-4">Browse listings</Link>
+        </section>
+      )}
 
       {majorMetros.length > 0 && (
         <section className="border-t border-neutral-100 pt-6">

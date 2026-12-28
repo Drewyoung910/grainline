@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 
+const requestId = "00000000-0000-4000-8000-000000000000";
 const modulePath = "src/lib/commissionRequestAccess.ts";
 const detailPagePath = "src/app/commission/[param]/page.tsx";
 
@@ -22,7 +23,7 @@ function loadSubject(resultRows = []) {
     },
   };
   const dependencies = {
-    "node:crypto": { randomUUID: () => "00000000-0000-4000-8000-000000000000" },
+    "node:crypto": { randomUUID: () => requestId },
     "@sentry/nextjs": {
       captureException: (error, context) => {
         state.capturedExceptions.push({ error, context });
@@ -120,4 +121,36 @@ test("terminal commission metadata does not preempt authenticated page access", 
 
   assert.match(metadata, /if \(!req\)[\s\S]*robots: \{ index: false, follow: false \}/u);
   assert.doesNotMatch(metadata, /if \(!req\) notFound\(\)/u);
+});
+
+for (const expiresAt of [new Date("2027-01-31T00:00:00Z"), null]) {
+  test(`commission creation preserves a ${expiresAt === null ? "null" : "dated"} expiration`, async () => {
+    const row = { id: requestId, createdAt: new Date("2026-11-02T00:00:00Z"), expiresAt };
+    const subject = loadSubject([row]);
+
+    const created = await subject.exports.createOwnerCommissionRequest("buyer-1", ownerExportRow());
+
+    assert.deepEqual({ ...created }, row);
+    assert.deepEqual(subject.state.contexts, ["buyer-1"]);
+    assert.equal(subject.state.queryCount, 1);
+  });
+}
+
+test("commission creation rejects missing or malformed dates and mismatched results", async () => {
+  const row = { id: requestId, createdAt: new Date("2026-11-02T00:00:00Z") };
+  const open = { ...row, expiresAt: null };
+  for (const rows of [
+    [row],
+    [{ ...row, expiresAt: new Date(NaN) }],
+    [{ ...row, expiresAt: "2027-01-31T00:00:00Z" }],
+    [{ ...open, createdAt: null }],
+    [{ ...open, id: "other" }],
+    [],
+    [open, open],
+  ]) {
+    await assert.rejects(
+      loadSubject(rows).exports.createOwnerCommissionRequest("buyer-1", ownerExportRow()),
+      /Commission owner create authority returned an invalid result/u,
+    );
+  }
 });
