@@ -651,6 +651,30 @@ function variantFields(initialVariantGroups, listingType) {
   return field;
 }
 
+test("returning to a formatted option price leaves the text stable for keyboard replacement", () => {
+  const field = variantFields([{
+    name: "Wood", options: [{ id: "oak", label: "Oak", priceAdjustCents: 425, inStock: false }],
+  }], "IN_STOCK");
+  const price = () => field(node => node.props?.id === "id-group-0-option-0-price");
+  const draft = () => field(node => node.props?.name === "variantGroupsJson").value;
+  for (const [typed, shown] of [["20", "20.00"], ["-$5", "-5.00"], ["1,250", "1250.00"]]) {
+    price().onChange({ target: { value: typed } });
+    assert.equal(price().value, typed);
+    price().onBlur({ target: { value: typed } });
+    assert.equal(price().value, shown);
+    const previous = draft();
+    price().onFocus();
+    assert.equal(price().value, shown);
+    assert.equal(draft(), previous);
+  }
+  // An explicitly typed zero displays as blank on blur. It remains editable.
+  price().onChange({ target: { value: "0" } });
+  price().onBlur({ target: { value: "0" } });
+  assert.equal(price().value, "");
+  price().onFocus();
+  assert.equal(price().value, "0");
+});
+
 test("an invalid option price keeps its explanation when a failed save returns focus", () => {
   const field = variantFields([{
     name: "Wood", options: [{ id: "oak", label: "Oak", priceAdjustCents: 425, inStock: false }],
