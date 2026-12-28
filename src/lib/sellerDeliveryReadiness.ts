@@ -47,12 +47,14 @@ export function listingPackageAdvice(
     shippingWidthCm: shop.defaultPkgWidthCm,
     shippingHeightCm: shop.defaultPkgHeightCm,
   });
-  const parcel = checkoutShippingPackageSnapshot({
+  const measurements = {
     shippingWeightGrams: listing?.packagedWeightGrams ?? defaults.shippingWeightGrams,
     shippingLengthCm: listing?.packagedLengthCm ?? defaults.shippingLengthCm,
     shippingWidthCm: listing?.packagedWidthCm ?? defaults.shippingWidthCm,
     shippingHeightCm: listing?.packagedHeightCm ?? defaults.shippingHeightCm,
-  });
+  };
+  const parcel = checkoutShippingPackageSnapshot(measurements);
+  const mustCorrect: string[] = [];
   const needsValue: string[] = [];
   const canClear: string[] = [];
   for (const [key, label] of [
@@ -60,8 +62,9 @@ export function listingPackageAdvice(
     ["shippingWidthCm", "width"], ["shippingHeightCm", "height"],
   ] as const) {
     if (parcel[key] !== null) continue;
-    if (defaults[key] === null) needsValue.push(label);
-    else canClear.push(label);
+    if (defaults[key] !== null) canClear.push(label);
+    else if (measurements[key] !== null) mustCorrect.push(label);
+    else needsValue.push(label);
   }
-  return { complete: parcel.shippingPackageComplete, needsValue, canClear };
+  return { complete: parcel.shippingPackageComplete, needsValue, canClear, mustCorrect };
 }
