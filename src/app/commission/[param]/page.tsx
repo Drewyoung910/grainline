@@ -4,6 +4,7 @@
 //   /commission/[id]        — e.g. /commission/cmabc123   (commission detail page)
 // isMetroSlug() distinguishes the two cases.
 
+import CopyReference from "@/components/CopyReference";
 import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userClerkCommissionContext, userIdByClerkId } from "@/lib/userIdentityAccess";
@@ -455,6 +456,12 @@ async function CommissionDetailPage({ id }: { id: string }) {
       <section className="mb-6">
         <h2 className="font-display text-xl text-neutral-900 mb-2">Request Details</h2>
         <p className="text-sm text-neutral-700 whitespace-pre-wrap">{request.description}</p>
+        {meId && (isOwner || request.alreadyInterested) && request.id === id && (
+          <div className="mt-3 text-sm text-neutral-700">
+            <p>You can paste the request ID into your message to Support.</p>
+            <CopyReference value={request.id} label="commission request ID" />
+          </div>
+        )}
         <p className="mt-3 text-sm text-neutral-700">
           <a
             href={supportReferenceHref("commissionId",
