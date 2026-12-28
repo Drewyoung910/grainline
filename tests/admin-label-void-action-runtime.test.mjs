@@ -170,3 +170,21 @@ test("a refused label transition rolls back its evidence note", async () => {
   assert.deepEqual(state.revalidated, []);
   assert.deepEqual(state.logged, []);
 });
+
+for (const step of ["note", "label"]) {
+  test("label record preserves the evidence requirement on " + step + " overflow", async () => {
+    const { action, state } = fixture(step === "note" ? { noteStatus: "too_long" } : { labelStatus: "too_long" });
+    const result = await action("order-1", undefined, evidenceForm("Carrier confirmation 12345"));
+    assert.equal(result.ok, false);
+    assert.deepEqual(state.events, step === "note"
+      ? ["tx:start", "note", "tx:commit"]
+      : ["tx:start", "note", "label", "tx:rollback"]);
+    assert.deepEqual(state.committed, []);
+    assert.deepEqual(state.revalidated, []);
+    assert.deepEqual(state.logged, []);
+    assert.equal(result.labelNotesFull, true);
+    assert.match(result.error, /Neither the evidence nor the label change was saved/);
+    assert.match(result.error, /Keep the full carrier record/);
+    assert.doesNotMatch(result.error, /Keep total notes under|12345/);
+  });
+}

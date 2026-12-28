@@ -49,3 +49,71 @@ test("recording a reconciled carrier label does not promise refund eligibility",
     assert.doesNotMatch(text, /removes the app-level refund block/);
   }
 });
+
+test("label record distinguishes the Grainline status from a carrier action", () => {
+  const text = render("MANUAL_REVIEW");
+  assert.match(text, /Grainline records both outcomes as VOIDED/);
+  assert.match(text, /does not void postage, settle its cost or issue a refund/);
+  assert.match(text, /Record Label Voided in Grainline/);
+  assert.doesNotMatch(text, /Mark as Reviewed/);
+});
+
+test("a capacity refusal restores only this submission after React clears the field", (t) => {
+  function recordLabelVoided() { unused(); }
+  const refs = [];
+  let next, pending, result, effects;
+  const { default: Panel } = loadWithStubs("src/app/admin/orders/[id]/AdminOrderActions.tsx", {
+    react: {
+      useRef: initial => refs[next++] ??= { current: initial },
+      useEffect: action => effects.push(action),
+      useActionState: (action, initial) => action.name === "bound recordLabelVoided"
+        ? [result, action, pending] : [initial, action, false],
+    },
+    "../../actions": { markReviewed: unused, recordLabelVoided, appendNote: unused },
+    "./refundReconciliationActions": { reconcileAmbiguousOrderRefund: unused },
+  });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { confirm: () => true } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else delete globalThis.window;
+  });
+  const input = { value: "" };
+  function find(node, match) {
+    if (Array.isArray(node)) return node.map(child => find(child, match)).find(Boolean);
+    if (!node?.props) return null;
+    return match(node.props) ? node.props : find(node.props.children, match);
+  }
+  function commit(state, waiting = false) {
+    next = 0;
+    effects = [];
+    result = state;
+    pending = waiting;
+    const view = Panel({ orderId: "order", reviewNeeded: true, labelStatus: "PURCHASED",
+      labelClawbackStatus: "MANUAL_REVIEW", canReconcileRefundClaim: false, refundClaimState: null });
+    const form = find(view, p => p.action?.name === "bound recordLabelVoided");
+    const field = find(form.children, p => p.name === "evidence");
+    if (field.ref) field.ref.current = input;
+    for (const fn of effects) fn();
+    return { form, field };
+  }
+  const refused = { ok: false, labelNotesFull: true };
+  let state = { ok: false };
+  for (const reply of [refused, refused, { ok: false, error: "Unauthorised" }, { ok: true }, refused]) {
+    const text = "Carrier receipt\nwith a full reference";
+    const { form } = commit(state);
+    input.value = text;
+    form.onSubmit({ preventDefault: unused });
+    const saving = commit(state, true);
+    // React may reset uncontrolled controls before new event handlers are installed.
+    input.value = "";
+    const settled = commit(reply);
+    assert.equal(input.value, reply.labelNotesFull ? text : "");
+    assert.equal(saving.field.readOnly, true);
+    assert.equal(settled.field.readOnly, false);
+    input.value = "";
+    commit(refused);
+    assert.equal(input.value, "");
+    state = reply;
+  }
+});
