@@ -1373,8 +1373,8 @@ function RecentSales({ dates, range }: { dates: ReturnType<typeof reportDates>; 
           </button>
         </div>
       ) : sales.length === 0 ? (
-        <div className="card-section p-6 text-sm text-neutral-500">
-          No completed sales yet.
+        <div role="status" className="card-section p-6 text-sm text-neutral-600">
+          No paid orders appear in this report. Check Sales for all orders.
         </div>
       ) : (
         <div className="card-section overflow-x-auto">

@@ -35,8 +35,8 @@ type Props = {
   onVisiblePointsChange?: (ids: string[] | null) => void;
   /** The maker whose list card is hovered or focused; its pin stands out. */
   highlightedId?: string | null;
-  /** Bump to bring every maker back into view. */
-  showAllRequest?: number;
+  /** A new snapshot asks the map to frame these shops once. */
+  fitRequest?: Point[] | null;
 };
 
 function boundsAround(points: Point[]) {
@@ -67,7 +67,7 @@ export default function AllSellersMap({
   embedded = false,
   onVisiblePointsChange,
   highlightedId = null,
-  showAllRequest = 0,
+  fitRequest,
 }: Props) {
   const summaryId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -126,9 +126,9 @@ export default function AllSellersMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!showAllRequest || !map || points.length === 0) return;
-    map.fitBounds(boundsAround(points), { padding: 60, maxZoom: 9 });
-  }, [showAllRequest, points]);
+    if (!fitRequest?.length || !map) return;
+    map.fitBounds(boundsAround(fitRequest), { padding: 60, maxZoom: 9 });
+  }, [fitRequest]);
 
   useEffect(() => {
     if (!containerRef.current) return;

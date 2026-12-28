@@ -15,6 +15,7 @@ export default function LocationPicker({
   defaultLat,
   defaultLng,
   defaultRadiusMeters,
+  publicMapOptIn,
   onMilesChange,
   onLocationChange,
   onLocationClear,
@@ -23,6 +24,7 @@ export default function LocationPicker({
   defaultLat?: number | null;
   defaultLng?: number | null;
   defaultRadiusMeters?: number | null;
+  publicMapOptIn?: boolean;
   onMilesChange?: (miles: number) => void;
   onLocationChange?: (lat: number, lng: number) => void;
 }) {
@@ -201,6 +203,7 @@ export default function LocationPicker({
   return (
     <div ref={rootRef} className="space-y-2">
       <SellerLocationSearch
+        publicMapOptIn={publicMapOptIn}
         onRemovePin={pos ? () => {
           setPos(null);
           setMeters(0);

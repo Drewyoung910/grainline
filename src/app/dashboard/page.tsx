@@ -141,13 +141,6 @@ async function DashboardPageContent({
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Link
-                href="/dashboard/onboarding"
-                className="btn btn-secondary btn-sm group inline-flex items-center gap-1"
-              >
-                Continue setup
-                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-              </Link>
               {!chargesEnabled && (
                 <Link
                   href="/dashboard/seller"
@@ -178,6 +171,17 @@ async function DashboardPageContent({
           )}
         </div>
         <div className="flex flex-wrap gap-2">
+          {/* Keep setup available after dismissal and when payouts are already connected. */}
+          {!onboardingComplete && (
+            <Link
+              href="/dashboard/onboarding"
+              prefetch={false}
+              className="btn btn-secondary btn-sm group inline-flex items-center gap-1"
+            >
+              Continue setup
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+            </Link>
+          )}
           <Link href={publicSellerPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
             View profile
           </Link>

@@ -1082,14 +1082,14 @@ test("admin order lists link known shops without inventing a profile for legacy 
   }
 });
 
-test("contextual Messages opts into a shared viewport frame instead of stacking a second full-height page", () => {
+test("contextual Messages opts into a shared viewport frame instead of stacking a second full-height page", async () => {
   const Shell = loadWithStubs(source("src/components/MessageWorkspaceShell.tsx"), {
     "react/jsx-runtime": jsx,
     "next/navigation": {
       usePathname: () => "/messages/thread",
       useSearchParams: () => new URLSearchParams("returnTo=%2Fmessages%3Fworkspace%3Daccount"),
     },
-    "@/lib/messageInboxNavigation": { threadInboxPath: (params) => params.get("returnTo") ?? "/messages" },
+    "@/lib/messageInboxNavigation": await import("../src/lib/messageInboxNavigation.ts"),
     "@/components/WorkspaceShell": { default: "workspace-shell" },
   }).default;
   const tree = Shell({ children: "thread", workshopSidebar: "workshop", accountSidebar: "account" });

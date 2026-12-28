@@ -52,6 +52,30 @@ export function productPlural(noun: string): string {
   if (noun.endsWith("shelf")) return noun.slice(0, -1) + "ves";
   return noun + (/(?:ch|sh|x|s)$/.test(noun) ? "es" : "s");
 }
+
+// Keep page extraction and material completions on the same vocabulary.
+export const materialNames: ReadonlySet<string> = new Set([
+  "walnut", "oak", "maple", "cherry", "hickory", "cedar", "pine", "ash", "mahogany", "teak",
+  "birch", "beech", "elm", "alder", "poplar", "bamboo", "leather", "brass", "copper",
+  "steel", "iron", "glass", "marble", "linen", "wool", "cotton", "ceramic", "porcelain",
+  "stoneware", "white oak", "red oak", "black walnut", "hard maple", "live edge",
+]);
+const products = [
+  "desk", "table", "chair", "stool", "bench", "shelf", "bookshelf", "cabinet", "sofa",
+  "board", "bowl", "rack", "cutting board", "serving board", "chopping board",
+  "charcuterie board", "coffee table", "dining table", "side table", "end table",
+  "writing desk", "standing desk", "nightstand", "bookcase", "dining chair", "dining bench",
+  "bar stool", "counter stool", "console table", "entryway table", "bedside table", "bed frame",
+  "dresser", "floating shelf", "wall shelf", "coat rack", "picture frame", "mirror",
+  "jewelry box", "coffee mug", "planter", "tv stand", "media console", "coaster", "tray",
+  "lamp", "mug", "vase", "wallet", "bag", "tote bag", "desk lamp", "table lamp", "floor lamp",
+  "desk organizer", "desk pad", "table runner", "bookend", "rolling pin", "spoon", "spatula",
+  "butcher block", "salad bowl", "dining set", "rocking chair", "adirondack chair", "armchair",
+  "sideboard", "credenza", "headboard", "footstool", "jewelry dish", "earring", "bracelet",
+  "necklace", "ring", "candle holder", "wall clock", "wall art", "laptop stand", "dj booth",
+];
+export const productNames: ReadonlySet<string> = new Set(products.flatMap(product => [product, productPlural(product)]));
+
 const singulars = new Map(nouns.map(noun => [productPlural(noun), noun]));
 const singular = (word: string) => singulars.get(word) ?? word;
 const labelText = (raw: string) => humanizeSearchTag(raw).replace(/\s+/gu, " ");
@@ -101,6 +125,8 @@ export function rankedPhraseSources(query: string, labels: readonly string[], in
   if (!/^(?:\p{L}|\d+ )/u.test(prefix) || Array.from(query).length > SEARCH_SUGGESTION_QUERY_MAX_CHARS) return [];
   const terms = prefix.split(" ");
   const last = terms.at(-1)!;
+  const qualifier = last.length === 1 ? terms.slice(0, -1).join(" ") : "";
+  const material = materialNames.has(qualifier) ? qualifier + " " : null;
   const intent = terms.some(term => partName.test(term) || otherProduct.test(term)) ? [] :
     furniture.filter(noun => terms.some(term => singular(term) === noun)
       || (last.length >= 2 && (noun.startsWith(last) || productPlural(noun).startsWith(last))));
@@ -108,7 +134,16 @@ export function rankedPhraseSources(query: string, labels: readonly string[], in
   for (const label of labels) {
     const key = keyOf(label);
     const parts = key.split(" ");
-    if ((!includeExact && key === prefix) || !completes(terms, parts, key)) continue;
+    if (!includeExact && key === prefix) continue;
+    if (!completes(terms, parts, key)) {
+      // A material and one initial can also name the final word of a compound.
+      // Fill spare slots after direct matches, using only the supplied label.
+      if (material && parts.length === terms.length + 1 && key.startsWith(material)
+        && parts.at(-1)!.startsWith(last) && productNames.has(key.slice(material.length))) {
+        ranked.push({ label, priority: 6 });
+      }
+      continue;
+    }
     const at = intent.length === 1 ? parts.findIndex(word => singular(word) === intent[0]) : -1;
     const priority = key === prefix ? 0
       : at >= 0 && isPartReference(parts, at) ? 5
@@ -130,5 +165,25 @@ export function rankedPhraseSources(query: string, labels: readonly string[], in
 }
 
 export function phraseCompletions(query: string, labels: readonly string[]): string[] {
-  return rankedPhraseSources(query, labels, false).map(labelText);
+  const phrases = rankedPhraseSources(query, labels, false).map(labelText);
+  if (phrases.length || !/^[a-z]{6,32}$/i.test(query)) return phrases;
+
+  // Offer only one supplied phrase with the same letters. Keep a literal
+  // spelling, competing splits and ordinary completions ahead of this hint.
+  const joined = query.toLowerCase();
+  if (productNames.has(joined) || materialNames.has(joined)) return [];
+  let choice = "";
+  for (const label of labels) {
+    const key = keyOf(label);
+    if (key === joined) return [];
+    if (key.replace(" ", "") !== joined) continue;
+    if (choice && keyOf(choice) !== key) return [];
+    choice ||= labelText(label);
+  }
+  if (!choice) return [];
+  const key = keyOf(choice);
+  const [first, last] = key.split(" ");
+  // Require the supplied phrase to also fit an existing product name
+  // or material and product pair used for public page suggestions.
+  return productNames.has(key) || (materialNames.has(first) && productNames.has(last)) ? [choice] : [];
 }

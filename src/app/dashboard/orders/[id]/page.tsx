@@ -186,7 +186,7 @@ export default async function BuyerOrderDetailPage({
               title: it.snapshot.title,
               mine,
               canCreate,
-              locked: !!mine?.sellerReply || (mine ? Date.now() - new Date(mine.createdAt).getTime() > REVIEW_WINDOW_MS : false),
+              locked: !!mine?.sellerReplyAt || !!mine?.sellerReply || (mine ? Date.now() - new Date(mine.createdAt).getTime() > REVIEW_WINDOW_MS : false),
             };
           }),
         )
@@ -338,8 +338,8 @@ export default async function BuyerOrderDetailPage({
   if (sellerUserId) {
     const convo = await findActorConversationPair(me.id, sellerUserId);
     messageHref = convo
-      ? `/messages/${convo.id}`
-      : `/messages/new?to=${sellerUserId}`;
+      ? `/messages/${encodeURIComponent(convo.id)}?workspace=account`
+      : `/messages/new?to=${encodeURIComponent(sellerUserId)}&workspace=account`;
   }
 
   const deliveryInFuture =
@@ -464,7 +464,7 @@ export default async function BuyerOrderDetailPage({
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm space-y-1">
           <div className="font-medium text-amber-800 flex items-center gap-1.5"><Gift size={14} className="inline" /> Gift order</div>
           {order.giftWrapping && <div className="text-amber-700">Gift wrapping requested</div>}
-          {order.giftNote && <div className="text-amber-700">Note: &ldquo;{order.giftNote}&rdquo;</div>}
+          {order.giftNote && <div className="whitespace-pre-wrap wrap-anywhere text-amber-700">Note: &ldquo;{order.giftNote}&rdquo;</div>}
         </div>
       )}
 
@@ -565,7 +565,11 @@ export default async function BuyerOrderDetailPage({
           )}
           <div className="flex items-center justify-between text-base">
             <div className="text-neutral-800">
-              {hasRefund && !refundPending ? "Net total" : "Total"}
+              {hasRefund && !refundPending && refundCents != null
+                ? paymentState === "PARTIALLY_REFUNDED"
+                  ? "Order total less the refund shown"
+                  : "Net total"
+                : "Total"}
             </div>
             <div className="font-semibold">
               {fmtMoney(
@@ -713,7 +717,7 @@ export default async function BuyerOrderDetailPage({
                   <div className="space-y-2 text-neutral-700">
                     <p className="text-neutral-600">
                       Your review is posted.{" "}
-                      {entry.mine.sellerReply ? "The maker has replied, so it can't be changed." : "The 90-day window to change it has ended."}
+                      {entry.mine.sellerReplyAt || entry.mine.sellerReply ? "The maker has replied, so it can't be changed." : "The 90-day window to change it has ended."}
                     </p>
                     {entry.mine.reviewerAccountActive && !me.banned && !me.deletedAt && (
                       <>
@@ -733,7 +737,9 @@ export default async function BuyerOrderDetailPage({
                             <p className="whitespace-pre-wrap wrap-anywhere">{entry.mine.sellerReply}</p>
                           </div>
                         )}
-                        <Link className="underline" href="/account/reviews" prefetch={false}>Manage my reviews</Link>
+                        <Link className="underline" href={`/account/reviews?review=${encodeURIComponent(entry.mine.id)}`} prefetch={false}>
+                          Manage this review
+                        </Link>
                       </>
                     )}
                   </div>

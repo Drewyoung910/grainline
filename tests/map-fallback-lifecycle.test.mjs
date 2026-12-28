@@ -112,7 +112,7 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
   const Control = loadWithStubs(source(`src/components/${name}.tsx`), {
     "@/lib/makerMapPoints": mapPoints,
     react: hooks, "react/jsx-runtime": jsx,
-    "@/lib/maplibreClient": { Map: MapPort, Marker: MarkerPort, NavigationControl: class {}, LngLatBounds: class { extend() { return this; } } },
+    "@/lib/maplibreClient": { Map: MapPort, Marker: MarkerPort, NavigationControl: class {}, LngLatBounds: class { coordinates = []; extend(point) { this.coordinates.push(point); return this; } } },
     "@/lib/mapSupport": { ...actualSupport, maplibreSupported: () => support },
     "@/lib/mapPinElement": { ...loadWithStubs(source("src/lib/mapPinElement.ts")), createMapPinElement: element },
     "@/lib/publicPaths": { publicSellerPath: id => `/seller/${id}` },
@@ -396,4 +396,21 @@ test("MapFallback exposes an optional ordinary retry button without replacing pr
   assert.equal(button?.props.type, "button"); button.props.onClick(); assert.equal(retries, 1);
   assert.ok(nodes(tree).some(node => node.props?.href === "/seller/oak"));
   assert.equal(nodes(Fallback({})).some(node => node.type === "button"), false);
+});
+
+test("an explicit shop search fits matching public coordinates once without rebuilding the map", t => {
+  const points = [
+    { id: "oak", name: "Oak", lat: 31, lng: -96 },
+    { id: "pine", name: "Pine", lat: 35, lng: -93 },
+  ];
+  const f = fixture(t, "AllSellersMap", { points });
+  const fits = [];
+  f.maps[0].fitBounds = (bounds, options) => fits.push([bounds.coordinates, options.maxZoom]);
+  const fitRequest = [points[1]];
+  f.change({ points, fitRequest });
+  f.change({ points, fitRequest, highlightedId: "pine" });
+  assert.deepEqual(fits, [[[[-93, 35]], 9]]);
+  f.change({ points, fitRequest: [...points] });
+  assert.deepEqual(fits[1], [[[-96, 31], [-93, 35]], 9]);
+  assert.equal(f.maps.length, 1);
 });

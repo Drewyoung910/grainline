@@ -9,7 +9,9 @@ import {
 export default function SellerLocationSearch({
   onSelect,
   onRemovePin,
+  publicMapOptIn,
 }: {
+  publicMapOptIn?: boolean;
   onRemovePin?: () => void;
   onSelect: (location: SellerLocationSearchResult) => void;
 }) {
@@ -126,7 +128,9 @@ export default function SellerLocationSearch({
             Remove pickup pin
           </button>
           <p id="pickup-remove-help" className="text-xs text-neutral-600">
-            Save settings to remove the pin and radius. City, state and local pickup are separate settings.
+            {publicMapOptIn
+              ? "Clearing City and State won’t remove your pin from the public makers map. Choose Remove pickup pin, then Save settings."
+              : "Save settings to remove the pin and radius. City, state and local pickup are separate settings."}
           </p>
         </div>
       )}

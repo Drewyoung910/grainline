@@ -20,6 +20,30 @@ export function normalizeSearchQueryParameter(
   return Array.from(normalized).slice(0, limit).join("");
 }
 
+// Use the same result identity for the server-rendered Browse page and
+// the address bar. Ignore presentation and tracking parameters. Keep all
+// selected tags, even when the other parameters arrive in a different order.
+export function browsePhraseContext(
+  query: string,
+  params: URLSearchParams | Record<string, RawParam>,
+): string {
+  const context = new URLSearchParams({ q: query });
+  for (const key of [
+    "category", "type", "tag", "min", "max", "rating", "ships",
+    "area", "lat", "lng", "radius", "sort", "page",
+  ]) {
+    const raw = params instanceof URLSearchParams ? params.getAll(key) : params[key];
+    if (raw == null) continue;
+    // Only tag is multi-valued. Browse ignores extra copies of other keys.
+    if (key === "tag" && Array.isArray(raw)) {
+      for (const tag of raw) context.append(key, tag);
+    } else if (!Array.isArray(raw) || raw.length) {
+      context.append(key, firstParam(raw));
+    }
+  }
+  return context.size === 1 ? `browse:${query}` : `browse?${context}`;
+}
+
 export function firstSearchParams<T extends object>(
   params: T,
 ): { [K in keyof T]: Exclude<T[K], string[]> | undefined } {

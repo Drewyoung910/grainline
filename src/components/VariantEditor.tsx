@@ -209,16 +209,19 @@ export default function VariantEditor({
             {group.options.map((opt, oi) => {
               const key = priceKey(gi, oi);
               const optionLabel = `${variantLabel("option", oi, opt.label)} in ${variantLabel("group", gi, group.name)}`;
-              const labelMissing = !opt.label.trim() && variantOptionHasInput(opt);
-              const labelError = group.options.length === 1
-                ? "Name this option or remove the group."
-                : "Name this option or remove it.";
+              const needsOption = oi === 0 && Boolean(group.name.trim()) && !group.options.some(variantOptionHasInput);
+              const labelMissing = !opt.label.trim() && (needsOption || variantOptionHasInput(opt));
+              const labelError = needsOption
+                ? "Add at least one option or remove this group."
+                : group.options.length === 1
+                  ? "Name this option or remove the group."
+                  : "Name this option or remove it.";
               const labelErrorId = `${baseId}-group-${gi}-option-${oi}-label-error`;
               const priceInvalid = focusedPriceKey !== key && isVariantPriceDraftInvalid(opt);
               const priceErrorId = `${baseId}-group-${gi}-option-${oi}-price-error`;
               return (
                 <div key={oi}>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                     <label htmlFor={`${baseId}-group-${gi}-option-${oi}-label`} className="sr-only">
                       {group.name ? `${group.name} option ${oi + 1}` : `Option ${oi + 1} name`}
                     </label>
@@ -234,9 +237,9 @@ export default function VariantEditor({
                       aria-describedby={labelMissing ? labelErrorId : undefined}
                       placeholder="Option name"
                       maxLength={50}
-                      className="flex-1 border border-neutral-200 bg-white rounded-md px-3 py-1.5 text-sm"
+                      className="w-full min-w-0 border border-neutral-200 bg-white rounded-md px-3 py-1.5 text-sm sm:flex-1"
                     />
-                    <div className="relative w-28">
+                    <div className="relative w-28 shrink-0">
                       <label htmlFor={`${baseId}-group-${gi}-option-${oi}-price`} className="sr-only">
                         {group.name ? `${group.name} option ${oi + 1} price adjustment` : `Option ${oi + 1} price adjustment`}
                       </label>
@@ -268,6 +271,9 @@ export default function VariantEditor({
                         <input
                           type="checkbox"
                           aria-label={`In stock for ${optionLabel}`}
+                          // A completed form action resets checkboxes even on a refused save.
+                          // Keep that reset in sync with the draft sent in variantGroupsJson.
+                          ref={(box) => { if (box) box.defaultChecked = opt.inStock; }}
                           checked={opt.inStock}
                           onChange={(e) => updateOption(gi, oi, "inStock", e.target.checked)}
                           className="accent-[#2C1F1A]"

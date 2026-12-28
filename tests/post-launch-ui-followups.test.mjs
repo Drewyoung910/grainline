@@ -747,7 +747,7 @@ describe("post-launch UI follow-ups", () => {
     assert.match(header, /`Cart, \$\{visibleCartCount\} \$\{visibleCartCount === 1 \? "item" : "items"\}`/);
     assert.doesNotMatch(header, /title="Cart"/);
     assert.match(header, /<IconHoverTip label="Cart" \/>/);
-    assert.match(header, /<Show when="signed-in">\s*<MessageIconLink key=\{activeUserId \?\? "signed-out"\} \/>\s*<\/Show>/);
+    assert.match(header, /<Show when="signed-in">\s*<MessageIconLink key=\{activeUserId \?\? "signed-out"\} href=\{messagesHref\} \/>\s*<\/Show>/);
     assert.doesNotMatch(header, /sign-in\?redirect_url=\/messages/);
     assert.match(bell, /\{!open && <IconHoverTip label="Notifications" \/>\}/);
     assert.match(messageIconLink, /<IconHoverTip label="Messages" \/>/);

@@ -13,7 +13,9 @@ import * as receiptOffer from "../src/lib/orderReceiptOfferState.ts";
 import * as snapshot from "../src/lib/orderItemSnapshot.ts";
 import * as fulfillment from "../src/lib/fulfillmentLabels.ts";
 import * as sellerFacing from "../src/lib/sellerFacingUser.ts";
+import { participantOrderItemsFromValue } from "../src/lib/orderParticipantDetailState.ts";
 
+const PackingSlot = () => null;
 const root = process.env.ORDER_DATE_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
 const caseThread = loadWithStubs(source("src/components/CaseThreadActivity.tsx"));
@@ -62,7 +64,7 @@ function order(overrides = {}) {
 // Execute both actual participant pages and their actual timeline with explicit
 // identity, read and Case ports. This proves display composition, not database
 // authority, a real shipment, Next hydration or a live label operation.
-async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase = null, unavailable = false, historical = false, preflightStatus = activeCase?.status, review = null) {
+async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase = null, unavailable = false, historical = false, preflightStatus = activeCase?.status, review = null, reconciliation = false) {
   const checks = [], reads = [];
   const estimateModule = {
     deliveryEstimatePassed(estimate, reference) {
@@ -122,12 +124,16 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
       "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
     }),
     "@/components/ImageLightbox": review?.lightbox,
-    "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
+    "@/lib/conversationMessageAuthority": {
+      findActorConversationPair: async (viewer, maker) =>
+        viewer === "buyer" && maker === "returning-maker" ? { id: "pair:test" } : null,
+    },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
-    "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: false }) },
+    "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: reconciliation }) },
     "@/lib/orderItemSnapshot": snapshot, "@/lib/orderTotals": totals,
     "@/lib/orderPaymentPresentation": payment, "@/lib/orderReceiptOfferState": receiptOffer,
     "@/lib/orderReviewHolds": await import("../src/lib/orderReviewHolds.ts"),
+    "@/components/MakerPackingChecklist": { default: PackingSlot },
     "@/components/BuyerPrintOptions": { default: PrintOptions },
     "@/components/BuyerReceiptConfirmationForm": buyerReceiptForm,
     "@/components/FulfillmentActionForm": { default: ({ action }) => `Form: ${action}` },
@@ -158,11 +164,16 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
   assert.deepEqual(reads, [[actor, fixtureOrder.id]]);
   assert.deepEqual(fixtureOrder, before, "display must not rewrite the stored estimate or order");
   const print = nodes(tree).find(node => node.type === PrintOptions)?.props;
-  return { timelineHtml, html, checks, print, props: timeline.props, actions: nodes(tree).find(node => node.props?.canEscalate)?.props };
+  const packing = nodes(tree).find(node => node.type === PackingSlot)?.props;
+  return { timelineHtml, html, checks, print, packing, props: timeline.props, actions: nodes(tree).find(node => node.props?.canEscalate)?.props };
 }
 
 function previews(print) {
   const [receipt, gift] = nodes(PrintOptions(print)).filter(node => node.type === "button");
+  return previewTabs([receipt, gift]);
+}
+
+function previewTabs(buttons) {
   const saved = globalThis.window;
   const tabs = [];
   try {
@@ -179,23 +190,129 @@ function previews(print) {
       tabs.push(tab);
       return tab;
     } };
-    receipt.props.onClick();
-    gift.props.onClick();
-    assert.equal(tabs.length, 2);
+    for (const button of buttons) button.props.onClick();
+    assert.equal(tabs.length, buttons.length);
     for (const tab of tabs) {
       assert.equal(tab.opener, null);
+      assert.equal(tab.prints, 0);
       tab.printAction();
       assert.equal(tab.prints, 1);
     }
     globalThis.window.open = () => null;
-    gift.props.onClick();
-    assert.equal(tabs.length, 2);
+    buttons.at(-1).props.onClick();
+    assert.equal(tabs.length, buttons.length);
     return tabs;
   } finally {
     if (saved === undefined) delete globalThis.window;
     else globalThis.window = saved;
   }
 }
+
+function packingOrder(changes = {}) {
+  const base = { id: "tray", listingId: "old-listing", listingLinkAvailable: false, priceCents: 1742,
+    quantity: 2, listingSnapshot: { title: "Tray <img>", sellerName: "Hidden maker", imageUrls: [], tags: [], priceCents: 1742 },
+    selectedVariants: [{ groupName: "Finish", optionLabel: "Oil", priceAdjustCents: 123 },
+      { groupName: "Size", optionLabel: "Large", priceAdjustCents: 0 }] };
+  return order({
+    fulfillmentStatus: "PENDING", shippedAt: null, reviewNeeded: false, deauthorizedReviewHold: false,
+    giftWrapping: false, giftNote: "Hidden gift", sellerNotes: "Hidden notes", buyerDeletedAt: null, buyerDataPurgedAt: null,
+    itemsSubtotalCents: 5226,
+    items: participantOrderItemsFromValue([base, { ...base, id: "second", quantity: 1, selectedVariants: null }]),
+    ...changes,
+  });
+}
+
+test("maker packing preview limits order details to the short number and wrapping request", async () => {
+  const fixture = packingOrder({ id: "hidden-prefix-aB17xq94" });
+  const { packing, print } = await detail("seller", fixture);
+  assert.deepEqual(packing, { shortOrderId: "aB17xq94", giftWrapping: false, items: [
+    { title: "Tray <img>", quantity: 2, options: ["Finish: Oil", "Size: Large"] },
+    { title: "Tray <img>", quantity: 1, options: [] },
+  ] });
+  assert.equal(print, undefined);
+  assert.equal((await detail("buyer", fixture)).packing, undefined);
+  let blocked = false;
+  const Checklist = loadWithStubs(source("src/components/MakerPackingChecklist.tsx"), {
+    react: { ...React, useState: () => [blocked, value => { blocked = value; }] },
+  }).default;
+  const button = nodes(Checklist(packing)).find(node => node.type === "button");
+  assert.equal(button.props.children, "Preview packing checklist");
+  const [tab] = previewTabs([button]);
+  assert.match(renderToStaticMarkup(React.createElement(Checklist, packing)), /Allow pop-ups/);
+  assert.equal(tab.document.title, "Workshop packing checklist");
+  assert.deepEqual(tab.text.slice(1, -2), [
+    "Packing checklist", "Order #aB17xq94", "Workshop copy only. Keep this sheet out of the package.",
+    "□", "Tray <img>", "Quantity 2", "Finish: Oil", "Size: Large",
+    "□", "Tray <img>", "Quantity 1", "No option details shown.",
+  ]);
+});
+
+test("maker packing uses the saved wrapping request, including free wrapping, never a note or fee", async () => {
+  const Checklist = loadWithStubs(source("src/components/MakerPackingChecklist.tsx"), {
+    react: { ...React, useState: () => [false, () => {}] },
+  }).default;
+  for (const [giftWrapping, giftWrappingPriceCents] of [[true, 250], [true, 0], [true, null], [false, 250]]) {
+    const fixture = packingOrder({ id: "private-prefix-bF25zx17", giftWrapping, giftWrappingPriceCents });
+    const { packing } = await detail("seller", fixture);
+    const button = nodes(Checklist(packing)).find(node => node.type === "button");
+    const [tab] = previewTabs([button]);
+    assert.deepEqual(tab.text.slice(1, -2), [
+      "Packing checklist", "Order #bF25zx17",
+      ...(giftWrapping ? ["Gift wrapping requested"] : []),
+      "Workshop copy only. Keep this sheet out of the package.",
+      "□", "Tray <img>", "Quantity 2", "Finish: Oil", "Size: Large",
+      "□", "Tray <img>", "Quantity 1", "No option details shown.",
+    ]);
+    assert.deepEqual(Object.keys(packing).sort(), ["giftWrapping", "items", "shortOrderId"]);
+    assert.equal(packing.giftWrapping, giftWrapping);
+  }
+});
+
+test("maker packing skips an unknown wrapping flag instead of guessing from the price", async () => {
+  for (const giftWrapping of [null, undefined, "false"]) {
+    const { packing } = await detail("seller", packingOrder({ giftWrapping, giftWrappingPriceCents: 250 }));
+    assert.equal(packing, undefined);
+  }
+});
+
+test("maker packing checklist requires a complete pending order without holds or refunds", async () => {
+  const check = async (changes, outcome = null, thread = null) =>
+    (await detail("seller", packingOrder(changes), undefined, outcome, thread)).packing;
+  assert.ok(await check({ fulfillmentMethod: "PICKUP" }));
+  assert.equal((await detail("seller", packingOrder(), undefined, null, null, false, false, undefined, null, true)).packing, undefined);
+  const [item, second] = packingOrder().items;
+  for (const fields of [
+    { paidAt: null }, { buyerId: null }, { buyerDeletedAt: new Date() }, { buyerDataPurgedAt: new Date() },
+    { reviewNeeded: true }, { reviewNeeded: undefined }, { deauthorizedReviewHold: true }, { items: [] },
+    { items: [{ ...item, quantity: 0 }] }, { items: [item, { ...second, snapshot: snapshot.readHistoricalOrderItemSnapshot(null, 0) }] },
+    { items: [{ ...item, selectedVariants: [{ groupName: "Size", optionLabel: "  " }] }] },
+    ...["DELIVERED", "SHIPPED", "PICKED_UP", "READY_FOR_PICKUP", null].map(fulfillmentStatus => ({ fulfillmentStatus })),
+    ...["PROCESSING", "AMBIGUOUS", "RECORDED"].map(sellerRefundState => ({ sellerRefundState })),
+  ]) assert.equal(await check(fields), undefined, Object.keys(fields).join());
+  for (const status of ["pending", "succeeded", "failed", "needs_review"]) {
+    assert.equal(await check({}, { currency: "usd", amountCents: 101, status }), undefined, status);
+  }
+  const thread = { id: "case", reason: "DAMAGED", createdAt: new Date("2026-11-05"), status: "RESOLVED" };
+  assert.ok(await check({}, null, { ...thread, resolution: "DISMISSED" }));
+  for (const status of ["OPEN", "IN_DISCUSSION", "PENDING_CLOSE", "UNDER_REVIEW"]) {
+    assert.equal(await check({}, null, { ...thread, status }), undefined, status);
+  }
+  assert.equal((await detail("seller", packingOrder(), undefined, null, thread, true)).packing, undefined);
+  for (const resolution of ["REFUND_FULL", "REFUND_PARTIAL"]) {
+    assert.equal(await check({}, null, { ...thread, resolution, refundAmountCents: 101 }), undefined);
+  }
+});
+
+test("buyer and maker gift notes preserve line breaks and wrap long words", async () => {
+  const giftNote = "For Rowan,\n" + "walnut".repeat(24) + "\nFrom Linden";
+  for (const role of ["buyer", "seller"]) {
+    const { html } = await detail(role, order({ giftNote }));
+    const note = html.match(/<div class="([^"]+)">Note: “([^”]+)”<\/div>/);
+    assert.equal(note?.[2], giftNote, role);
+    assert.match(note[1], /\bwhitespace-pre-wrap\b/, role);
+    assert.match(note[1], /\bwrap-anywhere\b/, role);
+  }
+});
 
 test("buyer print previews isolate the receipt from the price-free gift insert", async () => {
   const item = order().items[0];
@@ -295,8 +412,15 @@ test("a delisted piece keeps the buyer’s locked review and maker reply readabl
   assert.match(html, /Beautiful grain/);
   assert.match(html, /Open review photo 1, Turned rim/);
   assert.match(html, /Thank you for choosing maple!/);
-  assert.match(html, /href="\/account\/reviews"/);
+  assert.match(html, /href="\/account\/reviews\?review=mine"/);
   assert.doesNotMatch(html, /Edit your review|href="\/listing\/listing/);
+});
+
+test("the reply timestamp alone locks the buyer editor even if the reply text is unavailable", async () => {
+  const html = await reviewDetail({ sellerReply: null, id: "mine:2" });
+  assert.match(html, /href="\/account\/reviews\?review=mine%3A2"/);
+  assert.match(html, /The maker has replied/);
+  assert.doesNotMatch(html, /Edit your review|90-day window/);
 });
 
 test("an expired pickup review stays readable without a reply or photo", async () => {
@@ -324,7 +448,7 @@ test("review history stays off pending orders and links to available listings st
     const purchase = order({ fulfillmentStatus });
     purchase.items[0].listingLinkAvailable = available;
     const { html } = await detail("buyer", purchase);
-    assert.doesNotMatch(html, /id="reviews"|Manage my reviews/);
+    assert.doesNotMatch(html, /id="reviews"|Manage my reviews|Manage this review/);
     assert.equal(html.includes('href="/listing/listing"'), available);
   }
 });
@@ -499,6 +623,12 @@ test("non-purchased terminal labels still do not offer purchase", () => {
   assert.equal(labelHtml(null, false, null, "DELIVERED"), "");
 });
 
+test("Message maker opens the existing conversation in the buyer's Account", async () => {
+  const { html } = await detail("buyer", order({ sellerUserId: "returning-maker" }));
+  assert.match(html, /href="\/messages\/pair%3Atest\?workspace=account"[^>]*>Message maker/);
+  assert.doesNotMatch(html, /href="\/messages\/new/);
+});
+
 test("a buyer gets support guidance while the pending order's maker is unavailable", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
   for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
@@ -509,7 +639,7 @@ test("a buyer gets support guidance while the pending order's maker is unavailab
     });
     const reviewOnly = await detail("buyer", pending);
     assert.match(reviewOnly.html, /Your maker is on it/);
-    assert.match(reviewOnly.html, /href="\/messages\/new\?to=maker"/);
+    assert.match(reviewOnly.html, /href="\/messages\/new\?to=maker&amp;workspace=account"/);
     const { html } = await detail("buyer", { ...pending, sellerUserId: null });
     assert.match(html, /maker is unavailable for messages/);
     assert.match(html, /href="\/support"/);
@@ -556,7 +686,7 @@ test("a pending shipment with a purchased label under review offers support with
   const { html } = await detail("buyer", pending);
   assert.match(html, /Shipment has not been confirmed/);
   assert.match(html, /href="\/support"[^>]*>Contact support/);
-  assert.match(html, /href="\/messages\/new\?to=maker"/);
+  assert.match(html, /href="\/messages\/new\?to=maker&amp;workspace=account"/);
   assert.doesNotMatch(html, /Your maker is on it|Open case fixture|Fulfillment is paused|On hold|deauthorized/);
 
   const ordinary = await detail("buyer", { ...pending, reviewNeeded: false });
@@ -684,7 +814,7 @@ for (const status of ["PENDING", "READY_FOR_PICKUP", "SHIPPED"]) {
     });
     const active = await detail("seller", fixture);
     const unavailable = await detail("seller", { ...fixture, buyerId: null });
-    assert.match(active.html, /href="\/messages\/new\?to=buyer"/);
+    assert.match(active.html, /href="\/messages\/new\?to=buyer&amp;workspace=workshop"/);
     assert.equal(unavailable.timelineHtml, active.timelineHtml);
     assert.doesNotMatch(unavailable.html, /href="\/messages|Over to the buyer|via Messages|Waiting for (the )?buyer|contact the buyer/i);
     assert.match(unavailable.html, /href="\/support"/);

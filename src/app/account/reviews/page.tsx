@@ -7,6 +7,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { listingActorReviewContexts } from "@/lib/listingReviewHistoryAccess";
 import { ChevronRight } from "@/components/icons";
+import ExpandableText from "@/components/ExpandableText";
 import ReviewComposer from "@/components/ReviewComposer";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
@@ -18,18 +19,22 @@ const PAGE_SIZE = 20;
 export default async function MyReviewsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; redit?: string | string[] }>;
+  searchParams: Promise<{ page?: string; redit?: string | string[]; review?: string | string[] }>;
 }) {
-  const me = await ensureUserForPage("/account/reviews");
+  const { page: pageParam, redit, review } = await searchParams;
+  const focused = review !== undefined;
+  const reviewId = typeof review === "string" && /^[A-Za-z0-9._:-]{1,191}$/u.test(review) ? review : null;
+  const destination = reviewId ? "/account/reviews?review=" + encodeURIComponent(reviewId) : "/account/reviews";
+  const me = await ensureUserForPage(destination);
 
-  const { page: pageParam, redit } = await searchParams;
   const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
-  const totalReviews = await prisma.review.count({ where: { reviewerId: me.id } });
-  const totalPages = Math.max(1, Math.ceil(totalReviews / PAGE_SIZE));
+  const totalReviews = focused ? null : await prisma.review.count({ where: { reviewerId: me.id } });
+  const totalPages = Math.max(1, Math.ceil((totalReviews ?? 0) / PAGE_SIZE));
   const page = Math.min(requestedPage, totalPages);
 
-  const reviewRows = await prisma.review.findMany({
-    where: { reviewerId: me.id },
+  // A direct link must still resolve after newer reviews move the original to another page.
+  const reviewRows = focused && !reviewId ? [] : await prisma.review.findMany({
+    where: { reviewerId: me.id, ...(reviewId ? { id: reviewId } : {}) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     skip: (page - 1) * PAGE_SIZE,
     take: PAGE_SIZE,
@@ -62,19 +67,22 @@ export default async function MyReviewsPage({
   // Only use the buyer's current page. The edit endpoint rechecks ownership, lock and version.
   const selected = reviews.find(review => review.id === redit);
   const editing = selected?.editClosed ? null : selected;
-  const historyHref = "/account/reviews?page=" + page;
+  const historyHref = focused ? destination : "/account/reviews?page=" + page;
 
   return (
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
       <WorkspacePageHeader
-        title="Reviews"
-        description={`${totalReviews} review${totalReviews !== 1 ? "s" : ""} you've written`}
+        title={focused ? "Your review" : "Reviews"}
+        actions={focused && <Link href="/account/reviews" className="text-sm underline">All my reviews</Link>}
+        description={totalReviews !== null && `${totalReviews} review${totalReviews !== 1 ? "s" : ""} you've written`}
       />
 
-      {typeof redit === "string" && redit && !selected && (
+      {!focused && typeof redit === "string" && redit && !selected && (
         <p role="status" className="mb-4 text-sm text-neutral-700">This review is no longer on this page.</p>
       )}
-      {reviews.length === 0 ? (
+      {focused && !reviews.length ? (
+        <p role="status" className="text-sm text-neutral-700">This review is unavailable.</p>
+      ) : reviews.length === 0 ? (
         <div className="text-center py-16">
           <p className="text-neutral-500 text-sm">You haven&apos;t written any reviews yet.</p>
           <Link href="/browse" className="group mt-4 inline-flex items-center gap-1 text-sm text-neutral-700 hover:underline">
@@ -145,7 +153,7 @@ export default async function MyReviewsPage({
                   </div>
                 )}
                 {editing !== r && r.comment && (
-                  <p className="text-sm text-neutral-600 mt-1 line-clamp-3">{r.comment}</p>
+                  <ExpandableText text={r.comment} className="mt-1 wrap-anywhere" />
                 )}
                 {editing !== r && r.photos.length > 0 && (
                   <div className="mt-2">
@@ -155,7 +163,7 @@ export default async function MyReviewsPage({
                 {r.sellerReply && (
                   <div className="mt-2 rounded-xl bg-white p-3 ring-1 ring-stone-200/70">
                     <p className="text-xs text-neutral-500 font-medium">Maker replied:</p>
-                    <p className="text-xs text-neutral-600 mt-0.5 line-clamp-2">{r.sellerReply}</p>
+                    <ExpandableText text={r.sellerReply} clampLines={2} className="mt-0.5 wrap-anywhere" />
                   </div>
                 )}
               </div>

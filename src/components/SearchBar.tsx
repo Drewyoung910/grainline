@@ -11,6 +11,7 @@ import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import { canSuggest, readSuggestionJson } from "@/lib/searchSuggestionState";
 import { areaChoices, areaRequest, publicAreas, selectedAreaHref, type Area } from "@/lib/searchAreas";
 import { CATEGORY_LABELS } from "@/lib/categories";
+import { browsePhraseContext, normalizeSearchQueryParameter } from "@/lib/queryParams";
 import { isPublicCatalogTagCandidate } from "@/lib/listingPublicCatalogFilter";
 import {
   clearRecentSearches,
@@ -100,6 +101,23 @@ function phraseOption(phrase: string, filters: URLSearchParams | null): SearchOp
   return { ...row, label: filteredLabel(phrase, params), href: `/browse?${params}` };
 }
 
+// Try the displayed prefix first. Only a unique alternate spelling can add
+// a local category choice. Keep the original words for every text search.
+function localCategories(prefix: string) {
+  const entries = Object.entries(CATEGORY_LABELS);
+  const direct = entries.filter(([, label]) => label.toLowerCase().startsWith(prefix));
+  if (direct.length) return direct;
+
+  const text = prefix.normalize("NFC").replace(/\p{Script=Latin}/gu, letter => letter.normalize("NFD").replace(/\p{M}/gu, ""));
+  if (!/^[a-z]+(?:(?: |-| *& *| and )[a-z]+)?$/.test(text)) return [];
+  const spaced = text.replace(/ *& *| and |-/g, " ");
+  const matches = entries.filter(([, label]) => {
+    const words = label.toLowerCase().split(" & ");
+    return words.join(" ").startsWith(spaced) || words.join("") === text || words.join("and") === text;
+  });
+  return matches.length === 1 ? matches : [];
+}
+
 function browseCategoryUrl(category: string, filters: URLSearchParams | null): string {
   const params = new URLSearchParams(filters ?? {});
   params.delete("q");
@@ -186,6 +204,35 @@ const SEARCH_SKELETON_WIDTHS = ["5.5rem", "4rem", "3.5rem", "4.75rem", "4rem", "
 const SUGGESTION_STAGGER_MS = 520;
 const SUGGESTION_DEBOUNCE_MS = 150;
 
+// Both search bars share a page. Its previous results can stay visible while
+// Browse commits the next URL, even before either bar has opened.
+const pagePhraseOwners = new WeakMap<HTMLElement, { value: string; route: string | null }>();
+const pagePhraseSelector = "main[data-search-phrases]";
+
+function visiblePagePhrases() {
+  const { pathname, search } = window.location;
+  const route = pathname + search;
+  const params = new URLSearchParams(search);
+  const expected = pathname === "/browse"
+    ? browsePhraseContext(normalizeSearchQueryParameter(params.get("q"), MAX_SEARCH_QUERY_LENGTH), params)
+    : pathname === "/" ? "home" : null;
+
+  for (const page of document.querySelectorAll<HTMLElement>(pagePhraseSelector)) {
+    const { searchContext: context, searchPhrases: value } = page.dataset;
+    if (value === undefined || (context !== undefined && context !== expected)) continue;
+    if (!page.getClientRects().length) continue;
+    // A fresh server marker can confirm the same words on a reused node.
+    // Only unmarked pages need the old URL guard. Account and block resets
+    // retire the old words on either kind of page until the data changes.
+    const prior = pagePhraseOwners.get(page);
+    if (prior?.value === value && (prior.route === null ||
+      (context === undefined && prior.route !== route))) continue;
+    pagePhraseOwners.set(page, { value, route });
+    return value.split("|").filter(Boolean).slice(0, 32);
+  }
+  return null;
+}
+
 type SearchRecommendations = Readonly<{
   tags: string[];
   expiresAt: number;
@@ -200,6 +247,10 @@ let searchRecommendationRequest: Promise<SearchRecommendations> | null = null;
 let searchRecommendationGeneration = 0;
 
 function resetSharedSearchRecommendations() {
+  // An account change or block can arrive before the page refresh.
+  for (const page of document.querySelectorAll<HTMLElement>(pagePhraseSelector)) {
+    pagePhraseOwners.set(page, { value: page.dataset.searchPhrases ?? "", route: null });
+  }
   searchRecommendationGeneration += 1;
   searchRecommendationCache = null;
   searchRecommendationRequest = null;
@@ -399,7 +450,9 @@ export default function SearchBar({
   const [popularTags, setPopularTags] = React.useState<string[]>([]);
   const [popularLoaded, setPopularLoaded] = React.useState(false);
   const [recentSearches, setRecentSearches] = React.useState<RecentSearch[]>([]);
-  const [pagePhrases, setPagePhrases] = React.useState<string[]>([]);
+  // null means the page has not been read yet. An empty list also covers
+  // explicit account and block resets, which must stay empty while open.
+  const [pagePhrases, setPagePhrases] = React.useState<string[] | null>(null);
   const popularLoadedRef = React.useRef<SearchRecommendations | null>(null);
   const popularLoadingRef = React.useRef(false);
   const popularLoadIdRef = React.useRef(0);
@@ -431,11 +484,9 @@ export default function SearchBar({
       // Read on every open: another search box on the page may have added a
       // query, and storage is unavailable during the server render.
       setRecentSearches(loadRecentSearches());
-      // A previous route can stay mounted but hidden during navigation.
-      const page = Array.from(document.querySelectorAll<HTMLElement>("main[data-search-phrases]"))
-        .find((main) => main.getClientRects().length > 0);
-      openingPhrases = page?.dataset.searchPhrases?.split("|").filter(Boolean).slice(0, 32) ?? [];
-      setPagePhrases(openingPhrases);
+      const visible = visiblePagePhrases();
+      setPagePhrases(visible);
+      openingPhrases = visible ?? [];
       if (staggerTimerRef.current !== null) window.clearTimeout(staggerTimerRef.current);
       setStaggerItems(true);
       staggerTimerRef.current = window.setTimeout(() => {
@@ -503,7 +554,7 @@ export default function SearchBar({
   React.useEffect(() => {
     if (lastRouteKeyRef.current === routeKey) return;
     lastRouteKeyRef.current = routeKey;
-    setPagePhrases([]);
+    setPagePhrases(null);
     const pending = ownNavigationRef.current;
     ownNavigationRef.current = null;
     if (pending?.key === routeKey && pending.keepInput) {
@@ -656,6 +707,11 @@ export default function SearchBar({
     const v = e.target.value.slice(0, MAX_SEARCH_QUERY_LENGTH);
     const q = normalizeSearchQuery(v);
     setValue(v);
+    // Browse can finish rendering while a newer search is already open.
+    // Read its visible titles on the next edit without changing a selection.
+    if (listboxOpen && pathname === "/browse" && pagePhrases === null) {
+      setPagePhrases(visiblePagePhrases());
+    }
     // Typing starts a fresh list, so a stale highlight can't be chosen by
     // Enter while new results load.
     setActiveKey(null);
@@ -739,7 +795,7 @@ export default function SearchBar({
     if (!query) return [];
     const prefix = typedFilters ? typedFilters.get("q") : query;
     if (!prefix || (typedFilters && (!canSuggest(query) || areaRequest(prefix, typedFilters)))) return [];
-    return phraseCompletions(prefix, [...catalogTags, ...pagePhrases]);
+    return phraseCompletions(prefix, [...catalogTags, ...(pagePhrases ?? [])]);
   }, [catalogTags, pagePhrases, query, typedFilters]);
   const options = React.useMemo<SearchOption[]>(() => {
     // Keep typed choices ready for the arrow that reopens a closed list.
@@ -801,14 +857,15 @@ export default function SearchBar({
       phrases[index < 0 ? Math.min(phrases.length, 3) : index] = picked;
     }
     const phraseRows = phrases.map(label => phraseOption(label, typedFilters));
-    // The remote category lookup sees the full input, including the budget.
-    // Match the entire remaining prefix locally so no location or other words
-    // are silently discarded. Leave ordinary, unfiltered suggestions alone.
+    // Match a typed budget locally. For plain input, wait for an empty or
+    // failed reply and keep a chosen department if popular tags arrive late.
     let choices = hasCurrentItems ? categories : [];
-    if (typedFilters) {
-      const prefix = typedFilters.get("q")?.toLowerCase();
-      choices = prefix && canSuggest(query) && !areaRequest(prefix, typedFilters)
-        ? Object.entries(CATEGORY_LABELS).filter(([, label]) => label.toLowerCase().startsWith(prefix))
+    const fallback = suggestionPhase === "fallback" &&
+      (!phraseRows.length || activeKey?.startsWith("category:"));
+    if (typedFilters || fallback) {
+      const prefix = (typedFilters ? typedFilters.get("q") : query)?.toLowerCase();
+      choices = prefix && canSuggest(query) && (!typedFilters || !areaRequest(prefix, typedFilters))
+        ? localCategories(prefix)
           .map(([value, label]) => ({ value, label }))
         : [];
     }
@@ -854,7 +911,7 @@ export default function SearchBar({
         readingTimeMinutes: blog.readingTimeMinutes,
       })),
     ];
-  }, [activeKey, areas, blogs, categories, completions, hasCurrentItems, items, open, query, recentSearches, smartSearch, typedFilters, visiblePopularTags]);
+  }, [activeKey, areas, blogs, categories, completions, hasCurrentItems, items, open, query, recentSearches, smartSearch, suggestionPhase, typedFilters, visiblePopularTags]);
 
   // A late answer can put an exact maker above the selected phrase. Follow
   // the actual choice instead of opening whatever took its position.

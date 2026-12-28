@@ -35,6 +35,7 @@ import { normalizeDisplayNameForLookup } from "@/lib/sanitize";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { browsePriceRangeError } from "@/lib/browsePriceInput";
 import {
+  browsePhraseContext,
   firstSearchParams,
   normalizeSearchQueryParameter,
   parseBoundedDecimalParam,
@@ -813,6 +814,7 @@ async function BrowseContent({
     <div className="bg-[#F7F5F0] min-h-[100svh]">
     <main
       className="p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto"
+      data-search-context={browsePhraseContext(q, rawParams)}
       data-search-phrases={pageSearchPhrases(listings)}
     >
       <MobileFilterBar popularTags={visiblePopularTags} areaName={areaName} cityHint={cityHint} />

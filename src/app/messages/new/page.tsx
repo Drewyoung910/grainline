@@ -18,25 +18,32 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 export default async function NewConversationPage({
   searchParams,
 }: {
-  searchParams: Promise<{ to?: string; listing?: string }>;
+  searchParams: Promise<{ to?: string | string[]; listing?: string | string[]; workspace?: string | string[] }>;
 }) {
-  const { to, listing } = await searchParams;
-  const requestedPath = `/messages/new${to ? `?to=${encodeURIComponent(to)}` : ""}${
-    listing ? `${to ? "&" : "?"}listing=${encodeURIComponent(listing)}` : ""
-  }`;
+  const { to, listing, workspace: rawWorkspace } = await searchParams;
+  const targetUserId = messageRouteId(to);
+  const requestedListingId = messageRouteId(listing);
+  const firstWorkspace = Array.isArray(rawWorkspace) ? rawWorkspace[0] : rawWorkspace;
+  const workspace = firstWorkspace === "workshop" || firstWorkspace === "account" ? firstWorkspace : null;
+  const inboxHref = workspace ? `/messages?workspace=${workspace}` : "/messages";
+
+  const requested = new URLSearchParams();
+  if (targetUserId) requested.set("to", targetUserId);
+  if (requestedListingId) requested.set("listing", requestedListingId);
+  if (workspace) requested.set("workspace", workspace);
+  const requestedPath = requested.size ? `/messages/new?${requested}` : "/messages/new";
 
   const { userId } = await auth();
   if (!userId) redirect(`/sign-in?redirect_url=${encodeURIComponent(requestedPath)}`);
 
   const me = await userClerkGate(prisma, userId);
-  const targetUserId = messageRouteId(to);
   if (
     !me
     || me.banned
     || me.deletedAt
     || !targetUserId
     || targetUserId === me.id
-  ) redirect("/messages");
+  ) redirect(inboxHref);
   const confirmationViewerId = userId;
   const conversationTargetUserId = targetUserId;
 
@@ -44,14 +51,13 @@ export default async function NewConversationPage({
     actorId: me.id,
     targetId: conversationTargetUserId,
   });
-  if (!other) redirect("/messages");
+  if (!other) redirect(inboxHref);
 
   const pairIsBlocked = await userBlockPairIsBlocked(me.id, other.id);
-  if (!canStartConversationWith(me.id, other, pairIsBlocked)) redirect("/messages");
+  if (!canStartConversationWith(me.id, other, pairIsBlocked)) redirect(inboxHref);
 
   let validListingId: string | null = null;
   let listingTitle: string | null = null;
-  const requestedListingId = messageRouteId(listing);
   if (requestedListingId) {
     const contextListing = await sellerParticipantConversationListingTarget(
       me.id,
@@ -65,9 +71,10 @@ export default async function NewConversationPage({
   }
 
   const existing = await findActorConversationPair(me.id, other.id);
-  const listingQuery = validListingId
-    ? `?listing=${encodeURIComponent(validListingId)}`
-    : "";
+  const thread = new URLSearchParams();
+  if (validListingId) thread.set("listing", validListingId);
+  if (workspace) thread.set("workspace", workspace);
+  const listingQuery = thread.size ? `?${thread}` : "";
   if (existing) redirect(`/messages/${existing.id}${listingQuery}`);
 
   async function startConversation(): Promise<{ ok: boolean; error?: string }> {
@@ -121,7 +128,7 @@ export default async function NewConversationPage({
             </SubmitButton>
           </ActionForm>
           <Link
-            href="/messages"
+            href={inboxHref}
             className="inline-flex min-h-[44px] items-center rounded-md border border-neutral-200 bg-white px-5 py-2.5 text-sm font-medium text-neutral-800 hover:bg-neutral-50"
           >
             Cancel

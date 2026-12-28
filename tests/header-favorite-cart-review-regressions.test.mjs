@@ -11,7 +11,7 @@ describe("header, favorite, cart, and review regressions", () => {
     const header = source("src/components/Header.tsx");
     assert.match(
       header,
-      /<Show when="signed-in">\s*<MessageIconLink key=\{activeUserId \?\? "signed-out"\} \/>\s*<\/Show>/,
+      /<Show when="signed-in">\s*<MessageIconLink key=\{activeUserId \?\? "signed-out"\} href=\{messagesHref\} \/>\s*<\/Show>/,
     );
     assert.doesNotMatch(header, /sign-in\?redirect_url=\/messages/);
   });
@@ -72,7 +72,12 @@ describe("header, favorite, cart, and review regressions", () => {
   });
 });
 
-it("desktop and mobile sign-in links keep filters while dropping location and stale payment fields", async () => {
+async function headerFixture(signedIn) {
+  const messages = await import("../src/lib/messageInboxNavigation.ts");
+  const workspace = await import("../src/lib/workspaceNav.ts");
+  const MessageIconLink = loadWithStubs("src/components/MessageIconLink.tsx", {
+    "next/link": { default: "header-link" },
+  }).default;
   const returns = await import("../src/lib/internalReturnUrl.ts");
   const slots = [];
   let cursor, pathname = "/browse";
@@ -87,8 +92,12 @@ it("desktop and mobile sign-in links keep filters while dropping location and st
       useLayoutEffect() {}, useEffect() {},
     },
     "next/navigation": { usePathname: () => pathname },
-    "@clerk/nextjs": { useClerk: () => ({}), useUser: () => ({ isLoaded: true, isSignedIn: false }) },
+    "@clerk/nextjs": { useClerk: () => ({}), useUser: () => ({ isLoaded: true, isSignedIn: signedIn, user: signedIn ? { id: "maker" } : null }), Show: "show" },
     "@/lib/internalReturnUrl": returns,
+    "@/lib/messageInboxNavigation": messages,
+    "@/lib/workspaceNav": workspace,
+    "@/components/MessageIconLink": { default: MessageIconLink },
+    "next/link": { default: "header-link" },
     "@/components/SearchParamsListener": { default: "query-listener" },
   }).default;
   const collect = node => Array.isArray(node) ? node.flatMap(collect)
@@ -99,13 +108,60 @@ it("desktop and mobile sign-in links keep filters while dropping location and st
   }
   const initial = render();
   const changeQuery = initial.find(n => n.type === "query-listener").props.onChange;
-  changeQuery("q=oak&lat=30&lng=-90&page=2&payment_intent_client_secret=private");
   initial.find(n => n.props["aria-label"] === "Open menu").props.onClick();
+  return {
+    render,
+    MessageIconLink,
+    navigate(path, query) { pathname = path; changeQuery(query); },
+  };
+}
+
+it("desktop and mobile sign-in links keep filters while dropping location and stale payment fields", async () => {
+  const { render, navigate } = await headerFixture(false);
+  navigate("/browse", "q=oak&lat=30&lng=-90&page=2&payment_intent_client_secret=private");
   const links = () => render().filter(n => n.props.href?.startsWith("/sign-in?"))
     .map(n => new URL(n.props.href, "https://thegrainline.com").searchParams.get("redirect_url"));
   assert.deepEqual(links(), ["/browse?q=oak&page=2", "/browse?q=oak&page=2"]);
-  pathname = "/checkout/success";
-  changeQuery("session_id=cs_a&session_ids=cs_b,cs_a&client_secret=private");
+  navigate("/checkout/success", "session_id=cs_a&session_ids=cs_b,cs_a&client_secret=private");
   const receipt = "/checkout/success?session_id=cs_a&session_ids=cs_b";
   assert.deepEqual(links(), [receipt, receipt]);
+});
+
+it("desktop and phone Messages links follow the current workspace and drop unrelated parameters", async () => {
+  const { render, navigate, MessageIconLink } = await headerFixture(true);
+  const workshop = "/messages?workspace=workshop";
+  const account = "/messages?workspace=account";
+  const thread = new URLSearchParams({ returnTo: workshop + "&tab=sent&q=buyer&before=1000", workspace: "account" });
+  for (const [path, query, expected] of [
+    ["/dashboard", "q=oak&workspace=account", workshop],
+    ["/dashboard/sales/order", "page=3", workshop],
+    ["/account/settings", "", account],
+    ["/dashboard/orders/order", "workspace=workshop", account],
+    ["/dashboard/notifications", "", account],
+    ["/messages", "workspace=account&q=private&tab=archived", account],
+    ["/messages/thread", thread.toString(), workshop],
+    ["/messages/thread", "workspace=account", account],
+    ["/messages/thread", "returnTo=https%3A%2F%2Fexample.org%2Fmessages&workspace=workshop", "/messages"],
+    ["/messages", "workspace=staff", "/messages"],
+    ["/dashboard/onboarding", "", "/messages"],
+    ["/account/deleted", "", "/messages"],
+    ["/browse", "workspace=workshop", "/messages"],
+    ["/", "", "/messages"],
+  ]) {
+    navigate(path, query);
+    const nodes = render();
+    const icon = nodes.find(node => node.type === MessageIconLink);
+    const mobile = nodes.find(node => node.type === "header-link" && Array.isArray(node.props.children)
+      && node.props.children.includes("Messages"));
+    assert.ok(icon && mobile, path);
+    const desktop = MessageIconLink(icon.props);
+    assert.equal(desktop.props["aria-label"], "Messages");
+    assert.deepEqual([desktop.props.href, mobile.props.href], [expected, expected], path);
+  }
+});
+
+it("the seller handbook sends makers directly to the dedicated Shop updates page", () => {
+  const handbook = source("src/app/seller-handbook/page.tsx");
+  assert.ok(handbook.includes('href="/dashboard/updates"'));
+  assert.ok(!handbook.includes("Shop Updates in Shop Settings"));
 });

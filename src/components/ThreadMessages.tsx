@@ -743,7 +743,7 @@ export default function ThreadMessages({
           const dayDivider = !previous || dayKey(previous.createdAt, timeZone) !== dayKey(m.createdAt, timeZone)
             ? (
               <li key={`day-${m.id}`} role="presentation" className="flex justify-center pb-2 pt-3">
-                <span className="px-3 py-1 text-[11px] font-medium text-neutral-500">
+                <span className="px-3 py-1 text-[11px] font-medium text-neutral-600">
                   {formatDayLabel(m.createdAt, timeZone)}
                 </span>
               </li>
@@ -836,7 +836,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                     </div>
                   )}
                 </ThreadCard>
-                <div className={`mt-1 px-1 text-[11px] text-neutral-500 ${alignRight ? "text-right" : ""}`}>
+                <div className={`mt-1 px-1 text-[11px] text-neutral-600 ${alignRight ? "text-right" : ""}`}>
                   {formatMessageTime(m.createdAt, timeZone)}
                 </div>
               </li>
@@ -878,7 +878,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                     </div>
                   )}
                 </ThreadCard>
-                <div className={`mt-1 px-1 text-[11px] text-neutral-500 ${alignRight ? "text-right" : ""}`}>
+                <div className={`mt-1 px-1 text-[11px] text-neutral-600 ${alignRight ? "text-right" : ""}`}>
                   {formatMessageTime(m.createdAt, timeZone)}
                   {m.id === lastOwnMessageId && <> · Sent</>}
                 </div>
@@ -914,7 +914,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                     </Link>
                   </div>
                 </ThreadCard>
-                <div className={`mt-1 px-1 text-[11px] text-neutral-500 ${alignRight ? "text-right" : ""}`}>
+                <div className={`mt-1 px-1 text-[11px] text-neutral-600 ${alignRight ? "text-right" : ""}`}>
                   {formatMessageTime(m.createdAt, timeZone)}
                 </div>
               </li>
@@ -1046,7 +1046,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                   {bubble}
                 </div>
                 {(isLastInRun || m.id === lastOwnMessageId) && (
-                  <div className="mt-1 px-1 text-[11px] text-neutral-500">
+                  <div className="mt-1 px-1 text-[11px] text-neutral-600">
                     {formatMessageTime(m.createdAt, timeZone)}
                     {m.id === lastOwnMessageId && <> · Sent</>}
                   </div>

@@ -57,6 +57,10 @@ import {
   applyVersionBoundListingAiReviewTransitionState,
 } from "@/lib/listingAiReviewTransition";
 
+function workshopThread(conversationId: string) {
+  return `/messages/${encodeURIComponent(conversationId)}?workspace=workshop`;
+}
+
 async function createCustomListing(_prevState: unknown, formData: FormData) {
   "use server";
 
@@ -235,7 +239,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
   });
   revalidatePath("/dashboard/listings");
   revalidatePath(`/messages/${conversationId}`);
-  if (destination !== `/messages/${conversationId}`) revalidatePath("/dashboard");
+  if (destination !== workshopThread(conversationId)) revalidatePath("/dashboard");
   redirect(destination);
 }
 
@@ -325,7 +329,7 @@ async function finishCustomListing(
     return `${editPath}?readyLink=unavailable`;
   }
 
-  return `/messages/${conversationId}`;
+  return workshopThread(conversationId);
 }
 
 export default async function CustomListingPage({
@@ -455,7 +459,7 @@ export default async function CustomListingPage({
       {selectedRequest && !requestData && (
         <p className="mb-4 rounded-md bg-amber-50 p-4 text-sm text-amber-900">
           We couldn’t load the selected request.{" "}
-          <Link className="underline" href={`/messages/${encodeURIComponent(conversationId)}`}>Check the conversation</Link>
+          <Link className="underline" href={workshopThread(convo.id)}>Check the conversation</Link>
           {" "}for the agreed details before creating a listing.
         </p>
       )}

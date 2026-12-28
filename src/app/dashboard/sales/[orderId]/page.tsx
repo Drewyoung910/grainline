@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
+import MakerPackingChecklist from "@/components/MakerPackingChecklist";
 import SellerOrderActions from "@/components/SellerOrderActions";
 import LabelSection from "@/components/LabelSection";
 import CaseChangedNotice from "@/components/CaseChangedNotice";
@@ -250,6 +251,22 @@ export default async function SellerOrderDetailPage({
     ? unavailableCaseRecipientMessage(caseReplyUnavailableReason)
     : null;
 
+  // Workshop copy only. Never substitute the current listing for an incomplete purchase.
+  const canPreviewPacking = order.fulfillmentStatus === "PENDING"
+    && typeof order.giftWrapping === "boolean"
+    && paymentState === "PAID" && sellerRefundState === "NONE" && !hasRefund
+    && !fulfillmentStopped && order.reviewNeeded === false && deauthorizedReviewHold === false
+    && sellerPrivate.manualStripeReconciliationNeeded === false
+    && !!buyerId && order.buyerDeletedAt === null && order.buyerDataPurgedAt === null
+    && caseReplyUnavailableReason === null
+    && myItems.length > 0 && myItems.every(({ snapshot, quantity, selectedVariants }) => {
+      if (!snapshot.complete || !snapshot.title.trim() || !Number.isSafeInteger(quantity) || quantity < 1) return false;
+      // The participant reader returns null for both missing and unreadable options.
+      return selectedVariants === null || selectedVariants?.every(({ groupName, optionLabel }) =>
+        groupName.trim() && optionLabel.trim(),
+      );
+    });
+
   const escalateAvailable = activeCase
     ? caseEscalationAvailable(
         activeCase.status,
@@ -358,7 +375,7 @@ export default async function SellerOrderDetailPage({
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm space-y-1">
           <div className="font-medium text-amber-800 flex items-center gap-1.5"><Gift size={14} className="inline" /> Gift order</div>
           {order.giftWrapping && <div className="text-amber-700">Gift wrapping requested</div>}
-          {order.giftNote && <div className="text-amber-700">Note: &ldquo;{order.giftNote}&rdquo;</div>}
+          {order.giftNote && <div className="whitespace-pre-wrap wrap-anywhere text-amber-700">Note: &ldquo;{order.giftNote}&rdquo;</div>}
         </div>
       )}
 
@@ -609,6 +626,18 @@ export default async function SellerOrderDetailPage({
             );
           })}
         </ul>
+
+        {canPreviewPacking && (
+          <MakerPackingChecklist
+            shortOrderId={order.id.slice(-8)}
+            giftWrapping={order.giftWrapping}
+            items={myItems.map(({ snapshot, quantity, selectedVariants }) => ({
+              title: snapshot.title,
+              quantity,
+              options: selectedVariants?.map(({ groupName, optionLabel }) => `${groupName}: ${optionLabel}`) ?? [],
+            }))}
+          />
+        )}
 
         {/* Totals */}
         <div className="px-4 py-3 border-t border-neutral-100 text-sm space-y-1">
@@ -896,7 +925,7 @@ export default async function SellerOrderDetailPage({
         </BackLink>
         {order.buyerId ? (
           <Link
-            href={`/messages/new?to=${order.buyerId}`}
+            href={`/messages/new?to=${encodeURIComponent(order.buyerId)}&workspace=workshop`}
             className="btn btn-secondary btn-sm"
           >
             Message buyer

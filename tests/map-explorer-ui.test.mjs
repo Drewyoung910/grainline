@@ -2,20 +2,25 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import * as locationDisplay from "../src/lib/locationDisplay.ts";
+import * as usStates from "../src/lib/usStates.ts";
 import * as mapCards from "../src/lib/makerMapCards.ts";
+import * as publicPaths from "../src/lib/publicPaths.ts";
 import * as mapPoints from "../src/lib/makerMapPoints.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const explorer = readFileSync("src/components/MakersMapExplorer.tsx", "utf8");
 
 test("the shop row returns to its first card after the new order has rendered", () => {
-  assert.match(explorer, /useLayoutEffect\(\(\) => \{\s*listRef\.current\?\.scrollTo\(\{ top: 0, left: 0, behavior: "instant" \}\);\s*updateFade\(\);\s*\}, \[visibleIds, updateFade\]\)/);
+  assert.match(explorer, /useLayoutEffect\(\(\) => \{\s*listRef\.current\?\.scrollTo\(\{ top: 0, left: 0, behavior: "instant" \}\);\s*updateFade\(\);\s*\}, \[visibleIds, query, updateFade\]\)/);
   const callback = explorer.slice(explorer.indexOf("const onVisiblePointsChange"), explorer.indexOf("React.useLayoutEffect"));
   assert.doesNotMatch(callback, /scrollTo\(/);
 });
 
 function fixture() {
   const slots = [];
+  const layouts = [];
+  const moves = [];
   let cursor = 0;
   const react = {
     useState(initial) {
@@ -26,10 +31,18 @@ function fixture() {
     useCallback: fn => fn,
     useMemo: fn => fn(),
     useEffect() {},
-    useLayoutEffect() {},
+    useLayoutEffect(effect, deps) {
+      const i = cursor++;
+      if (!slots[i] || deps.some((item, j) => !Object.is(item, slots[i][j]))) layouts.push(effect);
+      slots[i] = deps;
+    },
     useRef: current => ({ current }),
   };
   const Explorer = loadWithStubs("src/components/MakersMapExplorer.tsx", {
+    "next/link": { default: "a" },
+    "@/lib/publicPaths": publicPaths,
+    "@/lib/locationDisplay": locationDisplay,
+    "@/lib/usStates": usStates,
     "@/lib/makerMapCards": mapCards,
     "@/lib/makerMapPoints": mapPoints,
     react, "@/components/AllSellersMap": { default: "map-fixture" },
@@ -43,15 +56,41 @@ function fixture() {
   function render(initialCenter = null) {
     cursor = 0;
     const tree = nodes(Explorer({ points, initialCenter, initialZoom: 4 }));
+    const list = tree.find(el => el.type === "ul");
+    const cards = tree.filter(el => el.props.point);
+    if (list) list.props.ref.current = {
+      scrollTo(options) {
+        if (options.left || options.top) moves.push(["scroll", options]);
+      },
+      toggleAttribute() {},
+      children: cards.map((card, index) => ({
+        querySelector(selector) {
+          const row = card.type(card.props);
+          const link = nodes(row).find(el => el.type === selector);
+          if (!link) return null;
+          return {
+            offsetLeft: index * 276,
+            offsetTop: index * 208,
+            focus(options) {
+              moves.push(["focus", link.props.href, options]);
+              row.props.onFocus();
+            },
+          };
+        },
+      })),
+    };
+    for (const effect of layouts.splice(0)) effect();
     return {
       map: tree.find(el => el.type === "map-fixture").props,
+      input: tree.find(el => el.type === "input" && el.props.type === "search")?.props,
+      show: tree.find(el => el.type === "button" && el.props.children !== "Show more")?.props,
       label: tree.find(el => el.type === "h2").props.children,
-      list: tree.find(el => el.type === "ul"),
+      list,
       more: tree.find(el => el.props.children === "Show more"),
-      cards: tree.filter(el => el.props.point),
+      cards,
     };
   }
-  return { render, ids, points };
+  return { render, ids, points, moves, nodes };
 }
 
 test("map pins follow the latest card interaction and return to a still-focused or hovered shop", () => {
@@ -119,3 +158,171 @@ test("repeat bounds keep more shops and focus, while reordering shows the first 
   report(ids.slice(0, 1));
   assert.equal(render().more, undefined);
 });
+
+test("search keeps the map source and finds a shop beyond the current viewport on request", () => {
+  const { render, ids, points } = fixture();
+  points[0] = { ...points[0], name: "Oak & Iron", city: "San José", state: "CA" };
+  points[26] = { ...points[26], name: "Oak Trail", city: "Madison", state: "WI" };
+  const report = render().map.onVisiblePointsChange;
+  report(ids.slice(1));
+  render().more.props.onClick();
+  const item = render().cards[25];
+  item.type(item.props).props.onFocus();
+  assert.equal(render().map.highlightedId, ids[26]);
+  const search = value => render().input.onChange({ currentTarget: { value } });
+  search("   oak AND ir   san Jose  ");
+  const found = render();
+  assert.equal(found.map.points, points);
+  assert.equal(found.map.highlightedId, null);
+  assert.equal(found.cards.length, 0);
+  assert.equal(found.label, "No matches in view");
+  assert.ok(!found.map.fitRequest);
+  found.show.onClick();
+  const fit = render().map.fitRequest;
+  assert.deepEqual(fit, [points[0]]);
+  report([ids[26], ids[0], ids[5]]);
+  assert.deepEqual(render().cards.map(el => el.props.point.id), [ids[0]]);
+  assert.equal(render().show, undefined);
+  search("oak");
+  assert.equal(render().map.fitRequest, fit);
+  assert.deepEqual(render().cards.map(el => el.props.point.id), [ids[26], ids[0]]);
+  report(null);
+  assert.equal(render().label, "2 matches");
+  search("shop not on map");
+  assert.equal(render().label, "No matches on this map");
+  assert.equal(render().show, undefined);
+  search("");
+  assert.equal(render().cards.length, 24);
+  assert.equal(render().map.points, points);
+});
+
+test("search uses public map fields only and resets paging while keeping the map fallback usable", () => {
+  const { render, points, ids } = fixture();
+  points[8] = { ...points[8], name: "Carver’s Shop", city: "Portland", state: "Maine" };
+  points[9] = { ...points[9], name: "東京工房", city: null, state: null };
+  points[10] = { ...points[10], id: "hidden-key", privateName: "not-public" };
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(el => el.props.point.id);
+  };
+  assert.deepEqual(search("carvers port"), [ids[8]]);
+  assert.deepEqual(search("portland, ME"), [ids[8]]);
+  assert.deepEqual(search("carvers and"), []);
+  assert.deepEqual(search("東京"), [ids[9]]);
+  assert.deepEqual(search("hidden-key"), []);
+  assert.deepEqual(search("not-public"), []);
+  assert.deepEqual(search("null"), []);
+  assert.equal(search("shop").length, 24);
+  render().more.props.onClick();
+  assert.equal(render().cards.length, 48);
+  assert.equal(search("sho").length, 24);
+  render().map.onVisiblePointsChange([]);
+  assert.equal(render().input.value, "sho");
+  render().map.onVisiblePointsChange(null);
+  assert.equal(render().cards.length, 24);
+});
+
+for (const query of ["texas", "Austin, Texas"]) {
+  test("state names find public TX points for " + query, () => {
+    const { render, points, ids } = fixture();
+    Object.assign(points[0], { city: "Austin", state: "TX" });
+    Object.assign(points[1], { city: "Austin", state: "MN" });
+    Object.assign(points[2], { city: "Dallas", state: " tx " });
+    const search = value => render().input.onChange({ currentTarget: { value } });
+    const matches = () => render().cards.map(card => card.props.point.id);
+    const expected = query === "texas" ? [ids[0], ids[2]] : [ids[0]];
+    search(query.replace(/texas/i, "TX"));
+    assert.deepEqual(matches(), expected);
+    search(query);
+    assert.deepEqual(matches(), expected);
+    render().map.onVisiblePointsChange([ids[1], "unknown"]);
+    assert.equal(render().label, "No matches in view");
+    assert.equal(render().map.points, points);
+    assert.equal(render().map.fitRequest, null);
+    render().show.onClick();
+    assert.deepEqual(render().map.fitRequest.map(p => p.id), expected);
+  });
+}
+
+test("multiword state searches preserve codes, unknown regions and ordinary city filtering", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { city: "Albany", state: "nY" });
+  Object.assign(points[1], { city: "Albany", state: "OR" });
+  Object.assign(points[2], { city: "Albany", state: "CA" });
+  Object.assign(points[3], { city: "Montréal", state: "Québec" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(card => card.props.point.id);
+  };
+  assert.deepEqual(search("albany, NEW york"), [ids[0]]);
+  assert.deepEqual(search("Albany OR"), [ids[1]]);
+  assert.deepEqual(search("Montreal Quebec"), [ids[3]]);
+  assert.deepEqual(search("albany"), ids.slice(0, 3));
+});
+
+test("late maker details cannot displace the focused control in the desktop list", () => {
+  for (const tagline of [undefined, null, "Handmade", "Handmade furniture and woodwork ".repeat(3)]) {
+    const { render, nodes } = fixture();
+    const card = render().cards[0];
+    const { cache, point } = card.props;
+    // A shop without a public city or state may still have a guild label.
+    if (tagline !== undefined) cache.set(point.id, { ...point, tagline, guildLevel: "GUILD_MEMBER" });
+    const row = nodes(card.type(card.props));
+    const place = row.find(node => node.props.className?.includes("lg:min-h-[1lh]"));
+    const description = row.find(node => node.props.className?.includes("line-clamp-2"));
+    assert.equal(place?.props.children, tagline === undefined ? "" : "Guild Member");
+    assert.equal(description?.props.children, tagline);
+    assert.ok(description.props.className.includes("lg:min-h-[2lh]"));
+    for (const slot of [place, description]) assert.ok(slot.props.className.includes("max-lg:empty:hidden"));
+  }
+});
+
+test("the mobile shop row has a final scroll stop for Show more", () => {
+  const { render } = fixture();
+  const { list, more } = render();
+  const buttonItem = list.props.children.at(-1);
+  assert.equal(buttonItem.props.children, more);
+  assert.match(buttonItem.props.className, /\bsnap-end\b/);
+  // Reusing a moving snap target can pull the list past the focused card at scrollend.
+  more.props.onClick();
+  const nextButtonItem = render().list.props.children.at(-1);
+  assert.notEqual(nextButtonItem.key, buttonItem.key, "each batch needs its own snap target");
+});
+
+for (const [query, fallback] of [["carvers and co", false], ["san jose", true]]) {
+  test("Show more focuses the first added shop for " + query, () => {
+    const { render, points, ids, moves } = fixture();
+    points.forEach((point, i) => {
+      if (i % 26) Object.assign(point, { name: "Carver’s & Co " + i, city: "San José" });
+    });
+    const report = render().map.onVisiblePointsChange;
+    const order = fallback ? ids : ids.toReversed();
+    if (!fallback) report(order);
+    const search = value => render().input.onChange({ currentTarget: { value } });
+    search(query);
+    const matching = order.filter(id => Number(id) % 26);
+    assert.equal(render().label, "50 matches");
+    assert.deepEqual(moves, []);
+    for (const start of [24, 48]) {
+      render().more.props.onClick();
+      const expanded = render();
+      assert.deepEqual(expanded.cards.map(el => el.props.point.id), matching.slice(0, start + 24));
+      const id = matching[start];
+      const href = publicPaths.publicSellerPath(id, points[id].name);
+      report(fallback ? null : [...order]);
+      assert.equal(render().map.highlightedId, id);
+      assert.deepEqual(moves.splice(0), [
+        ["focus", href, { preventScroll: true }],
+        ["scroll", { left: start * 276, top: start * 208, behavior: "instant" }],
+      ]);
+    }
+    assert.equal(render().more, undefined);
+    search("carver");
+    assert.equal(render().cards.length, 24);
+    assert.equal(render().map.highlightedId, null);
+    report(ids.slice(0, 2));
+    assert.equal(render().cards.length, 1);
+    assert.equal(render().map.fitRequest, null);
+    assert.deepEqual(moves, []);
+  });
+}

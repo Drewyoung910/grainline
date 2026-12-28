@@ -174,3 +174,18 @@ test("sold-out status wins over positive quantity and zero stock stays unavailab
     }
   }
 });
+
+test("Browse marks only the current query and result controls for the search popup", async () => {
+  const context = async params => (await browse(params, 1)).tree.props.children.props["data-search-context"];
+  assert.equal(await context({ q: " desk ", view: "list", note: "ignore" }), "browse:desk");
+  assert.equal(await context({ sort: "price_asc", q: "desk" }), "browse?q=desk&sort=price_asc");
+  assert.equal(await context({ q: "desk", tag: ["wood", "brass"] }), "browse?q=desk&tag=wood&tag=brass");
+});
+
+test("the phrase marker ignores extra copies of single-value filters just like Browse", async () => {
+  const original = await browse({ q: "desk", sort: "newest" }, 1);
+  const duplicate = await browse({ q: "desk", sort: ["newest", "unused-extra"] }, 1);
+  assert.deepEqual(duplicate.queries, original.queries);
+  const marker = page => page.tree.props.children.props["data-search-context"];
+  assert.equal(marker(duplicate), marker(original));
+});
