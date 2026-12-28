@@ -10,6 +10,7 @@ import MediaImage from "@/components/MediaImage";
 import WorkshopStats from "@/components/WorkshopStats";
 import { AlertTriangle, ChevronRight, MessageCircle, Tag, Truck } from "@/components/icons";
 import { WorkshopSkeleton } from "@/components/RouteSkeletons";
+import { makerBalanceOwed } from "@/lib/makerBalanceAuthority";
 import { countActorUnreadMessages } from "@/lib/conversationMessageAuthority";
 import { ensureSeller } from "@/lib/ensureSeller";
 import type { SellerOrderSummaryRow } from "@/lib/orderParticipantReadState";
@@ -68,7 +69,7 @@ async function DashboardPageContent({
   const onboardingComplete = sellerPrivate?.onboardingComplete ?? false;
   const forceSetupBanner = params.setup === "required";
 
-  const [dashboardSeller, listingAttention, orderQueue, unreadMessages, shopEditorState, openCases, deliverySettings] = await Promise.all([
+  const [dashboardSeller, listingAttention, orderQueue, unreadMessages, shopEditorState, openCases, deliverySettings, balance] = await Promise.all([
     sellerOwnerDashboardState(me.id),
     readOptional("listing_attention", () => readWorkshopListingAttention(me.id)),
     readOptional("order_queue", () => readWorkshopOrderQueue(me.id)),
@@ -76,6 +77,7 @@ async function DashboardPageContent({
     readOptional("shop_editor_state", () => sellerOwnerProfileEditorState(seller.id, seller.userId)),
     readOptional("open_cases", () => getCaseSellerActiveCount(seller.id)),
     readOptional("delivery_settings", () => sellerOwnerShopSettingsState(seller.id, seller.userId)),
+    readOptional("maker_balance", () => makerBalanceOwed(me.id)),
   ]);
   if (!dashboardSeller || dashboardSeller.sellerProfileId !== seller.id) {
     throw new Error("Seller dashboard authority returned an unexpected owner");
@@ -106,6 +108,7 @@ async function DashboardPageContent({
     lowStock: listingAttention?.lowStock ?? [],
     listingCount: listingAttention?.listingCount ?? null,
     openCases,
+    owed: balance && balance.owedCents > 0 ? formatCurrencyCents(balance.owedCents, balance.currency) : null,
     // The setup banner already offers Connect payouts; don't repeat it below.
     chargesEnabled: !onboardingComplete && !chargesEnabled ? null : chargesEnabled,
     liveListingCount: listingAttention?.liveListingCount ?? null,
@@ -113,7 +116,7 @@ async function DashboardPageContent({
     deliveryReady,
   });
   // Never claim there's nothing to do when part of the answer failed to load.
-  const attentionIncomplete = !orderQueue || !listingAttention || unreadMessages === null || openCases === null || deliveryReady === null || shopEditorState === null;
+  const attentionIncomplete = !orderQueue || !listingAttention || unreadMessages === null || openCases === null || deliveryReady === null || balance === null || shopEditorState === null;
 
   const shopStatus = workshopShopStatus({
     vacationMode,

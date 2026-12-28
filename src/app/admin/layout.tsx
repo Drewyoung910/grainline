@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
-import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, BarChart, User, Star, MessageCircle } from "@/components/icons";
+import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, BarChart, User, Star, MessageCircle, Tag } from "@/components/icons";
 import AdminMobileNav from "@/components/AdminMobileNav";
 import AdminSidebarLink from "@/components/AdminSidebarLink";
 import AdminPinGate from "@/components/AdminPinGate";
@@ -189,6 +189,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               Support
             </div>
             <AdminQueueBadge count={openSupportRequestCount} />
+          </AdminSidebarLink>
+          <AdminSidebarLink href="/admin/balances" className="flex items-center gap-2 rounded-md px-2 py-2 text-sm">
+            <Tag size={16} className="shrink-0" />
+            Balances
           </AdminSidebarLink>
           {user.role === "ADMIN" && (
             <>

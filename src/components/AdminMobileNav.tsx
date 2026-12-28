@@ -4,7 +4,7 @@
 import React, { useLayoutEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, BarChart, User, Star, MessageCircle } from "@/components/icons";
+import { Package, AlertTriangle, Shield, BookOpen, Rss, Eye, BarChart, User, Star, MessageCircle, Tag } from "@/components/icons";
 import { isAdminNavItemActive } from "@/lib/adminNavState";
 import PhoneHeaderBar from "@/components/PhoneHeaderBar";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
@@ -29,6 +29,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/admin/reviews",       label: "Reviews",    Icon: Star },
   { href: "/admin/reports",      label: "Reports",    Icon: AlertTriangle, badgeKey: "openReportCount" as const },
   { href: "/admin/support",      label: "Support",    Icon: MessageCircle, badgeKey: "openSupportRequestCount" as const },
+  { href: "/admin/balances",     label: "Balances",   Icon: Tag },
   { href: "/admin/metrics",      label: "Metrics",    Icon: BarChart, adminOnly: true },
   { href: "/admin/users",        label: "Users",      Icon: User, adminOnly: true },
   { href: "/admin/audit",        label: "Audit",      Icon: Shield, adminOnly: true },

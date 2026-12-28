@@ -1,0 +1,95 @@
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import type { MakerBalance, MakerBalanceCursor, StaffMakerBalance } from "@/lib/makerBalanceState";
+import { isTextWithinCodePointRange } from "@/lib/textLength";
+
+type Client = Pick<Prisma.TransactionClient, "$queryRaw">;
+type Row = Record<string, unknown>;
+
+function invalid(label: string): never {
+  throw new TypeError(`Maker balance ${label} is invalid`);
+}
+function id(value: unknown, label: string) {
+  return typeof value === "string" && /^[A-Za-z0-9._:-]{1,191}$/.test(value) ? value : invalid(label);
+}
+function cents(value: unknown, label: string) {
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : invalid(label);
+}
+function date(value: unknown, label: string) {
+  return value instanceof Date && Number.isFinite(value.getTime()) ? value : invalid(label);
+}
+function currency(value: unknown) {
+  return typeof value === "string" && /^[a-z]{3}$/.test(value) ? value : invalid("currency");
+}
+
+/** The signed-in maker's own debt in cents. Zero when nothing is owed. */
+export async function makerBalanceOwed(actorUserId: string, client: Client = prisma) {
+  const rows = await client.$queryRaw<Row[]>(Prisma.sql`
+    SELECT * FROM public.grainline_maker_balance_owner_total(${actorUserId}::text)
+  `);
+  if (rows.length !== 1) invalid("row count");
+  const owedCents = cents(rows[0].owedCents, "total");
+  // Money Grainline owes the maker is never shown as a debt.
+  return { owedCents: Math.max(0, owedCents), currency: currency(rows[0].currency) };
+}
+
+export async function makerBalance(
+  actorUserId: string, cursor: MakerBalanceCursor | null, limit: number, client: Client = prisma,
+): Promise<MakerBalance> {
+  const total = await makerBalanceOwed(actorUserId, client);
+  const rows = await client.$queryRaw<Row[]>(Prisma.sql`
+    SELECT * FROM public.grainline_maker_balance_owner_entries(${actorUserId}::text,
+      ${cursor?.at ?? null}::timestamp(3), ${cursor?.id ?? null}::text, ${limit + 1}::integer)
+  `);
+  if (rows.length > limit + 1) invalid("page size");
+  const entries = rows.slice(0, limit).map(row => ({
+    id: id(row.id, "entry"),
+    kind: id(row.kind, "kind"),
+    amountCents: cents(row.amountCents, "amount"),
+    orderId: row.orderId === null ? null : id(row.orderId, "order"),
+    note: row.note === null ? null : isTextWithinCodePointRange(row.note, 1, 500) ? row.note : invalid("note"),
+    createdAt: date(row.createdAt, "date"),
+  }));
+  const last = entries.at(-1);
+  return { ...total, entries, next: rows.length > limit && last ? { at: last.createdAt, id: last.id } : null };
+}
+
+/** Longest-owing first. Staff connection only. */
+export async function staffMakerBalances(
+  client: Client, input: { actorUserId: string; cursor: MakerBalanceCursor | null; limit: number },
+) {
+  const rows = await client.$queryRaw<Row[]>(Prisma.sql`
+    SELECT * FROM public.grainline_maker_balance_staff_page(${input.actorUserId}::text,
+      ${input.cursor?.at ?? null}::timestamp(3), ${input.cursor?.id ?? null}::text, ${input.limit + 1}::integer)
+  `);
+  if (rows.length > input.limit + 1) invalid("page size");
+  const makers = rows.slice(0, input.limit).map((row): StaffMakerBalance => {
+    const owedCents = cents(row.owedCents, "total");
+    if (owedCents < 1) invalid("total");
+    return {
+      sellerProfileId: id(row.sellerProfileId, "maker"),
+      displayName: isTextWithinCodePointRange(row.displayName, 1, 100) ? row.displayName : invalid("maker name"),
+      owedCents,
+      currency: currency(row.currency),
+      owedSince: date(row.owedSince, "date"),
+      lastPaidAt: row.lastPaidAt === null ? null : date(row.lastPaidAt, "date"),
+    };
+  });
+  const last = makers.at(-1);
+  return { makers, next: rows.length > input.limit && last ? { at: last.owedSince, id: last.sellerProfileId } : null };
+}
+
+/**
+ * Cancels the whole debt, once, only if it is still what staff saw. The
+ * database rechecks the active ADMIN and writes the audit row with the entry.
+ */
+export async function cancelMakerBalance(
+  client: Client, input: { actorUserId: string; sellerProfileId: string; expectedCents: number; reason: string },
+) {
+  const rows = await client.$queryRaw<Row[]>(Prisma.sql`
+    SELECT public.grainline_maker_balance_staff_cancel(${input.actorUserId}::text,
+      ${input.sellerProfileId}::text, ${input.expectedCents}::integer, ${input.reason}::text) AS result
+  `);
+  const result = rows.length === 1 ? rows[0].result : null;
+  return result === "CANCELED" || result === "CHANGED" ? result : invalid("result");
+}

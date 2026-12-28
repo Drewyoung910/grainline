@@ -87,6 +87,7 @@ test("PIN possession never replaces authentication, current account posture or r
 });
 
 const pages = [
+  ["balances/page.tsx", "staffMakerBalances("],
   ["orders/page.tsx", "readStaffOrderPage("],
   ["orders/[id]/page.tsx", "readStaffOrderDetail("],
   ["flagged/page.tsx", "readStaffOrderPage("],

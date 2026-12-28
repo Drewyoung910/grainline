@@ -151,6 +151,8 @@ export type WorkshopAttentionInput = Readonly<{
   // Unresolved Cases on this maker's orders (open, in discussion, pending close,
   // or with staff, which includes Cases a bank chargeback opened).
   openCases?: number | null;
+  // Formatted, and only when something is owed.
+  owed?: string | null;
   // Shop state. Undefined or null means unknown, which adds no row.
   chargesEnabled?: boolean | null;
   liveListingCount?: number | null;
@@ -241,6 +243,15 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       title: "Check your older orders",
       detail: "Only your newest 50 orders were checked here",
       href: "/dashboard/sales",
+    });
+  }
+  if (input.owed) {
+    rows.push({
+      key: "balance",
+      icon: "alert",
+      title: `You owe ${input.owed}`,
+      detail: "Your next sale pays this first. See what it’s for",
+      href: "/dashboard/balance",
     });
   }
   if (input.unreadMessages > 0) {
