@@ -382,7 +382,7 @@ export async function POST(req: Request) {
     });
 
     // Seller receives items + shipping + gift wrap - platform fee.
-    // Platform absorbs Stripe processing fees from the platform fee.
+    // Stripe's card and tax costs are taken from the maker after payment.
     // Tax is excluded — platform retains tax (marketplace facilitator).
     const sellerTransferAmount = checkoutAmounts.sellerTransferAmountCents;
 
