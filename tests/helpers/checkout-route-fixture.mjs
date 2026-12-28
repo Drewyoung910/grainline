@@ -33,6 +33,8 @@ export function checkoutRouteFixture(path, {
   shippingToken,
   carrierPolicy = { preferredCarriers: [], useCalculatedShipping: true, shippingFlatRateCents: null },
   existingLock = null,
+  // Set when another tab takes the lock first: what this request then reads.
+  racedLock,
   payloadHash = () => "hash",
   reserveError = null,
   snapshotAvailable = true,
@@ -146,8 +148,8 @@ export function checkoutRouteFixture(path, {
       cartCheckoutLockKey: () => "lock",
       checkoutPayloadHash: payloadHash,
       checkoutSessionCreateIdempotencyKey: () => "key",
-      getCheckoutLock: async () => { state.lockReads++; return existingLock; },
-      acquireCheckoutLock: async () => { state.lockAcquisitions++; return "owner"; },
+      getCheckoutLock: async () => state.lockReads++ && racedLock !== undefined ? racedLock : existingLock,
+      acquireCheckoutLock: async () => { state.lockAcquisitions++; return racedLock === undefined ? "owner" : null; },
       markCheckoutLockReady: async () => true,
       releaseCheckoutLock: async () => true,
       releasePreparingCheckoutLock: async () => {

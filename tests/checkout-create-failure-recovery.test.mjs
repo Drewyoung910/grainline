@@ -184,3 +184,27 @@ test("only a 400 or 404 rejection counts as creating nothing", () => {
     assert.equal(stripeRefusedCheckoutSessionCreate(error), false);
   }
 });
+
+for (const [label, path] of [
+  ["Buy Now", "src/app/api/cart/checkout/single/route.ts"],
+  ["cart", "src/app/api/cart/checkout-seller/route.ts"],
+]) {
+  test(`${label}: two checkouts at once share one payment, never two`, async () => {
+    const ready = { state: "ready", payloadHash: "hash", clientSecret: "secret", sessionId: "cs_other" };
+    const same = fixture(path, { racedLock: ready });
+    const reply = await same.post();
+    assert.equal(reply.status, 200);
+    const body = await reply.json();
+    assert.deepEqual([body.sessionId, body.clientSecret, body.reused], ["cs_other", "secret", true]);
+    assert.deepEqual([same.state.reservations, same.state.createCalls], [0, 0]);
+    // Different details, unfinished, incomplete or already gone: never hand over that payment.
+    for (const racedLock of [null, { ...ready, payloadHash: "other" }, { ...ready, state: "preparing" },
+      { ...ready, clientSecret: null }, { ...ready, sessionId: null }]) {
+      const other = fixture(path, { racedLock });
+      const refusedReply = await other.post();
+      assert.equal(refusedReply.status, 409);
+      assert.equal((await refusedReply.json()).clientSecret, undefined);
+      assert.deepEqual([other.state.reservations, other.state.createCalls, other.state.lockReleases], [0, 0, 0]);
+    }
+  });
+}
