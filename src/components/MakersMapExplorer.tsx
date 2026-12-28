@@ -39,8 +39,9 @@ const STATE_WORDS = new Map<string, string[]>(
 );
 
 function mapSearchText(value: string) {
+  // As in normalizeDisplayNameForLookup, joiners shape a name without separating words.
   return value.normalize("NFD").toLowerCase()
-    .replace(/[\u0300-\u036f'’]/gu, "")
+    .replace(/[\u0300-\u036f\u200C\u200D'’]/gu, "")
     .replaceAll("&", " and ")
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
 }
