@@ -79,6 +79,19 @@ function migrationFiles() {
     });
   }
 
+  const orderMakerFeeMigrationName = "20261229010000_prepare_order_maker_fee";
+  const isolatedOrderMakerFeePath = process.env.ORDER_MAKER_FEE_MIGRATION_PATH;
+  if (
+    isolatedOrderMakerFeePath
+    && !migrations.some(({ name }) => name === orderMakerFeeMigrationName)
+    && fs.existsSync(isolatedOrderMakerFeePath)
+  ) {
+    migrations.push({
+      name: orderMakerFeeMigrationName,
+      sql: fs.readFileSync(isolatedOrderMakerFeePath, "utf8"),
+    });
+  }
+
   const sellerPrivateBoundaryMigrationName =
     "20261013120000_prepare_seller_profile_private_boundary";
   const sellerPrivateBoundaryIsolated =

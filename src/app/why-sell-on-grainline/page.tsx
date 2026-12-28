@@ -15,9 +15,9 @@ import {
 } from "@/components/icons";
 
 export const metadata: Metadata = staticPublicPageMetadata({
-  title: { absolute: "Why Sell on Grainline | 5% fee, no mandatory ads, no shipping skim" },
+  title: { absolute: "Why Sell on Grainline | 5% fee plus card costs, no mandatory ads" },
   description:
-    "A US marketplace for handmade woodworking. 5% platform fee on item price only, never on shipping. No listing fees, no mandatory advertising, no surprise rate changes. Founding Maker status for the first 250 sellers.",
+    "A US marketplace for handmade woodworking. 5% platform fee on item price only, plus Stripe's payment cost with no markup. No listing fees, no mandatory advertising, no surprise rate changes. Founding Maker status for the first 250 sellers.",
   alternates: { canonical: "https://thegrainline.com/why-sell-on-grainline" },
 });
 
@@ -35,10 +35,10 @@ export default async function WhySellOnGrainlinePage() {
           For makers
         </p>
         <h1 className="text-4xl sm:text-5xl lg:text-6xl font-display font-bold text-neutral-900 mb-6 leading-tight">
-          Sell your woodwork for a flat 5% fee
+          Sell your woodwork for 5% plus card costs
         </h1>
         <p className="text-lg sm:text-xl text-stone-600 leading-relaxed max-w-2xl mx-auto">
-          A flat 5% platform fee on item price only. No listing fees. No mandatory ads. No skim on your shipping.
+          A 5% platform fee on item price only, plus what Stripe charges for the payment. No listing fees. No mandatory ads. No markup on card costs.
           
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
@@ -133,8 +133,8 @@ export default async function WhySellOnGrainlinePage() {
             Swipe the table sideways to see all five columns.
           </p>
           <p className="text-xs text-stone-500 px-4 py-3 border-t border-stone-100">
-            Stripe processing (~2.9% + $0.30) applies to card payments. Grainline currently absorbs it
-            under our payout model; the numbers above compare platform fees. Competitor fees are as
+            You also pay what Stripe charges for the payment, usually 2.9% + $0.30 of the full amount the buyer pays, plus
+            about 0.5% where we collect sales tax. We add no markup. The numbers above compare platform fees. Competitor fees are as
             publicly published and may change, so check each platform for current rates.
           </p>
         </div>
@@ -162,9 +162,9 @@ export default async function WhySellOnGrainlinePage() {
             seller cost. Buyers paid for shipping; you funded the platform&apos;s cut on it.
           </p>
           <p className="text-stone-700 leading-relaxed">
-            On Grainline, that same $50 piece with $15 shipping nets you $62.50 before tax or refund
-            adjustments. We charge nothing on shipping. We charge nothing on tax. Stripe processing is absorbed
-            by Grainline under our payout model. The math stays simple.
+            On Grainline, that same $50 piece with $15 shipping leaves you about $60 after our $2.50 fee and Stripe&apos;s
+            usual card cost. Our 5% never applies to shipping or tax. Stripe&apos;s cost covers the full payment, and
+            we pass it on without a markup.
           </p>
         </div>
       </section>
@@ -268,7 +268,7 @@ export default async function WhySellOnGrainlinePage() {
               <XCircle size={28} className="text-red-600 mb-3" />
               <h3 className="font-semibold text-lg text-neutral-900 mb-2">No shipping skim</h3>
               <p className="text-sm text-neutral-600 leading-relaxed">
-                Our 5% applies to your item price only. Shipping passes through untouched. Buyers pay the live
+                Our 5% applies to your item price only. We take no cut of shipping, though Stripe&apos;s card cost covers the whole payment. Buyers pay the live
                 carrier rate, you pay the carrier, we don&apos;t take a cut.
               </p>
             </div>
@@ -350,10 +350,10 @@ export default async function WhySellOnGrainlinePage() {
       <section className="bg-[#EFEAE0]/40 py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-6">
-            Listing is free. Selling costs 5%.
+            Listing is free. You pay when you sell.
           </h2>
           <p className="text-stone-700 leading-relaxed mb-3">
-            Listing is free. The 5% fee only applies when a sale actually closes. If nothing sells, you pay
+            Listing is free. The 5% fee and card costs only apply when a sale actually closes. If nothing sells, you pay
             nothing.
           </p>
           <p className="text-stone-700 leading-relaxed mb-3">
@@ -370,7 +370,7 @@ export default async function WhySellOnGrainlinePage() {
       <section className="bg-[#2C1F1A] text-white py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-display font-bold mb-4">
-            Your bench, your prices, our 5%
+            Your bench, your prices
           </h2>
           <p className="text-white/80 mb-8">
             Stripe Connect is the only verification step. After that you can list, customize your profile, and

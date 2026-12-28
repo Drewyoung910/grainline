@@ -18,6 +18,9 @@ import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
 import CopyReference from "@/components/CopyReference";
 import SellerRefundPanel from "@/components/SellerRefundPanel";
+import { logServerError } from "@/lib/serverErrorLogger";
+import SellerOrderFees from "@/components/SellerOrderFees";
+import { sellerMakerFee } from "@/lib/makerFeeAuthority";
 import { sellerNotesVersion } from "@/lib/orderFulfillmentAuthority";
 import SellerNotesForm from "@/components/SellerNotesForm";
 import FulfillmentActionForm from "@/components/FulfillmentActionForm";
@@ -186,6 +189,11 @@ export default async function SellerOrderDetailPage({
   const externalRefund = (
     await sellerRefundOutcomes(me.id, [order.id])
   ).get(order.id) ?? null;
+  // The breakdown is extra detail. A failed read must not hide the order.
+  const makerFee = await sellerMakerFee(me.id, order.id).catch((error) => {
+    logServerError(error, { source: "seller_order_fees", extra: { orderId: order.id } });
+    return null;
+  });
   const now = new Date();
   // Display only: use the same captured UTC-day decision in both estimate views.
   const estimateHasPassed = deliveryEstimatePassed(order.estimatedDeliveryDate, now)
@@ -680,7 +688,9 @@ export default async function SellerOrderDetailPage({
             <span className="text-neutral-800">Order total</span>
             <span className="text-base font-semibold">{fmtMoney(orderTotal, currency)}</span>
           </div>
-          {order.paidAt && (
+          {makerFee && !hasRefund ? (
+            <SellerOrderFees fee={makerFee} beforeFeesCents={orderTotal - tax} taxCents={tax} currency={currency} />
+          ) : order.paidAt && (
             <p className="text-xs text-neutral-600">
               Your payout may differ from this total because of taxes, fees, refunds or disputes.
               {order.fulfillmentMethod === "SHIPPING" && status !== "READY_FOR_PICKUP" && status !== "PICKED_UP"

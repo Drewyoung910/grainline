@@ -6,6 +6,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as presentation from "../src/lib/orderPaymentPresentation.ts";
+import * as rawSqlError from "../src/lib/prismaRawSqlError.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 const require = createRequire(import.meta.url);
@@ -34,7 +35,7 @@ const refund = { primaryRefundId: "re_1", refundIds: ["re_1"] };
 
 // The real route, with the database and Stripe replaced. Which state the order
 // is in comes from these answers, as it would from the fixed SQL functions.
-function fixture({ decisions, claimResult = { ...claim, action: decisions[0] === "PROCESSING" ? "replay" : "claimed" }, provider = async () => refund, finalize }) {
+function fixture({ decisions, claimResult = { ...claim, action: decisions[0] === "PROCESSING" ? "replay" : "claimed" }, provider = async () => refund, finalize, claimError }) {
   const path = "src/app/api/orders/[id]/refund/route.ts";
   const state = { claims: 0, providerCalls: 0, finalized: 0, ambiguous: [] };
   const queue = [...decisions];
@@ -46,6 +47,7 @@ function fixture({ decisions, claimResult = { ...claim, action: decisions[0] ===
       assert.equal(actor, "maker");
       assert.equal(order, "order");
       state.claims++;
+      if (claimError) throw claimError;
       return [{ claim: claimResult }];
     },
   };
@@ -73,6 +75,7 @@ function fixture({ decisions, claimResult = { ...claim, action: decisions[0] ===
       rateLimitResponse: () => Response.json({}, { status: 429 }),
     },
     "@/lib/refundRouteState": {
+      ORDER_FEES_UNCONFIRMED_MESSAGE: "FEES_UNCONFIRMED",
       sellerRefundPreflightConflictResponse: (decision) => (
         decision === "READY" ? null : { status: 409, error: decision }
       ),
@@ -89,6 +92,7 @@ function fixture({ decisions, claimResult = { ...claim, action: decisions[0] ===
     },
     "@/lib/orderPaymentPresentation": presentation,
     "@/lib/httpStatus": { HTTP_STATUS },
+    "@/lib/prismaRawSqlError": rawSqlError,
     "@/lib/orderSellerRefundPreflightAuthority": { sellerRefundPreflight: async () => queue.shift() },
     "@/lib/orderRefundClaimAuthority": loadWithStubs("src/lib/orderRefundClaimAuthority.ts", {
       "@/lib/db": { prisma },
@@ -266,5 +270,33 @@ test("claim changes after preflight roll back before any refund or receipt", asy
     assert.equal(subject.state.providerCalls, 0);
     assert.equal(subject.state.finalized, 0);
     assert.doesNotMatch(JSON.stringify(await response.json()), /claimId|idempotency|pi_example/);
+  }
+});
+
+test("a label bought while a refund starts is explained, and any other database refusal stays an error", async () => {
+  const refusal = code => ({
+    name: "PrismaClientKnownRequestError", code: "P2010", clientVersion: "7",
+    meta: { driverAdapterError: { name: "DriverAdapterError", cause: { kind: "postgres", code, originalCode: code } } },
+  });
+  assert.equal(rawSqlError.getPrismaRawSqlState(refusal("23514")), "23514");
+  const label = fixture({ decisions: ["READY", "LABEL_BLOCKED"], claimError: refusal("23514") });
+  const reply = await label.post();
+  assert.equal(reply.status, 409);
+  assert.equal((await reply.json()).error, "LABEL_BLOCKED");
+  assert.equal(label.state.providerCalls, 0);
+  // The order's fees are unconfirmed: the maker is told, and Stripe is not asked.
+  const fees = fixture({ decisions: ["READY"], claimError: refusal("55P03") });
+  const wait = await fees.post();
+  assert.deepEqual([wait.status, (await wait.json()).error, fees.state.providerCalls], [409, "FEES_UNCONFIRMED", 0]);
+  for (const [decisions, claimError] of [
+    [["READY", "READY"], refusal("23514")],
+    [["READY", "RECORDED"], refusal("23514")],
+    [["READY", "LABEL_BLOCKED"], refusal("40001")],
+  ]) {
+    const other = fixture({ decisions, claimError });
+    let status;
+    try { status = (await other.post()).status; } catch { status = 500; }
+    assert.equal(status, 500);
+    assert.equal(other.state.providerCalls, 0);
   }
 });

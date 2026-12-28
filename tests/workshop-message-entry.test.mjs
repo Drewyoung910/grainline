@@ -30,6 +30,7 @@ async function sale(buyerId) {
       return { id, buyerId, items: [], itemsSubtotalCents: 500, createdAt: new Date(0), paidAt: new Date(1),
         currency: "usd", sellerRefundState: "NONE", fulfillmentStatus: "SHIPPED", fulfillmentMethod: "SHIPPING" };
     } },
+    "@/lib/makerFeeAuthority": { sellerMakerFee: async () => null },
     "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: () => new Map() },
     "@/lib/orderPaymentPresentation": payment, "@/lib/orderTotals": totals, "@/lib/money": money,
   }).default;

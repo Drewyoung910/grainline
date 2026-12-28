@@ -1321,6 +1321,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     symlinkSync(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
     cpSync("prisma", path.join(root, "prisma"), { recursive: true });
     const lateReadProjectionPresence = [
+      "20261229010000_prepare_order_maker_fee",
       "20261222010000_prepare_admin_seller_timeline",
       "20261222020000_prepare_admin_marketplace_activity",
       "20261212020000_correct_seller_refund_queue",

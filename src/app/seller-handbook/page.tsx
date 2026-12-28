@@ -183,8 +183,11 @@ export default function SellerHandbookPage() {
           <ul>
             <li><strong>5% platform fee</strong> on each sale&apos;s subtotal (item price + variant adjustments). Shipping
               and taxes aren&apos;t included in the fee base.</li>
-            <li><strong>Stripe processing</strong>: ~2.9% + $0.30 per transaction. Same as every other major marketplace,
-              and currently absorbed by Grainline under our payout model rather than separately deducted from your payout.</li>
+            <li><strong>Stripe&apos;s costs</strong>: what Stripe charges us for the order, with no markup. That is usually
+              2.9% + $0.30 of the full amount the buyer pays, including shipping and tax, and more for cards from
+              outside the US. Where we collect sales tax, Stripe also charges about 0.5% to calculate it.</li>
+            <li><strong>Example</strong>: a $100 piece with $10 shipping and $8 tax. Our fee is $5.00 and Stripe&apos;s costs
+              are about $4.31, so you receive about $100.69. We hold the $8 to pay the state.</li>
             <li><strong>$0 listing fees</strong>. List as many pieces as you want. You only pay when you sell.</li>
           </ul>
           <p>
@@ -208,17 +211,17 @@ export default function SellerHandbookPage() {
           <p>
             For shops with Offsite Ads attribution or separate paid ad spend, the effective take-rate can rise
             materially above the headline marketplace fee. Some of those costs can apply to the shipping you collect
-            from the buyer, not just your item price. Grainline&apos;s 5% applies only to the item subtotal. No mandatory
+            from the buyer, not just your item price. Grainline&apos;s 5% applies only to the item subtotal, and Stripe&apos;s costs are passed on without a markup. No mandatory
             ads, no shipping markup, no recurring listing fees.
           </p>
           <p>
             Faire, a wholesale marketplace, takes 15% on marketplace orders. Amazon Handmade is 15% plus
-            their own ad ecosystem. Grainline&apos;s 5% is a fraction of any of these, by design.
+            their own ad ecosystem. Grainline&apos;s 5% plus Stripe&apos;s costs is usually lower than any of these.
           </p>
 
           <h3>Payouts</h3>
           <p>
-            Stripe deposits your earnings (sale price minus the 5% Grainline fee) into your
+            Stripe deposits your earnings (the item price, shipping and gift wrapping, minus our 5% fee and Stripe&apos;s costs) into your
             connected bank account on a rolling schedule, typically 2 to 7 business days after the order is paid. You can
             view your balance and payout history in your Stripe dashboard, linked from{" "}
             <Link href="/dashboard/seller">Shop Settings</Link>.
@@ -451,7 +454,7 @@ export default function SellerHandbookPage() {
       <section className="mt-16 rounded-lg border border-stone-200/60 bg-[#EFEAE0] p-8 text-center">
         <h2 className="font-display text-2xl font-semibold text-neutral-900 mb-3">Ready to start selling?</h2>
         <p className="text-neutral-700 mb-5 max-w-md mx-auto">
-          5% fees, no listing fees, and the tools to run a shop. Set up yours today.
+          A 5% fee plus card costs, no listing fees, and the tools to run a shop. Set up yours today.
         </p>
         <Link
           href="/become-a-maker"

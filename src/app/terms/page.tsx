@@ -55,7 +55,7 @@ export default function TermsPage() {
 
       {/* Header */}
       <div className="mb-10">
-        <PublicPageHeader eyebrow="Legal" title="Terms of Service" description="Last Updated: December 2, 2026" />
+        <PublicPageHeader eyebrow="Legal" title="Terms of Service" description="Last Updated: December 29, 2026" />
 
         <div className="mt-8 max-w-3xl rounded-lg border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed June 14, 2026. This document
@@ -237,8 +237,10 @@ export default function TermsPage() {
           <p>
             Grainline charges a platform fee of <strong>5% of the item subtotal</strong>{" "}
             (excluding shipping, gift wrapping, and taxes). This fee is deducted before your payout via Stripe Connect.
-            Under Grainline&apos;s current payout model, Stripe&apos;s standard payment processing fees are
-            paid by Grainline and are not separately deducted from Maker payouts. Grainline reserves the right to
+            The Maker also pays the amount Stripe charges Grainline to process the order&apos;s payment and to
+            calculate its sales tax. These costs apply to the full amount the buyer pays, including shipping,
+            gift wrapping, and taxes, and are deducted after payment. Grainline adds no markup to them. Orders whose
+            checkout began before these costs were introduced are not charged them. Grainline reserves the right to
             adjust its fee structure upon 30 days&apos; written notice. Fee changes apply to orders
             placed after the effective date of the change. Orders placed before the effective date are
             subject to the fee structure in effect at the time of purchase.
@@ -583,9 +585,8 @@ export default function TermsPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">6.3 Maker Payouts</h3>
           <p>
-            Makers receive payouts via Stripe Connect after deduction of the platform fee. Under
-            Grainline&apos;s current payout model, Stripe&apos;s standard payment processing fees are paid by
-            Grainline and are not separately deducted from Maker payouts. Payout timing is determined by Stripe&apos;s payout schedule, which may
+            Makers receive payouts via Stripe Connect after deduction of the platform fee and
+            the Stripe costs described in Section 4.5. Payout timing is determined by Stripe&apos;s payout schedule, which may
             change. Payouts are typically processed within <strong>2–7 business days</strong> after
             sale completion, depending on the Maker&apos;s Stripe account status and bank. See
             Stripe&apos;s Terms for current payout timing. Grainline is not responsible for changes to

@@ -96,6 +96,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
       readBuyerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
       readSellerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
     },
+    "@/lib/makerFeeAuthority": { sellerMakerFee: async () => null },
     "@/lib/orderPaymentEventReadAuthority": {
       buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
       sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),

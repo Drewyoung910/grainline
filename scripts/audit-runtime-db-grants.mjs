@@ -494,6 +494,7 @@ export const RUNTIME_PRIVATE_TABLES = Object.freeze([
   "CaseOpenApplication",
   "DirectUploadReference",
   "OrderDisputeRecovery",
+  "OrderMakerFee",
   "OrderRefundReconciliation",
   "OrderSellerPayout",
   "OrderSellerPayoutAttempt",
@@ -511,6 +512,7 @@ export const POLICYLESS_SERVICE_RLS_TABLES = Object.freeze([
   "CaseOpenApplication",
   "DirectUploadReference",
   "OrderDisputeRecovery",
+  "OrderMakerFee",
   "OrderRefundReconciliation",
   "OrderSellerPayout",
   "OrderSellerPayoutAttempt",
@@ -923,6 +925,9 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   ...CONVERSATION_MESSAGE_PRIVATE_FUNCTION_NAMES,
   "grainline_message_attachment_release",
   "grainline_message_attachment_redact",
+  "grainline_order_maker_fee_queue",
+  "grainline_order_maker_fee_refund_guard",
+  "grainline_order_maker_fee_taken_cents",
   "grainline_order_seller_list_group",
   ...NOTIFICATION_PRIVATE_RPC_FUNCTIONS,
   ...ORDER_REFUND_RECORD_PRIVATE_FUNCTION_NAMES,
@@ -3663,6 +3668,9 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
   const tables = sortedUnique(schemaTables.filter(
     (tableName) => tableName !== "MessageAttachment"
       || migrationSql.includes('CREATE TABLE public."MessageAttachment"'),
+  ).filter(
+    (tableName) => tableName !== "OrderMakerFee"
+      || migrationSql.includes('CREATE TABLE public."OrderMakerFee"'),
   ).filter(
     (tableName) => tableName !== "OrderRefundReconciliation"
       || refundReconciliationMigrationPresent,

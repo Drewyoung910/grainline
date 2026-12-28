@@ -60,7 +60,7 @@ test("the legal release blocker remains explicit until a new package ships", asy
     read("docs/prelaunch-legal-readiness-20261202.md"),
   ]);
 
-  assert.match(terms, /Last Updated: December 2, 2026/);
+  assert.match(terms, /Last Updated: December 29, 2026/);
   assert.match(privacy, /Last Updated: December 26, 2026/);
   assert.match(version, /CURRENT_TERMS_VERSION = "2026-06-14"/);
   assert.match(readiness, /Accepted legal version does not identify the displayed text/);

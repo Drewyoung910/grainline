@@ -1,5 +1,9 @@
 const PLATFORM_FEE_RATE = 0.05;
 const MIN_SELLER_TRANSFER_CENTS = 100;
+// Room for the card and tax costs taken after payment. Only the smallest
+// orders are affected. The real cost comes from the paid charge.
+const LATER_COST_ROOM_RATE = 0.07;
+const LATER_COST_ROOM_CENTS = 30;
 
 // The paid order writer adds tax to the reviewed merchandise, wrap and shipping amounts.
 export type CheckoutLineItem = {
@@ -43,6 +47,7 @@ export function calculateCheckoutAmounts({
     preTaxTotalCents,
     sellerTransferBeforeMinimumCents,
     sellerTransferAmountCents: sellerTransferBeforeMinimumCents,
-    belowMinimumSellerTransfer: sellerTransferBeforeMinimumCents < MIN_SELLER_TRANSFER_CENTS,
+    belowMinimumSellerTransfer: sellerTransferBeforeMinimumCents
+      - Math.ceil(preTaxTotalCents * LATER_COST_ROOM_RATE) - LATER_COST_ROOM_CENTS < MIN_SELLER_TRANSFER_CENTS,
   };
 }

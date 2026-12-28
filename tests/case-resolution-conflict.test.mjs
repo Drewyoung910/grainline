@@ -64,3 +64,7 @@ test("dismissals and stale writes keep the original preparation response", async
     assert.equal(await refusal(resolution, code, true), "Case or refund state changed. Refresh and try again.");
   }
 });
+
+test("staff are told when an order's fees hold up a Case refund", async () => {
+  for (const resolution of ["REFUND_FULL", "REFUND_PARTIAL", "DISMISSED"]) assert.match(await refusal(resolution, "55P03", true), /confirming the fees.*Nothing was changed/);
+});

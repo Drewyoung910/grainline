@@ -6,6 +6,7 @@ import test from "node:test";
 
 import pg from "pg";
 import { provePrivateMessageAttachments } from "../tools/database-full-chain/scenarios/private-message-attachments.mjs";
+import { proveOrderMakerFee } from "../tools/database-full-chain/scenarios/order-maker-fee.mjs";
 import { proveUsabilityReadProjections } from "../tools/database-full-chain/scenarios/usability-read-projections.mjs";
 
 import {
@@ -1244,6 +1245,21 @@ test(
       )).rows[0].present;
       if (usabilityApplied) {
         await proveUsabilityReadProjections({ connectionString: proofDatabaseUrl, database: adapter });
+      }
+      const makerFeeApplied = (await adapter.query(
+        "SELECT pg_catalog.to_regclass('public.\"OrderMakerFee\"') IS NOT NULL AS present",
+      )).rows[0].present;
+      if (makerFeeApplied) {
+        await proveOrderMakerFee({
+          database: adapter,
+          seller: fixture,
+          connect: async () => {
+            const peer = new pg.Client({ connectionString: proofDatabaseUrl });
+            await peer.connect();
+            await peer.query("SET TIME ZONE 'UTC'");
+            return peer;
+          },
+        });
       }
       await proveSellerProfileBlockFollowCleanup({
         database: adapter,

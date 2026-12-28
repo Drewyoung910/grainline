@@ -1,5 +1,6 @@
 // src/app/api/cart/checkout-seller/route.ts
 import { canOfferGiftWrapping } from "@/lib/cartGiftSelection";
+import { MAKER_FEE_POLICY } from "@/lib/makerFeeState";
 import { auth } from "@clerk/nextjs/server";
 import {
   checkoutRecoveryOptions,
@@ -761,6 +762,7 @@ export async function POST(req: Request) {
       sellerId,
       sellerStripeAccountId: destination,
       taxRetainedAtCreation: "true",
+      makerFeePolicy: MAKER_FEE_POLICY,
       selectedRateObjectId: body.selectedRate.objectId,
       quotedToName: shippingAddress.name,
       quotedToLine1: shippingAddress.line1,
