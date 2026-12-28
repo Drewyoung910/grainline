@@ -83,7 +83,7 @@ test("an open session is a hold; a finished one is not", () => {
   assert.match(cartPage, /Cancel this checkout before changing gift options\./);
   assert.match(
     cartPage,
-    /Gift options can't be changed while payment is processing\. Check payment status first\./,
+    /heldCheckout\.unverified \|\| heldCheckout\.processing\s*\? "Check payment status before changing gift options\."/,
   );
   const giftNote = readFileSync("src/components/GiftNoteSection.tsx", "utf8");
   assert.equal(giftNote.match(/disabled=\{disabled\}/g)?.length, 3);

@@ -1686,6 +1686,43 @@ for (const denied of [401, 403, 409]) {
   }
 }
 
+for (const open of [true, false]) {
+  test("an empty cart keeps order help after a payment response, open = " + open, async t => {
+    const channel = { close() {} };
+    const resume = deferred();
+    const f = await cartPayment(t, open ? ["b"] : [], [], null, undefined, "buyer", () => resume.promise, channel);
+    const refresh = async reply => {
+      f.view();
+      f.fetchMock.mock.mockImplementationOnce(async () => reply);
+      channel.onmessage({ data: { type: "cart:updated" } });
+      await flush();
+    };
+    if (open) await refresh(response({ items: [] }));
+    resume.resolve(response({
+      clientSecrets: open ? [{ sellerId: "b", sellerName: "Shop B", sessionId: "cs_b", secret: "cs_b_secret_mock" }] : [],
+      completedSessionIds: ["cs_a"], processingSessions: [],
+      checkoutSource: open ? "active" : "history", shippingAddress: open ? { city: "Austin" } : null,
+    }));
+    await flush();
+    if (!open) {
+      f.changeStep("");
+      assert.ok(f.button("Check payment status"));
+      await refresh(response({ error: "Cart unavailable" }, 503));
+      assert.ok(f.button("Try again"));
+      assert.equal(f.view()[0].props.description, "We couldn’t confirm what’s in your cart. Try again.");
+    }
+    const view = f.view();
+    assert.equal(f.panel(), undefined);
+    assert.equal(view.some(n => n.props?.href?.startsWith("/checkout/success")), false);
+    assert.match(cartAlertText(view[0]), /Check your orders before paying again/);
+    assert.deepEqual(view.filter(n => n.props?.href === "/account/orders")
+      .map(n => [n.props.target, n.props.rel, n.props.prefetch]), [["_blank", "noopener noreferrer", false]]);
+    assert.deepEqual(f.paths, [open ? "/cart?step=payment" : "/cart"]);
+    assert.deepEqual(f.fetchMock.mock.calls.map(({ arguments: [url, init] }) => [init.method ?? "GET", url]).sort(),
+      [["GET", "/api/cart"], ["GET", "/api/cart"], ["GET", "/api/cart/checkout/resume"]]);
+  });
+}
+
 test("checking a recent receipt leaves the unverified cart available for status checks", async t => {
   const f = await cartPayment(t, [], [], null, undefined, "buyer", () => response({
     clientSecrets: [], completedSessionIds: ["cs_prior"], processingSessions: [],
@@ -1788,6 +1825,42 @@ test("a failed restore read keeps both the retry choice and order history", asyn
   assert.equal(f.panel(), undefined);
   assert.ok(f.fetchMock.mock.calls.every(call => (call.arguments[1]?.method ?? "GET") === "GET"));
 });
+
+for (const failure of ["unavailable", "earlier shop only"]) {
+  test("a failed status recheck cannot promise a current stock hold: " + failure, async t => {
+    const channel = { close() {} };
+    const f = await cartPayment(t, ["b"], ["cs_a"], null, undefined, "buyer", null, channel);
+    const check = async reply => {
+      f.fetchMock.mock.mockImplementationOnce(async () => reply);
+      f.button("Check payment status").onClick();
+      await flush();
+    };
+    await check(response({ clientSecrets: [], completedSessionIds: ["cs_a"], checkoutSource: "active",
+      processingSessions: [{ sellerId: "b", sessionId: "cs_b" }] }));
+    f.changeStep("");
+    assert.match(cartAlertText(f.view()[0]), /processing/);
+    await check(failure === "unavailable"
+      ? response({ error: "We couldn’t verify every payment. Check your orders and try again." }, 503)
+      : response({ clientSecrets: [], completedSessionIds: ["cs_a"], checkoutSource: "history", processingSessions: [] }));
+    const text = cartAlertText(f.view()[0]);
+    assert.match(text, /We couldn’t (verify every payment|confirm the earlier payment)/);
+    assert.doesNotMatch(text, /pieces remain held|payment is (still )?processing/i);
+    assert.match(text, /Check payment status before changing gift options/);
+    assert.ok(f.view().some(node => node.props?.href === "/dashboard/orders"));
+    channel.onmessage({ data: { type: "cart:updated" } });
+    await flush();
+    const refreshed = cartAlertText(f.view()[0]);
+    assert.match(refreshed, /A payment was processing/);
+    assert.doesNotMatch(refreshed, /pieces remain held|payment is (still )?processing/i);
+    assert.equal(f.panel(), undefined);
+    assert.equal(f.button("Cancel checkout"), undefined);
+    assert.deepEqual(f.paths, ["/cart"]);
+    await check(response({ clientSecrets: [], completedSessionIds: ["cs_a", "cs_b"],
+      checkoutSource: "history", processingSessions: [] }));
+    assert.deepEqual(f.paths, ["/cart", "/checkout/success?session_id=cs_b&session_ids=cs_a%2Ccs_b"]);
+    assert.ok(f.fetchMock.mock.calls.every(({ arguments: [, init] }) => (init.method ?? "GET") === "GET"));
+  });
+}
 
 test("a receipt in transit never offers a fresh checkout on the just-paid cart", async t => {
   const f = await cartPayment(t, ["b"], ["cs_a"]);

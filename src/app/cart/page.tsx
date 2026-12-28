@@ -1790,18 +1790,28 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     </button>
   );
 
+  // An empty cart cannot tell us whether the other shop's payment finished.
+  const emptyPaymentHelp = viewerId && !needsSignIn && cartReadFailure !== "access" && !reminder &&
+    (hasPayment || heldCheckout?.recentReceipt || (heldCheckout?.unverified && completedSessionIds.size > 0)) && (
+      <>
+        <p role="status">Check your orders before paying again.</p>
+        {separateOrdersLink}
+      </>
+    );
+
   // A failed restore needs its own retry/discard actions, even for an empty cart.
   if (items.length === 0 && cartReadFailure && typeof error === "string") {
     return (
       <CartEmptyState
         title="We couldn't load your cart"
-        description="Your items are still saved. Check your connection and try again."
+        description="We couldn’t confirm what’s in your cart. Try again."
       >
         {reminder && (
           <p role="alert">
             {reminder} <Link href="/account/orders" prefetch={false} className="underline">View orders</Link>
           </p>
         )}
+        {emptyPaymentHelp}
         <button type="button" className="btn btn-primary" disabled={loading} onClick={() => void load("restore")}>
           Try again
         </button>
@@ -1813,6 +1823,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   if (items.length === 0 && !heldCheckout && !resumingCheckout && !error && !reminder) {
     return (
       <CartEmptyState>
+        {emptyPaymentHelp}
         <Link href="/browse" className="btn btn-primary">
           Browse the workshop
         </Link>
@@ -2182,10 +2193,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         />
         {heldCheckout && (
           <p className="mt-2 text-xs text-amber-700">
-            {heldCheckout.unverified
+            {heldCheckout.unverified || heldCheckout.processing
               ? "Check payment status before changing gift options."
-              : heldCheckout.processing
-              ? "Gift options can't be changed while payment is processing. Check payment status first."
               : "Cancel this checkout before changing gift options."}
           </p>
         )}
@@ -2563,7 +2572,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                   ? "We couldn’t verify every payment. Check your orders before paying again."
                   : heldCheckout.cleanupOnly
                   ? heldCheckout.processing
-                    ? "Your payment is still processing. Your pieces remain held while we wait for confirmation."
+                    ? "A payment was processing. Check its status before paying again."
                     : "Checkout cleanup needs another try before you can change this cart."
                   : "You have a checkout in progress. Your pieces are held for you until it finishes or expires."}
               </span>
