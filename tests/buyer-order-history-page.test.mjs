@@ -80,4 +80,19 @@ test("a buyer can still open an old order without a phantom Next after new purch
   const previous = last.match(/href="\/account\/orders\?cursor=([^"]+)">← Previous/);
   assert.ok(previous);
   assert.equal(await render(previous[1]), current);
+
+  // A new purchase can shift the final page without increasing the page count.
+  rows = [{ ...all[0], id: "new", createdAt: new Date(all[0].createdAt.getTime() + 1000) }, ...all];
+  const oldLast = await render(next(current));
+  assert.match(oldLast, /href="\/dashboard\/orders\/purchase_40"/);
+  assert.match(oldLast, /href="\/account\/orders">View the latest orders/);
+  assert.doesNotMatch(oldLast, /Page 3 of 3|>Next/);
+  assert.equal(oldLast.match(/href="\/account\/orders\?cursor=([^"]+)">← Previous/)?.[1], previous[1]);
+  assert.equal(await render(previous[1]), current);
+  const freshSecond = await render(next(await render()));
+  const freshLast = await render(next(freshSecond));
+  assert.match(freshLast, /Page 3 of 3/);
+  assert.match(freshLast, /href="\/dashboard\/orders\/purchase_39"/);
+  assert.match(freshLast, /href="\/dashboard\/orders\/purchase_40"/);
+  assert.doesNotMatch(freshLast, /View the latest orders/);
 });

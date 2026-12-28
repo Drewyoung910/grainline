@@ -60,8 +60,10 @@ export default async function AccountOrdersPage({
   if (historyCursor && (page > totalPages || (totalOrders > 0 && orders.length === 0))) {
     redirect("/account/orders");
   }
-  const missingNext = historyCursor?.direction === "older" && page < totalPages
-    && orderPage.rows.length <= PAGE_SIZE;
+  // Count the extra row only when another page is expected.
+  // A new purchase can also leave a saved final page short of its count.
+  const expectedRows = Math.min(summaryLimit, totalOrders - (page - 1) * PAGE_SIZE);
+  const shortPage = historyCursor?.direction === "older" && orderPage.rows.length < expectedRows;
   const refundOutcomes = await buyerRefundOutcomes(
     me.id,
     orders.map((order) => order.id),
@@ -239,7 +241,7 @@ export default async function AccountOrdersPage({
       )}
 
       {/* Pagination */}
-      {missingNext ? (
+      {shortPage ? (
         <p className="mt-8 text-center text-sm text-neutral-600">
           This page no longer matches the order count.{" "}
           {previousHref && previousHref !== "/account/orders" && (
