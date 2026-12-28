@@ -137,6 +137,19 @@ describe("My Account recent-order status (#1256)", () => {
   const myAccountRow = orderRowRenderer(ACCOUNT_PAGE);
   const accountOrdersRow = orderRowRenderer(ACCOUNT_ORDERS_PAGE);
 
+  it("distinguishes identical past purchases from different makers in the existing listing links", () => {
+    const names = ["Cedar Studio", "Maple Works"].map((sellerName, index) => {
+      const item = { ...summaryOrder().items[0], sellerName, listingId: "tray_" + index };
+      const html = accountOrdersRow(summaryOrder({ id: "order_" + index, fulfillmentStatus: "DELIVERED", items: [item] }));
+      const links = [...html.matchAll(/<a href="(\/listing\/[^"]+)"[^>]*>(.*?)<\/a>/gs)];
+      assert.equal(links.length, 1);
+      assert.equal(links[0][1], "/listing/" + item.listingId);
+      assert.match(html, /Qty 1 .*\$90\.00 each/);
+      return links[0][2].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    });
+    assert.deepEqual(names, ["Walnut tray Cedar Studio", "Walnut tray Maple Works"]);
+  });
+
   // A label can be bought during a refund and held for staff without dispatch.
   const label = { labelCarrier: "UPS", labelTrackingNumber: "TRACK123" };
 
