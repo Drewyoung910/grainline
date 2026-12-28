@@ -1947,6 +1947,65 @@ for (const [status, denial] of [
   }
 }
 
+for (const initial of [true, false]) {
+  test("a stalled Cart read offers only separate order history while payment waits, initial = " + initial, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const read = deferred(), resume = deferred(), channel = { close() {} };
+    const f = await cartPayment(t, ["a", "b"], [], null, undefined, "buyer", () => resume.promise, channel,
+      initial ? { raw: null, wait: read.promise } : null);
+    f.view();
+    if (!initial) {
+      f.fetchMock.mock.mockImplementationOnce(() => read.promise);
+      channel.onmessage({ data: { type: "cart:updated" } });
+    }
+    resume.resolve(response({
+      clientSecrets: [{ sellerId: "b", sellerName: "Shop B", sessionId: "cs_b", secret: "cs_b_secret_mock" }],
+      completedSessionIds: ["cs_a"], processingSessions: [], checkoutSource: "active",
+      shippingAddress: { name: "Sample", line1: "Test lane", city: "Austin", state: "TX", postalCode: "78701" },
+    }));
+    await flush();
+    const links = () => f.view().filter(n => n.props?.href).map(n => n.props);
+    const hidden = () => {
+      assert.equal(f.panel(), undefined);
+      assert.equal(f.view().some(n => n.props?.address), false);
+      assert.equal(f.button("Check payment status"), undefined);
+    };
+    hidden();
+    t.mock.timers.tick(4_999);
+    assert.deepEqual(links(), []);
+    t.mock.timers.tick(1);
+    assert.deepEqual(links().map(p => [p.href, p.children, p.target, p.rel, p.prefetch, p.onClick]), [
+      ["/account/orders", "View orders (opens in a new tab)", "_blank", "noopener noreferrer", false, undefined],
+    ]);
+    hidden();
+    assert.equal(f.view().some(n => n.type === "button"), false);
+    assert.deepEqual(f.paths, ["/cart?step=payment"]);
+    assert.equal(f.fetchMock.mock.calls.length, initial ? 2 : 3);
+    read.resolve(initial ? undefined : response({ code: "ACCOUNT_CHANGED", error: "Your account changed." }, 409));
+    await flush();
+    if (!initial) {
+      hidden();
+      assert.deepEqual(links(), []);
+      const retry = deferred();
+      f.fetchMock.mock.mockImplementationOnce(() => retry.promise);
+      f.button("Check cart again").onClick();
+      hidden();
+      t.mock.timers.tick(10_000);
+      assert.deepEqual(links(), []);
+      assert.equal(f.button("Check cart again").disabled, true);
+      retry.resolve(response({ items: [{ id: "b", quantity: 1, priceCents: 100,
+        listing: { id: "b", sellerId: "b", title: "Tray", currency: "usd" } }] }));
+      await flush();
+    }
+    assert.equal(f.panel().sellerName, "Shop B");
+    assert.equal(links().filter(p => p.href === "/account/orders").length, 1);
+    assert.equal(f.fetchMock.mock.calls.length, initial ? 2 : 4);
+    assert.ok(f.fetchMock.mock.calls.every(({ arguments: [, init] }) => (init.method ?? "GET") === "GET"));
+    f.panel().onComplete();
+    assert.equal(f.paths.at(-1), "/checkout/success?session_id=cs_b&session_ids=cs_a%2Ccs_b");
+  });
+}
+
 test("cart accepts each active form once and keeps earlier payments", async t => {
   const f = await cartPayment(t, ["a", "b"], ["cs_paid"]);
   assert.equal(f.button("Back to shipping"), undefined);

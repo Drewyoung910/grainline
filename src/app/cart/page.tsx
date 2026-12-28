@@ -1646,6 +1646,17 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
   }
 
+  // Delay only the help link. A slow read doesn't grant access or settle payment.
+  const hasPayment = step === "payment" && clientSecrets.length > 0;
+  const waitingForCart = hasPayment && loading && !!viewerId && !needsSignIn && cartReadFailure !== "access";
+  const [showOrderHelp, setShowOrderHelp] = React.useState(false);
+  if (!waitingForCart && showOrderHelp) setShowOrderHelp(false);
+  React.useEffect(() => {
+    if (!waitingForCart) return;
+    const timer = setTimeout(() => setShowOrderHelp(true), 5_000);
+    return () => clearTimeout(timer);
+  }, [waitingForCart]);
+
   if (receipt) {
     return (
       <main className="mx-auto max-w-3xl space-y-4 px-4 py-10">
@@ -1660,12 +1671,26 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     );
   }
 
+  const separateOrdersLink = (
+    <Link href="/account/orders" prefetch={false} target="_blank" rel="noopener noreferrer"
+      className="underline underline-offset-2">
+      View orders (opens in a new tab)
+    </Link>
+  );
+  if (waitingForCart && showOrderHelp) {
+    return (
+      <main className="mx-auto max-w-2xl space-y-4 p-4 sm:p-8">
+        <p role="status">We’re still checking your cart. If you already paid, check your orders before paying again.</p>
+        {separateOrdersLink}
+      </main>
+    );
+  }
+
   if ((loading && !hasLoadedCart) || checkingHeldCheckout || blockedAddressStep)
     return <CartLoadingSkeleton />;
 
   // A cart read can overlap a payment resume. Wait for it before mounting
   // the form. A refusal hides this checkout without cancelling the session.
-  const hasPayment = step === "payment" && clientSecrets.length > 0;
   if (hasPayment && (needsSignIn || cartReadFailure === "access")) {
     return (
       <main className="mx-auto max-w-2xl space-y-4 p-4 sm:p-8">
@@ -3000,17 +3025,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-500">
               <p>Finish the remaining payments to complete checkout.</p>
               {viewerId && !needsSignIn && cartReadFailure !== "access" &&
-                payingShop && !completedSessionIds.has(payingShop.sessionId) && (
-                  <Link
-                    href="/account/orders"
-                    prefetch={false}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline underline-offset-2"
-                  >
-                    View orders (opens in a new tab)
-                  </Link>
-                )}
+                payingShop && !completedSessionIds.has(payingShop.sessionId) && separateOrdersLink}
               {/* Each maker's payment expires about 31 minutes after checkout
                   opened, so a later one can lapse while earlier ones are paid.
                   This re-reads them: paid ones stay paid, expired ones drop out,
