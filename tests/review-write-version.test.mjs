@@ -230,3 +230,22 @@ test("confirmed edits keep separate listing and account return targets", () => {
     /if \(returnToReview\) \{[\s\S]*?url\.searchParams\.delete\("redit"\);[\s\S]*?url\.hash = history \? "review-" \+ existing!\.id : "reviews";[\s\S]*?router\.replace\([\s\S]*?\}[\s\S]*?router\.refresh\(\);/,
   );
 });
+
+test("only the owner of an already replied-to review receives the reply lock code", async () => {
+  const { save, review, writes } = setup();
+  review.sellerReplyAt = new Date();
+  const reply = await save();
+  assert.equal(reply.status, 403);
+  assert.equal((await reply.json()).code, "REVIEW_REPLY_LOCKED");
+  review.reviewerId = "another";
+  const foreign = await save();
+  assert.equal(foreign.status, 404);
+  assert.equal((await foreign.json()).code, undefined);
+  review.reviewerId = "buyer";
+  review.sellerReplyAt = null;
+  review.createdAt = new Date(0);
+  const expired = await save();
+  assert.equal(expired.status, 403);
+  assert.equal((await expired.json()).code, undefined);
+  assert.deepEqual(writes, []);
+});

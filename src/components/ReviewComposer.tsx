@@ -2,6 +2,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { codePointLength } from "@/lib/textLength";
 import UploadButton from "@/components/R2UploadButton";
@@ -82,7 +83,7 @@ export default function ReviewComposer(props: {
   const uploadPendingRef = React.useRef(false);
   const confirmedPostRef = React.useRef(false);
   const mountedRef = React.useRef(true);
-  const [error, setError] = React.useState("");
+  const [error, setError] = React.useState<string | { repliedId: string }>("");
   const [finished, setFinished] = React.useState(false);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -170,15 +171,16 @@ export default function ReviewComposer(props: {
 
       const rawResult: unknown = await res.json().catch(() => null);
       const result = rawResult && typeof rawResult === "object"
-        ? rawResult as { ok?: unknown; id?: unknown; updatedAt?: unknown; error?: unknown }
+        ? rawResult as { ok?: unknown; id?: unknown; updatedAt?: unknown; error?: unknown; code?: unknown }
         : null;
       if (!mountedRef.current) return;
 
       const resultKeys = result ? Object.keys(result) : [];
-      const confirmedJson = res.status === 200 &&
+      const directJson =
         !res.redirected &&
         /^application\/json(?:;|$)/i.test(res.headers.get("content-type") ?? "");
 
+      const confirmedJson = res.status === 200 && directJson;
       const confirmedEdit = editing &&
         confirmedJson &&
         result?.ok === true &&
@@ -193,6 +195,11 @@ export default function ReviewComposer(props: {
         typeof result.id === "string" &&
         REVIEW_ID_PATTERN.test(result.id);
       if (!res.ok || (!confirmedEdit && !confirmedCreate)) {
+        if (editing && existing && REVIEW_ID_PATTERN.test(existing.id) &&
+          directJson && res.status === 403 && result?.code === "REVIEW_REPLY_LOCKED") {
+          setError({ repliedId: existing.id });
+          return;
+        }
         setError(
           res.status >= 400 && res.status < 500 && typeof result?.error === "string"
             ? result.error
@@ -380,7 +387,7 @@ export default function ReviewComposer(props: {
         Your review and photos will be public, with your first name and last initial. The maker can see your full account name.
       </div>
 
-      {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+      {typeof error === "string" && error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <div className="pt-1">
         <button
           type="submit"
@@ -391,6 +398,21 @@ export default function ReviewComposer(props: {
           {submitting ? (editing ? "Saving..." : "Posting...") : uploading ? "Waiting for photos…" : editing ? "Save changes" : "Post review"}
         </button>
       </div>
+      {/* Keep the reply link next in tab order after Save. */}
+      {typeof error !== "string" && editing && existing?.id === error.repliedId && (
+        <p role="alert" className="text-sm text-red-800">
+          The maker replied, so your changes weren’t saved. Your draft is still here.{" "}
+          <Link
+            href={`/account/reviews?review=${encodeURIComponent(error.repliedId)}`}
+            prefetch={false}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline"
+          >
+            View saved review (opens in a new tab)
+          </Link>
+        </p>
+      )}
     </form>
   );
 }

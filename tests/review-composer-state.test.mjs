@@ -9,7 +9,7 @@ const ORIGINAL_VERSION = "2026-12-21T12:00:00.000Z";
 const NEWER_VERSION = "2026-12-21T12:01:00.000Z";
 const SAVED_VERSION = "2026-12-21T12:02:00.000Z";
 
-function editor(t, href = "https://example.org/dashboard/orders/1") {
+function editor(t, href = "https://example.org/dashboard/orders/1", reviewId = "review-1") {
   const slots = [];
   const requests = [];
   const requestOptions = [];
@@ -68,7 +68,7 @@ function editor(t, href = "https://example.org/dashboard/orders/1") {
       hasReview: Boolean(version),
       isEditing: Boolean(version),
       existing: version ? {
-        id: "review-1",
+        id: reviewId,
         updatedAt: version,
         ratingX2: 8,
         photos: [],
@@ -100,6 +100,7 @@ function editor(t, href = "https://example.org/dashboard/orders/1") {
       upload: () => find((node) => node.props?.endpoint === "reviewPhoto").props,
       removePhoto: (index = 0) => findDeep(form, (node) =>
         /^Remove photo\b/.test(node.props?.["aria-label"]) && index-- === 0)?.props,
+      replyLink: () => findDeep(form, node => node.props?.href?.startsWith("/account/reviews?review="))?.props,
       error: () => find((node) => node.props?.role === "alert")?.props.children,
     };
   }
@@ -394,3 +395,48 @@ for (const version of [null, ORIGINAL_VERSION]) {
     assert.deepEqual(navigation, ["refresh"]);
   });
 }
+
+test("only a confirmed maker reply on edit offers the saved review without losing the draft", async t => {
+  const f = editor(t, "https://example.org/listing/desk?rsort=rating&rpage=3&redit=1#reviews", "mine:2");
+  const locked = { error: "Editing closed", code: "REVIEW_REPLY_LOCKED" };
+  f.render().textarea().onChange({ target: { value: "Unsaved change" } });
+  f.render().upload().onClientUploadComplete([{ url: "https://example.org/photo.jpg" }]);
+  f.respondOnce(async () => Response.json(locked, { status: 403 }));
+  await f.render().submit();
+  const saved = f.render();
+  const link = saved.replyLink();
+  assert.ok(link, "missing path to the saved review");
+  // Disabling Save can drop focus. Tab should still take the buyer to the reply.
+  const actions = [];
+  function collect(node) {
+    if (Array.isArray(node)) return node.forEach(collect);
+    if (!node?.props) return;
+    if (node.props.type === "submit" || node.props.href) actions.push(node.props);
+    collect(node.props.children);
+  }
+  collect(saved.form);
+  const saveIndex = actions.indexOf(saved.button());
+  assert.ok(saveIndex >= 0);
+  assert.equal(actions[saveIndex + 1], link);
+  assert.equal(link.href, "/account/reviews?review=mine%3A2");
+  assert.equal(link.prefetch, false);
+  assert.equal(link.target, "_blank");
+  assert.equal(link.rel, "noopener noreferrer");
+  assert.match(link.children, /review.*new tab/i);
+  assert.equal(f.render().textarea().value, "Unsaved change");
+  assert.equal(f.render().rating().value, 8);
+  assert.ok(f.render().removePhoto());
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.navigation, []);
+  for (const [status, body] of [
+    [403, { error: "Locked: seller has replied" }],
+    [403, { error: "Edit window expired" }],
+    [409, locked],
+  ]) {
+    f.respondOnce(async () => Response.json(body, { status }));
+    await f.render().submit();
+    assert.equal(f.render().replyLink(), undefined);
+    assert.equal(f.render().textarea().value, "Unsaved change");
+  }
+  assert.deepEqual(f.navigation, []);
+});
