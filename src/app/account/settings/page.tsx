@@ -7,6 +7,7 @@ import { AccountExportButton } from "@/components/AccountExportButton";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 import SegmentedControl from "@/components/SegmentedControl";
 import SignInSecurityButton from "@/components/SignInSecurityButton";
+import { logServerError } from "@/lib/serverErrorLogger";
 import { isEmailDeliverySuppressed } from "@/lib/emailSuppression";
 import { isAlwaysOnInAppPreferenceKey, normalizeNotificationPreferences, type NotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
 import type { Metadata } from "next";
@@ -37,7 +38,12 @@ export default async function AccountSettingsPage({
 
   const prefs = normalizeNotificationPreferences(me.notificationPreferences);
   const hasSeller = !!sellerProfile;
-  const emailBlocked = await isEmailDeliverySuppressed(me.email);
+  const emailBlocked = section === "notifications"
+    ? await isEmailDeliverySuppressed(me.email).catch(error => {
+        logServerError(error, { source: "account_email_delivery_status", level: "warning" });
+        return null;
+      })
+    : null;
 
   // Matches delivery: an in-app notice is sent unless it was explicitly turned off.
   function isEnabled(type: NotificationPreferenceKey) {
@@ -99,13 +105,17 @@ export default async function AccountSettingsPage({
 
       {section === "notifications" && (
         <>
+          {emailBlocked === null && (
+            <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              We couldn’t check email delivery. Check your orders and cases here for updates, then try again later.
+            </p>
+          )}
           {emailBlocked && (
             <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              We can&apos;t reach {me.email}. A past email bounced or was marked as spam, so order, case and refund
-              emails are not arriving. To get them again, change your email under{" "}
-              <Link className="underline" href="/account/settings?section=security">Sign-in &amp; security</Link>.
-              If you think this is a mistake, write to{" "}
-              <a className="underline" href="mailto:support@thegrainline.com">support@thegrainline.com</a> and we&apos;ll look into it.
+              Email delivery to {me.email} is paused, including order, case and refund notices.
+              You can change your email under{" "}
+              <Link className="underline" href="/account/settings?section=security">Sign-in &amp; security</Link>{" "}
+              or contact <a className="underline" href="mailto:support@thegrainline.com">support@thegrainline.com</a> for help.
             </p>
           )}
 

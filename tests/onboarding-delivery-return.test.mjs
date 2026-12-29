@@ -166,3 +166,17 @@ for (const [state, expected] of [["N.Y.", "N.Y."], ["New York", "NY"], [null, ""
     assert.equal(states.normalizeUsState("N.Y."), "");
   });
 }
+
+test("return policy has a persistent explanation that distinguishes damage from a normal return", t => {
+  const fields = wizard(t).view().tree;
+  const policy = fields.find(node => node.type === "textarea" && node.props.name === "returnPolicy");
+  assert.ok(policy);
+  const hintId = policy.props["aria-describedby"];
+  assert.ok(hintId);
+  const hint = fields.find(node => node.props.id === hintId);
+  assert.ok(hint);
+  assert.match(hint.props.children, /returns/i);
+  assert.match(hint.props.children, /damage/i);
+  assert.match(hint.props.children, /case/i);
+  assert.doesNotMatch(policy.props.placeholder ?? "", /\d+ days/i);
+});
