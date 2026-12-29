@@ -3656,3 +3656,250 @@ for (const processing of [true, false]) {
     assert.equal(f.panel(), undefined);
   });
 }
+
+async function delayedUndo(t) {
+  const channel = { close() {} };
+  const f = await cartPayment(t, ["a","b","c"], [], () => assert.fail("unexpected checkout"), undefined,
+    "buyer", () => response({ clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null }), channel);
+  f.changeStep("");
+  f.view().find(n => n.type === "address-form")?.props.onBack();
+  f.view();
+  window.matchMedia = () => ({ matches: true });
+  const remove = async (index = 0) => {
+    f.fetchMock.mock.mockImplementationOnce(async () => response({ ok: true }));
+    f.view().filter(n => n.type === "button" && n.props.children === "Remove")[index].props.onClick();
+    await flush();
+    f.view();
+    const action = f.toasts.at(-1)[2].action;
+    assert.equal(action.label, "Undo");
+    return action;
+  };
+  const undo = await remove();
+  const add = deferred();
+  const start = (action = undo, gate = add) => {
+    f.fetchMock.mock.mockImplementationOnce(() => gate.promise);
+    action.onClick();
+  };
+  const calls = url => f.fetchMock.mock.calls.filter(c => c.arguments[0] === url);
+  return { ...f, remove, undo, start, add, calls, channel };
+}
+
+test("pending Undo blocks a stale Continue and waits for the confirmed cart read", async t => {
+  const f = await delayedUndo(t);
+  const stale = f.button("Continue to address");
+  f.paths.length = 0;
+  f.start();
+  stale.onClick();
+  await flush();
+  assert.deepEqual(f.paths, []);
+  assert.equal(f.button("Continue to address")["aria-busy"], true);
+  const get = deferred();
+  f.fetchMock.mock.mockImplementationOnce(() => get.promise);
+  f.add.resolve(response({ ok:true }));
+  await flush();
+  assert.equal(f.button("Continue to address")["aria-busy"], true);
+  assert.equal(f.calls("/api/cart/add")[0].arguments[1].headers["X-Checkout-Viewer"], "buyer");
+  get.resolve(response({ items:[{ id:"a", quantity:1, priceCents:100, listing:{ id:"a", sellerId:"a", title:"Tray", currency:"usd" } }] }));
+  await flush();
+  f.button("Continue to address").onClick();
+  assert.deepEqual(f.paths, ["/cart?step=address"]);
+  assert.equal(f.calls("/api/cart/checkout-seller").length, 0);
+});
+
+test("pending Undo stops Forward to shipping and a passive refresh until the restore finishes", async t => {
+  const f = await delayedUndo(t);
+  f.start();
+  await flush();
+  f.view();
+  const reads = f.calls("/api/cart").length;
+  f.channel.onmessage({ data: { type: "cart:updated" } });
+  await flush();
+  assert.equal(f.calls("/api/cart").length, reads);
+  f.changeStep("shipping");
+  f.view();
+  assert.equal(f.paths.at(-1), "/cart");
+  assert.ok(f.button("Continue to address"));
+  f.add.resolve(response({ ok:true }));
+  await flush();
+  assert.equal(f.calls("/api/cart").length, reads+1);
+  assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+});
+
+test("pending Undo on a second line cannot unlock the first restore or replay a line", async t => {
+  const f = await delayedUndo(t);
+  const other = await f.remove(1);
+  const second = deferred();
+  f.start();
+  f.start(other, second);
+  f.undo.onClick();
+  await flush();
+  assert.equal(f.calls("/api/cart/add").length, 2);
+  second.resolve(response({ error:"Unchanged" }, 409));
+  await flush();
+  assert.equal(f.toasts.at(-1)[0], "Unchanged");
+  assert.equal(f.button("Continue to address")["aria-busy"], true);
+  f.add.resolve(response({ok:true}));
+  await flush();
+  assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+});
+
+test("pending Undo never clears checkout state after an account remount", async t => {
+  const f = await delayedUndo(t);
+  f.start();
+  await flush();
+  f.unmount();
+  const writes = f.writes.length;
+  const calls = f.fetchMock.mock.calls.length;
+  f.add.resolve(response({ok:true}));
+  await flush();
+  assert.equal(f.writes.length, writes);
+  assert.equal(f.fetchMock.mock.calls.length, calls);
+  assert.deepEqual(f.requests, []);
+});
+
+test("pending Undo timeout reads the cart once without submitting a second restore", async t => {
+  const f = await delayedUndo(t);
+  const before = f.calls("/api/cart").length;
+  f.fetchMock.mock.mockImplementationOnce(async () => { throw new DOMException("Timed out", "TimeoutError"); });
+  f.undo.onClick();
+  await flush();
+  assert.match(f.toasts.at(-1)[0], /confirm the restore/);
+  assert.equal(f.calls("/api/cart").length, before + 1);
+  assert.equal(f.calls("/api/cart/add").length, 1);
+  assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+});
+
+test("pending Undo from a dismissed toast cannot mutate a later checkout step", async t => {
+  const f = await delayedUndo(t);
+  f.button("Continue to address").onClick();
+  f.changeStep("address");
+  f.view();
+  f.undo.onClick();
+  await flush();
+  assert.equal(f.calls("/api/cart/add").length, 0);
+  assert.ok(f.view().some(n => n.type === "address-form"));
+});
+
+test("pending Undo retries only the read after access to the restored cart was refused", async t => {
+  const f = await delayedUndo(t);
+  const reads = f.calls("/api/cart").length;
+  const retry = deferred();
+  f.start();
+  f.fetchMock.mock.mockImplementationOnce(async () => response({ code: "ACCOUNT_CHANGED" }, 409));
+  f.add.resolve(response({ ok: true }));
+  await flush();
+  assert.equal(f.button("Continue to address"), undefined);
+  f.fetchMock.mock.mockImplementationOnce(() => retry.promise);
+  f.button("Check cart again").onClick();
+  await flush();
+  assert.equal(f.button("Continue to address"), undefined);
+  retry.resolve(response({ items: [
+    { id: "a", quantity: 1, priceCents: 100, listing: { id: "a", sellerId: "a", title: "Tray", currency: "usd" } },
+  ] }));
+  await flush();
+  assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+  assert.equal(f.calls("/api/cart").length, reads + 2);
+  assert.equal(f.calls("/api/cart/add").length, 1);
+  assert.equal(f.calls("/api/cart/checkout-seller").length, 0);
+});
+
+test("pending Undo ignores a late confirmation read after the buyer cart unmounts", async t => {
+  const f = await delayedUndo(t);
+  const reads = f.calls("/api/cart").length;
+  const read = deferred();
+  f.start();
+  f.fetchMock.mock.mockImplementationOnce(() => read.promise);
+  f.add.resolve(response({ ok: true }));
+  await flush();
+  assert.equal(f.calls("/api/cart").length, reads + 1);
+  assert.equal(f.calls("/api/cart").at(-1).arguments[1].headers["X-Checkout-Viewer"], "buyer");
+  f.unmount();
+  const counts = () => [f.fetchMock.mock.callCount(), f.writes.length, f.paths.length, f.toasts.length];
+  const before = counts();
+  read.resolve(response({ items: [] }));
+  await flush();
+  assert.deepEqual(counts(), before);
+  f.undo.onClick();
+  await flush();
+  assert.deepEqual(counts(), before);
+});
+
+async function paymentAfterUndo(t) {
+  const f = await delayedUndo(t);
+  f.start();
+  await flush();
+  f.add.resolve(response({ ok:true }));
+  await flush();
+  f.button("Continue to address").onClick();
+  f.changeStep("address");
+  f.view().find(n => n.type === "address-form").props.onConfirm(address);
+  f.changeStep("shipping");
+  const pickers = f.view().filter(n => n.type === "rate-picker");
+  assert.equal(pickers.length, 3);
+  for (const p of pickers) p.props.onSelect({ objectId:"pickup", token:"pickup", amountCents:0 });
+  const call = f.fetchMock.mock.callCount();
+  for (let i=0; i < pickers.length; i++) {
+    f.fetchMock.mock.mockImplementationOnce(async () =>
+      response({ sessionId:"cs_n"+i, clientSecret:"cs_n"+i+"_secret_mock" }), call+i);
+  }
+  await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+  f.changeStep("payment");
+  f.view();
+  await flush();
+  return f;
+}
+
+test("pending Undo can finish before a fresh checkout and cannot clear its payment form", async t => {
+  const f = await paymentAfterUndo(t);
+  assert.ok(f.panel());
+  f.fetchMock.mock.mockImplementationOnce(async () => response({ok:true}));
+  f.undo.onClick();
+  await flush();
+  f.view();
+  await flush();
+  assert.ok(f.panel());
+  assert.equal(f.calls("/api/cart/add").length, 1);
+  assert.deepEqual(f.requests, []);
+  assert.equal(f.paths.at(-1), "/cart?step=payment");
+});
+
+test("pending Undo cannot replay after a shop completes or replace the final receipt", async t => {
+  const f = await paymentAfterUndo(t);
+  for (let shop = 1; shop <= 3; shop++) {
+    const form = f.panel();
+    assert.equal(form.currentIndex, shop);
+    form.onComplete();
+    form.onComplete();
+    f.view();
+    f.undo.onClick();
+    await flush();
+    assert.equal(f.calls("/api/cart/add").length, 1, "completed shop must retire the old Undo");
+  }
+  assert.equal(f.panel(), undefined);
+  assert.equal(f.calls("/api/cart/checkout-seller").length, 3);
+  assert.deepEqual(f.requests, []);
+  const receipts = f.paths.filter(path => path.startsWith("/checkout/success"));
+  assert.equal(receipts.length, 1);
+  const ids = new URL(receipts[0], "https://example.test").searchParams.get("session_ids");
+  assert.equal(ids, "cs_n0,cs_n1,cs_n2");
+  assert.ok(f.view().some(n => n.props.href === receipts[0]));
+});
+
+test("pending Undo timeout while reading its reply cannot repeat the write", async t => {
+  const f = await delayedUndo(t);
+  const before = f.calls("/api/cart").length;
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  f.fetchMock.mock.mockImplementationOnce(async () => ({
+    ok:true, json:async () => {
+      deadline.abort(new DOMException("Too late", "TimeoutError"));
+      throw deadline.signal.reason;
+    },
+  }));
+  f.undo.onClick();
+  await flush();
+  assert.match(f.toasts.at(-1)[0], /confirm the restore/);
+  assert.equal(f.calls("/api/cart").length, before + 1);
+  assert.equal(f.calls("/api/cart/add").length, 1);
+  assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+});

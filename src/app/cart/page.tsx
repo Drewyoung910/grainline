@@ -699,6 +699,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   // Undo for a removed line only makes sense on the Cart step: once checkout
   // moves on, a re-added line would not match the payment sessions it opens.
   // Leaving the step takes any Undo toast with it.
+  // Removing a toast cannot retire an Undo request that already started.
+  // Multiple lines may have their own pending action.
+  const undoRequests = React.useRef(new Set<string>());
+  const [undoBusy, setUndoBusy] = React.useState(false);
   const [undoToastIds, setUndoToastIds] = React.useState<number[]>([]);
   React.useEffect(() => {
     if (step === "review" || undoToastIds.length === 0) return;
@@ -1145,7 +1149,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       urlStep === "address" || urlStep === "shipping" || urlStep === "payment"
         ? urlStep
         : "review";
-    if (heldCheckout && stepFromUrl !== "review") {
+    if ((heldCheckout || undoRequests.current.size) && stepFromUrl !== "review") {
       router.replace("/cart", { scroll: false });
       return;
     }
@@ -1433,10 +1437,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   // the review step and when nothing here is mid-save; later steps check the
   // cart again on the server before charging.
   const crossTabStateRef = React.useRef({ step, busy: false, load });
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     crossTabStateRef.current = {
       step,
-      busy: loading || removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0,
+      busy: loading || undoBusy || removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0,
       load,
     };
   });
@@ -1548,6 +1552,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     removed: CartItem,
     anonymousEntry: { item: AnonymousCartItem; index: number } | null,
   ) {
+    const stillReviewing = () => routeActiveRef.current && crossTabStateRef.current.step === "review";
+    if (!stillReviewing() || undoRequests.current.has(removed.id)) return;
+    undoRequests.current.add(removed.id);
+    setUndoBusy(true);
     setError(null, "cart");
     try {
       if (anonymousEntry) {
@@ -1571,8 +1579,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           setItems(cartItemsFromAnonymous(next));
         }
       } else {
+        const signal = checkoutSignal("standard", routeSignal());
         const res = await fetch("/api/cart/add", {
           method: "POST",
+          signal,
           redirect: "error",
           headers: { ...checkoutViewerHeaders(viewerId), "content-type": "application/json" },
           body: JSON.stringify({ restore: {
@@ -1582,10 +1592,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           } }),
         });
         const data = await res.json().catch(() => ({}));
+        if (signal?.aborted) throw signal.reason;
         if (!res.ok || data?.ok !== true)
           throw new Error(data?.error || "Could not put that item back.");
+        if (!stillReviewing()) return;
         await load();
       }
+      if (!stillReviewing()) return;
       notifyCartUpdated();
       clearCartSessionStorage();
       setSelectedRates({});
@@ -1593,7 +1606,16 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       setCurrentPaymentIndex(0);
       clearCompletedCheckoutSessions();
     } catch (e) {
-      toast((e as Error).message || "Could not put that item back.", "error");
+      if (!stillReviewing()) return;
+      if (e instanceof DOMException && e.name === "TimeoutError") {
+        toast("We couldn’t confirm the restore. Check your cart before continuing.", "error");
+        await load();
+      } else {
+        toast((e as Error).message || "Could not put that item back.", "error");
+      }
+    } finally {
+      undoRequests.current.delete(removed.id);
+      if (routeActiveRef.current && !undoRequests.current.size) setUndoBusy(false);
     }
   }
 
@@ -1773,7 +1795,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
   // While a reload, a quantity change or a removal is in flight, quantity
   // and Remove controls wait, so two updates (and their reloads) cannot race.
-  const holdControlsBusy = resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
+  const holdControlsBusy = undoBusy || resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
     pendingQuantities.size > 0 || removingIds.size > 0 || stepDrafts.size > 0;
   const cartBusy = loading || holdControlsBusy || Boolean(heldCheckout?.processing || heldCheckout?.unverified);
 
@@ -2095,7 +2117,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
                   {/* Quantity on the left, Remove under the price: the same two
                       edges on every row, whatever the title wraps to. */}
-                  <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-sm text-neutral-700">
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2 text-sm text-neutral-700">
                     {(() => {
                       const maxQty = Math.max(
                         1,
@@ -2200,7 +2222,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
                     <button
                       type="button"
-                      className="inline-flex min-h-11 shrink-0 items-center pl-4 text-xs font-medium text-red-700 underline underline-offset-2 hover:text-red-800 disabled:opacity-50"
+                      className="ml-auto inline-flex min-h-11 min-w-11 shrink-0 items-center justify-end text-xs font-medium text-red-700 sm:pl-4 underline underline-offset-2 hover:text-red-800 disabled:opacity-50"
                       disabled={cartBusy}
                       onClick={() => removeItem(i.id)}
                     >
@@ -2785,6 +2807,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               onClick={() => {
                 // Waits for a running save without dimming, so the button
                 // doesn't blink on every quantity press.
+                if (undoRequests.current.size) return;
                 if (cartBusy) return;
                 setStep("address");
                 // A round trip through Cart is still the same checkout. Keep
