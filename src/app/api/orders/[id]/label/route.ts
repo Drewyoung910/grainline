@@ -7,6 +7,9 @@ import {
   labelClawbackErrorMessage,
 } from "@/lib/labelClawbackState";
 import { settleLabelClawback } from "@/lib/labelClawbackProvider";
+import { labelPayoutLeftCents } from "@/lib/labelPayoutLimit";
+import { formatCurrencyCents } from "@/lib/money";
+import { paymentsAndPostageModesMatch } from "@/lib/providerMode";
 import { finalizeSellerLabelProviderResult } from "@/lib/orderLabelFinalization";
 import {
   claimSellerLabelPurchase,
@@ -209,10 +212,28 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
     if (preflight.outcome === "conflict") return conflictResponse(preflight.reason);
 
+    if (!paymentsAndPostageModesMatch()) {
+      Sentry.captureMessage("Stripe and Shippo are not in the same mode", {
+        level: "error", tags: { source: "provider_mode_mismatch" }, extra: { orderId },
+      });
+      return privateJson(
+        { error: "Labels are paused while we update our payment setup. No label was bought. Try again later, or buy postage elsewhere and enter its tracking number on this order." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
+
     const selectedRateId = payload.rateObjectId ?? null;
     // After a rejection the stored rate ID can refer to a different price
     // than the checkout amount. Only buy an explicitly selected quote.
     if (!selectedRateId) {
+      // Only stored quotes can be bought, so checking here covers the purchase.
+      const payoutLeft = preflight.stripeTransferId === undefined
+        ? null : await labelPayoutLeftCents(preflight.stripeTransferId, preflight.currency, stripe);
+      if (payoutLeft === 0) {
+        return privateJson({
+          error: "There’s no payout left on this order to pay for a label. Buy postage elsewhere, then enter its tracking number on this order.",
+        }, { status: HTTP_STATUS.CONFLICT });
+      }
       const { rates, shipmentId } = await shippoRatesMultiPiece({
         from: {
           ...preflight.shipFrom,
@@ -231,7 +252,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           height: String(preflight.packageHeightCm),
         }],
       });
-      const fixedRates = prioritizeAndTrim(rates.flatMap((rate) => {
+      const usableRates = rates.flatMap((rate) => {
         const normalizedCurrency = normalizeShippoRateCurrency(rate.currency);
         if (!isPurchasableRateObjectId(rate.objectId)
           || normalizedCurrency !== preflight.currency
@@ -246,7 +267,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           service: rate.servicelevel_name ?? null,
           estDays: rate.est_days ?? null,
         } satisfies FixedLabelRate];
-      }));
+      });
+      const affordable = payoutLeft === null
+        ? usableRates : usableRates.filter((rate) => rate.amountCents <= payoutLeft);
+      if (shipmentId && payoutLeft !== null && usableRates.length > 0 && affordable.length === 0) {
+        const cheapest = Math.min(...usableRates.map((rate) => rate.amountCents));
+        return privateJson({
+          error: `The cheapest label costs ${formatCurrencyCents(cheapest, preflight.currency)}, but this order’s payout has ${formatCurrencyCents(payoutLeft, preflight.currency)} left. Buy postage elsewhere, then enter its tracking number on this order.`,
+        }, { status: HTTP_STATUS.CONFLICT });
+      }
+      const fixedRates = prioritizeAndTrim(affordable);
       if (!shipmentId || fixedRates.length === 0) {
         return privateJson({
           code: "LABEL_RATES_UNAVAILABLE", orderId, error: "No current shipping label rates are available.",

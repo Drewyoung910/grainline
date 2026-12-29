@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 // The three scan limits match /api/cron/ops-health. At the limit we only know a floor.
 type EmailSignal = "overdue" | "stopped" | "webhook";
 const checks: ReadonlyArray<readonly [string, string, number?, EmailSignal?]> = [
+  ["paymentsAndPostageModeMismatchCount", "Stripe and Shippo in different modes, so labels are paused"],
   ["savedSearchRlsCanaryIssueCount", "Saved search access check failures"],
   ["orderAmbiguousRefundCount", "Refunds awaiting reconciliation"],
   ["orderStaleRefundClaimCount", "Delayed refund or case claims"],

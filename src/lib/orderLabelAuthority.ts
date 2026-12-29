@@ -49,6 +49,8 @@ export type SellerLabelPreflightResult =
       storedRateObjectId: string | null;
       storedRateAmountCents: number | null;
       storedRateUsable: boolean;
+      // Undefined until the database returns it. Null when the order has none.
+      stripeTransferId: string | null | undefined;
       packageSource: "CHECKOUT_SNAPSHOT" | "LEGACY_LIVE";
       packageWeightGrams: number;
       packageLengthCm: number;
@@ -263,6 +265,8 @@ export async function sellerLabelPreflight(
     storedRateAmountCents: row.storedRateAmountCents == null
       ? null : money(row.storedRateAmountCents, "Order label stored amount"),
     storedRateUsable: row.storedRateUsable === true,
+    stripeTransferId: row.stripeTransferId === undefined
+      ? undefined : nullableString(row.stripeTransferId, "Order Stripe transfer", 255),
     packageSource: source,
     packageWeightGrams: positiveMeasurement(
       row.packageWeightGrams,

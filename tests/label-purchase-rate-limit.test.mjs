@@ -5,6 +5,9 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
+import * as payoutLimit from "../src/lib/labelPayoutLimit.ts";
+import * as money from "../src/lib/money.ts";
+import { paymentsAndPostageModesMatch } from "../src/lib/providerMode.ts";
 import * as shippoRateEvidence from "../src/lib/shippoRateEvidence.ts";
 import { isShippoObjectId, safeProviderShippingCents } from "../src/lib/shippingQuoteState.ts";
 
@@ -15,9 +18,9 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready", stored = false, claim, carrier, record, quote } = {}) {
+function fixture({ blocked = [], preflight = "ready", stored = false, claim, carrier, record, quote, transferId, transfer, modesMatch = true } = {}) {
   const spent = [];
-  const state = { quotes: 0, claims: 0, preflights: 0, records: [], selected: [], offers: [], transactions: [] };
+  const state = { quotes: 0, claims: 0, preflights: 0, payoutReads: 0, alerts: [], records: [], selected: [], offers: [], transactions: [] };
   const purchaseLimiter = { name: "purchase" };
   const requestLimiter = { name: "request" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -56,7 +59,7 @@ function fixture({ blocked = [], preflight = "ready", stored = false, claim, car
       sellerLabelPreflight: async () => (state.preflights += 1, preflight !== "ready"
         ? { outcome: "conflict", reason: preflight === "conflict" ? "active_case" : preflight }
         : {
-        outcome: "ready", currency: "usd", storedRateUsable: stored,
+        outcome: "ready", currency: "usd", storedRateUsable: stored, stripeTransferId: transferId,
         storedRateObjectId: stored ? "express1" : null, storedRateAmountCents: 900,
         packageWeightGrams: 500, packageLengthCm: 10, packageWidthCm: 10, packageHeightCm: 10,
         shipFrom: { ...address, phone: "5125550100" }, shipTo: address,
@@ -100,6 +103,15 @@ function fixture({ blocked = [], preflight = "ready", stored = false, claim, car
         return carrier;
       },
     },
+    "@sentry/nextjs": { captureException: () => {}, captureMessage: message => state.alerts.push(message) },
+    "@/lib/providerMode": { paymentsAndPostageModesMatch: () => modesMatch },
+    "@/lib/labelPayoutLimit": payoutLimit, "@/lib/money": money,
+    "@/lib/stripe": { stripe: { transfers: { retrieve: async id => {
+      state.payoutReads += 1;
+      if (transfer instanceof Error) throw transfer;
+      return { id, amount: 1000, amount_reversed: 0, currency: "usd", ...transfer };
+    } } } },
+    "@/lib/serverErrorLogger": { logServerError: () => {} },
     "@/lib/shippoRateEvidence": shippoRateEvidence,
     "@/lib/shippingQuoteState": {
       isShippoObjectId, safeProviderShippingCents,
@@ -149,6 +161,76 @@ test("no usable rates are reported for this order before any purchase claim", as
     assert.deepEqual(subject.spent, ["request"]);
     assert.equal(subject.state.claims, 0);
   }
+});
+
+test("payments and postage must both be real or both be test", () => {
+  const match = (STRIPE_SECRET_KEY, SHIPPO_API_KEY) => paymentsAndPostageModesMatch({ STRIPE_SECRET_KEY, SHIPPO_API_KEY });
+  for (const kind of ["sk", "rk"]) {
+    assert.equal(match(kind + "_test_x", "shippo_test_x"), true);
+    assert.equal(match(kind + "_live_x", "shippo_live_x"), true);
+    assert.equal(match(kind + "_live_x", "shippo_test_x"), false);
+    assert.equal(match(kind + "_test_x", "shippo_live_x"), false);
+  }
+  for (const keys of [[undefined, "shippo_test_x"], ["sk_test_x", undefined], ["pk_test_x", "shippo_test_x"], ["sk_test_x", "test"]]) {
+    assert.throws(() => match(...keys), /does not declare/);
+  }
+});
+
+test("no rates and no label while payments and postage are in different modes", async () => {
+  for (const body of [{}, { rateObjectId: "rate" }]) {
+    const subject = fixture({ modesMatch: false });
+    const response = await subject.post(body);
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /Labels are paused.*No label was bought/);
+    assert.deepEqual([subject.state.quotes, subject.state.claims, subject.state.alerts.length], [0, 0, 1]);
+  }
+});
+
+const services = (...amounts) => ({ shipmentId: "shipment", rates: amounts.map(amount =>
+  ({ objectId: "rate" + amount, amount, currency: "USD", provider: "USPS", servicelevel_name: "Service " + amount })) });
+
+test("only labels the order's payout can cover are offered or saved", async () => {
+  // $10.00 payout with $1.00 already taken. The dearer ones would crowd out the cheap one.
+  const subject = fixture({ transferId: "tr_1", transfer: { amount_reversed: 100 }, quote: services(900, 901, 2000) });
+  const response = await subject.post({});
+  assert.equal(response.status, 202);
+  assert.deepEqual((await response.json()).rates.map(rate => rate.objectId), ["rate900"]);
+  assert.deepEqual(subject.state.offers.map(rate => rate.objectId), ["rate900"]);
+});
+
+test("when no label fits the payout, the maker sees both amounts and nothing is saved", async () => {
+  const subject = fixture({ transferId: "tr_1", quote: services(1450, 1001) });
+  const response = await subject.post({});
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /cheapest label costs \$10\.01, but this order’s payout has \$10\.00 left.*tracking number/);
+  assert.deepEqual(subject.state.offers, []);
+  // An empty carrier reply is still reported as that, not as a money problem.
+  assert.equal((await fixture({ transferId: "tr_1", quote: { shipmentId: "shipment", rates: [] } }).post({})).status, 502);
+});
+
+test("an order with no payout in this Stripe account never asks for rates", async () => {
+  const missing = Object.assign(new Error("No such transfer"), { code: "resource_missing" });
+  for (const options of [{ transferId: null }, { transferId: "tr_test", transfer: missing }, { transferId: "tr_1", transfer: { amount_reversed: 1000 } }]) {
+    const subject = fixture(options);
+    const response = await subject.post({});
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /no payout left.*Buy postage elsewhere/);
+    assert.equal(subject.state.quotes, 0);
+  }
+});
+
+test("a Stripe outage or a mismatched payout stops the quote instead of guessing", async () => {
+  for (const transfer of [new Error("timeout"), { id: "tr_2" }, { currency: "cad" }, { amount_reversed: 1001 }, { amount: NaN }]) {
+    const subject = fixture({ transferId: "tr_1", transfer });
+    assert.equal((await subject.post({})).status, 500);
+    assert.equal(subject.state.quotes, 0);
+  }
+});
+
+test("labels work as before until the database names the payout", async () => {
+  const subject = fixture({ quote: services(900, 99_000) });
+  assert.equal((await subject.post({})).status, 202);
+  assert.deepEqual([subject.state.payoutReads, subject.state.offers.length], [0, 2]);
 });
 
 test("buying a chosen rate spends one purchase token", async () => {
