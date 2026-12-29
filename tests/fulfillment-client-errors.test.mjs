@@ -89,6 +89,23 @@ for (const endpoint of ["fulfillment", "confirm-delivery", "label"]) {
   });
 }
 
+for (const [endpoint, body] of [
+  ["fulfillment", { action: "ready_for_pickup" }],
+  ["fulfillment", { action: "shipped", trackingCarrier: "UPS", trackingNumber: "TRACK123" }],
+  ["label", {}],
+]) {
+  test(`${body.action ?? endpoint} explains a payment hold without assuming an open dispute`, async () => {
+    const subject = route({ outcome: "conflict", reason: "open_dispute" }, endpoint);
+    const response = await subject.postJson(body, { "X-Grainline-Receipt": "1" });
+    assert.equal(response.status, 409);
+    const { error } = await response.json();
+    assert.match(error, /Contact support to check for a bank inquiry or dispute/);
+    assert.doesNotMatch(error, /open (?:Stripe |payment )?dispute|resolve|try again/i);
+    assert.equal(response.headers.get("X-Grainline-Receipt"), null);
+    assert.equal(subject.state.logged, 0);
+  });
+}
+
 test("manual tracking waits for an active label purchase without issuing a success receipt", async () => {
   const subject = route({ outcome: "conflict", reason: "label_claim_active" });
   const response = await subject.postJson({
@@ -155,4 +172,15 @@ test("fulfillment refuses mixed notes without recording shipment or pickup", asy
       assert.equal(subject.state.finalized.length, 0);
     }
   }
+});
+
+test("buyer receipt on a payment hold explains where to get help without assuming an open dispute", async () => {
+  const subject = route({ outcome: "conflict", reason: "open_dispute" }, "confirm-delivery");
+  const response = await subject.postJson({});
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), {
+    error: "You can’t confirm receipt here. Contact support to check for a bank inquiry or dispute.",
+  });
+  assert.equal(response.headers.get("Location"), null);
+  assert.equal(subject.state.logged, 0);
 });
