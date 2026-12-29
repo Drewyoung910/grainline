@@ -132,6 +132,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
+      - name: Isolate seller-list privacy successor from historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal \
+            "$RUNNER_TEMP/seller-list-privacy-successor"
+          echo "ORDER_SELLER_LIST_PRIVACY_MIGRATION_PATH=$RUNNER_TEMP/seller-list-privacy-successor/migration.sql" >> "$GITHUB_ENV"
       - name: Isolate catalog stock correction from historical release guards
         shell: bash
         run: |
@@ -7413,6 +7420,13 @@ jobs:
           mv "$RUNNER_TEMP/private-message-attachments" \
             prisma/migrations/20261208010000_prepare_private_message_attachments
           echo "PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore seller-list privacy successor after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/seller-list-privacy-successor" \
+            prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal
+          echo "ORDER_SELLER_LIST_PRIVACY_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |
