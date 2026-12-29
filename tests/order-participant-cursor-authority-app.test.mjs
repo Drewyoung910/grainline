@@ -21,5 +21,5 @@ test("full buyer history and seller sales use bidirectional bounded summaries", 
   assert.match(seller, /readSellerOrderSummaryPage/u);
   assert.match(seller, /const mySubtotalCents = o\.itemsSubtotalCents/u);
   assert.match(authority, /grainline_order_buyer_summary_after_page/u);
-  assert.match(authority, /grainline_order_seller_summary_after_page/u);
+  assert.match(authority, /grainline_order_seller_summary_after_page_v2/u);
 });

@@ -143,7 +143,11 @@ export async function POST(req: Request) {
     }
     if (result.action === "replay") {
       return privateJson(
-        { error: "A case is already open for this order." },
+        {
+          error: result.status === "OPEN"
+            ? "A case is already open for this order."
+            : "This order already has a case. Refresh the order to see its status.",
+        },
         { status: 409 },
       );
     }

@@ -1,3 +1,7 @@
+const REPLAY_STATUSES = [
+  "OPEN", "IN_DISCUSSION", "PENDING_CLOSE", "UNDER_REVIEW", "RESOLVED", "CLOSED",
+] as const;
+
 export type CaseOpenResult = {
   caseId: string;
   orderId: string;
@@ -11,9 +15,10 @@ export type CaseOpenResult = {
     | "DAMAGED"
     | "WRONG_ITEM"
     | "OTHER";
-  status: "OPEN";
-  action: "created" | "replay";
-};
+} & (
+  | { action: "created"; status: "OPEN" }
+  | { action: "replay"; status: (typeof REPLAY_STATUSES)[number] }
+);
 
 const RESULT_KEYS = Object.freeze([
   "action",
@@ -95,6 +100,8 @@ export function validateCaseOpenResult(
   },
 ): CaseOpenResult {
   const row = requireRecord(value);
+  // SQL returns the current Case status on exact replay. New Cases always start OPEN.
+  const action = requireOneOf(row.action, ["created", "replay"], "Case-open action");
   const result: CaseOpenResult = {
     caseId: requireUuid(row.caseId, "Case-open Case"),
     orderId: requireBoundedString(row.orderId, "Case-open Order"),
@@ -116,12 +123,9 @@ export function validateCaseOpenResult(
       ] as const,
       "Case-open reason",
     ),
-    status: requireOneOf(row.status, ["OPEN"] as const, "Case-open status"),
-    action: requireOneOf(
-      row.action,
-      ["created", "replay"] as const,
-      "Case-open action",
-    ),
+    ...(action === "created"
+      ? { action, status: requireOneOf(row.status, ["OPEN"], "Case-open status") }
+      : { action, status: requireOneOf(row.status, REPLAY_STATUSES, "Case-open status") }),
   };
 
   if (

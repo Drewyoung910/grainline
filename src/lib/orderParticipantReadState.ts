@@ -34,7 +34,6 @@ export type BuyerOrderListRow = Readonly<{
 export type SellerOrderListRow = BuyerOrderListRow & Readonly<{
   sellerNotesPresent: boolean;
   buyerName: string | null;
-  buyerEmail: string | null;
   buyerDataPurgedAt: Date | null;
   buyerDeletedAt: Date | null;
 }>;
@@ -219,7 +218,6 @@ export function sellerOrderListPageFromRows(
       ...baseBuyerRow(value),
       sellerNotesPresent: value.seller_notes_present,
       buyerName: optionalText(value.buyer_name, "buyer name", 200),
-      buyerEmail: optionalText(value.buyer_email, "buyer email", 254),
       buyerDataPurgedAt: optionalDateFromEpochMillis(
         value.buyer_data_purged_at_epoch_millis,
         "buyer purge time",
