@@ -20,7 +20,7 @@ function nodes(tree) {
   return tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 }
 
-async function renderRatings(piece, otherPieces = [], { listing, seller, checkout = false, viewer = null, quote, held = false } = {}) {
+async function renderRatings(piece, otherPieces = [], { listing, seller, checkout = false, viewer = null, quote, held = false, options = "" } = {}) {
   const shop = [...piece, ...otherPieces];
   const average = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const prisma = {
@@ -47,7 +47,7 @@ async function renderRatings(piece, otherPieces = [], { listing, seller, checkou
   const deps = {
     react: { ...React, cache: (fn) => fn },
     "next/link": { default: "a" },
-    "next/navigation": { useSearchParams: () => new URLSearchParams() },
+    "next/navigation": { useSearchParams: () => new URLSearchParams({ variant_options: options }) },
     "@clerk/nextjs/server": { auth: () => ({ userId: null }) },
     "@/lib/db": { prisma },
     "@/lib/json-ld": jsonLd,
@@ -357,4 +357,69 @@ test("listing shows only a signed-in buyer's primary one-piece shipping price", 
     { listing: { currency: "cad" } }, { listing: { priceCents: 0 } },
     { listing: { variantGroups: [{ id: "v", name: "Size", options: [{ id: "s", label: "Small", priceAdjustCents: 0, inStock: true }] }] } },
   ]) assert.doesNotMatch(await show([primary], { ...changes, calls: 0 }), /shipping for this item alone/);
+});
+
+test("before Buy now, the preparation window stays separate from transit and pickup", async () => {
+  const seller = { chargesEnabled: true, stripeAccountSupported: true, acceptingNewOrders: true };
+  const made = { listingType: "MADE_TO_ORDER", processingTimeMinDays: 4, processingTimeMaxDays: 7 };
+  for (const [listing, label, pickup] of [
+    [{ shipsWithinDays: 1 }, "Ready within 1 day", false],
+    [made, "Made to order · Ready in 4–7 days", true],
+    [{ ...made, processingTimeMinDays: null }, "Made to order · Ready within 7 days", false],
+  ]) {
+    const { purchase, guidance } = await renderRatings([], [], {
+      listing, seller: { ...seller, allowLocalPickup: pickup }, checkout: true,
+    });
+    assert.ok(purchase.includes(label));
+    assert.equal(purchase.split("Preparation time only.").length, 2);
+    assert.match(purchase, /transit estimate at checkout.*Buy now/);
+    assert.equal(purchase.includes("For pickup"), pickup);
+    assert.equal(guidance.join("").includes("Local pickup is free when available"), pickup);
+    assert.doesNotMatch(purchase, /business days|arrives|guaranteed|shipping availability/i);
+  }
+  for (const [listing, changes] of [
+    [{}, {}], [{ ...made, processingTimeMaxDays: null }, {}], [{ ...made, processingTimeMinDays: 9 }, {}],
+    [{ shipsWithinDays: 366 }, {}], [{ shipsWithinDays: 1, stockQuantity: 0 }, {}],
+    [made, { seller: { ...seller, acceptingNewOrders: false } }],
+  ]) {
+    const { purchase } = await renderRatings([], [], { checkout: true, seller, listing, ...changes });
+    assert.doesNotMatch(purchase, /Ready (within|in)|transit estimate|ready notice/);
+  }
+  const disabled = await renderRatings([], [], { seller, listing: made, checkout: false });
+  assert.doesNotMatch(disabled.purchase, /transit estimate/);
+});
+
+test("only complete, still available selections show timing in the purchase panel", async () => {
+  const group = (id, inStock = true) => ({ id, name: id, options: [
+    { id: id + "1", label: "First", inStock, priceAdjustCents: 50 },
+    { id: id + "2", label: "Other", inStock: true, priceAdjustCents: 0 },
+  ] });
+  for (const [options, available, visible] of [
+    ["", true, false], ["size1", true, false], ["size1,wood1", true, true],
+    ["size1,wood1", false, false], ["size1,wood2", false, true],
+  ]) {
+    const { purchase, details } = await renderRatings([], [], {
+      listing: { shipsWithinDays: 3, variantGroups: [group("size"), group("wood", available)] },
+      seller: { chargesEnabled: true, stripeAccountSupported: true }, checkout: true, options,
+    });
+    assert.equal(purchase.includes("Ready within 3 days"), visible);
+    assert.equal(purchase.includes("transit estimate"), visible);
+    assert.ok(!details.includes("Ready within 3 days"));
+  }
+});
+
+test("a primary shipping price cannot supply a destination or transit days", async () => {
+  for (const useCalculatedShipping of [true, false]) {
+    const { purchase, guidance } = await renderRatings([], [], {
+      viewer: "buyer", checkout: true, listing: { shipsWithinDays: 2 },
+      seller: { chargesEnabled: true, stripeAccountSupported: true, acceptingNewOrders: true },
+      quote: async () => [{
+        useCalculatedShipping, shippingFlatRateCents: 675, freeShippingOverCents: null,
+        estDays: 11, city: "private-destination",
+      }],
+    });
+    assert.match(purchase, /Ready within 2 days.*transit estimate/);
+    assert.equal(guidance.join("").includes("$6.75 shipping"), !useCalculatedShipping);
+    assert.doesNotMatch(purchase + guidance.join(""), /11 days|13 days|private-destination|arrives/i);
+  }
 });

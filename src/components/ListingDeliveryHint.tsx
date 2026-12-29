@@ -28,7 +28,9 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
   if (!shop) {
     message = "We couldn’t check delivery settings. Review them before publishing.";
   } else if (!sellerDeliveryReady(shop)) {
-    message = "To offer delivery, set a flat rate, allow local pickup, or add a ship-from address and packed measurements.";
+    message = listing && listingPackageAdvice(shop, listing).complete
+      ? "Your saved package has all four measurements. Complete your ship-from address for calculated shipping, set a flat rate, or allow local pickup."
+      : "To offer delivery, set a flat rate, allow local pickup, or add a ship-from address and packed measurements.";
   } else {
     // A fallback or pickup is enough for the ordinary editor. In an explicit
     // review the maker wants to know whether the package itself is complete.

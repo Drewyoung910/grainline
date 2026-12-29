@@ -202,3 +202,35 @@ test("package review distinguishes missing, unusable, and defaultable fields", a
   assert.match(message, /packed height for one item or set a shop default/);
   assert.match(message, /Correct the packed length or clear that field/);
 });
+
+test("a complete saved parcel with no delivery method directs the maker to the missing origin", async () => {
+  // One dimension comes from the shop, the other three from this listing.
+  const listing = { ...item, packagedHeightCm: null };
+  const shop = { ...address, defaultPkgHeightCm: 12, shipFromCity: " ", freeShippingOverCents: 1 };
+  const line = { listing, quantity: 1, priceCents: item.priceCents, priceVersion: item.priceVersion, variantKey: "" };
+  for (const [seller, available] of [[shop, false], [{ ...shop, shipFromCity: "Sample" }, true]]) {
+    for (const request of [
+      { mode: "single", listingId: listing.id, quantity: 1 },
+      { mode: "cart", sellerId: listing.sellerId },
+    ]) {
+      const result = await quote([line], request, { seller });
+      assert.equal(result.status, 200);
+      assert.equal(result.rates.length > 0, available);
+      assert.equal(result.calls.some(Array.isArray), available);
+    }
+    const html = await hintFor(seller, listing);
+    if (available) assert.equal(html, "");
+    else {
+      assert.match(html, /saved package has all four measurements/i);
+      assert.match(html, /complete your ship-from address/i);
+      assert.doesNotMatch(html, /enter the packed|set a shop default|and packed measurements/i);
+      assert.equal(html.match(/role="status"/g)?.length, 1);
+    }
+  }
+  for (const alternative of [{ allowLocalPickup: true }, { shippingFlatRateCents: 0 }]) {
+    assert.equal(await hintFor({ ...shop, ...alternative }, listing), "");
+  }
+  const incomplete = await hintFor({ ...shop, defaultPkgHeightCm: null }, listing);
+  assert.match(incomplete, /ship-from address and packed measurements/);
+  assert.doesNotMatch(incomplete, /all four measurements/);
+});
