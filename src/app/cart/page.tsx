@@ -528,6 +528,22 @@ type RestoreFailure = { message: string; retry: AnonymousCartItem[]; review?: bo
 type CartError = string | RestoreFailure | { message: string; viewOrders: true };
 type CartReadFailure = "access" | "temporary" | "background";
 
+// The toast lives in the layout. On a client-side return to Cart, route its
+// action to the current review screen and wait for any earlier writes before
+// reading the cart. Only client effects and click handlers touch these.
+type RemovedGuestLine = { item: AnonymousCartItem; index: number } | null;
+let mountedCart: {
+  viewerId: string | null;
+  restore: (item: CartItem, guest: RemovedGuestLine) => Promise<"refused" | void>;
+} | null = null;
+let checkoutRevision = 0;
+const pendingRestores = new Set<{ viewerId: string | null; done: Promise<void> }>();
+
+function stillGuest() {
+  const clerk = (window as Window & { Clerk?: { loaded: boolean; user?: unknown } }).Clerk;
+  return clerk?.loaded && clerk.user === null;
+}
+
 function CartPage({ viewerId }: { viewerId: string | null }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -696,13 +712,17 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       : [];
     return () => { clientSecretsRef.current = []; };
   }, [clientSecrets, currentPaymentIndex, step, rollingBackCheckout]);
-  // Undo for a removed line only makes sense on the Cart step: once checkout
-  // moves on, a re-added line would not match the payment sessions it opens.
-  // Leaving the step takes any Undo toast with it.
+  // Starting checkout retires unused actions. Browsing elsewhere does not.
   // Removing a toast cannot retire an Undo request that already started.
   // Multiple lines may have their own pending action.
-  const undoRequests = React.useRef(new Set<string>());
+  const undoRequests = React.useRef(new Set<string | symbol>());
+  const cartChangedDuringUndo = React.useRef(false);
   const [undoBusy, setUndoBusy] = React.useState(false);
+  // A toast from an earlier Cart can outlive its owner. Retire it even
+  // if checkout starts in a different mount and the shopper navigates away.
+  React.useLayoutEffect(() => {
+    if (step !== "review" || resumingCheckout) checkoutRevision++;
+  }, [step, resumingCheckout]);
   const [undoToastIds, setUndoToastIds] = React.useState<number[]>([]);
   React.useEffect(() => {
     if (step === "review" || undoToastIds.length === 0) return;
@@ -1125,7 +1145,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     clearCartSessionStorage({ includeAddress: true });
 
     const urlStep = searchParams.get("step");
-    if (urlStep === "address") {
+    if ((urlStep === "address" || urlStep === "shipping") &&
+        [...pendingRestores].some(r => r.viewerId === viewerId)) {
+      router.replace("/cart", { scroll: false });
+    } else if (urlStep === "address") {
       setStep("address");
     } else if (urlStep === "shipping") {
       setStep("address");
@@ -1444,17 +1467,45 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       load,
     };
   });
+  React.useLayoutEffect(() => {
+    const cart = { viewerId, restore: restoreRemovedItem };
+    mountedCart = cart;
+    return () => { if (mountedCart === cart) mountedCart = null; };
+  });
   React.useEffect(() => {
-    // Use the same current loader as cross-tab updates, once on mount.
-    void crossTabStateRef.current.load("restore");
-  }, []);
+    const pending = [...pendingRestores].filter(r => r.viewerId === viewerId);
+    if (!pending.length) {
+      void crossTabStateRef.current.load("restore");
+      return;
+    }
+    // A restore started on another page owns its deadline. Ignore its result
+    // if this mount has also gone away, including during a change of account.
+    let active = true;
+    const requests = undoRequests.current;
+    const mounting = Symbol();
+    requests.add(mounting);
+    setUndoBusy(true);
+    void Promise.allSettled(pending.map(r => r.done)).then(async () => {
+      if (!active) return;
+      await crossTabStateRef.current.load("restore");
+      if (!active) return;
+      requests.delete(mounting);
+      if (!requests.size) setUndoBusy(false);
+    });
+    return () => {
+      active = false;
+      requests.delete(mounting);
+    };
+  }, [viewerId]);
   React.useEffect(() => {
     if (!("BroadcastChannel" in window)) return;
     const channel = new BroadcastChannel("grainline-cart");
     channel.onmessage = (event) => {
       if (event.data?.type !== "cart:updated") return;
       const current = crossTabStateRef.current;
-      if (current.step === "review" && !current.busy) void current.load("background");
+      if (current.step !== "review") return;
+      if (undoRequests.current.size) cartChangedDuringUndo.current = true;
+      else if (!current.busy) void current.load("background");
     };
     return () => channel.close();
   }, []);
@@ -1525,6 +1576,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       await load();
       notifyCartUpdated();
+      if (!routeActiveRef.current) return true;
       // Reset checkout state on cart change
       clearCartSessionStorage();
       setSelectedRates({});
@@ -1550,13 +1602,17 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   // and quantity (at today's price).
   async function restoreRemovedItem(
     removed: CartItem,
-    anonymousEntry: { item: AnonymousCartItem; index: number } | null,
+    anonymousEntry: RemovedGuestLine,
   ) {
     const stillReviewing = () => routeActiveRef.current && crossTabStateRef.current.step === "review";
-    if (!stillReviewing() || undoRequests.current.has(removed.id)) return;
+    if (crossTabStateRef.current.step !== "review" || undoRequests.current.has(removed.id)) return;
     undoRequests.current.add(removed.id);
-    setUndoBusy(true);
-    setError(null, "cart");
+    if (stillReviewing()) {
+      setUndoBusy(true);
+      setError(null, "cart");
+    }
+    let recount = false;
+    let refused = false;
     try {
       if (anonymousEntry) {
         const current = readAnonymousCartItems();
@@ -1576,10 +1632,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           );
           if (!writeAnonymousCartItems(next))
             throw new Error("Could not restore that item in this browser.");
-          setItems(cartItemsFromAnonymous(next));
+          if (stillReviewing()) setItems(cartItemsFromAnonymous(next));
         }
       } else {
-        const signal = checkoutSignal("standard", routeSignal());
+        // Leaving Cart cannot cancel an add already committed on the server.
+        // Keep the deadline even in browsers without AbortSignal.any.
+        const signal = checkoutSignal("standard");
+        recount = true;
         const res = await fetch("/api/cart/add", {
           method: "POST",
           signal,
@@ -1591,31 +1650,45 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             selectedVariantOptionIds: removed.selectedVariantOptionIds ?? [],
           } }),
         });
-        const data = await res.json().catch(() => ({}));
+        const data = await res.json();
         if (signal?.aborted) throw signal.reason;
-        if (!res.ok || data?.ok !== true)
+        if (!res.ok || data?.ok !== true) {
+          refused = !res.ok && typeof data?.error === "string";
+          if (res.status >= 400 && res.status < 500) recount = false;
           throw new Error(data?.error || "Could not put that item back.");
+        }
         if (!stillReviewing()) return;
+        cartChangedDuringUndo.current = false;
         await load();
       }
+      if (anonymousEntry) notifyCartUpdated();
       if (!stillReviewing()) return;
-      notifyCartUpdated();
       clearCartSessionStorage();
       setSelectedRates({});
       setClientSecrets([]);
       setCurrentPaymentIndex(0);
       clearCompletedCheckoutSessions();
     } catch (e) {
-      if (!stillReviewing()) return;
-      if (e instanceof DOMException && e.name === "TimeoutError") {
+      if (!stillReviewing()) {
+        toast("Check your cart. We couldn’t confirm the restore.", "error");
+        return;
+      }
+      if (recount) {
         toast("We couldn’t confirm the restore. Check your cart before continuing.", "error");
+        cartChangedDuringUndo.current = false;
         await load();
       } else {
         toast((e as Error).message || "Could not put that item back.", "error");
       }
+      if (refused) return "refused" as const;
     } finally {
+      if (stillReviewing() && undoRequests.current.size === 1 && cartChangedDuringUndo.current) {
+        cartChangedDuringUndo.current = false;
+        await load("background");
+      }
       undoRequests.current.delete(removed.id);
       if (routeActiveRef.current && !undoRequests.current.size) setUndoBusy(false);
+      if (recount) notifyCartUpdated();
     }
   }
 
@@ -1812,15 +1885,39 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       const index = saved.findIndex((entry) => entry.lineKey === cartItemId);
       if (index >= 0) anonymousEntry = { item: saved[index], index };
     }
+    const revision = checkoutRevision;
     const offerUndo = (ok: boolean) => {
-      if (!ok || !removed) return;
+      if (!ok || !removed || checkoutRevision !== revision || crossTabStateRef.current.step !== "review") return;
+      let used = false;
       const id = toast("Removed from your cart", "info", {
         action: {
           label: "Undo",
-          onClick: () => void restoreRemovedItem(removed, anonymousEntry),
+          onClick: () => {
+            if (used) return;
+            used = true;
+            // A signed-in restore also sends the original viewer precondition.
+            // A guest restore is local, so confirm sign-out before writing away from Cart.
+            const cart = mountedCart;
+            if ((cart && cart.viewerId !== viewerId) || (!cart && anonymousEntry && !stillGuest())) {
+              toast("Your account changed. Check your cart before continuing.", "error");
+              return;
+            }
+            if (checkoutRevision !== revision) {
+              toast("Checkout has started. Return to Cart to make changes.", "info");
+              return;
+            }
+            const restore = cart?.restore ?? restoreRemovedItem;
+            const done = restore(removed, anonymousEntry).then(result => {
+              // Only an explicit refusal on the same review allows another click.
+              if (result === "refused" && routeActiveRef.current) used = false;
+            });
+            const request = { viewerId, done };
+            pendingRestores.add(request);
+            void request.done.finally(() => pendingRestores.delete(request));
+          },
         },
       });
-      setUndoToastIds((ids) => [...ids, id]);
+      if (routeActiveRef.current) setUndoToastIds((ids) => [...ids, id]);
     };
     const reduceMotion = window.matchMedia?.(
       "(prefers-reduced-motion: reduce)",
@@ -2823,6 +2920,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </button>
           )}
+          {undoBusy && <p role="status" className="mt-2 text-sm text-neutral-700">Putting it back…</p>}
           {reloadCart}
           </div>
           </div>
