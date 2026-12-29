@@ -64,12 +64,17 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
     }
   }
 
+  // Keep the current editor mounted. No listing ID or unsaved field travels with this link.
+  const settings = listing ? "/dashboard/seller?section=shipping&from=listing" : "/dashboard/seller?section=shipping";
+  const missingAddress = listing && shop && needsAttention && !checkoutShippingOrigin(shop);
+
   return (
     <p role="status" className={needsAttention
       ? "rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
       : "px-1 text-sm text-neutral-700"}>
       {message}{" "}
-      <Link className="underline" href="/dashboard/seller?section=shipping" target="_blank" rel="noopener noreferrer">
+      <Link className="underline" href={missingAddress ? `${settings}#ship-from` : settings}
+        prefetch={false} target="_blank" rel="noopener noreferrer">
         Review shipping and pickup (opens in a new tab)
       </Link>
     </p>

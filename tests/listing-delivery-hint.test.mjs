@@ -48,7 +48,7 @@ async function formHint(listing, params = {}) {
   return findHint(await page({ params: Promise.resolve({ id: "chair" }), searchParams: Promise.resolve(params) }));
 }
 
-async function hintFor(seller, listing, params) {
+async function hintFor(seller, listing, params, inspect) {
   const node = await formHint(listing, params);
   assert.ok(node, "ordinary listing form should check delivery");
   const reads = [];
@@ -65,7 +65,12 @@ async function hintFor(seller, listing, params) {
   assert.deepEqual(reads, [["shop", "owner"]]);
   if (!result) return "";
   const link = result.props.children.find(child => child?.props?.href);
-  assert.equal(link.props.href, "/dashboard/seller?section=shipping");
+  inspect?.(link.props);
+  const url = new URL(link.props.href, "https://example.test");
+  assert.equal(url.origin + url.pathname, "https://example.test/dashboard/seller");
+  assert.equal(url.search, listing ? "?section=shipping&from=listing" : "?section=shipping");
+  assert.equal(link.props.rel, "noopener noreferrer");
+  assert.equal(link.props.prefetch, false);
   assert.equal(link.props.target, "_blank");
   const html = renderToStaticMarkup(result);
   assert.doesNotMatch(html, /Private Street|77777|Sample|read error/);
@@ -233,4 +238,21 @@ test("a complete saved parcel with no delivery method directs the maker to the m
   const incomplete = await hintFor({ ...shop, defaultPkgHeightCm: null }, listing);
   assert.match(incomplete, /ship-from address and packed measurements/);
   assert.doesNotMatch(incomplete, /all four measurements/);
+});
+
+test("saved package links focus the missing address without sending draft or listing data", async () => {
+  const draft = { ...item, status: "DRAFT", title: "Walnut stool" };
+  for (const [shop, piece, params, hash] of [
+    [{ ...address, shipFromCity: null }, draft, { setup: "draft-package" }, "#ship-from"],
+    [{ ...address, shipFromLine1: "" }, item, {}, "#ship-from"],
+    [{ ...address, shipFromPostal: null, shippingFlatRateCents: 500 }, item, { setup: "packages" }, "#ship-from"],
+    [address, { ...item, packagedLengthCm: null }, {}, ""],
+    [null, item, {}, ""],
+    [new Error("read error"), item, {}, ""],
+    [{ ...address, shipFromCity: null }, undefined, {}, ""],
+  ]) {
+    let link;
+    await hintFor(shop, piece, params, props => { link = props; });
+    assert.equal(new URL(link.href, "https://example.test").hash, hash);
+  }
 });
