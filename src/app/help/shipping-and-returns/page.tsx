@@ -84,9 +84,9 @@ export default function ShippingAndReturnsHelpPage() {
 
         <h2>Returns</h2>
         <p>
-          Each shop sets its own return policy. You&apos;ll find it on the shop page under
-          &ldquo;Policies &amp; FAQ.&rdquo; Handmade and made-to-order pieces often can&apos;t be
-          returned, so check first if that matters to you.
+          Each shop sets its own return policy. Look for it under Shop policies on the listing
+          or Policies &amp; FAQ on the shop page. If you don’t see a return policy, ask the maker
+          before buying, especially for handmade or made-to-order pieces.
         </p>
         <p>
           If the piece arrived damaged or isn&apos;t as described, the return policy doesn&apos;t

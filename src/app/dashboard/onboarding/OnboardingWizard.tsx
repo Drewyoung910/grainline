@@ -503,8 +503,7 @@ export default function OnboardingWizard({
 
               <div>
                 <label className="block text-sm font-medium mb-1" htmlFor="returnPolicy">
-                  Return Policy{" "}
-                  <span className="text-neutral-500 font-normal">(optional)</span>
+                  Return policy
                 </label>
                 <textarea
                   id="returnPolicy"
@@ -515,8 +514,12 @@ export default function OnboardingWizard({
                   maxLength={2000}
                   rows={3}
                   className={inputClass}
-                  placeholder="e.g. All sales final. Contact me within 7 days for damaged items."
+                  aria-describedby="returnPolicy-hint"
                 />
+                <p id="returnPolicy-hint" className="mt-1 text-xs text-neutral-600">
+                  State whether you accept returns and under what conditions. For damage or a
+                  significant difference from the listing, direct buyers to Grainline’s Case process.
+                </p>
               </div>
 
               {/* Checkout needs a real delivery option, not just a policy note.

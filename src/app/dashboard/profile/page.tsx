@@ -621,8 +621,12 @@ export default async function ProfilePage({
               maxLength={SELLER_PROFILE_TEXT_LIMITS.policy}
               defaultValue={fullSeller.returnPolicy ?? ""}
               className={textareaClass}
-              placeholder="Describe your return / refund policy..."
+              aria-describedby="profile-return-policy-hint"
             />
+            <p id="profile-return-policy-hint" className="mt-1 text-xs text-neutral-600">
+              State whether you accept returns and under what conditions. For damage or a
+              significant difference from the listing, direct buyers to Grainline’s Case process.
+            </p>
           </div>
 
           <div>
