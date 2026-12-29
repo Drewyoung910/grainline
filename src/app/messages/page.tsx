@@ -122,7 +122,8 @@ async function MessagesInbox({
     <main className="lg:h-full">
       {/* Phones: the conversation list is the page. Desktop shows the same
           list in the messenger frame's left pane (ConversationRail). */}
-      <section className="mx-auto min-w-0 max-w-2xl px-4 pb-8 pt-5 sm:px-6 lg:hidden">
+      {/* WorkspaceShell already provides the phone gutter. */}
+      <section className={`mx-auto min-w-0 max-w-2xl pb-8 pt-5 sm:px-6 lg:hidden ${workspace ? "" : "px-4"}`}>
         <div className="pb-4">
           <div className="mb-4 flex items-center justify-between">
             <h1 className="font-display page-title">Messages</h1>
@@ -144,7 +145,7 @@ async function MessagesInbox({
             <>No matching conversations on this page.</>
           ) : q ? (
             <>
-              No results for “<span className="font-medium">{q}</span>”.
+              No results for “<span className="wrap-anywhere font-medium">{q}</span>”.
             </>
           ) : tab === "archived" ? (
             <>No archived conversations.</>

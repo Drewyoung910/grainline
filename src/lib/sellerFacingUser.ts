@@ -14,6 +14,7 @@ export function sellerFacingOrderBuyerLabel(
     buyer?: { deletedAt?: Date | string | null } | null;
   },
   fallback: string,
+  missingName?: string,
 ) {
   if (
     order.buyerDataPurgedAt
@@ -22,5 +23,6 @@ export function sellerFacingOrderBuyerLabel(
   ) {
     return fallback;
   }
+  if (missingName !== undefined && !order.buyerName?.trim()) return missingName;
   return order.buyerName ?? fallback;
 }

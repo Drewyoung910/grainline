@@ -300,7 +300,7 @@ export default async function SellerOrderDetailPage({
           {order.reviewNeeded && <Badge>Review needed</Badge>}
         </div>
         <div className="text-neutral-600 text-sm">
-          Buyer: {sellerFacingOrderBuyerLabel(order, "Deleted user")}
+          Buyer: {sellerFacingOrderBuyerLabel(order, "Deleted user", "Name unavailable")}
         </div>
       </header>
 
