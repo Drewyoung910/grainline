@@ -60,7 +60,7 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
       );
     case "open_dispute":
       return privateJson(
-        { error: "Resolve the open Stripe dispute before changing fulfillment." },
+        { error: "You can’t update shipping or pickup for this order. Contact support to check for a bank inquiry or dispute." },
         { status: HTTP_STATUS.CONFLICT },
       );
     case "seller_deauthorized":

@@ -26,7 +26,7 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
       );
     case "open_dispute":
       return privateJson(
-        { error: "Resolve the open Stripe dispute before confirming receipt." },
+        { error: "You can’t confirm receipt here. Contact support to check for a bank inquiry or dispute." },
         { status: HTTP_STATUS.CONFLICT },
       );
     case "unpaid":
