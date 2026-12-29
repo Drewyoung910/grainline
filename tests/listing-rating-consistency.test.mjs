@@ -6,6 +6,8 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as jsonLd from "../src/lib/json-ld.ts";
 import * as choices from "../src/lib/listingVariantSelection.ts";
 import * as fulfillment from "../src/lib/listingFulfillmentDays.ts";
+import * as shipping from "../src/lib/shippingQuoteState.ts";
+import * as variants from "../src/lib/listingVariants.ts";
 import * as money from "../src/lib/money.ts";
 import * as tagNames from "../src/lib/tags.ts";
 import * as tagFilter from "../src/lib/listingPublicCatalogFilter.ts";
@@ -18,11 +20,13 @@ function nodes(tree) {
   return tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 }
 
-async function renderRatings(piece, otherPieces = [], { listing, seller, checkout = false } = {}) {
+async function renderRatings(piece, otherPieces = [], { listing, seller, checkout = false, viewer = null, quote, held = false } = {}) {
   const shop = [...piece, ...otherPieces];
   const average = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const prisma = {
+    $queryRaw: quote,
     review: {
+      findFirst: () => null,
       aggregate: () => ({
         _avg: { ratingX2: piece.length ? average(piece) * 2 : null },
         _count: { _all: piece.length },
@@ -73,6 +77,22 @@ async function renderRatings(piece, otherPieces = [], { listing, seller, checkou
     "@/components/ListingPurchasePanel": { default: "panel" },
     "@/components/ReviewsSection": { default: "reviews" },
   };
+  if (quote) Object.assign(deps, {
+    "@clerk/nextjs/server": { auth: () => ({ userId: viewer && "clerk-id" }) },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: viewer, role: "USER", banned: false, deletedAt: null }) },
+    "@/lib/favoriteAccess": { ownerFavoriteListingIds: async () => new Set() },
+    "@/lib/checkoutSessionLock": { getCheckoutLock: async () => held ? { state: "ready" } : null, singleCheckoutLockKey: () => "lock" },
+    "@/lib/listingVariants": variants,
+    "@/lib/sellerShippingPrivateAccess": loadWithStubs("src/lib/sellerShippingPrivateAccess.ts", {
+      "@/lib/db": { prisma }, "./shippingQuoteState.ts": shipping,
+    }),
+    "@/lib/listingVisibility": {
+      canViewListingDetail: () => true,
+      isPublicListingDetail: loadWithStubs("src/lib/listingVisibility.ts", {
+        "@prisma/client": { ListingStatus: { ACTIVE: "ACTIVE", SOLD_OUT: "SOLD_OUT" } },
+      }).isPublicListingDetail,
+    },
+  });
   const Page = loadWithStubs("src/app/listing/[id]/page.tsx", deps).default;
   const tree = nodes(await Page({
     params: Promise.resolve({ id: urls.routeSegmentWithSlug("desk", "Desk", "listing") }),
@@ -86,6 +106,8 @@ async function renderRatings(piece, otherPieces = [], { listing, seller, checkou
   const product = tree.filter((node) => node.type === "script" && node.props.type === "application/ld+json")
     .map((node) => JSON.parse(node.props.dangerouslySetInnerHTML.__html)).find((data) => data["@type"] === "Product");
   return {
+    panelProps: tree.find(node => node.type === "panel").props,
+    product,
     guidance: tree.filter(node => node.type === "p")
       .map(node => React.Children.toArray(node.props.children).join("")).filter(text => text.includes("shipping availability")),
     shop: renderToStaticMarkup(shopRow ?? null),
@@ -285,4 +307,54 @@ test("a public listing explains where to check shipping without promising a rate
     { listing: { variantGroups: [wood, unavailable] } },
     { listing: { variantGroups: [wood, unavailable] }, seller: { allowLocalPickup: true } },
   ]) assert.deepEqual(await guide(changes), []);
+});
+
+test("listing shows only a signed-in buyer's primary one-piece shipping price", async () => {
+  const primary = { useCalculatedShipping: false, shippingFlatRateCents: 1275, freeShippingOverCents: null };
+  async function show(rows, { listing, seller, viewer = "buyer", checkout = true, calls = 1, held = false } = {}) {
+    const seen = [];
+    const quote = async (parts, ...args) => {
+      seen.push([parts.join("?").trim().replace(/\s+/g, " "), args]);
+      if (rows instanceof Error) throw rows;
+      return rows;
+    };
+    const { purchase, panelProps, guidance, product } = await renderRatings([], [], {
+      listing, seller: { chargesEnabled: true, stripeAccountSupported: true, acceptingNewOrders: true, ...seller },
+      viewer, checkout, quote, held,
+    });
+    assert.deepEqual(seen, calls ? [[
+      'SELECT "useCalculatedShipping", "shippingFlatRateCents", "freeShippingOverCents" FROM public.grainline_seller_shipping_quote_state( ?::text, ?::text, NULL::text, ?::text )',
+      ["buyer", "shop", "desk"],
+    ]] : []);
+    assert.doesNotMatch(JSON.stringify({ panelProps, product }) + purchase + guidance.join(""), /shipFrom|private-canary|shippingFlatRateCents|freeShippingOverCents|useCalculatedShipping/);
+    assert.doesNotMatch(JSON.stringify({ panelProps, product }) + purchase, /shipping for this item alone/);
+    return guidance.join("");
+  }
+  for (const [threshold, label] of [[null, "$12.75"], [20001, "$12.75"], [20000, "Free"], [19999, "Free"]]) {
+    const html = await show([{ ...primary, freeShippingOverCents: threshold, shipFromLine1: "private-canary" }]);
+    assert.ok(html.includes(label + " shipping for this item alone."));
+  }
+  assert.match(await show([{ ...primary, shippingFlatRateCents: 0 }]), /Free shipping for this item alone/);
+  assert.match(await show([primary], { seller: { allowLocalPickup: true } }), /\$12\.75 shipping for this item alone.*Local pickup is free when available/);
+  assert.match(await show([primary], { listing: { listingType: "MADE_TO_ORDER", stockQuantity: null } }), /\$12\.75 shipping/);
+  for (const rows of [[], [primary, primary], new Error("unavailable"),
+    [{ ...primary, useCalculatedShipping: true, shippingFlatRateCents: 0 }],
+    [{ ...primary, useCalculatedShipping: true, freeShippingOverCents: 10 }],
+    [{ ...primary, useCalculatedShipping: true }], [{ ...primary, shippingFlatRateCents: 0.5 }],
+    [{ ...primary, shippingFlatRateCents: 500001 }], [{ ...primary, freeShippingOverCents: -1 }],
+    [{ ...primary, useCalculatedShipping: null }], [{ ...primary, freeShippingOverCents: "1" }],
+    [{ ...primary, freeShippingOverCents: undefined }], [{ ...primary, shippingFlatRateCents: -1 }],
+    [{ ...primary, shippingFlatRateCents: null, freeShippingOverCents: 1 }],
+  ]) assert.equal(await show(rows), "Check shipping availability and cost at checkout. U.S. addresses only.");
+  assert.equal(await show([{ ...primary, shippingFlatRateCents: null }], { seller: { allowLocalPickup: true } }),
+    "Check shipping availability and cost at checkout. U.S. addresses only. Local pickup is free when available.");
+  for (const changes of [{ viewer: null }, { viewer: "maker" }, { checkout: false },
+    { seller: { acceptingNewOrders: false } }, { listing: { stockQuantity: 0 } },
+    { listing: { stockQuantity: 0 }, held: true }, { seller: { id: "different" } },
+    { listing: { isPrivate: true, reservedForUserId: "buyer" } }, { listing: { status: "SOLD_OUT" } },
+    { seller: { chargesEnabled: false } }, { seller: { stripeAccountSupported: false } },
+    { seller: { vacationMode: true } }, { seller: { ownerAccountActive: false } },
+    { listing: { currency: "cad" } }, { listing: { priceCents: 0 } },
+    { listing: { variantGroups: [{ id: "v", name: "Size", options: [{ id: "s", label: "Small", priceAdjustCents: 0, inStock: true }] }] } },
+  ]) assert.doesNotMatch(await show([primary], { ...changes, calls: 0 }), /shipping for this item alone/);
 });

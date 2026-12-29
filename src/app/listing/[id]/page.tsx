@@ -52,6 +52,8 @@ import {
 } from "@/lib/sellerProfileListingDetailAccess";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { stockNotificationAvailable } from "@/lib/stockNotificationState";
+import { listingPrimaryShippingCents } from "@/lib/sellerShippingPrivateAccess";
+import { validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { listingReadinessLabel } from "@/lib/listingFulfillmentDays";
 import { hasSoldOutRequiredOption } from "@/lib/listingVariantSelection";
 import { findOwnerStockNotification } from "@/lib/stockNotificationAccess";
@@ -287,6 +289,9 @@ export default async function ListingPage({
     listing.status === "SOLD_OUT" ||
     (listing.listingType === "IN_STOCK" && (listing.stockQuantity ?? 0) <= 0) ||
     hasSoldOutRequiredOption(listing.variantGroups);
+  const newCheckoutEnabled = marketplaceTransactionsEnabled();
+  const showShippingGuide = newCheckoutEnabled && !isPreview && isPublicListingDetail(listing)
+    && listing.currency?.toLowerCase() === DEFAULT_CURRENCY;
   const canSubscribeForStockNotification = stockNotificationAvailable({
     ...listing,
     publicListingDetail: isPublicListingDetail(listing),
@@ -307,6 +312,7 @@ export default async function ListingPage({
     favoriteRows,
     sellerFollowState,
     stockNotificationRow,
+    shippingCents,
   ] = await Promise.all([
     prisma.review.aggregate({
       where: visibleListingReviewWhere,
@@ -343,6 +349,14 @@ export default async function ListingPage({
     meId && canSubscribeForStockNotification
       ? findOwnerStockNotification(meId, listingId)
       : Promise.resolve(null),
+    // Use the displayed unit price only when no selection can change it.
+    meId && showShippingGuide && !viewerIsSeller && !isOutOfStock && listing.status === "ACTIVE"
+      && seller.id === listing.sellerId && seller.acceptingNewOrders && !listing.variantGroups.length
+      && !validateVariantUnitPriceCents(listing.priceCents)
+      ? listingPrimaryShippingCents({
+          buyerUserId: meId, sellerProfileId: seller.id, listingId: listing.id, itemCents: listing.priceCents,
+        }).catch(() => null)
+      : null,
   ]);
 
   const avgStarsRaw = ratingAgg._avg.ratingX2 ? ratingAgg._avg.ratingX2 / 2 : null;
@@ -408,7 +422,6 @@ export default async function ListingPage({
     listing.seller.chargesEnabled &&
     listing.seller.stripeAccountSupported &&
     listing.seller.acceptingNewOrders !== false;
-  const newCheckoutEnabled = marketplaceTransactionsEnabled();
 
   const processingLabel = isOutOfStock || listing.status === "SOLD" || listing.seller.acceptingNewOrders === false
     ? null
@@ -614,10 +627,11 @@ export default async function ListingPage({
             ratingCount={countReviews}
           />
 
-          {canBuy && newCheckoutEnabled && !checkoutHeldForViewer && !isPreview && isPublicListingDetail(listing)
-            && listing.currency?.toLowerCase() === DEFAULT_CURRENCY && (
+          {canBuy && !checkoutHeldForViewer && showShippingGuide && (
             <p className="text-sm text-neutral-600">
-              Check shipping availability and cost at checkout. U.S. addresses only.
+              {shippingCents === null
+                ? "Check shipping availability and cost at checkout. U.S. addresses only."
+                : `${shippingCents === 0 ? "Free" : formatCurrencyCents(shippingCents, listing.currency)} shipping for this item alone. Check shipping availability at checkout. U.S. addresses only.`}
               {listing.seller.allowLocalPickup && " Local pickup is free when available."}
             </p>
           )}
