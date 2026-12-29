@@ -1133,6 +1133,14 @@ function actionFixture() {
   let tree;
   const timers = [];
   let pending = false;
+  const document = { dispatchEvent(event) { events.push(event); }, body: {}, activeElement: {} };
+  const feedback = [];
+  const alert = {
+    style: {},
+    scrollIntoView() { feedback.push("scroll"); },
+    focus() { feedback.push("focus"); },
+    getBoundingClientRect() { return this.style.position ? { top: 642, bottom: 692 } : { top: 1000, bottom: 1050 }; },
+  };
   const ActionForm = load("src/components/ActionForm.tsx", {
     "next/navigation": {},
     react: { ...runtime.react, createContext: () => ({ Provider: "provider" }), useActionState: () => [result, () => {}, pending] },
@@ -1142,8 +1150,8 @@ function actionFixture() {
     "@/lib/formDraftChange": draftState,
   }, {
     HTMLInputElement: Input, HTMLSelectElement: Select, FormData: FormDataPort,
-    window: { setTimeout: (callback) => timers.push(callback) },
-    document: { dispatchEvent(event) { events.push(event); }, body: {}, activeElement: {} },
+    window: { innerHeight: 700, setTimeout: (callback) => timers.push(callback) },
+    HTMLTextAreaElement: class TextArea {}, document,
   }).default;
   function render(props = {}, notice) {
     runtime.begin();
@@ -1151,11 +1159,13 @@ function actionFixture() {
     nodes(tree).find((node) => node.type === "form").props.ref.current = form;
     const status = nodes(tree).find((node) => node.props?.role === "status");
     if (status?.props.ref) status.props.ref.current = notice;
+    const error = nodes(tree).find((node) => node.props?.role === "alert");
+    if (error) error.props.ref.current = alert;
     runtime.commit();
   }
   render();
   return {
-    form, city, title, revision, optedIn, events, toasts, render,
+    form, city, title, revision, optedIn, events, toasts, render, document, feedback, alert,
     get dirty() { return guard.isDirty(); },
     pending(value) { pending = value; render(); },
     busy(busy) { form.dispatchEvent(new CustomEvent("grainline:upload-busy", { detail: { id: "photo", busy } })); },
@@ -1228,6 +1238,85 @@ test("refused saves keep the latest signaled draft; a successful unchanged submi
   f.submit();
   f.complete({ ok: true });
   assert.equal(f.dirty, false);
+});
+
+function editWhileSaving() {
+  const f = actionFixture();
+  f.submit();
+  const selection = [];
+  const node = new EventTarget();
+  const field = f.title;
+  Object.assign(field, {
+    form: f.form, isConnected: true, value: "SmallA oak table",
+    selectionStart: 5, selectionEnd: 6, selectionDirection: "backward",
+    setSelectionRange(...args) { selection.push(args); },
+    addEventListener: node.addEventListener.bind(node),
+    removeEventListener: node.removeEventListener.bind(node),
+    blur() { node.dispatchEvent(new Event("blur")); },
+    getBoundingClientRect: () => ({ bottom: 50 }),
+    scrollIntoView(opts) { f.feedback.push(opts.block); },
+  });
+  f.document.activeElement = field;
+  f.edited();
+  f.form.dispatchEvent(new Event("reset"));
+  Object.assign(field, { value: "Same", selectionStart: 4, selectionEnd: 4 });
+  return { f, field, selection };
+}
+
+test("a late refusal keeps the new edit and selection visible while reporting the offscreen error", () => {
+  const { f, field, selection } = editWhileSaving();
+  f.complete({ ok: false, error: "Add a photo" });
+  assert.equal(field.value, "SmallA oak table");
+  assert.deepEqual(selection, [[5, 6, "backward"]]);
+  assert.deepEqual(f.feedback, []);
+  assert.deepEqual(f.toasts, []);
+  assert.equal(f.alert.style.position, "sticky");
+  field.blur();
+  assert.equal(f.alert.style.position, "");
+  assert.equal(f.dirty, true);
+  assert.equal(f.events[0].detail.values.title, field.value);
+});
+
+test("the current selection survives a successful save without replacing a newer revision", () => {
+  const { f, field, selection } = editWhileSaving();
+  f.revision.value = "r2";
+  f.complete({ ok: true });
+  assert.equal(field.value, "SmallA oak table");
+  assert.equal(f.revision.value, "r2");
+  assert.deepEqual(selection, [[5, 6, "backward"]]);
+  assert.deepEqual(f.toasts, ["Saved"]);
+  f.submit();
+  f.complete({ ok: false, error: "Retry" });
+  assert.deepEqual(selection, [[5, 6, "backward"]]);
+  assert.deepEqual(f.feedback, ["scroll"]);
+});
+
+test("a field too low to fit with the alert stays visible", () => {
+  const { f, field } = editWhileSaving();
+  field.getBoundingClientRect = () => ({ bottom: 682 });
+  f.complete({ ok: false, error: "Add a photo" });
+  assert.deepEqual(f.feedback, ["center"]);
+  assert.equal(f.alert.style.position, "sticky");
+});
+
+test("a visible inline error needs no second message while the maker types", () => {
+  const { f, selection } = editWhileSaving();
+  f.alert.getBoundingClientRect = () => ({ top: 40, bottom: 94 });
+  f.complete({ ok: false, error: "Add a photo" });
+  assert.deepEqual(f.feedback, []);
+  assert.deepEqual(f.toasts, []);
+  assert.deepEqual(selection, [[5, 6, "backward"]]);
+});
+
+test("a late response respects changed focus and the normal submit-button fallback", () => {
+  for (const dropped of [true, false]) {
+    const { f, selection } = editWhileSaving();
+    f.document.activeElement = dropped ? f.document.body : f.city;
+    f.complete({ ok: false, error: "Add a photo" });
+    assert.deepEqual(selection, []);
+    assert.deepEqual(f.feedback, dropped ? ["scroll", "focus"] : ["scroll"]);
+    assert.deepEqual(f.toasts, []);
+  }
 });
 
 test("workshop crops and uploads mark a draft only on a successful change", () => {
