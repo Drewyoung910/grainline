@@ -196,6 +196,7 @@ type ListingOwnerExportRow = {
   priceVersion: unknown;
   currency: unknown;
   status: unknown;
+  sellerRejectionReason: unknown;
   videoUrl: unknown;
   isPrivate: unknown;
   listingType: unknown;
@@ -230,6 +231,7 @@ export type ListingOwnerExportState = Readonly<{
   priceVersion: number;
   currency: string;
   status: ListingStatus;
+  rejectionReason?: string;
   videoUrl: string | null;
   isPrivate: boolean;
   listingType: ListingType;
@@ -1515,6 +1517,9 @@ function parseListingOwnerExportRow(row: ListingOwnerExportRow): ListingOwnerExp
     || row.currency.length !== 3
     || typeof row.status !== "string"
     || !LISTING_STATUSES.has(row.status)
+    || (row.sellerRejectionReason !== null && (
+      row.status !== "REJECTED" || !isTextWithinCodePointRange(row.sellerRejectionReason, 0, 1000)
+    ))
     || !nullableText(row.videoUrl)
     || typeof row.isPrivate !== "boolean"
     || typeof row.listingType !== "string"
@@ -1553,6 +1558,7 @@ function parseListingOwnerExportRow(row: ListingOwnerExportRow): ListingOwnerExp
     priceVersion: row.priceVersion,
     currency: row.currency,
     status: row.status as ListingStatus,
+    ...(row.sellerRejectionReason ? { rejectionReason: row.sellerRejectionReason } : {}),
     videoUrl: row.videoUrl,
     isPrivate: row.isPrivate,
     listingType: row.listingType as ListingType,
@@ -1591,12 +1597,21 @@ export function listingOwnerExportRows(userId: string) {
 
     for (;;) {
       const rows = await client.$queryRaw<ListingOwnerExportRow[]>`
-        SELECT *
+        SELECT page.*,
+               CASE WHEN page.status = 'REJECTED' THEN (
+                 SELECT detail."rejectionReason"
+                   FROM public.grainline_listing_owner_action_state(page.id) AS detail
+                  WHERE detail."listingId" = page.id
+                    AND detail.status = 'REJECTED'
+                    AND detail."archivedAt" IS NULL
+                    AND detail."rejectionReason" NOT LIKE 'Removed by Grainline staff.%'
+               ) END AS "sellerRejectionReason"
           FROM public.grainline_listing_owner_export_page(
             ${beforeCreatedAt}::timestamp,
             ${beforeListingId}::text,
             ${LISTING_OWNER_EXPORT_PAGE_LIMIT}::integer
-          )
+          ) AS page
+         ORDER BY page."createdAt" DESC, page.id DESC
       `;
       if (rows.length > LISTING_OWNER_EXPORT_PAGE_LIMIT) {
         throw new Error("Listing owner export authority exceeded its page limit");

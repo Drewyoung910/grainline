@@ -475,7 +475,7 @@ describe("payment and fulfillment side-effect observability", () => {
       "prisma/migrations/20260901130000_prepare_order_fulfillment_authority/migration.sql",
     );
 
-    assert.match(route, /Resolve the open Stripe dispute before changing fulfillment/);
+    assert.match(route, /case "open_dispute":[\s\S]*?Contact support to check for a bank inquiry or dispute/);
     assert.match(authority, /locked_order\."paymentRefundBlocked"/);
     assert.match(authority, /locked_order\."paymentOpenDisputeBlocked"/);
     assert.match(

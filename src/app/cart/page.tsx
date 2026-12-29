@@ -534,6 +534,7 @@ type CartReadFailure = "access" | "temporary" | "background";
 type RemovedGuestLine = { item: AnonymousCartItem; index: number } | null;
 let mountedCart: {
   viewerId: string | null;
+  channel: React.RefObject<BroadcastChannel | null>;
   restore: (item: CartItem, guest: RemovedGuestLine) => Promise<"refused" | void>;
 } | null = null;
 let checkoutRevision = 0;
@@ -716,7 +717,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   // Removing a toast cannot retire an Undo request that already started.
   // Multiple lines may have their own pending action.
   const undoRequests = React.useRef(new Set<string | symbol>());
-  const cartChangedDuringUndo = React.useRef(false);
+  const peerRefreshPending = React.useRef(false);
+  const cartChannelRef = React.useRef<BroadcastChannel | null>(null);
   const [undoBusy, setUndoBusy] = React.useState(false);
   // A toast from an earlier Cart can outlive its owner. Retire it even
   // if checkout starts in a different mount and the shopper navigates away.
@@ -1133,7 +1135,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       }
       setHeldCheckout(null);
       await load();
-      notifyCartUpdated();
+      notifyCartUpdated(cartChannelRef.current);
     } finally {
       setCancellingHeldCheckout(false);
     }
@@ -1197,7 +1199,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
   // History can reach an address step without pressing Continue. Return to
   // review before the address form mounts, leaving payment recovery alone.
-  const blockedAddressStep = (needsSignIn || cartReadFailure === "access")
+  const blockedAddressStep = (needsSignIn || cartReadFailure === "access"
+    || (retryableRead && !heldCheckout && clientSecrets.length === 0))
     && (step === "address" || step === "shipping") && !creatingSession;
   React.useEffect(() => {
     if (receipt) return;
@@ -1266,6 +1269,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
   async function load(mode: "refresh" | "background" | "restore" | "discard" = "refresh", retry?: AnonymousCartItem[]) {
     if (!routeActiveRef.current) return;
+    // A fresh read covers peer changes received before this request.
+    peerRefreshPending.current = false;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
     const requestId = loadRequestRef.current + 1;
@@ -1397,7 +1402,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         // A restore already sent may have committed even after this load
         // became obsolete. Notify counts, but don't overwrite the new page.
         if (mergeResult.mergedCount > 0 || mergeResult.rejectedCount > 0) {
-          notifyCartUpdated();
+          notifyCartUpdated(cartChannelRef.current);
         }
         if (isStale()) return;
         // Verification can itself fail. Keep only the uncertain lines from
@@ -1440,7 +1445,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       if (isStale()) return;
       const message = e instanceof DOMException && e.name === "TimeoutError"
         ? "The cart check timed out. Try again."
-        : (e as Error).message || "Failed to load cart";
+        : e instanceof TypeError
+          ? "We couldn’t load your cart. Check your connection and try again."
+          : (e as Error).message || "Failed to load cart";
       const remaining = pendingRestoreRef.current?.retry ?? retry;
       failure ??= "temporary";
       setError(remaining ? { ...pendingRestoreRef.current, message, retry: remaining } : message,
@@ -1466,9 +1473,15 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       busy: loading || undoBusy || removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0,
       load,
     };
+    // A busy tab may have read its snapshot before a later peer edit.
+    // Coalesce those notifications and reconcile once the draft is idle.
+    if (step !== "review") peerRefreshPending.current = false;
+    else if (peerRefreshPending.current && !crossTabStateRef.current.busy && !undoRequests.current.size) {
+      void crossTabStateRef.current.load("background");
+    }
   });
   React.useLayoutEffect(() => {
-    const cart = { viewerId, restore: restoreRemovedItem };
+    const cart = { viewerId, restore: restoreRemovedItem, channel: cartChannelRef };
     mountedCart = cart;
     return () => { if (mountedCart === cart) mountedCart = null; };
   });
@@ -1500,14 +1513,18 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   React.useEffect(() => {
     if (!("BroadcastChannel" in window)) return;
     const channel = new BroadcastChannel("grainline-cart");
+    cartChannelRef.current = channel;
     channel.onmessage = (event) => {
       if (event.data?.type !== "cart:updated") return;
       const current = crossTabStateRef.current;
       if (current.step !== "review") return;
-      if (undoRequests.current.size) cartChangedDuringUndo.current = true;
-      else if (!current.busy) void current.load("background");
+      if (current.busy || undoRequests.current.size) peerRefreshPending.current = true;
+      else void current.load("background");
     };
-    return () => channel.close();
+    return () => {
+      cartChannelRef.current = null;
+      channel.close();
+    };
   }, []);
 
   async function setQuantity(cartItemId: string, quantity: number, expectedQuantity: number) {
@@ -1521,7 +1538,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         return false;
       }
       setItems(cartItemsFromAnonymous(result.items));
-      notifyCartUpdated();
+      notifyCartUpdated(cartChannelRef.current);
       clearCartSessionStorage();
       setSelectedRates({});
       setClientSecrets([]);
@@ -1575,7 +1592,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         throw new Error(data?.error || "Failed to update cart");
       }
       await load();
-      notifyCartUpdated();
+      notifyCartUpdated(cartChannelRef.current);
       if (!routeActiveRef.current) return true;
       // Reset checkout state on cart change
       clearCartSessionStorage();
@@ -1586,7 +1603,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       return true;
     } catch (e) {
       if (updateSent && routeActiveRef.current) await load();
-      setError((e as Error).message, "cart");
+      setError(e instanceof TypeError
+        ? "We couldn’t confirm that change. Check your cart before trying again."
+        : (e as Error).message, "cart");
       return false;
     } finally {
       setPendingQuantities((current) => {
@@ -1613,6 +1632,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     }
     let recount = false;
     let refused = false;
+    let stockRefusal = false;
     try {
       if (anonymousEntry) {
         const current = readAnonymousCartItems();
@@ -1655,13 +1675,13 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         if (!res.ok || data?.ok !== true) {
           refused = !res.ok && typeof data?.error === "string";
           if (res.status >= 400 && res.status < 500) recount = false;
+          stockRefusal = res.status === 400 && Number.isSafeInteger(data?.addable);
           throw new Error(data?.error || "Could not put that item back.");
         }
         if (!stillReviewing()) return;
-        cartChangedDuringUndo.current = false;
         await load();
       }
-      if (anonymousEntry) notifyCartUpdated();
+      if (anonymousEntry) notifyCartUpdated(cartChannelRef.current);
       if (!stillReviewing()) return;
       clearCartSessionStorage();
       setSelectedRates({});
@@ -1670,25 +1690,34 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       clearCompletedCheckoutSessions();
     } catch (e) {
       if (!stillReviewing()) {
-        toast("Check your cart. We couldn’t confirm the restore.", "error");
+        // This toast can outlive the original buyer's page. Don't echo account details.
+        const message = recount
+          ? "Check your cart. We couldn’t confirm the restore."
+          : stockRefusal
+            ? "That quantity is no longer available. Check your cart."
+            : "We couldn’t put the item back. Check your cart.";
+        toast(message, "error");
         return;
       }
       if (recount) {
         toast("We couldn’t confirm the restore. Check your cart before continuing.", "error");
-        cartChangedDuringUndo.current = false;
         await load();
       } else {
         toast((e as Error).message || "Could not put that item back.", "error");
       }
       if (refused) return "refused" as const;
     } finally {
-      if (stillReviewing() && undoRequests.current.size === 1 && cartChangedDuringUndo.current) {
-        cartChangedDuringUndo.current = false;
+      if (stillReviewing() && undoRequests.current.size === 1 && peerRefreshPending.current) {
         await load("background");
       }
       undoRequests.current.delete(removed.id);
       if (routeActiveRef.current && !undoRequests.current.size) setUndoBusy(false);
-      if (recount) notifyCartUpdated();
+      if (recount) {
+        // A returning Cart for this buyer already waits for this write before
+        // reading. Notify the header and other tabs without echoing it back.
+        const receiver = mountedCart?.viewerId === viewerId ? mountedCart.channel.current : null;
+        notifyCartUpdated(cartChannelRef.current ?? receiver);
+      }
     }
   }
 
@@ -1747,7 +1776,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           throw new Error(data?.error || "Failed to refresh cart prices");
       }
       await load();
-      notifyCartUpdated();
+      notifyCartUpdated(cartChannelRef.current);
       clearCartSessionStorage();
       setSelectedRates({});
       setClientSecrets([]);
@@ -1805,6 +1834,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       <main className="mx-auto max-w-2xl space-y-4 p-4 sm:p-8">
         <p role="status">We’re still checking your cart. If you already paid, check your orders before paying again.</p>
         {separateOrdersLink}
+      </main>
+    );
+  }
+
+  if (loading && !hasLoadedCart && undoBusy) {
+    return (
+      <main className="mx-auto max-w-2xl p-4 sm:p-8">
+        <p role="status">Putting it back…</p>
       </main>
     );
   }
@@ -1903,7 +1940,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               return;
             }
             if (checkoutRevision !== revision) {
-              toast("Checkout has started. Return to Cart to make changes.", "info");
+              toast("Checkout has started. Review your cart before making changes.", "info");
               return;
             }
             const restore = cart?.restore ?? restoreRemovedItem;
@@ -2066,15 +2103,15 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   // Render seller item list (used in review and shipping steps)
   const sellerSections = groups.map((g) => (
     <section key={g.sellerId}>
-      <header className="flex items-center justify-between border-b border-neutral-200/70 pb-3">
-        <div className="text-sm text-neutral-700">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-neutral-200/70 pb-3">
+        <div className="min-w-0 wrap-anywhere text-sm text-neutral-700">
           <span className="text-neutral-500">Maker:</span>{" "}
           <span className="font-medium">{g.sellerName}</span>
         </div>
         {/* With one maker this is the order subtotal below, so show it only
               when the cart is split across makers. */}
         {groups.length > 1 && (
-          <div className="text-sm">
+          <div className="ml-auto text-sm">
             Subtotal:{" "}
             <RollingAmount
               cents={g.subtotalCents}
@@ -2905,14 +2942,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                 // Waits for a running save without dimming, so the button
                 // doesn't blink on every quantity press.
                 if (undoRequests.current.size) return;
-                if (cartBusy) return;
+                if (cartBusy || retryableRead) return;
                 setStep("address");
                 // A round trip through Cart is still the same checkout. Keep
                 // any unresolved rate choice until the destination is known.
                 if (rateReview?.cartMessage && cartError === rateReview.cartMessage) setError(null);
                 router.push("/cart?step=address", { scroll: false });
               }}
-              disabled={items.length === 0 || hasBlockingCartChange}
+              disabled={items.length === 0 || retryableRead || hasBlockingCartChange}
               aria-busy={cartBusy || undefined}
               className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
             >

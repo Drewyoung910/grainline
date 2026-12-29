@@ -1095,7 +1095,7 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
   globalThis.document = { querySelector: () => null };
   if (channel) {
     globalThis.window.BroadcastChannel = t.mock.method(globalThis, "BroadcastChannel", function () {
-      return channel;
+      return channel.connect?.() ?? channel;
     });
   }
   let h = hooks();
@@ -1156,7 +1156,7 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
     "next/navigation": { useRouter: () => router, useSearchParams: () => new URLSearchParams(query) },
     "@clerk/nextjs": { useUser: () => ({ isLoaded: true, user: guest ? null : { id: viewerId } }) },
     "@/components/Toast": { useToast: () => notices },
-    "@/lib/cartEvents": { notifyCartUpdated: () => recounts.push(true) },
+    "@/lib/cartEvents": channel?.events ?? { notifyCartUpdated: () => recounts.push(true) },
     "@/components/ShippingRateSelector": { default: "rate-picker" },
     "@/components/ShippingAddressForm": { default: "address-form" },
     "@/lib/anonymousCart": guest || saved ? browserCart : { readAnonymousCartItems: () => [] },
@@ -1688,11 +1688,12 @@ for (const failure of [503, 429, "offline"]) {
         .map(n => [n.props.children, n.props.prefetch]), [["View orders", false]]);
       assert.equal(f.panel(), undefined);
     };
-    assert.match(text(), /Cart read failed/);
+    const readError = failure === "offline" ? /Check your connection and try again/ : /Cart read failed/;
+    assert.match(text(), readError);
     checkReminder();
     f.button("Try again").onClick();
     await flush();
-    assert.doesNotMatch(text(), /Cart read failed/);
+    assert.doesNotMatch(text(), readError);
     checkReminder();
     assert.deepEqual(f.fetchMock.mock.calls.map(({ arguments: [url, init] }) => [init?.method ?? "GET", url]).sort(),
       [["GET", "/api/cart"], ["GET", "/api/cart"], ["GET", "/api/cart"], ["GET", "/api/cart/checkout/resume"]]);
@@ -3500,6 +3501,35 @@ for (const sellers of [[], ["a"]]) {
   });
 }
 
+test("peer edits arriving during a cart read trigger a single follow-up when review is idle", async t => {
+  const channel = { close() {} };
+  const f = await cartPayment(t, ["a", "b"], [], null, undefined, "buyer",
+    () => response({ clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null }), channel);
+  f.changeStep("");
+  f.view();
+  const reads = () => f.fetchMock.mock.calls.filter(call => call.arguments[0] === "/api/cart").length;
+  const initial = reads();
+  const pending = deferred();
+  f.fetchMock.mock.mockImplementationOnce(() => pending.promise);
+  const notify = () => channel.onmessage({ data: { type: "cart:updated" } });
+  notify();
+  f.view();
+  notify();
+  notify();
+  assert.equal(reads(), initial + 1);
+  f.fetchMock.mock.mockImplementationOnce(async () => response({ items: [] }));
+  pending.resolve(response({ items: [{ id: "stale", quantity: 1, priceCents: 100,
+    listing: { id: "stale", sellerId: "a", title: "Old tray", currency: "usd" } }] }));
+  await flush();
+  f.view();
+  await flush();
+  f.view();
+  assert.equal(reads(), initial + 2);
+  assert.doesNotMatch(f.view().map(cartAlertText).join(" "), /Old tray/);
+  assert.notEqual(f.button("Continue to address")?.disabled, false);
+  assert.equal(f.panel(), undefined);
+});
+
 function resumedShop() {
   return response({
     clientSecrets: [{ sellerId: "a", sellerName: "A", sessionId: "cs_a", secret: "cs_a_secret_mock" }],
@@ -3672,8 +3702,7 @@ for (const processing of [true, false]) {
   });
 }
 
-async function delayedUndo(t) {
-  const channel = { close() {} };
+async function delayedUndo(t, channel = { close() {} }) {
   const f = await cartPayment(t, ["a","b","c"], [], () => assert.fail("unexpected checkout"), undefined,
     "buyer", () => response({ clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null }), channel);
   f.changeStep("");
@@ -4010,6 +4039,7 @@ test("pending Undo started on Browse holds a returning Cart until the fresh read
   f.remount("address", "buyer", true);
   await flush();
   assert.equal(f.calls("/api/cart").length, reads);
+  assert.ok(f.view().some(n => n.props?.role === "status" && n.props.children === "Putting it back…"));
   assert.equal(f.view().some(n => n.type === "address-form"), false);
   f.add.resolve(response({ ok: true }));
   await flush();
@@ -4104,4 +4134,170 @@ test("pending Undo offered before Browse cannot write after a different Cart sta
   await flush();
   assert.equal(f.calls("/api/cart/add").length, 0);
   assert.match(f.toasts.at(-1)[0], /Checkout has started/);
+  assert.doesNotMatch(f.toasts.at(-1)[0], /Return to Cart/);
 });
+
+test("cart delivery refreshes once per local edit and still receives other tabs", async t => {
+  const events = await import("../src/lib/cartEvents.ts");
+  const peers = new Set(), deliveries = [];
+  // Real delivery is a later task, after the local edit has stopped being busy.
+  function connect() {
+    const sender = {
+      close() { peers.delete(sender); },
+      postMessage(data) {
+        for (const peer of peers) {
+          if (peer !== sender) deliveries.push(() => peer.onmessage?.({ data }));
+        }
+      },
+    };
+    peers.add(sender);
+    return sender;
+  }
+  const f = await delayedUndo(t, { events, connect });
+  const deliver = async () => {
+    f.view();
+    for (const send of deliveries.splice(0)) send();
+    await flush();
+    f.view();
+  };
+  const reads = () => f.calls("/api/cart").length;
+  const afterRemove = reads();
+  await deliver();
+  assert.equal(reads(), afterRemove, "no echo after removal");
+
+  let counts = 0;
+  const unsubscribe = events.subscribeCartUpdated(() => counts++);
+  f.start();
+  f.add.resolve(response({ ok: true }));
+  await flush();
+  await deliver();
+  assert.equal(reads(), afterRemove + 1, "one confirmed Undo read");
+  assert.equal(counts, 1, "header still learns of the change");
+  const otherTab = connect();
+  otherTab.postMessage({ type: "cart:updated" });
+  await deliver();
+  assert.equal(reads(), afterRemove + 2);
+  assert.equal(counts, 2);
+  otherTab.close();
+  unsubscribe();
+});
+
+for (const status of [400, 409, 503]) {
+  test("off-route restore distinguishes refusal from uncertainty " + status, async t => {
+    const f = await delayedUndo(t);
+    f.unmount();
+    f.start();
+    f.add.resolve(response(status === 400
+      ? { error: "Only 1 available.", addable: 1, lineInCart: 0, inCart: 0 }
+      : { error: "detail for a previous viewer" }, status));
+    await flush();
+    const message = f.toasts.at(-1)[0];
+    assert.match(message, status === 400 ? /stock|quantity/i : status === 409 ? /couldn.t put|wasn.t restored/i : /confirm the restore/);
+    assert.doesNotMatch(message, /previous viewer/);
+    f.undo.onClick();
+    assert.equal(f.calls("/api/cart/add").length, 1);
+  });
+}
+
+test("cart edit offline gives recovery guidance instead of raw fetch text", async t => {
+  const f = await delayedUndo(t);
+  f.fetchMock.mock.mockImplementationOnce(async () => { throw new TypeError("Failed to fetch"); });
+  f.view().find(n => n.type === "button" && n.props.children === "Remove").props.onClick();
+  await flush();
+  const alert = f.view().find(n => n.props?.role === "alert");
+  assert.doesNotMatch(String(alert?.props.children), /Failed to fetch/);
+  assert.match(String(alert?.props.children), /check your (cart|connection)/i);
+});
+
+test("a saved removal with a failed cart read cannot carry the old total to the address", async t => {
+  let removed = false;
+  const f = await cartPayment(t, ["a", "b", "c"], [], () => assert.fail("unexpected checkout"),
+    items => removed ? items.slice(1) : items, "buyer",
+    () => response({ clientSecrets: [], processingSessions: [], completedSessionIds: [], shippingAddress: null }));
+  f.changeStep("");
+  f.view().find(n => n.type === "address-form")?.props.onBack();
+  f.view();
+  window.matchMedia = () => ({ matches: true });
+  f.paths.length = 0;
+  const calls = url => f.fetchMock.mock.calls.filter(c => c.arguments[0] === url).length;
+  const lines = () => f.view().filter(n => n.type === "button" && n.props.children === "Remove");
+  assert.equal(lines().length, 3);
+  const write = deferred();
+  f.fetchMock.mock.mockImplementationOnce(() => write.promise);
+  lines()[0].props.onClick();
+  await flush();
+  assert.equal(calls("/api/cart/update"), 1);
+  const before = calls("/api/cart");
+  f.fetchMock.mock.mockImplementationOnce(async () => { throw new TypeError("Failed to fetch"); });
+  removed = true;
+  write.resolve(response({ ok: true }));
+  await flush();
+  assert.equal(calls("/api/cart"), before + 1);
+  assert.match(cartAlertText(f.view()[0]), /Check your connection/);
+  const next = f.button("Continue to address");
+  if (next && !next.disabled && !next["aria-disabled"]) next.onClick();
+  await flush();
+  const address = () => f.view().some(n => n.type === "address-form");
+  if (!address()) {
+    const retry = f.button("Try again") ?? f.button("Check cart again");
+    if (retry) {
+      retry.onClick();
+      await flush();
+    }
+    assert.equal(lines().length, 2);
+    const current = f.button("Continue to address");
+    assert.ok(current && !current.disabled && !current["aria-disabled"]);
+    current.onClick();
+    await flush();
+  }
+  assert.ok(address());
+  const text = cartAlertText(f.view()[0]);
+  assert.doesNotMatch(text, /3 items|\$3\.00/);
+  assert.match(text, /2 items/);
+  assert.match(text, /\$2\.00/);
+  assert.equal(calls("/api/cart/update"), 1);
+  assert.equal(calls("/api/cart/checkout-seller"), 0);
+});
+
+for (const peerEdit of [false, true]) {
+  test("returning during Undo reads once unless a peer changes the snapshot, edit = " + peerEdit, async t => {
+    const events = await import("../src/lib/cartEvents.ts");
+    const deliveries = [];
+    const peers = new Set();
+    const connect = () => {
+      const sender = {
+        close() { peers.delete(sender); },
+        postMessage(data) {
+          for (const peer of peers) {
+            if (peer !== sender) deliveries.push(() => peer.onmessage?.({ data }));
+          }
+        },
+      };
+      peers.add(sender);
+      return sender;
+    };
+    const f = await delayedUndo(t, { events, connect });
+    f.unmount();
+    f.start();
+    f.remount();
+    f.view();
+    deliveries.length = 0;
+    const held = deferred();
+    f.fetchMock.mock.mockImplementationOnce(() => held.promise);
+    const before = f.calls("/api/cart").length;
+    f.add.resolve(response({ ok: true }));
+    await flush();
+    f.view();
+    assert.equal(f.calls("/api/cart").length, before + 1);
+    if (peerEdit) connect().postMessage({ type: "cart:updated" });
+    for (const send of deliveries.splice(0)) send();
+    held.resolve(response({ items: [] }));
+    await flush();
+    f.view();
+    await flush();
+    f.view();
+    assert.equal(f.calls("/api/cart").length, before + (peerEdit ? 2 : 1));
+    assert.equal(f.calls("/api/cart/add").length, 1);
+    assert.equal(f.panel(), undefined);
+  });
+}

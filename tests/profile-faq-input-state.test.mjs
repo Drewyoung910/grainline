@@ -523,3 +523,17 @@ test("Save profile indicates progress until both the form and the action have se
   assert.equal(Boolean(button().disabled), false);
   assert.equal(button()["aria-busy"], undefined);
 });
+
+test("return policy has a persistent explanation that distinguishes damage from a normal return", async () => {
+  const fields = nodes((await fixture()).form);
+  const policy = fields.find(node => node.type === "textarea" && node.props.name === "returnPolicy");
+  assert.ok(policy);
+  const hintId = policy.props["aria-describedby"];
+  assert.ok(hintId);
+  const hint = fields.find(node => node.props.id === hintId);
+  assert.ok(hint);
+  assert.match(hint.props.children, /returns/i);
+  assert.match(hint.props.children, /damage/i);
+  assert.match(hint.props.children, /case/i);
+  assert.doesNotMatch(policy.props.placeholder ?? "", /\d+ days/i);
+});

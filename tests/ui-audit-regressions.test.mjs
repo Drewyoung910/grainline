@@ -236,7 +236,10 @@ describe("guards behind the browser checks", () => {
     const cart = source("src/app/cart/page.tsx");
     assert.match(cart, /madeToOrder \? 1 : shownQuantity - 1/);
     assert.match(cart, /shownQuantity >= stockLimit/);
-    assert.match(cart, /if \(cartBusy\) return;\s*setStep\("address"\)/);
+    assert.match(
+      cart,
+      /if \(undoRequests\.current\.size\) return;\s*if \(cartBusy \|\| retryableRead\) return;\s*setStep\("address"\)/,
+    );
   });
 
   it("can't discard a commission request that's already being sent", () => {
