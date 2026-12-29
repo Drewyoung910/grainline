@@ -48,7 +48,7 @@ async function formHint(listing, params = {}) {
   return findHint(await page({ params: Promise.resolve({ id: "chair" }), searchParams: Promise.resolve(params) }));
 }
 
-async function hintFor(seller, listing, params) {
+async function hintFor(seller, listing, params, inspect) {
   const node = await formHint(listing, params);
   assert.ok(node, "ordinary listing form should check delivery");
   const reads = [];
@@ -65,7 +65,12 @@ async function hintFor(seller, listing, params) {
   assert.deepEqual(reads, [["shop", "owner"]]);
   if (!result) return "";
   const link = result.props.children.find(child => child?.props?.href);
-  assert.equal(link.props.href, "/dashboard/seller?section=shipping");
+  inspect?.(link.props);
+  const url = new URL(link.props.href, "https://example.test");
+  assert.equal(url.origin + url.pathname, "https://example.test/dashboard/seller");
+  assert.equal(url.search, listing ? "?section=shipping&from=listing" : "?section=shipping");
+  assert.equal(link.props.rel, "noopener noreferrer");
+  assert.equal(link.props.prefetch, false);
   assert.equal(link.props.target, "_blank");
   const html = renderToStaticMarkup(result);
   assert.doesNotMatch(html, /Private Street|77777|Sample|read error/);
@@ -201,4 +206,53 @@ test("package review distinguishes missing, unusable, and defaultable fields", a
   assert.match(message, /Correct the packed width on this listing/);
   assert.match(message, /packed height for one item or set a shop default/);
   assert.match(message, /Correct the packed length or clear that field/);
+});
+
+test("a complete saved parcel with no delivery method directs the maker to the missing origin", async () => {
+  // One dimension comes from the shop, the other three from this listing.
+  const listing = { ...item, packagedHeightCm: null };
+  const shop = { ...address, defaultPkgHeightCm: 12, shipFromCity: " ", freeShippingOverCents: 1 };
+  const line = { listing, quantity: 1, priceCents: item.priceCents, priceVersion: item.priceVersion, variantKey: "" };
+  for (const [seller, available] of [[shop, false], [{ ...shop, shipFromCity: "Sample" }, true]]) {
+    for (const request of [
+      { mode: "single", listingId: listing.id, quantity: 1 },
+      { mode: "cart", sellerId: listing.sellerId },
+    ]) {
+      const result = await quote([line], request, { seller });
+      assert.equal(result.status, 200);
+      assert.equal(result.rates.length > 0, available);
+      assert.equal(result.calls.some(Array.isArray), available);
+    }
+    const html = await hintFor(seller, listing);
+    if (available) assert.equal(html, "");
+    else {
+      assert.match(html, /saved package has all four measurements/i);
+      assert.match(html, /complete your ship-from address/i);
+      assert.doesNotMatch(html, /enter the packed|set a shop default|and packed measurements/i);
+      assert.equal(html.match(/role="status"/g)?.length, 1);
+    }
+  }
+  for (const alternative of [{ allowLocalPickup: true }, { shippingFlatRateCents: 0 }]) {
+    assert.equal(await hintFor({ ...shop, ...alternative }, listing), "");
+  }
+  const incomplete = await hintFor({ ...shop, defaultPkgHeightCm: null }, listing);
+  assert.match(incomplete, /ship-from address and packed measurements/);
+  assert.doesNotMatch(incomplete, /all four measurements/);
+});
+
+test("saved package links focus the missing address without sending draft or listing data", async () => {
+  const draft = { ...item, status: "DRAFT", title: "Walnut stool" };
+  for (const [shop, piece, params, hash] of [
+    [{ ...address, shipFromCity: null }, draft, { setup: "draft-package" }, "#ship-from"],
+    [{ ...address, shipFromLine1: "" }, item, {}, "#ship-from"],
+    [{ ...address, shipFromPostal: null, shippingFlatRateCents: 500 }, item, { setup: "packages" }, "#ship-from"],
+    [address, { ...item, packagedLengthCm: null }, {}, ""],
+    [null, item, {}, ""],
+    [new Error("read error"), item, {}, ""],
+    [{ ...address, shipFromCity: null }, undefined, {}, ""],
+  ]) {
+    let link;
+    await hintFor(shop, piece, params, props => { link = props; });
+    assert.equal(new URL(link.href, "https://example.test").hash, hash);
+  }
 });

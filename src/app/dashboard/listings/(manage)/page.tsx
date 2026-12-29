@@ -26,6 +26,7 @@ import {
   workshopListingFilterCounts,
 } from "@/lib/workshopQueue";
 import { deleteListing, setStatus, withdrawListingReview } from "../actions";
+import ListingCsvDisclosure from "@/components/ListingCsvDisclosure";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -112,6 +113,8 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
           </>
         }
       />
+
+      {!reviewingPackages && <ListingCsvDisclosure key={me.id} />}
 
       {reviewingPackages && (
         <section className="rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm">

@@ -1,6 +1,8 @@
 // src/app/layout.tsx
 import "./globals.css";
 import Header from "@/components/Header";
+import SiteAnnouncement from "@/components/SiteAnnouncement";
+import { getSiteAnnouncement } from "@/lib/siteAnnouncement";
 import { Providers } from "@/components/Providers";
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
@@ -109,6 +111,7 @@ async function FooterCityLinks() {
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const announcement = getSiteAnnouncement();
   return (
     <html lang="en" className={`${geist.variable} ${newsreader.variable} bg-[#EFEAE0] lg:bg-[#F7F5F0]`}>
       <body className="min-h-[100dvh] flex flex-col bg-[#EFEAE0] text-neutral-900 lg:bg-[#F7F5F0]">
@@ -120,6 +123,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               SearchParamsListener, so it renders in the first HTML flush
               instead of appearing after paint and shifting the page. */}
           <Header />
+          {announcement && <SiteAnnouncement notice={announcement} />}
           <div id="main-content" tabIndex={-1} className="flex-1 bg-[#F7F5F0] outline-none">
             {children}
           </div>

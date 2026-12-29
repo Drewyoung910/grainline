@@ -23,6 +23,7 @@ type Props = {
   fulfillmentStatus: string;
   trackingNumber?: string | null;
   trackingCarrier?: string | null;
+  showCarrierInstructions?: boolean;
   refundedAt?: string | Date | null;
   refundAmountCents?: number | null;
   currency?: string | null;
@@ -294,6 +295,11 @@ export default function OrderTimeline(props: Props) {
             Track package
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
+          {props.showCarrierInstructions && (
+            <p className="mt-2 text-sm leading-relaxed text-neutral-600">
+              If available, add building access instructions directly on the carrier’s tracking page.
+            </p>
+          )}
         </div>
       )}
 

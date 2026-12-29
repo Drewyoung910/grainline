@@ -36,7 +36,7 @@ describe("seller shipping settings guardrails", () => {
     assert.match(sellerSettings, /used if the carrier quote provider is temporarily unavailable\./);
   });
 
-  async function settingsForm(saved) {
+  async function settingsForm(saved, params = {}) {
     const writes = [];
     const row = saved === undefined ? { defaultPkgLengthCm: 31.1, defaultPkgWidthCm: 94.3, defaultPkgHeightCm: 0.3, defaultPkgWeightGrams: 5557 } : saved;
     const owner = loadWithStubs("src/lib/ensureSeller.ts", {
@@ -66,13 +66,14 @@ describe("seller shipping settings guardrails", () => {
       },
       "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
     }).default;
-    const tree = await page({ searchParams: Promise.resolve({ section: "shipping" }) });
+    const tree = await page({ searchParams: Promise.resolve({ section: "shipping", ...params }) });
     const inputs = new Map();
-    const notices = [];
+    const notices = [], rendered = [];
     let action, expectedSellerId;
     function visit(node) {
       if (Array.isArray(node)) return node.forEach(visit);
       if (!node?.props) return;
+      rendered.push(node.props);
       if (node.props.name === "expectedSellerId") expectedSellerId = node.props.value;
       if (node.props.role === "status") notices.push(node.props.children);
       if (node.props.action) action = node.props.action;
@@ -80,8 +81,46 @@ describe("seller shipping settings guardrails", () => {
       visit(node.props.children);
     }
     visit(tree);
-    return { action, expectedSellerId, inputs, row, writes, notices };
+    return { action, expectedSellerId, inputs, row, writes, notices, rendered };
   }
+
+  it("shipping settings guide makers back to the original listing tab only after saving there", async () => {
+    const f = await settingsForm({ shipFromCity: null }, { from: "listing" });
+    const heading = f.rendered.find(p => p.id === "ship-from");
+    assert.equal(heading?.children, "Ship from address");
+    const form = f.rendered.find(p => p.action);
+    assert.equal(form.warnOnUnsavedChanges, true);
+    assert.equal(form.preserveOnError, true);
+    assert.match(form.successToast, /saved.*listing tab/i);
+    assert.ok(f.rendered.some(p => typeof p.children === "string" && /listing edits.*before refreshing/i.test(p.children)));
+    assert.equal(f.rendered.some(p => p.name === "from"), false);
+    const tabs = f.rendered.find(p => p.label === "Shop settings section").options;
+    assert.equal(tabs.length, 3);
+    for (const tab of tabs) assert.equal(tab.href, `/dashboard/seller?section=${tab.value}&from=listing`);
+    const data = new FormData();
+    for (const [name, value] of Object.entries({
+      expectedSellerId: f.expectedSellerId, useCalculatedShipping: "on", shipFromLine1: "5 Mill Street",
+      shipFromCity: "Austin", shipFromState: "TX", shipFromPostal: "78701", shipFromCountry: "US",
+    })) data.set(name, value);
+    data.set("shippingFlatRate", "invalid");
+    assert.equal((await f.action(null, data)).ok, false);
+    assert.equal(f.writes.length, 0);
+    data.delete("shippingFlatRate");
+    assert.deepEqual(await f.action(null, data), { ok: true });
+    assert.equal(f.writes.length, 1);
+    assert.ok(checkoutShippingOrigin(f.writes[0]));
+    assert.equal(f.writes[0].shippingFlatRateCents, null);
+    assert.equal(f.writes[0].allowLocalPickup, false);
+    assert.deepEqual((await settingsForm(f.writes[0], { from: "listing" })).notices, []);
+  });
+
+  it("ordinary settings and ambiguous origins never claim a listing tab is open", async () => {
+    for (const from of [undefined, "setup", "listing?next=/elsewhere", ["listing", "setup"]]) {
+      const f = await settingsForm({}, { from });
+      assert.equal(f.rendered.find(p => p.action).successToast, undefined);
+      assert.equal(f.rendered.some(p => typeof p.children === "string" && /listing tab/i.test(p.children)), false);
+    }
+  });
 
   it("warns after the last pickup or flat rate is removed without blocking the save", async () => {
     for (const saved of [{ allowLocalPickup: true }, { shippingFlatRateCents: 0 }]) {
