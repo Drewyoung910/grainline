@@ -102,6 +102,7 @@ describe("Order participant read state", () => {
       items: [summaryItem],
     }], 5);
     assert.equal(seller.rows[0].items.length, 1);
+    assert.equal("buyerEmail" in seller.rows[0], false);
 
     const emptyLegacyOrder = buyerOrderSummaryPageFromRows([{
       ...buyerRow,
