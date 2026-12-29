@@ -10,7 +10,9 @@ import { readCasePosture } from "./pending-order-case-posture.mjs";
 
 export async function readCaseSnapshot(client, sources) {
   const ledger = await readCaseLedger(client, sources);
+  console.info("Case migration history verified.");
   const posture = await readCasePosture(client, ledger.state);
+  console.info("Case function and permissions verified.");
   return { ...ledger, posture };
 }
 
@@ -35,6 +37,7 @@ async function inspect(stage) {
   assert.match(runId, /^[1-9][0-9]*$/u);
   const file = name => join(process.env.RUNNER_TEMP, "pending-order-case-" + name + ".json");
   await runProductionMigrationPreflight(config);
+  console.info("Case release and database preflight passed.");
   const client = new pg.Client({
     connectionString: config.directUrl,
     ...postgresChannelBindingClientOptions(new URL(config.directUrl)),
@@ -48,6 +51,7 @@ async function inspect(stage) {
     const { rows } = await client.query("SELECT current_user AS actor, session_user AS login," +
       " current_database() AS db, current_setting('server_version_num')::int / 10000 AS major");
     assert.deepEqual(rows, [{ actor: "neondb_owner", login: "neondb_owner", db: "neondb", major: 17 }]);
+    console.info("Case database session verified.");
     const snapshot = await readCaseSnapshot(client, sources);
     await client.query("COMMIT");
     const receipt = { ...snapshot, release: config.releaseCommit, runId, target: TARGET, manifest: MANIFEST };

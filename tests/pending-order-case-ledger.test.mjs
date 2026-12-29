@@ -21,14 +21,32 @@ function attempt(name, index) {
   return {
     id: "attempt-" + index, migration_name: name, checksum: name === may ? original : sources.get(name),
     started_us: String(start), finished_us: String(start + 1n),
-    finished_at: new Date(Number((start + 1n) / 1000n)), rolled_back_at: null, applied_steps_count: 1,
+    finished_at: new Date(Number((start + 1n) / 1000n)), rolled_back_at: null, rolled_back_us: null, applied_steps_count: 1,
   };
 }
 const names = [...sources.keys()].filter(name => ![...HELD, stock, privacy, TARGET].includes(name));
 const pending = [...names, stock, privacy].map(attempt);
 const applied = [...pending, attempt(TARGET, pending.length)];
 const change = (rows, name, fields) => rows.map(row => row.migration_name === name ? { ...row, ...fields } : row);
-const inspect = (rows, files = sources) => readCaseLedger({ query: async sql => {
+const listing = "20260423_add_listing_variants";
+const alias = "20260423000000_add_listing_variants";
+const upload = "20260801194000_enable_direct_upload_rls";
+const emailIndex = "20261002160000_add_user_email_suppression_key_index";
+const history = [
+  [alias, sources.get(listing)],
+  [upload, "41c2099157737e7457997d5ad71932671f5813dcbb436b699671b8af29458ffb"],
+  [emailIndex, "a28a86aeec3084e4a41341d415fd1fd98446d32939f0fe55d0e53d5e27d8dece"],
+].map(([migration_name, checksum], index) => {
+  const start = base - 100n + BigInt(index) * 5n;
+  return {
+    id: "rollback-" + index, migration_name, checksum, started_us: String(start),
+    finished_at: null, finished_us: null, rolled_back_at: new Date(Number(start / 1000n)),
+    rolled_back_us: String(start + 3n), applied_steps_count: 0,
+  };
+});
+
+const inspect = (rows, files = sources) => inspectAll([...rows, ...history], files);
+const inspectAll = (rows, files = sources) => readCaseLedger({ query: async sql => {
   assert.match(sql, /^\s*SELECT\b[^;]+FROM public\._prisma_migrations\s*$/iu);
   assert.doesNotMatch(sql, /\b(?:WHERE|DISTINCT|LIMIT|GROUP BY)\b/iu);
   return { rows };
@@ -117,4 +135,43 @@ test("no missing, duplicate, held or unresolved attempt can be hidden by row cou
     }
   }
   await assert.rejects(inspect(pending.slice(0, -1)), /Incomplete/);
+});
+
+test("the three reviewed rollbacks are required, order independent and retained in peer history", async () => {
+  assert.equal(sources.get(listing), "a54d0d3371a6149a683719963466305b449a6206ef8ddb4d5dc7eb0db1bb5d5e");
+  assert.equal(sources.get(upload), "1bceed7a5076f15ae5c9c46a89bbaecdf583953f7a1ff80b26a8b0e7c21157c4");
+  assert.equal(sources.get(emailIndex), "3f2e6061e1de1a6f6c92645979a686ec4d3ee36409dc4499c2c62c90dafe1cf8");
+  for (const rows of [pending, applied]) {
+    const snapshot = await inspect(rows);
+    assert.equal(snapshot.applied, rows.length);
+    assert.deepEqual(await inspectAll([...history, ...rows].toReversed()), snapshot);
+    assert.deepEqual(await inspectAll([...history, ...rows]), snapshot);
+    await assert.rejects(inspectAll(rows));
+    for (const prior of history) {
+      const rest = history.filter(r => r !== prior);
+      const withPrior = fields => inspectAll([...rest, { ...prior, ...fields }, ...rows]);
+      const canonical = prior.migration_name === alias ? listing : prior.migration_name;
+      await assert.rejects(inspectAll([...rest, ...rows]));
+      await assert.rejects(inspect(rows.filter(r => r.migration_name !== canonical)));
+      await assert.rejects(inspect([...rows, { ...prior, id: "extra-rollback" }]));
+      for (const fields of [
+        { migration_name: "unknown" }, { migration_name: TARGET }, { migration_name: HELD[0] },
+        { checksum: "0".repeat(64) }, { id: rows[0].id }, { id: rest[0].id }, { id: "" },
+        { applied_steps_count: 1 }, { applied_steps_count: "0" },
+        { finished_at: new Date(1) }, { finished_us: prior.rolled_back_us },
+        { rolled_back_at: null }, { rolled_back_at: new Date(NaN) }, { rolled_back_us: null },
+        { rolled_back_us: Number(base) }, { rolled_back_us: "1.5" }, { rolled_back_us: "1" },
+        { rolled_back_us: rows.find(r => r.migration_name === stock).started_us },
+      ]) await assert.rejects(withPrior(fields));
+      if (prior.migration_name !== alias) {
+        await assert.rejects(withPrior({ checksum: sources.get(canonical) }));
+        const corrected = rows.find(r => r.migration_name === canonical);
+        await assert.rejects(withPrior({ rolled_back_us: String(BigInt(corrected.started_us) + 1n) }));
+      }
+      for (const fields of [{ id: "replaced" }, { started_us: String(BigInt(prior.started_us) + 1n) },
+        { rolled_back_us: String(BigInt(prior.rolled_back_us) - 1n) }]) {
+        assert.notEqual((await withPrior(fields)).peerHistory, snapshot.peerHistory);
+      }
+    }
+  }
 });
