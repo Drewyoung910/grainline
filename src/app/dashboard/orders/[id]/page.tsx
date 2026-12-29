@@ -500,6 +500,15 @@ export default async function BuyerOrderDetailPage({
           <div className="text-sm font-semibold">{fmtMoney(total, currency)}</div>
         </div>
 
+        {(status === "DELIVERED" || status === "PICKED_UP") && paymentState === "PAID"
+          && !order.reviewNeeded && !activeCase && historicalItems.some(item => item.listingLinkAvailable) && (
+          <p className="px-4 pt-3 text-sm text-neutral-600 print:hidden">
+            Buying again? Open a linked title to check availability and the current price.
+            Choose options again and confirm any custom work with the maker.
+            {(order.giftNote || order.giftWrapping) && " Gift details won’t carry over."}
+          </p>
+        )}
+
         <ul className="divide-y divide-neutral-100">
           {historicalItems.map((it) => {
             const img = it.snapshot.imageUrls[0];
@@ -513,13 +522,15 @@ export default async function BuyerOrderDetailPage({
                   <div className="h-16 w-16 rounded bg-neutral-100" />
                 )}
                 <div className="min-w-0 flex-1 wrap-anywhere">
+                  {/* A new page starts with fresh choices. Leave the receipt URL and old title behind. */}
                   {it.listingLinkAvailable ? (
-                    <Link
-                      href={publicListingPath(it.listingId, it.snapshot.title)}
-                      className="block text-sm font-medium hover:underline"
+                    <a
+                      href={publicListingPath(it.listingId)}
+                      referrerPolicy="no-referrer"
+                      className="block text-sm font-medium underline underline-offset-2"
                     >
                       {it.snapshot.title}
-                    </Link>
+                    </a>
                   ) : (
                     <span className="block text-sm font-medium text-neutral-500">
                       {it.snapshot.title}

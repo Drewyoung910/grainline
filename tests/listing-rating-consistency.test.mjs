@@ -389,6 +389,18 @@ test("before Buy now, the preparation window stays separate from transit and pic
   assert.doesNotMatch(disabled.purchase, /transit estimate/);
 });
 
+test("long option group names wrap in both the heading and the missing-choice reminder", () => {
+  const Select = loadWithStubs("src/components/VariantSelector.tsx", { "@/lib/money": money }).default;
+  const name = "W".repeat(50);
+  const html = renderToStaticMarkup(React.createElement(Select, {
+    groups: [{ id: "wood", name, options: [{ id: "oak", label: "Oak", inStock: true, priceAdjustCents: 0 }] }],
+    selected: {}, onSelectionChange() {}, blockedAttemptCount: 1,
+  }));
+  assert.match(html, /^<div class="[^"]*\[overflow-wrap:anywhere\]/);
+  assert.ok(html.includes(name));
+  assert.ok(html.includes(`Choose a ${name.toLowerCase()} to continue`));
+});
+
 test("only complete, still available selections show timing in the purchase panel", async () => {
   const group = (id, inStock = true) => ({ id, name: id, options: [
     { id: id + "1", label: "First", inStock, priceAdjustCents: 50 },

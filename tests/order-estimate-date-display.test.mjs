@@ -141,7 +141,10 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "@/lib/caseCreateState": caseWindow, "@/lib/fulfillmentLabels": fulfillment,
     "@/lib/sellerFacingUser": sellerFacing, "@/lib/money": money,
     "@/lib/deliveryEstimate": estimateModule,
-    "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
+    "@/lib/publicPaths": { publicListingPath: (id, ...extra) => {
+      if (kind === "buyer") assert.deepEqual(extra, []);
+      return `/listing/${id}`;
+    } },
     "@/components/LocalDate": { default: LocalDate },
     "@/components/OrderTimeline": { default: Timeline },
     "@/components/LabelSection": loadWithStubs(source("src/components/LabelSection.tsx"), {
@@ -489,6 +492,30 @@ test("a delisted piece keeps the buyer’s locked review and maker reply readabl
   assert.match(html, /Thank you for choosing maple!/);
   assert.match(html, /href="\/account\/reviews\?review=mine"/);
   assert.doesNotMatch(html, /Edit your review|href="\/listing\/listing/);
+});
+
+test("completed buyer receipts explain a fresh choice without copying old options or gifts", async () => {
+  const receipt = order({ fulfillmentStatus: "DELIVERED", giftNote: "Original gift", giftWrapping: true });
+  const { html } = await detail("buyer", receipt);
+  assert.match(html, /Buying again.*current price.*Choose options again.*Gift details won’t carry over/);
+  const links = [...html.matchAll(/<a href="(\/listing\/[^"]+)"([^>]*)>/gi)];
+  assert.equal(links.length, 1);
+  assert.equal(links[0][1], "/listing/listing");
+  assert.match(links[0][2], /referrerpolicy="no-referrer"/i);
+  assert.match(links[0][2], /\bunderline\b/);
+  assert.match(html, /Original gift/);
+  const pickup = order({ fulfillmentStatus: "PICKED_UP", fulfillmentMethod: "PICKUP" });
+  const ordinary = (await detail("buyer", pickup)).html;
+  assert.match(ordinary, /Buying again/);
+  assert.doesNotMatch(ordinary, /Gift details won’t carry over/);
+  assert.doesNotMatch(await reviewDetail(), /Buying again/);
+  for (const changes of [
+    { fulfillmentStatus: "PENDING" }, { reviewNeeded: true }, { paidAt: null },
+    { sellerRefundState: "PROCESSING" },
+  ]) {
+    const result = await detail("buyer", { ...receipt, ...changes });
+    assert.doesNotMatch(result.html, /Buying again/);
+  }
 });
 
 test("the reply timestamp alone locks the buyer editor even if the reply text is unavailable", async () => {

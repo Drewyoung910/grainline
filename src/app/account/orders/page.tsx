@@ -186,13 +186,14 @@ export default async function AccountOrdersPage({
                           <div className="h-12 w-12 shrink-0 rounded-lg bg-neutral-100" />
                         )}
                         <div className="flex-1 min-w-0">
-                          <Link
-                            href={publicListingPath(item.listingId, item.title)}
+                          <a
+                            href={publicListingPath(item.listingId)}
+                            referrerPolicy="no-referrer"
                             className="block wrap-anywhere text-sm font-medium"
                           >
                             <span className="underline underline-offset-2">{item.title}</span>{" "}
                             <span className="block text-xs font-normal text-neutral-600">{item.sellerName}</span>
-                          </Link>
+                          </a>
                           <p className="text-xs text-neutral-500 mt-0.5">
                             Qty {item.quantity} ·{" "}
                             {formatCurrencyCents(item.priceCents, order.currency)} each
