@@ -14,7 +14,7 @@ function nodes(node) {
   return [node, ...nodes(node.props?.children)];
 }
 
-function wizard(t, { ready = false, step = 2, state = null } = {}) {
+function wizard(t, { ready = false, step = 2, state = null, saved = {} } = {}) {
   const { FormData, HTMLButtonElement } = globalThis;
   t.after(() => Object.assign(globalThis, { FormData, HTMLButtonElement }));
   class Button {}
@@ -28,7 +28,7 @@ function wizard(t, { ready = false, step = 2, state = null } = {}) {
     react: {
       useSyncExternalStore: (_, snapshot) => snapshot(),
       useEffect() {},
-      useRef: current => ({ current }),
+      useRef(current) { return slots[i++] ??= { current }; },
       useState(initial) {
         const j = i++;
         if (!(j in slots)) slots[j] = initial;
@@ -38,6 +38,11 @@ function wizard(t, { ready = false, step = 2, state = null } = {}) {
     "next/navigation": { useRouter: () => ({ push: path => events.push(path) }) },
     "@/lib/usStates": states,
     "./actions": {
+      saveStep1: async (_, sellerId) => { events.push(["profile save", sellerId]); return { ok: true }; },
+      advanceStep: async (step, sellerId) => {
+        events.push([step === 2 ? "profile skip" : "skip shop", sellerId]);
+        return { ok: true };
+      },
       saveStep2: (data, sellerId) => {
         events.push([sellerId, data.get("returnPolicy"), data.get("shippingPolicy")]);
         return new Promise((ok, fail) => { resolve = ok; reject = fail; });
@@ -46,7 +51,7 @@ function wizard(t, { ready = false, step = 2, state = null } = {}) {
   }).default;
   const view = () => {
     i = 0;
-    const tree = nodes(Wizard({ sellerId: "shop", initialStep: step, deliveryReady: ready, listingCount: 0, state }));
+    const tree = nodes(Wizard({ sellerId: "shop", initialStep: step, deliveryReady: ready, listingCount: 0, state, ...saved }));
     return {
       tree, form: tree.find(n => n.type === "form"),
       delivery: tree.find(n => n.props.value === "shipping" || n.props.href?.includes("section=shipping")),
@@ -68,6 +73,226 @@ function wizard(t, { ready = false, step = 2, state = null } = {}) {
     },
   };
 }
+
+for (const via of ["profile save", "profile skip"]) {
+  test(`shop Back restores only unsaved edits after ${via}`, async t => {
+    const saved = { city: "Austin", yearsInBusiness: 9, returnPolicy: "Saved", acceptsCustomOrders: true };
+    const f = wizard(t, { state: "N.Y.", saved });
+    const current = f.view();
+    const fields = { city: "Ithaca", state: "NY", yearsInBusiness: "0", returnPolicy: "", shippingPolicy: "Ship\non Fridays" };
+    mountShop(current, fields);
+    current.tree.find(n => n.props.children === "← Back").props.onClick();
+    assert.deepEqual(f.events, []);
+    const profile = f.view();
+    assert.equal(profile.tree.some(n => n.props.name === "city"), false);
+    if (via === "profile save") {
+      await profile.form.props.onSubmit({ preventDefault() {}, currentTarget: { displayName: "My shop" } });
+    } else {
+      await profile.tree.find(n => n.props.children === "Skip for now").props.onClick();
+    }
+    assert.deepEqual(f.events, [[via, "shop"]]);
+    const returned = f.view();
+    const field = name => returned.tree.find(n => n.props.name === name).props;
+    for (const [name, value] of Object.entries(fields)) assert.equal(field(name).defaultValue, value, name);
+    assert.equal(field("acceptsCustomOrders").defaultChecked, false);
+    if (via === "profile save") {
+      const done = returned.form.props.onSubmit({ preventDefault() {}, currentTarget: fields, nativeEvent: {} });
+      Object.assign(saved, fields, { yearsInBusiness: 0, acceptsCustomOrders: false });
+      f.resolve({ ok: true });
+      await done;
+      assert.deepEqual(f.events[1], ["shop", "", fields.shippingPolicy]);
+    } else {
+      await returned.tree.find(n => n.props.children === "Skip for now").props.onClick();
+      assert.equal(f.events.length, 2);
+      assert.deepEqual(f.events[1], ["skip shop", "shop"]);
+    }
+    f.view().tree.find(n => n.props.children === "← Back").props.onClick();
+    assert.equal(f.view().tree.find(n => n.props.name === "city").props.defaultValue, saved.city);
+  });
+}
+
+test("returning from Profile uses newer shop details after a refresh", async t => {
+  const saved = { city: "Austin" };
+  const f = wizard(t, { state: "Texas", saved });
+  const shop = f.view();
+  mountShop(shop, { city: "Ithaca", state: "NY", acceptsCustomOrders: "on" });
+  shop.tree.find(n => n.props.children === "← Back").props.onClick();
+  saved.city = "Dallas";
+  await f.view().tree.find(n => n.props.children === "Skip for now").props.onClick();
+  assert.equal(f.view().tree.find(n => n.props.name === "city").props.defaultValue, "Dallas");
+  assert.equal(f.view().tree.find(n => n.props.name === "state").props.defaultValue, "NY");
+  const alert = f.view().tree.find(n => n.props.role === "alert");
+  assert.match(renderToStaticMarkup(alert), /Ithaca/);
+  assert.equal(f.view().tree.find(n => n.props.name === "acceptsCustomOrders").props.defaultChecked, true);
+});
+
+test("a refused shop policy can be corrected after Back without sending it to Profile", async t => {
+  const f = wizard(t, { state: "N.Y.", saved: { acceptsCustomOrders: false } });
+  const pending = f.submit(false);
+  f.resolve({ ok: false, error: "Shorten the policy." });
+  await pending;
+  const shop = f.view();
+  assert.ok(shop.tree.some(n => n.props.role === "alert"));
+  mountShop(shop, {
+    state: "N.Y.", shippingPolicy: "Ships Monday", returnPolicy: "Ask", acceptsCustomOrders: "on",
+  });
+  shop.tree.find(n => n.props.children === "← Back").props.onClick();
+  const profile = f.view();
+  assert.equal(profile.tree.some(n => n.props.role === "alert"), false);
+  await profile.tree.find(n => n.props.children === "Skip for now").props.onClick();
+  const field = name => f.view().tree.find(n => n.props.name === name).props;
+  assert.equal(field("state").defaultValue, "N.Y.");
+  assert.equal(field("returnPolicy").defaultValue, "Ask");
+  assert.equal(field("acceptsCustomOrders").defaultChecked, true);
+  assert.deepEqual(f.events, [["shop", "Ask first", "Ships Monday"], ["profile skip", "shop"]]);
+});
+
+function mountShop(view, values) {
+  const ref = view.form.props.ref;
+  if (typeof ref === "function") ref(values);
+  else if (ref) ref.current = values;
+}
+
+for (const when of ["on Shop", "on Profile"]) {
+  test(`shop refresh ${when} combines untouched saved fields with local edits`, async t => {
+    const saved = { city: "Austin", state: "Texas", shippingPolicy: "Friday", returnPolicy: "Ask", acceptsCustomOrders: true };
+    const f = wizard(t, { saved });
+    const form = { city: "Austin", state: "TX", yearsInBusiness: "0", returnPolicy: "", shippingPolicy: "Friday" };
+    let shop = f.view();
+    mountShop(shop, form);
+    const refresh = () => Object.assign(saved, { city: "Dallas", state: "Ohio", shippingPolicy: "Monday" });
+    if (when === "on Shop") {
+      refresh();
+      shop = f.view();
+      mountShop(shop, form);
+    }
+    shop.tree.find(n => n.props.children === "← Back").props.onClick();
+    if (when === "on Profile") refresh();
+    await f.view().tree.find(n => n.props.children === "Skip for now").props.onClick();
+    const returned = f.view();
+    const field = key => returned.tree.find(n => n.props.name === key).props;
+    assert.equal(field("city").defaultValue, "Dallas");
+    assert.equal(field("state").defaultValue, "OH");
+    assert.equal(field("shippingPolicy").defaultValue, "Monday");
+    assert.equal(field("returnPolicy").defaultValue, "");
+    assert.equal(field("yearsInBusiness").defaultValue, "0");
+    assert.equal(field("acceptsCustomOrders").defaultChecked, false);
+    assert.deepEqual(f.events, [["profile skip", "shop"]]);
+  });
+}
+
+test("a second Back retains conflicting text until the maker chooses a new value", async t => {
+  const saved = { city: "Austin", returnPolicy: "Ask" };
+  const f = wizard(t, { saved });
+  async function cycle(city, update) {
+    const view = f.view();
+    mountShop(view, { city, returnPolicy: "Edited" });
+    view.tree.find(n => n.props.children === "← Back").props.onClick();
+    if (update) saved.city = "Dallas";
+    await f.view().tree.find(n => n.props.children === "Skip for now").props.onClick();
+    const returned = f.view();
+    assert.equal(returned.tree.find(n => n.props.name === "returnPolicy").props.defaultValue, "Edited");
+    return returned;
+  }
+  await cycle("Ithaca", true);
+  const repeated = await cycle("Dallas");
+  assert.equal(repeated.tree.find(n => n.props.name === "city").props.defaultValue, "Dallas");
+  const alert = repeated.tree.find(n => n.props.role === "alert");
+  assert.ok(alert, "earlier edit must still be visible");
+  assert.match(renderToStaticMarkup(alert), /Ithaca/);
+  const chosen = await cycle("Tyler");
+  assert.equal(chosen.tree.find(n => n.props.name === "city").props.defaultValue, "Tyler");
+  assert.equal(chosen.tree.some(n => n.props.role === "alert"), false);
+});
+
+for (const shipping of [false, true]) {
+  test(`shop review precedes a stale submit with shipping = ${shipping}`, async t => {
+    const saved = { city: "Austin", state: "Texas", shippingPolicy: "Local", returnPolicy: "Ask" };
+    const f = wizard(t, { saved });
+    const fields = { city: "Ithaca", state: "TX", shippingPolicy: "Local", returnPolicy: "", yearsInBusiness: "0" };
+    mountShop(f.view(), fields);
+    Object.assign(saved, { city: "Portland", state: "California", shippingPolicy: "Remote" });
+    const stale = f.view();
+    mountShop(stale, fields);
+    const submit = (view, values) => view.form.props.onSubmit({
+      preventDefault() {}, currentTarget: values,
+      nativeEvent: shipping ? { submitter: Object.assign(new HTMLButtonElement(), view.delivery.props) } : {},
+    });
+    const first = submit(stale, fields);
+    assert.deepEqual(f.events, [], "the old shop values must not be sent");
+    await first;
+    const checked = f.view();
+    assert.notEqual(checked.form.key, stale.form.key);
+    const field = name => checked.tree.find(n => n.props.name === name).props.defaultValue;
+    assert.equal(field("city"), "Portland");
+    assert.equal(field("state"), "CA");
+    assert.equal(field("shippingPolicy"), "Remote");
+    assert.equal(field("returnPolicy"), "");
+    assert.equal(field("yearsInBusiness"), "0");
+    const alerts = checked.tree.filter(n => n.props.role === "alert").map(n => renderToStaticMarkup(n)).join(" ");
+    assert.match(alerts, /Ithaca/);
+    const reviewed = { ...fields, city: "Portland", state: "CA", shippingPolicy: "Remote" };
+    mountShop(checked, reviewed);
+    const retry = submit(checked, reviewed);
+    assert.deepEqual(f.events, [["shop", "", "Remote"]]);
+    f.resolve({ ok: true });
+    await retry;
+    assert.equal(f.events.length, shipping ? 2 : 1);
+    if (shipping) assert.equal(f.events[1], "/dashboard/seller?section=shipping&from=setup");
+  });
+}
+
+for (const via of ["Back", "Save"]) {
+  test(`shop ${via} retains a pending edit if the saved conflict is undone during review`, async t => {
+    const saved = { city: "Austin", returnPolicy: "Ask", shippingPolicy: "Local" };
+    const f = wizard(t, { saved });
+    const submit = (view, values) => view.form.props.onSubmit({
+      preventDefault() {}, currentTarget: values, nativeEvent: {},
+    });
+    const edits = { city: "Ithaca", returnPolicy: "", shippingPolicy: "Local" };
+    mountShop(f.view(), edits);
+    saved.city = "Dallas";
+    await submit(f.view(), edits);
+    const review = f.view();
+    assert.equal(review.tree.find(n => n.props.name === "city").props.defaultValue, "Dallas");
+    const alerts = view => view.tree.filter(n => n.props.role === "alert").map(n => renderToStaticMarkup(n)).join(" ");
+    assert.match(alerts(review), /Ithaca/);
+
+    // The mounted form still shows Dallas. A second refresh undoes the outside change.
+    const fields = { ...edits, city: "Dallas" };
+    mountShop(review, fields);
+    Object.assign(saved, { city: "Austin", shippingPolicy: "Remote" });
+    const refreshed = f.view();
+    mountShop(refreshed, fields);
+    if (via === "Back") {
+      refreshed.tree.find(n => n.props.children === "← Back").props.onClick();
+      await f.view().tree.find(n => n.props.children === "Skip for now").props.onClick();
+    } else {
+      await submit(refreshed, fields);
+    }
+    assert.deepEqual(f.events, via === "Back" ? [["profile skip", "shop"]] : []);
+    const returned = f.view();
+    const value = name => returned.tree.find(n => n.props.name === name).props.defaultValue;
+    assert.match(alerts(returned), /Ithaca/);
+    assert.equal(value("city"), "Austin");
+    assert.equal(value("returnPolicy"), "");
+    assert.equal(value("shippingPolicy"), "Remote");
+  });
+}
+
+test("a returned draft never follows a different shop", async t => {
+  const saved = { sellerId: "shop-a", city: "Austin" };
+  const f = wizard(t, { saved });
+  const shop = f.view();
+  mountShop(shop, { city: "Ithaca" });
+  shop.tree.find(n => n.props.children === "← Back").props.onClick();
+  saved.sellerId = "shop-b";
+  await f.view().tree.find(n => n.props.children === "Skip for now").props.onClick();
+  const current = f.view();
+  assert.equal(current.tree.find(n => n.props.name === "city").props.defaultValue, "Austin");
+  assert.equal(current.tree.some(n => n.props.role === "alert"), false);
+  assert.deepEqual(f.events, [["profile skip", "shop-b"]]);
+});
 
 test("opening delivery settings from setup waits for this shop's policy save", async t => {
   const f = wizard(t), done = f.submit();
