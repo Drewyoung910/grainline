@@ -348,6 +348,13 @@ export default async function BuyerOrderDetailPage({
   const estimateOutlastsWindow = isTerminal && order.estimatedDeliveryDate != null
     && caseWindowClosedAt != null && order.estimatedDeliveryDate >= caseWindowClosedAt;
   const canShowCaseTiming = order.paidAt != null && order.sellerRefundState === "NONE" && !hasRefund;
+  // Use the recorded shipment, not an inferred method or a purchased label.
+  const showCarrierInstructions = order.fulfillmentMethod === "SHIPPING" && status === "SHIPPED"
+    && order.shippedAt != null && order.shippedAt <= now && !order.deliveredAt
+    && !order.pickupReadyAt && !order.pickedUpAt && !fulfillmentStopped
+    && paymentState === "PAID" && order.reviewNeeded === false
+    && !!order.trackingNumber?.trim()
+    && ["UPS", "USPS", "FEDEX", "FED EX", "DHL"].includes(order.trackingCarrier?.trim().toUpperCase() ?? "");
   const lateShipmentHelp = canShowCaseTiming && !activeCase && estimateHasPassed
     && !fulfillmentStopped && !reviewedPendingLabel
     && order.fulfillmentStatus === "PENDING" && order.fulfillmentMethod === "SHIPPING"
@@ -432,6 +439,7 @@ export default async function BuyerOrderDetailPage({
         fulfillmentStatus={status}
         trackingNumber={order.trackingNumber}
         trackingCarrier={order.trackingCarrier}
+        showCarrierInstructions={showCarrierInstructions}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
         estimateHasPassed={estimateHasPassed}
         // The whole order is ready only when its slowest piece is, so the

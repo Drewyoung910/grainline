@@ -738,6 +738,36 @@ test("non-purchased terminal labels still do not offer purchase", () => {
   assert.equal(labelHtml(null, false, null, "DELIVERED"), "");
 });
 
+test("only the buyer gets building access guidance beside the existing tracking link", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+  for (const trackingCarrier of [" ups ", "USPS", "FedEx", "Fed Ex", "DHL"]) {
+    const shipment = order({ trackingCarrier, reviewNeeded: false });
+    const { html, timelineHtml } = await detail("buyer", shipment);
+    assert.equal(html.match(/building access instructions/g)?.length, 1);
+    assert.match(timelineHtml, /Track package.*If available, add building access instructions directly on the carrier’s tracking page\./);
+    assert.equal(timelineHtml.match(/<a /g)?.length, 1);
+    assert.match(timelineHtml, /tracking-fixture" target="_blank" rel="noopener noreferrer"/);
+    assert.doesNotMatch(timelineHtml, /change-delivery|<input|<textarea/);
+  }
+  assert.doesNotMatch((await detail("seller", order({ reviewNeeded: false }))).html, /building access instructions/);
+});
+
+test("the carrier hint requires an unambiguous shipment still in transit", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+  const stamp = new Date("2026-11-05T12:00:00Z");
+  for (const change of [
+    { fulfillmentMethod: "PICKUP" }, { fulfillmentMethod: null }, { fulfillmentStatus: "PENDING" },
+    { fulfillmentStatus: "READY_FOR_PICKUP" }, { fulfillmentStatus: "PICKED_UP" }, { fulfillmentStatus: "DELIVERED" },
+    { shippedAt: null }, { shippedAt: new Date("2026-11-07T12:00:00Z") }, { deliveredAt: stamp },
+    { pickupReadyAt: stamp }, { pickedUpAt: stamp }, { trackingNumber: null }, { trackingNumber: "  " },
+    { trackingCarrier: null }, { trackingCarrier: "Other" }, { trackingCarrier: "UPS / USPS" },
+    { reviewNeeded: true }, { sellerRefundState: "AMBIGUOUS" }, { paidAt: null },
+  ]) {
+    const { html } = await detail("buyer", order({ reviewNeeded: false, ...change }));
+    assert.doesNotMatch(html, /building access instructions/, JSON.stringify(change));
+  }
+});
+
 test("buyer late shipment help points to the existing Case, label or closed-window guidance", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
   const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null });
