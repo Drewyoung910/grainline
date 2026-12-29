@@ -293,7 +293,8 @@ export default async function SellerSettingsPage({
 
   const stripeParams = await searchParams;
   const fromSetup = stripeParams.from === "setup";
-  const setupSuffix = fromSetup ? "&from=setup" : "";
+  const fromListing = stripeParams.from === "listing";
+  const sourceSuffix = fromSetup ? "&from=setup" : fromListing ? "&from=listing" : "";
   const rawSection = Array.isArray(stripeParams.section) ? stripeParams.section[0] : stripeParams.section;
   if (rawSection === "updates") redirect("/dashboard/updates");
   const section: SellerSettingsSection = rawSection === "shipping"
@@ -350,9 +351,9 @@ export default async function SellerSettingsPage({
             value={section}
             className="shrink-0"
             options={[
-              { value: "operations", label: "Payouts & vacation", href: `/dashboard/seller?section=operations${setupSuffix}` },
-              { value: "shipping", label: "Shipping & pickup", href: `/dashboard/seller?section=shipping${setupSuffix}` },
-              { value: "notifications", label: "Notifications", href: `/dashboard/seller?section=notifications${setupSuffix}` },
+              { value: "operations", label: "Payouts & vacation", href: `/dashboard/seller?section=operations${sourceSuffix}` },
+              { value: "shipping", label: "Shipping & pickup", href: `/dashboard/seller?section=shipping${sourceSuffix}` },
+              { value: "notifications", label: "Notifications", href: `/dashboard/seller?section=notifications${sourceSuffix}` },
             ]}
           />
         </ScrollFadeRow>
@@ -432,7 +433,9 @@ export default async function SellerSettingsPage({
       )}
 
       {section === "shipping" && (
-        <ActionForm action={updateSellerProfile} key={seller.id} preserveOnError warnOnUnsavedChanges className="card-section space-y-6 p-6">
+        <ActionForm action={updateSellerProfile} key={seller.id} preserveOnError warnOnUnsavedChanges
+          successToast={fromListing ? "Settings saved. Return to your listing tab." : undefined}
+          className="card-section space-y-6 p-6">
           {fromSetup && (
             <>
               <input type="hidden" name="from" value="setup" />
@@ -569,7 +572,7 @@ export default async function SellerSettingsPage({
         </div>
 
         <div className="border-t border-neutral-100 pt-4 space-y-3">
-          <h2 className="text-lg font-semibold font-display">Ship from address</h2>
+          <h2 id="ship-from" tabIndex={-1} className="scroll-mt-28 text-lg font-semibold font-display">Ship from address</h2>
           <SellerShipFromAddressFields
             defaults={{
               shipFromName: currentRow?.shipFromName,
@@ -663,6 +666,11 @@ export default async function SellerSettingsPage({
           <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             Your saved settings leave checkout with no delivery option. Allow local pickup, set a flat rate,
             or add a ship-from address and packed measurements for live rates.
+          </p>
+        )}
+        {fromListing && (
+          <p className="text-sm text-neutral-600">
+            After saving, switch back to your listing tab. Save any listing edits there before refreshing the delivery check.
           </p>
         )}
         <SubmitButton className="btn btn-primary" pendingLabel="Saving…">

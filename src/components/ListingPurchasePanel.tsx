@@ -59,6 +59,7 @@ export default function ListingPurchasePanel({
   listingType,
   stockQuantity,
   processingLabel,
+  processingNote,
   offersGiftWrapping,
   giftWrappingPriceCents,
   ratingDisplay,
@@ -89,6 +90,7 @@ export default function ListingPurchasePanel({
   listingType: string;
   stockQuantity: number | null;
   processingLabel: string | null;
+  processingNote: string | null;
   offersGiftWrapping: boolean;
   giftWrappingPriceCents: number | null;
   ratingDisplay: string | null;
@@ -155,6 +157,7 @@ export default function ListingPurchasePanel({
     button.click();
   };
   const canPurchase = canBuy && sellerAcceptingNewOrders;
+  const ready = variantSelectionComplete && !checkoutHeld && !isOutOfStock ? processingLabel : null;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
   const listingPath = publicListingPath(listingId, listingTitle);
   const buyNowRedirectPath = useMemo(() => {
@@ -235,7 +238,7 @@ export default function ListingPurchasePanel({
       )}
 
       {/* Stock status */}
-      {listingType === "IN_STOCK" ? (
+      {listingType === "IN_STOCK" && (
         checkoutHeld ? (
           <div className="inline-flex items-center gap-1.5 bg-[#F7F5F0] border border-neutral-200 rounded-full px-3 py-1 text-sm font-medium text-neutral-700">
             Held for you in your checkout
@@ -249,14 +252,16 @@ export default function ListingPurchasePanel({
             {stockQuantity != null ? `In Stock · ${stockQuantity} available` : "In Stock"}
           </div>
         )
-      ) : (
-        <p className="text-sm text-neutral-700">
-          Made to order{processingLabel ? ` · ${processingLabel}` : ""}
-        </p>
       )}
 
-      {listingType === "IN_STOCK" && processingLabel && (
-        <p className="text-sm text-neutral-600">{processingLabel}</p>
+      {(listingType === "MADE_TO_ORDER" || ready) && (
+        <p className="text-sm text-neutral-700">
+          {listingType === "MADE_TO_ORDER" && (ready ? "Made to order · " : "Made to order")}
+          {ready}
+          {ready && processingNote && (
+            <span className="mt-1 block text-neutral-600">{processingNote}</span>
+          )}
+        </p>
       )}
 
       {/* Notify when back in stock */}

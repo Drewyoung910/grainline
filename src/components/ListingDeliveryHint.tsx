@@ -28,7 +28,9 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
   if (!shop) {
     message = "We couldn’t check delivery settings. Review them before publishing.";
   } else if (!sellerDeliveryReady(shop)) {
-    message = "To offer delivery, set a flat rate, allow local pickup, or add a ship-from address and packed measurements.";
+    message = listing && listingPackageAdvice(shop, listing).complete
+      ? "Your saved package has all four measurements. Complete your ship-from address for calculated shipping, set a flat rate, or allow local pickup."
+      : "To offer delivery, set a flat rate, allow local pickup, or add a ship-from address and packed measurements.";
   } else {
     // A fallback or pickup is enough for the ordinary editor. In an explicit
     // review the maker wants to know whether the package itself is complete.
@@ -62,12 +64,17 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
     }
   }
 
+  // Keep the current editor mounted. No listing ID or unsaved field travels with this link.
+  const settings = listing ? "/dashboard/seller?section=shipping&from=listing" : "/dashboard/seller?section=shipping";
+  const missingAddress = listing && shop && needsAttention && !checkoutShippingOrigin(shop);
+
   return (
     <p role="status" className={needsAttention
       ? "rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
       : "px-1 text-sm text-neutral-700"}>
       {message}{" "}
-      <Link className="underline" href="/dashboard/seller?section=shipping" target="_blank" rel="noopener noreferrer">
+      <Link className="underline" href={missingAddress ? `${settings}#ship-from` : settings}
+        prefetch={false} target="_blank" rel="noopener noreferrer">
         Review shipping and pickup (opens in a new tab)
       </Link>
     </p>

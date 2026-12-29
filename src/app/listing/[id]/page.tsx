@@ -621,6 +621,10 @@ export default async function ListingPage({
             listingType={listing.listingType}
             stockQuantity={listing.stockQuantity}
             processingLabel={processingLabel}
+            processingNote={processingLabel && showShippingGuide && canBuy && !checkoutHeldForViewer
+              ? "Preparation time only. Check for a transit estimate at checkout."
+                + (listing.seller.allowLocalPickup ? " For pickup, wait for the maker’s ready notice." : "")
+              : null}
             offersGiftWrapping={canOfferGiftWrapping(listing.seller)}
             giftWrappingPriceCents={listing.seller.giftWrappingPriceCents}
             ratingDisplay={ratingDisplay}
@@ -836,7 +840,8 @@ export default async function ListingPage({
                   <dd className="text-neutral-800">
                     {listing.listingType === "IN_STOCK" ? "Ready-made" : "Made to order"}
                   </dd>
-                  {processingLabel && (
+                  {/* Only the purchase panel knows whether the selected options are available. */}
+                  {processingLabel && listing.variantGroups.length === 0 && (
                     <>
                       <dt className="text-neutral-500">Processing</dt>
                       <dd className="text-neutral-800">{processingLabel}</dd>
