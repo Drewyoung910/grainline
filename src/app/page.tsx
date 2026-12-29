@@ -22,7 +22,7 @@ import ScrollFadeRow from "@/components/ScrollFadeRow";
 import HomeHeroIntro from "@/components/HomeHeroIntro";
 import HomeCommissionBand from "@/components/HomeCommissionBand";
 import { safeJsonLd } from "@/lib/json-ld";
-import { publicListingWhere } from "@/lib/listingVisibility";
+import { publicListingWhere, publicCardStockQuantity, unavailableVariantGroup } from "@/lib/listingVisibility";
 import { publicBlogAuthorPresentation, publicBlogPostWhere } from "@/lib/blogVisibility";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
 import { getCachedPublicSellerStats } from "@/lib/publicSellerStats";
@@ -101,6 +101,7 @@ const homeListingCardSelect = {
   status: true,
   listingType: true,
   stockQuantity: true,
+  variantGroups: unavailableVariantGroup,
   sellerId: true,
   photos: { take: 2, orderBy: { sortOrder: "asc" }, select: { url: true, altText: true } },
 } satisfies Prisma.ListingSelect;
@@ -600,7 +601,7 @@ export default async function HomePage() {
                           currency: l.currency,
                           status: l.status,
                           listingType: l.listingType,
-                          stockQuantity: l.stockQuantity ?? null,
+                          stockQuantity: publicCardStockQuantity(l),
                           photoUrl: l.photos[0]?.url ?? null,
                           photoAltText: l.photos[0]?.altText ?? null,
                           secondPhotoUrl: l.photos[1]?.url ?? null,
@@ -686,7 +687,7 @@ export default async function HomePage() {
                           currency: l.currency,
                           status: l.status,
                           listingType: l.listingType,
-                          stockQuantity: l.stockQuantity ?? null,
+                          stockQuantity: publicCardStockQuantity(l),
                           photoUrl: l.photos[0]?.url ?? null,
                           photoAltText: l.photos[0]?.altText ?? null,
                           secondPhotoUrl: l.photos[1]?.url ?? null,

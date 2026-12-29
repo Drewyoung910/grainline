@@ -36,7 +36,7 @@ import CustomerPhotosGallery from "@/components/CustomerPhotosGallery";
 import LocalDate from "@/components/LocalDate";
 import MediaImage from "@/components/MediaImage";
 import { publicBlogPostWhere } from "@/lib/blogVisibility";
-import { publicListingWhere } from "@/lib/listingVisibility";
+import { publicListingWhere, publicCardStockQuantity, unavailableVariantGroup } from "@/lib/listingVisibility";
 import { extractRouteId, publicSellerPath, publicSellerShopPath, routeSegmentWithSlug } from "@/lib/publicPaths";
 import { truncateText } from "@/lib/sanitize";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
@@ -69,6 +69,7 @@ const sellerProfileListingCardSelect = {
   isPrivate: true,
   listingType: true,
   stockQuantity: true,
+  variantGroups: unavailableVariantGroup,
   photos: {
     orderBy: { sortOrder: "asc" },
     take: 1,
@@ -624,7 +625,7 @@ async function SellerPublicContent({
                 currency: l.currency,
                 status: l.status,
                 listingType: l.listingType,
-                stockQuantity: l.stockQuantity ?? null,
+                stockQuantity: publicCardStockQuantity(l),
                 photoUrl: l.photos[0]?.url ?? null,
                 photoAltText: l.photos[0]?.altText ?? null,
                 seller: sellerChip,
@@ -697,7 +698,7 @@ async function SellerPublicContent({
                           currency: l.currency,
                           status: l.status,
                           listingType: l.listingType,
-                          stockQuantity: l.stockQuantity ?? null,
+                          stockQuantity: publicCardStockQuantity(l),
                           photoUrl: l.photos[0]?.url ?? null,
                           photoAltText: l.photos[0]?.altText ?? null,
                           seller: {

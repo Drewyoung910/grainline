@@ -64,7 +64,7 @@ export default function ListingCard({ listing: l, initialSaved = false, href, hi
   const unavailableLabel = l.status === "SOLD"
     ? "Sold"
     : l.status === "SOLD_OUT" || (l.listingType === "IN_STOCK" && l.stockQuantity === 0)
-      ? "Sold out"
+      ? l.status === "ACTIVE" ? "Unavailable" : "Sold out"
       : null;
 
   // Only a photo that has not started rendering yet is hidden; it fades in
@@ -143,7 +143,7 @@ export default function ListingCard({ listing: l, initialSaved = false, href, hi
         )}
         {/* Saved lists and feeds can hold pieces that are no longer for sale. */}
         {unavailableLabel && (
-          <span className="pointer-events-none absolute left-3 top-3 z-10 rounded-full bg-white/90 px-2.5 py-1 text-xs font-medium text-neutral-800 shadow-sm">
+          <span className="pointer-events-none absolute bottom-2 left-2 z-10 max-w-[calc(100%-1rem)] wrap-anywhere rounded-full bg-white/90 px-2.5 py-1 text-xs font-medium text-neutral-800 shadow-sm">
             {unavailableLabel}
           </span>
         )}

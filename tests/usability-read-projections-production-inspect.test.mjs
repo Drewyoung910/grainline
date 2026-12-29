@@ -26,6 +26,7 @@ mkdirSync(stagedMigrationRoot, { recursive: true });
 const LATER_SUCCESSOR_MIGRATIONS = new Set([
   "20261222010000_prepare_admin_seller_timeline",
   "20261222020000_prepare_admin_marketplace_activity",
+  "20261228010000_correct_catalog_in_stock_availability",
 ]);
 for (const entry of readdirSync(fullMigrationRoot, { withFileTypes: true })) {
   if (!entry.isDirectory() || LATER_SUCCESSOR_MIGRATIONS.has(entry.name)) continue;

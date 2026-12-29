@@ -170,15 +170,42 @@ test("Browse list keeps max-only estimates and suppresses them for paused shops"
   }
 });
 
-test("sold-out status wins over positive quantity and zero stock stays unavailable in either view", async () => {
-  // Browse currently returns ACTIVE rows. Preserve the status guard for stale or retained quantities.
-  for (const view of ["list", "grid"]) {
-    for (const fields of [{ status: "SOLD_OUT", stockQuantity: 3 }, { stockQuantity: 0 }]) {
-      const html = await renderCard(view, { listingType: "IN_STOCK", shipsWithinDays: 7, ...fields });
-      assert.match(html, /Out of Stock|Sold out/i);
-      assert.doesNotMatch(html, /Ready within|ships in|In Stock/i);
+for (const view of ["list", "grid"]) {
+  test(`Browse ${view} separates unavailable stock from a sale`, async () => {
+    const piece = { listingType: "IN_STOCK", shipsWithinDays: 7 };
+    for (const stockQuantity of [0, null]) {
+      const unavailable = await renderCard(view, { ...piece, stockQuantity });
+      assert.match(unavailable, />Unavailable<\/span>/);
+      assert.doesNotMatch(unavailable, /Sold|Out of Stock|Held for you|Ready within|ships in|In Stock/i);
     }
-  }
+
+    const restored = await renderCard(view, { ...piece, stockQuantity: 1 });
+    assert.doesNotMatch(restored, /Unavailable|Sold|Out of Stock/i);
+    if (view === "list") assert.match(restored, /In Stock \(1\)/);
+
+    for (const stockQuantity of [0, null]) {
+      const made = await renderCard(view, { listingType: "MADE_TO_ORDER", stockQuantity });
+      assert.doesNotMatch(made, /Unavailable|Sold|Out of Stock/i);
+      if (view === "list") assert.match(made, /Made to order/);
+    }
+
+    // Retained cards can carry an older quantity after the status changes.
+    for (const stockQuantity of [0, 3]) {
+      const sold = await renderCard(view, { ...piece, status: "SOLD_OUT", stockQuantity });
+      assert.match(sold, view === "list" ? /Out of Stock/ : /Sold out/);
+      assert.doesNotMatch(sold, /Unavailable|Ready within|ships in|In Stock/i);
+    }
+  });
+}
+
+test("Browse grid keeps the availability badge away from the top-right save button", async () => {
+  const html = await renderCard("grid", { listingType: "IN_STOCK", stockQuantity: 0 });
+  const badge = html.match(/<span class="([^"]+)">[^<]+<\/span>/)?.[1];
+  assert.ok(badge);
+  assert.match(badge, /\bbottom-2\b/);
+  assert.doesNotMatch(badge, /\btop-/);
+  assert.match(badge, /\bpointer-events-none\b/);
+  assert.ok(badge.includes("max-w-[calc(100%-1rem)]"));
 });
 
 test("Browse marks only the current query and result controls for the search popup", async () => {

@@ -132,6 +132,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
+      - name: Isolate catalog stock correction from historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv prisma/migrations/20261228010000_correct_catalog_in_stock_availability "$RUNNER_TEMP/catalog-in-stock"
+          echo "CATALOG_IN_STOCK_MIGRATION_PATH=$RUNNER_TEMP/catalog-in-stock/migration.sql" >> "$GITHUB_ENV"
       - name: Isolate private message attachments from historical release guards
         shell: bash
         run: |
@@ -7393,6 +7399,13 @@ jobs:
           mv "$RUNNER_TEMP/seller-refund-queue" prisma/migrations/20261212020000_correct_seller_refund_queue
           mv "$RUNNER_TEMP/usability-read-projections" \
             prisma/migrations/20261212010000_prepare_usability_read_projections
+      - name: Restore catalog stock correction after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/catalog-in-stock" prisma/migrations/20261228010000_correct_catalog_in_stock_availability
+          cmp "$RUNNER_TEMP/database-full-chain-source/migrations/20261228010000_correct_catalog_in_stock_availability/migration.sql" prisma/migrations/20261228010000_correct_catalog_in_stock_availability/migration.sql
+          echo "CATALOG_IN_STOCK_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore private message attachments after historical release guards
         shell: bash
         run: |

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  functionSourceFromMigration,
   privateTablePreparationReleaseIds,
   verifyPrivateTablePreparationSource,
 } from "../scripts/private-table-preparation-catalog.mjs";
@@ -53,6 +55,15 @@ const sourceByIdentity = new Map(
       ]);
     }),
 );
+const catalogName = "grainline_listing_public_catalog_page";
+const catalogIdentity = `${catalogName}(jsonb, integer, integer)`;
+const catalogBefore = sourceByIdentity.get(catalogIdentity);
+const catalogCorrection = readFileSync(
+  process.env.CATALOG_IN_STOCK_MIGRATION_PATH ||
+    "prisma/migrations/20261228010000_correct_catalog_in_stock_availability/migration.sql",
+  "utf8",
+);
+sourceByIdentity.set(catalogIdentity, functionSourceFromMigration(catalogCorrection, catalogName));
 const adminAuditActivation = verifyPrivateTableRlsActivationSource(
   "admin_audit_log_v1",
   process.cwd(),
@@ -258,4 +269,22 @@ test("production readiness fails closed when a reviewed function is absent", asy
     }),
     /preparation is absent or authority drifted/u,
   );
+});
+
+test("the corrected catalog build refuses a predecessor or any changed body", () => {
+  const expected = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter(
+    (entry) => entry.executeRole === "runtime",
+  );
+  const role = "grainline_app_runtime";
+  const current = sourceByIdentity.get(catalogIdentity);
+  assert.equal(typeof catalogBefore, "string");
+  assert.notEqual(current, catalogBefore);
+  assert.equal(sha256(catalogCorrection), "d429c45ec264c94fb1f519282433b2bd7f5968be553b6af8247b10eeb0d77e74");
+  for (const source of [catalogBefore, current + "\n-- drift"]) {
+    const rows = readyRows(expected, role, new Map([[catalogIdentity, source]]));
+    assert.deepEqual(
+      collectPrivateTableRuntimeReadinessIssues(rows, expected, role),
+      [`${catalogIdentity} body drifted`],
+    );
+  }
 });

@@ -218,7 +218,12 @@ test("listing type stays separate from availability when a required option sells
   ]) {
     const { purchase, details, availability } = await renderRatings([], [], { listing });
     assert.equal(availability, available ? "https://schema.org/InStock" : "https://schema.org/OutOfStock");
-    assert.match(purchase, available ? /In Stock · 1 available/ : /Out of Stock/);
+    if (available) assert.match(purchase, /In Stock · 1 available/);
+    else if (listing.status === "SOLD_OUT") assert.match(purchase, /Out of Stock/);
+    else {
+      assert.match(purchase, />Unavailable</);
+      assert.doesNotMatch(purchase, /Sold out|Out of Stock|Held for you/i);
+    }
     assert.ok(!details.includes("In stock"), `${availability} with Details type In stock`);
     assert.ok(details.includes("Ready-made"));
   }

@@ -19,7 +19,7 @@ import ShopListingActions from "./ShopListingActions";
 import { LOCATION_BROWSE_SORT_OPTIONS, normalizeLocationBrowseSort, type LocationBrowseSort } from "@/lib/browseSortOptions";
 import { CATEGORY_LABELS, normalizeBrowseCategory } from "@/lib/categories";
 import SortSelect from "./SortSelect";
-import { publicListingWhere } from "@/lib/listingVisibility";
+import { publicListingWhere, publicCardStockQuantity, unavailableVariantGroup } from "@/lib/listingVisibility";
 import { extractRouteId, publicListingPath, publicSellerPath, publicSellerShopPath, routeSegmentWithSlug } from "@/lib/publicPaths";
 import { firstSearchParams, parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { sellerPublicProfile } from "@/lib/sellerProfilePublicAccess";
@@ -232,6 +232,7 @@ export default async function SellerShopPage({
           isPrivate: true,
           listingType: true,
           stockQuantity: true,
+          variantGroups: unavailableVariantGroup,
           photos: {
             orderBy: { sortOrder: "asc" },
             take: 1,
@@ -461,7 +462,7 @@ export default async function SellerShopPage({
                       currency: l.currency,
                       status: l.status,
                       listingType: l.listingType,
-                      stockQuantity: l.stockQuantity ?? null,
+                      stockQuantity: isOwner ? l.stockQuantity ?? null : publicCardStockQuantity(l),
                       photoUrl: l.photos[0]?.url ?? null,
                       photoAltText: l.photos[0]?.altText ?? null,
                       seller: {

@@ -599,6 +599,7 @@ export default async function ListingPage({
             sellerAcceptingNewOrders={listing.seller.acceptingNewOrders !== false}
             isOwnListing={isOwnListing}
             isOutOfStock={isOutOfStock}
+            isActive={isActive}
             checkoutHeld={checkoutHeldForViewer}
             newCheckoutEnabled={newCheckoutEnabled}
             checkoutDisabledMessage={MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE}

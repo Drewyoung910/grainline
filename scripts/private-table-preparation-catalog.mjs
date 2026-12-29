@@ -897,7 +897,19 @@ export const PRIVATE_TABLE_PREPARATIONS = Object.freeze({
       Object.freeze({ name: "grainline_listing_actor_transaction_source", arguments: "text", volatility: "s" }),
       Object.freeze({ name: "grainline_listing_actor_cart_transaction_sources", arguments: "text", volatility: "s" }),
       Object.freeze({ name: "grainline_listing_public_analytics_increment", arguments: "text, text" }),
-      Object.freeze({ name: "grainline_listing_public_catalog_page", arguments: "jsonb, integer, integer", volatility: "s" }),
+      Object.freeze({
+        name: "grainline_listing_public_catalog_page",
+        arguments: "jsonb, integer, integer",
+        volatility: "s",
+        sourceSha256s: Object.freeze([
+          "bae736a139612caab90ea864c1928a5c26deacbc0663795cace1b4fdcc3c146b",
+          "7004118e6df26f5a2844440171f60920c951bb666e41a3e867474140387685ea",
+        ]),
+        correction: Object.freeze({
+          migration: "20261228010000_correct_catalog_in_stock_availability",
+          migrationSha256: "d429c45ec264c94fb1f519282433b2bd7f5968be553b6af8247b10eeb0d77e74",
+        }),
+      }),
       Object.freeze({ name: "grainline_listing_public_title_suggestions", arguments: "text", volatility: "v" }),
       Object.freeze({ name: "grainline_listing_detail_source_core", arguments: "text", executeRoles: Object.freeze([]), volatility: "s" }),
       Object.freeze({ name: "grainline_listing_actor_detail_source", arguments: "text", volatility: "s" }),

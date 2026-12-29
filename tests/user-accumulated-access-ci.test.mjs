@@ -1320,6 +1320,9 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     cpSync("scripts", path.join(root, "scripts"), { recursive: true });
     symlinkSync(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
     cpSync("prisma", path.join(root, "prisma"), { recursive: true });
+    const stockMigration = "20261228010000_correct_catalog_in_stock_availability";
+    const stockPath = path.join(root, "prisma/migrations", stockMigration, "migration.sql");
+    const stockBytes = existsSync(stockPath) ? readFileSync(stockPath) : null;
     const lateReadProjectionPresence = [
       "20261222010000_prepare_admin_seller_timeline",
       "20261222020000_prepare_admin_marketplace_activity",
@@ -1913,6 +1916,14 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Isolate accumulated User access until its predecessors pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate SellerProfile private-boundary migration from historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate blocked-checkout refund witness until immutable refund repair passes")], { cwd: root, env: scriptEnv });
+    if (stockBytes) {
+      const snapshot = path.join(holding, "database-full-chain-source/migrations", stockMigration);
+      mkdirSync(snapshot, { recursive: true });
+      cpSync(stockPath, path.join(snapshot, "migration.sql"));
+      execFileSync("bash", ["-c", bashBody("Isolate catalog stock correction from historical release guards")], { cwd: root, env: scriptEnv });
+      assert.equal(existsSync(stockPath), false);
+      assert.deepEqual(readFileSync(path.join(holding, "catalog-in-stock/migration.sql")), stockBytes);
+    }
     if (lateReadProjectionsPresent) {
       execFileSync("bash", ["-c", bashBody("Isolate usability read projections from historical release guards")], { cwd: root, env: scriptEnv });
     }
@@ -2066,6 +2077,11 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Restore email eligibility lock-order correction after historical release guards")], { cwd: root, env: scriptEnv });
     if (lateReadProjectionsPresent) {
       execFileSync("bash", ["-c", bashBody("Restore usability read projections after historical release guards")], { cwd: root, env: scriptEnv });
+    }
+    if (stockBytes) {
+      execFileSync("bash", ["-c", bashBody("Restore catalog stock correction after historical release guards")], { cwd: root, env: scriptEnv });
+      assert.deepEqual(readFileSync(stockPath), stockBytes);
+      assert.equal(existsSync(path.join(holding, "catalog-in-stock")), false);
     }
     if (privateMessageAttachmentsPresent) {
       execFileSync("bash", ["-c", bashBody("Restore private message attachments after historical release guards")], { cwd: root, env: scriptEnv });

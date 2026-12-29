@@ -50,6 +50,7 @@ export default function ListingPurchasePanel({
   sellerAcceptingNewOrders,
   isOwnListing,
   isOutOfStock,
+  isActive,
   checkoutHeld,
   newCheckoutEnabled,
   checkoutDisabledMessage,
@@ -76,6 +77,7 @@ export default function ListingPurchasePanel({
   sellerAcceptingNewOrders: boolean;
   isOwnListing: boolean;
   isOutOfStock: boolean;
+  isActive: boolean;
   // This buyer's own open Buy Now is what holds the last unit.
   checkoutHeld: boolean;
   // This is only an early UX signal. The checkout POST remains authoritative,
@@ -240,7 +242,7 @@ export default function ListingPurchasePanel({
           </div>
         ) : isOutOfStock ? (
           <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-full px-3 py-1 text-sm font-medium text-red-700">
-            Out of Stock
+            {isActive ? "Unavailable" : "Out of Stock"}
           </div>
         ) : (
           <div className="inline-flex items-center gap-1.5 bg-green-50 border border-green-200 rounded-full px-3 py-1 text-sm font-medium text-green-700">

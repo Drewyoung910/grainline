@@ -1976,7 +1976,9 @@ test("category listing types preserve request scope, Browse links and PIN gating
     assert.match(html,/No match in this view/);
     assert.match(html,/2 of 5 \(40%\)/);
     assert.doesNotMatch(html,/Requests only|no public listings:/);
-    assert.equal(html.includes("zero units"),key==="stock");
+    assert.doesNotMatch(html, /zero units/);
+    assert.equal(html.includes("at least one unit in stock"), key === "stock");
+    assert.equal(html.includes("every group needs an in-stock option"), key === "stock");
     const empty = await section(key,{coverage:async()=>({total:0,unassigned:0,namedRequests:0,requestsWithoutListings:0,categories:[]})});
     assert.ok(empty.includes("No public listings marked “"+label+"” in Browse."));
     assert.doesNotMatch(empty,/No public listings in Browse\.|NaN|Infinity/);
@@ -1984,6 +1986,9 @@ test("category listing types preserve request scope, Browse links and PIN gating
     assert.match(failed,/temporarily unavailable/);
     assert.match(failed,/coverage=1#category-coverage/);
   }
+  const all = await section("1");
+  assert.deepEqual(calls.splice(0), [undefined]);
+  assert.doesNotMatch(all, /at least one unit in stock|in-stock option/);
   for(const bad of [["made","stock"],"MADE_TO_ORDER","toString"]) {
     assert.match(await section(bad),/Check categories now/);
   }

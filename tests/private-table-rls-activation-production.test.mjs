@@ -329,6 +329,7 @@ function fakeClientClass({
   policyRows: policyRowOverrides,
   functionOverrides = {},
   functionSourceOverrides = {},
+  correctionRows = [],
 }) {
   return class FakeClient {
     async connect() {}
@@ -370,9 +371,11 @@ function fakeClientClass({
       }
       if (sql.includes("FROM public._prisma_migrations")) {
         return {
-          rows: recorded
-            ? [migrationRow(selectedRelease.preparation), migrationRow(selectedRelease, 0)]
-            : [migrationRow(selectedRelease.preparation)],
+          rows: [
+            migrationRow(selectedRelease.preparation),
+            ...(recorded ? [migrationRow(selectedRelease, 0)] : []),
+            ...correctionRows,
+          ],
         };
       }
       if (sql.includes("FROM pg_catalog.pg_policy AS policy")) {
@@ -966,4 +969,42 @@ test("activation function boundary permits reviewed preparation-function generat
     ),
     /body is not a reviewed generation/u,
   );
+});
+
+test("Listing catalog accepts only the body corresponding to the stock correction ledger", async () => {
+  const selectedReleaseId = "listing_domain_v1";
+  const selectedRelease = privateTableRlsActivation(selectedReleaseId);
+  const selectedVerified = verifyPrivateTableRlsActivationSource(selectedReleaseId);
+  const name = "grainline_listing_public_catalog_page";
+  const entry = selectedVerified.preparation.release.functions.find((item) => item.name === name);
+  const migration = entry.correction;
+  const sql = readFileSync(
+    process.env.CATALOG_IN_STOCK_MIGRATION_PATH || `prisma/migrations/${migration.migration}/migration.sql`,
+    "utf8",
+  );
+  const source = functionSourceFromMigration(sql, name);
+  const applied = migrationRow(migration);
+  const directory = mkdtempSync(join(tmpdir(), "catalog-stock-"));
+  async function inspect(correctionRows, body, active = true) {
+    const env = environment(directory, "preflight", undefined, selectedReleaseId);
+    return inspectPrivateTableRlsActivationProduction(env, {
+      Client: fakeClientClass({
+        active, selectedRelease, selectedVerified, correctionRows,
+        functionSourceOverrides: { [name]: body },
+      }),
+    });
+  }
+  try {
+    await assert.rejects(inspect([], source), /body drifted/u);
+    await assert.rejects(inspect([applied], undefined), /body drifted/u);
+    await assert.rejects(inspect([applied], source + " "), /body drifted/u);
+    await assert.rejects(inspect([applied], source, false), /cannot precede activation/u);
+    await assert.rejects(inspect([applied, applied], source), /duplicate successful rows/u);
+    await assert.rejects(inspect([{ ...applied, checksum: "0".repeat(64) }], source), /checksum drifted/u);
+    await assert.rejects(inspect([{ ...applied, finished_at: null }], source), /unresolved attempt/u);
+    await assert.rejects(inspect([migrationRow(migration, 0)], source), /unresolved attempt/u);
+    assert.equal((await inspect([applied], source)).state, "active");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
