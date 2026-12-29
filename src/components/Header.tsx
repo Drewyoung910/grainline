@@ -168,6 +168,7 @@ export default function Header() {
   }, [drawerOpen, updateDrawerNavFade]);
   const drawerId = React.useId();
   const mobileSearchId = React.useId();
+  const cartCountRetryRef = React.useRef(false);
   const cartCountRequestRef = React.useRef(0);
   const cartCountAbortRef = React.useRef<AbortController | null>(null);
   const notifCountRequestRef = React.useRef(0);
@@ -358,6 +359,7 @@ export default function Header() {
   }, [closeDrawer, closeMobileSearch]);
 
   const loadCartCount = React.useCallback(async () => {
+    cartCountRetryRef.current = false;
     cartCountAbortRef.current?.abort();
     const requestId = cartCountRequestRef.current + 1;
     cartCountRequestRef.current = requestId;
@@ -367,12 +369,15 @@ export default function Header() {
       const res = await fetch("/api/cart?view=count", { headers: checkoutViewerHeaders(activeUserId), cache: "no-store", signal: controller.signal });
       if (requestId !== cartCountRequestRef.current || controller.signal.aborted) return;
       if (!res.ok) {
+        cartCountRetryRef.current = res.status >= 500;
         // A lost session, denied account or viewer mismatch invalidates the badge.
         if (res.status === 401 || res.status === 403 || res.status === 409) setCartCount(null);
         return;
       }
       const data = await res.json();
       if (requestId !== cartCountRequestRef.current || controller.signal.aborted) return;
+      // Leave the last count visible if this response is incomplete.
+      cartCountRetryRef.current = true;
       // During a rolling deploy the previous server still returns the full cart.
       let total = data?.count;
       if (total === undefined && Array.isArray(data?.items)) {
@@ -382,9 +387,15 @@ export default function Header() {
           total += item.quantity;
         }
       }
-      if (Number.isSafeInteger(total) && total >= 0) setCartCount(total);
+      if (Number.isSafeInteger(total) && total >= 0) {
+        cartCountRetryRef.current = false;
+        setCartCount(total);
+      }
     } catch {
-      // Offline, interrupted or unreadable responses tell us nothing about the count.
+      // Keep the last verified count. A superseded read must not arm a retry.
+      if (requestId === cartCountRequestRef.current && !controller.signal.aborted) {
+        cartCountRetryRef.current = true;
+      }
     } finally {
       if (cartCountAbortRef.current === controller) {
         cartCountAbortRef.current = null;
@@ -393,6 +404,7 @@ export default function Header() {
   }, [activeUserId]);
 
   const loadAnonymousCartCount = React.useCallback(() => {
+    cartCountRetryRef.current = false;
     cartCountAbortRef.current?.abort();
     cartCountRequestRef.current += 1;
     setCartCount(anonymousCartCount());
@@ -517,6 +529,7 @@ export default function Header() {
   React.useEffect(() => {
     const retry = () => {
       if (accountLoadFailedRef.current) void loadAll();
+      else if (isSignedIn && accountStateIsCurrent && cartCountRetryRef.current) void loadCartCount();
     };
     window.addEventListener("focus", retry);
     window.addEventListener("online", retry);
@@ -524,7 +537,7 @@ export default function Header() {
       window.removeEventListener("focus", retry);
       window.removeEventListener("online", retry);
     };
-  }, [loadAll]);
+  }, [loadAll, isSignedIn, accountStateIsCurrent, loadCartCount]);
 
   React.useEffect(() => {
     return () => {
@@ -541,10 +554,11 @@ export default function Header() {
       if (isSignedIn) loadCartCount();
       else loadAnonymousCartCount();
       // Show the new count after an add. The cart page has its own totals.
-      if (pathname !== "/cart") phoneHeaderRef.current?.reveal();
+      // Keep the listener alive across navigation so queued updates arrive.
+      if (lastHeaderPathRef.current !== "/cart") phoneHeaderRef.current?.reveal();
     };
     return subscribeCartUpdated(onUpdated);
-  }, [accountStateIsCurrent, isSignedIn, loadAnonymousCartCount, loadCartCount, pathname]);
+  }, [accountStateIsCurrent, isSignedIn, loadAnonymousCartCount, loadCartCount]);
 
   const iconButtonClass =
     "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";

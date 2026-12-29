@@ -234,7 +234,7 @@ function cartLoadFixture(response, ports = {}) {
       return response();
     },
     mergeAnonymousCartIntoAccount: async () => { throw new Error("Unexpected saved-cart restore"); },
-    cartChannelRef: { current: null },
+    cartChannelRef: { current: null }, peerRefreshPending: { current: false },
     notifyCartUpdated: record("notify"), ...ports,
   };
   return { calls, scope, load: bindSourceFunction("src/app/cart/page.tsx", "load", scope) };
