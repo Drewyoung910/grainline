@@ -15,7 +15,7 @@ const deleteAction = page.slice(
 );
 
 test("broadcast deletion no longer reconstructs an email subject from seller profile data", () => {
-  assert.match(deleteAction, /cancelSellerBroadcastEmails\(tx, broadcast\.id\)/u);
+  assert.match(deleteAction, /cancelSellerBroadcastEmails\(tx, id\)/u);
   assert.match(
     emailServiceAccess,
     /function cancelSellerBroadcastEmails[\s\S]*grainline_email_outbox_cancel_seller_broadcast/u,

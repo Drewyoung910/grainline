@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -17,6 +17,7 @@ import {
   applyFullMigrationChain,
   findRepositoryRoot,
   listMigrationArtifacts,
+  sha256,
 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import {
   assertSellerProfilePrivateLayout,
@@ -200,6 +201,57 @@ const PRIVATE_TABLE_ACTIVATION_RELEASES = new Map([
   ["20261102020000_activate_admin_audit_log_rls", "admin_audit_log_v1"],
 ]);
 
+// Both historical postflights and the email rollback require the original functions.
+// Stage only the reviewed shop suffix after stock and seller-list privacy. Leave partial CI trees unchanged.
+function stageShopRemoval(root, directory) {
+  const sources = listMigrationArtifacts(root);
+  const name = "20261230120000_correct_shop_update_removal";
+  if (!sources.some((entry) => entry.name === name)) return;
+  assert.equal(sources.length, 475);
+  assert.equal(sources.at(-1).name, name);
+  assert.equal(sources.at(-1).checksum, "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");
+  const manifest = sources.slice(0, -1).map((m) => `${m.name} ${m.checksum}\n`).join("");
+  assert.equal(sha256(manifest), "a738c41ed3f9f98093c64c1a7ea5ed2763dc47094ab2ddd088f657eff8064888");
+  const prior = join(directory, "prior");
+  const tail = join(directory, "shop");
+  for (const migration of sources) {
+    const dir = join(migration.name === name ? tail : prior, migration.name);
+    mkdirSync(dir, { recursive: true });
+    assert.equal(sha256(migration.sql), migration.checksum);
+    writeFileSync(join(dir, "migration.sql"), migration.sql, { flag: "wx" });
+  }
+  return { prior, tail, sources };
+}
+
+async function proveShopRemoval(client, shop, chain, summary) {
+  const result = await applyFullMigrationChain({ ...chain, migrationRoot: shop.tail });
+  assert.deepEqual(result.roleConvergenceRetries, []);
+  assert.deepEqual([...summary.applied, ...result.applied], shop.sources.map((m) => m.name));
+  const { name, checksum } = shop.sources.at(-1);
+  const ledger = await client.query(`
+    SELECT checksum, finished_at IS NOT NULL AND rolled_back_at IS NULL AND applied_steps_count=1 AS ok
+    FROM public._prisma_migrations WHERE migration_name=$1
+  `, [name]);
+  assert.deepEqual(ledger.rows, [{ checksum, ok: true }]);
+
+  const { PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS: readiness } =
+    await import("../scripts/private-table-preparation-runtime-readiness.mjs");
+  for (const [identity, hash] of [
+    ["grainline_admin_audit_append(text, text, text, text, text, jsonb)", "980d7fdc34d77223fbbb901278cf5ee76f67171e2636607a82843b6e0a8c9615"],
+    ["grainline_email_outbox_cancel_seller_broadcast(text)", "0427afb517b9ecabbeb93059b4fc723da59384bfe0c5df374badcc1089645eb5"],
+  ]) {
+    assert.deepEqual(readiness.filter((entry) => entry.identity === identity), [
+      { identity, executeRole: "runtime", sourceSha256: hash, sourceSha256s: [hash] },
+    ]);
+    const { rows } = await client.query(`
+      SELECT encode(sha256(convert_to(prosrc, 'UTF8')), 'hex') AS hash,
+             has_function_privilege('grainline_app_runtime', oid, 'EXECUTE') AS executable
+      FROM pg_catalog.pg_proc WHERE oid=pg_catalog.to_regprocedure($1)
+    `, [`public.${identity}`]);
+    assert.deepEqual(rows, [{ hash, executable: true }], identity);
+  }
+}
+
 async function startEmailSuppressionAccountDeletionConcurrencyProof(connectionString) {
   const accountDeletionClient = new pg.Client({ connectionString });
   await accountDeletionClient.connect();
@@ -333,12 +385,17 @@ test(
           super({ connectionString: proofDatabaseUrl });
         }
       }
-      const summary = await applyFullMigrationChain({
+      const shop = stageShopRemoval(repositoryRoot, preparationEvidenceDirectory);
+      const chain = {
         adapter,
         repositoryRoot,
         engine: "postgresql",
         bootstrapRoles: roles.bootstrapRoles,
         convergeRoles: roles.convergeRoles,
+      };
+      const summary = await applyFullMigrationChain({
+        ...chain,
+        migrationRoot: shop?.prior,
         beforeMigration: async ({ artifact }) => {
           if (artifact.name === SELLER_PROFILE_PUBLIC_PREPARATIONS[0].name) {
             const evidence = await inspectSellerProfilePublicPreparationProduction({
@@ -927,7 +984,7 @@ test(
         },
       });
 
-      const artifacts = listMigrationArtifacts(repositoryRoot);
+      const artifacts = listMigrationArtifacts(repositoryRoot, { migrationRoot: shop?.prior });
       assert.equal(summary.applied.length, artifacts.length);
       assert.deepEqual(summary.applied, artifacts.map(({ name }) => name));
       assert.equal(summary.applied.at(-1), artifacts.at(-1).name);
@@ -1687,6 +1744,7 @@ test(
           sellerExactMapConsentEvent: [],
         },
       );
+      if (shop) await proveShopRemoval(client, shop, chain, summary);
     } finally {
       await client.end();
       rmSync(preparationEvidenceDirectory, { recursive: true, force: true });

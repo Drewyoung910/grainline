@@ -47,6 +47,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261222020000_prepare_admin_marketplace_activity",
       "20261222030000_prepare_seller_list_buyer_email_removal",
       "20261228010000_correct_catalog_in_stock_availability",
+      "20261230120000_correct_shop_update_removal",
     ]),
     laterPendingMigrations: Object.freeze([]),
     tables: Object.freeze({
@@ -123,6 +124,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261222020000_prepare_admin_marketplace_activity",
       "20261222030000_prepare_seller_list_buyer_email_removal",
       "20261228010000_correct_catalog_in_stock_availability",
+      "20261230120000_correct_shop_update_removal",
     ]),
     laterPendingMigrations: Object.freeze([
       "20261101080000_prepare_email_service_least_privilege",

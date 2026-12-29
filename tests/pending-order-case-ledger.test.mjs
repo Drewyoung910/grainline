@@ -5,13 +5,16 @@ import {
   SCHEMA_NUMERIC_GUARDS_MIGRATION as may,
   SCHEMA_NUMERIC_GUARDS_HISTORICAL_LEDGER_SHA256 as original,
 } from "../scripts/order-refund-immutable-event-production-ledger.mjs";
-import { caseSources, readCaseLedger, TARGET, HELD } from "../scripts/pending-order-case-ledger.mjs";
+import { readCaseLedger, readShopLedger, TARGET, HELD } from "../scripts/pending-order-case-ledger.mjs";
 
-// CI sets aside migrations while running historical checks. Use its complete snapshot.
-const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR;
-const sources = migrationRoot
-  ? new Map(listMigrationArtifacts(process.cwd(), { migrationRoot }).map(f => [f.name, f.checksum]))
-  : caseSources();
+// Reconstruct the exact historical Case input only after identifying the sole successor.
+const withShop = listMigrationArtifacts(process.cwd(), {
+  migrationRoot: process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || undefined,
+});
+assert.equal(withShop.length, 475);
+assert.equal(withShop.at(-1).name, "20261230120000_correct_shop_update_removal");
+assert.equal(withShop.at(-1).checksum, "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");
+const sources = new Map(withShop.slice(0, -1).map(f => [f.name, f.checksum]));
 const stock = "20261228010000_correct_catalog_in_stock_availability";
 const privacy = "20261222030000_prepare_seller_list_buyer_email_removal";
 const manual = "20261023040000_repair_resend_failed_event_suppressions";
@@ -77,7 +80,8 @@ test("only Case changes between 470 pending, 471 applied and a reordered restart
 });
 
 test("source seal checked before querying, including order, exact bytes and every hold", async () => {
-  for (const files of [new Map([...sources].toReversed()), new Map(sources).set(TARGET, "f".repeat(64)),
+  for (const files of [new Map(withShop.map(f => [f.name, f.checksum])),
+    new Map([...sources].toReversed()), new Map(sources).set(TARGET, "f".repeat(64)),
     new Map(sources).set("unexpected", "a".repeat(64)), new Map([...sources].filter(([n]) => n !== HELD[0]))]) {
     await assert.rejects(readCaseLedger({ query: () => assert.fail("queried before sealing") }, files),
       /Case source/);
@@ -141,7 +145,11 @@ test("the three reviewed rollbacks are required, order independent and retained 
   assert.equal(sources.get(listing), "a54d0d3371a6149a683719963466305b449a6206ef8ddb4d5dc7eb0db1bb5d5e");
   assert.equal(sources.get(upload), "1bceed7a5076f15ae5c9c46a89bbaecdf583953f7a1ff80b26a8b0e7c21157c4");
   assert.equal(sources.get(emailIndex), "3f2e6061e1de1a6f6c92645979a686ec4d3ee36409dc4499c2c62c90dafe1cf8");
-  for (const rows of [pending, applied]) {
+  await verifyRollbackHistory([pending, applied], inspect, inspectAll);
+});
+
+async function verifyRollbackHistory(snapshots, inspect, inspectAll) {
+  for (const rows of snapshots) {
     const snapshot = await inspect(rows);
     assert.equal(snapshot.applied, rows.length);
     assert.deepEqual(await inspectAll([...history, ...rows].toReversed()), snapshot);
@@ -156,6 +164,7 @@ test("the three reviewed rollbacks are required, order independent and retained 
       await assert.rejects(inspect([...rows, { ...prior, id: "extra-rollback" }]));
       for (const fields of [
         { migration_name: "unknown" }, { migration_name: TARGET }, { migration_name: HELD[0] },
+        { migration_name: withShop.at(-1).name },
         { checksum: "0".repeat(64) }, { id: rows[0].id }, { id: rest[0].id }, { id: "" },
         { applied_steps_count: 1 }, { applied_steps_count: "0" },
         { finished_at: new Date(1) }, { finished_us: prior.rolled_back_us },
@@ -173,5 +182,50 @@ test("the three reviewed rollbacks are required, order independent and retained 
         assert.notEqual((await withPrior(fields)).peerHistory, snapshot.peerHistory);
       }
     }
+  }
+}
+
+test("the shop release admits exactly the reviewed successor on a completed Case history", async () => {
+  const all = new Map(withShop.map(f => [f.name, f.checksum]));
+  const name = withShop.at(-1).name;
+  const last = { ...attempt(name, applied.length), checksum: all.get(name) };
+  const done = [...applied, last];
+  const check = (rows, inventory = all) => checkAll([...rows, ...history], inventory);
+  const checkAll = (rows, inventory = all) => readShopLedger({ query: async sql => {
+    assert.match(sql, /^\s*SELECT\b[^;]+FROM public\._prisma_migrations\s*$/iu);
+    assert.doesNotMatch(sql, /\b(?:WHERE|DISTINCT|LIMIT|GROUP BY)\b/iu);
+    return { rows };
+  } }, inventory);
+  await verifyRollbackHistory([applied, done], check, checkAll);
+  const before = await check(applied.toReversed());
+  assert.match(before.peerHistory, /^[a-f0-9]{64}$/u);
+  assert.deepEqual(before, { state: "pending", applied: 471, peerHistory: before.peerHistory, targetHistory: null });
+  const after = await check(done);
+  assert.match(after.targetHistory, /^[a-f0-9]{64}$/u);
+  assert.deepEqual(after, { ...before, state: "applied", applied: 472, targetHistory: after.targetHistory });
+  assert.deepEqual(await check(done.toReversed()), after);
+  assert.notEqual((await check(change(done, TARGET, { id: "other-case" }))).peerHistory, after.peerHistory);
+  assert.notEqual((await check(change(done, name, { id: "other-shop" }))).targetHistory, after.targetHistory);
+
+  await assert.rejects(inspect(applied, all), /Case source count/);
+  await assert.rejects(inspect(done), /Unknown or held/);
+  await assert.rejects(check(applied, sources), /Shop source count/);
+  for (const n of [name, TARGET, stock, privacy, HELD[0]]) {
+    await assert.rejects(check(applied, new Map(all).set(n, "0".repeat(64))), /Shop source inventory/);
+  }
+  for (const rows of [applied, done]) {
+    await assert.rejects(check(rows.filter(r => r.migration_name !== TARGET)), /Incomplete/);
+    await assert.rejects(check(change(rows, TARGET, { started_us: pending.at(-1).finished_us })), /release order/);
+    await assert.rejects(check(change(rows, privacy, { started_us: pending.at(-2).finished_us })), /release order/);
+    for (const held of HELD) await assert.rejects(check([...rows, attempt(held, 999)]), /Unknown or held/);
+  }
+  for (const fields of [{ id: applied[0].id }, { applied_steps_count: 0 }, { checksum: "0".repeat(64) },
+    { finished_at: null, finished_us: null }, { rolled_back_at: new Date(1) },
+    { started_us: applied.at(-1).finished_us }, { started_us: applied.at(-1).started_us }]) {
+    await assert.rejects(check(change(done, name, fields)));
+  }
+  for (const failed of [last, { ...last, finished_us: null, finished_at: null, applied_steps_count: 0 }]) {
+    await assert.rejects(check([...done, failed]));
+    await assert.rejects(check([failed, ...done]));
   }
 });

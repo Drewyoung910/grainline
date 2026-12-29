@@ -10,10 +10,16 @@ import {
   HELD, TARGET, assertStockHistory, assertStockCatalog, verifyStockSources,
 } from "../scripts/catalog-stock-production-inspect.mjs";
 
-const current = listMigrationArtifacts(process.cwd(), {
+const withShop = listMigrationArtifacts(process.cwd(), {
   migrationRoot: process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || undefined,
 });
 // Seal the successor tree before reconstructing the historical stock release.
+// Check the sole downstream shop source before replaying the sealed privacy proof.
+assert.equal(withShop.length, 475);
+assert.equal(withShop.at(-1).name, "20261230120000_correct_shop_update_removal");
+assert.equal(withShop.at(-1).checksum, "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");
+assert.throws(() => verifyStockSources(withShop));
+const current = withShop.slice(0, -1);
 assert.equal(current.length, 474);
 assert.equal(sha256(current.map(row => row.name + " " + row.checksum + "\n").join("")),
   "a738c41ed3f9f98093c64c1a7ea5ed2763dc47094ab2ddd088f657eff8064888");

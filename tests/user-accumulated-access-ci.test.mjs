@@ -1358,7 +1358,9 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const stockMigration = "20261228010000_correct_catalog_in_stock_availability";
     const stockPath = path.join(root, "prisma/migrations", stockMigration, "migration.sql");
     const stockBytes = existsSync(stockPath) ? readFileSync(stockPath) : null;
+    const shopRemoval = "20261230120000_correct_shop_update_removal";
     const lateReadProjectionPaths = [
+      shopRemoval,
       "20261222010000_prepare_admin_seller_timeline",
       "20261222020000_prepare_admin_marketplace_activity",
       "20261212020000_correct_seller_refund_queue",
@@ -1970,6 +1972,10 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     }
     if (lateReadProjectionsPresent) {
       execFileSync("bash", ["-c", bashBody("Isolate usability read projections from historical release guards")], { cwd: root, env: scriptEnv });
+      assert.equal(existsSync(path.join(root, "prisma/migrations", shopRemoval)), false,
+        "the shop removal successor must be isolated");
+      assert.equal(hash("../runner/shop-update-removal/migration.sql"),
+        "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");
     }
     if (sellerListPrivacyPresent) {
       assert.equal(existsSync(path.join(root, sellerListPrivacyPath)), false);
@@ -2127,6 +2133,8 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Restore email eligibility lock-order correction after historical release guards")], { cwd: root, env: scriptEnv });
     if (lateReadProjectionsPresent) {
       execFileSync("bash", ["-c", bashBody("Restore usability read projections after historical release guards")], { cwd: root, env: scriptEnv });
+      assert.equal(hash(`prisma/migrations/${shopRemoval}/migration.sql`),
+        "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");
     }
     if (stockBytes) {
       execFileSync("bash", ["-c", bashBody("Restore catalog stock correction after historical release guards")], { cwd: root, env: scriptEnv });

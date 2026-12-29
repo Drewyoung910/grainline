@@ -156,6 +156,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mv prisma/migrations/20261230120000_correct_shop_update_removal \
+            "$RUNNER_TEMP/shop-update-removal"
           mv prisma/migrations/20261222010000_prepare_admin_seller_timeline \
             "$RUNNER_TEMP/admin-seller-timeline"
           echo "ADMIN_SELLER_TIMELINE_MIGRATION_PATH=$RUNNER_TEMP/admin-seller-timeline/migration.sql" >> "$GITHUB_ENV"
@@ -7403,6 +7405,8 @@ jobs:
           mv "$RUNNER_TEMP/admin-marketplace-activity" \
             prisma/migrations/20261222020000_prepare_admin_marketplace_activity
           echo "ADMIN_MARKETPLACE_ACTIVITY_MIGRATION_PATH=" >> "$GITHUB_ENV"
+          mv "$RUNNER_TEMP/shop-update-removal" \
+            prisma/migrations/20261230120000_correct_shop_update_removal
           mv "$RUNNER_TEMP/seller-refund-queue" prisma/migrations/20261212020000_correct_seller_refund_queue
           mv "$RUNNER_TEMP/usability-read-projections" \
             prisma/migrations/20261212010000_prepare_usability_read_projections
@@ -7627,6 +7631,9 @@ jobs:
           mv \
             "prisma/migrations/$direct_message_email_outbox_migration" \
             "$holding/migrations/$direct_message_email_outbox_migration"
+          # Shop removal requires the restored email and AdminAuditLog routines.
+          mv prisma/migrations/20261230120000_correct_shop_update_removal \
+            "$RUNNER_TEMP/shop-update-removal-final"
           # Historical release proofs intentionally reconstruct some accepted
           # states outside Prisma's ledger. Recreate only this disposable CI
           # database, then use the same reviewed full-chain runner that handles
@@ -7892,6 +7899,22 @@ jobs:
         run: >-
           USER_CLERK_LIFECYCLE_REAL_ROLE_PROOF_DATABASE_URL="$DIRECT_URL"
           node --test tests/user-clerk-lifecycle-sync-postgres.test.mjs
+      - name: Apply and verify shop update removal after Clerk lifecycle proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/shop-update-removal-final" \
+            prisma/migrations/20261230120000_correct_shop_update_removal
+          # The pinned migration checks both routine bodies and access before commit.
+          echo "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb  prisma/migrations/20261230120000_correct_shop_update_removal/migration.sql" | sha256sum --check -
+          npx prisma migrate deploy
+          npx prisma migrate status
+          GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
+            RUNTIME_DB_ROLE=grainline_app_runtime \
+            MIGRATION_DB_ROLE=ci \
+            npm run audit:db-grants -- \
+              --allow-loopback-ci \
+              --staff-read-stage=order-user-combined
       - name: Production build
         run: npm run build
 
