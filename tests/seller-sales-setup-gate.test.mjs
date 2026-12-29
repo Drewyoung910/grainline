@@ -7,6 +7,7 @@ import { isMissingDatabaseFunction } from "../src/lib/databaseErrors.ts";
 import * as history from "../src/lib/orderHistoryCursor.ts";
 
 const common = {
+  "@/lib/sellerFacingUser": await import("../src/lib/sellerFacingUser.ts"),
   "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
   "next/navigation": {
     notFound: () => { throw new Error("not found"); },
@@ -327,4 +328,58 @@ test("a matching pending partial refund keeps the existing shipping deadline vis
   assert.match(html, /Late: was due/);
   assert.match(html, /Refund processing/);
   assert.doesNotMatch(html, /On hold|Refund issued/);
+});
+
+const buyerLabels = [
+  [{ buyerName: null }, "Name unavailable"],
+  [{ buyerName: "" }, "Name unavailable"],
+  [{ buyerName: "   " }, "Name unavailable"],
+  [{ buyerName: "Rowan" }, "Rowan"],
+  [{ buyerName: null, buyerId: null }, "Name unavailable"],
+  [{ buyerName: null, buyerId: null, buyerDeletedAt: new Date(1) }, "Deleted user"],
+  [{ buyerName: null, buyerId: null, buyerDataPurgedAt: new Date(1) }, "Deleted user"],
+];
+
+function checkBuyerLabels(html, expected) {
+  // orderRow includes a decoy buyer email that must never reach the page.
+  assert.doesNotMatch(html, /bo@example\.test/u);
+  assert.deepEqual(Array.from(html.matchAll(/Buyer: ([^<]*)/gu), match => match[1]), expected);
+}
+
+test("Sales list distinguishes missing names from removed buyers without showing email", async () => {
+  const rows = buyerLabels.map(([buyer], i) => orderRow({ id: "order_" + i, ...buyer }));
+  const { html } = await renderTabbedSales({
+    tab: "to-ship", rows, counts: { ALL: rows.length, TO_SHIP: rows.length, SENT: 0, DONE: 0 },
+  });
+  checkBuyerLabels(html, buyerLabels.map(([, label]) => label));
+});
+
+test("Sales detail distinguishes missing names from removed buyers without showing email", async () => {
+  const snapshots = await import("../src/lib/orderItemSnapshot.ts");
+  const page = loadWithStubs("src/app/dashboard/sales/[orderId]/page.tsx", {
+    ...common,
+    "@/lib/orderItemSnapshot": snapshots,
+    "@/lib/orderParticipantDetailAuthority": {
+      readSellerOrderDetail: async (actor, id) => {
+        assert.equal(actor, "user-1");
+        const row = orderRow({
+          id, buyerId: "buyer-1", sellerRefundState: "NONE", ...buyerLabels[Number(id)][0],
+        });
+        return {
+          ...row,
+          items: row.items.map(item => ({
+            ...item, snapshot: snapshots.readHistoricalOrderItemSnapshot(null, item.priceCents),
+          })),
+        };
+      },
+    },
+    "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => new Map() },
+    "@/lib/money": await import("../src/lib/money.ts"),
+  });
+  for (const [i, [, expected]] of buyerLabels.entries()) {
+    const tree = await page.default({
+      params: Promise.resolve({ orderId: String(i) }), searchParams: Promise.resolve({}),
+    });
+    checkBuyerLabels(renderToStaticMarkup(tree), [expected]);
+  }
 });
