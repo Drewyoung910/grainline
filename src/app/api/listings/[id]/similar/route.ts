@@ -6,6 +6,7 @@ import { getIP, rateLimitResponse, safeRateLimit, searchRatelimit } from "@/lib/
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { logServerError } from "@/lib/serverErrorLogger";
+import { unavailableCardIds } from "@/lib/unavailableCardIds";
 import { sellerActorSimilarListingCandidates } from "@/lib/sellerProfileSimilarListingAccess";
 
 export const runtime = "nodejs";
@@ -61,6 +62,7 @@ export async function GET(
     );
     const TARGET = 12;
     const results = scored.slice(0, TARGET);
+    const availability = unavailableCardIds(viewerUserId, results);
     // Signed-in viewers get their saved state so the hearts start correct.
     let savedIds = new Set<string>();
     if (viewerUserId) {
@@ -71,6 +73,7 @@ export async function GET(
       }
     }
 
+    const unavailable = await availability;
     return privateJson({
       listings: results.map((r) => ({
         id: r.id,
@@ -79,7 +82,7 @@ export async function GET(
         currency: r.currency,
         status: r.status,
         listingType: r.listingType,
-        stockQuantity: r.stockQuantity,
+        stockQuantity: unavailable.has(r.id) ? 0 : r.stockQuantity,
         photoUrl: r.photoUrl,
         photoAltText: r.photoAltText,
         secondPhotoUrl: r.secondPhotoUrl,

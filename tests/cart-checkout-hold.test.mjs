@@ -16,6 +16,7 @@ import { cartResumeGroup, heldCheckoutFromResume } from "../src/lib/cartCheckout
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
   scope.checkoutViewerHeaders = checkoutRequest.checkoutViewerHeaders;
+  scope.cartChannelRef ??= { current: null };
   scope.checkoutSignal = checkoutRequest.checkoutSignal;
   scope.viewerId = "viewer";
   scope.cartResumeGroup ??= cartResumeGroup;

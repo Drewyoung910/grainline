@@ -170,7 +170,7 @@ export default function OpenCaseForm({
 
       {phase === "check" ? (
         <div role="status" className="space-y-2 text-sm">
-          <p>{!error && "We couldn’t confirm whether your case was opened. "}Check the order before trying again. Your draft stays in this tab.</p>
+          <p>{!error && "We couldn’t confirm whether your case was opened. Check the order before trying again. "}Your draft stays in this tab.</p>
           <div className="flex flex-wrap gap-2">
             <Link href={`/dashboard/orders/${encodeURIComponent(orderId)}`} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
               Check order status (opens in a new tab)

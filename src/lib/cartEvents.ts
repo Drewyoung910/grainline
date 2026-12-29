@@ -3,8 +3,14 @@
 const CART_UPDATED_EVENT = "cart:updated";
 const CART_CHANNEL = "grainline-cart";
 
-export function notifyCartUpdated() {
+export function notifyCartUpdated(source?: BroadcastChannel | null) {
   if (typeof window === "undefined") return;
+  // Cart has already refreshed its own data. Posting on its listening channel
+  // excludes just that instance. The header and other tabs still receive it.
+  if (source) {
+    source.postMessage({ type: CART_UPDATED_EVENT });
+    return;
+  }
   window.dispatchEvent(new Event(CART_UPDATED_EVENT));
   if (!("BroadcastChannel" in window)) return;
   const channel = new BroadcastChannel(CART_CHANNEL);

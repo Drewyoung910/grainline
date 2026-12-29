@@ -24,6 +24,7 @@ import { userEmailDeliveryRecipient } from "@/lib/userEmailDeliveryAccess";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { openCaseWithFixedAuthority } from "@/lib/caseOpenAuthority";
+import { getVisibleCaseByOrderId } from "@/lib/caseReadAuthority";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { z } from "zod";
 
@@ -42,7 +43,11 @@ const CaseCreateSchema = z.object({
 });
 const CASE_CREATE_BODY_MAX_BYTES = 24 * 1024;
 
-function caseOpenFailureResponse(error: unknown) {
+async function caseOpenFailureResponse(
+  error: unknown,
+  actorUserId: string,
+  input: z.infer<typeof CaseCreateSchema>,
+) {
   const sqlState = getPrismaRawSqlState(error);
   if (sqlState === null) return null;
   if (sqlState === "22023") {
@@ -57,16 +62,26 @@ function caseOpenFailureResponse(error: unknown) {
   if (sqlState === "42501") {
     return privateJson({ error: "Forbidden." }, { status: 403 });
   }
-  if (
-    sqlState === "23505"
-    || sqlState === "23514"
-    || sqlState === "40001"
-  ) {
+  if (sqlState === "23505") {
+    // A conflict alone cannot tell us whether the buyer changed the draft.
+    const existing = await getVisibleCaseByOrderId({ actorUserId, orderId: input.orderId })
+      .catch((readError) => {
+        logServerError(readError, { source: "case_create_route" });
+        return null;
+      });
+    if (
+      existing?.buyerId === actorUserId && existing.orderId === input.orderId
+      && (existing.reason !== input.reason || existing.description !== input.description)
+    ) {
+      return privateJson(
+        { error: "This order already has a case. Your changes were not added." },
+        { status: 409 },
+      );
+    }
+  }
+  if (sqlState === "23505" || sqlState === "23514" || sqlState === "40001") {
     return privateJson(
-      {
-        error:
-          "This order is not currently eligible for a new Case. Refresh and try again.",
-      },
+      { error: "We couldn’t open a new case for this order." },
       { status: 409 },
     );
   }
@@ -137,7 +152,7 @@ export async function POST(req: Request) {
         description,
       });
     } catch (error) {
-      const response = caseOpenFailureResponse(error);
+      const response = await caseOpenFailureResponse(error, me.id, { orderId, reason, description });
       if (response) return response;
       throw error;
     }
@@ -146,7 +161,7 @@ export async function POST(req: Request) {
         {
           error: result.status === "OPEN"
             ? "A case is already open for this order."
-            : "This order already has a case. Refresh the order to see its status.",
+            : "This order already has a case.",
         },
         { status: 409 },
       );

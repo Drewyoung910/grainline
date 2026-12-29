@@ -112,9 +112,9 @@ export default function Header() {
   // Clerk can switch directly from account A to B without passing through a
   // signed-out render. Never project A's cached header data into B's render
   // while /api/me and the private badges are being refreshed.
-  const accountStateIsCurrent = !isSignedIn || (
-    activeUserId !== null && loadedAccountId === activeUserId
-  );
+  const accountStateIsCurrent = isLoaded && (isSignedIn
+    ? activeUserId !== null && loadedAccountId === activeUserId
+    : loadedAccountId === null);
   const visibleCartCount = accountStateIsCurrent ? cartCount : null;
   const visibleUnreadNotifCount = accountStateIsCurrent ? unreadNotifCount : 0;
   const cartLabel =
@@ -367,20 +367,24 @@ export default function Header() {
       const res = await fetch("/api/cart?view=count", { headers: checkoutViewerHeaders(activeUserId), cache: "no-store", signal: controller.signal });
       if (requestId !== cartCountRequestRef.current || controller.signal.aborted) return;
       if (!res.ok) {
-        setCartCount(0);
+        // A lost session, denied account or viewer mismatch invalidates the badge.
+        if (res.status === 401 || res.status === 403 || res.status === 409) setCartCount(null);
         return;
       }
       const data = await res.json();
       if (requestId !== cartCountRequestRef.current || controller.signal.aborted) return;
       // During a rolling deploy the previous server still returns the full cart.
-      const total = data?.count ?? (Array.isArray(data?.items)
-        ? data.items.reduce((sum: number, item: { quantity: number }) => sum + item.quantity, 0)
-        : 0);
-      setCartCount(Number.isSafeInteger(total) && total >= 0 ? total : 0);
-    } catch (error) {
-      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
-      if (requestId !== cartCountRequestRef.current) return;
-      setCartCount(0);
+      let total = data?.count;
+      if (total === undefined && Array.isArray(data?.items)) {
+        total = 0;
+        for (const item of data.items) {
+          if (!Number.isSafeInteger(item?.quantity) || item.quantity <= 0) return;
+          total += item.quantity;
+        }
+      }
+      if (Number.isSafeInteger(total) && total >= 0) setCartCount(total);
+    } catch {
+      // Offline, interrupted or unreadable responses tell us nothing about the count.
     } finally {
       if (cartCountAbortRef.current === controller) {
         cartCountAbortRef.current = null;
@@ -532,6 +536,7 @@ export default function Header() {
 
   React.useEffect(() => {
     const onUpdated = () => {
+      if (!accountStateIsCurrent) return;
       cartCountBeforeChangeRef.current = cartCountRef.current;
       if (isSignedIn) loadCartCount();
       else loadAnonymousCartCount();
@@ -539,7 +544,7 @@ export default function Header() {
       if (pathname !== "/cart") phoneHeaderRef.current?.reveal();
     };
     return subscribeCartUpdated(onUpdated);
-  }, [isSignedIn, loadAnonymousCartCount, loadCartCount, pathname]);
+  }, [accountStateIsCurrent, isSignedIn, loadAnonymousCartCount, loadCartCount, pathname]);
 
   const iconButtonClass =
     "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";
