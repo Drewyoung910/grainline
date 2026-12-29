@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import pg from "pg";
+import { assertDisposablePostgresTarget } from "../postgres/adapter.mjs";
 import { runPsqlScript } from "./psql-script.mjs";
 
 function rowsOf(result) {
@@ -335,7 +337,110 @@ async function proveListingDomainRollback({ database, repositoryRoot, seller }) 
   );
 }
 
+async function checkCatalogStock({ connectionString, database, metroId, listingIds, sourceSql, variantOptionId }) {
+  const [owner] = rowsOf(await database.query(
+    "SELECT current_user, session_user, current_database() AS db, current_setting('server_version') AS version",
+  ));
+  assert.deepEqual([owner.current_user, owner.session_user, owner.db], ["ci", "ci", "grainline_ci"]);
+  const url = assertDisposablePostgresTarget(connectionString, owner.version, {
+    expectedMajor: owner.version.split(".")[0],
+  });
+  const password = randomUUID();
+  url.username = "grainline_app_runtime";
+  url.password = password;
+  await database.query(`ALTER ROLE grainline_app_runtime PASSWORD '${password}'`);
+  const runtime = new pg.Client({ connectionString: url.href });
+  await runtime.connect();
+  try {
+    const identity = rowsOf(await runtime.query(
+      "SELECT current_user, session_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+    ));
+    assert.deepEqual(identity, [{
+      current_user: url.username, session_user: url.username, rolsuper: false, rolbypassrls: false,
+    }]);
+    const ready = { listingType: "IN_STOCK" };
+    const read = async (filter, offset = 0, limit = 1) => pageOf(await runtime.query(sourceSql, [
+      JSON.stringify({ metroId, sort: "price_asc", includeCategoryCounts: true, ...filter }), offset, limit,
+    ]));
+    const { matching, wrongTag } = listingIds;
+    const setQuantity = (quantity) => database.query(
+      'UPDATE public."Listing" SET "stockQuantity" = $1 WHERE id = $2', [quantity, matching],
+    );
+    const setFinish = (stock) => database.query(
+      'UPDATE public."ListingVariantOption" SET "inStock" = $1 WHERE id = $2', [stock, variantOptionId],
+    );
+    const ordinary = async (available) => {
+      const page = await read({}, 0, 24);
+      assert.equal(Number(page.totalCount), 2, "ordinary Browse retains an active piece");
+      assert.deepEqual(page.listings.map(item => [item.id, item.stockQuantity]),
+        [[matching, available], [wrongTag, 1]], "Browse must report purchasable units");
+    };
+    const bothVisible = async () => {
+      await ordinary(1);
+      assert.deepEqual((await read(ready, 0, 24)).listings.map((item) => item.id), [matching, wrongTag]);
+    };
+    const unavailable = async () => {
+      // Filtering must precede the count, category facets and pagination.
+      for (const filter of [ready, { shipsWithinDays: 10 }, { ...ready, query: "table", sort: "relevant" }]) {
+        const page = await read(filter);
+        assert.equal(Number(page.totalCount), 1);
+        assert.deepEqual(page.categoryCounts, [{ category: "FURNITURE", count: 1 }]);
+        assert.deepEqual(page.listings.map((item) => item.id), [wrongTag]);
+        assert.deepEqual((await read(filter, 1)).listings, []);
+      }
+      assert.equal(Number((await read({ ...ready, shipsWithinDays: 3 }, 0, 0)).totalCount), 0);
+      await ordinary(0);
+    };
+    await bothVisible();
+    await setQuantity(0);
+    await unavailable();
+    await setQuantity(1);
+    await bothVisible();
+    await setFinish(false);
+    await unavailable();
+    const stored = rowsOf(await database.query(
+      'SELECT "stockQuantity" FROM public."Listing" WHERE id = $1', [matching],
+    ));
+    assert.equal(stored[0].stockQuantity, 1, "an unavailable finish does not remove inventory");
+    // An unavailable finish alone must not block a second finish.
+    // Require one selectable choice in each independent group.
+    const spare = variantOptionId + '-spare';
+    const sizeGroup = variantOptionId + '-size';
+    const sizeOption = sizeGroup + '-small';
+    const inserted = await database.query(
+      `INSERT INTO public."ListingVariantOption"
+         (id, "groupId", label, "priceAdjustCents", "sortOrder", "inStock")
+       SELECT $2, "groupId", 'Oiled', 0, 1, true
+         FROM public."ListingVariantOption" WHERE id = $1`, [variantOptionId, spare]);
+    assert.equal(inserted.rowCount, 1);
+    await bothVisible();
+    await database.query(
+      `INSERT INTO public."ListingVariantGroup" (id, "listingId", name, "sortOrder")
+       VALUES ($1, $2, 'Size', 1)`, [sizeGroup, matching]);
+    await database.query(
+      `INSERT INTO public."ListingVariantOption"
+         (id, "groupId", label, "priceAdjustCents", "sortOrder", "inStock")
+       VALUES ($1, $2, 'Small', 0, 0, false)`, [sizeOption, sizeGroup]);
+    await unavailable();
+    assert.equal((await database.query(
+      'UPDATE public."ListingVariantOption" SET "inStock" = true WHERE id = $1',
+      [sizeOption])).rowCount, 1);
+    await bothVisible();
+    assert.equal((await database.query(
+      'DELETE FROM public."ListingVariantOption" WHERE id IN ($1, $2)',
+      [sizeOption, spare])).rowCount, 2);
+    assert.equal((await database.query(
+      'DELETE FROM public."ListingVariantGroup" WHERE id = $1', [sizeGroup])).rowCount, 1);
+    await unavailable();
+    await setFinish(true);
+    await bothVisible();
+  } finally {
+    await runtime.end();
+  }
+}
+
 export async function proveListingDomainPublicCatalog({
+  connectionString,
   database,
   repositoryRoot,
   seller,
@@ -914,6 +1019,8 @@ export async function proveListingDomainPublicCatalog({
     [listingIds.matching],
     "browse shipping filter",
   );
+
+  await checkCatalogStock({ connectionString, database, metroId, listingIds, sourceSql, variantOptionId });
 
   const ratingPage = pageOf(await runtimeQuery(
     database,

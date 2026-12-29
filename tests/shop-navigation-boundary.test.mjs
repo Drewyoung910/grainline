@@ -74,10 +74,12 @@ async function renderShop(query, {
       listingPublicCatalogCount: async (_, filter) => { publicReads.push(filter); return total; },
       listingPublicCatalogPage: async (_, filter) => { publicReads.push(filter); return { categoryCounts }; },
     },
-    "@/lib/listingVisibility": { publicListingWhere: value => value },
-    "@/lib/db": { prisma: { listing: { findMany: async ({ skip }) => {
+    "@/lib/listingVisibility": loadWithStubs("src/lib/listingVisibility.ts", {
+      "@prisma/client": { ListingStatus: { ACTIVE: "ACTIVE" } },
+    }),
+    "@/lib/db": { prisma: { listing: { findMany: async ({ skip, select }) => {
       offsets.push(skip);
-      return listings;
+      return listings.map(row => select.variantGroups ? row : { ...row, variantGroups: undefined });
     } } } },
     "@/lib/favoriteAccess": { ownerFavoriteListingIds: async () => new Set() },
     "@/lib/sellerFollowAccess": { sellerPublicFollowState: async () => null },
@@ -283,4 +285,21 @@ test("canonical shop shares the whole public shop without filters or owner inven
   assert.doesNotMatch((await renderShop(query, { owner: true, visible: false })).html, /data-share/);
   assert.doesNotMatch((await renderShop({ status: "DRAFT" }, { owner: true })).html, /data-share/);
   assert.doesNotMatch((await renderShop(query, { vacationMode: true })).html, /data-share/);
+});
+
+test("only public Shop cards project blocked variants as unavailable", async () => {
+  const base = { status: "ACTIVE", listingType: "IN_STOCK", title: "Bench", photos: [], stockQuantity: 2 };
+  const rows = [
+    { ...base, id: "blocked", variantGroups: [{ id: "finish" }] },
+    { ...base, id: "back", variantGroups: [] },
+    { ...base, id: "zero", stockQuantity: 0, variantGroups: [] },
+    { ...base, id: "unknown", stockQuantity: null, variantGroups: [] },
+    { ...base, id: "custom", listingType: "MADE_TO_ORDER", stockQuantity: null, variantGroups: [{ id: "finish" }] },
+  ];
+  for (const owner of [true, false]) {
+    const cards = [];
+    await renderShop({}, { owner, listings: rows, total: rows.length, cards });
+    assert.deepEqual(cards.map(c => c.listing.stockQuantity), owner ? [2, 2, 0, null, null] : [0, 2, 0, 0, null]);
+    assert.ok(cards.every(c => !("variantGroups" in c.listing)));
+  }
 });

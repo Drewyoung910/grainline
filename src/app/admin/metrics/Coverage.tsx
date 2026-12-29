@@ -151,9 +151,12 @@ export function CategoryCoverage({ report, requestedAt, interestAvailable, listi
         <>
           {listingType && (
             <p className="mt-3 max-w-3xl text-sm text-neutral-600">
-              Only listings {scope} are counted. Requests include all types of work.
+              Only listings {scope} are counted.
+              {listingType === "IN_STOCK" && (
+                <> Each listing needs at least one unit in stock. If it has variants, every group needs an in-stock option.</>
+              )}{" "}
+              Requests include all types of work.
               Other listing types may cover a request. Each view takes a fresh snapshot.
-              {listingType === "IN_STOCK" && " The In stock filter can include active listings with zero units."}
             </p>
           )}
           <CoverageRequestTime at={requestedAt} />

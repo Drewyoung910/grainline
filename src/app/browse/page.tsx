@@ -791,7 +791,7 @@ async function BrowseContent({
             currency: l.currency,
             status: l.status,
             listingType: l.listingType,
-            stockQuantity: l.stockQuantity ?? null,
+            stockQuantity: l.listingType === "IN_STOCK" ? (l.stockQuantity ?? 0) : l.stockQuantity,
             photoUrl: l.photos[0]?.url ?? null,
             photoAltText: l.photos[0]?.altText ?? null,
             secondPhotoUrl: l.photos[1]?.url ?? null,
@@ -866,7 +866,9 @@ async function BrowseContent({
           <div className="mt-1.5 text-[13px] text-neutral-500">
             {isInStock ? (
               outOfStock ? (
-                <span className="text-red-600">Out of Stock</span>
+                <span className="text-red-600">
+                  {l.status === "ACTIVE" ? "Unavailable" : "Out of Stock"}
+                </span>
               ) : (
                 <span className="text-green-700">
                   In Stock{l.stockQuantity != null ? ` (${l.stockQuantity})` : ""}

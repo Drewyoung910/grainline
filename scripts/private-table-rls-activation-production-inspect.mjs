@@ -239,9 +239,18 @@ function assertRestrictedRole(row, name) {
   assert.equal(row.rolbypassrls, false, `${name} bypasses RLS`);
 }
 
-function expectedFunctions(verified, active) {
+function expectedFunctions(verified, active, ledger) {
   const entries = verified.preparation.release.functions.map((entry) => {
     const source = verified.preparation.functionSources.get(entry.name);
+    // A historical comparison can span a correction. Each snapshot must still
+    // match the single exact generation established by its own migration ledger.
+    let allowed = entry.sourceSha256s;
+    if (entry.correction !== undefined) {
+      assert.equal(allowed.length, 2);
+      const corrected = successfulMigration(ledger, entry.correction);
+      if (corrected) assert.equal(active, true, "correction requires active RLS");
+      allowed = [allowed[corrected ? 1 : 0]];
+    }
     return {
       name: entry.name,
       arguments: entry.arguments,
@@ -252,7 +261,7 @@ function expectedFunctions(verified, active) {
         ? { source }
         : {
             sourceSha256: createHash("sha256").update(source, "utf8").digest("hex"),
-            sourceSha256s: entry.sourceSha256s,
+            sourceSha256s: allowed,
           }),
     };
   });
@@ -428,8 +437,8 @@ export function assertPrivateTableRlsActivationFunctionBoundary(
   }
 }
 
-async function readFunctions(client, verified, tableOwner, active) {
-  const expectedEntries = expectedFunctions(verified, active);
+async function readFunctions(client, verified, tableOwner, active, ledger) {
+  const expectedEntries = expectedFunctions(verified, active, ledger);
   const identities = expectedEntries.map((entry) => (
     `public.${entry.name}(${entry.arguments})`
   ));
@@ -737,19 +746,29 @@ export async function inspectPrivateTableRlsActivationProduction(
        ORDER BY target.relname, policy.polname
     `, [inspectedTables])).rows;
 
+    const corrections = verified.preparation.release.functions
+      .filter((entry) => entry.correction !== undefined)
+      .map((entry) => entry.correction.migration);
     const ledger = (await client.query(`
       SELECT migration_name, checksum, finished_at, rolled_back_at,
              applied_steps_count::integer AS applied_steps_count
         FROM public._prisma_migrations
        WHERE migration_name = ANY($1::text[])
        ORDER BY migration_name, started_at
-    `, [[release.preparation.migration, release.migration]])).rows;
+    `, [[release.preparation.migration, release.migration, ...corrections]])).rows;
     assert.equal(
       successfulMigration(ledger, release.preparation),
       true,
       "compatible preparation is not applied",
     );
     const recorded = successfulMigration(ledger, release);
+    if (!recorded) {
+      assert.equal(
+        ledger.some((row) => corrections.includes(row.migration_name)),
+        false,
+        "correction cannot precede activation",
+      );
+    }
     const postures = Object.fromEntries(
       tables.map((table) => [table, postureFromRow(rowByTable.get(table))]),
     );
@@ -819,6 +838,7 @@ export async function inspectPrivateTableRlsActivationProduction(
       verified,
       primaryRow.table_owner_name,
       activeCatalog,
+      ledger,
     );
     await client.query("COMMIT");
     const evidence = Object.freeze({

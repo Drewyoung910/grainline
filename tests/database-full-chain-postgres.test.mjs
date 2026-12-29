@@ -1036,6 +1036,7 @@ test(
         seller: fixture,
       });
       await proveListingDomainPublicCatalog({
+        connectionString: proofDatabaseUrl,
         database: adapter,
         repositoryRoot,
         seller: fixture,

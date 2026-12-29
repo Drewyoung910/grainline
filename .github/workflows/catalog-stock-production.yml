@@ -1,0 +1,278 @@
+name: Catalog Stock Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      main_ci_run_id:
+        description: Successful full push CI run for this exact main commit
+        required: true
+        type: string
+      interrupted_run_id:
+        description: Original failed run ID for inspection only. Leave blank for normal release.
+        required: false
+        default: ""
+        type: string
+      confirmation:
+        description: Type apply-reviewed-catalog-stock or inspect-interrupted-catalog-stock
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: >-
+      github.repository == 'Drewyoung910/grainline' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      inputs.interrupted_run_id == '' &&
+      inputs.confirmation == 'apply-reviewed-catalog-stock'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: Production
+    env: &stock_environment
+      MIGRATION_DB_ROLE: neondb_owner
+      RUNTIME_DB_ROLE: grainline_app_runtime
+      PRODUCTION_MIGRATION_CONFIRM: run-reviewed-production-migrations-from-main
+      PRODUCTION_MIGRATION_RELEASE_COMMIT: ${{ inputs.release_commit }}
+      PRODUCTION_MIGRATION_DIRECT_URL_SHA256: ${{ vars.PRODUCTION_MIGRATION_DIRECT_URL_SHA256 }}
+    steps:
+      - &stock_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - &stock_node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.2"
+          architecture: x64
+          check-latest: false
+          package-manager-cache: false
+          token: ""
+      - &stock_deps
+        run: npm ci --ignore-scripts
+      - &stock_bind
+        name: Bind stock to exact main and completed push workflows
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+          REVIEWED_MAIN_CI_RUN_ID: ${{ inputs.main_ci_run_id }}
+        with:
+          script: |
+            const sha = process.env.REVIEWED_RELEASE_COMMIT;
+            const value = process.env.REVIEWED_MAIN_CI_RUN_ID;
+            if (!/^[0-9a-f]{40}$/.test(sha ?? '') || sha !== context.sha ||
+                !/^[1-9][0-9]{0,19}$/.test(value ?? '') ||
+                !Number.isSafeInteger(Number(value))) throw new Error('Invalid stock binding');
+            const [{data: main}, {data: run}] = await Promise.all([
+              github.rest.repos.getBranch({...context.repo, branch: 'main'}),
+              github.rest.actions.getWorkflowRun({...context.repo, run_id: Number(value)}),
+            ]);
+            if (main.commit.sha !== sha || run.path !== '.github/workflows/ci.yml' ||
+                run.event !== 'push' || run.head_branch !== 'main' || run.head_sha !== sha ||
+                run.status !== 'completed' || run.conclusion !== 'success') {
+              throw new Error('Stock main/CI binding drifted');
+            }
+            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo,
+              {...context.repo, branch: 'main', event: 'push', head_sha: sha, per_page: 100});
+            const latest = new Map();
+            for (const item of runs) {
+              if (item.head_sha !== sha || item.head_branch !== 'main' || item.event !== 'push') continue;
+              if (!latest.has(item.path) || item.id > latest.get(item.path).id) latest.set(item.path, item);
+            }
+            for (const path of [
+              '.github/workflows/ci.yml',
+              '.github/workflows/account-deletion-worker-bootstrap-proof.yml',
+              '.github/workflows/conversation-message-force-proof.yml',
+              '.github/workflows/notification-rls-ephemeral-proof.yml',
+              '.github/workflows/order-staff-bootstrap-proof.yml',
+              '.github/workflows/order-paid-repair-lock-proof.yml',
+              '.github/workflows/order-account-deletion-concurrency-proof.yml',
+            ]) {
+              if (!latest.has(path)) throw new Error(`Missing exact-main workflow: ${path}`);
+            }
+            if (latest.get('.github/workflows/ci.yml').id !== Number(value)) {
+              throw new Error('The reviewed CI run is no longer current');
+            }
+            if ([...latest.values()].some(item => item.status !== 'completed' || item.conclusion !== 'success')) {
+              throw new Error('Exact-main workflows are not all green');
+            }
+      - &stock_validate
+        name: Validate the release source and guard tests
+        run: |
+          set -euo pipefail
+          node --test tests/catalog-stock-production.test.mjs
+          node --input-type=module -e "import { stockSources } from './scripts/catalog-stock-production-inspect.mjs'; stockSources()"
+      - name: Inspect stock before release
+        id: preflight
+        run: node scripts/catalog-stock-production-inspect.mjs preflight
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Retain original preflight before stock can change
+        id: retain_original
+        if: steps.preflight.outputs.state == 'pending'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: catalog-stock-preflight-${{ github.run_id }}
+          path: ${{ runner.temp }}/catalog-stock-preflight.json
+          if-no-files-found: error
+          retention-days: 30
+          include-hidden-files: false
+      - name: Stage installed sources
+        env:
+          STATE: ${{ steps.preflight.outputs.state }}
+        run: |
+          node --input-type=module - <<'NODE'
+          import { mkdirSync, renameSync } from 'node:fs';
+          import { HELD, TARGET, stockSources } from './scripts/catalog-stock-production-inspect.mjs';
+          stockSources();
+          const state = process.env.STATE;
+          if (state !== 'pending' && state !== 'applied') throw new Error('Unknown stock state');
+          const dir = process.env.RUNNER_TEMP + '/catalog-stock-held';
+          mkdirSync(dir, { mode: 0o700 });
+          for (const name of state === 'pending' ? [...HELD, TARGET] : HELD) {
+            renameSync('prisma/migrations/' + name, dir + '/' + name);
+          }
+          NODE
+      - name: Audit installed grants before stock
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Restore only stock for application
+        if: steps.preflight.outputs.state == 'pending'
+        run: |
+          node --input-type=module - <<'NODE'
+          import { renameSync } from 'node:fs';
+          import { TARGET } from './scripts/catalog-stock-production-inspect.mjs';
+          renameSync(process.env.RUNNER_TEMP + '/catalog-stock-held/' + TARGET, 'prisma/migrations/' + TARGET);
+          NODE
+      - name: Recheck main immediately before application
+        if: steps.preflight.outputs.state == 'pending'
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const { data } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
+            if (data.commit.sha !== context.sha) throw new Error('Main advanced before stock application');
+      - name: Apply only the reviewed stock correction
+        if: steps.preflight.outputs.state == 'pending'
+        run: npx prisma migrate deploy
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Check installed migration status
+        run: npx prisma migrate status
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Audit installed grants after stock
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Restore all held sources
+        if: always()
+        run: |
+          node --input-type=module - <<'NODE'
+          import { existsSync, renameSync } from 'node:fs';
+          import { HELD, TARGET } from './scripts/catalog-stock-production-inspect.mjs';
+          for (const name of [...HELD, TARGET]) {
+            const from = process.env.RUNNER_TEMP + '/catalog-stock-held/' + name;
+            if (existsSync(from)) renameSync(from, 'prisma/migrations/' + name);
+          }
+          NODE
+      - name: Inspect stock after release
+        run: node scripts/catalog-stock-production-inspect.mjs postflight
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Retain sanitized release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: catalog-stock-${{ github.run_id }}
+          path: ${{ runner.temp }}/catalog-stock-*.json
+          if-no-files-found: warn
+          retention-days: 30
+          include-hidden-files: false
+
+  # Inspection cannot mark a migration rolled back or start a second attempt.
+  inspect:
+    if: >-
+      github.repository == 'Drewyoung910/grainline' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      inputs.interrupted_run_id != '' &&
+      inputs.confirmation == 'inspect-interrupted-catalog-stock'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: Production
+    env: *stock_environment
+    steps:
+      - *stock_checkout
+      - *stock_node
+      - *stock_deps
+      - *stock_bind
+      - *stock_validate
+      - name: Verify interrupted stock evidence
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          INTERRUPTED_RUN_ID: ${{ inputs.interrupted_run_id }}
+        with:
+          script: |
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const { createHash } = require('node:crypto');
+            const { execFileSync } = require('node:child_process');
+            const run_id = Number(process.env.INTERRUPTED_RUN_ID);
+            assert.ok(Number.isSafeInteger(run_id) && run_id > 0 && String(run_id) === process.env.INTERRUPTED_RUN_ID);
+            const actions = github.rest.actions;
+            const params = { ...context.repo, run_id, per_page: 100 };
+            const { data: run } = await actions.getWorkflowRun({ ...context.repo, run_id });
+            assert.ok(run.id === run_id && run.path === '.github/workflows/catalog-stock-production.yml' &&
+              run.event === 'workflow_dispatch' && run.head_sha === context.sha && run.head_branch === 'main' &&
+              run.run_attempt === 1 && run.status === 'completed' &&
+              ['failure', 'cancelled', 'timed_out'].includes(run.conclusion));
+            const jobs = await github.paginate(actions.listJobsForWorkflowRun, params);
+            const attempts = jobs.flatMap(j => j.steps || []).filter(s => s.name === 'Apply only the reviewed stock correction');
+            assert.ok(attempts.length === 1 && ['failure', 'success', 'cancelled', 'timed_out'].includes(attempts[0].conclusion));
+            const artifacts = await github.paginate(actions.listWorkflowRunArtifacts, params);
+            const matches = artifacts.filter(a => a.name === 'catalog-stock-preflight-' + run_id);
+            const a = matches[0];
+            assert.ok(matches.length === 1 && a.expired === false && a.workflow_run.id === run_id &&
+              a.workflow_run.head_sha === context.sha && Number.isSafeInteger(a.id) && a.id > 0 &&
+              a.size_in_bytes > 0 && a.size_in_bytes < 16384);
+            const response = await actions.downloadArtifact({ ...context.repo, artifact_id: a.id, archive_format: 'zip' });
+            const bytes = Buffer.from(response.data);
+            assert.ok(bytes.length === a.size_in_bytes && a.digest === 'sha256:' + createHash('sha256').update(bytes).digest('hex'));
+            const file = name => path.join(process.env.RUNNER_TEMP, name);
+            const archive = file('original-preflight.zip');
+            fs.writeFileSync(archive, bytes, {flag:'wx', mode:0o600});
+            const raw = execFileSync('unzip', ['-p', archive, 'catalog-stock-preflight.json'], {maxBuffer:4096});
+            const evidence = { prior: JSON.parse(raw), runId: String(run_id), artifactId: a.id,
+              digest: a.digest, started: attempts[0].started_at, ended: attempts[0].completed_at };
+            fs.writeFileSync(file('original-preflight.json'), JSON.stringify(evidence), {flag:'wx', mode:0o600});
+      - name: Inspect the interrupted release without writing
+        run: node scripts/catalog-stock-production-inspect.mjs interruption
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          INTERRUPTED_RUN_ID: ${{ inputs.interrupted_run_id }}
+      - name: Retain inspection only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: catalog-stock-inspection-${{ github.run_id }}
+          path: ${{ runner.temp }}/catalog-stock-interruption.json
+          if-no-files-found: error
+          retention-days: 30
+          include-hidden-files: false

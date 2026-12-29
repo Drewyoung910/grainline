@@ -72,10 +72,15 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
           const preparationSourceSha256 = sourceSha256(
             verified.functionSources.get(entry.name),
           );
+          // Builds of this successor must follow the reviewed database correction.
+          // Runtime never needs permission to read the migration ledger.
+          const requiredSourceSha256 = entry.correction === undefined
+            ? preparationSourceSha256
+            : entry.sourceSha256s[1];
           const activatedSource = activated?.activeFunctionSources.get(entry.name);
           const sourceSha256s = Object.freeze([
             ...new Set([
-              preparationSourceSha256,
+              requiredSourceSha256,
               ...(activatedSource === undefined
                 ? []
                 : [sourceSha256(activatedSource)]),
@@ -84,7 +89,7 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
           const readiness = Object.freeze({
             identity: `${entry.name}(${entry.arguments})`,
             executeRole,
-            sourceSha256: preparationSourceSha256,
+            sourceSha256: requiredSourceSha256,
             sourceSha256s,
             sourceSha256ByGeneration: activatedSource === undefined
               ? undefined

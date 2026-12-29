@@ -14,6 +14,24 @@ export function publicListingWhere(extra: Prisma.ListingWhereInput = {}): Prisma
   };
 }
 
+// Every group needs a selectable option. Only the existence of one blocked
+// group matters for a public card. Never send the group ID to the browser.
+export const unavailableVariantGroup = {
+  where: { options: { none: { inStock: true } } },
+  select: { id: true },
+  take: 1,
+} as const;
+
+export function publicCardStockQuantity(listing: {
+  status: string;
+  listingType: string;
+  stockQuantity: number | null;
+  variantGroups?: readonly { id: string }[];
+}) {
+  if (listing.status !== "ACTIVE" || listing.listingType !== "IN_STOCK") return listing.stockQuantity;
+  return listing.variantGroups?.length ? 0 : Math.max(0, listing.stockQuantity ?? 0);
+}
+
 export function publicListingDetailWhere(extra: Prisma.ListingWhereInput = {}): Prisma.ListingWhereInput {
   return {
     AND: [
