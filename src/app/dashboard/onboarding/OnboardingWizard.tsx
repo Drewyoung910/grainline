@@ -45,6 +45,7 @@ const clientReady = () => true;
 const serverReady = () => false;
 
 const TOTAL_STEPS = 5;
+const SHOP_REVIEW = "Your saved shop details changed. Review the updated fields and save again.";
 
 export default function OnboardingWizard({
   sellerId,
@@ -79,6 +80,56 @@ export default function OnboardingWizard({
   const checkingStripe = checkReturn && returnStatus === "checking";
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // The uncontrolled form can outlive a refresh. Compare each field with
+  // what was saved at mount, not whatever happens to be saved on Back.
+  const stateCode = normalizeUsState(state);
+  const savedShop: Record<string, string> = {
+    city: city ?? "", state: stateCode || state || "",
+    yearsInBusiness: String(yearsInBusiness ?? ""),
+    returnPolicy: (returnPolicy ?? "").replace(/\r\n?/g, "\n"),
+    shippingPolicy: (shippingPolicy ?? "").replace(/\r\n?/g, "\n"),
+    acceptsCustomOrders: acceptsCustomOrders ? "on" : "",
+  };
+  const shopForm = useRef<HTMLFormElement | null>(null);
+  const shopBases = useRef(new WeakMap<HTMLFormElement, typeof savedShop>());
+  const [shopDraft, setShopDraft] = useState<{
+    sellerId: string; base: typeof savedShop; fields: typeof savedShop; revision: number;
+  } | null>(null);
+  const draft = shopDraft?.sellerId === sellerId ? shopDraft : null;
+  const reviewAlert = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (actionError === SHOP_REVIEW) reviewAlert.current?.focus();
+  }, [actionError, draft?.revision]);
+
+  const edits: Record<string, string> = {};
+  const conflicts: Record<string, string> = {};
+  if (draft) {
+    for (const [key, saved] of Object.entries(savedShop)) {
+      const value = draft.fields[key];
+      if (value === draft.base[key] || value === saved) continue;
+      if (saved === draft.base[key]) edits[key] = value;
+      else conflicts[key] = value;
+    }
+  }
+  function rememberShop(base: typeof savedShop, data: FormData) {
+    const original = { ...base };
+    const fields: typeof savedShop = {};
+    // Keep only the six editable shop fields. A second Back does not discard
+    // a conflicting edit unless the maker has changed that field again.
+    for (const name of Object.keys(savedShop)) {
+      fields[name] = String(data.get(name) ?? "");
+      if (draft && conflicts[name] !== undefined && fields[name] === base[name]) {
+        fields[name] = conflicts[name];
+        original[name] = draft.base[name];
+      }
+    }
+    setShopDraft({ sellerId, base: original, fields, revision: (draft?.revision ?? 0) + 1 });
+  }
+
+  function shopValue(key: string, saved: string | number | null) {
+    return edits[key] ?? saved ?? "";
+  }
+
   const profileForm = useRef<HTMLFormElement>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   useEffect(() => {
@@ -104,7 +155,6 @@ export default function OnboardingWizard({
 
   // Step 1 of 4 fills a quarter of the bar.
   const progressPct = Math.round((step / (TOTAL_STEPS - 1)) * 100);
-  const stateCode = normalizeUsState(state);
   const hasListing = listingCount > 0;
   const latestIsDraft = latestListing?.status === "DRAFT";
   const packageHref = listingCount > 1
@@ -163,6 +213,7 @@ export default function OnboardingWizard({
         setActionError(result.error);
         return;
       }
+      if (targetStep === 3) setShopDraft(null);
       setStep(targetStep);
     } catch {
       setActionError("We couldn’t confirm your progress. Refresh before trying again.");
@@ -221,6 +272,16 @@ export default function OnboardingWizard({
 
   async function saveStep2Form(form: HTMLFormElement, openShipping: boolean) {
     const formData = new FormData(form);
+    // A refresh can update saved props without replacing the browser's inputs.
+    // Remount with the merged values and let the maker check them before saving.
+    const base = shopBases.current.get(form);
+    if (base && Object.entries(savedShop).some(([name, saved]) =>
+      saved !== base[name] && saved !== (formData.get(name) ?? "")
+    )) {
+      rememberShop(base, formData);
+      setActionError(SHOP_REVIEW);
+      return;
+    }
     setLoading(true);
     setActionError(null);
     try {
@@ -229,6 +290,7 @@ export default function OnboardingWizard({
         setActionError(result.error);
         return;
       }
+      setShopDraft(null);
       if (openShipping) router.push("/dashboard/seller?section=shipping&from=setup");
       else setStep(3);
     } catch {
@@ -276,7 +338,8 @@ export default function OnboardingWizard({
       <div className="w-full max-w-xl">
         {/* Action errors */}
         {actionError && (
-          <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div role="alert" ref={reviewAlert} tabIndex={actionError === SHOP_REVIEW ? -1 : undefined}
+            className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {actionError}
           </div>
         )}
@@ -430,7 +493,13 @@ export default function OnboardingWizard({
           <div className="card-section p-8">
             <button
               type="button"
-              onClick={() => setStep(1)}
+              onClick={() => {
+                const form = shopForm.current;
+                const base = form && shopBases.current.get(form);
+                if (form && base) rememberShop(base, new FormData(form));
+                setActionError(null);
+                setStep(1);
+              }}
               disabled={loading}
               className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 block"
             >
@@ -440,7 +509,22 @@ export default function OnboardingWizard({
             <p className="text-sm text-neutral-500 mb-6">
               Help buyers know what to expect when shopping with you.
             </p>
-            <form method="dialog" onSubmit={handleStep2Submit} className="space-y-5">
+            {Object.keys(conflicts).length > 0 && (
+              <div role="alert" className="mb-4 text-sm">
+                Some details changed elsewhere. Check these fields before saving.
+                You can copy your earlier edits from here.
+                {Object.entries(conflicts).map(([name, text]) => (
+                  <p key={name} className="whitespace-pre-wrap wrap-anywhere">
+                    <strong>{name.replace(/[A-Z]/g, letter => " " + letter.toLowerCase())}</strong>{" "}
+                    {text || "(cleared)"}
+                  </p>
+                ))}
+              </div>
+            )}
+            <form key={draft?.revision ?? 0} ref={node => {
+              shopForm.current = node;
+              if (node && !shopBases.current.has(node)) shopBases.current.set(node, savedShop);
+            }} method="dialog" onSubmit={handleStep2Submit} className="space-y-5">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium mb-1" htmlFor="city">
@@ -453,7 +537,7 @@ export default function OnboardingWizard({
                     disabled={loading}
                     type="text"
                     autoComplete="address-level2"
-                    defaultValue={city ?? ""}
+                    defaultValue={shopValue("city", city)}
                     className={inputClass}
                     placeholder="Austin"
                   />
@@ -468,7 +552,7 @@ export default function OnboardingWizard({
                     name="state"
                     disabled={loading}
                     autoComplete="address-level1"
-                    defaultValue={stateCode || state || ""}
+                    defaultValue={shopValue("state", stateCode || state)}
                     className={inputClass}
                   >
                     <option value="">Choose</option>
@@ -495,7 +579,7 @@ export default function OnboardingWizard({
                   autoComplete="off"
                   min="0"
                   max="100"
-                  defaultValue={yearsInBusiness ?? ""}
+                  defaultValue={shopValue("yearsInBusiness", yearsInBusiness)}
                   className={inputClass}
                   placeholder="e.g. 5"
                 />
@@ -511,7 +595,7 @@ export default function OnboardingWizard({
                   name="returnPolicy"
                   disabled={loading}
                   autoComplete="off"
-                  defaultValue={returnPolicy ?? ""}
+                  defaultValue={shopValue("returnPolicy", returnPolicy)}
                   maxLength={2000}
                   rows={3}
                   className={inputClass}
@@ -545,7 +629,7 @@ export default function OnboardingWizard({
                   name="shippingPolicy"
                   disabled={loading}
                   autoComplete="off"
-                  defaultValue={shippingPolicy ?? ""}
+                  defaultValue={shopValue("shippingPolicy", shippingPolicy)}
                   maxLength={2000}
                   rows={3}
                   className={inputClass}
@@ -559,7 +643,7 @@ export default function OnboardingWizard({
                   name="acceptsCustomOrders"
                   disabled={loading}
                   type="checkbox"
-                  defaultChecked={acceptsCustomOrders}
+                  defaultChecked={edits.acceptsCustomOrders === undefined ? acceptsCustomOrders : edits.acceptsCustomOrders === "on"}
                   className="h-5 w-5 rounded border-neutral-300 accent-[#2C1F1A]"
                 />
                 <label htmlFor="acceptsCustomOrders" className="text-sm font-medium">
