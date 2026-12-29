@@ -220,6 +220,23 @@ jobs:
             20261202020000_prepare_user_clerk_lifecycle_sync; do
             mv "prisma/migrations/$migration" "$holding/$migration"
           done
+      - name: Audit installed grants before seller list privacy
+        shell: bash
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          STATE: ${{ steps.preflight.outputs.state }}
+        run: |
+          set -euo pipefail
+          if [[ "$STATE" == "pending" ]]; then
+            target=20261222030000_prepare_seller_list_buyer_email_removal
+            holding="$RUNNER_TEMP/seller-list-privacy-held"
+            mv "prisma/migrations/$target" "$holding/$target"
+            trap 'mv "$holding/$target" "prisma/migrations/$target"' EXIT
+          elif [[ "$STATE" != "applied" ]]; then
+            exit 1
+          fi
+          node scripts/audit-runtime-db-grants.mjs --require-direct-url
       - name: Require only seller privacy pending in staged sources
         if: steps.preflight.outputs.state == 'pending'
         env:
@@ -241,6 +258,11 @@ jobs:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
           REVIEWED_PENDING_MIGRATIONS: ""
         run: node scripts/assert-reviewed-pending-migrations.mjs
+      - name: Audit installed grants after seller list privacy
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
       - name: Restore held migration sources even on failure
         if: always()
         shell: bash

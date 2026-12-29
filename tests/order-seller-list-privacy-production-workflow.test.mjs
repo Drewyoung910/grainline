@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -106,6 +107,43 @@ describe("seller list privacy Production workflow", () => {
     );
   });
 
+  it("audits only installed sources before seller privacy and restores the target on audit failure", (t) => {
+    const target = "20261222030000_prepare_seller_list_buyer_email_removal";
+    const steps = yaml.load(workflow, { schema: yaml.JSON_SCHEMA }).jobs.apply.steps;
+    const i = steps.findIndex(s => s.run === "npx prisma migrate deploy");
+    const before = steps[i - 3], after = steps[i + 2];
+    assert.equal(after.run, "node scripts/audit-runtime-db-grants.mjs --require-direct-url");
+    assert.ok(before.run.endsWith(after.run + "\n"));
+    for (const step of [before, after]) {
+      assert.equal(step.if, undefined);
+      assert.equal(step["continue-on-error"], undefined);
+      assert.equal(step.env.DIRECT_URL, "${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}");
+      assert.equal(step.env.GRANT_AUDIT_DATABASE_URL, step.env.DIRECT_URL);
+    }
+    assert.equal(before.env.STATE, "${{ steps.preflight.outputs.state }}");
+    const cwd = mkdtempSync(join(tmpdir(), "privacy audit "));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const file = join(cwd, "prisma/migrations", target, "migration.sql");
+    mkdirSync(join(cwd, "prisma/migrations", target), { recursive: true });
+    mkdirSync(join(cwd, "seller-list-privacy-held"));
+    writeFileSync(file, "fixture");
+    const stub = `node() {
+  [[ "$*" == "scripts/audit-runtime-db-grants.mjs --require-direct-url" ]] || return 2
+  if [[ -f "prisma/migrations/${target}/migration.sql" ]]; then echo installed; else echo pending; fi
+  return "$AUDIT_STATUS"
+}`;
+    for (const STATE of ["pending", "applied", "unknown"]) {
+      for (const AUDIT_STATUS of ["0", "7"]) {
+        const run = spawnSync("bash", ["-c", stub + "\n" + before.run], {
+          cwd, encoding: "utf8", env: { RUNNER_TEMP: cwd, STATE, AUDIT_STATUS, PATH: "/usr/bin:/bin" },
+        });
+        assert.equal(run.stdout.trim(), { pending: "pending", applied: "installed", unknown: "" }[STATE]);
+        assert.equal(run.status, STATE === "unknown" ? 1 : Number(AUDIT_STATUS), run.stderr);
+        assert.equal(readFileSync(file, "utf8"), "fixture");
+      }
+    }
+  });
+
   it("requires installed stock and stages only 030 on a fresh run or nothing on restart", () => {
     const target = "20261222030000_prepare_seller_list_buyer_email_removal";
     const held = [
@@ -117,7 +155,7 @@ describe("seller list privacy Production workflow", () => {
     const steps = yaml.load(workflow, { schema: yaml.JSON_SCHEMA }).jobs.apply.steps;
     const start = steps.findIndex(step => step.id === "preflight");
     assert.ok(start >= 0);
-    const [pre, all, hold, one, recheck, deploy, none, restore, post, final] = steps.slice(start);
+    const [pre, all, hold, , one, recheck, deploy, none, , restore, post, final] = steps.slice(start);
     const manifest = "a738c41ed3f9f98093c64c1a7ea5ed2763dc47094ab2ddd088f657eff8064888";
     for (const step of [pre, post]) {
       assert.ok(step.run.includes(manifest));
