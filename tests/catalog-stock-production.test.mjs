@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import yaml from "js-yaml";
-import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
+import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import {
   SCHEMA_NUMERIC_GUARDS_MIGRATION, SCHEMA_NUMERIC_GUARDS_HISTORICAL_LEDGER_SHA256,
 } from "../scripts/order-refund-immutable-event-production-ledger.mjs";
@@ -10,9 +10,16 @@ import {
   HELD, TARGET, assertStockHistory, assertStockCatalog, verifyStockSources,
 } from "../scripts/catalog-stock-production-inspect.mjs";
 
-const full = listMigrationArtifacts(process.cwd(), {
+const current = listMigrationArtifacts(process.cwd(), {
   migrationRoot: process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || undefined,
 });
+// Seal the successor tree before reconstructing the historical stock release.
+assert.equal(current.length, 474);
+assert.equal(sha256(current.map(row => row.name + " " + row.checksum + "\n").join("")),
+  "a738c41ed3f9f98093c64c1a7ea5ed2763dc47094ab2ddd088f657eff8064888");
+const privacy = current.find(row => row.name === "20261222030000_prepare_seller_list_buyer_email_removal");
+assert.equal(privacy?.checksum, "ee9672fe64e46c95f30984b1e9146513647ee92b9723338bac57bc51a5b0b266");
+const full = current.filter(row => row !== privacy);
 const seal = verifyStockSources(full);
 const applied = full.filter(source => !HELD.includes(source.name)).map(({ name, checksum }) => ({
   migration_name: name,

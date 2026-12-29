@@ -139,6 +139,8 @@ const orderSellerPayoutLedgerMigration =
   "20261202010000_prepare_order_seller_payout_ledger";
 const userClerkLifecycleSyncMigration =
   "20261202020000_prepare_user_clerk_lifecycle_sync";
+const sellerListPrivacyMigration =
+  "20261222030000_prepare_seller_list_buyer_email_removal";
 const commissionDomainPreparationMigration =
   "20261113010000_prepare_commission_domain_authorities";
 const commissionDomainActivationMigration =
@@ -814,6 +816,39 @@ test("package-owned tests remain available for their later isolation steps", () 
   assert.match(emailAddress, /user-email-address-history\.test\.mjs/);
 });
 
+test("seller-list privacy is isolated from historical grant-source replay", () => {
+  const preserve = "Preserve full-chain sources for post-isolation tests";
+  const isolate = "Isolate seller-list privacy successor from historical release guards";
+  const restore = "Restore seller-list privacy successor after historical release guards";
+  assert.ok(workflow.indexOf(preserve) < workflow.indexOf(isolate));
+  assert.ok(workflow.indexOf(isolate) < workflow.indexOf("Isolate accumulated User access until its predecessors pass"));
+  assert.ok(workflow.indexOf(restore) > workflow.indexOf("Restore accumulated User access source package"));
+  assert.ok(workflow.indexOf(restore) > workflow.indexOf("Restore usability read projections after historical release guards"));
+  assert.ok(workflow.indexOf(restore) < workflow.indexOf("Apply complete public SellerProfile chain for final Production build"));
+  assert.ok(step(isolate).includes(sellerListPrivacyMigration));
+  assert.ok(step(restore).includes('echo "ORDER_SELLER_LIST_PRIVACY_MIGRATION_PATH=" >> "$GITHUB_ENV"'));
+  assert.ok(step(restore).includes(sellerListPrivacyMigration));
+  const stockHold = "Isolate catalog stock correction from historical release guards";
+  const stockRestore = "Restore catalog stock correction after historical release guards";
+  const verify = "Verify accumulated User access source package";
+  assert.ok(workflow.indexOf(isolate) < workflow.indexOf(stockHold));
+  assert.ok(workflow.indexOf(stockHold) < workflow.indexOf(verify));
+  assert.ok(workflow.indexOf(verify) < workflow.indexOf(stockRestore));
+  assert.ok(workflow.indexOf(stockRestore) < workflow.indexOf(restore));
+  assert.ok(step(stockHold).includes("CATALOG_IN_STOCK_MIGRATION_PATH=$RUNNER_TEMP/catalog-in-stock/migration.sql"));
+  assert.ok(step(stockRestore).includes('echo "CATALOG_IN_STOCK_MIGRATION_PATH=" >> "$GITHUB_ENV"'));
+  // This test also runs after CI has already moved both sources out of the checkout.
+  const stock = "20261228010000_correct_catalog_in_stock_availability";
+  for (const [name, held, digest] of [
+    [stock, process.env.CATALOG_IN_STOCK_MIGRATION_PATH, "d429c45ec264c94fb1f519282433b2bd7f5968be553b6af8247b10eeb0d77e74"],
+    [sellerListPrivacyMigration, process.env.ORDER_SELLER_LIST_PRIVACY_MIGRATION_PATH, "ee9672fe64e46c95f30984b1e9146513647ee92b9723338bac57bc51a5b0b266"],
+  ]) {
+    const local = path.join("prisma/migrations", name, "migration.sql");
+    if (held) assert.equal(existsSync(local), false, name);
+    assert.equal(createHash("sha256").update(readFileSync(held || local)).digest("hex"), digest, name);
+  }
+});
+
 test("SupportRequest candidate is isolated before exact-latest historical release guards", () => {
   const verify = "Verify SupportRequest preparation, ENABLE, and FORCE source package";
   const isolate = "Isolate SupportRequest candidate until historical release guards pass";
@@ -1323,12 +1358,13 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const stockMigration = "20261228010000_correct_catalog_in_stock_availability";
     const stockPath = path.join(root, "prisma/migrations", stockMigration, "migration.sql");
     const stockBytes = existsSync(stockPath) ? readFileSync(stockPath) : null;
-    const lateReadProjectionPresence = [
+    const lateReadProjectionPaths = [
       "20261222010000_prepare_admin_seller_timeline",
       "20261222020000_prepare_admin_marketplace_activity",
       "20261212020000_correct_seller_refund_queue",
       "20261212010000_prepare_usability_read_projections",
-    ].map((migration) => existsSync(path.join(root, "prisma/migrations", migration)));
+    ].map((migration) => `prisma/migrations/${migration}/migration.sql`);
+    const lateReadProjectionPresence = lateReadProjectionPaths.map((relative) => existsSync(path.dirname(path.join(root, relative))));
     assert.ok(
       lateReadProjectionPresence.every(Boolean)
         || lateReadProjectionPresence.every((present) => !present),
@@ -1825,8 +1861,13 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const privateMessageAttachmentPath =
       "prisma/migrations/20261208010000_prepare_private_message_attachments/migration.sql";
     const privateMessageAttachmentsPresent = existsSync(path.join(root, privateMessageAttachmentPath));
+    const sellerListPrivacyPath =
+      `prisma/migrations/${sellerListPrivacyMigration}/migration.sql`;
+    const sellerListPrivacyPresent = existsSync(path.join(root, sellerListPrivacyPath));
     const trackedPaths = [
       ...(privateMessageAttachmentsPresent ? [privateMessageAttachmentPath] : []),
+      ...(lateReadProjectionsPresent ? lateReadProjectionPaths : []),
+      ...(sellerListPrivacyPresent ? [sellerListPrivacyPath] : []),
       ...heldPaths,
       ...sellerProfilePrivateBoundaryPaths,
       postRetirementRepairPath,
@@ -1886,6 +1927,9 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
       path.join(sellerPublicTestHolding, "db-grant-inventory.test.mjs"),
     );
     rmSync(path.join(root, "tests", "db-grant-inventory.test.mjs"));
+    if (sellerListPrivacyPresent) {
+      execFileSync("bash", ["-c", bashBody("Isolate seller-list privacy successor from historical release guards")], { cwd: root, env: scriptEnv });
+    }
     if (privateMessageAttachmentsPresent) {
       execFileSync("bash", ["-c", bashBody("Isolate private message attachments from historical release guards")], { cwd: root, env: scriptEnv });
     }
@@ -1926,6 +1970,12 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     }
     if (lateReadProjectionsPresent) {
       execFileSync("bash", ["-c", bashBody("Isolate usability read projections from historical release guards")], { cwd: root, env: scriptEnv });
+    }
+    if (sellerListPrivacyPresent) {
+      assert.equal(existsSync(path.join(root, sellerListPrivacyPath)), false);
+    }
+    if (lateReadProjectionsPresent) {
+      assert.ok(lateReadProjectionPaths.every((relative) => !existsSync(path.join(root, relative))));
     }
     assert.ok(heldPaths.every((relative) => !existsSync(path.join(root, relative))));
     assert.ok(sellerProfilePrivateBoundaryPaths.every((relative) => !existsSync(path.join(root, relative))));
@@ -2085,6 +2135,9 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     }
     if (privateMessageAttachmentsPresent) {
       execFileSync("bash", ["-c", bashBody("Restore private message attachments after historical release guards")], { cwd: root, env: scriptEnv });
+    }
+    if (sellerListPrivacyPresent) {
+      execFileSync("bash", ["-c", bashBody("Restore seller-list privacy successor after historical release guards")], { cwd: root, env: scriptEnv });
     }
     for (const [index, relative] of trackedPaths.entries()) {
       if (relative !== catalogPath) assert.equal(hash(relative), original[index], relative);
