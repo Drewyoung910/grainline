@@ -15,6 +15,7 @@ import {
 import { nearestMakerPoints } from "@/lib/makerMapPoints";
 import { avatarInitial } from "@/lib/avatarInitials";
 import { displayUsState, formatCityState } from "@/lib/locationDisplay";
+import { stripBidiControls, stripInvisibleChars } from "@/lib/textNormalization";
 import { US_STATES } from "@/lib/usStates";
 import { publicSellerPath } from "@/lib/publicPaths";
 
@@ -37,6 +38,12 @@ const NO_HIGHLIGHT = { hover: null, focus: null, highlightedId: null };
 const STATE_WORDS = new Map<string, string[]>(
   US_STATES.map(({ code, name }) => [code, name.toLowerCase().split(" ")]),
 );
+
+// Follow profile cleanup. Pasted soft hyphens and direction marks must
+// not split one word into separate terms, including accidental state codes.
+function mapLookupText(value: string) {
+  return stripInvisibleChars(stripBidiControls(value));
+}
 
 function mapSearchText(value: string) {
   // As in normalizeDisplayNameForLookup, joiners shape a name without separating words.
@@ -86,6 +93,12 @@ export default function MakersMapExplorer({
   const [fitRequest, setFitRequest] = React.useState<Point[] | null>(null);
   const [cardCache] = React.useState<MakerMapCardCache>(() => new Map());
   const listRef = React.useRef<HTMLUListElement>(null);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+
+  function changeFilter(value: string) {
+    setQuery(value);
+    setList(current => ({ ...current, limit: LIST_STEP, ...NO_HIGHLIGHT }));
+  }
 
   const onVisiblePointsChange = React.useCallback((ids: string[] | null) => {
     // Resize and moveend can report the same ordered shops again. In that
@@ -160,8 +173,9 @@ export default function MakersMapExplorer({
   );
   // Filter the list locally. Keep the pin source stable so typing never
   // rebuilds the map or changes the chosen area. No card fetch is needed to match.
-  const search = mapSearchText(query);
-  const typingWord = /[\p{L}\p{M}]$/u.test(query);
+  const lookup = mapLookupText(query);
+  const search = mapSearchText(lookup);
+  const typingWord = /[\p{L}\p{M}]$/u.test(lookup);
   const matches = React.useMemo(() => {
     if (!search) return orderedPoints;
     const terms = search.split(" ");
@@ -169,7 +183,7 @@ export default function MakersMapExplorer({
       const state = displayUsState(point.state);
       const stateWords = STATE_WORDS.get(state);
       // Keep known states out of substring matching, whether stored as a code or name.
-      const text = mapSearchText([point.name, point.city, stateWords ? "" : state].join(" "));
+      const text = mapSearchText(mapLookupText([point.name, point.city, stateWords ? "" : state].join(" ")));
       return terms.every((term, index) => {
         const code = term.toUpperCase();
         if (term === "and") {
@@ -217,11 +231,9 @@ export default function MakersMapExplorer({
             aria-label="Filter shops by name, city or state"
             placeholder="Shop name, city or state"
             maxLength={120}
+            ref={inputRef}
             value={query}
-            onChange={event => {
-              setQuery(event.currentTarget.value);
-              setList(current => ({ ...current, limit: LIST_STEP, ...NO_HIGHLIGHT }));
-            }}
+            onChange={event => changeFilter(event.currentTarget.value)}
             className="mb-2 min-h-11 shrink-0 w-full rounded-lg border border-stone-300 bg-white px-3 text-base"
           />
           <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -243,7 +255,19 @@ export default function MakersMapExplorer({
             <p className="rounded-2xl bg-[#EFEAE0]/60 px-5 py-6 text-sm text-neutral-600">
               {!search && "Zoom out or drag the map to find the nearest one."}
               {search && outside && "Zoom out to see matching shops."}
-              {search && !outside && "Try a different shop name, city or state."}
+              {search && !outside && "Try a shop name, city or state. This map cannot filter by craft."}
+              {search && !outside && (
+                <button
+                  type="button"
+                  className="mt-1 block min-h-11 font-medium text-neutral-700 underline underline-offset-4 hover:text-neutral-950"
+                  onClick={() => {
+                    changeFilter("");
+                    inputRef.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  Clear filter
+                </button>
+              )}
             </p>
           ) : (
             <ul

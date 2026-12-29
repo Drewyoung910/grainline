@@ -1,5 +1,10 @@
 import type { Prisma } from "@prisma/client";
-import { carrierChoiceChanged, isPickupRateObjectId } from "./shippingQuoteState.ts";
+import {
+  carrierChoiceChanged,
+  isPickupRateObjectId,
+  resolveSellerCheckoutShippingPolicy,
+  safeSellerShippingCents,
+} from "./shippingQuoteState.ts";
 import { prisma } from "@/lib/db";
 
 type SellerShippingClient = Pick<Prisma.TransactionClient, "$queryRaw">;
@@ -89,6 +94,32 @@ export async function sellerShippingQuoteState(
   }
   return rows[0] ?? null;
 }
+
+// One eligible signed-in shopper and one piece, without reading the maker's origin.
+export async function listingPrimaryShippingCents(
+  input: { buyerUserId: string; sellerProfileId: string; listingId: string; itemCents: number },
+  client: SellerShippingClient = prisma,
+): Promise<number | null> {
+  const rows = await client.$queryRaw<Pick<SellerShippingQuoteState,
+    "useCalculatedShipping" | "shippingFlatRateCents" | "freeShippingOverCents">[]>`
+    SELECT "useCalculatedShipping", "shippingFlatRateCents", "freeShippingOverCents"
+      FROM public.grainline_seller_shipping_quote_state(
+        ${input.buyerUserId}::text, ${input.sellerProfileId}::text, NULL::text, ${input.listingId}::text
+      )
+  `;
+  const row = rows[0];
+  if (rows.length !== 1 || !row || row.useCalculatedShipping !== false ||
+      safeSellerShippingCents(row.shippingFlatRateCents) === null ||
+      (row.freeShippingOverCents !== null && safeSellerShippingCents(row.freeShippingOverCents) === null)) return null;
+  const policy = resolveSellerCheckoutShippingPolicy({
+    useCalculatedShipping: false,
+    flatRateCents: row.shippingFlatRateCents,
+    freeShippingOverCents: row.freeShippingOverCents,
+    itemsSubtotalCents: input.itemCents,
+  });
+  return policy.useCalculatedShipping ? null : policy.configuredRate?.amountCents ?? null;
+}
+
 
 // Reuse the buyer-scoped quote authority without returning the origin or
 // payment account to checkout. Existing sessions retain their agreed terms.

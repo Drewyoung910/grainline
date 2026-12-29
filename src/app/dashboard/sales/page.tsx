@@ -324,7 +324,7 @@ async function SalesContent({
                         {!suppressActiveFulfillment && ` · ${paymentLabel}`}
                       </div>
                       <div className="text-xs text-neutral-500">
-                        Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}
+                        Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user", "Name unavailable")}
                       </div>
                       {shipBy && (
                         <div className={`text-xs font-medium ${shipLate ? "text-red-700" : "text-neutral-700"}`}>

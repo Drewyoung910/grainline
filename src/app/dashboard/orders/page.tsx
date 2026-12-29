@@ -73,7 +73,11 @@ async function OrdersContent() {
 
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
-          No orders yet. Have a browse; something will catch your eye.
+          <p>No orders yet.</p>
+          <p className="mt-3 text-sm">
+            Just paid? Your order may take a moment to appear. If you see a charge, please don’t pay again.{" "}
+            <Link href="/support" prefetch={false} className="underline underline-offset-4">Get help with a missing order</Link>
+          </p>
         </div>
       ) : (
         <>

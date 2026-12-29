@@ -6,6 +6,7 @@ import { accountAccessPageRedirectPath, ensureUserByClerkId } from "@/lib/ensure
 import Link from "next/link";
 import type { Metadata } from "next";
 import ClickTracker from "@/components/ClickTracker";
+import { unavailableCardIds } from "@/lib/unavailableCardIds";
 import ListingCard from "@/components/ListingCard";
 import SaveBlogButton from "@/components/SaveBlogButton";
 import { BLOG_TYPE_LABELS, BLOG_TYPE_COLORS } from "@/lib/blog";
@@ -71,6 +72,7 @@ export default async function SavedPage({
       PAGE_SIZE,
       (listingPage - 1) * PAGE_SIZE,
     );
+    const unavailable = await unavailableCardIds(me.id, favorites.map(({ listing }) => listing));
 
     return (
       <main className="max-w-7xl mx-auto px-4 py-8">
@@ -105,7 +107,7 @@ export default async function SavedPage({
                       currency: l.currency,
                       status: l.status,
                       listingType: l.listingType,
-                      stockQuantity: l.stockQuantity ?? null,
+                      stockQuantity: unavailable.has(l.id) ? 0 : l.stockQuantity,
                       photoUrl: l.photos[0]?.url ?? null,
                       photoAltText: l.photos[0]?.altText ?? null,
                       seller: {

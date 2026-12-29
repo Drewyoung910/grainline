@@ -104,6 +104,26 @@ for (const [name, respond] of [
   });
 }
 
+test("a confirmed conflict after a lost response keeps edits while checking the order", async t => {
+  const error = "This order already has a case. Your changes were not added.";
+  const f = fixture(t, n => n === 1 ? new Response(null, { status: 502 })
+    : Response.json({ error }, { status: 409 }));
+  await f.submit();
+  f.find("button").onClick();
+  const edited = draft + " The second package just arrived.";
+  f.find("textarea").onChange({ target: { value: edited } });
+  await f.submit();
+  assert.equal(JSON.parse(f.requests[1].body).description, edited);
+  assert.ok(f.html().includes(error));
+  assert.match(f.html(), /Your draft stays in this tab.*Check order status \(opens in a new tab\)/);
+  assert.match(f.html(), /href="\/dashboard\/orders\/order" target="_blank" rel="noopener noreferrer"/);
+  await f.submit();
+  assert.equal(f.requests.length, 2);
+  assert.doesNotMatch(f.html(), /refresh|trying again|Submit case/i);
+  assert.equal(f.refreshes(), 0);
+  assert.equal(f.find("textarea").value, edited);
+});
+
 test("a fresh post-delivery form still offers damaged items without offering nonreceipt", async t => {
   const f = fixture(t, () => Response.json({ ...receipt, reason: "DAMAGED" }, { status: 201 }), false);
   assert.equal(f.find("select").value, "DAMAGED");

@@ -234,6 +234,7 @@ function cartLoadFixture(response, ports = {}) {
       return response();
     },
     mergeAnonymousCartIntoAccount: async () => { throw new Error("Unexpected saved-cart restore"); },
+    cartChannelRef: { current: null }, peerRefreshPending: { current: false },
     notifyCartUpdated: record("notify"), ...ports,
   };
   return { calls, scope, load: bindSourceFunction("src/app/cart/page.tsx", "load", scope) };
@@ -303,7 +304,7 @@ test("a saved-cart restore may settle and notify, but its obsolete result cannot
   const beforeRestoreSettles = f.calls.length;
   restored.resolve({ mergedCount: 1, rejectedCount: 1, retryableFailure: true, errors: ["Old restore problem"] });
   await first;
-  assert.deepEqual(f.calls.slice(beforeRestoreSettles), [["notify"]], "committed changes still notify counts without stale errors, refreshes or busy-state writes");
+  assert.deepEqual(f.calls.slice(beforeRestoreSettles), [["notify", null]], "committed changes still notify counts without stale errors, refreshes or busy-state writes");
 });
 
 test("a cart response arriving after departure cannot write state or start a guest restore", async () => {

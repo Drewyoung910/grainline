@@ -99,6 +99,10 @@ export function sellerRefundConflictResponse(sellerRefundId: string | null | und
   };
 }
 
+// OPEN_DISPUTE also covers bank inquiries and conflicting event statuses.
+const disputeHoldMessage =
+  "You can’t refund this order here. Contact support to check for a bank inquiry or dispute.";
+
 // LABEL_BLOCKED covers both purchased labels and unconfirmed purchases.
 const postageHoldMessage =
   "You can’t refund this order here. Contact support to check the shipping label status and any postage charges.";
@@ -116,8 +120,7 @@ export function sellerRefundPreflightConflictResponse(
     case "OPEN_DISPUTE":
       return {
         status: HTTP_STATUS.CONFLICT,
-        error:
-          "This payment has an open Stripe dispute. Resolve the dispute before issuing a seller refund.",
+        error: disputeHoldMessage,
       };
     case "PROCESSING":
       return {
@@ -210,7 +213,7 @@ export function refundLockAcquisitionConflictResponse(order: {
   if (hasOpenDispute) {
     return {
       status: HTTP_STATUS.CONFLICT,
-      error: "This payment has an open Stripe dispute. Resolve the dispute before issuing a seller refund.",
+      error: disputeHoldMessage,
     };
   }
 

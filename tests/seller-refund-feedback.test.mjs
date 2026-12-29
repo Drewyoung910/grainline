@@ -4,6 +4,7 @@ import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as money from "../src/lib/money.ts";
+import { sellerRefundPreflightConflictResponse } from "../src/lib/refundRouteState.ts";
 
 function panel(t, initial = {}, actions = sellerOrderActions()) {
   const slots = [], requests = [];
@@ -132,6 +133,25 @@ test("an interrupted attempt can retry but a staff hold replaces the button", as
   assert.equal(p.button("Try the refund again"), undefined);
   assert.match(p.render({ refundState: "AMBIGUOUS" }), /Refund needs review/);
 });
+
+for (const refundState of ["NONE", "PROCESSING"]) {
+  test("a bank hold on " + refundState + " explains the next step without guessing the dispute status", async t => {
+    const p = panel(t, { refundState });
+    const submit = p.button(refundState === "PROCESSING" ? "Try the refund again" : "Confirm full refund");
+    const pending = submit();
+    const { status, error } = sellerRefundPreflightConflictResponse("OPEN_DISPUTE");
+    assert.equal(status, 409);
+    p.requests[0].resolve(Response.json({ error }, { status }));
+    await pending;
+    await new Promise(resolve => setImmediate(resolve));
+    const html = p.render();
+    assert.match(html, /Contact support to check for a bank inquiry or dispute/);
+    assert.match(html, /Wait for confirmation before shipping/);
+    assert.match(html, /Check refund status/);
+    assert.doesNotMatch(html, /open Stripe dispute|Resolve the dispute|Refund issued|Confirm full refund|Try the refund again/);
+    assert.equal(p.requests.length, 1);
+  });
+}
 
 function labelPicker(actions, shippingAmountCents = 1000) {
   let index;

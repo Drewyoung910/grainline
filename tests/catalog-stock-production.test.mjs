@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { PGlite } from "@electric-sql/pglite";
 import yaml from "js-yaml";
 import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import {
   SCHEMA_NUMERIC_GUARDS_MIGRATION, SCHEMA_NUMERIC_GUARDS_HISTORICAL_LEDGER_SHA256,
 } from "../scripts/order-refund-immutable-event-production-ledger.mjs";
 import {
-  HELD, TARGET, assertStockHistory, assertStockCatalog, verifyStockSources,
+  HELD, TARGET, STOCK_POSTURE_SQL, assertStockHistory, assertStockCatalog, verifyStockSources,
 } from "../scripts/catalog-stock-production-inspect.mjs";
 
 const withShop = listMigrationArtifacts(process.cwd(), {
@@ -182,6 +184,7 @@ test("stock checks run with pinned actions and read-only permissions before data
   assert.ok(firstSecret > index("Validate the release source and guard tests"));
   assert.equal(steps[firstSecret].run, "node scripts/catalog-stock-production-inspect.mjs preflight");
   const inspector = readFileSync("scripts/catalog-stock-production-inspect.mjs", "utf8");
+  assert.ok(inspector.includes("const catalog = (await db.query(STOCK_POSTURE_SQL)).rows;"));
   assert.match(inspector, /const config = parseProductionMigrationEnvironment\(\);/u);
   assert.match(inspector, /await runProductionMigrationPreflight\(config\);\s*const \{ rows, catalog \} = await readSnapshot\(config\);/u);
   assert.match(inspector, /async function readSnapshot\(config\) \{\s*const db = new pg\.Client/u);
@@ -351,5 +354,98 @@ test("inspection accepts only a single original archive from the same failed mai
   for (const change of [{ expired: true }, { digest: undefined }, { name: "other" }, { size_in_bytes: 65536 },
     { workflow_run: { id: 28, head_sha: main } }, { workflow_run: { id: 27, head_sha: "c".repeat(40) } }]) {
     await assert.rejects(verify({ files: [{ ...artifact, ...change }] }));
+  }
+});
+
+test("the stock workflow stages four holds and restores only the target before deploy", () => {
+  const stage = steps[index("Stage installed sources")];
+  const targetStep = steps[index("Restore only stock for application")];
+  const restore = steps[index("Restore all held sources")];
+  assert.equal(stage.if, undefined);
+  assert.deepEqual(stage.env, { STATE: "${{ steps.preflight.outputs.state }}" });
+  assert.equal(targetStep.if, "steps.preflight.outputs.state == 'pending'");
+  assert.equal(HELD.length, 4);
+
+  // Run the three checked-in Node snippets against a directory map. Never launch a shell.
+  const migrations = "prisma/migrations/";
+  const held = "/fixture/catalog-stock-held";
+  const initial = full.map(row => migrations + row.name);
+  for (const state of ["pending", "applied"]) {
+    const paths = new Set(initial);
+    const run = step => {
+      const script = step.run.match(/^node --input-type=module - <<'NODE'\nimport .* from 'node:fs';\nimport .* from '\.\/scripts\/catalog-stock-production-inspect\.mjs';\n([\s\S]+)\nNODE\n?$/u);
+      assert.ok(script, step.name);
+      runInNewContext(script[1], {
+        HELD, TARGET, stockSources: () => verifyStockSources(full),
+        process: { env: { RUNNER_TEMP: "/fixture", STATE: state } },
+        mkdirSync: dir => assert.equal(dir, held),
+        existsSync: file => paths.has(file),
+        renameSync(from, to) {
+          assert.ok(paths.delete(from), from);
+          assert.ok(!paths.has(to), to);
+          paths.add(to);
+        },
+      }, { timeout: 1000 });
+    };
+    const expectHeld = names => assert.deepEqual(paths, new Set(full.map(({ name }) =>
+      names.includes(name) ? held + "/" + name : migrations + name)));
+    run(stage);
+    expectHeld(state === "pending" ? [...HELD, TARGET] : HELD);
+    if (state === "pending") run(targetStep);
+    expectHeld(HELD);
+    run(restore);
+    expectHeld([]);
+  }
+});
+
+test("stock posture SQL measures the catalog function and all four forced tables", async () => {
+  const previous = full.find(row => row.name === "20261102050000_prepare_listing_domain_authorities");
+  const declaration = previous.sql.match(/CREATE FUNCTION public\.grainline_listing_public_catalog_page\([\s\S]+?\$grainline_listing_public_catalog_page\$;/u);
+  assert.ok(declaration);
+  const name = "public.grainline_listing_public_catalog_page(jsonb,integer,integer)";
+  const tables = ["Listing", "ListingVariantGroup", "ListingVariantOption", "Photo"];
+  const db = new PGlite();
+  const inspect = async state => {
+    await db.exec("BEGIN READ ONLY; SET LOCAL search_path = pg_catalog");
+    try {
+      return assertStockCatalog((await db.query(STOCK_POSTURE_SQL)).rows, state);
+    } finally {
+      await db.exec("ROLLBACK");
+    }
+  };
+  try {
+    await db.exec(`
+      CREATE ROLE grainline_app_runtime NOINHERIT;
+      CREATE ROLE grainline_staff_read_runtime NOINHERIT;
+      ${declaration[0]}
+      REVOKE ALL ON FUNCTION ${name} FROM PUBLIC;
+      GRANT EXECUTE ON FUNCTION ${name} TO grainline_app_runtime;
+    `);
+    for (const table of tables) {
+      await db.exec(`
+        CREATE TABLE public."${table}" (id text);
+        ALTER TABLE public."${table}" ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public."${table}" FORCE ROW LEVEL SECURITY;
+      `);
+    }
+    const before = await inspect("pending");
+    await db.exec(full.at(-1).sql);
+    assert.equal(await inspect("applied"), before);
+    await assert.rejects(inspect("pending"), assert.AssertionError);
+    for (const table of tables) {
+      await db.exec(`ALTER TABLE public."${table}" NO FORCE ROW LEVEL SECURITY`);
+      await assert.rejects(inspect("applied"), assert.AssertionError, table);
+      await db.exec(`ALTER TABLE public."${table}" FORCE ROW LEVEL SECURITY`);
+    }
+    for (const role of ["PUBLIC", "grainline_staff_read_runtime"]) {
+      await db.exec(`GRANT EXECUTE ON FUNCTION ${name} TO ${role}`);
+      await assert.rejects(inspect("applied"), assert.AssertionError, role);
+      await db.exec(`REVOKE EXECUTE ON FUNCTION ${name} FROM ${role}`);
+    }
+    assert.equal(await inspect("applied"), before);
+    await db.exec('CREATE POLICY fixture ON public."Listing" USING (false)');
+    assert.notEqual(await inspect("applied"), before);
+  } finally {
+    await db.close();
   }
 });

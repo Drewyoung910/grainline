@@ -116,7 +116,7 @@ function conflictResponse(reason: OrderLabelConflictReason) {
     case "label_purchased":
       return privateJson({ error: "Order state changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });
     case "open_dispute":
-      return privateJson({ error: "Resolve the open payment dispute before purchasing a label." }, { status: HTTP_STATUS.CONFLICT });
+      return privateJson({ error: "You can’t buy a label for this order. Contact support to check for a bank inquiry or dispute." }, { status: HTTP_STATUS.CONFLICT });
     case "active_case":
       return privateJson({ error: "Resolve the active case before purchasing a label." }, { status: HTTP_STATUS.CONFLICT });
     case "seller_deauthorized":

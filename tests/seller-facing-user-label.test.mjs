@@ -35,6 +35,23 @@ describe("seller-facing user labels", () => {
     );
   });
 
+  it("lets Sales distinguish an absent name from deleted or purged data", () => {
+    const sales = order => sellerFacingOrderBuyerLabel(order, "Deleted user", "Name unavailable");
+    for (const buyerName of [undefined, null, "", "   "]) {
+      assert.equal(sales({ buyerName }), "Name unavailable");
+      assert.equal(sellerFacingOrderBuyerLabel({ buyerName }, "Buyer"), buyerName ?? "Buyer");
+    }
+    assert.equal(sales({ buyerName: " Rowan " }), " Rowan ");
+    for (const removed of [
+      { buyerDeletedAt: new Date() },
+      { buyer: { deletedAt: new Date() } },
+      { buyerDataPurgedAt: new Date() },
+    ]) {
+      assert.equal(sales({ ...removed, buyerName: null }), "Deleted user");
+      assert.equal(sales({ ...removed, buyerName: "Former Buyer" }), "Deleted user");
+    }
+  });
+
   it("uses the helper on seller-facing buyer labels", () => {
     const sales = source("src/app/dashboard/sales/page.tsx");
     const saleDetail = source("src/app/dashboard/sales/[orderId]/page.tsx");
@@ -55,12 +72,12 @@ describe("seller-facing user labels", () => {
     }
 
     assert.match(sales, /import \{ sellerFacingOrderBuyerLabel \} from "@\/lib\/sellerFacingUser"/);
-    assert.match(sales, /sellerFacingOrderBuyerLabel\(o, "Deleted user"\)/);
+    assert.match(sales, /sellerFacingOrderBuyerLabel\(o, "Deleted user", "Name unavailable"\)/);
     assert.doesNotMatch(sales, /buyer: \{ select: \{[^}]*email: true/s);
     assert.doesNotMatch(sales, /buyer: \{ select: \{[^}]*name: true/s);
 
     assert.match(saleDetail, /import \{ sellerFacingOrderBuyerLabel \} from "@\/lib\/sellerFacingUser"/);
-    assert.match(saleDetail, /sellerFacingOrderBuyerLabel\(order, "Deleted user"\)/);
+    assert.match(saleDetail, /sellerFacingOrderBuyerLabel\(order, "Deleted user", "Name unavailable"\)/);
     assert.doesNotMatch(saleDetail, /buyer: \{ select: \{[^}]*email: true/s);
     assert.doesNotMatch(saleDetail, /buyer: \{ select: \{[^}]*name: true/s);
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import * as textNormalization from "../src/lib/textNormalization.ts";
 import * as locationDisplay from "../src/lib/locationDisplay.ts";
 import * as usStates from "../src/lib/usStates.ts";
 import * as mapCards from "../src/lib/makerMapCards.ts";
@@ -41,6 +42,7 @@ function fixture() {
   const Explorer = loadWithStubs("src/components/MakersMapExplorer.tsx", {
     "next/link": { default: "a" },
     "@/lib/publicPaths": publicPaths,
+    "@/lib/textNormalization": textNormalization,
     "@/lib/locationDisplay": locationDisplay,
     "@/lib/usStates": usStates,
     "@/lib/makerMapCards": mapCards,
@@ -83,7 +85,9 @@ function fixture() {
     return {
       map: tree.find(el => el.type === "map-fixture").props,
       input: tree.find(el => el.type === "input" && el.props.type === "search")?.props,
-      show: tree.find(el => el.type === "button" && el.props.children !== "Show more")?.props,
+      show: tree.find(el => el.type === "button" && el.props.children !== "Show more" && el.props.children !== "Clear filter")?.props,
+      clear: tree.find(el => el.type === "button" && el.props.children === "Clear filter")?.props,
+      hint: tree.find(el => el.type === "p")?.props.children?.filter?.(x => typeof x === "string").join(" ") ?? "",
       label: tree.find(el => el.type === "h2").props.children,
       list,
       more: tree.find(el => el.props.children === "Show more"),
@@ -194,6 +198,70 @@ test("search keeps the map source and finds a shop beyond the current viewport o
   search("");
   assert.equal(render().cards.length, 24);
   assert.equal(render().map.points, points);
+});
+
+test("a missing shop explains the map scope and clearing restores the filtered region and input focus", () => {
+  const { render, ids, points } = fixture();
+  points[7] = { ...points[7], name: "Copper Tree", craft: "glassblowing" };
+  const area = { lat: 30, lng: -110 };
+  const search = value => render(area).input.onChange({ currentTarget: { value } });
+  const report = render(area).map.onVisiblePointsChange;
+  report([ids[4]]);
+  search("Copper Tree");
+  const outside = render(area);
+  assert.equal(outside.label, "No matches in view");
+  assert.equal(outside.clear, undefined);
+  assert.doesNotMatch(outside.hint, /craft/);
+  outside.show.onClick();
+  const fit = render(area).map.fitRequest;
+  assert.deepEqual(fit, [points[7]]);
+  report([ids[7], ids[4]]);
+  search("glassblowing");
+  const empty = render(area);
+  assert.equal(empty.label, "No matches on this map");
+  assert.equal(empty.cards.length, 0);
+  assert.equal(empty.show, undefined);
+  assert.match(empty.hint, /shop name, city or state/);
+  assert.match(empty.hint, /cannot filter by craft/);
+  assert.equal(empty.clear.type, "button");
+  assert.equal(empty.clear.disabled, undefined);
+  assert.equal(empty.clear.tabIndex, undefined);
+  const focused = [];
+  empty.input.ref.current = { focus: opts => focused.push(opts) };
+  empty.clear.onClick({ detail: 0 });
+  const restored = render(area);
+  assert.deepEqual(focused, [{ preventScroll: true }]);
+  assert.equal(restored.input.value, "");
+  assert.equal(restored.clear, undefined);
+  assert.equal(restored.label, "2 shops in view");
+  assert.deepEqual(restored.cards.map(el => el.props.point.id), [ids[7], ids[4]]);
+  // The hook fixture recomputes the sorted array. Every pin must keep its identity and position.
+  assert.equal(restored.map.points.length, empty.map.points.length);
+  restored.map.points.forEach((point, i) => assert.equal(point, empty.map.points[i]));
+  assert.equal(restored.map.fitRequest, fit);
+  assert.equal(restored.map.initialCenter, area);
+  assert.equal(restored.map.initialZoom, 4);
+  assert.equal(restored.map.highlightedId, null);
+});
+
+test("clearing a miss with no visible pins preserves bounds and the map fallback", () => {
+  const { render } = fixture();
+  const report = render().map.onVisiblePointsChange;
+  report([]);
+  const search = value => render().input.onChange({ currentTarget: { value } });
+  assert.equal(render().clear, undefined);
+  search("unknown");
+  assert.ok(render().clear);
+  render().clear.onClick();
+  assert.equal(render().label, "No shops in view");
+  assert.equal(render().clear, undefined);
+  assert.equal(render().cards.length, 0);
+  assert.equal(render().map.fitRequest, null);
+  report(null);
+  search("unknown");
+  render().clear.onClick();
+  assert.equal(render().label, "Shops on this map");
+  assert.equal(render().cards.length, 24);
 });
 
 test("search uses public map fields only and resets paging while keeping the map fallback usable", () => {
@@ -563,4 +631,57 @@ test("a flag or joined symbol filters shop names independently of the state", ()
   assert.deepEqual(search("🇨🇦 OR"), [ids[1]]);
   assert.deepEqual(search("👩🏽‍🔧"), [ids[2]]);
   assert.deepEqual(search("👩‍🔧"), [ids[3]]);
+});
+
+for (const [kind, typed] of [
+  ["soft hyphen", "Pi\u00ADne Studio"],
+  ["zero-width space", "Pi\u200Bne Studio"],
+  ["direction mark", "Pi\u200Ene Studio"],
+]) {
+  test("pasted shop name keeps a " + kind + " from becoming a state filter", () => {
+    const { render, points, ids } = fixture();
+    Object.assign(points[0], { name: "Pine Studio", city: "Salem", state: "OR" });
+    Object.assign(points[1], { name: "Pi Studio", city: "York", state: "NE" });
+    Object.assign(points[2], { name: "Workshop", privateName: "Pine Studio", tagline: "Pine Studio" });
+    const search = value => {
+      render().input.onChange({ currentTarget: { value } });
+      const next = render();
+      assert.equal(next.input.value, value);
+      assert.equal(next.map.points, points);
+      assert.equal(next.map.fitRequest, null);
+      return next.cards.map(card => card.props.point.id);
+    };
+    assert.deepEqual(search("Pine Studio"), [ids[0]]);
+    assert.deepEqual(search("Pi ne Studio"), [ids[1]]);
+    assert.deepEqual(search(typed), [ids[0]]);
+    assert.deepEqual(search(typed + " Salem OR"), [ids[0]]);
+    assert.deepEqual(search(typed + " NE"), []);
+    render().map.onVisiblePointsChange([ids[1]]);
+    assert.deepEqual(search(typed), []);
+    assert.equal(render().label, "No matches in view");
+    render().show.onClick();
+    assert.deepEqual(render().map.fitRequest, [points[0]]);
+  });
+}
+
+test("a trailing invisible mark keeps a maker prefix live and preserves real boundaries", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { name: "André" });
+  Object.assign(points[1], { name: "Oak & Elm" });
+  const search = value => {
+    render().input.onChange({ currentTarget: { value } });
+    return render().cards.map(card => card.props.point.id);
+  };
+  assert.deepEqual(search("And\u2060"), ids.slice(0, 2));
+  assert.deepEqual(search("And\u2060 "), [ids[1]]);
+  assert.deepEqual(search("&"), [ids[1]]);
+  assert.equal(search("").length, 24);
+});
+
+test("a pasted public point and city still match their visible spelling", () => {
+  const { render, points, ids } = fixture();
+  Object.assign(points[0], { name: "Pi\u200Bne Studio", city: "Sal\u00ADem", state: "OR" });
+  Object.assign(points[1], { name: "Pi ne Studio", city: "Salem", state: "OR" });
+  render().input.onChange({ currentTarget: { value: "Pine Studio Salem OR" } });
+  assert.deepEqual(render().cards.map(row => row.props.point.id), [ids[0]]);
 });

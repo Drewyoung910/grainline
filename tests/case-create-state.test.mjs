@@ -101,3 +101,10 @@ describe("case create state", () => {
     assert.match(buyerOrderPage, /closed on <LocalDate date=\{caseWindowClosedAt\} precise/);
   });
 });
+
+it("shipping help tells buyers how to check returns if the maker left the policy blank", () => {
+  const help = readFileSync("src/app/help/shipping-and-returns/page.tsx", "utf8")
+    .replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  assert.match(help, /ask the maker before buying/i);
+  assert.match(help, /open a case/i);
+});

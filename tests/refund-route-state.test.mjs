@@ -128,7 +128,7 @@ describe("refund route state", () => {
       }, true),
       {
         status: 409,
-        error: "This payment has an open Stripe dispute. Resolve the dispute before issuing a seller refund.",
+        error: "You can’t refund this order here. Contact support to check for a bank inquiry or dispute.",
       },
     );
     assert.deepEqual(refundLockAcquisitionConflictResponse(null), {

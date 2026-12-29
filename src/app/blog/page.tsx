@@ -28,6 +28,7 @@ import { Suspense } from "react";
 import { BlogIndexSkeleton } from "@/components/RouteSkeletons";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import { ChevronRight } from "@/components/icons";
+import { collectionPath, editorialCollections } from "@/lib/editorialCollections";
 import { staticPublicPageMetadata } from "@/lib/siteMetadata";
 
 const BLOG_TITLE = "Stories from the Workshop";
@@ -315,6 +316,22 @@ async function BlogIndexPageContent({
           </div>
         )}
       </section>
+
+      {!isSearching && !typeFilter && clampedPage === 1 && editorialCollections.length > 0 && (
+        <nav aria-label="Hand-picked collections" className="mb-8 flex flex-wrap items-center justify-center gap-3">
+          <span className="text-sm font-semibold text-stone-700">Hand-picked collections</span>
+          {editorialCollections.map(({ slug, title }) => (
+            <Link
+              key={slug}
+              href={collectionPath(slug)}
+              className="inline-flex min-h-11 max-w-full items-center rounded-full bg-[#EFEAE0] px-4 py-2 text-sm font-medium text-neutral-800 wrap-anywhere hover:bg-[#E3DCCB]"
+            >
+              {title}
+              <ChevronRight size={14} className="ml-1 shrink-0" />
+            </Link>
+          ))}
+        </nav>
+      )}
 
       {/* Filter tabs + sort */}
       {showDiscoveryControls && <div className="flex flex-wrap items-center gap-2 mb-6">
