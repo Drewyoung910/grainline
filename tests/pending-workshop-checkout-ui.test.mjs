@@ -71,6 +71,8 @@ function hooks() {
       for (const effect of effects) effect();
       return tree;
     },
+    // Replay mount effects without replacing refs, as Strict Mode does in development.
+    replayEffects() { for (const slot of slots) if (slot && "cleanup" in slot) slot.deps = undefined; },
     unmount() { for (const slot of slots) slot?.cleanup?.(); },
   };
 }
@@ -1096,7 +1098,10 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
       return channel;
     });
   }
-  const h = hooks(), pending = deferred(), requests = [], paths = [], toasts = [];
+  let h = hooks();
+  const pending = deferred(), requests = [], paths = [], toasts = [];
+  const recounts = [];
+  const notices = { toast: (...args) => toasts.push(args), dismiss() {} };
   const guest = viewerId === null;
   const browserCart = await import("../src/lib/anonymousCart.ts");
   if (saved) globalThis.window.localStorage = {
@@ -1143,13 +1148,15 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
   });
   let query = guest ? "" : shippingRequest ? "step=address" : "step=payment";
   const router = { replace: path => paths.push(path), push: path => paths.push(path) };
+  const cartHooks = { ...h.react, useLayoutEffect: h.react.useEffect, useReducer: () => [0, () => {}] };
   const Wrapper = loadWithStubs(source("src/app/cart/page.tsx"), {
-    react: { ...h.react, useLayoutEffect: h.react.useEffect, useReducer: () => [0, () => {}] },
+    react: cartHooks,
     "react/jsx-runtime": jsx, "react-dom": { flushSync: fn => fn() },
     "next/dynamic": { default: () => "payment-panel" },
     "next/navigation": { useRouter: () => router, useSearchParams: () => new URLSearchParams(query) },
     "@clerk/nextjs": { useUser: () => ({ isLoaded: true, user: guest ? null : { id: viewerId } }) },
-    "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args), dismiss() {} }) },
+    "@/components/Toast": { useToast: () => notices },
+    "@/lib/cartEvents": { notifyCartUpdated: () => recounts.push(true) },
     "@/components/ShippingRateSelector": { default: "rate-picker" },
     "@/components/ShippingAddressForm": { default: "address-form" },
     "@/lib/anonymousCart": guest || saved ? browserCart : { readAnonymousCartItems: () => [] },
@@ -1174,7 +1181,15 @@ async function cartPayment(t, sellers = ["a", "b"], completedSessionIds = [], sh
   await flush();
   if (!guest && !shippingRequest && !resumeResponse) assert.equal(panel().sellerName, sellers[0]);
   paths.length = 0;
-  return { view, button, panel, paths, requests, pending, fetchMock, toasts, writes: h.writes, unmount: h.unmount, changeStep: step => { query = step ? "step=" + step : ""; } };
+  const remount = (step = "", nextViewer = viewerId, replay = false) => {
+    h = hooks();
+    viewerId = nextViewer;
+    Object.assign(cartHooks, h.react, { useLayoutEffect: h.react.useEffect });
+    query = step ? "step=" + step : "";
+    view();
+    if (replay) { h.replayEffects(); view(); }
+  };
+  return { view, button, panel, paths, requests, pending, fetchMock, toasts, recounts, remount, writes: h.writes, unmount: () => h.unmount(), changeStep: step => { query = step ? "step=" + step : ""; } };
 }
 
 for (const held of [false, true]) {
@@ -3902,4 +3917,191 @@ test("pending Undo timeout while reading its reply cannot repeat the write", asy
   assert.equal(f.calls("/api/cart").length, before + 1);
   assert.equal(f.calls("/api/cart/add").length, 1);
   assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+});
+
+for (const late of [false, true]) {
+  test("pending Undo after leaving Cart restores the same buyer's item, late removal = " + late, async t => {
+    const f = await delayedUndo(t);
+    const removed = deferred();
+    if (late) {
+      f.fetchMock.mock.mockImplementationOnce(() => removed.promise);
+      f.view().filter(n => n.type === "button" && n.props.children === "Remove")[1].props.onClick();
+    }
+    f.unmount();
+    if (late) {
+      removed.resolve(response({ ok: true }));
+      await flush();
+    }
+    assert.equal(f.toasts.length, late ? 2 : 1);
+    const writes = f.writes.length;
+    const reads = f.calls("/api/cart").length;
+    const before = f.recounts.length;
+    const action = f.toasts.at(-1)[2].action;
+    f.start(action);
+    const request = f.calls("/api/cart/add")[0]?.arguments[1];
+    assert.ok(request);
+    assert.equal(request.headers["X-Checkout-Viewer"], "buyer");
+    assert.equal(JSON.parse(request.body).restore.listingId, late ? "b" : "a");
+    f.add.resolve(response({ ok: true }));
+    await flush();
+    action.onClick();
+    assert.equal(f.calls("/api/cart/add").length, 1);
+    assert.equal(f.recounts.length, before + 1);
+    assert.equal(f.calls("/api/cart").length, reads);
+    assert.equal(f.writes.length, writes);
+  });
+}
+
+test("pending Undo refreshes only the badge after leaving Cart during a restore", async t => {
+  const f = await delayedUndo(t);
+  const before = f.recounts.length;
+  f.start();
+  const signal = f.calls("/api/cart/add")[0].arguments[1].signal;
+  f.unmount();
+  const count = f.fetchMock.mock.callCount();
+  f.add.resolve(response({ ok: true }));
+  await flush();
+  assert.equal(signal.aborted, false);
+  assert.equal(f.recounts.length, before + 1);
+  assert.equal(f.fetchMock.mock.callCount(), count);
+  assert.deepEqual(f.requests, []);
+});
+
+test("pending Undo checks the account cart after a lost reply without resubmitting", async t => {
+  const f = await delayedUndo(t);
+  const before = f.calls("/api/cart").length;
+  const count = f.recounts.length;
+  f.fetchMock.mock.mockImplementationOnce(async () => { throw new TypeError("Failed to fetch"); });
+  f.undo.onClick();
+  await flush();
+  assert.match(f.toasts.at(-1)[0], /confirm the restore/);
+  assert.equal(f.calls("/api/cart").length, before + 1);
+  assert.equal(f.calls("/api/cart/add").length, 1);
+  assert.equal(f.recounts.length, count + 1);
+  assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+});
+
+test("pending Undo still has a deadline without AbortSignal.any and explains the wait", async t => {
+  const f = await delayedUndo(t);
+  const original = AbortSignal.any;
+  t.after(() => { AbortSignal.any = original; });
+  AbortSignal.any = undefined;
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", ms => {
+    assert.equal(ms, 45000);
+    return deadline.signal;
+  });
+  f.start();
+  assert.equal(f.calls("/api/cart/add")[0].arguments[1].signal, deadline.signal);
+  const status = () => f.view().some(n => n.props?.role === "status" && n.props.children === "Putting it back…");
+  assert.ok(status());
+  deadline.abort(new DOMException("Timed out", "TimeoutError"));
+  f.add.resolve(response({ ok: true }));
+  await flush();
+  assert.match(f.toasts.at(-1)[0], /confirm the restore/);
+  assert.equal(status(), false);
+});
+
+test("pending Undo started on Browse holds a returning Cart until the fresh read", async t => {
+  const f = await delayedUndo(t);
+  const reads = f.calls("/api/cart").length;
+  f.unmount();
+  f.start();
+  f.remount("address", "buyer", true);
+  await flush();
+  assert.equal(f.calls("/api/cart").length, reads);
+  assert.equal(f.view().some(n => n.type === "address-form"), false);
+  f.add.resolve(response({ ok: true }));
+  await flush();
+  assert.equal(f.calls("/api/cart").length, reads + 1);
+  assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+  f.button("Continue to address").onClick();
+  assert.equal(f.paths.at(-1), "/cart?step=address");
+  assert.equal(f.calls("/api/cart/add").length, 1);
+});
+
+test("pending Undo after returning to review holds the current Cart, not the old one", async t => {
+  const f = await delayedUndo(t);
+  f.unmount();
+  f.remount();
+  await flush();
+  f.view();
+  f.start();
+  assert.equal(f.button("Continue to address")["aria-busy"], true);
+  f.add.resolve(response({ ok: true }));
+  await flush();
+  assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+  assert.equal(f.calls("/api/cart/add").length, 1);
+});
+
+for (const [step, buyer] of [["address", "buyer"], ["", "other"]]) {
+  test("pending Undo cannot change a remounted checkout or a different buyer " + step, async t => {
+    const f = await delayedUndo(t);
+    f.unmount();
+    f.remount(step, buyer);
+    await flush();
+    f.view();
+    f.undo.onClick();
+    await flush();
+    assert.equal(f.calls("/api/cart/add").length, 0);
+    assert.match(f.toasts.at(-1)[0], step ? /Checkout has started/ : /account changed/);
+  });
+}
+
+for (const signedIn of [false, true]) {
+  test("pending Undo on Browse respects the current guest cart, signed in = " + signedIn, async t => {
+    const rows = ["x","y"].map(id => ({ lineKey: id + ":", listingId: id, quantity: 1,
+      selectedVariantOptionIds: [], addedAt: 5,
+      snapshot: { sellerId: "maker", sellerName: "Shop", title: id, priceCents: 1800 } }));
+    const saved = { raw: JSON.stringify(rows) };
+    const f = await cartPayment(t, [], [], null, undefined, null, null, null, saved);
+    window.matchMedia = () => ({ matches: true });
+    f.button("Remove").onClick();
+    await flush();
+    f.unmount();
+    const before = f.recounts.length;
+    window.Clerk = { loaded: true, user: signedIn ? { id: "other" } : null };
+    f.toasts.at(-1)[2].action.onClick();
+    await flush();
+    assert.deepEqual(JSON.parse(saved.raw).map(r => r.listingId), signedIn ? ["y"] : ["x","y"]);
+    assert.equal(f.recounts.length, before + Number(!signedIn));
+    assert.equal(f.fetchMock.mock.calls.some(c => c.arguments[0] === "/api/cart/add"), false);
+  });
+}
+
+test("pending Undo reconciles a change in another tab even if the restore is refused", async t => {
+  const f = await delayedUndo(t);
+  const reads = f.calls("/api/cart").length;
+  f.start();
+  f.view();
+  f.channel.onmessage({ data: { type: "cart:updated" } });
+  assert.equal(f.calls("/api/cart").length, reads);
+  f.add.resolve(response({ error: "Unavailable" }, 400));
+  await flush();
+  assert.equal(f.calls("/api/cart").length, reads + 1);
+  assert.equal(f.calls("/api/cart/add").length, 1);
+  assert.equal(f.button("Continue to address")["aria-busy"], undefined);
+});
+
+test("pending Undo never repeats a lost write from the old button", async t => {
+  const f = await delayedUndo(t);
+  f.fetchMock.mock.mockImplementationOnce(async () => { throw new TypeError("Offline"); });
+  f.undo.onClick();
+  await flush();
+  f.undo.onClick();
+  await flush();
+  assert.equal(f.calls("/api/cart/add").length, 1);
+});
+
+test("pending Undo offered before Browse cannot write after a different Cart starts checkout and leaves", async t => {
+  const f = await delayedUndo(t);
+  f.unmount();
+  f.remount("address");
+  await flush();
+  assert.ok(f.view().some(n => n.type === "address-form"));
+  f.unmount();
+  f.undo.onClick();
+  await flush();
+  assert.equal(f.calls("/api/cart/add").length, 0);
+  assert.match(f.toasts.at(-1)[0], /Checkout has started/);
 });
