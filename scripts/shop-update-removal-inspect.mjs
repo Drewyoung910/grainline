@@ -7,9 +7,10 @@ import { parseProductionMigrationEnvironment, runProductionMigrationPreflight } 
 import { postgresChannelBindingClientOptions } from "./postgres-url-safety.mjs";
 import { shopSources, SHOP_MANIFEST, SHOP_TARGET } from "./pending-order-case-ledger.mjs";
 import { readShopSnapshot, compareShopReceipts } from "./shop-update-removal-posture.mjs";
+import { changeShopPause, shopPauseActive } from "./shop-update-removal-pause.mjs";
 
 async function inspect(stage) {
-  assert.ok(stage === "preflight" || stage === "postflight");
+  assert.ok(stage === "preflight" || stage === "postflight" || stage === "transition");
   const sources = shopSources();
   const config = parseProductionMigrationEnvironment();
   const runId = process.env.GITHUB_RUN_ID;
@@ -24,13 +25,31 @@ async function inspect(stage) {
   });
   try {
     await client.connect();
-    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    await client.query("SET LOCAL search_path = pg_catalog");
-    const { rows } = await client.query("SELECT current_user AS actor, session_user AS login," +
-      " current_database() AS db, current_setting('server_version_num')::int / 10000 AS major");
-    assert.deepEqual(rows, [{ actor: "neondb_owner", login: "neondb_owner", db: "neondb", major: 17 }]);
-    const snapshot = await readShopSnapshot(client, sources);
-    await client.query("COMMIT");
+    async function inspectInstalled() {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      await client.query("SET LOCAL search_path = pg_catalog");
+      const { rows } = await client.query("SELECT current_user AS actor, session_user AS login," +
+        " current_database() AS db, current_setting('server_version_num')::int / 10000 AS major");
+      assert.deepEqual(rows, [{ actor: "neondb_owner", login: "neondb_owner", db: "neondb", major: 17 }]);
+      const snapshot = await readShopSnapshot(client, sources);
+      if (stage !== "transition") {
+        assert.equal(await shopPauseActive(client, config.releaseCommit), true,
+          "Pause staff shop removal on the reviewed main release before applying");
+      }
+      await client.query("COMMIT");
+      return snapshot;
+    }
+    const snapshot = await inspectInstalled();
+    if (stage === "transition") {
+      const change = await changeShopPause(client, config.releaseCommit, snapshot.state, process.env.SHOP_TRANSITION);
+      assert.deepEqual(await inspectInstalled(), snapshot);
+      assert.equal(await shopPauseActive(client, config.releaseCommit), change.active);
+      writeFileSync(file(stage), JSON.stringify({
+        ...snapshot, release: config.releaseCommit, runId, target: SHOP_TARGET, manifest: SHOP_MANIFEST,
+        operation: process.env.SHOP_TRANSITION, ...change,
+      }), { mode: 0o600, flag: "wx" });
+      return;
+    }
     const receipt = { ...snapshot, release: config.releaseCommit, runId, target: SHOP_TARGET, manifest: SHOP_MANIFEST };
     if (stage === "postflight") compareShopReceipts(JSON.parse(readFileSync(file("preflight"), "utf8")), receipt);
     writeFileSync(file(stage), JSON.stringify(receipt), { mode: 0o600, flag: "wx" });

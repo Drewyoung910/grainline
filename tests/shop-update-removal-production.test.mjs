@@ -14,7 +14,7 @@ const { steps } = apply;
 
 test("the shop job requires manual confirmation, a writer drain and a protected first attempt", () => {
   assert.deepEqual(Object.keys(shop.on), ["workflow_dispatch"]);
-  assert.deepEqual(Object.keys(shop.jobs), ["apply"]);
+  assert.deepEqual(Object.keys(shop.jobs), ["apply", "transition"]);
   assert.equal(apply.environment, "Production");
   assert.deepEqual(shop.concurrency, { group: "production-database-migrations", "cancel-in-progress": false });
   assert.deepEqual(shop.permissions, { actions: "read", contents: "read" });

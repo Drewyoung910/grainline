@@ -12,12 +12,14 @@ on:
         required: true
         type: string
       writers_drained:
-        description: Older shop update deletion handlers are drained and will remain offline through the paired app switch
+        description: In-flight removal writes have drained and the verified staff deletion pause stays active through the paired app switch
         type: boolean
         required: true
         default: false
       confirmation:
-        description: Type apply-reviewed-shop-update-removal
+        description: >-
+          pause-staff-shop-removal before applying, apply-reviewed-shop-update-removal while drained,
+          resume-staff-shop-removal after the app switch, or cancel-staff-shop-pause before applying
         required: true
         type: string
 
@@ -42,26 +44,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: Production
-    env:
+    env: &shop_migration_env
       MIGRATION_DB_ROLE: neondb_owner
       PRODUCTION_MIGRATION_CONFIRM: run-reviewed-production-migrations-from-main
       PRODUCTION_MIGRATION_DIRECT_URL_SHA256: ${{ vars.PRODUCTION_MIGRATION_DIRECT_URL_SHA256 }}
       PRODUCTION_MIGRATION_RELEASE_COMMIT: ${{ inputs.release_commit }}
       RUNTIME_DB_ROLE: grainline_app_runtime
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &shop_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - &shop_node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22.23.2"
           architecture: x64
           check-latest: false
           package-manager-cache: false
           token: ""
-      - run: npm ci --ignore-scripts
-      - name: Verify exact main and completed CI before credential access
+      - &shop_install
+        run: npm ci --ignore-scripts
+      - &shop_gate
+        name: Verify exact main and completed CI before credential access
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env: &shop_release_env
           REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
@@ -134,7 +140,8 @@ jobs:
               required.delete(job.name);
             }
             if (required.size) throw new Error('Required database or application checks missing');
-      - name: Verify shop source and regression tests
+      - &shop_tests
+        name: Verify shop source and regression tests
         run: >-
           node --test tests/shop-update-removal*.test.mjs
           tests/pending-order-case-ledger.test.mjs tests/pending-order-case-staging.test.mjs
@@ -196,12 +203,52 @@ jobs:
       - name: Verify shop installation, peer history and unchanged permissions
         run: node scripts/shop-update-removal-inspect.mjs postflight
         env: *shop_owner
-      - name: Retain Case inspection receipts for application and restart
+      - name: Retain shop inspection receipts for application and restart
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: shop-update-removal-${{ github.run_id }}
           path: ${{ runner.temp }}/shop-update-removal-*.json
           if-no-files-found: warn
+          retention-days: 30
+          include-hidden-files: false
+
+  transition:
+    name: Pause or restore staff removal of shop updates
+    if: >-
+      github.repository == 'Drewyoung910/grainline' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      inputs.writers_drained == false &&
+      (inputs.confirmation == 'pause-staff-shop-removal' ||
+      inputs.confirmation == 'resume-staff-shop-removal' ||
+      inputs.confirmation == 'cancel-staff-shop-pause')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: Production
+    env: *shop_migration_env
+    steps:
+      - *shop_checkout
+      - *shop_node
+      - *shop_install
+      - *shop_gate
+      - *shop_tests
+      - name: Recheck the exact main release immediately before the transition
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        env: *shop_release_env
+        with: *shop_release_gate
+      - name: Verify installed history and change only the staff removal pause
+        run: node scripts/shop-update-removal-inspect.mjs transition
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          SHOP_TRANSITION: ${{ inputs.confirmation }}
+      - name: Keep the shop update pause receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shop-update-removal-transition-${{ github.run_id }}
+          path: ${{ runner.temp }}/shop-update-removal-transition.json
+          if-no-files-found: error
           retention-days: 30
           include-hidden-files: false
