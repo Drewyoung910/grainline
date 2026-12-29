@@ -247,7 +247,8 @@ test("interruption inspection binds the attempt to the original run and never au
   ]) {
     const result = check(rows, entry, count);
     assert.equal(result.state, state);
-    assert.deepEqual(Object.keys(result).sort(), ["artifactId", "attemptDigest", "digest", "release", "runId", "state"]);
+    assert.match(result.historyDigest, /^[a-f0-9]{64}$/u);
+    assert.deepEqual(Object.keys(result).sort(), ["artifactId", "attemptDigest", "digest", "historyDigest", "release", "runId", "state"]);
     assert.throws(() => check(rows, entry, count + 1));
     assert.throws(() => check(rows, entry === old ? corrected : old, count));
     assert.throws(() => check(rows, { ...entry, posture: "c".repeat(64) }, count));
@@ -274,6 +275,19 @@ test("interruption inspection binds the attempt to the original run and never au
     }
   }
   assert.equal(check([failed], old, 1).attemptDigest, check([marked, retry], corrected, 0).attemptDigest);
+  const retried = check([marked, retry], corrected, 0);
+  assert.deepEqual(retried, check([retry, marked], corrected, 0));
+  assert.notEqual(retried.historyDigest,
+    check([{ ...marked, rolled_back_at: new Date(4600) }, retry], corrected, 0).historyDigest,
+    "receipt must distinguish rollback time");
+  for (const change of [{ id: "other" }, { started_at: new Date(5150) }, { finished_at: new Date(5300) }]) {
+    const other = check([marked, { ...retry, ...change }], corrected, 0);
+    assert.equal(other.attemptDigest, retried.attemptDigest);
+    assert.notEqual(other.historyDigest, retried.historyDigest);
+  }
+  assert.notEqual(check([failed], old, 1).historyDigest, check([marked], old, 0).historyDigest);
+  assert.notEqual(check([ok], corrected, 0).historyDigest,
+    check([{ ...ok, finished_at: new Date(2100) }], corrected, 0).historyDigest);
   assert.throws(() => assertStockHistory(pending.concat([marked, retry]), seal));
 });
 

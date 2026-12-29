@@ -147,6 +147,7 @@ export function reviewStockInterruption({ sources, rows, catalog, incomplete, ev
     assert.ok(Number.isFinite(row.started_at?.getTime()));
   }
   const original = attempts.find(r => r.finished_at === null) ?? attempts[0];
+  const retry = attempts.find(r => r !== original);
   if (original) {
     // Actions timestamps have second precision. Refuse attempts outside the original step.
     assert.ok(original.started_at.getTime() >= Date.parse(evidence.started));
@@ -156,7 +157,13 @@ export function reviewStockInterruption({ sources, rows, catalog, incomplete, ev
     assert.equal(incomplete, count);
     assert.equal(assertStockCatalog(catalog, body), prior.posture);
     return { state, release, runId, artifactId: evidence.artifactId, digest: evidence.digest,
-      attemptDigest: original ? sha256(original.id + " " + original.started_at.toISOString()) : null };
+      attemptDigest: original ? sha256(original.id + " " + original.started_at.toISOString()) : null,
+      // Preserve the original identity across reviews. Track the observed outcome
+      // separately, independent of row order and without exporting raw IDs.
+      historyDigest: sha256(JSON.stringify([original, retry].filter(Boolean).map(row => [
+        row.id, row.started_at, row.finished_at, row.rolled_back_at, row.applied_steps_count,
+      ]))),
+    };
   };
   if (!original) return finish("no-attempt", "pending", 0);
   if (original.finished_at !== null) {
@@ -174,7 +181,6 @@ export function reviewStockInterruption({ sources, rows, catalog, incomplete, ev
   const rolled = original.rolled_back_at.getTime();
   assert.ok(rolled >= original.started_at.getTime());
   if (attempts.length === 1) return finish("rollback-marked-review-only", "pending", 0);
-  const retry = attempts.find(r => r !== original);
   assert.notEqual(retry.id, original.id);
   assert.ok(retry.started_at.getTime() >= rolled);
   assert.ok(retry.finished_at.getTime() >= retry.started_at.getTime());
