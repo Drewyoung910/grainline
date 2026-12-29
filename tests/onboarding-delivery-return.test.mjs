@@ -242,6 +242,44 @@ for (const shipping of [false, true]) {
   });
 }
 
+for (const via of ["Back", "Save"]) {
+  test(`shop ${via} retains a pending edit if the saved conflict is undone during review`, async t => {
+    const saved = { city: "Austin", returnPolicy: "Ask", shippingPolicy: "Local" };
+    const f = wizard(t, { saved });
+    const submit = (view, values) => view.form.props.onSubmit({
+      preventDefault() {}, currentTarget: values, nativeEvent: {},
+    });
+    const edits = { city: "Ithaca", returnPolicy: "", shippingPolicy: "Local" };
+    mountShop(f.view(), edits);
+    saved.city = "Dallas";
+    await submit(f.view(), edits);
+    const review = f.view();
+    assert.equal(review.tree.find(n => n.props.name === "city").props.defaultValue, "Dallas");
+    const alerts = view => view.tree.filter(n => n.props.role === "alert").map(n => renderToStaticMarkup(n)).join(" ");
+    assert.match(alerts(review), /Ithaca/);
+
+    // The mounted form still shows Dallas. A second refresh undoes the outside change.
+    const fields = { ...edits, city: "Dallas" };
+    mountShop(review, fields);
+    Object.assign(saved, { city: "Austin", shippingPolicy: "Remote" });
+    const refreshed = f.view();
+    mountShop(refreshed, fields);
+    if (via === "Back") {
+      refreshed.tree.find(n => n.props.children === "← Back").props.onClick();
+      await f.view().tree.find(n => n.props.children === "Skip for now").props.onClick();
+    } else {
+      await submit(refreshed, fields);
+    }
+    assert.deepEqual(f.events, via === "Back" ? [["profile skip", "shop"]] : []);
+    const returned = f.view();
+    const value = name => returned.tree.find(n => n.props.name === name).props.defaultValue;
+    assert.match(alerts(returned), /Ithaca/);
+    assert.equal(value("city"), "Austin");
+    assert.equal(value("returnPolicy"), "");
+    assert.equal(value("shippingPolicy"), "Remote");
+  });
+}
+
 test("a returned draft never follows a different shop", async t => {
   const saved = { sellerId: "shop-a", city: "Austin" };
   const f = wizard(t, { saved });

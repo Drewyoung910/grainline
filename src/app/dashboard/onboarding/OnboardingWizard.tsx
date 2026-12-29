@@ -91,9 +91,10 @@ export default function OnboardingWizard({
     acceptsCustomOrders: acceptsCustomOrders ? "on" : "",
   };
   const shopForm = useRef<HTMLFormElement | null>(null);
-  const shopBases = useRef(new WeakMap<HTMLFormElement, typeof savedShop>());
+  type ShopBase = { saved: typeof savedShop; conflicts: Set<string> };
+  const shopBases = useRef(new WeakMap<HTMLFormElement, ShopBase>());
   const [shopDraft, setShopDraft] = useState<{
-    sellerId: string; base: typeof savedShop; fields: typeof savedShop; revision: number;
+    sellerId: string; base: Record<string, string | null>; fields: typeof savedShop; revision: number;
   } | null>(null);
   const draft = shopDraft?.sellerId === sellerId ? shopDraft : null;
   const reviewAlert = useRef<HTMLDivElement>(null);
@@ -111,17 +112,21 @@ export default function OnboardingWizard({
       else conflicts[key] = value;
     }
   }
-  function rememberShop(base: typeof savedShop, data: FormData) {
-    const original = { ...base };
+  function rememberShop({ saved: base, conflicts: shown }: ShopBase, data: FormData) {
+    const original: Record<string, string | null> = { ...base };
     const fields: typeof savedShop = {};
     // Keep only the six editable shop fields. A second Back does not discard
     // a conflicting edit unless the maker has changed that field again.
     for (const name of Object.keys(savedShop)) {
       fields[name] = String(data.get(name) ?? "");
-      if (draft && conflicts[name] !== undefined && fields[name] === base[name]) {
-        fields[name] = conflicts[name];
-        original[name] = draft.base[name];
+      // A second refresh can undo a change while its conflict is on screen.
+      // Keep that edit available to copy, never as a replacement for newer data.
+      if (draft && shown.has(name) && fields[name] === base[name]) {
+        fields[name] = draft.fields[name];
+        original[name] = null;
       }
+      if (fields[name] === savedShop[name]) original[name] = fields[name];
+      else if (fields[name] !== base[name] && savedShop[name] !== base[name]) original[name] = null;
     }
     setShopDraft({ sellerId, base: original, fields, revision: (draft?.revision ?? 0) + 1 });
   }
@@ -276,7 +281,7 @@ export default function OnboardingWizard({
     // Remount with the merged values and let the maker check them before saving.
     const base = shopBases.current.get(form);
     if (base && Object.entries(savedShop).some(([name, saved]) =>
-      saved !== base[name] && saved !== (formData.get(name) ?? "")
+      saved !== base.saved[name] && saved !== (formData.get(name) ?? "")
     )) {
       rememberShop(base, formData);
       setActionError(SHOP_REVIEW);
@@ -523,7 +528,9 @@ export default function OnboardingWizard({
             )}
             <form key={draft?.revision ?? 0} ref={node => {
               shopForm.current = node;
-              if (node && !shopBases.current.has(node)) shopBases.current.set(node, savedShop);
+              if (node && !shopBases.current.has(node)) {
+                shopBases.current.set(node, { saved: savedShop, conflicts: new Set(Object.keys(conflicts)) });
+              }
             }} method="dialog" onSubmit={handleStep2Submit} className="space-y-5">
               <div className="grid grid-cols-2 gap-4">
                 <div>
