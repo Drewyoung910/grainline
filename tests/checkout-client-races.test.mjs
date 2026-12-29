@@ -918,6 +918,7 @@ test("browser history invalidates cart creation before it shows the previous ste
   const calls = [];
   const scope = {
     heldCheckout: null, receipt: null, lastUrlStepRef: { current: "shipping" },
+    undoRequests: { current: new Set() },
     urlStep: "address",
     step: "shipping",
     creatingSessionRef: { current: true },
