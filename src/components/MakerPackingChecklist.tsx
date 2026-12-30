@@ -18,18 +18,20 @@ export default function MakerPackingChecklist({ shortOrderId, giftWrapping, hasG
   hasGiftNote: boolean;
   items: PackingItem[];
 }) {
-  const [blocked, setBlocked] = useState(false);
+  const [blocked, setBlocked] = useState<{ items: PackingItem[]; preview: "workshop" | "gift" } | null>(null);
+  // Two different orders can share the same short number.
+  const refused = blocked?.items === items ? blocked.preview : null;
   const pieces = items.reduce((sum, item) => sum + item.quantity, 0);
   const offerInsert = (giftWrapping || hasGiftNote) && Number.isSafeInteger(pieces) && pieces > 0;
 
   function preview() {
     const tab = window.open("about:blank", "_blank");
     if (!tab) {
-      setBlocked(true);
+      setBlocked({ items, preview: "workshop" });
       return;
     }
     tab.opener = null;
-    setBlocked(false);
+    setBlocked(null);
     const doc = tab.document;
     doc.documentElement.lang = "en";
     doc.title = "Workshop packing checklist";
@@ -77,16 +79,51 @@ export default function MakerPackingChecklist({ shortOrderId, giftWrapping, hasG
     <div className="space-y-2 border-t border-neutral-100 px-4 py-3 print:hidden">
       <button type="button" className="btn btn-secondary btn-sm" onClick={preview}>Preview packing checklist</button>
       <p className="text-xs text-neutral-600">Opens in a new tab. For your workshop only.</p>
+      {refused === "workshop" && (
+        <>
+          <p role="alert" className="text-sm text-neutral-700">
+            The checklist didn’t open. Allow pop-ups for Grainline to print or check off items here.
+          </p>
+          <details className="text-sm text-neutral-800">
+            <summary className="cursor-pointer py-2 font-medium">Use packing checklist here</summary>
+            <p className="text-xs text-neutral-600">Checks are temporary and don’t update the order.</p>
+            {giftWrapping && <p className="mt-2 font-medium">Gift wrapping requested</p>}
+            {hasGiftNote && <p>Gift note: see the order</p>}
+            <ul className="divide-y divide-neutral-100">
+              {items.map(({ title, quantity, options }, i) => (
+                <li key={i}>
+                  <label className="flex cursor-pointer items-start gap-3 py-3">
+                    <input type="checkbox" autoComplete="off" className="mt-0.5 size-5 shrink-0" />
+                    <span className="min-w-0 wrap-anywhere">
+                      <span className="block font-medium">Line {i + 1} · {title}</span>
+                      Quantity {quantity}
+                      {options.map((option, j) => <span key={j} className="block whitespace-pre-wrap">{option}</span>)}
+                      {!options.length && <span className="block">No option details shown.</span>}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </>
+      )}
       {offerInsert && (
         <div className="space-y-2 border-t border-neutral-100 pt-3">
           <button type="button" className="btn btn-secondary btn-sm"
-            onClick={() => setBlocked(!openGiftInsert(pieces))}>Preview gift insert</button>
+            onClick={() => setBlocked(openGiftInsert(pieces) ? null : { items, preview: "gift" })}>Preview gift insert</button>
           <p className="text-xs text-neutral-600">
             Opens in a new tab. For the package. Shows only the piece count and leaves space for a handwritten note.
           </p>
+          {refused === "gift" && (
+            <p role="alert" className="text-sm text-neutral-700">
+              The insert didn’t open. Allow pop-ups for Grainline to print or write this on a card.
+              <span className="mt-1 block font-medium">
+                A gift for you · {pieces === 1 ? "One handmade piece" : `${pieces} handmade pieces`}
+              </span>
+            </p>
+          )}
         </div>
       )}
-      {blocked && <p role="alert" className="text-sm text-red-700">Allow pop-ups for Grainline and try again.</p>}
     </div>
   );
 }
