@@ -1,3 +1,4 @@
+import { reviewedRefundSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
 import assert from "node:assert/strict";
 import { refundHistoryMigration, reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -202,15 +203,58 @@ const PRIVATE_TABLE_ACTIVATION_RELEASES = new Map([
   ["20261102020000_activate_admin_audit_log_rls", "admin_audit_log_v1"],
 ]);
 
+// Both disposable CI jobs apply these sources only after the refund readers pass.
+function stageLabelSuccessors(all, directory) {
+  const predecessors = reviewedRefundSources(all);
+  const root = join(directory, "labels");
+  const sources = all.slice(predecessors.length);
+  for (const { name, sql, checksum } of sources) {
+    assert.equal(sha256(sql), checksum);
+    mkdirSync(join(root, name), { recursive: true });
+    writeFileSync(join(root, name, "migration.sql"), sql, { flag: "wx" });
+  }
+  return { predecessors, root, sources };
+}
+
+async function proveLabelSuccessors(client, chain, labels) {
+  const receipts = async () => (await client.query(`
+    SELECT migration_name AS name, checksum,
+      finished_at IS NOT NULL AND rolled_back_at IS NULL AND applied_steps_count = 1 AS ok
+    FROM public._prisma_migrations WHERE migration_name = ANY($1::text[]) ORDER BY migration_name
+  `, [shippingMigrations])).rows;
+  assert.deepEqual(await receipts(), []);
+  assert.ok(["16", "17"].includes(expectedPostgresMajor));
+  const result = await applyFullMigrationChain({ ...chain, migrationRoot: labels.root });
+  assert.deepEqual(result.applied, shippingMigrations);
+  assert.deepEqual(result.roleConvergenceRetries, []);
+  assert.deepEqual(result.deviations, []);
+  const privateStorage = await client.query(`
+    SELECT c.relname, c.relrowsecurity AND c.relforcerowsecurity AS forced,
+      EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid) AS policy,
+      EXISTS (
+        SELECT FROM pg_roles r WHERE r.rolname IN
+          ('grainline_app_runtime', 'grainline_staff_read_runtime', 'grainline_account_deletion_runtime')
+          AND (has_table_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            OR has_any_column_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))
+      ) AS access
+    FROM pg_class c WHERE c.oid = 'public.db1_label_dispatch'::regclass
+    ORDER BY c.relname
+  `);
+  assert.deepEqual(privateStorage.rows, ["db1_label_dispatch"].map(relname =>
+    ({ relname, forced: true, policy: false, access: false })));
+  assert.deepEqual(await receipts(), labels.sources.map(({ name, checksum }) => ({ name, checksum, ok: true })));
+}
+
 // Both historical postflights and the email rollback require the original functions.
 // Stage the two reviewed successors separately after stock and seller-list privacy.
 function stageShopRemoval(root, directory) {
   const all = listMigrationArtifacts(root);
   const name = "20261230120000_correct_shop_update_removal";
   if (!all.some((entry) => entry.name === name)) {
-    assert.ok(!all.some((entry) => entry.name === refundHistoryMigration));
+    assert.ok(!all.some((entry) => [refundHistoryMigration, ...shippingMigrations].includes(entry.name)));
     return;
   }
+  const labels = stageLabelSuccessors(all, directory);
   const sources = reviewedShopSources(all);
   const refund = join(directory, "refund");
   assert.equal(sources.length, 475);
@@ -220,14 +264,14 @@ function stageShopRemoval(root, directory) {
   assert.equal(sha256(manifest), "a738c41ed3f9f98093c64c1a7ea5ed2763dc47094ab2ddd088f657eff8064888");
   const prior = join(directory, "prior");
   const tail = join(directory, "shop");
-  for (const migration of all) {
+  for (const migration of labels.predecessors) {
     const parent = migration.name === refundHistoryMigration ? refund : migration.name === name ? tail : prior;
     const dir = join(parent, migration.name);
     mkdirSync(dir, { recursive: true });
     assert.equal(sha256(migration.sql), migration.checksum);
     writeFileSync(join(dir, "migration.sql"), migration.sql, { flag: "wx" });
   }
-  return { prior, tail, sources, refund, refundSource: all.at(-1) };
+  return { prior, tail, sources, labels, refund, refundSource: labels.predecessors.at(-1) };
 }
 
 async function proveShopRemoval(client, shop, chain, summary) {
@@ -1774,6 +1818,7 @@ test(
           "grainline_order_payment_staff_timeline_v2", "grainline_order_staff_page_v3",
         ]]);
         assert.deepEqual(grants.rows, [{ n: 8, app: 5, staff: 1 }]);
+        await proveLabelSuccessors(client, chain, shop.labels);
       }
     } finally {
       await client.end();

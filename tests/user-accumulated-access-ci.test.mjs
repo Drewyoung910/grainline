@@ -1355,6 +1355,19 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     cpSync("scripts", path.join(root, "scripts"), { recursive: true });
     symlinkSync(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
     cpSync("prisma", path.join(root, "prisma"), { recursive: true });
+    const shipping = [
+      ["20261231100000_prepare_order_label_dispatch_journal", "5b3d8a7eba111f00a0e58a12365b0bb5232c28340080fcfd12d0ecea0c28fd97"],
+    ];
+    const shippingPaths = shipping.map(([name]) => `prisma/migrations/${name}/migration.sql`);
+    const localShipping = shippingPaths.map(file => existsSync(path.join(root, file)));
+    if (!localShipping.every(Boolean)) {
+      assert.ok(localShipping.every(value => !value), "shipping sources must be isolated as one set");
+      const held = process.env.HELD_SHIPPING_MIGRATIONS_DIR;
+      assert.ok(held, "missing isolated shipping sources");
+      for (const [name] of shipping) {
+        cpSync(path.join(held, name), path.join(root, "prisma/migrations", name), { recursive: true });
+      }
+    }
     const stockMigration = "20261228010000_correct_catalog_in_stock_availability";
     const stockPath = path.join(root, "prisma/migrations", stockMigration, "migration.sql");
     const stockBytes = existsSync(stockPath) ? readFileSync(stockPath) : null;
@@ -1873,6 +1886,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const trackedPaths = [
       ...(privateMessageAttachmentsPresent ? [privateMessageAttachmentPath] : []),
       ...(lateReadProjectionsPresent ? lateReadProjectionPaths : []),
+      ...shippingPaths,
       ...(sellerListPrivacyPresent ? [sellerListPrivacyPath] : []),
       ...heldPaths,
       ...sellerProfilePrivateBoundaryPaths,
@@ -1922,6 +1936,22 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
       RUNNER_TEMP: holding,
       GITHUB_ENV: path.join(holding, "github-env"),
     };
+    for (const [name, expected] of shipping) {
+      const source = `prisma/migrations/${name}/migration.sql`;
+      assert.equal(hash(source), expected);
+      const copy = path.join(holding, "database-full-chain-source/migrations", name);
+      mkdirSync(copy, { recursive: true });
+      cpSync(path.join(root, source), path.join(copy, "migration.sql"));
+    }
+    execFileSync("bash", ["-c", bashBody("Hold later shipping migrations during historical replay")], { cwd: root, env: scriptEnv });
+    const recorded = readFileSync(scriptEnv.GITHUB_ENV, "utf8").match(/^HELD_SHIPPING_MIGRATIONS_DIR=(.+)$/mu);
+    assert.ok(recorded && recorded[1].startsWith(holding + path.sep));
+    scriptEnv.HELD_SHIPPING_MIGRATIONS_DIR = recorded[1];
+    for (const [name, expected] of shipping) {
+      assert.equal(existsSync(path.join(root, "prisma/migrations", name)), false);
+      const held = path.join(recorded[1], name, "migration.sql");
+      assert.equal(createHash("sha256").update(readFileSync(held)).digest("hex"), expected);
+    }
     const sellerPublicTestHolding = path.join(
       holding,
       "seller-profile-public-candidate",
@@ -2158,6 +2188,10 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     }
     if (sellerListPrivacyPresent) {
       execFileSync("bash", ["-c", bashBody("Restore seller-list privacy successor after historical release guards")], { cwd: root, env: scriptEnv });
+    }
+    execFileSync("bash", ["-c", bashBody("Restore shipping migration sources after historical replay")], { cwd: root, env: scriptEnv });
+    for (const [name] of shipping) {
+      assert.equal(existsSync(path.join(scriptEnv.HELD_SHIPPING_MIGRATIONS_DIR, name)), false);
     }
     for (const [index, relative] of trackedPaths.entries()) {
       if (relative !== catalogPath) assert.equal(hash(relative), original[index], relative);

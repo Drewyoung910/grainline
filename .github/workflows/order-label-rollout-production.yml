@@ -1,0 +1,260 @@
+name: Order Label Rollout Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      main_ci_run_id:
+        description: Successful full push CI run for that exact main commit
+        required: true
+        type: string
+      label_target:
+        description: One migration at the next verified shipping boundary
+        type: choice
+        required: true
+        options:
+          - 20261231100000_prepare_order_label_dispatch_journal
+      confirmation:
+        description: Type apply-reviewed-order-label-step
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Apply one reviewed order label migration
+    if: >-
+      github.repository == 'Drewyoung910/grainline' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      inputs.release_commit == github.sha &&
+      inputs.confirmation == 'apply-reviewed-order-label-step' &&
+      inputs.label_target == '20261231100000_prepare_order_label_dispatch_journal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: Production
+    env:
+      MIGRATION_DB_ROLE: neondb_owner
+      PRODUCTION_MIGRATION_CONFIRM: run-reviewed-production-migrations-from-main
+      PRODUCTION_MIGRATION_DIRECT_URL_SHA256: ${{ vars.PRODUCTION_MIGRATION_DIRECT_URL_SHA256 }}
+      PRODUCTION_MIGRATION_RELEASE_COMMIT: ${{ inputs.release_commit }}
+      RUNTIME_DB_ROLE: grainline_app_runtime
+      LABEL_TARGET: ${{ inputs.label_target }}
+      RELEASE_COMMIT: ${{ inputs.release_commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.2"
+          architecture: x64
+          check-latest: false
+          package-manager-cache: false
+          token: ""
+      - run: npm ci --ignore-scripts
+      - name: Verify exact main and completed CI before credential access
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env: &order_label_release_env
+          REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+          REVIEWED_MAIN_CI_RUN_ID: ${{ inputs.main_ci_run_id }}
+        with: &order_label_release_gate
+          script: |
+            const sha = process.env.REVIEWED_RELEASE_COMMIT;
+            const value = process.env.REVIEWED_MAIN_CI_RUN_ID;
+            if (!/^[0-9a-f]{40}$/.test(sha ?? '') || sha !== context.sha ||
+                !/^[1-9][0-9]{0,19}$/.test(value ?? '')) {
+              throw new Error('Order label release binding drifted');
+            }
+            const runId = Number(value);
+            if (!Number.isSafeInteger(runId)) throw new Error('CI run id is unsafe');
+            const [{data: main}, {data: run}] = await Promise.all([
+              github.rest.repos.getBranch({...context.repo, branch: 'main'}),
+              github.rest.actions.getWorkflowRun({...context.repo, run_id: runId}),
+            ]);
+            if (main.commit.sha !== sha || run.id !== runId || run.name !== 'CI' ||
+                run.path !== '.github/workflows/ci.yml' ||
+                run.event !== 'push' || run.head_branch !== 'main' ||
+                run.head_sha !== sha || run.status !== 'completed' ||
+                run.conclusion !== 'success') {
+              throw new Error('Order label main/CI readback drifted');
+            }
+            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo,
+              {...context.repo, branch: 'main', event: 'push', head_sha: sha, per_page: 100});
+            const latest = new Map();
+            for (const item of runs) {
+              if (item.head_sha !== sha || item.head_branch !== 'main' || item.event !== 'push') continue;
+              if (!latest.has(item.path) || item.id > latest.get(item.path).id) latest.set(item.path, item);
+            }
+            for (const path of [
+              '.github/workflows/ci.yml',
+              '.github/workflows/account-deletion-worker-bootstrap-proof.yml',
+              '.github/workflows/conversation-message-force-proof.yml',
+              '.github/workflows/notification-rls-ephemeral-proof.yml',
+              '.github/workflows/order-staff-bootstrap-proof.yml',
+              '.github/workflows/order-paid-repair-lock-proof.yml',
+              '.github/workflows/order-account-deletion-concurrency-proof.yml',
+            ]) {
+              if (!latest.has(path)) throw new Error(`Missing exact-main workflow: ${path}`);
+            }
+            if (latest.get('.github/workflows/ci.yml').id !== runId) {
+              throw new Error('The reviewed CI run is no longer current');
+            }
+            if ([...latest.values()].some(item => item.status !== 'completed' || item.conclusion !== 'success')) {
+              throw new Error('Exact-main workflows are not all green');
+            }
+
+            if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
+                latest.get('.github/workflows/ci.yml').run_attempt !== run.run_attempt) {
+              throw new Error('The reviewed CI attempt changed');
+            }
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
+              {...context.repo, run_id: runId, filter: 'latest', per_page: 100});
+            const required = new Map([
+              ['Classify CI scope', 'success'],
+              ['Full-chain PostgreSQL 16 and application checks', 'success'],
+              ['Full-chain PostgreSQL 17 production parity', 'success'],
+              ['Fast presentation checks', 'skipped'],
+              ['check', 'success'],
+            ]);
+            for (const job of jobs) {
+              if (job.run_id !== runId || job.head_sha !== sha || job.run_attempt !== run.run_attempt ||
+                  job.status !== 'completed' || !required.has(job.name) ||
+                  required.get(job.name) !== job.conclusion) {
+                throw new Error('Expected the complete reviewed CI attempt');
+              }
+              required.delete(job.name);
+            }
+            if (required.size) throw new Error('Required database or application checks missing');
+      - name: Verify the label workflow, ledger and predecessor tests
+        run: >-
+          node --test tests/order-label-rollout-production.test.mjs
+          tests/order-label-rollout.test.mjs tests/order-label-rollout-inspect.test.mjs
+          tests/order-label-migration-sources.test.mjs
+          tests/order-refund-history-production.test.mjs
+          tests/pending-order-case-ledger.test.mjs tests/pending-order-case-posture.test.mjs
+          tests/pending-order-case-production.test.mjs tests/shop-update-removal-production.test.mjs
+          tests/shop-update-removal-pause.test.mjs
+      - name: Require the reviewed checkout and exact preparation target
+        run: &order_label_binding |
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { labelApproval } from "./scripts/order-label-rollout-inspect.mjs";
+          import { HELD } from "./scripts/pending-order-case-ledger.mjs";
+          import { LABEL_STEPS, labelSources } from "./scripts/order-label-rollout-stage.mjs";
+
+          const env = process.env;
+          const git = (...args) => execFileSync("git", args, {encoding: "utf8"});
+          const target = LABEL_STEPS.find(step => step.name === env.LABEL_TARGET);
+          assert.equal(target, LABEL_STEPS.at(-1), "Expected the current preparation target");
+          assert.match(env.RELEASE_COMMIT, /^[0-9a-f]{40}$/u);
+          assert.equal(env.RELEASE_COMMIT, env.GITHUB_SHA);
+          assert.equal(git("rev-parse", "HEAD").trim(), env.RELEASE_COMMIT);
+          assert.equal(env.GITHUB_RUN_ATTEMPT, "1");
+          try {
+            labelApproval(env, env.RELEASE_COMMIT);
+          } catch {
+            throw new Error("Unexpected label preparation target or release");
+          }
+          const staged = env.LABEL_RECHECK === "pending";
+          const missing = staged ? [...HELD] : [];
+          const changes = git("status", "--porcelain=v1", "-z", "--untracked-files=all").split("\0").filter(Boolean);
+          assert.deepEqual(changes.sort(), missing.map(n => " D prisma/migrations/" + n + "/migration.sql").sort());
+          if (!staged) labelSources();
+          NODE
+      - name: Inspect the installed prefix and order label permissions
+        id: preflight
+        run: node scripts/order-label-rollout-inspect.mjs preflight
+        env: &order_label_owner
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Retain preflight before applying the label migration
+        if: steps.preflight.outputs.state == 'pending'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: order-label-rollout-preflight-${{ github.run_id }}
+          path: ${{ runner.temp }}/order-label-rollout-preflight.json
+          if-no-files-found: error
+          retention-days: 30
+          include-hidden-files: false
+      - name: Stage only what is installed
+        env: &order_label_state
+          STATE: ${{ steps.preflight.outputs.state }}
+          INSTALLED: ${{ steps.preflight.outputs.installed }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { LABEL_STEPS } from "./scripts/order-label-rollout-stage.mjs";
+
+          const { STATE, INSTALLED, LABEL_TARGET } = process.env;
+          const target = LABEL_STEPS.find(step => step.name === LABEL_TARGET);
+          assert.ok(target === LABEL_STEPS.at(-1) && (STATE === "pending" || STATE === "applied"));
+          assert.equal(INSTALLED, String(target.applied - Number(STATE === "pending")));
+          NODE
+          node scripts/order-label-rollout-stage.mjs stage
+      - name: Audit grants for the installed prefix
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
+        env: &order_label_grants
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Stage only the reviewed label migration
+        if: steps.preflight.outputs.state == 'pending'
+        run: node scripts/order-label-rollout-stage.mjs target
+        env: *order_label_state
+      - name: Require exactly the selected label migration pending
+        if: steps.preflight.outputs.state == 'pending'
+        run: node scripts/assert-reviewed-pending-migrations.mjs
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          REVIEWED_PENDING_MIGRATIONS: ${{ inputs.label_target }}
+      - name: Recheck main and CI immediately before applying
+        if: steps.preflight.outputs.state == 'pending'
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env: *order_label_release_env
+        with: *order_label_release_gate
+      - name: Recheck the exact staged checkout and preparation target
+        if: steps.preflight.outputs.state == 'pending'
+        env:
+          LABEL_RECHECK: pending
+        run: *order_label_binding
+      - name: Apply only the reviewed label migration
+        if: steps.preflight.outputs.state == 'pending'
+        run: npx prisma migrate deploy
+        env: *order_label_owner
+      - name: Require a fully applied staged history
+        run: node scripts/assert-reviewed-pending-migrations.mjs
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          REVIEWED_PENDING_MIGRATIONS: ""
+      - name: Audit grants for the confirmed label prefix
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
+        env: *order_label_grants
+      - name: Restore all held and later migration sources
+        if: always()
+        run: node scripts/order-label-rollout-stage.mjs restore
+      - name: Confirm the reviewed checkout was restored
+        run: *order_label_binding
+      - name: Verify the installed target, history and permissions
+        run: node scripts/order-label-rollout-inspect.mjs postflight
+        env: *order_label_owner
+      - name: Retain label inspection receipts for application and restart
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: order-label-rollout-${{ github.run_id }}
+          path: ${{ runner.temp }}/order-label-rollout-*.json
+          if-no-files-found: error
+          retention-days: 30
+          include-hidden-files: false
