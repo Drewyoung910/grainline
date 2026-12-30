@@ -846,6 +846,15 @@ export default async function BuyerOrderDetailPage({
             </div>
           </div>
 
+          {activeCase.status === "IN_DISCUSSION" &&
+            !escalateAvailable &&
+            activeCase.escalateUnlocksAt &&
+            activeCase.escalateUnlocksAt > now && (
+              <p className="border-b border-neutral-100 bg-white px-4 py-3 text-sm text-neutral-700">
+                Escalation available on <LocalDate date={activeCase.escalateUnlocksAt} precise />
+              </p>
+            )}
+
           <CaseMessageHistoryStart
             baseHref={`/dashboard/orders/${order.id}`}
             isHistoricalPage={caseMessageHistory.isHistoricalPage}

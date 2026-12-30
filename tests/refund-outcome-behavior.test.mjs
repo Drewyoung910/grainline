@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 function load(path, ports, fetch) {
   const { outputText } = ts.transpileModule(readFileSync(path, "utf8"), {
@@ -169,4 +170,99 @@ test("staff recording a verified effect pins the exact refund and never reopens 
     assert.equal((await action("order", null, form)).ok, false);
     assert.deepEqual(calls, ["hold", "admin_order_refund_reconciliation"]);
   }
+});
+
+test("large blocked carts link one full refund to its own order, even with matching short references", async () => {
+  const checkout = loadWithStubs("src/lib/checkoutAmounts.ts");
+  const records = loadWithStubs("src/lib/orderRefundRecordAuthority.ts", {
+    "@prisma/client": { Prisma: { sql: (_, ...values) => values } },
+    "@/lib/checkoutAmounts": checkout,
+  });
+  const mail = loadWithStubs("src/lib/email.ts", {
+    "@/lib/env": { requiredProductionEnv: () => undefined },
+    "@/lib/emailBaseUrl": { EMAIL_APP_URL: "https://fixture.invalid" },
+    "@/lib/money": loadWithStubs("src/lib/money.ts"),
+    "@/lib/sanitize": loadWithStubs("src/lib/textNormalization.ts"),
+  });
+  const notes = [], jobs = new Map(), processed = [];
+  let row;
+  const tx = { $queryRaw: async values => {
+    assert.equal(values[4], "re_" + row.buyerUserId);
+    return [{ result: row }];
+  } };
+  const { finalizeBlockedCheckoutOrderRefund } = loadWithStubs("src/lib/orderRefundFinalization.ts", {
+    "@/lib/db": { prisma: { $transaction: work => work(tx) } },
+    "@/lib/email": mail,
+    "@/lib/localRefundEvidence": loadWithStubs("src/lib/localRefundEvidenceCore.ts"),
+    "@/lib/notificationSources": loadWithStubs("src/lib/notificationSources.ts"),
+    "@/lib/orderRefundRecordAuthority": records,
+    "@/lib/userEmailDeliveryAccess": {
+      userEmailDeliveryRecipient: async (_, { userId }) => ({ email: userId + "@example.test" }),
+    },
+    "@/lib/notifications": { createNotificationOrThrow: note => notes.push(note) },
+    "@/lib/emailOutbox": {
+      enqueueEmailOutboxOnce(job) {
+        const prior = jobs.get(job.dedupKey);
+        if (prior) assert.deepEqual(job, prior);
+        jobs.set(job.dedupKey, job);
+        return { created: !prior, job: { id: job.dedupKey } };
+      },
+      processEmailOutboxJobById: id => processed.push(id),
+    },
+  });
+  const { checkoutExistingResultFromRows } = loadWithStubs("src/lib/orderCheckoutExistingState.ts");
+  const reason = Array(50).fill("Listing was no longer active before payment completion.").join(" ");
+  assert.ok(reason.length > 1000);
+  for (const [buyer, cents, amount] of [["alpha", 6123, "$61.23"], ["beta", 7845, "$78.45"]]) {
+    const orderId = buyer + "-abc123";
+    const retry = checkoutExistingResultFromRows([{
+      outcome: "retry", order_id: orderId, retry_reason: reason, seller_user_ids: ["maker"],
+    }]);
+    assert.equal(retry.retryReason, reason);
+    const refundId = "re_" + buyer;
+    const itemsSubtotalCents = cents - 200;
+    const { sellerTransferAmountCents } = checkout.calculateCheckoutAmounts({
+      itemsSubtotalCents, shippingAmountCents: 200, giftWrapCents: 0,
+    });
+    const evidence = records.orderRefundProviderEvidence({
+      primaryRefundId: refundId, refundIds: [refundId], refundStatuses: ["pending"],
+      accountingEvidence: { transferReversalId: "trr_" + buyer, transferReversalAmountCents: sellerTransferAmountCents },
+    });
+    const claim = {
+      source: "BLOCKED_CHECKOUT", sourceId: "evt_" + buyer, sourceGeneration: 1n,
+      claimId: "claim-" + buyer, claimGeneration: 1n, currency: "usd", refundAmountCents: cents,
+      idempotencyScope: "blocked-checkout-refund:claim-" + buyer + ":FULL:" + cents,
+      paymentIntentId: "pi_" + buyer, giftWrappingPriceCents: null, taxAmountCents: 0, action: "claimed",
+      itemsSubtotalCents, shippingAmountCents: 200, canReverseTransfer: true,
+    };
+    const finalize = () => finalizeBlockedCheckoutOrderRefund({ orderId: retry.orderId, claim, evidence });
+    const recorded = {
+      orderId, buyerUserId: buyer, paymentEventId: "event-" + buyer, refundId,
+      refundAmountCents: cents, action: "recorded", restoredActiveListingCount: 0,
+    };
+    const prior = [notes.length, jobs.size, processed.length];
+    for (const mismatch of [{ orderId: "other-abc123" }, { refundId: "re_other" }, { refundAmountCents: cents + 1 }]) {
+      row = { ...recorded, ...mismatch };
+      await assert.rejects(finalize, /Order refund record changed/);
+    }
+    assert.deepEqual([notes.length, jobs.size, processed.length], prior);
+    row = recorded;
+    await finalize();
+    row = { ...recorded, action: "replay" };
+    await finalize();
+    const sourceId = "local:blocked_checkout_refund_recorded:" + refundId;
+    const job = jobs.get("refund-issued:" + sourceId);
+    assert.equal(job.sourceId, sourceId);
+    assert.equal(job.userId, buyer);
+    assert.equal(job.to, buyer + "@example.test");
+    assert.equal(notes.at(-1).userId, buyer);
+    assert.equal(notes.at(-1).sourceId, sourceId);
+    assert.deepEqual(job.html.match(/\$\d+\.\d\d/g), [amount]);
+    assert.match(job.html, /started a full refund/);
+    assert.doesNotMatch(job.html, /Listing was no longer active|re_alpha|re_beta|evt_/);
+    const links = [...job.html.matchAll(/<a href="([^"]+)"[^>]*>View order<\/a>/g)];
+    assert.deepEqual(links.map(link => link[1]), ["https://fixture.invalid/dashboard/orders/" + orderId]);
+  }
+  assert.equal(jobs.size, 2);
+  assert.deepEqual(processed, [...jobs.keys()]);
 });
