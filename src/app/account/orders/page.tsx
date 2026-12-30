@@ -130,7 +130,7 @@ export default async function AccountOrdersPage({
           {orders.map((order) => {
             const total = orderTotalCents(order);
             const refundOutcome = refundOutcomes.get(order.id) ?? null;
-            const { paymentState, refundCents: refundAmountCents, conflict } = orderRefundPresentation({
+            const { paymentState, refundCents: refundAmountCents, showRefundAmount, conflict } = orderRefundPresentation({
               paid: order.paidAt != null,
               orderTotalCents: total,
               currency: order.currency,
@@ -216,7 +216,7 @@ export default async function AccountOrdersPage({
                     <span className="font-semibold">
                       {formatCurrencyCents(total, order.currency)}
                     </span>
-                    {!conflict && (refundAmountCents ?? 0) > 0 && (
+                    {showRefundAmount && (refundAmountCents ?? 0) > 0 && (
                       <span className="text-sm text-red-600 ml-2">
                         ({paymentState === "REFUND_PROCESSING" ? `${paymentLabel}: ` : "Refund: -"}{formatCurrencyCents(refundAmountCents!, order.currency)})
                       </span>

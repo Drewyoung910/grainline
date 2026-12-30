@@ -88,19 +88,25 @@ test("tracked application calls only the 16 retained runtime operations", () => 
     new Set([".js", ".jsx", ".mjs", ".ts", ".tsx"]).has(path.extname(file))
   );
   const sources = sourceFiles.map((file) => fs.readFileSync(file, "utf8"));
-  const names = [...new Set(ORDER_PAYMENT_EVENT_ACTIVATION_FUNCTION_IDENTITIES.map(
-    (identity) => identity.slice(0, identity.indexOf("(")),
-  ))];
+  // The activation catalog seals the original functions. The application
+  // now reads refund evidence through their versioned replacements.
+  const refundReaders = new Set([
+    "grainline_order_payment_buyer_refund_outcomes",
+    "grainline_order_payment_seller_refund_outcomes",
+    "grainline_order_payment_staff_timeline",
+  ]);
+  const operation = (identity) => identity.slice(0, identity.indexOf("("));
+  const expected = ORDER_PAYMENT_EVENT_RUNTIME_FUNCTION_IDENTITIES.map(operation)
+    .map((name) => refundReaders.has(name) ? name + "_v2" : name);
+  const names = [...new Set([
+    ...ORDER_PAYMENT_EVENT_ACTIVATION_FUNCTION_IDENTITIES.map(operation),
+    ...expected,
+  ])];
   const called = names.filter((name) => {
     const pattern = new RegExp(`\\b${name}\\s*\\(`, "u");
     return sources.some((source) => pattern.test(source));
   }).sort();
-  assert.deepEqual(
-    called,
-    ORDER_PAYMENT_EVENT_RUNTIME_FUNCTION_IDENTITIES.map(
-      (identity) => identity.slice(0, identity.indexOf("(")),
-    ).sort(),
-  );
+  assert.deepEqual(called, expected.sort());
   for (const identity of ORDER_PAYMENT_EVENT_RETIRED_RUNTIME_FUNCTION_IDENTITIES) {
     const name = identity.slice(0, identity.indexOf("("));
     const pattern = new RegExp(`\\b${name}\\s*\\(`, "u");

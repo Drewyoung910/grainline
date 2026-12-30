@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { refundHistoryMigration, reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
+import { providerMigration, refundHistoryMigration, reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -33,6 +33,7 @@ test("staged grants, failure cleanup and restart keep the three unrelated migrat
   cpSync(process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations", original, { recursive: true });
   assert.throws(() => shopSources(root), /Shop source count changed/);
   reviewedShopSources(listMigrationArtifacts(root));
+  renameSync(join(original, providerMigration), join(root, providerMigration));
   renameSync(join(original, refundHistoryMigration), join(root, refundHistoryMigration));
   // The protected Case workflow must reject the successor, even in a valid shop checkout.
   assert.throws(() => caseSources(root), /Case source count changed/);
@@ -82,6 +83,7 @@ test("shop source staging keeps the Case migration present, including on retry a
   cpSync(process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations", original, { recursive: true });
   assert.throws(() => shopSources(root), /Shop source count changed/);
   reviewedShopSources(listMigrationArtifacts(root));
+  renameSync(join(original, providerMigration), join(root, providerMigration));
   renameSync(join(original, refundHistoryMigration), join(root, refundHistoryMigration));
   const sources = shopSources(root);
   assert.equal(sources.size, 475);

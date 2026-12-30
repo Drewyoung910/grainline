@@ -1,3 +1,4 @@
+import { providerMigration, reviewedRefundSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ import { collectReviewedPendingMigrationIssues } from "../scripts/assert-reviewe
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
-const all = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const all = reviewedRefundSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
 const sources = new Map(all.map(f => [f.name, f.checksum]));
 const stock = "20261228010000_correct_catalog_in_stock_availability";
 const privacy = "20261222030000_prepare_seller_list_buyer_email_removal";
@@ -126,6 +127,7 @@ test("hold the three unrelated migrations through both grant audits and restore 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, "prisma/migrations");
   cpSync(migrationRoot, dir, { recursive: true });
+  renameSync(join(dir, providerMigration), join(root, providerMigration));
   const path = name => join(dir, name);
   const names = () => listMigrationArtifacts(root).map(f => f.name);
   const audit = (rows, expectedPending) => assert.deepEqual(collectReviewedPendingMigrationIssues({

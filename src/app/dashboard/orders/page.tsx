@@ -90,7 +90,7 @@ async function OrdersContent() {
                 : o.items.reduce((s, it) => s + it.priceCents * it.quantity, 0);
             const total = orderTotalCents(o, { itemsSubtotalCents: itemsSubtotal });
             const refundOutcome = refundOutcomes.get(o.id) ?? null;
-            const { paymentState, refundCents: refundAmountCents, conflict } = orderRefundPresentation({
+            const { paymentState, refundCents: refundAmountCents, showRefundAmount, conflict } = orderRefundPresentation({
               paid: o.paidAt != null,
               orderTotalCents: total,
               currency: o.currency,
@@ -171,7 +171,7 @@ async function OrdersContent() {
                   )}
                 </ul>
 
-                {!conflict && (refundAmountCents ?? 0) > 0 && (
+                {showRefundAmount && (refundAmountCents ?? 0) > 0 && (
                   <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
                     <span className="text-red-600">{paymentState === "REFUND_PROCESSING" ? paymentLabel : "Refund"}</span>
                     <span className="text-red-600">

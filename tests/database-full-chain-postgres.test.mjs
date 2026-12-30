@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { refundHistoryMigration, reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
+import { providerMigration, refundHistoryMigration, reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -203,16 +203,17 @@ const PRIVATE_TABLE_ACTIVATION_RELEASES = new Map([
 ]);
 
 // Both historical postflights and the email rollback require the original functions.
-// Stage the two reviewed successors separately after stock and seller-list privacy.
+// Stage the three reviewed successors separately after stock and seller-list privacy.
 function stageShopRemoval(root, directory) {
   const all = listMigrationArtifacts(root);
   const name = "20261230120000_correct_shop_update_removal";
   if (!all.some((entry) => entry.name === name)) {
-    assert.ok(!all.some((entry) => entry.name === refundHistoryMigration));
+    assert.ok(!all.some((entry) => [refundHistoryMigration, providerMigration].includes(entry.name)));
     return;
   }
   const sources = reviewedShopSources(all);
   const refund = join(directory, "refund");
+  const provider = join(directory, "provider");
   assert.equal(sources.length, 475);
   assert.equal(sources.at(-1).name, name);
   assert.equal(sources.at(-1).checksum, "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");
@@ -221,13 +222,14 @@ function stageShopRemoval(root, directory) {
   const prior = join(directory, "prior");
   const tail = join(directory, "shop");
   for (const migration of all) {
-    const parent = migration.name === refundHistoryMigration ? refund : migration.name === name ? tail : prior;
+    const parent = migration.name === providerMigration ? provider
+      : migration.name === refundHistoryMigration ? refund : migration.name === name ? tail : prior;
     const dir = join(parent, migration.name);
     mkdirSync(dir, { recursive: true });
     assert.equal(sha256(migration.sql), migration.checksum);
     writeFileSync(join(dir, "migration.sql"), migration.sql, { flag: "wx" });
   }
-  return { prior, tail, sources, refund, refundSource: all.at(-1) };
+  return { prior, tail, sources, refund, refundSource: all.at(-2), provider, providerSource: all.at(-1) };
 }
 
 async function proveShopRemoval(client, shop, chain, summary) {
@@ -1774,6 +1776,14 @@ test(
           "grainline_order_payment_staff_timeline_v2", "grainline_order_staff_page_v3",
         ]]);
         assert.deepEqual(grants.rows, [{ n: 8, app: 5, staff: 1 }]);
+        const support = await applyFullMigrationChain({ ...chain, migrationRoot: shop.provider });
+        assert.deepEqual(support.roleConvergenceRetries, []);
+        assert.deepEqual(support.applied, [providerMigration]);
+        const completed = await client.query(`
+          SELECT checksum, finished_at IS NOT NULL AND rolled_back_at IS NULL AND applied_steps_count=1 AS ok
+          FROM public._prisma_migrations WHERE migration_name=$1
+        `, [providerMigration]);
+        assert.deepEqual(completed.rows, [{ checksum: shop.providerSource.checksum, ok: true }]);
       }
     } finally {
       await client.end();

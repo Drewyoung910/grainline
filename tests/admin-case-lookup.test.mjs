@@ -16,7 +16,7 @@ function findForm(tree) {
   return tree?.type === "form" ? tree : tree?.props && findForm(tree.props.children);
 }
 
-async function fixture({ status = "OPEN", lookup, actor = "staff", row = {}, userId = "clerk-current", limited = false } = {}) {
+async function fixture({ ids = ["visible-case"], status = "OPEN", lookup, actor = "staff", row = {}, userId = "clerk-current", limited = false } = {}) {
   const calls = [];
   const exact = loadWithStubs("src/lib/caseReadAuthority.ts", {
     "@/lib/caseReadResult": result,
@@ -50,10 +50,10 @@ async function fixture({ status = "OPEN", lookup, actor = "staff", row = {}, use
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/caseStaffQueueAuthority": { getStaffCaseQueue: async input => {
       calls.push(["queue", input]);
-      return { totalCount: 51, safePage: 3, cases: [{
-        id: "visible-case", orderId: "visible-order", status: status || "OPEN",
+      return { totalCount: 50 + ids.length, safePage: 3, cases: ids.map((id) => ({
+        id, orderId: "visible-order", status: status || "OPEN",
         reason: "OTHER", buyerLabel: "Buyer", sellerLabel: "Maker", messageCount: 1, createdAt: new Date(),
-      }] };
+      })) };
     } },
     "@/lib/caseReadAuthority": exact,
     "@/lib/queryParams": query,
@@ -96,6 +96,23 @@ test("finds a full Case outside the visible page without changing queue or statu
     ["gate", "staff"], ["queue", { actorUserId: "staff", statusFilter: "OPEN", requestedPage: 6, pageSize: 25 }],
     ["limit", "clerk-current"], ["gate", "staff"], ["exact", "staff", reference],
   ]);
+});
+
+test("staff can distinguish two Case IDs with the same suffix without another read", async () => {
+  const ids = [reference, "a".repeat(183) + reference.slice(-8)];
+  const f = await fixture({ ids });
+  const disclosures = f.html.match(/<details\b[^>]*>[\s\S]*?<\/details>/g) ?? [];
+  assert.equal(disclosures.length, 2);
+  for (const [i, disclosure] of disclosures.entries()) {
+    assert.doesNotMatch(disclosure, /<details[^>]*\bopen\b|<form|<a\b|<button/);
+    assert.match(disclosure, /<summary[^>]*>#e8049336<span[^>]*> · Full Case ID<\/span><\/summary>/);
+    assert.match(disclosure, /w-32 max-w-full/);
+    assert.match(disclosure, /select-all break-all/);
+    assert.ok(disclosure.includes(">" + ids[i] + "</span>"));
+    assert.ok(!disclosure.includes(ids[1 - i]));
+  }
+  assert.deepEqual(f.calls.map(([type]) => type), ["gate", "queue"]);
+  assert.equal(await f.submit(ids[1]), "/admin/cases/" + ids[1] + "?casePage=3&status=OPEN");
 });
 
 test("All supports a legacy full ID and keeps a clamped page on return", async () => {

@@ -50,7 +50,11 @@ describe("Order participant list authority contract", () => {
     assert.doesNotMatch(authority, /grainline_order_seller_page\(/);
     assert.match(authority, /grainline_order_seller_summary_page_v2/);
     assert.match(authority, /grainline_order_seller_summary_after_page_v2/);
-    assert.match(authority, /grainline_order_seller_group_page_v2/);
+    const privacyMigration = process.env.ORDER_SELLER_LIST_PRIVACY_MIGRATION_PATH?.trim()
+      || "prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal/migration.sql";
+    assert.match(readFileSync(privacyMigration, "utf8"), /CREATE FUNCTION public\.grainline_order_seller_group_page_v2\(/);
+    assert.match(authority, /FROM public\.grainline_order_seller_group_counts_v2\(/);
+    assert.match(authority, /FROM public\.grainline_order_seller_group_page_v3\(/);
     assert.match(authority, /normalizeDbUserContextUserId/g);
     assert.match(authority, /buyerOrderListPageFromRows/);
     assert.match(authority, /sellerOrderSummaryPageFromRows/);

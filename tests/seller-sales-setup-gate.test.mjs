@@ -7,6 +7,7 @@ import { isMissingDatabaseFunction } from "../src/lib/databaseErrors.ts";
 import * as history from "../src/lib/orderHistoryCursor.ts";
 
 const common = {
+  "@/lib/money": await import("../src/lib/money.ts"),
   "@/lib/sellerFacingUser": await import("../src/lib/sellerFacingUser.ts"),
   "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
   "next/navigation": {
@@ -50,7 +51,7 @@ async function renderSalesList(total, chargesEnabled = false, { complete = false
       // Before the tab release is applied the database lacks the function.
       readSellerOrderGroupCounts: async () => {
         reads.push("groups");
-        if (grouped) return { ALL: total, TO_SHIP: total, SENT: 0, DONE: 0 };
+        if (grouped) return { ALL: total, TO_SHIP: total, ON_HOLD: 0, SENT: 0, DONE: 0 };
         throw Object.assign(new Error("missing"), { code: "42883" });
       },
       readSellerOrderGroupPage: async () => { reads.push("tab"); return { rows: [] }; },
@@ -124,7 +125,7 @@ function orderRow(overrides = {}) {
   };
 }
 
-async function renderTabbedSales({ tab, cursor, rows, outcome, counts = { ALL: 3, TO_SHIP: 1, SENT: 1, DONE: 1 } }) {
+async function renderTabbedSales({ tab, cursor, rows, outcome, counts = { ALL: 3, TO_SHIP: 1, ON_HOLD: 0, SENT: 1, DONE: 1 } }) {
   const calls = [];
   const page = loadWithStubs("src/app/dashboard/sales/page.tsx", {
     ...common,
@@ -156,7 +157,7 @@ test("tabs show their counts and the requested tab is read from the database", a
 test("a new order is visible even if the earlier tab count was zero", async () => {
   for (const sent of [0, 1]) {
     const { html } = await renderTabbedSales({
-      tab: "to-ship", rows: [orderRow()], counts: { ALL: sent, TO_SHIP: 0, SENT: sent, DONE: 0 },
+      tab: "to-ship", rows: [orderRow()], counts: { ALL: sent, TO_SHIP: 0, ON_HOLD: 0, SENT: sent, DONE: 0 },
     });
     assert.match(html, /Walnut box/);
     assert.match(html, /href="\/dashboard\/sales\?tab=sent"/);
@@ -176,7 +177,7 @@ test("a bookmarked sales page keeps matching orders when a newer order shifts th
   const rows = Array.from({ length: 51 }, (_, i) => orderRow({
     id: "order_" + i, createdAt: new Date(Date.UTC(2027, 0, 1) - i * 1000),
   }));
-  const counts = { ALL: 51, TO_SHIP: 51, SENT: 0, DONE: 0 };
+  const counts = { ALL: 51, TO_SHIP: 51, ON_HOLD: 0, SENT: 0, DONE: 0 };
   const readSecondPage = async boundary => {
     const cursor = history.buildOrderHistoryCursor({
       page: 2, direction: "older", boundary: history.orderListCursorFromRow(boundary),
@@ -213,7 +214,7 @@ test("a changed To ship count never drops a working Previous from page three", a
   for (const [total, end] of [[59, 60], [75, 76], [76, 75]]) {
     const { html } = await renderTabbedSales({
       tab: "to-ship", cursor, rows: rows.slice(50, end),
-      counts: { ALL: total + 1, TO_SHIP: total, SENT: 1, DONE: 0 },
+      counts: { ALL: total + 1, TO_SHIP: total, ON_HOLD: 0, SENT: 1, DONE: 0 },
     });
     const previous = html.match(/tab=to-ship&amp;cursor=([^"]+)">Previous</);
     assert.ok(previous, `Expected Previous with ${total} sales left to ship`);
@@ -233,7 +234,7 @@ test("a stale second page returns to the first page of the same tab", async () =
   const cursor = history.buildOrderHistoryCursor({
     page: 2, direction: "older", boundary: history.orderListCursorFromRow(orderRow()),
   });
-  const counts = { ALL: 26, TO_SHIP: 26, SENT: 0, DONE: 0 };
+  const counts = { ALL: 26, TO_SHIP: 26, ON_HOLD: 0, SENT: 0, DONE: 0 };
   const { html } = await renderTabbedSales({ tab: "to-ship", cursor, counts, rows: [orderRow({ id: "last" })] });
   assert.match(html, /26 orders · Page 2 of 2/);
   for (const remaining of [25, 26]) {
@@ -279,14 +280,14 @@ test("the seller card shows the preparation cutoff without directing pickup orde
   assert.match(await show(pickup), /Preparation was due .*6:15 PM/);
   assert.match(await show({ shippingTitle: "Ground" }), /Late: was due .*6:15 PM/);
   const held = await show(pickup, { currency: "usd", amountCents: 1000, status: "pending" });
-  assert.match(held, /On hold/);
+  assert.match(held, />On hold<\/span>/);
   assert.doesNotMatch(held, /Ready by|>To get ready<|was due|2027-01-01/);
 });
 
 test("a shipped order shows no ship-by line, and an empty tab says so", async () => {
   const shipped = await renderTabbedSales({ tab: "sent", rows: [orderRow({ fulfillmentStatus: "SHIPPED", listGroup: "SENT" })] });
   assert.doesNotMatch(shipped.html, /Ship by|Late:/);
-  const empty = await renderTabbedSales({ tab: "to-ship", rows: [], counts: { ALL: 2, TO_SHIP: 0, SENT: 1, DONE: 1 } });
+  const empty = await renderTabbedSales({ tab: "to-ship", rows: [], counts: { ALL: 2, TO_SHIP: 0, ON_HOLD: 0, SENT: 1, DONE: 1 } });
   assert.match(empty.html, /Nothing to ship/);
 });
 
@@ -299,7 +300,7 @@ test("full pending refunds keep the order visible without prompting the maker to
       });
       assert.match(html, status === "pending" ? /Refund processing/ : /Refund status unconfirmed/);
       if (status !== "pending") assert.doesNotMatch(html, /Refund processing/);
-      assert.match(html, /On hold/);
+      assert.match(html, />On hold<\/span>/);
       assert.doesNotMatch(html, /Late:|Ship by|Fully refunded|Refund issued/);
     }
   }
@@ -316,18 +317,19 @@ test("a partial success cannot close a larger refund or restore the shipping pro
     tab: "to-ship", rows: [orderRow({ sellerRefundAmountCents: 1200 })],
     outcome: { currency: "usd", amountCents: 200, status: "succeeded" },
   });
-  assert.match(html, /On hold/);
+  assert.match(html, />On hold<\/span>/);
   assert.doesNotMatch(html, /Late:|Ship by|Fully refunded|Refund issued/);
 });
 
-test("a matching pending partial refund keeps the existing shipping deadline visible", async () => {
+test("a legacy pending partial refund without a verdict keeps the existing shipping deadline visible", async () => {
   const { html } = await renderTabbedSales({
     tab: "to-ship", rows: [orderRow({ sellerRefundAmountCents: 200 })],
     outcome: { amountCents: 200, currency: "usd", status: "pending" },
   });
   assert.match(html, /Late: was due/);
   assert.match(html, /Refund processing/);
-  assert.doesNotMatch(html, /On hold|Refund issued/);
+  assert.match(html, /On hold \(0\)/);
+  assert.doesNotMatch(html.split("</nav>")[1], /On hold|Refund issued/);
 });
 
 const buyerLabels = [
@@ -349,7 +351,7 @@ function checkBuyerLabels(html, expected) {
 test("Sales list distinguishes missing names from removed buyers without showing email", async () => {
   const rows = buyerLabels.map(([buyer], i) => orderRow({ id: "order_" + i, ...buyer }));
   const { html } = await renderTabbedSales({
-    tab: "to-ship", rows, counts: { ALL: rows.length, TO_SHIP: rows.length, SENT: 0, DONE: 0 },
+    tab: "to-ship", rows, counts: { ALL: rows.length, TO_SHIP: rows.length, ON_HOLD: 0, SENT: 0, DONE: 0 },
   });
   checkBuyerLabels(html, buyerLabels.map(([, label]) => label));
 });
@@ -381,5 +383,69 @@ test("Sales detail distinguishes missing names from removed buyers without showi
       params: Promise.resolve({ orderId: String(i) }), searchParams: Promise.resolve({}),
     });
     checkBuyerLabels(renderToStaticMarkup(tree), [expected]);
+  }
+});
+
+test("Sales keeps uncertain refunds on hold, confirmed full refunds done and buyer email private", async () => {
+  const participant = await import("../src/lib/orderParticipantReadState.ts");
+  const payments = await import("../src/lib/orderPaymentEventReadState.ts");
+  const counts = participant.sellerOrderGroupCountsFromRows([{
+    all_count: 3n, to_ship_count: 1n, hold_count: 1n, sent_count: 0n, done_count: 1n,
+  }]);
+  // The same individual receipt amount can accompany different verified totals.
+  for (const [tab, group, verdict, saved, badge, label] of [
+    ["hold", "ON_HOLD", "PENDING", 200, "On hold", "Name unavailable"],
+    ["hold", "ON_HOLD", "REVIEW", 1200, "On hold", "Deleted user"],
+    ["done", "DONE", "FULL", 1200, "Fully refunded", "Name unavailable"],
+    ["to-ship", "TO_SHIP", "PARTIAL", 200, "To ship", "Rowan"],
+  ]) {
+    const rows = participant.sellerOrderGroupPageFromRows([{
+      order_id: "order_1", created_at_epoch_millis: 1700000000000n, paid_at_epoch_millis: 1700000000000n,
+      currency: "usd", items_subtotal_cents: 1000, shipping_title: "Ground", shipping_amount_cents: 200,
+      tax_amount_cents: 0, gift_wrapping_price_cents: null, seller_refund_amount_cents: saved,
+      fulfillment_status: "PENDING", seller_notes_present: false, item_count: 1, items: orderRow().items,
+      buyer_name: label === "Rowan" ? label : null, buyer_email: "bo@example.test",
+      buyer_deleted_at_epoch_millis: verdict === "REVIEW" ? 1700000001000n : null,
+      buyer_data_purged_at_epoch_millis: null, processing_deadline_epoch_millis: 1700086400000n, list_group: group,
+    }], 25, group).rows;
+    assert.equal("buyerEmail" in rows[0], false);
+    const outcome = payments.orderPaymentRefundOutcomesFromRows([{
+      order_id: "order_1", currency: "usd", created_at_epoch_millis: 1700000000000n,
+      amount_cents: 200, status: verdict === "PENDING" ? "pending" : "succeeded",
+      evidence_state: verdict, observed_saved_cents: saved,
+    }]).get("order_1");
+    const { html, calls } = await renderTabbedSales({ tab, rows, counts, outcome });
+    assert.equal(calls[0].group, group);
+    assert.match(html, /href="\/dashboard\/sales\?tab=hold" aria-label="On hold, 1 order">On hold \(1\)<\/a>/);
+    checkBuyerLabels(html, [label]);
+    const card = html.split("</nav>")[1];
+    assert.deepEqual(Array.from(card.matchAll(/>(On hold|Fully refunded|To ship)<\/span>/g), m => m[1]), [badge]);
+    if (group === "TO_SHIP") assert.match(card, /Late: was due/);
+    else assert.doesNotMatch(card, /Ship by|Late:|Ready by/);
+    if (group === "ON_HOLD") {
+      assert.match(card, verdict === "REVIEW" ? /Refund needs review/ : /Refund processing/);
+      assert.doesNotMatch(card, /Refund issued|Fully refunded/);
+    }
+  }
+});
+
+test("Sales shows a pending amount only when that receipt accounts for the amount shown", async () => {
+  // The order has a $3 pending refund. A later $8.50 success or charge snapshot
+  // cannot establish that the entire $11.50 is processing.
+  for (const [status, amountCents, saved, show] of [
+    ["succeeded", 850, 1150, false], ["refunded", 1150, 1150, false],
+    ["pending", 300, 1150, false], ["pending", 300, 300, true],
+  ]) {
+    const { html } = await renderTabbedSales({
+      tab: "hold", rows: [orderRow({ listGroup: "ON_HOLD", shippingAmountCents: 150, sellerRefundAmountCents: saved })],
+      counts: { ALL: 1, TO_SHIP: 0, ON_HOLD: 1, SENT: 0, DONE: 0 },
+      outcome: { evidence: "PENDING", observedSavedCents: saved, currency: "usd", status, amountCents },
+    });
+    const text = html.split("</nav>")[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(text, /On hold/);
+    assert.match(text, /\$11\.50/);
+    assert.doesNotMatch(text, /Refund issued|Fully refunded|Ship by|Late:/);
+    if (show) assert.match(text, /Refund processing \$3\.00/);
+    else assert.doesNotMatch(text, /Refund (processing|status unconfirmed) \$/);
   }
 });

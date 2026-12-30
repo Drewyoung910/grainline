@@ -46,9 +46,9 @@ test("a row from another tab or an unknown tab is rejected", () => {
 
 test("tab counts must add up to the total", () => {
   assert.deepEqual(
-    sellerOrderGroupCountsFromRows([{ all_count: "6", to_ship_count: "2", sent_count: "1", done_count: "3" }]),
-    { ALL: 6, TO_SHIP: 2, SENT: 1, DONE: 3 },
+    sellerOrderGroupCountsFromRows([{ all_count: "7", hold_count: "1", to_ship_count: "2", sent_count: "1", done_count: "3" }]),
+    { ALL: 7, ON_HOLD: 1, TO_SHIP: 2, SENT: 1, DONE: 3 },
   );
-  assert.throws(() => sellerOrderGroupCountsFromRows([{ all_count: 6, to_ship_count: 2, sent_count: 1, done_count: 2 }]), /inconsistent/);
+  assert.throws(() => sellerOrderGroupCountsFromRows([{ all_count: 6, hold_count: 0, to_ship_count: 2, sent_count: 1, done_count: 2 }]), /inconsistent/);
   assert.throws(() => sellerOrderGroupCountsFromRows([]), /invalid/);
 });

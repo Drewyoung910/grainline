@@ -283,7 +283,7 @@ export function orderCountFromRows(values: unknown[], label: string) {
   return safeInteger(values[0].value, `${label} count`, 0, MAX_CENTS);
 }
 
-export const SELLER_ORDER_LIST_GROUPS = Object.freeze(["ALL", "TO_SHIP", "SENT", "DONE"] as const);
+export const SELLER_ORDER_LIST_GROUPS = Object.freeze(["ALL", "TO_SHIP", "ON_HOLD", "SENT", "DONE"] as const);
 export type SellerOrderListGroup = (typeof SELLER_ORDER_LIST_GROUPS)[number];
 
 export type SellerOrderGroupRow = SellerOrderSummaryRow & Readonly<{
@@ -304,7 +304,7 @@ export function sellerOrderGroupPageFromRows(
       const value = values[index];
       if (!isRecord(value)) throw new TypeError("Seller Order group row is invalid");
       const listGroup = value.list_group;
-      if (listGroup !== "TO_SHIP" && listGroup !== "SENT" && listGroup !== "DONE") {
+      if (listGroup !== "TO_SHIP" && listGroup !== "SENT" && listGroup !== "DONE" && listGroup !== "ON_HOLD") {
         throw new TypeError("Seller Order group is invalid");
       }
       if (group !== "ALL" && listGroup !== group) {
@@ -328,10 +328,11 @@ export function sellerOrderGroupCountsFromRows(values: unknown[]): SellerOrderGr
   const counts = {
     ALL: safeInteger(row.all_count, "all count", 0, MAX_CENTS),
     TO_SHIP: safeInteger(row.to_ship_count, "to-ship count", 0, MAX_CENTS),
+    ON_HOLD: safeInteger(row.hold_count, "on-hold count", 0, MAX_CENTS),
     SENT: safeInteger(row.sent_count, "sent count", 0, MAX_CENTS),
     DONE: safeInteger(row.done_count, "done count", 0, MAX_CENTS),
   };
-  if (counts.TO_SHIP + counts.SENT + counts.DONE !== counts.ALL) {
+  if (counts.TO_SHIP + counts.ON_HOLD + counts.SENT + counts.DONE !== counts.ALL) {
     throw new TypeError("Seller Order group counts are inconsistent");
   }
   return counts;

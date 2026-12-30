@@ -1,0 +1,208 @@
+name: Support Provider Deletion Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      main_ci_run_id:
+        description: Successful full push CI run for that exact main commit
+        required: true
+        type: string
+      provider_callers_reviewed:
+        description: Refund readers and legacy requests reviewed. Every active provider deletion caller runs the reviewed user deferral and seller pause in separate preceding statements of the same transaction. Other callers are paused and drained through postflight.
+        type: boolean
+        required: true
+        default: false
+      confirmation:
+        description: Type apply-reviewed-support-provider-deletion
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Separate provider deletion requests
+    if: >-
+      github.repository == 'Drewyoung910/grainline' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      inputs.provider_callers_reviewed == true &&
+      inputs.confirmation == 'apply-reviewed-support-provider-deletion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: Production
+    env:
+      MIGRATION_DB_ROLE: neondb_owner
+      PRODUCTION_MIGRATION_CONFIRM: run-reviewed-production-migrations-from-main
+      PRODUCTION_MIGRATION_DIRECT_URL_SHA256: ${{ vars.PRODUCTION_MIGRATION_DIRECT_URL_SHA256 }}
+      PRODUCTION_MIGRATION_RELEASE_COMMIT: ${{ inputs.release_commit }}
+      RUNTIME_DB_ROLE: grainline_app_runtime
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.2"
+          architecture: x64
+          check-latest: false
+          package-manager-cache: false
+          token: ""
+      - run: npm ci --ignore-scripts
+      - name: Verify exact main and completed CI before credential access
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env: &support_deletion_release_env
+          REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+          REVIEWED_MAIN_CI_RUN_ID: ${{ inputs.main_ci_run_id }}
+        with: &support_deletion_release_gate
+          script: |
+            const sha = process.env.REVIEWED_RELEASE_COMMIT;
+            const value = process.env.REVIEWED_MAIN_CI_RUN_ID;
+            if (!/^[0-9a-f]{40}$/.test(sha ?? '') || sha !== context.sha ||
+                !/^[1-9][0-9]{0,19}$/.test(value ?? '')) {
+              throw new Error('Support deletion release binding drifted');
+            }
+            const runId = Number(value);
+            if (!Number.isSafeInteger(runId)) throw new Error('CI run id is unsafe');
+            const [{data: main}, {data: run}] = await Promise.all([
+              github.rest.repos.getBranch({...context.repo, branch: 'main'}),
+              github.rest.actions.getWorkflowRun({...context.repo, run_id: runId}),
+            ]);
+            if (main.commit.sha !== sha || run.id !== runId || run.name !== 'CI' ||
+                run.path !== '.github/workflows/ci.yml' ||
+                run.event !== 'push' || run.head_branch !== 'main' ||
+                run.head_sha !== sha || run.status !== 'completed' ||
+                run.conclusion !== 'success') {
+              throw new Error('Support deletion main/CI readback drifted');
+            }
+            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo,
+              {...context.repo, branch: 'main', event: 'push', head_sha: sha, per_page: 100});
+            const latest = new Map();
+            for (const item of runs) {
+              if (item.head_sha !== sha || item.head_branch !== 'main' || item.event !== 'push') continue;
+              if (!latest.has(item.path) || item.id > latest.get(item.path).id) latest.set(item.path, item);
+            }
+            for (const path of [
+              '.github/workflows/ci.yml',
+              '.github/workflows/account-deletion-worker-bootstrap-proof.yml',
+              '.github/workflows/conversation-message-force-proof.yml',
+              '.github/workflows/notification-rls-ephemeral-proof.yml',
+              '.github/workflows/order-staff-bootstrap-proof.yml',
+              '.github/workflows/order-paid-repair-lock-proof.yml',
+              '.github/workflows/order-account-deletion-concurrency-proof.yml',
+            ]) {
+              if (!latest.has(path)) throw new Error(`Missing exact-main workflow: ${path}`);
+            }
+            if (latest.get('.github/workflows/ci.yml').id !== runId) {
+              throw new Error('The reviewed CI run is no longer current');
+            }
+            if ([...latest.values()].some(item => item.status !== 'completed' || item.conclusion !== 'success')) {
+              throw new Error('Exact-main workflows are not all green');
+            }
+
+            if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
+                latest.get('.github/workflows/ci.yml').run_attempt !== run.run_attempt) {
+              throw new Error('The reviewed CI attempt changed');
+            }
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
+              {...context.repo, run_id: runId, filter: 'latest', per_page: 100});
+            const required = new Map([
+              ['Classify CI scope', 'success'],
+              ['Full-chain PostgreSQL 16 and application checks', 'success'],
+              ['Full-chain PostgreSQL 17 production parity', 'success'],
+              ['Fast presentation checks', 'skipped'],
+              ['check', 'success'],
+            ]);
+            for (const job of jobs) {
+              if (job.run_id !== runId || job.head_sha !== sha || job.run_attempt !== run.run_attempt ||
+                  job.status !== 'completed' || !required.has(job.name) ||
+                  required.get(job.name) !== job.conclusion) {
+                throw new Error('Expected the complete reviewed CI attempt');
+              }
+              required.delete(job.name);
+            }
+            if (required.size) throw new Error('Required database or application checks missing');
+      - name: Verify support source and regression tests
+        run: >-
+          node --test tests/support-provider-deletion-production.test.mjs
+          tests/order-refund-history-production.test.mjs
+          tests/pending-order-case-ledger.test.mjs tests/pending-order-case-posture.test.mjs
+          tests/pending-order-case-production.test.mjs tests/shop-update-removal-production.test.mjs
+          tests/shop-update-removal-pause.test.mjs
+      - name: Capture installed history and support permissions
+        id: preflight
+        run: node scripts/support-provider-deletion-inspect.mjs preflight
+        env: &support_deletion_owner
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Retain the original preflight before applying the support correction
+        if: steps.preflight.outputs.state == 'pending'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: support-provider-deletion-preflight-${{ github.run_id }}
+          path: ${{ runner.temp }}/support-provider-deletion-preflight.json
+          if-no-files-found: error
+          retention-days: 30
+          include-hidden-files: false
+      - name: Stage only what is installed
+        run: node scripts/support-provider-deletion-stage.mjs stage
+        env: &support_deletion_state
+          STATE: ${{ steps.preflight.outputs.state }}
+      - name: Audit installed grants before support deletion
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
+        env: &support_deletion_grants
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Add only the reviewed support source
+        if: steps.preflight.outputs.state == 'pending'
+        run: node scripts/support-provider-deletion-stage.mjs target
+        env: *support_deletion_state
+      - name: Require only the reviewed support deletion target pending
+        if: steps.preflight.outputs.state == 'pending'
+        run: node scripts/assert-reviewed-pending-migrations.mjs
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          REVIEWED_PENDING_MIGRATIONS: 20261230130000_separate_provider_deletion_requests
+      - name: Recheck main and CI immediately before applying
+        if: steps.preflight.outputs.state == 'pending'
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env: *support_deletion_release_env
+        with: *support_deletion_release_gate
+      - name: Apply only the reviewed support deletion migration
+        if: steps.preflight.outputs.state == 'pending'
+        run: npx prisma migrate deploy
+        env: *support_deletion_owner
+      - name: Require a fully applied staged history
+        run: node scripts/assert-reviewed-pending-migrations.mjs
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          REVIEWED_PENDING_MIGRATIONS: ""
+      - name: Audit installed grants after support deletion
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
+        env: *support_deletion_grants
+      - name: Restore the three unrelated held migrations and any staged support source
+        if: always()
+        run: node scripts/support-provider-deletion-stage.mjs restore
+      - name: Verify support deletion installation, peer history and prior permissions
+        run: node scripts/support-provider-deletion-inspect.mjs postflight
+        env: *support_deletion_owner
+      - name: Retain support deletion inspection receipts for application and restart
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: support-provider-deletion-${{ github.run_id }}
+          path: ${{ runner.temp }}/support-provider-deletion-*.json
+          if-no-files-found: error
+          retention-days: 30
+          include-hidden-files: false

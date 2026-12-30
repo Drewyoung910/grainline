@@ -1362,7 +1362,11 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const refundHistory = "20261230123000_prepare_order_refund_history_readers";
     const refundHistoryPath = `prisma/migrations/${refundHistory}/migration.sql`;
     const refundHistoryHash = "8e4259365df668b2597974886aa917512867798790db047e58cf6144456e7dde";
+    const provider = "20261230130000_separate_provider_deletion_requests";
+    const providerPath = `prisma/migrations/${provider}/migration.sql`;
+    const providerHash = "031401e7d445eaae448f6755ccab15e34be47e089754080e0a3a91b00d88b3ac";
     const lateReadProjectionPaths = [
+      provider,
       shopRemoval,
       refundHistory,
       "20261222010000_prepare_admin_seller_timeline",
@@ -1975,11 +1979,17 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
       assert.deepEqual(readFileSync(path.join(holding, "catalog-in-stock/migration.sql")), stockBytes);
     }
     if (lateReadProjectionsPresent) {
+      const providerSnapshot = path.join(holding, "database-full-chain-source/migrations", provider);
+      mkdirSync(providerSnapshot, { recursive: true });
+      assert.equal(hash(providerPath), providerHash);
+      cpSync(path.join(root, providerPath), path.join(providerSnapshot, "migration.sql"));
       const snapshot = path.join(holding, "database-full-chain-source/migrations", refundHistory);
       mkdirSync(snapshot, { recursive: true });
       assert.equal(hash(refundHistoryPath), refundHistoryHash);
       cpSync(path.join(root, refundHistoryPath), path.join(snapshot, "migration.sql"));
       execFileSync("bash", ["-c", bashBody("Isolate usability read projections from historical release guards")], { cwd: root, env: scriptEnv });
+      assert.equal(existsSync(path.dirname(path.join(root, providerPath))), false);
+      assert.equal(hash("../runner/support-provider-deletion/migration.sql"), providerHash);
       assert.equal(existsSync(path.dirname(path.join(root, refundHistoryPath))), false);
       assert.equal(hash("../runner/order-refund-history/migration.sql"), refundHistoryHash);
       assert.equal(existsSync(path.join(root, "prisma/migrations", shopRemoval)), false,
@@ -2145,6 +2155,8 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
       execFileSync("bash", ["-c", bashBody("Restore usability read projections after historical release guards")], { cwd: root, env: scriptEnv });
       assert.equal(hash(refundHistoryPath), refundHistoryHash);
       assert.equal(existsSync(path.join(holding, "order-refund-history")), false);
+      assert.equal(hash(providerPath), providerHash);
+      assert.equal(existsSync(path.join(holding, "support-provider-deletion")), false);
       assert.equal(hash(`prisma/migrations/${shopRemoval}/migration.sql`),
         "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");
     }

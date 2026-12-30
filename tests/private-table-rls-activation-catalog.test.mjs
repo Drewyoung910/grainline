@@ -142,6 +142,7 @@ test("AdminAuditLog separates later repository sources from later pending migrat
     "20261228010000_correct_catalog_in_stock_availability",
     "20261230120000_correct_shop_update_removal",
     "20261230123000_prepare_order_refund_history_readers",
+    "20261230130000_separate_provider_deletion_requests",
   ];
   assert.deepEqual(
     privateTableRlsActivationLaterSourceMigrations("admin_audit_log_v1"),
@@ -199,6 +200,7 @@ test("Commission activation treats later corrections as source-only tail", () =>
       "20261228010000_correct_catalog_in_stock_availability",
       "20261230120000_correct_shop_update_removal",
       "20261230123000_prepare_order_refund_history_readers",
+      "20261230130000_separate_provider_deletion_requests",
     ],
   );
   assert.deepEqual(

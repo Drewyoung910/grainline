@@ -1707,3 +1707,103 @@ for (const scenario of ["dismissed", "closed", "partial refund", "pickup"]) {
     }
   });
 }
+
+test("Sales keeps the destination visible without instructing shipment while a refund blocks dispatch", async () => {
+  const sale = order({
+    fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, pendingPaymentHold: false,
+    sellerRefundState: "RECORDED", sellerRefundAmountCents: 300,
+  });
+  const partial = { amountCents: 300, currency: "usd", status: "succeeded", evidence: "PARTIAL", observedSavedCents: 300 };
+  const full = { ...partial, evidence: "FULL", observedSavedCents: 5500, amountCents: 5200 };
+  const clear = await detail("seller", sale, null, partial);
+  assert.match(clear.html, />Ship to<.*Fixture street/);
+  assert.match(clear.html, /Get label rates/);
+
+  for (const [changes, outcome] of [
+    [{ sellerRefundState: "PROCESSING", sellerRefundAmountCents: null }, null],
+    [{}, { ...partial, evidence: "REVIEW" }],
+    [{}, full], // The second success arrived after the first order read.
+    [{ sellerRefundAmountCents: 5500 }, full],
+  ]) {
+    const { html } = await detail("seller", { ...sale, ...changes }, null, outcome);
+    assert.match(html, />Shipping address<.*Fixture street/);
+    assert.doesNotMatch(html, />Ship to<|Get label rates|Enter tracking manually|Fulfillment actions|Ship by /);
+    if (!changes.sellerRefundAmountCents) assert.doesNotMatch(html, /Fully refunded|Partially refunded/);
+  }
+});
+
+test("Sales detail keeps the order total separate from an unresolved cumulative refund", async () => {
+  const base = order({
+    sellerRefundState: "RECORDED", sellerRefundAmountCents: 1150, fulfillmentStatus: "PENDING",
+    itemsSubtotalCents: 1000, shippingAmountCents: 100, taxAmountCents: 50,
+    shippedAt: null, trackingNumber: null,
+  });
+  base.items[0].priceCents = 1000;
+  for (const [status, amountCents] of [["succeeded", 850], ["refunded", 1150], ["pending", 300]]) {
+    const { html } = await detail("maker", base, null, {
+      status, amountCents, currency: "usd", evidence: "PENDING", observedSavedCents: 1150,
+    });
+    assert.match(html, /On hold/);
+    assert.match(html, /Refund confirmation pending/);
+    assert.doesNotMatch(html, /Refund issued|Try the refund again|Refund in full/);
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(text, /\$11\.50/);
+    assert.doesNotMatch(text, /Refund (processing|status unconfirmed) \$/);
+  }
+});
+
+for (const area of ["account", "dashboard", "receipt"]) {
+  test(`buyer ${area} keeps an unresolved cumulative amount separate from the pending refund`, async () => {
+    const { orderPaymentRefundOutcomesFromRows } = await import("../src/lib/orderPaymentEventReadState.ts");
+    const record = order({
+      sellerRefundState: "RECORDED", sellerRefundAmountCents: 1150, fulfillmentStatus: "PENDING",
+      itemsSubtotalCents: 1000, shippingAmountCents: 100, taxAmountCents: 50,
+      shippedAt: null, trackingNumber: null, itemCount: 1,
+    });
+    record.items[0].priceCents = 1000;
+    // The $3 pending event is not the selected receipt in either projection.
+    for (const [status, amount, saved] of [["succeeded", 850, 1150], ["refunded", 1150, 1150], ["pending", 300, 300]]) {
+      const row = { ...record, sellerRefundAmountCents: saved };
+      const outcomes = orderPaymentRefundOutcomesFromRows([{
+        order_id: row.id, amount_cents: amount, currency: "usd", status,
+        created_at_epoch_millis: 1001000, evidence_state: "PENDING", observed_saved_cents: saved,
+      }]);
+      let html;
+      if (area === "receipt") {
+        const view = await detail("buyer", row, null, outcomes.get(row.id));
+        html = view.html;
+        assert.match(html, /On hold/);
+        assert.equal(view.print, undefined);
+      } else {
+        const Page = loadWithStubs(source(`src/app/${area}/orders/page.tsx`), {
+          "next/link": { default: Link },
+          "@clerk/nextjs/server": { auth: async () => ({ userId: "fixture" }) },
+          "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "buyer" }) },
+          "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "buyer" }) },
+          "@/lib/orderParticipantReadAuthority": {
+            countBuyerOrders: async () => 1, readBuyerOrderSummaryPage: async () => ({ rows: [row] }),
+          },
+          "@/lib/orderPaymentEventReadAuthority": { buyerRefundOutcomes: async (actor, ids) => {
+            assert.equal(actor, "buyer");
+            assert.deepEqual(ids, [row.id]);
+            return outcomes;
+          } },
+          "@/lib/orderTotals": totals, "@/lib/money": money, "@/lib/orderPaymentPresentation": payment,
+          "@/lib/fulfillmentLabels": fulfillment, "@/lib/orderHistoryCursor": await import("../src/lib/orderHistoryCursor.ts"),
+        }).default;
+        const page = await Page({ searchParams: Promise.resolve({}) });
+        html = renderToStaticMarkup(area === "account" ? page : await page.props.children.type());
+      }
+      const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      assert.match(text, /\$11\.50/);
+      assert.doesNotMatch(text, /Refund issued|Fully refunded|Net total|Partially refunded/);
+      if (status === "pending") assert.match(text, /\$3\.00/);
+      else {
+        assert.doesNotMatch(text, /\$3\.00|\$8\.50/);
+        assert.doesNotMatch(text, /A refund of \$|\(Refund processing: \$11/);
+        if (area === "receipt") assert.match(text, /Your refund is awaiting confirmation/);
+        assert.equal(text.split("$11.50").length, area === "receipt" ? 3 : 2, text);
+      }
+    }
+  });
+}
