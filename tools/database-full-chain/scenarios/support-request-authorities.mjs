@@ -359,17 +359,30 @@ export async function proveSupportRequestAuthorities({ database }) {
     assert.equal(Number(finalBatch.requestCount), 0);
     assert.equal(Number(finalBatch.closureCount), 0);
 
-    const providerFirst = rowsOf(await database.query(
-      `SELECT public.grainline_support_request_provider_deletion_upsert($1) AS id`,
-      ["Provider deletion remains blocked by an active marketplace obligation."],
-    ))[0].id;
-    const providerSecond = rowsOf(await database.query(
-      `SELECT public.grainline_support_request_provider_deletion_upsert($1) AS id`,
-      ["Provider deletion remains blocked; the durable request was refreshed."],
-    ))[0].id;
-    assert.equal(providerSecond, providerFirst);
+    // Keep the legacy provider request inside this proof. Later migrations
+    // must refuse unresolved deletion work rather than infer its origin.
+    let providerFirst;
+    await database.query("BEGIN");
+    try {
+      providerFirst = rowsOf(await database.query(
+        `SELECT public.grainline_support_request_provider_deletion_upsert($1) AS id`,
+        ["Provider deletion remains blocked by an active marketplace obligation."],
+      ))[0].id;
+      const providerSecond = rowsOf(await database.query(
+        `SELECT public.grainline_support_request_provider_deletion_upsert($1) AS id`,
+        ["Provider deletion remains blocked; the durable request was refreshed."],
+      ))[0].id;
+      assert.equal(typeof providerFirst, "string");
+      assert.equal(providerSecond, providerFirst);
+    } finally {
+      await database.query("ROLLBACK");
+    }
 
     await database.query("RESET ROLE");
+    assert.deepEqual(rowsOf(await database.query(
+      `SELECT id FROM public."SupportRequest" WHERE id = $1`,
+      [providerFirst],
+    )), []);
     assert.deepEqual(rowsOf(await database.query(
       `SELECT message FROM public."SupportRequest" WHERE id = $1`,
       [`${suffix}_unrelated`],
