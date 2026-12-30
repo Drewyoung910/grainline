@@ -237,10 +237,10 @@ async function proveLabelSuccessors(client, chain, labels) {
           AND (has_table_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
             OR has_any_column_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))
       ) AS access
-    FROM pg_class c WHERE c.oid = 'public.db1_label_dispatch'::regclass
+    FROM pg_class c WHERE c.oid IN ('public.db1_label_dispatch'::regclass, 'postage965.picker'::regclass)
     ORDER BY c.relname
   `);
-  assert.deepEqual(privateStorage.rows, ["db1_label_dispatch"].map(relname =>
+  assert.deepEqual(privateStorage.rows, ["db1_label_dispatch", "picker"].map(relname =>
     ({ relname, forced: true, policy: false, access: false })));
   assert.deepEqual(await receipts(), labels.sources.map(({ name, checksum }) => ({ name, checksum, ok: true })));
 }

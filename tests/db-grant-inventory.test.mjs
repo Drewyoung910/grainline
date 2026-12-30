@@ -4508,8 +4508,20 @@ describe("database grant inventory guardrails", () => {
       `REVOKE ALL ON public.db1_label_dispatch FROM ${dispatchRoles}`,
       `REVOKE ALL ON FUNCTION public.db1_label_frozen() FROM ${dispatchRoles}`,
     ] : [];
+    const snapshotPrepared = existsSync(
+      "prisma/migrations/20261231110000_prepare_order_label_quote_snapshot/migration.sql",
+    );
+    if (snapshotPrepared) {
+      assert.ok(journalPrepared, "the quote snapshot follows the journal");
+      dispatchRevokes.push(
+        `REVOKE ALL ON SCHEMA postage965 FROM ${dispatchRoles}`,
+        `REVOKE ALL ON TABLE postage965.picker FROM ${dispatchRoles}`,
+        `REVOKE ALL ON FUNCTION postage965.seller_origin_revision_on_change() FROM ${dispatchRoles}`,
+        `REVOKE ALL ON FUNCTION postage965.picker_key(public."Order", boolean, text, jsonb) FROM ${dispatchRoles}`,
+      );
+    }
     assert.deepEqual(
-      inventory.publicRevokes.filter((sql) => /db1_label_/.test(sql)).sort(),
+      inventory.publicRevokes.filter((sql) => /db1_label_|postage965/.test(sql)).sort(),
       dispatchRevokes.sort(),
     );
     const refundHistoryFunctions = [

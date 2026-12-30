@@ -16,7 +16,7 @@ on:
         type: choice
         required: true
         options:
-          - 20261231100000_prepare_order_label_dispatch_journal
+          - 20261231110000_prepare_order_label_quote_snapshot
       confirmation:
         description: Type apply-reviewed-order-label-step
         required: true
@@ -40,7 +40,7 @@ jobs:
       github.run_attempt == 1 &&
       inputs.release_commit == github.sha &&
       inputs.confirmation == 'apply-reviewed-order-label-step' &&
-      inputs.label_target == '20261231100000_prepare_order_label_dispatch_journal'
+      inputs.label_target == '20261231110000_prepare_order_label_quote_snapshot'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: Production

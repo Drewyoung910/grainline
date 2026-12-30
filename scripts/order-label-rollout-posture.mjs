@@ -91,52 +91,6 @@ const retainedFunctions = [
   "grainline_order_buyer_summary_after_page",
 ];
 
-// Preserve the broader table and writer checks before the later snapshot is staged.
-const catalogGuard = `DO $preflight$
-BEGIN
-  -- Keep production on PostgreSQL 17. The CI role and owner checks below apply to both jobs.
-  IF NOT (current_setting('server_version_num')::int/10000 = 17
-          OR (current_setting('server_version_num')::int/10000 = 16
-              AND session_user = 'ci' AND current_database() = 'grainline_ci')) OR NOT (
-WITH owner_role AS (
-  SELECT r.oid
-  FROM pg_catalog.pg_roles r
-  WHERE session_user = current_user AND current_user = r.rolname AND r.rolcanlogin
-    AND ((r.rolname = 'ci' AND current_database() = 'grainline_ci' AND r.rolsuper)
-         OR (r.rolname = 'neondb_owner' AND current_database()='neondb' AND NOT r.rolsuper AND r.rolbypassrls))
-), protected(rel) AS (
-  VALUES ('Order'), ('OrderItem'), ('OrderPaymentEvent'), ('StripeWebhookEvent'), ('SellerProfile'), ('SellerProfilePrivate'), ('OrderShippingRateQuote'), ('Listing'), ('User')
-), matching AS (
-  SELECT c.oid FROM protected t JOIN pg_catalog.pg_class c
-    ON c.relname = t.rel AND c.relnamespace = 'public'::regnamespace
-    JOIN owner_role o ON o.oid=c.relowner
-   WHERE c.relrowsecurity AND c.relforcerowsecurity
-     AND CASE WHEN c.relname='Listing' THEN
-       (SELECT count(*)=1 AND bool_and(p.polname='listing_public_select' AND p.polcmd='r' AND p.polpermissive
-         AND p.polroles=ARRAY['grainline_app_runtime'::regrole::oid] AND p.polwithcheck IS NULL)
-        FROM pg_policy p WHERE p.polrelid=c.oid)
-     ELSE NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid=c.oid) END
-     AND NOT EXISTS (SELECT FROM pg_catalog.pg_roles r
-       WHERE r.rolname IN ('grainline_app_runtime','grainline_staff_read_runtime')
-       AND pg_catalog.has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
-)
-SELECT (SELECT count(*) FROM matching)=9 AND
- (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN ('grainline_app_runtime','grainline_staff_read_runtime')
-   AND rolcanlogin AND NOT (rolinherit OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolsuper))=2
-  ) THEN RAISE EXCEPTION 'Order quote binding owner or predecessor access differs'; END IF;
-END
-$preflight$;`;
-const writerGuard = `DO $no_cutover$
-BEGIN
- IF EXISTS (SELECT FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
-    ('grainline_order_seller_label_preflight_v3','grainline_order_seller_label_quote_replace_v3',
-     'grainline_stripe_checkout_order_create_v2','grainline_seller_origin_revision_on_change'))
-   OR to_regnamespace('postage966') IS NOT NULL THEN
-   RAISE EXCEPTION 'Unexpected shipping cutover';
- END IF;
-END
-$no_cutover$;`;
-
 function assertions(root, applied) {
   const step = LABEL_STEPS.at(-1);
   const bytes = readFileSync(join(root, "prisma/migrations", step.name, "migration.sql"));
@@ -149,9 +103,10 @@ function assertions(root, applied) {
     assert.ok(start >= 0 && end > start);
     return text.slice(start, end + marker.length + 1);
   }
-  const checks = [catalogGuard, block("journal_stage"), writerGuard,
+  const checks = [block("preflight"), block("journal_stage"), block("no_cutover"),
     block("pair_check")];
   if (applied >= 474) checks.push(block("journal"));
+  if (applied >= 475) checks.push(block("snapshot"));
   return checks;
 }
 
