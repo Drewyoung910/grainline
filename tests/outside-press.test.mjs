@@ -16,10 +16,13 @@ function fixture(t, options = {}) {
   let nextTimer = 1;
   globalThis.Node = FakeNode;
   globalThis.document = new EventTarget();
-  globalThis.window = {
+  globalThis.window = Object.assign(new EventTarget(), {
     setTimeout: (run) => { timers.set(nextTimer, run); return nextTimer++; },
     clearTimeout: (id) => timers.delete(id),
-  };
+  });
+  // A link guard may be listening before the menu opens.
+  let linkClicks = 0;
+  document.addEventListener("click", () => { linkClicks += 1; }, { capture: true });
   const cleanups = [];
   const { useOutsidePress: mount } = loadWithStubs("src/hooks/useOutsidePress.ts", {
     react: { useRef: (current) => ({ current }), useEffect: (run) => { const stop = run(); if (stop) cleanups.push(stop); } },
@@ -39,9 +42,12 @@ function fixture(t, options = {}) {
     Object.defineProperties(event, {
       target: { value: target }, clientX: { value: x }, clientY: { value: y }, pointerId: { value: id },
     });
+    // Model the window and document capture phases in order.
+    if (!window.dispatchEvent(event)) return false;
     return document.dispatchEvent(event);
   };
   return {
+    linkClicks: () => linkClicks,
     card: new FakeNode(card), trigger, page, send,
     closes: () => closes,
     close: () => cleanups.splice(0).forEach((stop) => stop()),
@@ -65,6 +71,23 @@ test("the dismissing tap's click is used up once, and never a later click", (t) 
   assert.equal(f.send("click", f.page), false, "must not open the photo or link underneath");
   assert.equal(f.send("click", f.page), true);
   assert.equal(f.closes(), 1);
+});
+
+test("dismissing a menu over a link precedes document navigation guards", (t) => {
+  for (const pointer of [true, false]) {
+    const f = fixture(t);
+    if (pointer) {
+      f.send("pointerdown", f.page);
+      f.send("pointerup", f.page);
+      f.close();
+    }
+    assert.equal(f.send("click", f.page), false);
+    assert.equal(f.linkClicks(), 0, "a dismissal is not a link activation");
+    if (!pointer) f.close();
+    assert.equal(f.send("click", f.page), true);
+    assert.equal(f.linkClicks(), 1, "the next activation still reaches the guard");
+    assert.equal(f.closes(), 1);
+  }
 });
 
 test("without a click the swallow disarms by itself, or on the next press", (t) => {

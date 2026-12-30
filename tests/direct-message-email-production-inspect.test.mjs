@@ -1,4 +1,4 @@
-import { shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
+import { reviewedSuccessors } from "./helpers/reviewed-shipping-sources.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
@@ -17,6 +17,9 @@ import {
 
 const PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION =
   "20261208010000_prepare_private_message_attachments";
+const fullMigrationRoot = path.resolve(
+  process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",
+);
 // Later successors are outside this sealed one-off repair's source set.
 const LATER_SUCCESSOR_MIGRATIONS = new Set([
   PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION,
@@ -28,11 +31,8 @@ const LATER_SUCCESSOR_MIGRATIONS = new Set([
   "20261228010000_correct_catalog_in_stock_availability",
   "20261230120000_correct_shop_update_removal",
   "20261230123000_prepare_order_refund_history_readers",
-  ...shippingMigrations,
+  ...reviewedSuccessors(fullMigrationRoot),
 ]);
-const fullMigrationRoot = path.resolve(
-  process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",
-);
 
 // This one-off repair is intentionally sealed to the 467-source predecessor.
 // Stage that historical source set even after the private-image successor is

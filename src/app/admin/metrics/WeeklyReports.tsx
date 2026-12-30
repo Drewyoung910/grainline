@@ -42,6 +42,16 @@ function WithheldWeek({ start }: { start: string }) {
   );
 }
 
+// A rounded 50% can contradict the interval determined from exact shop counts.
+function firstSaleRate(paid: number, total: number, showTotal = true) {
+  const rounded = share(paid, total);
+  const rate = rounded === "50%" && paid !== total / 2
+    ? (paid < total / 2 ? "just under 50%" : "just over 50%")
+    : rounded;
+  const count = showTotal ? `${number.format(paid)} of ${number.format(total)}` : number.format(paid);
+  return `${count} (${rate})`;
+}
+
 function LaterSales({ rows, asOf }: { rows: Week[]; asOf: number }) {
   const eligible = rows.filter(row => cohortClose(row.week_start, 60) <= asOf);
   const next = rows.findLast(row => cohortClose(row.week_start, 60) > asOf);
@@ -50,16 +60,29 @@ function LaterSales({ rows, asOf }: { rows: Week[]; asOf: number }) {
       return <WithheldWeek key={week_start} start={week_start} />;
     }
     const waiting = shops_started - paid_in_30_days;
+    const paidBy60 = paid_in_30_days + later;
+    const half = Math.ceil(shops_started / 2);
+    const halfway = paid_in_30_days >= half ? "Reached 50% before day 30"
+      : paidBy60 >= half ? "Reached 50% during days 30–59"
+      : "Below 50% at day 60";
     return (
-      <div key={week_start} className="grid gap-3 py-4 tabular-nums lg:grid-cols-[11rem_1fr_1fr]">
-        <dt className="font-medium">Week of {date.format(Date.parse(week_start))}</dt>
+      <div key={week_start} className="grid gap-3 py-4 tabular-nums lg:grid-cols-[11rem_1fr_1fr_1.3fr]">
+        <dt className="font-medium">
+          Week of {date.format(Date.parse(week_start))}
+          <span className="mt-1 block text-xs font-normal text-neutral-600">{halfway}</span>
+        </dt>
+        <dd>
+          <span className="block text-neutral-600">All shops by day 30</span>
+          <strong>{firstSaleRate(paid_in_30_days, shops_started)}</strong>
+        </dd>
         <dd>
           <span className="block text-neutral-600">All shops by day 60</span>
-          <strong>{portion(paid_in_30_days + later, shops_started)}</strong>
+          <strong>{firstSaleRate(paidBy60, shops_started)}</strong>
+          <span className="block text-xs text-neutral-600">{number.format(shops_started - paidBy60)} still waiting at day 60</span>
         </dd>
         <dd>
           <span className="block text-neutral-600">Of those still waiting at day 30</span>
-          <strong>{portion(later, waiting)}</strong>
+          <strong>{firstSaleRate(later, waiting)}</strong>
         </dd>
       </div>
     );
@@ -68,8 +91,10 @@ function LaterSales({ rows, asOf }: { rows: Week[]; asOf: number }) {
     <>
       <h3 className="mt-6 text-lg font-semibold">First sales within 60 days</h3>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-        The first figure covers all shops that started that week. The second shows how many
-        shops with no sale in their first 30 days made a first sale in the next 30 days.
+        The first two figures follow all shops that started that week. The week label shows
+        the first 30-day period when at least half had made a first sale, if any.
+        The last figure shows how many shops
+        with no sale in their first 30 days made a first sale in the next 30 days.
         We wait 60 days after the start week ends. At least 10 shops must
         have made a first sale in each period, and at least 10 must still have no sale at 60 days.
       </p>
@@ -290,7 +315,7 @@ export function NewShops({ data }: { data: WeeklyData }) {
               Latest complete 30-day window · Week of {date.format(Date.parse(latestMature.week_start))}.{" "}
               {latestMature.paid_in_30_days === null || latestMature.shops_started === null
                 ? "Result withheld."
-                : <>{portion(latestMature.paid_in_30_days, latestMature.shops_started)} recorded a first payment.</>}
+                : <>{firstSaleRate(latestMature.paid_in_30_days, latestMature.shops_started)} recorded a first payment.</>}
             </p>
           )}
           <table className="my-4 w-full text-left text-sm tabular-nums">
@@ -310,7 +335,7 @@ export function NewShops({ data }: { data: WeeklyData }) {
                       In progress until {date.format(cohortClose(week_start, 30))} UTC
                     </span> : paid_in_30_days === null || !shops_started ? "Withheld" :
                       <>
-                        {`${number.format(paid_in_30_days)} (${share(paid_in_30_days, shops_started)})`}
+                        {firstSaleRate(paid_in_30_days, shops_started, false)}
                         <span className="block text-xs text-neutral-600">
                           {number.format(shops_started - paid_in_30_days)} without a recorded payment by day 30
                         </span>
@@ -1069,7 +1094,7 @@ export function WeeklyReview({ trends, searches, quotes, stats, workload }: {
             <dl className="grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3">
               {metric("shops", `First payment within 30 days · Shops started ${weekRange([mature])}`,
                 mature.paid_in_30_days === null || mature.shops_started === null
-                  ? null : portion(mature.paid_in_30_days, mature.shops_started))}
+                  ? null : firstSaleRate(mature.paid_in_30_days, mature.shops_started))}
               {metric("early-buyers", `First buyer payment within 30 days · Accounts created ${weekRange([mature])}`,
                 mature.early_buyers && mature.accounts_created !== null
                   ? portion(mature.early_buyers.paid, mature.accounts_created) : null)}

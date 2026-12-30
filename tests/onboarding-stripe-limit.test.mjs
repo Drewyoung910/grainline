@@ -200,12 +200,13 @@ test("a valid backup keeps setup ready while live rates still need a ship-from a
     shipFromLine1: "1 Private St", shipFromCity: "  ", shipFromState: "TX", shipFromPostal: "77777", shipFromCountry: null,
     defaultPkgWeightGrams: 500, defaultPkgLengthCm: 40, defaultPkgWidthCm: 25, defaultPkgHeightCm: 10,
   };
-  const show = async changes => {
+  const show = async (changes, { hasListing = true, ready = true } = {}) => {
     const { props } = await renderOnboarding({ shop: { ...shop, ...changes }, allowed: false, localChargesEnabled: true });
-    assert.equal(props.deliveryReady, true);
+    assert.equal(props.deliveryReady, ready);
     assert.doesNotMatch(JSON.stringify(props), /Private St|77777|defaultPkg|shipFromLine1/);
     const step = initialStep => renderToStaticMarkup(React.createElement(Wizard, {
-      ...props, initialStep, listingCount: 1, latestListing: { id: "chair", title: "Chair", status: "DRAFT" },
+      ...props, initialStep, listingCount: hasListing ? 1 : 0,
+      latestListing: hasListing ? { id: "chair", title: "Chair", status: "DRAFT" } : null,
     }));
     return [step(2), step(5)];
   };
@@ -215,13 +216,26 @@ test("a valid backup keeps setup ready while live rates still need a ship-from a
   assert.match(summary, /Delivery method selected.*complete your ship-from address/i);
   assert.match(summary, /Ready to finish setup/);
   assert.match(summary, /Check draft package/);
-  const [restored] = await show({ shipFromCity: "Sample" });
+  const guidance = /Defaults in Shop settings apply only to blank package fields\. To change a saved measurement, edit the listing\./;
+  const free = await show({ shippingFlatRateCents: 0 });
+  const noBackup = await show({ shippingFlatRateCents: null }, { ready: false });
+  for (const step of [setup, summary, ...free, ...noBackup]) {
+    assert.match(step, guidance);
+  }
+  const empty = await show({}, { hasListing: false });
+  assert.match(empty[0], /You can set package defaults in Shop settings/);
+  assert.doesNotMatch(empty.join(" "), guidance);
+  const [restored, restoredSummary] = await show({ shipFromCity: "Sample" });
+  assert.match(restored, guidance);
+  assert.match(restoredSummary, guidance);
   assert.match(restored, /For live rates, check the packed weight and dimensions/);
   assert.doesNotMatch(restored, /complete your ship-from address|Save and review delivery options/i);
   for (const change of [
     { useCalculatedShipping: false },
     { shippingFlatRateCents: null, allowLocalPickup: true },
   ]) {
-    assert.doesNotMatch((await show(change)).join(" "), /complete your ship-from address|Save and review delivery options/i);
+    const steps = (await show(change)).join(" ");
+    assert.doesNotMatch(steps, guidance);
+    assert.doesNotMatch(steps, /complete your ship-from address|Save and review delivery options/i);
   }
 });

@@ -4524,6 +4524,16 @@ describe("database grant inventory guardrails", () => {
       inventory.publicRevokes.filter((sql) => /db1_label_|postage965/.test(sql)).sort(),
       dispatchRevokes.sort(),
     );
+    const retainedChoices =
+      "prisma/migrations/20261231113000_retain_featured_listing_choices/migration.sql";
+    if (existsSync(retainedChoices)) {
+      assert.ok(snapshotPrepared, "retained choices follow the quote snapshot");
+      const toggle = "grainline_seller_owner_featured_listing_toggle";
+      assert.deepEqual(inventory.functions.filter(name => name === toggle), [toggle]);
+      const sql = source(retainedChoices);
+      assert.deepEqual([...sql.matchAll(/^CREATE OR REPLACE FUNCTION public\.(\w+)\(/gmu)].map(m => m[1]), [toggle]);
+      assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
+    }
     const refundHistoryFunctions = [
       "grainline_order_payment_buyer_refund_outcomes_v2",
       "grainline_order_payment_seller_refund_outcomes_v2",

@@ -26,9 +26,28 @@ export function reviewedRefundSources(all) {
   return before;
 }
 
+export const featuredMigration = "20261231113000_retain_featured_listing_choices";
+
+// Validate the entire current checkout before exposing any historical prefix.
+export function reviewedShippingSources(current) {
+  assert.equal(current.length, 479);
+  assert.equal(current.at(-1).name, featuredMigration);
+  assert.equal(current.at(-1).checksum, "105cadca93e48fd2a5f4ad2de4b79f0b5bc96c40787e840713390b6de06b06c6");
+  const manifest = current.map(m => `${m.name} ${m.checksum}\n`).join("");
+  assert.equal(sha256(manifest), "a6c247a632909cc40b3f702cbeffb3b1c6e89a6358d6ca5b913efbbe8b716fc0");
+  for (const { sql, checksum } of current) assert.equal(sha256(sql), checksum);
+  const shipping = current.slice(0, -1);
+  reviewedRefundSources(shipping);
+  return shipping;
+}
+
+export function reviewedSuccessors(migrationRoot) {
+  reviewedShippingSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
+  return [...shippingMigrations, featuredMigration];
+}
+
 export function isolateShippingFixtures(root) {
-  reviewedRefundSources(listMigrationArtifacts(root));
-  for (const name of shippingMigrations) {
+  for (const name of reviewedSuccessors(join(root, "prisma", "migrations"))) {
     renameSync(join(root, "prisma", "migrations", name), join(root, name));
   }
 }

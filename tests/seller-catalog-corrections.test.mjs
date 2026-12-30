@@ -87,9 +87,8 @@ test("local commission scope is capability-bound without making the homepage per
   assert.match(route, /if \(sellerLat != null && sellerLng != null\)/u);
 });
 
-test("featured-listing slots prune stale rows and accept only public orderable listings", () => {
+test("the original featured-listing migration pruned unavailable rows", () => {
   const migration = featuredListingMigration;
-  const profile = source("src/app/dashboard/profile/page.tsx");
 
   assert.ok(
     migration.indexOf("source_is_featured :=") < migration.indexOf("INTO eligible_featured_ids"),
@@ -105,13 +104,22 @@ test("featured-listing slots prune stale rows and accept only public orderable l
   assert.match(migration, /array_remove\([\s\S]*eligible_featured_ids,[\s\S]*p_listing_id/u);
   assert.match(migration, /cardinality\(eligible_featured_ids\) >= 6/u);
   assert.match(migration, /array_append\([\s\S]*eligible_featured_ids,[\s\S]*p_listing_id/u);
+});
 
+test("the picker retains unavailable choices until the seller removes them", () => {
+  const profile = source("src/app/dashboard/profile/page.tsx");
   assert.match(profile, /includeArchived: false/u);
+  assert.match(profile, /listingOwnerSummaryRows\(me\.id,[\s\S]*?status: ListingStatus\.ACTIVE/u);
+  assert.match(profile, /unavailableFeaturedIds[\s\S]*listingOwnerActionState\(me\.id, listingId\)/u);
+  assert.match(profile, /unavailableFeaturedStates\[index\]\?\.title \?\? "Unavailable listing"/u);
+  assert.match(profile, /canSelect: false/u);
+  assert.match(profile, /Currently unavailable — uncheck to remove/u);
+  assert.match(source("src/components/ListingPicker.tsx"), /!selected && \(full \|\| listing\.canSelect === false\)/u);
   assert.match(profile, /sellerPublicListingCards\(me\.id, listingIds\)/u);
   assert.match(profile, /const eligibleListings = activeListings\.filter/u);
-  assert.match(profile, /featuredListingIds[\s\S]*\.filter\(\(listingId\) => eligibleListingIds\.has\(listingId\)\)/u);
+  assert.match(profile, /storedFeaturedIds\.filter\(\(listingId\) => editableFeaturedIds\.has\(listingId\)\)/u);
   assert.match(source("src/components/FeaturedListingEditor.tsx"), /max=\{SELLER_FEATURED_LISTING_LIMIT\}/u);
-  assert.match(source("src/components/ListingPicker.tsx"), /!selected && full/u);
+  assert.match(source("src/components/ListingPicker.tsx"), /const blocked = disabled \|\| \(!selected/u);
 });
 
 test("featured-listing correction executes pruning, removal, and eligibility atomically", async () => {

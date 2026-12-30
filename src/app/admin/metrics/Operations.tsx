@@ -3,7 +3,7 @@ import { packageStage } from "@/lib/packageStage.mjs";
 import type { ScheduledReports } from "@/lib/adminScheduledRuns";
 import type { readRefundWorkload } from "@/lib/adminRefundWorkload";
 import type { OpsSnapshot } from "@/lib/adminOpsSnapshot";
-import { date, number, times } from "./format";
+import { date, number, share, times } from "./format";
 
 export function QueueLink({ title, count, href, overdue, hint }: {
   hint?: string;
@@ -304,7 +304,9 @@ export function ConnectCheck({ report }: { report: ScheduledReports["connect"] }
           {counts.scanned === 0 ? (
             <p className="mt-2">The check ran but scanned no connections.</p>
           ) : (
-            <p className="mt-2 font-medium">Charge status verified for {number.format(counts.refreshed)} of {number.format(counts.scanned)} scanned connections.</p>
+            <p className="mt-2 font-medium">
+              Charge status verified for {number.format(counts.refreshed)} of {number.format(counts.scanned)} scanned connections ({share(counts.refreshed, counts.scanned)}).
+            </p>
           )}
           {counts.scanned > 0 && <CheckCounts rows={[
             ["Verified with charges enabled locally", counts.refreshed - counts.disabled],

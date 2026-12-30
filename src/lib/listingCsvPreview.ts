@@ -202,7 +202,17 @@ function checkRow(row: Row, line: number, firstTitleLine: Map<string, number>) {
   return { errors, notes };
 }
 
-export function previewListings(input: ArrayBuffer) {
+export type ListingCsvText = Readonly<{
+  title: string;
+  price: string;
+  description: string;
+  materials: string;
+  metaDescription: string;
+}>;
+
+export type ListingCsvSelection = (text: ListingCsvText, line: number) => void;
+
+export function previewListings(input: ArrayBuffer, forNewListing = false) {
   const [header, ...rows] = records(input);
   if (!header || !rows.length) throw new SheetError("Include the column headings and at least one listing.");
   if (header.cells.length > columns.length) throw new SheetError("Too many columns. Use the template headings.");
@@ -217,17 +227,33 @@ export function previewListings(input: ArrayBuffer) {
   }
   const counts = new Map<string, number>();
   const firstTitleLine = new Map<string, number>();
-  const results = rows.map(({ line, cells }) => {
+  const results = rows.map(({ line, cells }): {
+    line: number; key: string; title: string; price: string;
+    errors: string[]; notes: string[]; text?: ListingCsvText;
+  } => {
     if (cells.length !== keys.length) {
       return { line, key: "", title: "", price: "", errors: ["Expected " + keys.length + " columns. Check commas and quotes."], notes: [] };
     }
     const row = Object.fromEntries(columns.map(k => [k, ""])) as Row;
     keys.forEach((key, i) => { row[key] = cells[i].trim(); });
     if (row.row_key) counts.set(row.row_key, (counts.get(row.row_key) ?? 0) + 1);
-    return { line, key: row.row_key, title: row.title, price: row.price_usd, ...checkRow(row, line, firstTitleLine) };
+    const checks = checkRow(row, line, firstTitleLine);
+    const preview = { line, key: row.row_key, title: row.title, price: row.price_usd, ...checks };
+    if (!forNewListing || checks.errors.length) return preview;
+    const text = {
+      title: row.title,
+      price: row.price_usd,
+      description: row.description,
+      materials: row.materials,
+      metaDescription: row.meta_description,
+    };
+    return { ...preview, text };
   });
   for (const row of results) {
-    if ((counts.get(row.key) ?? 0) > 1) row.errors.push("Use a different row_key for each listing.");
+    if ((counts.get(row.key) ?? 0) > 1) {
+      row.errors.push("Use a different row_key for each listing.");
+      delete row.text;
+    }
   }
   return results;
 }

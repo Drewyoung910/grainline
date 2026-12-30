@@ -11,6 +11,7 @@ import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { verifyFirstPartyMediaUrlPairsForUser } from "@/lib/uploadPersistenceVerification";
 import { fanOutListingToFollowers } from "@/lib/followerListingNotifications";
 import { maybeGrantFoundingMaker } from "@/lib/foundingMaker";
+import NewListingCsv from "@/components/NewListingCsv";
 import PhotoManager from "@/components/PhotoManager";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import CharCounter, { InputCharCounter } from "@/components/CharCounter";
@@ -492,6 +493,7 @@ export default async function NewListingPage({
         </p>
       )}
 
+      <NewListingCsv key={text ? JSON.stringify([seller.id, sp.copyText]) : seller.id} viewerId={text ? null : userId}>
       <ActionForm
         key={text ? JSON.stringify([seller.id, sp.copyText]) : seller.id}
         action={createListing.bind(null, seller.id)}
@@ -622,6 +624,7 @@ export default async function NewListingPage({
           </p>
         )}
       </ActionForm>
+      </NewListingCsv>
     </main>
   );
 }

@@ -1,6 +1,9 @@
 import type { DbUserContextTransactionClient } from "@/lib/dbUserContext";
 import { createOwnerSellerFaq, removeOwnerSellerFaq } from "@/lib/sellerFaqAccess";
-import { toggleSellerOwnerFeaturedListing } from "@/lib/sellerOwnerPrivateAccess";
+import {
+  sellerOwnerProfileEditorStateInTransaction,
+  toggleSellerOwnerFeaturedListing,
+} from "@/lib/sellerOwnerPrivateAccess";
 import { sanitizeRichText, sanitizeText } from "@/lib/sanitize";
 import {
   FAQ_ANSWER_MAX_CHARS,
@@ -122,19 +125,33 @@ export async function saveSellerProfileDrafts(
   }
 
   const featured = new Set(saved.featuredListingIds);
+  let removedAny = false;
   const toggle = async (listingId: string, wanted: boolean) => {
     const result = await toggleSellerOwnerFeaturedListing(tx, { sellerProfileId, listingId });
     if (!result.applied) {
+      // A previous removal also prunes missing and archived IDs. Only skip
+      // a refused removal after verifying the effect under the same shop lock.
+      if (!wanted && removedAny && !result.featured) {
+        const current = await sellerOwnerProfileEditorStateInTransaction(tx, sellerProfileId);
+        const pruned = current ? [...featured].filter(id => !current.featuredListingIds.includes(id)) : [];
+        if (pruned.includes(listingId) && pruned.every(id => drafts.listingsToUnfeature.includes(id))) {
+          for (const id of pruned) featured.delete(id);
+          return;
+        }
+      }
       throw new SellerProfileDraftRefusal("The shop may already have six featured listings, or a listing is unavailable. Reload the page to check your choices.");
     }
     if (result.featured !== wanted) {
       throw new SellerProfileDraftRefusal("Your featured listings changed in another window. Reload the page and try again.");
     }
     if (wanted) featured.add(listingId);
-    else featured.delete(listingId);
+    else {
+      featured.delete(listingId);
+      removedAny = true;
+    }
   };
   for (const id of drafts.listingsToUnfeature) if (featured.has(id)) await toggle(id, false);
-  // The owner function prunes ineligible pieces under the shop lock before
-  // enforcing the limit. A missing checkbox may just mean another tab won.
+  // A temporary sellout still occupies a slot. The database checks additions
+  // and enforces the six-piece limit while holding the shop lock.
   for (const id of drafts.listingsToFeature) if (!featured.has(id)) await toggle(id, true);
 }
