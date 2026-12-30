@@ -1,4 +1,5 @@
 // src/app/dashboard/orders/page.tsx
+import OrderIdLookup from "@/components/OrderIdLookup";
 import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
@@ -72,6 +73,7 @@ async function OrdersContent() {
         }
       />
 
+      {totalOrders > 0 && <OrderIdLookup viewerId={me.id} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
@@ -92,7 +94,7 @@ async function OrdersContent() {
                 : o.items.reduce((s, it) => s + it.priceCents * it.quantity, 0);
             const total = orderTotalCents(o, { itemsSubtotalCents: itemsSubtotal });
             const refundOutcome = refundOutcomes.get(o.id) ?? null;
-            const { paymentState, refundCents: refundAmountCents, conflict } = orderRefundPresentation({
+            const { paymentState, refundCents: refundAmountCents, showRefundAmount, conflict } = orderRefundPresentation({
               paid: o.paidAt != null,
               orderTotalCents: total,
               currency: o.currency,
@@ -174,7 +176,7 @@ async function OrdersContent() {
                   )}
                 </ul>
 
-                {!conflict && (refundAmountCents ?? 0) > 0 && (
+                {showRefundAmount && (refundAmountCents ?? 0) > 0 && (
                   <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
                     <span className="text-red-600">{paymentState === "REFUND_PROCESSING" ? paymentLabel : "Refund"}</span>
                     <span className="text-red-600">

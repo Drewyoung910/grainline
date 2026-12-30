@@ -273,3 +273,27 @@ test("package review is available from the open Workshop for carrier quotes, inc
   assert.doesNotMatch(await display({ ...shop, useCalculatedShipping: false }), /setup=packages/);
   assert.doesNotMatch(await display(null), /setup=packages/);
 });
+
+test("Workshop keeps package review reachable while a maker sets up live rates", async () => {
+  const shop = { useCalculatedShipping: true, shipFromCity: null, shippingFlatRateCents: null, allowLocalPickup: false };
+  const { html, attention } = await show([], new Map(), { shop });
+  assert.match(html, /No delivery option/);
+  assert.match(html, /href="\/dashboard\/listings\?status=active&amp;setup=packages"/);
+  assert.match(attention, /Add a way to deliver.*ship-from address and packed measurements/);
+  const drafts = await show([], new Map(), { shop, draftOnly: true });
+  assert.match(drafts.html, /href="\/dashboard\/listings\?status=draft&amp;setup=packages"/);
+  for (const change of [{ useCalculatedShipping: false }, { allowLocalPickup: true, useCalculatedShipping: false }]) {
+    assert.doesNotMatch((await show([], new Map(), { shop: { ...shop, ...change } })).html, /setup=packages/);
+  }
+});
+
+test("saving just the origin keeps a live-rate draft reachable for measurement", async () => {
+  const shop = {
+    useCalculatedShipping: true, allowLocalPickup: false, shippingFlatRateCents: null,
+    shipFromLine1: "1 Mill St", shipFromCity: "Austin", shipFromState: "TX", shipFromPostal: "78701", shipFromCountry: "US",
+  };
+  const { html, attention } = await show([], new Map(), { shop, draftOnly: true });
+  assert.match(html, /No live listings/);
+  assert.doesNotMatch(attention, /Add a way to deliver/);
+  assert.match(html, /href="\/dashboard\/listings\?status=draft&amp;setup=packages"/);
+});

@@ -402,14 +402,26 @@ describe("buyer order detail refund presentation (#1257)", () => {
       && node.getText(sf).includes("Net total"),
     "receipt summary",
   );
-  const renderReceipt = (
-    refundPending,
-    reportedWhilePending = false,
-    status = refundPending ? "pending" : "succeeded",
+  function renderReceipt(
+    pending,
+    claimPending = false,
+    status = pending && !claimPending ? "pending" : "succeeded",
     cents = 4000,
-  ) => renderToStaticMarkup(run(
-    `const __result = (${receiptSummary});`,
-    {
+    provider = {},
+  ) {
+    const externalRefund = cents == null ? null : { amountCents: cents, currency: "usd", status, ...provider };
+    const presentation = paymentPresentation.orderRefundPresentation({
+      paid: true,
+      claimPending,
+      orderTotalCents: 10000,
+      currency: "usd",
+      recordedCents: cents,
+      refundRecorded: true,
+      outcome: externalRefund,
+      fulfillmentStatus: "DELIVERED",
+    });
+    assert.equal(presentation.paymentState === "REFUND_PROCESSING", pending);
+    return renderToStaticMarkup(run(`const __result = (${receiptSummary});`, {
       fmtMoney,
       itemsSubtotal: 9000,
       order: { shippingTitle: null, shippingCarrier: null, shippingService: null },
@@ -417,17 +429,22 @@ describe("buyer order detail refund presentation (#1257)", () => {
       tax: 0,
       giftWrapping: 0,
       hasRefund: true,
-      refundCents: cents,
-      conflict: false,
       currency: "usd",
       total: 10000,
-      refundPending,
-      reportedWhilePending,
-      paymentState: refundPending ? "REFUND_PROCESSING" : cents === 10000 ? "FULLY_REFUNDED" : "PARTIALLY_REFUNDED",
-      externalRefund: cents == null ? null : { status },
+      ...presentation,
+      refundPending: presentation.paymentState === "REFUND_PROCESSING",
+      externalRefund,
       orderPaymentPresentationLabel: paymentPresentation.orderPaymentPresentationLabel,
-    },
-  ));
+    }));
+  }
+
+  it("keeps the total and never labels a saved refund as a different pending amount", () => {
+    const html = renderReceipt(true, false, "pending", 4000, {
+      evidence: "PENDING", observedSavedCents: 4000, amountCents: 1500,
+    });
+    assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
+    assert.doesNotMatch(html, /Refund issued|Refund pending|Net total|Order total less|\$(?:15|40|60|85)\.00/);
+  });
 
   it("shows a provider-pending refund as pending without reducing the total", () => {
     const html = renderReceipt(true);

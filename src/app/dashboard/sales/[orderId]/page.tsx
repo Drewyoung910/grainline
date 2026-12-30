@@ -198,7 +198,7 @@ export default async function SellerOrderDetailPage({
     || activeCase?.resolution === "REFUND_PARTIAL";
   const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
   const claimPending = sellerRefundState === "PROCESSING" || sellerRefundState === "AMBIGUOUS";
-  const { paymentState, refundCents, refundHold, conflict, reportedWhilePending } = orderRefundPresentation({
+  const { paymentState, refundCents, showRefundAmount, refundHold, conflict, reportedWhilePending } = orderRefundPresentation({
     claimPending,
     paid: order.paidAt != null,
     orderTotalCents: orderTotal,
@@ -697,7 +697,7 @@ export default async function SellerOrderDetailPage({
             <>
               <div className="flex items-center justify-between text-amber-700">
                 <span>{conflict ? "Refund needs review" : reportedWhilePending ? "Reported refund" : refundProcessing ? paymentLabel : "Refund issued"}</span>
-                {!conflict && refundCents != null && <span className="font-medium">{fmtMoney(refundCents, currency)}</span>}
+                {showRefundAmount && refundCents != null && <span className="font-medium">{fmtMoney(refundCents, currency)}</span>}
               </div>
               <p className="text-xs text-neutral-500">
                 {conflict
@@ -758,7 +758,8 @@ export default async function SellerOrderDetailPage({
         </div>
       ) : hasAddress ? (
         <div className="card-section px-4 py-3 text-sm">
-          <div className="font-medium text-neutral-800 mb-1">{pendingPaymentHold ? "Shipping address" : "Ship to"}</div>
+          <div className="font-medium text-neutral-800 mb-1">{pendingPaymentHold || refundHold || (status === "PENDING" && suppressActiveFulfillment)
+            ? "Shipping address" : "Ship to"}</div>
           <div className="text-neutral-700">
             {order.shipToLine1}
             {order.shipToLine2 ? (

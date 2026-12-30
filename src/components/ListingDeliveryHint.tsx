@@ -10,6 +10,21 @@ type PackedItem = Pick<ListingOwnerEditorState,
   "packagedWeightGrams" | "packagedLengthCm" | "packagedWidthCm" | "packagedHeightCm"
 >;
 
+function packageGuidance({ needsValue, mustCorrect, canClear }: ReturnType<typeof listingPackageAdvice>) {
+  const fields = new Intl.ListFormat("en-US");
+  const advice: string[] = [];
+  if (needsValue.length) {
+    advice.push(`Enter the packed ${fields.format(needsValue)} for one item or set ${needsValue.length === 1 ? "a shop default" : "shop defaults"} for calculated shipping.`);
+  }
+  if (mustCorrect.length) {
+    advice.push(`Correct the packed ${fields.format(mustCorrect)} on this listing for calculated shipping.`);
+  }
+  if (canClear.length) {
+    advice.push(`Correct the packed ${fields.format(canClear)} or clear ${canClear.length === 1 ? "that field" : "those fields"} to use your shop defaults.`);
+  }
+  return advice.join(" ");
+}
+
 // One piece, using the saved listing and current shop defaults. This is guidance
 // when the form opens. Checkout still checks the destination and actual order.
 export default async function ListingDeliveryHint({ sellerId, userId, listing, review = false }: {
@@ -28,9 +43,11 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
   if (!shop) {
     message = "We couldn’t check delivery settings. Review them before publishing.";
   } else if (!sellerDeliveryReady(shop)) {
-    message = listing && listingPackageAdvice(shop, listing).complete
+    const saved = listing && listingPackageAdvice(shop, listing);
+    message = saved?.complete
       ? "Your saved package has all four measurements. Complete your ship-from address for calculated shipping, set a flat rate, or allow local pickup."
       : "To offer delivery, set a flat rate, allow local pickup, or add a ship-from address and packed measurements.";
+    if (saved && !saved.complete) message += ` ${packageGuidance(saved)}`;
   } else {
     // A fallback or pickup is enough for the ordinary editor. In an explicit
     // review the maker wants to know whether the package itself is complete.
@@ -42,24 +59,13 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
         ? "Your shop offers pickup. Add a ship-from address to offer calculated shipping."
         : flat === 0 ? "Your shop offers free shipping." : "Your shop uses a flat rate.";
     } else {
-      const { complete, needsValue, canClear, mustCorrect } = listingPackageAdvice(shop, listing);
-      if (!review && complete) return null;
-      const fields = new Intl.ListFormat("en-US");
-      const advice: string[] = [];
-      if (needsValue.length) {
-        advice.push(`Enter the packed ${fields.format(needsValue)} for one item or set ${needsValue.length === 1 ? "a shop default" : "shop defaults"} for calculated shipping.`);
-      }
-      if (mustCorrect.length) {
-        advice.push(`Correct the packed ${fields.format(mustCorrect)} on this listing for calculated shipping.`);
-      }
-      if (canClear.length) {
-        advice.push(`Correct the packed ${fields.format(canClear)} or clear ${canClear.length === 1 ? "that field" : "those fields"} to use your shop defaults.`);
-      }
-      message = complete
+      const parcel = listingPackageAdvice(shop, listing);
+      if (!review && parcel.complete) return null;
+      message = parcel.complete
         ? "The saved package has all four measurements, including any shop defaults. Rates depend on the destination."
-        : advice.join(" ");
+        : packageGuidance(parcel);
       const missingOrigin = !checkoutShippingOrigin(shop);
-      needsAttention = !complete || missingOrigin;
+      needsAttention = !parcel.complete || missingOrigin;
       if (missingOrigin) message += " Live rates also need a ship-from address in Shop settings.";
     }
   }

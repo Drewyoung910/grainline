@@ -1,5 +1,6 @@
 // src/app/account/orders/page.tsx
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
+import OrderIdLookup from "@/components/OrderIdLookup";
 import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
@@ -111,6 +112,7 @@ export default async function AccountOrdersPage({
       <RememberListUrl listPath="/account/orders" />
       <WorkspacePageHeader title="Orders" description="Everything you've bought on Grainline." />
 
+      {totalOrders > 0 && <OrderIdLookup viewerId={me.id} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-center space-y-3">
@@ -132,7 +134,7 @@ export default async function AccountOrdersPage({
           {orders.map((order) => {
             const total = orderTotalCents(order);
             const refundOutcome = refundOutcomes.get(order.id) ?? null;
-            const { paymentState, refundCents: refundAmountCents, conflict } = orderRefundPresentation({
+            const { paymentState, refundCents: refundAmountCents, showRefundAmount, conflict } = orderRefundPresentation({
               paid: order.paidAt != null,
               orderTotalCents: total,
               currency: order.currency,
@@ -219,7 +221,7 @@ export default async function AccountOrdersPage({
                     <span className="font-semibold">
                       {formatCurrencyCents(total, order.currency)}
                     </span>
-                    {!conflict && (refundAmountCents ?? 0) > 0 && (
+                    {showRefundAmount && (refundAmountCents ?? 0) > 0 && (
                       <span className="text-sm text-red-600 ml-2">
                         ({paymentState === "REFUND_PROCESSING" ? `${paymentLabel}: ` : "Refund: -"}{formatCurrencyCents(refundAmountCents!, order.currency)})
                       </span>

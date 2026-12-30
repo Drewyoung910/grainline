@@ -1,9 +1,18 @@
+type RefundEvidenceState = "FULL" | "PARTIAL" | "PENDING" | "REVIEW";
+
+function evidenceState(value: unknown): RefundEvidenceState {
+  if (value === "FULL" || value === "PARTIAL" || value === "PENDING" || value === "REVIEW") return value;
+  throw new TypeError("Invalid order refund evidence");
+}
+
 export type OrderPaymentRefundOutcome = Readonly<{
   eventType: "REFUND";
   amountCents: number | null;
   currency: string;
   status: string | null;
-  createdAt: Date;
+  createdAt: Date | null;
+  evidence?: RefundEvidenceState;
+  observedSavedCents?: number | null;
 }>;
 
 export type BuyerOrderPaymentHistory = Readonly<{
@@ -20,6 +29,11 @@ export type SellerOrderPaymentHistory = BuyerOrderPaymentHistory & Readonly<{
 
 export type OrderPaymentStaffTimelineEvent = Readonly<{
   id: string;
+  refundEvidence?: Readonly<{
+    state: RefundEvidenceState;
+    chargeCents: number | null;
+    receiptCents: number | null;
+  }>;
   stripeEventId: string;
   stripeObjectId: string;
   stripeObjectType: string;
@@ -148,12 +162,17 @@ export function orderPaymentRefundOutcomesFromRows(
     if (outcomes.has(orderId)) {
       throw new Error("Order payment outcome authority returned a duplicate order");
     }
+    const evidence = evidenceState(row.evidence_state);
+    const observedSavedCents = nonnegativeInteger(row.observed_saved_cents, "saved refund");
     outcomes.set(orderId, Object.freeze({
+      evidence,
+      observedSavedCents,
       eventType: "REFUND" as const,
       amountCents: nonnegativeInteger(row.amount_cents, "amount"),
       currency: exactCurrency(row.currency),
       status: nullableString(row.status, "status", 100),
-      createdAt: exactDateFromEpochMillis(row.created_at_epoch_millis).date,
+      createdAt: evidence === "REVIEW" && row.created_at_epoch_millis === null
+        ? null : exactDateFromEpochMillis(row.created_at_epoch_millis).date,
     }));
   }
   return outcomes;
@@ -247,6 +266,13 @@ export function orderPaymentStaffTimelineFromRows(
 
     return Object.freeze({
       id: exactString(row.payment_event_id, "payment event id"),
+      ...(row.evidence_state === "NONE" ? {} : {
+        refundEvidence: Object.freeze({
+          state: evidenceState(row.evidence_state),
+          chargeCents: nonnegativeInteger(row.charge_cents, "observed charge refund"),
+          receiptCents: nonnegativeInteger(row.receipt_cents, "confirmed receipts"),
+        }),
+      }),
       stripeEventId: exactString(row.stripe_event_id, "Stripe event id", 255),
       stripeObjectId: exactString(row.stripe_object_id, "Stripe object id", 255),
       stripeObjectType: exactString(row.stripe_object_type, "Stripe object type", 100),

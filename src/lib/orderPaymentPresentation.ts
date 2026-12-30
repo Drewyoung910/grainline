@@ -47,19 +47,33 @@ export function orderRefundPresentation(input: {
   claimPending?: boolean;
   recordedCents: number | null | undefined;
   refundRecorded: boolean;
-  outcome: Readonly<{ amountCents: number | null; status: string | null; currency: string }> | null | undefined;
+  outcome: Readonly<{
+    amountCents: number | null;
+    status: string | null;
+    currency: string;
+    evidence?: "FULL" | "PARTIAL" | "PENDING" | "REVIEW";
+    observedSavedCents?: number | null;
+  }> | null | undefined;
   fulfillmentStatus: string | null | undefined;
 }) {
   const { outcome, recordedCents, orderTotalCents } = input;
   const amount = recordedCents ?? outcome?.amountCents ?? null;
+  // The selected receipt is never a cumulative total. Use the scoped reader's
+  // comparison only while this page still agrees with its saved amount.
+  const verified = outcome?.evidence === "FULL" || outcome?.evidence === "PARTIAL";
+  const pending = outcome?.evidence === "PENDING";
   const conflict = outcome != null && (
-    ["needs_review", "failed", "canceled", "cancelled"].includes(outcome.status?.toLowerCase() ?? "")
+    outcome.evidence === "REVIEW"
+    || (outcome.evidence != null && outcome.observedSavedCents !== recordedCents)
+    || (verified && (outcome.status !== "succeeded" || !recordedCents || recordedCents > orderTotalCents
+      || (outcome.evidence === "FULL") !== (recordedCents === orderTotalCents)))
+    || ["needs_review", "failed", "canceled", "cancelled"].includes(outcome.status?.toLowerCase() ?? "")
     || outcome.currency !== input.currency.toLowerCase()
     || outcome.amountCents == null || outcome.amountCents <= 0
     || outcome.amountCents > orderTotalCents
-    || outcome.amountCents !== amount
+    || (!verified && !pending && outcome.amountCents !== amount)
   );
-  const paymentState = input.paid && input.claimPending ? "REFUND_PROCESSING" : orderPaymentPresentationState({
+  const paymentState = input.paid && (input.claimPending || pending) ? "REFUND_PROCESSING" : orderPaymentPresentationState({
     paid: input.paid,
     orderTotalCents,
     refundRecorded: input.refundRecorded,
@@ -72,10 +86,13 @@ export function orderRefundPresentation(input: {
     reportedWhilePending: input.paid && input.claimPending === true && !conflict && isFinalRefundStatus(outcome?.status),
     // A mismatched event cannot supply a display amount in the order currency.
     refundCents: conflict ? recordedCents ?? null : amount,
+    // A pending refund can coexist with a different successful receipt.
+    // Keep the saved total for holds, but only label a matching amount as pending.
+    showRefundAmount: !conflict && (!pending || (outcome.status === "pending" && outcome.amountCents === amount)),
     conflict,
     // Preserve tracking and delivery history once fulfillment has started.
     refundHold: paymentState === "REFUND_PROCESSING"
-      && (input.claimPending || conflict || (orderTotalCents > 0 && (amount ?? 0) >= orderTotalCents))
+      && (input.claimPending || pending || conflict || (orderTotalCents > 0 && (amount ?? 0) >= orderTotalCents))
       && ((input.fulfillmentStatus ?? "PENDING") === "PENDING" || input.fulfillmentStatus === "READY_FOR_PICKUP"),
   };
 }

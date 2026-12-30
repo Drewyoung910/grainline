@@ -260,7 +260,7 @@ export default async function BuyerOrderDetailPage({
     !hasRefund;
 
   const claimPending = order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS";
-  const { paymentState, refundCents, refundHold, conflict, reportedWhilePending } = orderRefundPresentation({
+  const { paymentState, refundCents, showRefundAmount, refundHold, conflict, reportedWhilePending } = orderRefundPresentation({
     claimPending,
     paid: order.paidAt != null,
     orderTotalCents: total,
@@ -477,7 +477,7 @@ export default async function BuyerOrderDetailPage({
             "Stripe reported a successful refund on this order. Grainline still needs to verify the refund status."
           ) : (
             <>
-              {refundCents != null ? (
+              {showRefundAmount && refundCents != null ? (
                 <>A refund of <span className="font-semibold">{fmtMoney(refundCents, currency)}</span></>
               ) : "Your refund"}{" "}
               {refundPending
@@ -591,7 +591,7 @@ export default async function BuyerOrderDetailPage({
             </div>
           )}
           <hr className="my-1 border-neutral-100" />
-          {hasRefund && !conflict && refundCents != null && (
+          {hasRefund && showRefundAmount && refundCents != null && (
             refundPending ? (
               <div className="flex items-center justify-between text-neutral-600">
                 <div>

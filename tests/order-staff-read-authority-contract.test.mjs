@@ -56,7 +56,8 @@ describe("Order staff read authority contract", () => {
     assert.match(authority, /client: StaffOrderReadClient/g);
     assert.doesNotMatch(authority, /client: StaffOrderReadClient = prisma/);
     assert.doesNotMatch(authority, /from "@\/lib\/db"/);
-    assert.match(authority, /grainline_order_staff_page_v2/);
+    assert.match(chargedTotalCorrection, /CREATE FUNCTION public\.grainline_order_staff_page_v2\(/);
+    assert.match(authority, /FROM public\.grainline_order_staff_page_v3\(/);
     assert.match(authority, /grainline_order_staff_detail_v2/);
     assert.match(state, /chargedTotalCents/);
     assert.match(state, /purged buyer data is inconsistent/);

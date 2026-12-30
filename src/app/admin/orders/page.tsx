@@ -1,5 +1,8 @@
 import LocalDate from "@/components/LocalDate";
-import { notFound } from "next/navigation";
+import { auth } from "@clerk/nextjs/server";
+import { notFound, redirect } from "next/navigation";
+import { adminActionRatelimit, safeRateLimit } from "@/lib/ratelimit";
+import OrderLookup, { type OrderLookupResult } from "./OrderLookup";
 import Link from "next/link";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -13,6 +16,11 @@ import { ChevronRight } from "@/components/icons";
 import { publicSellerPath } from "@/lib/publicPaths";
 
 const PAGE_SIZE = 25;
+
+function orderReference(value: unknown) {
+  const id = typeof value === "string" && value.length <= 256 ? value.trim().replace(/^#/, "") : "";
+  return /^[A-Za-z0-9][A-Za-z0-9._:-]{8,190}$/.test(id) ? id : null;
+}
 
 function fmtMoney(cents: number | null | undefined, currency = DEFAULT_CURRENCY) {
   if (cents == null) return "—";
@@ -28,63 +36,31 @@ export default async function AllOrdersPage({
   if (!staff) return <AdminPinGate />;
   const { page: pageParam, orderId } = await searchParams;
   const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
-  const submitted = typeof orderId === "string" ? orderId.trim() : "";
-  const reference = submitted.replace(/^#/, "");
-  const searching = Array.isArray(orderId) || submitted !== "";
-  // The queue displays an eight-character suffix. Only a full ID can use
-  // the exact staff reader without guessing which order the person meant.
-  const valid = /^[A-Za-z0-9][A-Za-z0-9._:-]{8,190}$/.test(reference);
-  const heading = (page: number) => (
-    <>
-      <h1 className="mb-4 font-display text-2xl font-semibold">All Orders</h1>
-      <form action="/admin/orders" method="get" role="search" className="mb-5">
-        <input type="hidden" name="page" value={page} />
-        <label htmlFor="order-lookup" className="block text-sm font-medium">Full order ID</label>
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <input
-            id="order-lookup"
-            name="orderId"
-            type="search"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            aria-describedby="order-lookup-hint"
-            className="min-w-0 flex-1 basis-52 rounded-lg border border-neutral-300 px-3 py-2 text-base sm:text-sm"
-            defaultValue={valid ? reference : ""}
-            pattern={String.raw`\s*#?[A-Za-z0-9][A-Za-z0-9._:\-]{8,190}\s*`}
-            title="Enter the full order ID from a Case or support request."
-            required
-          />
-          <button className="btn btn-primary" type="submit">Find order</button>
-          {searching && <Link className="btn btn-secondary" href={`/admin/orders?page=${page}`}>Clear</Link>}
-        </div>
-        <p className="mt-1 text-xs text-neutral-600" id="order-lookup-hint">
-          Copy the full ID from a Case or support request. The table shows only the last eight characters.
-        </p>
-      </form>
-    </>
-  );
-
-  if (searching) {
-    const order = valid
-      ? await readStaffOrderDetail(staff.id, reference, getOrderStaffReadClient())
-      : null;
+  // Old bookmarked searches may still carry an ID. Never submit another
+  // search to that URL, and do not fetch the whole queue to restore one match.
+  if (orderId !== undefined) {
+    const id = orderReference(orderId);
+    if (!id) redirect(`/admin/orders?page=${requestedPage}`);
+    const order = await readStaffOrderDetail(staff.id, id, getOrderStaffReadClient());
     return (
       <div>
-        {heading(requestedPage)}
-        {!valid ? (
-          <p role="alert">Enter the full order ID from a Case or support request.</p>
-        ) : order?.id === reference ? (
+        <h1 className="mb-4 font-display text-2xl font-semibold">All Orders</h1>
+        {order?.id === id ? (
           <Link
-            href={`/admin/orders/${encodeURIComponent(reference)}?orderPage=${requestedPage}`}
+            href={`/admin/orders/${encodeURIComponent(id)}?orderPage=${requestedPage}`}
             prefetch={false}
             className="font-medium underline underline-offset-4"
           >
-            View order #{reference.slice(-8)}
+            View order #{id.slice(-8)}
           </Link>
         ) : (
           <p role="status">No order found. Check the full order ID and try again.</p>
         )}
+        <p className="mt-4">
+          <Link href={`/admin/orders?page=${requestedPage}`} prefetch={false} className="btn btn-secondary">
+            Back to orders
+          </Link>
+        </p>
       </div>
     );
   }
@@ -99,10 +75,44 @@ export default async function AllOrdersPage({
   if (!result) notFound();
   const { totalCount: total, safePage, orders } = result;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const lastPage = Math.min(1000, totalPages);
+
+  const staffId = staff.id;
+  const staffRole = staff.role;
+  async function findOrder(_previous: OrderLookupResult, data: FormData): Promise<OrderLookupResult> {
+    "use server";
+    const { userId } = await auth();
+    if (!userId) redirect("/");
+    const { success } = await safeRateLimit(adminActionRatelimit, userId);
+    if (!success) return "unavailable";
+    const viewer = await requireAdminPageAccess();
+    if (!viewer || viewer.id !== staffId || viewer.role !== staffRole) {
+      redirect(`/admin/orders?page=${safePage}`);
+    }
+
+    if (data.get("clear") === "yes") return null;
+    const values = data.getAll("orderId");
+    const id = values.length === 1 ? orderReference(values[0]) : null;
+    if (!id) return "invalid";
+
+    try {
+      const order = await readStaffOrderDetail(viewer.id, id, getOrderStaffReadClient());
+      // Keep buyer and payment data on the separately guarded detail page.
+      return order?.id === id ? { id } : "missing";
+    } catch {
+      return "unavailable";
+    }
+  }
 
   return (
     <div>
-      {heading(safePage)}
+      <h1 className="mb-4 font-display text-2xl font-semibold">All Orders</h1>
+      <OrderLookup key={`${staffId}:${staffRole}:${safePage}`} page={safePage} findAction={findOrder} />
+      {totalPages > lastPage && (
+        <p className="mb-2 text-sm text-amber-900">
+          This list shows the newest {(lastPage * PAGE_SIZE).toLocaleString("en-US")} orders. Use the full ID to find an older order.
+        </p>
+      )}
       <p className="text-sm text-neutral-500 mb-6">{total} orders total</p>
 
       {total === 0 ? (
@@ -193,6 +203,7 @@ export default async function AllOrdersPage({
                       <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                         <Link
                           href={`/admin/orders/${encodeURIComponent(order.id)}?orderPage=${safePage}`}
+                          prefetch={false}
                           className="group inline-flex items-center gap-1 py-1.5 font-medium text-[#2C1F1A] hover:underline text-xs whitespace-nowrap"
                         >
                           View
@@ -207,14 +218,25 @@ export default async function AllOrdersPage({
           </div>
 
           {/* Pagination */}
-          <div className="mt-4 flex flex-col items-center gap-3 text-sm text-neutral-500 sm:flex-row sm:justify-between">
+          <nav aria-label="Order pagination" className="mt-4 flex flex-col items-center gap-3 text-sm text-neutral-500 sm:flex-row sm:justify-between">
             <span className="text-center sm:text-left">
-              {total} order{total !== 1 ? "s" : ""} · Page {safePage} of {totalPages}
+              {total} order{total !== 1 ? "s" : ""} · Page {safePage} of {lastPage}
             </span>
+            {lastPage > 2 && (
+              <form action="/admin/orders" method="get" className="flex items-center gap-2">
+                <label htmlFor="order-page">Go to page</label>
+                <input
+                  id="order-page" name="page" type="number" min={1} max={lastPage} required
+                  className="w-20 rounded-lg border border-neutral-300 px-2 py-1 text-base sm:text-sm"
+                />
+                <button type="submit" className="btn btn-secondary btn-sm">Go</button>
+              </form>
+            )}
             <div className="flex gap-2">
               {safePage > 1 ? (
                 <Link
                   href={`?page=${safePage - 1}`}
+                  prefetch={false}
                   className="btn btn-secondary btn-sm"
                 >
                   Previous
@@ -224,9 +246,10 @@ export default async function AllOrdersPage({
                   Previous
                 </span>
               )}
-              {safePage < totalPages ? (
+              {safePage < lastPage ? (
                 <Link
                   href={`?page=${safePage + 1}`}
+                  prefetch={false}
                   className="btn btn-secondary btn-sm"
                 >
                   Next
@@ -237,7 +260,7 @@ export default async function AllOrdersPage({
                 </span>
               )}
             </div>
-          </div>
+          </nav>
         </>
       )}
     </div>

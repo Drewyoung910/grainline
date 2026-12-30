@@ -1,4 +1,5 @@
 // src/app/dashboard/sales/page.tsx
+import OrderIdLookup from "@/components/OrderIdLookup";
 import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
@@ -51,18 +52,21 @@ const PAGE_SIZE = 25;
 // URL value -> database tab. "All" is the bare path.
 const TAB_PARAMS: Record<string, Exclude<SellerOrderListGroup, "ALL">> = {
   "to-ship": "TO_SHIP",
+  hold: "ON_HOLD",
   sent: "SENT",
   done: "DONE",
 };
 const TAB_LABELS: Record<SellerOrderListGroup, string> = {
   ALL: "All",
   TO_SHIP: "To ship",
+  ON_HOLD: "On hold",
   SENT: "Sent",
   DONE: "Done",
 };
 const TAB_EMPTY: Record<SellerOrderListGroup, string> = {
   ALL: "No orders yet. Every shop starts at zero.",
   TO_SHIP: "Nothing to ship. Enjoy it while it lasts.",
+  ON_HOLD: "No orders on hold.",
   SENT: "Nothing on its way right now.",
   DONE: "No finished orders yet.",
 };
@@ -248,7 +252,7 @@ async function SalesContent({
           resetKey={`${group}:${page}`}
           size="sm"
           linkScroll={false}
-          options={(["ALL", "TO_SHIP", "SENT", "DONE"] as const).map((value) => ({
+          options={(["ALL", "TO_SHIP", "ON_HOLD", "SENT", "DONE"] as const).map((value) => ({
             value,
             href: salesHref(value),
             label: showCounts ? `${TAB_LABELS[value]} (${groupCounts[value]})` : TAB_LABELS[value],
@@ -260,6 +264,7 @@ async function SalesContent({
         </div>
       )}
 
+      {(groupCounts?.ALL ?? groupTotal) > 0 && <OrderIdLookup viewerId={me.id} sellerProfileId={seller.sellerProfileId} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">{TAB_EMPTY[group]}</div>
@@ -275,7 +280,7 @@ async function SalesContent({
               const orderTotal = orderTotalCents(o, { itemsSubtotalCents: mySubtotalCents });
               const status = o.fulfillmentStatus ?? "PENDING";
               const refundOutcome = refundOutcomes.get(o.id) ?? null;
-              const { paymentState, refundCents: refundAmountCents, refundHold, conflict } = orderRefundPresentation({
+              const { paymentState, refundCents: refundAmountCents, showRefundAmount, refundHold, conflict } = orderRefundPresentation({
                 paid: o.paidAt != null,
                 orderTotalCents: orderTotal,
                 currency: o.currency,
@@ -378,7 +383,7 @@ async function SalesContent({
                     )}
                   </ul>
 
-                  {!conflict && (refundAmountCents ?? 0) > 0 && (
+                  {showRefundAmount && (refundAmountCents ?? 0) > 0 && (
                     <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
                       <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
                         {refundProcessing ? paymentLabel : "Refund issued"}
