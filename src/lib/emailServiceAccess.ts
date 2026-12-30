@@ -431,12 +431,21 @@ export async function emailServiceOpsHealth(
 export async function cancelSellerBroadcastEmails(
   client: EmailServiceClient,
   broadcastId: string,
-): Promise<number> {
+): Promise<number | "delivery_pending" | "missing"> {
   const rows = await client.$queryRaw<Array<{ result: unknown }>>`
     SELECT public.grainline_email_outbox_cancel_seller_broadcast(
       ${broadcastId}::text
     )::integer AS result
+    -- Legacy zero does not establish that delivery is settled. Require the
+    -- same cancellation body as paired readiness in this statement.
+    FROM pg_catalog.pg_proc AS cancellation
+    WHERE cancellation.oid =
+      'public.grainline_email_outbox_cancel_seller_broadcast(text)'::pg_catalog.regprocedure
+      AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(cancellation.prosrc, 'UTF8')), 'hex')
+        = '0427afb517b9ecabbeb93059b4fc723da59384bfe0c5df374badcc1089645eb5'
   `;
+  if (rows.length === 1 && rows[0]?.result === -1) return "delivery_pending";
+  if (rows.length === 1 && rows[0]?.result === -2) return "missing";
   return scalarCount(rows, "Seller broadcast email cancellation authority");
 }
 

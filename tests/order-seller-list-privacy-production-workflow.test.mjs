@@ -177,9 +177,15 @@ describe("seller list privacy Production workflow", () => {
     assert.equal(none.env.REVIEWED_PENDING_MIGRATIONS, "");
     assert.deepEqual(final.env.REVIEWED_PENDING_MIGRATIONS.split(/,\s*/u), held);
 
-    const files = listMigrationArtifacts(process.cwd(), {
+    const withShop = listMigrationArtifacts(process.cwd(), {
       migrationRoot: process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || undefined,
     });
+    // Check the sole downstream shop source before replaying the sealed privacy proof.
+    assert.equal(withShop.length, 475);
+    assert.equal(withShop.at(-1).name, "20261230120000_correct_shop_update_removal");
+    assert.equal(withShop.at(-1).checksum, "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");
+    assert.throws(() => verifyStockSources(withShop));
+    const files = withShop.slice(0, -1);
     assert.equal(files.length, 474);
     assert.equal(sha256(files.map(f => f.name + " " + f.checksum + "\n").join("")), manifest);
     assert.equal(files.at(-2).name, target);

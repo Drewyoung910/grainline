@@ -12,6 +12,11 @@ export const HELD = Object.freeze([
 ]);
 export const MANIFEST = "a738c41ed3f9f98093c64c1a7ea5ed2763dc47094ab2ddd088f657eff8064888";
 
+// Both releases read every attempt. They have separate, fixed entry points so
+// the original Case command can never select the later shop inventory.
+export const SHOP_TARGET = "20261230120000_correct_shop_update_removal";
+export const SHOP_MANIFEST = "0cca35855705c5ce695ea35b2e7493e28634e120cefc3b30da52573b1378139e";
+
 const timeline = "20261222010000_prepare_admin_seller_timeline";
 const activity = "20261222020000_prepare_admin_marketplace_activity";
 const stock = "20261228010000_correct_catalog_in_stock_availability";
@@ -27,29 +32,52 @@ const rollbackChecksums = new Map([
   ["20261002160000_add_user_email_suppression_key_index", "a28a86aeec3084e4a41341d415fd1fd98446d32939f0fe55d0e53d5e27d8dece"],
 ]);
 
-function verifySources(sources) {
-  assert.equal(sources.size, 474, "Case source count changed");
+function verifySources(sources, target) {
+  const shop = target === SHOP_TARGET;
+  const label = shop ? "Shop" : "Case";
+  assert.equal(sources.size, shop ? 475 : 474, label + " source count changed");
   assert.equal(sha256(Array.from(sources, ([name, hash]) => name + " " + hash + "\n").join("")),
-    MANIFEST, "Case source inventory changed");
+    shop ? SHOP_MANIFEST : MANIFEST, label + " source inventory changed");
 }
 
-export function caseSources(root = process.cwd()) {
-  const dir = join(root, "prisma", "migrations");
+export const caseSources = (root = process.cwd()) => releaseSources(root, TARGET);
+export const shopSources = (root = process.cwd()) => releaseSources(root, SHOP_TARGET);
+
+function artifacts(root, dir) {
+  assert.ok(lstatSync(dir).isDirectory(), "Expected a migration directory");
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === "migration_lock.toml" && entry.isFile()) continue;
     assert.ok(entry.isDirectory() && lstatSync(join(dir, entry.name, "migration.sql")).isFile(),
-      "Unexpected Case migration entry");
+      "Unexpected release migration entry");
   }
-  const sources = new Map(listMigrationArtifacts(root).map(({ name, checksum }) => [name, checksum]));
-  verifySources(sources);
+  return listMigrationArtifacts(root, { migrationRoot: dir }).map(({ name, checksum }) => [name, checksum]);
+}
+
+function releaseSources(root, target) {
+  const sources = new Map(artifacts(root, join(root, "prisma", "migrations")));
+  verifySources(sources, target);
   return sources;
+}
+
+// Rebuild the complete reviewed manifest before making the shop SQL available.
+// A partially restored hold or changed predecessor must stop the release here.
+export function assertStagedShopSources(root, holding) {
+  const held = artifacts(root, holding);
+  assert.deepEqual(held.map(([name]) => name), [...HELD, SHOP_TARGET]);
+  const installed = artifacts(root, join(root, "prisma", "migrations"));
+  assert.equal(installed.length, 471);
+  const all = [...installed, ...held].sort(([a], [b]) => a.localeCompare(b, "en"));
+  verifySources(new Map(all), SHOP_TARGET);
 }
 
 // Caller owns the read-only transaction. Preserve PostgreSQL microseconds without
 // relying on JS Date precision or the order in which the driver returns rows.
-export async function readCaseLedger(client, sources) {
+export const readCaseLedger = (client, sources) => readLedger(client, sources, TARGET);
+export const readShopLedger = (client, sources) => readLedger(client, sources, SHOP_TARGET);
+
+async function readLedger(client, sources, target) {
   const inventory = new Map(sources);
-  verifySources(inventory);
+  verifySources(inventory, target);
   const { rows } = await client.query(`
     SELECT id, migration_name, checksum, finished_at, rolled_back_at, applied_steps_count,
            (EXTRACT(EPOCH FROM started_at) * 1000000)::bigint::text AS started_us,
@@ -64,7 +92,7 @@ export async function readCaseLedger(client, sources) {
     const name = row.migration_name;
     const historical = row.rolled_back_at !== null && rollbackChecksums.has(name);
     if (!historical) {
-      assert.ok(inventory.has(name) && !HELD.includes(name), "Unknown or held Case peer");
+      assert.ok(inventory.has(name) && !HELD.includes(name), "Unknown or held release peer");
       assert.ok(!applied.has(name), "Multiple attempts require separate recovery review");
     }
     assert.ok(typeof row.id === "string" && row.id.length > 0 && !ids.has(row.id), "Invalid ledger ID");
@@ -79,7 +107,7 @@ export async function readCaseLedger(client, sources) {
       assert.equal(row.finished_us, null);
       assert.ok(row.rolled_back_at instanceof Date && Number.isFinite(row.rolled_back_at.getTime()));
       assert.match(row.rolled_back_us, /^[0-9]+$/u);
-      assert.ok(BigInt(row.started_us) <= BigInt(row.rolled_back_us), "Invalid Case rollback interval");
+      assert.ok(BigInt(row.started_us) <= BigInt(row.rolled_back_us), "Invalid release rollback interval");
       rollbacks.set(name, row);
       continue;
     }
@@ -88,29 +116,32 @@ export async function readCaseLedger(client, sources) {
     assertReviewedPeerMigrationLedger({ migrationName: name, repositoryChecksum: inventory.get(name), rows: [row] });
     assert.equal(row.rolled_back_us, null);
     assert.match(row.finished_us, /^[0-9]+$/u);
-    assert.ok(BigInt(row.started_us) <= BigInt(row.finished_us), "Invalid Case ledger interval");
+    assert.ok(BigInt(row.started_us) <= BigInt(row.finished_us), "Invalid release ledger interval");
     applied.set(name, row);
   }
 
-  const done = applied.has(TARGET);
-  assert.equal(applied.size, done ? 471 : 470, "Incomplete Case ledger");
+  const shop = target === SHOP_TARGET;
+  const done = applied.has(target);
+  const expectedPeers = shop ? 471 : 470;
+  assert.equal(applied.size, expectedPeers + Number(done), "Incomplete release ledger");
   // The approved sequence differs from directory order, including stock before 030.
   const tail = [timeline, activity, stock, privacy];
-  if (done) tail.push(TARGET);
+  if (shop) tail.push(TARGET);
+  if (done) tail.push(target);
   let previous;
   for (const name of tail) {
     const row = applied.get(name);
     assert.equal(row.applied_steps_count, 1);
-    if (previous) assert.ok(BigInt(previous.finished_us) < BigInt(row.started_us), "Case release order changed");
+    if (previous) assert.ok(BigInt(previous.finished_us) < BigInt(row.started_us), "Database release order changed");
     previous = row;
   }
 
   const peers = [];
   for (const name of rollbackChecksums.keys()) {
     const row = rollbacks.get(name);
-    assert.ok(row, "Missing reviewed Case rollback");
+    assert.ok(row, "Missing reviewed release rollback");
     const ended = BigInt(row.rolled_back_us);
-    assert.ok(ended < BigInt(applied.get(stock).started_us), "Case rollback must precede stock");
+    assert.ok(ended < BigInt(applied.get(stock).started_us), "Release rollback must precede stock");
     if (name !== listingAlias) {
       assert.ok(ended <= BigInt(applied.get(name).started_us), "Rollback must precede corrected peer");
     }
@@ -120,14 +151,17 @@ export async function readCaseLedger(client, sources) {
   for (const name of inventory.keys()) {
     if (HELD.includes(name)) continue;
     const row = applied.get(name);
-    if (!row) continue; // Only Case can be pending.
+    if (!row) {
+      assert.equal(name, target, "Missing release predecessor");
+      continue;
+    }
     const record = [row.id, name, row.checksum, row.started_us, row.finished_us,
       row.applied_steps_count, row.finished_at !== null, row.rolled_back_at];
-    if (name === TARGET) {
+    if (name === target) {
       targetHistory = sha256(JSON.stringify(record));
       continue;
     }
-    if (name !== stock && name !== privacy) {
+    if (name !== stock && name !== privacy && name !== TARGET) {
       assert.ok(BigInt(row.finished_us) < BigInt(applied.get(stock).started_us), "Peer not complete before stock");
     }
     peers.push(record);

@@ -24,18 +24,23 @@ import {
 import { cancelSellerBroadcastEmails } from "@/lib/emailServiceAccess";
 import { ChevronRight } from "@/components/icons";
 
-async function deleteBroadcast(formData: FormData) {
+async function deleteBroadcast(_previous: string | null, formData: FormData): Promise<string | null> {
   "use server";
   const { userId } = await auth();
   if (!userId) redirect("/sign-in");
   const { success } = await safeRateLimit(adminActionRatelimit, userId);
-  if (!success) return;
+  if (!success) return "Too many requests. Please try again in a moment.";
   const user = await requireAdminPageAccess();
   if (!user) redirect("/admin/broadcasts");
 
   const id = String(formData.get("id") ?? "");
   if (id) {
-    const deletedSellerProfileId = await withDbUserContext(user.id, async (tx) => {
+    const result = await withDbUserContext(user.id, async (tx) => {
+      // The mail operation locks the maker and update before any removal.
+      // Its two refusal outcomes perform no writes.
+      const cancellation = await cancelSellerBroadcastEmails(tx, id);
+      if (cancellation === "delivery_pending") return { pending: true } as const;
+      if (cancellation === "missing") return null;
       const broadcast = await tx.sellerBroadcast.findUnique({
         where: { id },
         select: {
@@ -44,11 +49,7 @@ async function deleteBroadcast(formData: FormData) {
           recipientCount: true,
         },
       });
-      if (!broadcast) return null;
-      const deleted = await tx.sellerBroadcast.deleteMany({ where: { id } });
-      if (deleted.count !== 1) return null;
-      await deleteSellerBroadcastNotificationServiceRows(tx, broadcast.id);
-      await cancelSellerBroadcastEmails(tx, broadcast.id);
+      if (!broadcast) throw new Error("Shop update changed before removal");
       await logAdminActionOrThrow({
         client: tx,
         adminId: user.id,
@@ -60,8 +61,15 @@ async function deleteBroadcast(formData: FormData) {
           recipientCount: broadcast.recipientCount,
         },
       });
-      return broadcast.sellerProfileId;
+      const deleted = await tx.sellerBroadcast.deleteMany({ where: { id } });
+      if (deleted.count !== 1) throw new Error("Shop update changed during removal");
+      await deleteSellerBroadcastNotificationServiceRows(tx, broadcast.id);
+      return { pending: false, sellerId: broadcast.sellerProfileId } as const;
     });
+    if (result?.pending) {
+      return "Email delivery is still unresolved. The update is unchanged. Try again later.";
+    }
+    const deletedSellerProfileId = result?.sellerId;
     // A removed broadcast should not cost the maker their weekly send. The
     // database 7-day check on their latest remaining broadcast still applies.
     if (deletedSellerProfileId) {
@@ -73,6 +81,7 @@ async function deleteBroadcast(formData: FormData) {
     }
   }
   revalidatePath("/admin/broadcasts");
+  return null;
 }
 
 export default async function AdminBroadcastsPage({
@@ -166,7 +175,7 @@ export default async function AdminBroadcastsPage({
         </div>
       ) : (
         <div className="space-y-3">
-          {broadcasts.map((b) => {
+          {broadcasts.map((b, index) => {
             const sellerTarget = sellerTargetByBroadcastId.get(b.id);
             // A missing maker or a deleted maker account has no public shop page,
             // so the name renders as text instead of a "#" or 404 link.
@@ -220,7 +229,11 @@ export default async function AdminBroadcastsPage({
                       />
                     )}
                   </div>
-                  <DeleteBroadcastButton id={b.id} action={deleteBroadcast} />
+                  <DeleteBroadcastButton
+                    id={b.id}
+                    deleteLabel={`Delete broadcast from ${sellerTarget?.sellerDisplayName.trim() || "Unknown maker"}, result ${(page - 1) * pageSize + index + 1}`}
+                    action={deleteBroadcast}
+                  />
                 </div>
               </div>
             );

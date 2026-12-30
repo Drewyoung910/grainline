@@ -232,11 +232,12 @@ describe("admin server action guardrails", () => {
 
     assert.match(broadcasts, /tx\.sellerBroadcast\.findUnique/);
     assert.match(broadcasts, /tx\.sellerBroadcast\.deleteMany\(\{ where: \{ id \} \}\)/);
-    assert.match(broadcasts, /if \(deleted\.count !== 1\) return/);
+    assert.match(broadcasts, /if \(cancellation === "missing"\) return null/);
+    assert.match(broadcasts, /if \(deleted\.count !== 1\) throw/);
     assert.doesNotMatch(broadcasts, /sellerBroadcast\.delete\(\{/);
     assert.match(broadcasts, /deleteSellerBroadcastNotificationServiceRows\(tx, broadcast\.id\)/);
     assert.doesNotMatch(broadcasts, /tx\.notification\.|sourceType: null|sourceId: null/);
-    assert.match(broadcasts, /cancelSellerBroadcastEmails\(tx, broadcast\.id\)/);
+    assert.match(broadcasts, /cancelSellerBroadcastEmails\(tx, id\)/);
     assert.doesNotMatch(broadcasts, /tx\.emailOutbox\./);
     assert.match(emailServiceAccess, /public\.grainline_email_outbox_cancel_seller_broadcast/);
   });

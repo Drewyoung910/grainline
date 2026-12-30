@@ -109,11 +109,30 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
   return Object.freeze([...latestByRoleAndIdentity.values()]);
 }
 
-export const PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS = Object.freeze(
-  privateTableRuntimeReadinessFunctionsForSelections(
+// The shop removal app requires both corrections together. Keep the original
+// preparation and activation catalogs exact for their historical inspections.
+function shopRemovalReadiness() {
+  const entries = [...privateTableRuntimeReadinessFunctionsForSelections(
     PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS,
-  ),
-);
+  )];
+  const audit = "grainline_admin_audit_append(text, text, text, text, text, jsonb)";
+  const cancel = "grainline_email_outbox_cancel_seller_broadcast(text)";
+  const index = entries.findIndex((entry) => entry.identity === audit);
+  if (
+    entries[index]?.executeRole !== "runtime"
+    || entries[index].sourceSha256 !== "fa6a7a107def4c7bb173b3fa82b7aa8c81fb201160e56886af1774f52d0ed5f5"
+    || entries.some((entry) => entry.identity === cancel)
+  ) throw new Error("shop removal runtime predecessor drifted");
+  const required = (identity, sourceSha256) => Object.freeze({
+    identity, executeRole: "runtime", sourceSha256,
+    sourceSha256s: Object.freeze([sourceSha256]),
+  });
+  entries[index] = required(audit, "980d7fdc34d77223fbbb901278cf5ee76f67171e2636607a82843b6e0a8c9615");
+  entries.push(required(cancel, "0427afb517b9ecabbeb93059b4fc723da59384bfe0c5df374badcc1089645eb5"));
+  return Object.freeze(entries);
+}
+
+export const PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS = shopRemovalReadiness();
 
 const stopped = () => new Error(
   "private-table runtime readiness gate stopped; preparation is absent or authority drifted",

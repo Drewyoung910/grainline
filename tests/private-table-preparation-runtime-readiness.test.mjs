@@ -64,6 +64,16 @@ const catalogCorrection = readFileSync(
   "utf8",
 );
 sourceByIdentity.set(catalogIdentity, functionSourceFromMigration(catalogCorrection, catalogName));
+const shopActions = [
+  "grainline_admin_audit_append(text, text, text, text, text, jsonb)",
+  "grainline_email_outbox_cancel_seller_broadcast(text)",
+];
+const shopSql = (name) => readFileSync(
+  "docs/rls-drafts/shop-update-removal/" + name + ".sql", "utf8",
+);
+for (const identity of shopActions) {
+  sourceByIdentity.set(identity, functionSourceFromMigration(shopSql("migration"), identity.split("(")[0]));
+}
 const adminAuditActivation = verifyPrivateTableRlsActivationSource(
   "admin_audit_log_v1",
   process.cwd(),
@@ -286,5 +296,28 @@ test("the corrected catalog build refuses a predecessor or any changed body", ()
       collectPrivateTableRuntimeReadinessIssues(rows, expected, role),
       [`${catalogIdentity} body drifted`],
     );
+  }
+});
+
+test("shop removal requires both corrected functions and runtime execution", () => {
+  const role = "grainline_app_runtime";
+  const expected = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter(
+    (entry) => shopActions.includes(entry.identity) && entry.executeRole === "runtime",
+  );
+  assert.equal(expected.length, 2);
+  const rows = readyRows(expected, role);
+  const issues = (values) => collectPrivateTableRuntimeReadinessIssues(values, expected, role);
+  assert.deepEqual(issues(rows), []);
+  for (const identity of shopActions) {
+    const change = (override) => rows.map((row) => (
+      row.function_identity === identity ? { ...row, ...override } : row
+    ));
+    const old = functionSourceFromMigration(shopSql("rollback"), identity.split("(")[0]);
+    for (const source of [old, sourceByIdentity.get(identity) + " "]) {
+      assert.deepEqual(issues(change({ source })), [`${identity} body drifted`]);
+    }
+    assert.deepEqual(issues(change({ function_execute: false })), [
+      `${identity} is absent or not executable`,
+    ]);
   }
 });

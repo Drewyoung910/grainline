@@ -6044,7 +6044,13 @@ describe("database grant inventory guardrails", () => {
     );
     const end = workflow.indexOf("- name: Production build", start);
     assert.ok(start >= 0 && end > start);
-    const stagedProof = workflow.slice(start, end);
+    const shopStep = workflow.indexOf(
+      "- name: Apply and verify shop update removal after Clerk lifecycle proof",
+      start,
+    );
+    assert.ok(shopStep > start && shopStep < end,
+      "apply the shop update correction after the historical rebuild and before the build");
+    const stagedProof = workflow.slice(start, shopStep);
     const auditMatches = stagedProof.match(/npm run audit:db-grants/g) ?? [];
     assert.equal(auditMatches.length, 11);
     const combinedStaffStageMatches = stagedProof.match(
@@ -6202,6 +6208,30 @@ describe("database grant inventory guardrails", () => {
       && applyUserClerkLifecycle < staffConvergence
       && staffConvergence < finalAudit,
     );
+    const clerkProof = stagedProof.indexOf(
+      "node --test tests/user-clerk-lifecycle-sync-postgres.test.mjs",
+    );
+    assert.ok(finalAudit < clerkProof);
+    const migration = "prisma/migrations/20261230120000_correct_shop_update_removal";
+    const held = '"$RUNNER_TEMP/shop-update-removal-final"';
+    const normalized = stagedProof.replace(/\\\n\s*/g, "");
+    const hold = normalized.indexOf(`mv ${migration} ${held}`);
+    const rebuild = normalized.indexOf("node tools/database-full-chain/apply-ci-chain.mjs");
+    assert.ok(hold >= 0 && hold < rebuild, "isolate the successor before rebuilding predecessors");
+    assert.equal(normalized.split(held).length, 2, "leave it held through the Clerk proof");
+
+    const successor = workflow.slice(shopStep, end).replace(/\\\n\s*/g, "");
+    const restore = successor.indexOf(`mv ${held} ${migration}`);
+    const checksum = successor.indexOf(
+      "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb",
+    );
+    const deploy = successor.indexOf("npx prisma migrate deploy");
+    const status = successor.indexOf("npx prisma migrate status");
+    const audit = successor.indexOf("npm run audit:db-grants");
+    assert.ok(restore >= 0 && restore < checksum && checksum < deploy);
+    assert.ok(deploy < status && status < audit);
+    assert.equal(successor.match(/npm run audit:db-grants/g)?.length, 1);
+    assert.match(successor.slice(audit), /--staff-read-stage=order-user-combined/);
   });
 
   it("formats one sanitized parseable SavedSearch catalog evidence line", () => {
