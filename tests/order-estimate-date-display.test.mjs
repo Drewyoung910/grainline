@@ -616,6 +616,47 @@ test("buyer print date matches the viewer’s local order day across UTC midnigh
   }
 });
 
+test("a buyer keeps a paid receipt unless a pre-event refund claim needs review", async () => {
+  const sale = order({
+    sellerRefundAmountCents: null, reviewNeeded: false,
+    fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+  });
+  const clean = await detail("buyer", sale);
+  assert.ok(clean.print);
+  for (const sellerRefundState of ["PROCESSING", "AMBIGUOUS"]) {
+    const review = { currency: "usd", status: null, amountCents: null, evidence: "REVIEW", observedSavedCents: null };
+    const held = await detail("buyer", { ...sale, sellerRefundState }, undefined, review);
+    assert.match(held.html, /Refund needs review/);
+    assert.match(held.html, /On hold/);
+    assert.doesNotMatch(held.html, /Refund issued|Fully refunded|Net total/);
+    assert.equal(held.print, undefined);
+  }
+});
+
+test("a buyer sees the first pending refund with or without a Case and no prior amount", async () => {
+  const sale = order({
+    sellerRefundState: "NONE", sellerRefundAmountCents: null, reviewNeeded: false,
+    fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+    itemsSubtotalCents: 1000, shippingAmountCents: 100, taxAmountCents: 50,
+  });
+  sale.items[0].priceCents = 500;
+  sale.items[0].quantity = 2;
+  const pending = { currency: "usd", status: "pending", amountCents: 300, evidence: "PENDING", observedSavedCents: null };
+  for (const thread of [null, { id: "case", status: "OPEN", reason: "OTHER", refundAmountCents: null }]) {
+    const view = await detail("buyer", sale, undefined, pending, thread);
+    const text = view.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(text, /Refund processing/);
+    assert.match(text, /On hold/);
+    assert.match(text, /Refund pending \$3\.00 Total \$11\.50/);
+    assert.doesNotMatch(text, /Refund needs review|Refund issued|Net total|\$8\.50/);
+    assert.equal(view.print, undefined);
+  }
+  const changed = await detail("buyer", sale, undefined, { ...pending, observedSavedCents: 300 });
+  assert.match(changed.html, /Refund needs review/);
+  assert.doesNotMatch(changed.html, /\$3\.00|Refund issued/);
+  assert.equal(changed.print, undefined);
+});
+
 test("buyer print explains confirmed refunds separately from unconfirmed refunds", async () => {
   for (const [delta, outcome, reason] of [
     ...[100, 5500].map(amount => [{ sellerRefundState: "RECORDED", sellerRefundAmountCents: amount }, null, "because this order has a refund"]),
@@ -1977,6 +2018,34 @@ test("Sales keeps the destination visible without instructing shipment while a r
     assert.match(html, />Shipping address<.*Fixture street/);
     assert.doesNotMatch(html, />Ship to<|Get label rates|Enter tracking manually|Fulfillment actions|Ship by /);
     if (!changes.sellerRefundAmountCents) assert.doesNotMatch(html, /Fully refunded|Partially refunded/);
+  }
+});
+
+test("a maker sees the pending refund amount without releasing the order or reprinting postage", async () => {
+  const sale = order({
+    sellerRefundAmountCents: null, reviewNeeded: false,
+    fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+  });
+  const pending = { currency: "usd", status: "pending", amountCents: 300, evidence: "PENDING", observedSavedCents: null };
+  const { html } = await detail("seller", sale, null, pending);
+  const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(text, /Refund processing \$3\.00/);
+  assert.match(text, /On hold/);
+  assert.doesNotMatch(text, /Refund needs review|Refund issued|Refund in full|Try the refund again|Fulfillment actions|Get label rates|Enter tracking manually/);
+
+  const dispatched = order({ labelStatus: "PURCHASED", labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture" });
+  const shipped = await detail("seller", dispatched, null, pending);
+  assert.match(shipped.html, /tracking-fixture/);
+  assert.doesNotMatch(shipped.html, /Download Label|api\/orders\/order-fixture\/label|Enter tracking manually/);
+
+  for (const outcome of [
+    { ...pending, observedSavedCents: 300 },
+    { ...pending, evidence: "REVIEW", status: null, amountCents: null },
+  ]) {
+    const held = await detail("seller", sale, null, outcome);
+    assert.match(held.html, /Refund needs review/);
+    assert.match(held.html, /On hold/);
+    assert.doesNotMatch(held.html, /\$3\.00|Refund issued|Try the refund again|Fulfillment actions/);
   }
 });
 
