@@ -156,6 +156,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mv prisma/migrations/20261230130000_separate_provider_deletion_requests "$RUNNER_TEMP/support-provider-deletion"
           mv prisma/migrations/20261230123000_prepare_order_refund_history_readers "$RUNNER_TEMP/order-refund-history"
           echo "ORDER_REFUND_HISTORY_MIGRATION_PATH=$RUNNER_TEMP/order-refund-history/migration.sql" >> "$GITHUB_ENV"
           mv prisma/migrations/20261230120000_correct_shop_update_removal \
@@ -7415,6 +7416,8 @@ jobs:
           mv "$RUNNER_TEMP/order-refund-history" prisma/migrations/20261230123000_prepare_order_refund_history_readers
           cmp "$RUNNER_TEMP/database-full-chain-source/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql" prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql
           echo "ORDER_REFUND_HISTORY_MIGRATION_PATH=" >> "$GITHUB_ENV"
+          mv "$RUNNER_TEMP/support-provider-deletion" prisma/migrations/20261230130000_separate_provider_deletion_requests
+          cmp "$RUNNER_TEMP/database-full-chain-source/migrations/20261230130000_separate_provider_deletion_requests/migration.sql" prisma/migrations/20261230130000_separate_provider_deletion_requests/migration.sql
       - name: Restore catalog stock correction after historical release guards
         shell: bash
         run: |
@@ -7636,6 +7639,7 @@ jobs:
           mv \
             "prisma/migrations/$direct_message_email_outbox_migration" \
             "$holding/migrations/$direct_message_email_outbox_migration"
+          mv prisma/migrations/20261230130000_separate_provider_deletion_requests "$RUNNER_TEMP/support-provider-deletion-final"
           mv prisma/migrations/20261230123000_prepare_order_refund_history_readers "$RUNNER_TEMP/order-refund-history-final"
           # Shop removal requires the restored email and AdminAuditLog routines.
           mv prisma/migrations/20261230120000_correct_shop_update_removal \
@@ -7927,6 +7931,20 @@ jobs:
           set -euo pipefail
           mv "$RUNNER_TEMP/order-refund-history-final" prisma/migrations/20261230123000_prepare_order_refund_history_readers
           echo "8e4259365df668b2597974886aa917512867798790db047e58cf6144456e7dde  prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql" | sha256sum --check -
+          npx prisma migrate deploy
+          npx prisma migrate status
+          GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
+            RUNTIME_DB_ROLE=grainline_app_runtime \
+            MIGRATION_DB_ROLE=ci \
+            npm run audit:db-grants -- \
+              --allow-loopback-ci \
+              --staff-read-stage=order-user-combined
+      - name: Verify provider deletion separation after refund readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/support-provider-deletion-final" prisma/migrations/20261230130000_separate_provider_deletion_requests
+          echo "031401e7d445eaae448f6755ccab15e34be47e089754080e0a3a91b00d88b3ac  prisma/migrations/20261230130000_separate_provider_deletion_requests/migration.sql" | sha256sum --check -
           npx prisma migrate deploy
           npx prisma migrate status
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
