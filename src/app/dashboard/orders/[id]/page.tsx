@@ -426,7 +426,7 @@ export default async function BuyerOrderDetailPage({
               : "Check the order details below for updates."
         ) : (
           <>
-            {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> On its way. It&apos;s the carrier&apos;s turn now.</span>}
+            {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> Marked as shipped. A carrier scan may take time to appear.</span>}
             {status === "DELIVERED" && "Delivered. Go see it in person."}
             {status === "READY_FOR_PICKUP" && (messageHref && !pickupUnconfirmed
               ? "Ready for pickup. Message the maker to set a time."
@@ -715,7 +715,7 @@ export default async function BuyerOrderDetailPage({
           })()}
           {order.shippedAt && (
             <div className="mt-2 text-neutral-700">
-              <span className="font-medium">Shipped on:</span>{" "}
+              <span className="font-medium">Marked as shipped on:</span>{" "}
               <LocalDate date={order.shippedAt} />
             </div>
           )}
@@ -723,17 +723,10 @@ export default async function BuyerOrderDetailPage({
             <div className="mt-2 font-medium text-green-700">Delivered</div>
           ) : order.estimatedDeliveryDate && !fulfillmentStopped ? (
             status === "SHIPPED" ? (
-              estimateHasPassed ? (
-                <div className="mt-2 text-blue-700">
-                  <span className="font-medium">In transit.</span> Original estimate:{" "}
-                  <LocalDate date={order.estimatedDeliveryDate} dateOnly />
-                </div>
-              ) : (
-                <div className="mt-2 text-blue-700">
-                  <span className="font-medium">In transit.</span> Estimated delivery:{" "}
-                  <LocalDate date={order.estimatedDeliveryDate} />
-                </div>
-              )
+              <div className="mt-2 text-blue-700">
+                {estimateHasPassed ? "Original estimate: " : "Estimated delivery: "}
+                <LocalDate date={order.estimatedDeliveryDate} dateOnly={estimateHasPassed} />
+              </div>
             ) : (
               <div className="mt-2 text-neutral-600">
                 <span className="font-medium">{estimateHasPassed ? "Original estimate:" : "Estimated delivery:"}</span>{" "}

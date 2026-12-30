@@ -580,7 +580,7 @@ describe("order timeline processing window wording (#1257)", () => {
 
   for (const [method, status, first, last] of [
     ["SHIPPING", "PENDING", "Awaiting shipment", "Delivery to follow"],
-    ["SHIPPING", "SHIPPED", "Shipped", "Awaiting delivery"],
+    ["SHIPPING", "SHIPPED", "Shipped", "Awaiting delivery No tracking number is available."],
     ["SHIPPING", "DELIVERED", "Shipped", "Delivered"],
     ["PICKUP", "PENDING", "Awaiting pickup notice", "Pickup to follow"],
     ["PICKUP", "READY_FOR_PICKUP", "Ready for pickup", "Awaiting pickup"],

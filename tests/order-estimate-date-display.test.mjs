@@ -885,7 +885,7 @@ for (const kind of ["buyer", "seller"]) {
     assert.doesNotMatch(result.timelineHtml, /Estimated delivery:/);
     assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
     assert.match(result.html, kind === "buyer"
-      ? /In transit\.<\/span> Original estimate: <time [^>]+>Nov 10, 2026<\/time>/
+      ? /Marked as shipped on:.*Original estimate: <time [^>]+>Nov 10, 2026<\/time>/
       : /Original estimate:/);
     assert.doesNotMatch(result.html, /original estimate.*has passed/i);
   });
@@ -1036,6 +1036,53 @@ test("the carrier hint requires an unambiguous shipment still in transit", async
     assert.doesNotMatch(html, /building access instructions/, JSON.stringify(change));
   }
 });
+
+for (const kind of ["buyer", "seller"]) {
+  test(`${kind} shipment evidence keeps checkout and Case dates when a label is created early`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+    const early = order({ reviewNeeded: false, shippedAt: new Date("2026-11-03T12:00:00Z") });
+    if (kind === "seller") {
+      early.processingDeadline = new Date("2026-11-06T12:00:00Z");
+      early.labelStatus = "PURCHASED";
+      early.labelPurchasedAt = early.shippedAt;
+      early.labelTrackingNumber = early.trackingNumber;
+      early.labelCarrier = early.trackingCarrier;
+    }
+    const { html, timelineHtml } = await detail(kind, early);
+    assert.match(timelineHtml, /Estimated delivery: <time dateTime="2026-11-10T12:00:00.000Z"/);
+    assert.match(html, /Marked as shipped\. A carrier scan may take time to appear\./);
+    assert.doesNotMatch(html, /In transit|On its way|carrier.s problem|carrier&#x27;s problem|could arrive by/);
+    assert.match(timelineHtml, /tracknum=tracking-fixture/);
+    if (kind === "buyer") {
+      assert.match(html, /estimated delivery date of .*<time dateTime="2026-11-10T12:00:00.000Z"/);
+      assert.doesNotMatch(html, /Open case fixture/);
+    }
+  });
+
+  test(`${kind} shipment evidence never implies a carrier scan or delivery from a closed Case`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+    const missing = await detail(kind, order({ trackingNumber: null, trackingCarrier: null }));
+    assert.match(missing.html, /No tracking number is available/);
+    assert.doesNotMatch(missing.html, /Track package|In transit|On its way|carrier.s problem/);
+    for (const status of ["OPEN", "CLOSED"]) {
+      const thread = { id: "case", reason: "NOT_RECEIVED", status, resolution: null };
+      const { html, timelineHtml } = await detail(kind, order(), null, null, thread);
+      assert.match(html, /tracknum=tracking-fixture/);
+      assert.match(timelineHtml, /Awaiting delivery/);
+      assert.match(timelineHtml, /Original estimate:/);
+      assert.doesNotMatch(html, /In transit|On its way|carrier.s problem|>Delivered<|could arrive by|Open case fixture/);
+      if (status === "OPEN") assert.match(html, /This order has an open case/);
+      if (kind === "buyer") assert.match(html, /Item not received/);
+    }
+  });
+
+  test(`${kind} shipment evidence hides unrelated tracking on a pickup`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+    const { html } = await detail(kind, order({ fulfillmentMethod: "PICKUP", fulfillmentStatus: "READY_FOR_PICKUP", shippedAt: null }));
+    assert.match(html, /Ready for pickup/);
+    assert.doesNotMatch(html, /Track package|tracking-fixture|could arrive by|Awaiting delivery/);
+  });
+}
 
 test("buyer late shipment help points to the existing Case, label or closed-window guidance", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
@@ -1960,7 +2007,7 @@ for (const [day, visible] of [["2026-12-30", "Dec 30, 2026"], ["2026-07-10", "Ju
           assert.equal((html.match(/id="order-help"/g) ?? []).length, 1);
           assert.match(html, /Open case fixture/);
         } else {
-          assert.match(html, /In transit.*Original estimate: <time/);
+          assert.match(html, /Marked as shipped.*Original estimate: <time/);
           assert.match(html, /tracknum=tracking-fixture/);
           assert.doesNotMatch(html, /href="#order-help"/);
         }

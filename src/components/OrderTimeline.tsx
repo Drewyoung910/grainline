@@ -189,7 +189,9 @@ function buildSteps(props: Props): Step[] {
 
 export default function OrderTimeline(props: Props) {
   const steps = buildSteps(props);
-  const { trackingNumber, trackingCarrier } = props;
+  const { trackingCarrier } = props;
+  const isShipping = props.fulfillmentMethod === "SHIPPING";
+  const trackingNumber = isShipping ? props.trackingNumber?.trim() : null;
 
   const trackUrl =
     trackingNumber ? carrierTrackingUrl(trackingCarrier, trackingNumber) : null;
@@ -267,6 +269,10 @@ export default function OrderTimeline(props: Props) {
           );
         })}
       </div>
+
+      {isShipping && props.fulfillmentStatus === "SHIPPED" && !props.deliveredAt && !trackingNumber && (
+        <p className="mt-3 text-sm text-neutral-600">No tracking number is available.</p>
+      )}
 
       {/* Track package button */}
       {trackingNumber && trackUrl && (
