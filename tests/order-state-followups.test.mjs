@@ -248,7 +248,8 @@ describe("order-state audit follow-up guardrails", () => {
     assert.match(panel, /Partial refunds cannot exceed the order total/);
     assert.match(panel, /try \{/);
     assert.match(panel, /await res\.text\(\)/);
-    assert.match(panel, /Network error\. Check your connection and try again\./);
+    assert.match(panel, /Check the order and Case status before trying again\./);
+    assert.match(panel, /catch \{\s*setError\(unconfirmed\)/);
     assert.match(panel, /finally \{/);
   });
 });

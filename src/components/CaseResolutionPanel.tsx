@@ -8,6 +8,7 @@ import { formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 
 export default function CaseResolutionPanel({
   caseId,
+  orderId,
   queueHref,
   currency,
   orderTotalCents,
@@ -15,6 +16,7 @@ export default function CaseResolutionPanel({
   canRestoreStock = false,
 }: {
   caseId: string;
+  orderId: string;
   queueHref: StaffReviewHref;
   currency: string;
   orderTotalCents: number;
@@ -57,6 +59,9 @@ export default function CaseResolutionPanel({
 
     setLoading(true);
     setError(null);
+    const unconfirmed = resolution === "DISMISSED"
+      ? "We couldn’t confirm the dismissal. Check the Case status before trying again."
+      : "We couldn’t confirm the refund. Check the order and Case status before trying again.";
     try {
       const body: Record<string, unknown> = { resolution };
       if (refundAmountCents != null) body.refundAmountCents = refundAmountCents;
@@ -67,19 +72,24 @@ export default function CaseResolutionPanel({
         body: JSON.stringify(body),
       });
       const text = await res.text();
-      let data: { error?: string } = {};
-      try {
-        data = text ? JSON.parse(text) : {};
-      } catch {
-        data = {};
-      }
+      const result = JSON.parse(text);
       if (!res.ok) {
-        setError(data.error ?? "Failed to resolve case");
+        const message = result?.error;
+        setError(typeof message === "string" && message.trim() && message !== "Server error"
+          ? message
+          : unconfirmed);
+        return;
+      }
+      if (
+        res.status !== 200 || result?.ok !== true || result.caseId !== caseId
+        || result.orderId !== orderId || result.resolution !== resolution
+      ) {
+        setError(unconfirmed);
         return;
       }
       router.push(queueHref);
     } catch {
-      setError("Network error. Check your connection and try again.");
+      setError(unconfirmed);
     } finally {
       change(["decision"], "idle");
       setLoading(false);
@@ -106,14 +116,19 @@ export default function CaseResolutionPanel({
           setError("Restore quantities must be whole numbers.");
           return;
         }
-        if (quantity > item.quantity) {
-          setError(`You can restore up to ${item.quantity} for ${item.title}.`);
+        const limit = restoreLimit(item);
+        if (quantity > limit) {
+          setError(`You can request up to ${limit} units for ${item.title}.`);
           return;
         }
         if (quantity > 0) restoreStock.push({ listingId: item.listingId, quantity });
       }
     }
 
+    if (restoreStock.length > 50) {
+      setError("Choose at most 50 listings for inventory restoration.");
+      return;
+    }
     resolve("REFUND_PARTIAL", cents, restoreStock);
   }
 
@@ -170,21 +185,23 @@ export default function CaseResolutionPanel({
             <div className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-3 text-sm">
               <div className="font-medium text-neutral-800">Restore inventory (optional)</div>
               <p className="mt-1 text-xs text-neutral-500">
-                Use only when the buyer is no longer receiving these in-stock items.
+                The maximum is a request limit. This form can’t confirm how many units came out
+                of stock. Request only units you know were deducted and the buyer won’t receive.
+                If unsure, ask the maker to check their stock.
               </p>
               <div className="mt-3 space-y-2">
                 {restorableItems.map((item) => (
                   <label key={item.listingId} className="flex items-center justify-between gap-3">
                     <span className="min-w-0 flex-1 truncate text-neutral-700">
                       {item.title}
-                      <span className="ml-1 text-xs text-neutral-500">(max {item.quantity})</span>
+                      <span className="ml-1 text-xs text-neutral-500">(max {restoreLimit(item)})</span>
                     </span>
                     <input
                       type="number"
                       aria-label={`Quantity of ${item.title} to restore`}
                       inputMode="numeric"
                       min={0}
-                      max={item.quantity}
+                      max={restoreLimit(item)}
                       step={1}
                       value={restoreQuantities[item.listingId] ?? ""}
                       onChange={(e) => {
@@ -214,7 +231,7 @@ export default function CaseResolutionPanel({
         </form>
       )}
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
     </div>
   );
 }
@@ -224,6 +241,11 @@ type RestorableCaseRefundItem = {
   title: string;
   quantity: number;
 };
+
+// Keep the request within CaseResolveSchema even when several options share a listing.
+function restoreLimit(item: RestorableCaseRefundItem) {
+  return Math.min(item.quantity, 99);
+}
 
 function parseRestoreQuantity(value: string) {
   if (!value.trim()) return 0;

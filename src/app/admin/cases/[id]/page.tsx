@@ -371,6 +371,7 @@ export default async function AdminCaseDetailPage({
               ) : "Check the order for refund status."}
             </p>
             <CaseResolutionPanel
+              orderId={caseRecord.orderId}
               queueHref={queueHref}
               caseId={caseRecord.id}
               currency={currency}

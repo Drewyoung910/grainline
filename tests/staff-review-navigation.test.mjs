@@ -131,13 +131,14 @@ test("successful resolution returns to the Case filter and a refused request sta
   const original = globalThis.window;
   globalThis.window = { confirm: () => true };
   t.after(() => { if (original === undefined) delete globalThis.window; else globalThis.window = original; });
-  let ok = false;
-  t.mock.method(globalThis, "fetch", async () => ({ ok, text: async () => "{}" }));
+  assert.equal(panel.orderId, order.id);
+  let result = Response.json({ error: "Denied" }, { status: 403 });
+  t.mock.method(globalThis, "fetch", async () => result);
   const dismiss = Panel(panel).props.children[0].props.children.find(button =>
     String(button.props.children).startsWith("Dismiss"));
   await dismiss.props.onClick();
   assert.deepEqual(visits, []);
-  ok = true;
+  result = Response.json({ ok: true, caseId: record.id, orderId: order.id, resolution: "DISMISSED" });
   await dismiss.props.onClick();
   assert.deepEqual(visits, ["/admin/cases?page=2&status=IN_DISCUSSION"]);
 });
