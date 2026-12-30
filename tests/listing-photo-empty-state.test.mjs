@@ -445,6 +445,7 @@ for (const component of ["PhotoManager", "EditPhotoGrid"]) {
         list: tree.find(n => n.type === "ul")?.props,
         picker: tree.find(n => n.type === "file-picker")?.props,
         crop: tree.find(n => n.type === "crop-control")?.props,
+        remove: tree.find(n => n.props?.onRemove)?.props,
         cover: tree.find(n => n.props?.["aria-label"] === "Make photo 2 the cover photo")?.props,
         alt: tree.find(n => n.props?.["aria-label"] === "Edit alt text for photo 1")?.props,
         caption: tree.find(n => n.type === "textarea")?.props,
@@ -454,6 +455,60 @@ for (const component of ["PhotoManager", "EditPhotoGrid"]) {
     }
     if (component === "PhotoManager") render().picker.onClientUploadComplete(photos);
     return { render, pending(value) { saving = value; return render(); } };
+  }
+
+  if (component === "PhotoManager") {
+    test("a new listing keeps a delayed crop with its original and caption after a cover change", t => {
+      const f = editor(t);
+      const crop = f.render().crop;
+      f.render().alt.onClick();
+      f.render().caption.onChange({ target: { value: "Oak grain" } });
+      f.render().done.onClick();
+      f.render().cover.onClick();
+      crop.onCropped("/oak-crop");
+      const sent = f.render().hidden;
+      assert.deepEqual(sent, {
+        imageUrlsJson: ["/pine", "/oak-crop"],
+        imageOriginalUrlsJson: ["/pine", "/oak"],
+        imageAltTextsJson: ["", "Oak grain"],
+      });
+      assert.deepEqual(f.pending(true).hidden, sent);
+      assert.deepEqual(f.pending(false).hidden, sent);
+    });
+
+    test("a new listing ignores crops for removed or replaced photos even after another upload of the same URL", t => {
+      const f = editor(t);
+      const first = f.render();
+      first.remove.onRemove(0);
+      f.render().picker.onClientUploadComplete([{ url: "/oak" }]);
+      f.render().cover.onClick();
+      const fresh = f.render();
+      first.crop.onCropped("/deleted");
+      assert.deepEqual(f.render().hidden, fresh.hidden);
+      assert.equal(f.render().changes, fresh.changes);
+      fresh.crop.onCropped("/current");
+      const current = f.render();
+      fresh.crop.onCropped("/outdated");
+      assert.deepEqual(f.render().urls, ["/current", "/pine"]);
+      assert.equal(f.render().changes, current.changes);
+    });
+
+    test("a new listing keeps the caption editor on a moved photo and closes it on removal", t => {
+      const f = editor(t);
+      const { alt, cover } = f.render();
+      alt.onClick();
+      const input = f.render().caption;
+      input.onChange({ target: { value: "Oak grain" } });
+      cover.onClick();
+      assert.equal(f.render().caption["aria-label"], "Alt text for photo 2");
+      assert.equal(f.render().caption.value, "Oak grain");
+      input.onChange({ target: { value: "" } });
+      assert.deepEqual(f.render().hidden.imageAltTextsJson, ["", ""]);
+      f.render().remove.onRemove(1);
+      assert.equal(f.render().caption, undefined);
+      f.render().picker.onClientUploadComplete([{ url: "/oak" }]);
+      assert.equal(f.render().caption, undefined);
+    });
   }
 
   test(`${component}: redirecting save pauses photo controls and refusal restores the same draft`, t => {

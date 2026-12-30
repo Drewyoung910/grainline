@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useUser } from "@clerk/nextjs";
-import type { NotificationType } from "@prisma/client";
+import type { NotificationDisplayType } from "@/components/notificationIcon";
 import { Bell } from "@/components/icons";
 import { notificationIcon } from "@/components/notificationIcon";
 import { safeNotificationPath } from "@/lib/notificationLinks";
@@ -16,7 +16,7 @@ import { canRefreshCurrentPage, confirmDraftNavigation } from "@/hooks/useUnsave
 
 type NotificationItem = {
   id: string;
-  type: NotificationType;
+  type: NotificationDisplayType;
   title: string;
   body: string;
   link: string | null;
@@ -469,8 +469,12 @@ export default function NotificationBell({
       closeDropdown();
       if (!samePage || path.includes("#")) {
         router.push(path);
-      } else if (/^\/dashboard\/(orders|sales)\/[^/]+\/?$/.test(window.location.pathname) && canRefreshCurrentPage()) {
-        // A shipment can change the open order while its URL stays the same.
+      } else if (
+        (/^\/dashboard\/(orders|sales)\/[^/]+\/?$/.test(window.location.pathname) ||
+          (n.type === "REVIEW_REPLY" && /^\/account\/reviews\?review=[^&]+$/.test(path))) &&
+        canRefreshCurrentPage()
+      ) {
+        // A shipment or maker reply can change the open page without changing its URL.
         router.refresh();
       }
     }

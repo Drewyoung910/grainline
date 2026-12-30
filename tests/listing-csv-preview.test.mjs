@@ -52,6 +52,28 @@ test("CSV preserves source lines, flags changed tags and uses ordinary validatio
   assert.throws(() => previewListings(Uint8Array.of(255).buffer), /UTF-8/);
 });
 
+test("CSV title suggestions keep separate keys, physical lines and independent errors", async () => {
+  const { previewListings } = await import("../src/lib/listingCsvPreview.ts");
+  const check = lines => previewListings(data("title,price_usd,listing_type,row_key,description\n" + lines.join("\n")));
+  const [first, second, third, distinct, missing] = check([
+    'Oak tray,28,MADE_TO_ORDER,a,"Two\nlines"',
+    "<b>Oak tray</b>,42,MADE_TO_ORDER,b,Large",
+    "Oak tray,48,MADE_TO_ORDER,c,Wide",
+    "Oak tray with handles,42,MADE_TO_ORDER,d,Large",
+    "<b></b>,42,MADE_TO_ORDER,e,Large",
+  ]);
+  assert.deepEqual([first.line, second.line, third.line], [2, 4, 5]);
+  assert.equal(second.title, "<b>Oak tray</b>");
+  assert.deepEqual([first.key, second.key, third.key], ["a", "b", "c"]);
+  assert.deepEqual([first, second, third, distinct].flatMap(row => row.errors), []);
+  assert.match(second.notes.join(" "), /listing form.*Oak tray.*title.*line 2/i);
+  assert.match(third.notes.join(" "), /Same title as line 2/i);
+  assert.deepEqual([...first.notes, ...distinct.notes], []);
+  assert.match(missing.errors.join(" "), /Enter a title/);
+  assert.deepEqual(missing.notes, []);
+  assert.deepEqual(check(["Oak tray,28,MADE_TO_ORDER,a,Small"])[0].notes, []);
+});
+
 test("CSV bounds individual cells before parsing materials or displaying row identifiers", async () => {
   const { previewListings, SheetError } = await import("../src/lib/listingCsvPreview.ts");
   const base = "title,price_usd,listing_type,row_key,materials\nTray,35,MADE_TO_ORDER,";
@@ -108,8 +130,16 @@ test("plain preview only, local replacement and account reset discard earlier re
     assert.doesNotMatch(html(), /<b>|old&lt;|<form|type="submit"/);
     find("input", "checkbox").onChange({ currentTarget: { checked: true } });
     assert.doesNotMatch(html(), /=2\+2/);
+    const repeated = Array.from({ length: 11 }, (_, i) =>
+      "\n" + (i === 10 ? "<b>Plate0</b>" : "Plate" + i) + ",15,IN_STOCK,1,Large,");
+    await submit(header + repeated.join(""));
+    assert.match(html(), /11 checked.*0 with errors/);
+    find("button", "Next rows").onClick();
+    assert.match(html(), /Line 12.*&lt;b&gt;Plate0&lt;\/b&gt;.*listing form.*Plate0.*Same title as line 2/i);
+    assert.doesNotMatch(html(), /<b>|<form|type="submit"/);
     await submit(header + Array.from({ length: 11 }, (_, i) => "\nPlate" + i + ",15,IN_STOCK,1,,").join(""));
     assert.doesNotMatch(html(), /Tray|Plate10/);
+    assert.doesNotMatch(html(), /Same title as line 2/i);
     find("button", "Next rows").onClick();
     assert.match(html(), /Plate10/);
     find("input", "file").ref.current = { focus: () => { focus++; } };

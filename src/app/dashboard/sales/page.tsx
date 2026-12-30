@@ -241,7 +241,7 @@ async function SalesContent({
 
   return (
     <main className="mx-auto max-w-7xl p-8 space-y-6">
-      <RememberListUrl listPath="/dashboard/sales" />
+      <RememberListUrl listPath="/dashboard/sales" scope={JSON.stringify([me.id, seller.sellerProfileId])} />
       <WorkspacePageHeader title="Orders" description="Orders containing your listings." />
 
       {groupCounts && (groupCounts.ALL > 0 || orders.length > 0) && (

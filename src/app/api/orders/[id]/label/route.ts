@@ -115,17 +115,23 @@ function conflictResponse(reason: OrderLabelConflictReason) {
         { status: HTTP_STATUS.CONFLICT },
       );
     case "unpaid":
-    case "state_changed":
-    case "label_purchased":
       return privateJson({ error: "Order state changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });
+    case "state_changed":
+      return privateJson({ error: "This order changed. Check its status before buying postage. If a purchase is unclear, contact support first." }, { status: HTTP_STATUS.CONFLICT });
+    case "label_purchased":
+      return privateJson({ error: "A label was already purchased for this order. Check the order status and don’t buy another label." }, { status: HTTP_STATUS.CONFLICT });
     case "open_dispute":
       return privateJson({ error: "You can’t buy a label for this order. Contact support to check for a bank inquiry or dispute." }, { status: HTTP_STATUS.CONFLICT });
     case "active_case":
       return privateJson({ error: "Resolve the active case before purchasing a label." }, { status: HTTP_STATUS.CONFLICT });
     case "seller_deauthorized":
       return privateJson({ error: "Restore this shop's payout authorization before purchasing a label." }, { status: HTTP_STATUS.CONFLICT });
+    case "stale_claim":
     case "label_claim_active":
-      return privateJson({ error: "This label purchase is already being reconciled. Contact support before retrying." }, { status: HTTP_STATUS.CONFLICT });
+      return privateJson({
+        code: "LABEL_PURCHASE_UNCONFIRMED",
+        error: "We can’t confirm this label purchase. To avoid paying twice, don’t buy another label. Contact support, choose “Order” and include your full order ID.",
+      }, { status: HTTP_STATUS.CONFLICT });
     case "address_missing":
       return privateJson({ error: "The shipping address, ship-from address, or sender phone is incomplete." }, { status: HTTP_STATUS.CONFLICT });
     case "package_missing":
@@ -133,8 +139,6 @@ function conflictResponse(reason: OrderLabelConflictReason) {
     case "rate_required":
     case "rate_expired":
       return privateJson({ error: "Shipping rate expired. Request a current quote." }, { status: HTTP_STATUS.CONFLICT });
-    case "stale_claim":
-      return privateJson({ error: "The label purchase changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });
     case "label_unavailable":
       return privateJson({ error: "The label is unavailable." }, { status: HTTP_STATUS.NOT_FOUND });
   }

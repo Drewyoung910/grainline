@@ -132,6 +132,33 @@ test("staying on an order silently preserves a dirty draft until saved", async t
   assert.equal(f.writes.length, 1);
 });
 
+test("a review reply opens the exact review from a later history page", async t => {
+  const link = "/account/reviews?review=review%3A42";
+  const f = await fixture(t, { path: "/account/reviews?page=3", type: "REVIEW_REPLY", link, read: true });
+  f.click();
+  assert.deepEqual(f.calls, [["push", link]]);
+});
+
+test("a maker reply refreshes the open review before its read receipt settles", async t => {
+  const path = "/account/reviews?review=review%3A42";
+  const f = await fixture(t, { path, type: "REVIEW_REPLY" });
+  f.click();
+  assert.deepEqual(f.calls, [["refresh"]]);
+  assert.deepEqual(f.writes, [["POST", "/api/notifications/notice/read"]]);
+  await f.respond(false);
+  assert.ok(f.unread());
+  assert.deepEqual(f.calls, [["refresh"]]);
+});
+
+test("an open review with an unsaved draft stays mounted", async t => {
+  const path = "/account/reviews?review=review%3A42";
+  const f = await fixture(t, { path, type: "REVIEW_REPLY", read: true });
+  f.guard.useUnsavedChangesGuard({ isDirty: () => true, message: "Discard?" });
+  f.click();
+  assert.deepEqual(f.prompts, []);
+  assert.deepEqual(f.calls, []);
+});
+
 test("a Case anchor still navigates to the target on the same sale", async t => {
   const f = await fixture(t, { path: sale, type: "CASE_OPENED", read: true });
   f.click();
