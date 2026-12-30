@@ -15,7 +15,7 @@ import { movedItem } from "@/lib/sortableGrid";
 
 type ManagedPhoto = {
   // Stays the same when the photo moves or is re-cropped.
-  key: string;
+  key: number;
   url: string;
   // Pre-crop source preserved so re-crop can zoom back out to the full
   // original frame instead of treating the currently-displayed (possibly
@@ -32,12 +32,19 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
   const savingRef = useRef(saving);
   useLayoutEffect(() => { savingRef.current = saving; }, [saving]);
   const [photos, setPhotos] = useState<ManagedPhoto[]>([]);
-  const [altModalIdx, setAltModalIdx] = useState<number | null>(null);
+  // The same URL can be added again after removal. A delayed crop still
+  // belongs to the original tile, even when its position has changed.
+  const nextPhotoKey = useRef(0);
+  const latestPhotos = useRef(photos);
+  useLayoutEffect(() => { latestPhotos.current = photos; }, [photos]);
+  const [altPhotoKey, setAltPhotoKey] = useState<number | null>(null);
   const altDialogRef = useRef<HTMLDivElement>(null);
 
-  const altModalOpen = !saving && altModalIdx !== null && !!photos[altModalIdx];
+  const altModalIdx = photos.findIndex(photo => photo.key === altPhotoKey);
+  const altPhoto = saving ? undefined : photos[altModalIdx];
+  const altModalOpen = !!altPhoto;
 
-  useDialogFocus(altModalOpen, altDialogRef, () => setAltModalIdx(null));
+  useDialogFocus(altModalOpen, altDialogRef, () => setAltPhotoKey(null));
   useBodyScrollLock(altModalOpen);
 
   // Photo changes come from buttons and drags, not form fields, so tell the
@@ -58,14 +65,17 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
     editPhotos((prev) => prev.filter((_, i) => i !== index));
   }, []);
 
-  const updateAltText = useCallback((index: number, text: string) => {
+  const updateAltText = useCallback((key: number, text: string) => {
+    if (!latestPhotos.current.some(photo => photo.key === key)) return;
     editPhotos((prev) =>
-      prev.map((p, i) => (i === index ? { ...p, altText: text } : p))
+      prev.map(p => p.key === key ? { ...p, altText: text } : p)
     );
   }, []);
 
-  const replacePhoto = useCallback((index: number, url: string) => {
-    editPhotos((prev) => prev.map((photo, i) => i === index ? { ...photo, url } : photo));
+  const replacePhoto = useCallback((source: ManagedPhoto, url: string) => {
+    const matches = (photo: ManagedPhoto) => photo.key === source.key && photo.url === source.url;
+    if (!latestPhotos.current.some(matches)) return;
+    editPhotos(prev => prev.map(photo => matches(photo) ? { ...photo, url } : photo));
   }, []);
 
   return (
@@ -87,7 +97,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
           }}
           onClientUploadComplete={(files) => {
             const newPhotos: ManagedPhoto[] = uploadedFileUrls(files).map((url) => ({
-              key: url,
+              key: nextPhotoKey.current++,
               url,
               originalUrl: url, // upload IS the original (no crop applied yet)
               altText: "",
@@ -169,13 +179,13 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
                     cropAspect={4 / 5}
                     filename={`listing-photo-${i + 1}.jpg`}
                     label="Re-crop"
-                    onCropped={(url) => replacePhoto(i, url)}
+                    onCropped={(url) => replacePhoto(photo, url)}
                     className={PHOTO_ACTION_CLASS}
                   />
                 )}
                 <button
                   type="button"
-                  onClick={() => setAltModalIdx(i)}
+                  onClick={() => setAltPhotoKey(photo.key)}
                   className={PHOTO_ACTION_CLASS}
                   title="Edit alt text"
                   aria-label={`Edit alt text for photo ${i + 1}`}
@@ -193,7 +203,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
       {altModalOpen && (
         <div
           className="fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto overscroll-contain bg-[#14100D]/45 modal-backdrop-in p-4"
-          onClick={() => setAltModalIdx(null)}
+          onClick={() => setAltPhotoKey(null)}
         >
           <div
             ref={altDialogRef}
@@ -209,14 +219,14 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
             </h3>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={photos[altModalIdx].url}
+              src={altPhoto.url}
               alt=""
               className="w-full aspect-[4/5] object-cover rounded-md"
             />
             <textarea
               aria-label={`Alt text for photo ${altModalIdx + 1}`}
-              value={photos[altModalIdx].altText}
-              onChange={(e) => updateAltText(altModalIdx, e.target.value)}
+              value={altPhoto.altText}
+              onChange={(e) => updateAltText(altPhoto.key, e.target.value)}
               placeholder="Describe this image (e.g. 'Hand-carved walnut dining table with live edge')"
               maxLength={200}
               rows={3}
@@ -227,7 +237,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
             </p>
             <button
               type="button"
-              onClick={() => setAltModalIdx(null)}
+              onClick={() => setAltPhotoKey(null)}
               className="w-full rounded-md bg-[#2C1F1A] text-white py-2 text-sm hover:bg-[#3A2A24]"
             >
               Done
