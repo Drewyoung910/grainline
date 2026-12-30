@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { refundHistoryMigration, reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -202,11 +203,16 @@ const PRIVATE_TABLE_ACTIVATION_RELEASES = new Map([
 ]);
 
 // Both historical postflights and the email rollback require the original functions.
-// Stage only the reviewed shop suffix after stock and seller-list privacy. Leave partial CI trees unchanged.
+// Stage the two reviewed successors separately after stock and seller-list privacy.
 function stageShopRemoval(root, directory) {
-  const sources = listMigrationArtifacts(root);
+  const all = listMigrationArtifacts(root);
   const name = "20261230120000_correct_shop_update_removal";
-  if (!sources.some((entry) => entry.name === name)) return;
+  if (!all.some((entry) => entry.name === name)) {
+    assert.ok(!all.some((entry) => entry.name === refundHistoryMigration));
+    return;
+  }
+  const sources = reviewedShopSources(all);
+  const refund = join(directory, "refund");
   assert.equal(sources.length, 475);
   assert.equal(sources.at(-1).name, name);
   assert.equal(sources.at(-1).checksum, "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");
@@ -214,13 +220,14 @@ function stageShopRemoval(root, directory) {
   assert.equal(sha256(manifest), "a738c41ed3f9f98093c64c1a7ea5ed2763dc47094ab2ddd088f657eff8064888");
   const prior = join(directory, "prior");
   const tail = join(directory, "shop");
-  for (const migration of sources) {
-    const dir = join(migration.name === name ? tail : prior, migration.name);
+  for (const migration of all) {
+    const parent = migration.name === refundHistoryMigration ? refund : migration.name === name ? tail : prior;
+    const dir = join(parent, migration.name);
     mkdirSync(dir, { recursive: true });
     assert.equal(sha256(migration.sql), migration.checksum);
     writeFileSync(join(dir, "migration.sql"), migration.sql, { flag: "wx" });
   }
-  return { prior, tail, sources };
+  return { prior, tail, sources, refund, refundSource: all.at(-1) };
 }
 
 async function proveShopRemoval(client, shop, chain, summary) {
@@ -1744,7 +1751,30 @@ test(
           sellerExactMapConsentEvent: [],
         },
       );
-      if (shop) await proveShopRemoval(client, shop, chain, summary);
+      if (shop) {
+        await proveShopRemoval(client, shop, chain, summary);
+        const prepared = await applyFullMigrationChain({ ...chain, migrationRoot: shop.refund });
+        assert.deepEqual(prepared.roleConvergenceRetries, []);
+        assert.deepEqual(prepared.applied, [refundHistoryMigration]);
+        const receipt = await client.query(`
+          SELECT checksum, finished_at IS NOT NULL AND rolled_back_at IS NULL AND applied_steps_count=1 AS ok
+          FROM public._prisma_migrations WHERE migration_name=$1
+        `, [refundHistoryMigration]);
+        assert.deepEqual(receipt.rows, [{ checksum: shop.refundSource.checksum, ok: true }]);
+        const grants = await client.query(`
+          SELECT count(*)::int AS n,
+            count(*) FILTER (WHERE has_function_privilege('grainline_app_runtime', oid, 'EXECUTE'))::int AS app,
+            count(*) FILTER (WHERE has_function_privilege('grainline_staff_read_runtime', oid, 'EXECUTE'))::int AS staff
+          FROM pg_catalog.pg_proc WHERE pronamespace='public'::regnamespace
+            AND proname = ANY($1::text[])
+        `, [[
+          "grainline_order_refund_evidence_v2", "grainline_order_seller_list_group_v2",
+          "grainline_order_seller_group_counts_v2", "grainline_order_seller_group_page_v3",
+          "grainline_order_payment_buyer_refund_outcomes_v2", "grainline_order_payment_seller_refund_outcomes_v2",
+          "grainline_order_payment_staff_timeline_v2", "grainline_order_staff_page_v3",
+        ]]);
+        assert.deepEqual(grants.rows, [{ n: 8, app: 5, staff: 1 }]);
+      }
     } finally {
       await client.end();
       rmSync(preparationEvidenceDirectory, { recursive: true, force: true });

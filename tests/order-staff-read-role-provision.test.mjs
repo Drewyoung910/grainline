@@ -116,9 +116,12 @@ test("isolated staff role receives the reviewed operations and no tables", () =>
     );
   }
   assert.match(script, /optional_user_report_staff/u);
+  assert.match(script, /WITH refund_reader\(signature, audience\)[\s\S]*?'public\.grainline_order_staff_page_v3\(text,text,integer,integer\)', 'staff'/u);
+  assert.match(script, /FROM inspected WHERE \(SELECT complete FROM ready\) AND audience = 'staff'/u);
+  assert.match(script, /expected\(function_signature\)[\s\S]*?SELECT 'public\.grainline_order_staff_page_v3\(text,text,integer,integer\)'/u);
   assert.equal(
     (script.match(/GRANT EXECUTE ON FUNCTION/gu) ?? []).length,
-    31 + Number(script.includes("WITH optional_admin_audit_staff")),
+    32 + Number(script.includes("WITH optional_admin_audit_staff")),
   );
   assert.doesNotMatch(script, /GRANT EXECUTE ON FUNCTION[\s\S]*grainline_order_staff_page\(text/u);
   assert.match(script, /REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public/u);

@@ -26,6 +26,7 @@ const LATER_SUCCESSOR_MIGRATIONS = new Set([
   "20261222030000_prepare_seller_list_buyer_email_removal",
   "20261228010000_correct_catalog_in_stock_availability",
   "20261230120000_correct_shop_update_removal",
+  "20261230123000_prepare_order_refund_history_readers",
 ]);
 const fullMigrationRoot = path.resolve(
   process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",

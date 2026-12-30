@@ -156,6 +156,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mv prisma/migrations/20261230123000_prepare_order_refund_history_readers "$RUNNER_TEMP/order-refund-history"
+          echo "ORDER_REFUND_HISTORY_MIGRATION_PATH=$RUNNER_TEMP/order-refund-history/migration.sql" >> "$GITHUB_ENV"
           mv prisma/migrations/20261230120000_correct_shop_update_removal \
             "$RUNNER_TEMP/shop-update-removal"
           mv prisma/migrations/20261222010000_prepare_admin_seller_timeline \
@@ -7410,6 +7412,9 @@ jobs:
           mv "$RUNNER_TEMP/seller-refund-queue" prisma/migrations/20261212020000_correct_seller_refund_queue
           mv "$RUNNER_TEMP/usability-read-projections" \
             prisma/migrations/20261212010000_prepare_usability_read_projections
+          mv "$RUNNER_TEMP/order-refund-history" prisma/migrations/20261230123000_prepare_order_refund_history_readers
+          cmp "$RUNNER_TEMP/database-full-chain-source/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql" prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql
+          echo "ORDER_REFUND_HISTORY_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore catalog stock correction after historical release guards
         shell: bash
         run: |
@@ -7631,6 +7636,7 @@ jobs:
           mv \
             "prisma/migrations/$direct_message_email_outbox_migration" \
             "$holding/migrations/$direct_message_email_outbox_migration"
+          mv prisma/migrations/20261230123000_prepare_order_refund_history_readers "$RUNNER_TEMP/order-refund-history-final"
           # Shop removal requires the restored email and AdminAuditLog routines.
           mv prisma/migrations/20261230120000_correct_shop_update_removal \
             "$RUNNER_TEMP/shop-update-removal-final"
@@ -7907,6 +7913,20 @@ jobs:
             prisma/migrations/20261230120000_correct_shop_update_removal
           # The pinned migration checks both routine bodies and access before commit.
           echo "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb  prisma/migrations/20261230120000_correct_shop_update_removal/migration.sql" | sha256sum --check -
+          npx prisma migrate deploy
+          npx prisma migrate status
+          GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
+            RUNTIME_DB_ROLE=grainline_app_runtime \
+            MIGRATION_DB_ROLE=ci \
+            npm run audit:db-grants -- \
+              --allow-loopback-ci \
+              --staff-read-stage=order-user-combined
+      - name: Verify refund history readers after shop removal
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/order-refund-history-final" prisma/migrations/20261230123000_prepare_order_refund_history_readers
+          echo "18408eff3fd6b246545e3052eb07b46eb987cd4254b9f467aa8b5f431e84b2c4  prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql" | sha256sum --check -
           npx prisma migrate deploy
           npx prisma migrate status
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \

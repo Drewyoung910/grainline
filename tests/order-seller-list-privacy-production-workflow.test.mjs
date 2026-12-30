@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -177,10 +178,11 @@ describe("seller list privacy Production workflow", () => {
     assert.equal(none.env.REVIEWED_PENDING_MIGRATIONS, "");
     assert.deepEqual(final.env.REVIEWED_PENDING_MIGRATIONS.split(/,\s*/u), held);
 
-    const withShop = listMigrationArtifacts(process.cwd(), {
+    const withRefund = listMigrationArtifacts(process.cwd(), {
       migrationRoot: process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || undefined,
     });
     // Check the sole downstream shop source before replaying the sealed privacy proof.
+    const withShop = reviewedShopSources(withRefund);
     assert.equal(withShop.length, 475);
     assert.equal(withShop.at(-1).name, "20261230120000_correct_shop_update_removal");
     assert.equal(withShop.at(-1).checksum, "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");

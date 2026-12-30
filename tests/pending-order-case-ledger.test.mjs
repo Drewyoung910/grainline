@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import test from "node:test";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import {
@@ -8,9 +9,10 @@ import {
 import { readCaseLedger, readShopLedger, TARGET, HELD } from "../scripts/pending-order-case-ledger.mjs";
 
 // Reconstruct the exact historical Case input only after identifying the sole successor.
-const withShop = listMigrationArtifacts(process.cwd(), {
+const withRefund = listMigrationArtifacts(process.cwd(), {
   migrationRoot: process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || undefined,
 });
+const withShop = reviewedShopSources(withRefund);
 assert.equal(withShop.length, 475);
 assert.equal(withShop.at(-1).name, "20261230120000_correct_shop_update_removal");
 assert.equal(withShop.at(-1).checksum, "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb");

@@ -468,6 +468,42 @@ GRANT EXECUTE ON FUNCTION
   public.grainline_seller_staff_orderability_state(text, text)
   TO :"staff_role";
 
+-- Optional additive refund readers. An absent bundle is an older prefix.
+-- Refuse a partial set, unexpected overload or a different owner/definer posture.
+WITH refund_reader(signature, audience) AS (
+  VALUES
+    ('public.grainline_order_refund_evidence_v2(text)', 'internal'),
+    ('public.grainline_order_seller_list_group_v2(text)', 'internal'),
+    ('public.grainline_order_seller_group_counts_v2(text)', 'app'),
+    ('public.grainline_order_seller_group_page_v3(text,text,integer,bigint,text,boolean)', 'app'),
+    ('public.grainline_order_payment_buyer_refund_outcomes_v2(text,text[])', 'app'),
+    ('public.grainline_order_payment_seller_refund_outcomes_v2(text,text[])', 'app'),
+    ('public.grainline_order_payment_staff_timeline_v2(text,text,integer)', 'app'),
+    ('public.grainline_order_staff_page_v3(text,text,integer,integer)', 'staff')
+), inspected AS (
+  SELECT r.*, p.oid, (
+    p.oid = pg_catalog.to_regprocedure(r.signature)
+    AND p.proowner = current_user::pg_catalog.regrole
+    AND p.proowner = (SELECT relowner FROM pg_catalog.pg_class
+                        WHERE oid = pg_catalog.to_regclass('public."Order"'))
+    AND p.prosecdef AND p.prokind = 'f' AND NOT p.proleakproof
+    AND p.proparallel = 's' AND p.provolatile = 's'
+    AND p.proconfig = ARRAY['search_path=pg_catalog']
+  ) AS accepted
+  FROM refund_reader r
+  JOIN pg_catalog.pg_proc p ON p.pronamespace = 'public'::pg_catalog.regnamespace
+    AND 'public.' || p.proname = pg_catalog.split_part(r.signature, '(', 1)
+), ready AS (
+  SELECT pg_catalog.count(*) = 8 AND pg_catalog.bool_and(accepted IS TRUE) AS complete
+  FROM inspected
+)
+SELECT pg_catalog.format('GRANT EXECUTE ON FUNCTION %s TO %I', signature, :'staff_role')
+FROM inspected WHERE (SELECT complete FROM ready) AND audience = 'staff'
+UNION ALL
+SELECT 'DO $stop$ BEGIN RAISE EXCEPTION ''Order refund reader posture mismatch''; END $stop$'
+WHERE EXISTS (SELECT FROM inspected) AND NOT (SELECT complete FROM ready);
+\gexec
+
 WITH table_authority AS (
   SELECT class.oid
   FROM pg_catalog.pg_class AS class
@@ -598,6 +634,9 @@ WITH table_authority AS (
       ('public."grainline_admin_audit_ban_repair_append"(text, text, text, jsonb)')
   ) AS admin_audit_candidate(function_signature)
   WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL
+  UNION ALL
+  SELECT 'public.grainline_order_staff_page_v3(text,text,integer,integer)'
+  WHERE pg_catalog.to_regprocedure('public."grainline_order_staff_page_v3"(text,text,integer,integer)') IS NOT NULL
 ), expected_authority AS (
   SELECT function_signature,
          pg_catalog.has_function_privilege(
