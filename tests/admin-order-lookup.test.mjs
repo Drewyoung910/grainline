@@ -116,6 +116,18 @@ test("order search uses a form action and discards invalid bookmarked IDs withou
   assert.equal(f.calls.length, 1);
 });
 
+test("order search distinguishes Case navigation from copying a support request order ID", async () => {
+  const f = fixture();
+  const page = await f.render({});
+  assert.match(page, /In a Case, follow the Order ID link/);
+  const help = page.match(/<input[^>]*id="order-lookup"[^>]*title="([^"]+)"/)?.[1];
+  assert.match(help, /Enter the full order ID.*copy it from a support request/);
+  const { result, html } = await f.submit("#ABC01234");
+  assert.equal(result, "invalid");
+  assert.equal(html.match(/role="status"[^>]*>([^<]+)/)?.[1], help);
+  assert.doesNotMatch(html, /from a Case or support request/);
+});
+
 test("a PIN challenge precedes the lookup and does not render the search value", async () => {
   const f = fixture({ unlocked: false });
   assert.equal(await f.render({ orderId: ref }), "PIN required");

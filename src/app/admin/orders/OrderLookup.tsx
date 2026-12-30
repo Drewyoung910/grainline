@@ -5,8 +5,10 @@ import { useActionState, useState } from "react";
 
 export type OrderLookupResult = { id: string } | "invalid" | "missing" | "unavailable" | null;
 
+const orderIdHelp = "Enter the full order ID. You can copy it from a support request that lists one.";
+
 const notices = {
-  invalid: "Enter the full order ID from a Case or support request.",
+  invalid: orderIdHelp,
   missing: "No order found. Check the full order ID and try again.",
   unavailable: "Order lookup is temporarily unavailable. Please try again shortly.",
 };
@@ -47,7 +49,7 @@ export default function OrderLookup({ page, findAction }: {
           aria-describedby="order-lookup-hint"
           className="min-w-0 flex-1 basis-52 rounded-lg border border-neutral-300 px-3 py-2 text-base sm:text-sm"
           pattern={String.raw`\s*#?[A-Za-z0-9][A-Za-z0-9._:\-]{8,190}\s*`}
-          title="Enter the full order ID from a Case or support request."
+          title={orderIdHelp}
           required
         />
         <button className="btn btn-primary" disabled={pending} type="submit">Find order</button>
@@ -65,7 +67,8 @@ export default function OrderLookup({ page, findAction }: {
         )}
       </div>
       <p className="mt-1 text-xs text-neutral-600" id="order-lookup-hint">
-        Search all orders with the full ID from a Case or support request. The table shows only the last eight characters.
+        Search all orders. The table shows only the last eight characters. A support request may show the full order ID.
+        In a Case, follow the Order ID link to open the order directly.
       </p>
       <div className="mt-2 text-sm" role="status" aria-atomic="true">
         {pending ? "Checking order…" : typeof result === "string" ? notices[result] : result && (
