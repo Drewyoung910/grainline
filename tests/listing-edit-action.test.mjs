@@ -423,7 +423,7 @@ async function loadCreateAction(kind, postSave = null, copy = null) {
   }).default;
   const tree = await Page({ searchParams: Promise.resolve(copy?.params ?? { conversationId: "thread", buyerId: "buyer" }) });
   const form = findNode(tree, node => typeof node.props?.action === "function");
-  return { action: form.props.action, writes, current, calls, events, reads, form };
+  return { action: form.props.action, writes, current, calls, events, reads, form, tree };
 }
 
 function newListingForm(...intents) {
@@ -495,6 +495,16 @@ test("the active ordinary editor offers a separate new listing from saved text o
   Object.assign(another.current, { id: "other-shop", userId: "other" });
   assert.match((await another.action(null, form)).error, /shop changed/i);
   assert.deepEqual(another.writes, []);
+});
+
+test("only the saved text copy suggests a descriptive title without changing it", async () => {
+  const params = { copyText: savedTextSource.id, fromShop: savedTextSource.sellerId };
+  const copy = await loadCreateAction("new", null, { params, source: savedTextSource });
+  const blank = await loadCreateAction("new");
+  const reminder = /Give this piece its own descriptive title/;
+  assert.match(renderToStaticMarkup(copy.tree), reminder);
+  assert.doesNotMatch(renderToStaticMarkup(blank.tree), reminder);
+  assert.equal(findNode(copy.form, n => n.props?.name === "title").props.defaultValue, savedTextSource.title);
 });
 
 test("a text copy cannot open from an unavailable, private or mismatched source", async () => {

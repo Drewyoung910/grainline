@@ -116,7 +116,7 @@ function records(input: ArrayBuffer) {
 type Column = (typeof columns)[number];
 type Row = Record<Column, string>;
 
-function checkRow(row: Row) {
+function checkRow(row: Row, line: number, firstTitleLine: Map<string, number>) {
   const errors: string[] = [];
   const notes: string[] = [];
   const form = new FormData();
@@ -133,6 +133,12 @@ function checkRow(row: Row) {
   if (!errors.length) {
     const text = check("Text", listingTextInput(form));
     if (text && !text.title) errors.push("Enter a title.");
+    if (text?.title) {
+      if (text.title !== row.title) notes.push(`The listing form would use “${text.title}” as the title.`);
+      const first = firstTitleLine.get(text.title);
+      if (first === undefined) firstTitleLine.set(text.title, line);
+      else notes.push(`Same title as line ${first}. Check that buyers can tell these pieces apart.`);
+    }
     if (text && !text.description) notes.push("A blank description may require manual review.");
   }
   const cents = Number.isFinite(Number(row.price_usd)) ? parseMoneyInputToCents(row.price_usd) : null;
@@ -201,6 +207,7 @@ export function previewListings(input: ArrayBuffer) {
     if (!keys.includes(key)) throw new SheetError("Missing column " + key + ".");
   }
   const counts = new Map<string, number>();
+  const firstTitleLine = new Map<string, number>();
   const results = rows.map(({ line, cells }) => {
     if (cells.length !== keys.length) {
       return { line, key: "", title: "", price: "", errors: ["Expected " + keys.length + " columns. Check commas and quotes."], notes: [] };
@@ -208,7 +215,7 @@ export function previewListings(input: ArrayBuffer) {
     const row = Object.fromEntries(columns.map(k => [k, ""])) as Row;
     keys.forEach((key, i) => { row[key] = cells[i].trim(); });
     if (row.row_key) counts.set(row.row_key, (counts.get(row.row_key) ?? 0) + 1);
-    return { line, key: row.row_key, title: row.title, price: row.price_usd, ...checkRow(row) };
+    return { line, key: row.row_key, title: row.title, price: row.price_usd, ...checkRow(row, line, firstTitleLine) };
   });
   for (const row of results) {
     if ((counts.get(row.key) ?? 0) > 1) row.errors.push("Use a different row_key for each listing.");
