@@ -1,4 +1,5 @@
 // src/app/api/favorites/route.ts
+import { RENDERED_ACCOUNT_HEADER, renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUser } from "@/lib/ensureUser";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
@@ -34,6 +35,12 @@ export async function POST(req: Request) {
 
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: HTTP_STATUS.UNAUTHORIZED });
+
+  // The Saved page supplies its rendered account. Public hearts and older
+  // clients may not have a viewer, but a supplied value must match.
+  if (req.headers.has(RENDERED_ACCOUNT_HEADER) && !renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Your account changed. Reload your saved pieces." }, { status: HTTP_STATUS.CONFLICT });
+  }
 
   const { success: rlOk, reset } = await safeRateLimit(saveRatelimit, userId);
   if (!rlOk) return privateResponse(rateLimitResponse(reset, "Too many save actions."));

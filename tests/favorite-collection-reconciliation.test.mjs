@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
+import * as viewer from "../src/lib/renderedAccountPrecondition.ts";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
@@ -92,12 +93,13 @@ function favorites(t, initialSaved = false) {
     react: r.hooks, "react/jsx-runtime": jsx,
     "next/navigation": { useRouter: () => ({ push: path => pushes.push(path) }) },
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
+    "@/lib/renderedAccountPrecondition": viewer,
     "@/lib/favoriteFeedback": feedback, "@/lib/internalReturnUrl": returns,
   });
   const mounted = [];
   const f = {
     requests, pushes, toasts, errors,
-    mount(listingId = "oak", saved = initialSaved) { const owner = r.mount(FavoriteButton, { listingId, initialSaved: saved }); mounted.push(owner); return owner; },
+    mount(listingId = "oak", saved = initialSaved, viewerId) { const owner = r.mount(FavoriteButton, { listingId, initialSaved: saved, viewerId }); mounted.push(owner); return owner; },
     click(owner, currentTarget = { isConnected: true }) { owner.tree.props.onClick({ currentTarget }); },
     saved(owner) { owner.render(); return owner.tree.props["aria-pressed"]; },
     async answer(owner, index, status = 200, data = status === 200 ? { ok: true } : {}) {
@@ -113,6 +115,106 @@ function favorites(t, initialSaved = false) {
   });
   return f;
 }
+
+test("Saved passes the signed-in viewer to each existing heart without changing destinations", async () => {
+  const Page = loadWithStubs(source("src/app/account/saved/page.tsx"), {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "buyer-a" }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "local-id" }) },
+    "@/lib/queryParams": { parseBoundedPositiveIntParam: () => 1 },
+    "@/lib/sellerSavedListingAccess": {
+      sellerOwnerSavedListingCount: () => 1,
+      sellerOwnerSavedListingPage: id => {
+        assert.equal(id, "local-id");
+        return [{ listing: { id: "oak", photos: [], seller: { id: "shop" } } }];
+      },
+    },
+    "@/lib/unavailableCardIds": { unavailableCardIds: async () => new Set() },
+    "@/lib/savedBlogPostOwnerAccess": { countVisibleOwnerSavedBlogPosts: () => 0 },
+  }).default;
+  const tree = await Page({ searchParams: Promise.resolve({}) });
+  const card = nodes(tree).find(node => node.props?.listing?.id === "oak");
+  const ListingCard = loadWithStubs(source("src/components/ListingCard.tsx"), {
+    react: { useRef: current => ({ current }), useState: initial => [initial], useEffect() {} },
+    "@/components/FavoriteButton": { default: "heart" },
+    "@/lib/publicPaths": { publicListingPath: id => "/listing/" + id, publicSellerPath: id => "/shop/" + id },
+  }).default;
+  const controls = nodes(ListingCard(card.props));
+  const heart = controls.find(node => node.type === "heart");
+  assert.equal(heart.props.initialSaved, true);
+  assert.equal(heart.props.viewerId, "buyer-a");
+  assert.equal(heart.key, "buyer-a");
+  assert.ok(controls.some(node => node.props?.href === "/listing/oak"));
+  assert.ok(controls.every(node => !String(node.props?.href).includes("buyer-a")));
+});
+
+test("Saved binds both heart actions to the rendered account before any owner change", async t => {
+  const f = favorites(t, true);
+  const ownerCalls = [];
+  const deps = {
+    "@clerk/nextjs/server": { auth: () => ({ userId: "buyer-b" }) },
+    "@/lib/ensureUser": {
+      ensureUserByClerkId: async id => ({ id }),
+      ensureUser: async () => ({ id: "buyer-b" }),
+    },
+    "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+    "@/lib/httpStatus": await import("../src/lib/httpStatus.ts"),
+    "@/lib/privateResponse": await import("../src/lib/privateResponse.ts"),
+    "@/lib/requestOriginGuard": await import("../src/lib/requestOriginGuard.ts"),
+    "@/lib/requestBody": await import("../src/lib/requestBody.ts"),
+    "@/lib/renderedAccountPrecondition": viewer,
+    "@/lib/favoriteAccess": {
+      FAVORITE_LISTING_ID_PATTERN: /^[A-Za-z0-9._:-]{1,191}$/u,
+      isFavoriteListingId: id => id === "oak",
+      addOwnerFavorite: async (actor, id) => {
+        ownerCalls.push(["add", actor, id]);
+        return { resultStatus: "OK", created: false };
+      },
+      removeOwnerFavorite: async (actor, id) => ownerCalls.push(["remove", actor, id]),
+    },
+    zod: await import("zod"),
+  };
+  const { DELETE } = loadWithStubs(source("src/app/api/favorites/[listingId]/route.ts"), deps);
+  const { POST } = loadWithStubs(source("src/app/api/favorites/route.ts"), deps);
+  for (const saved of [true, false]) {
+    const heart = f.mount("oak", saved, "buyer-a");
+    f.click(heart);
+    const request = f.requests.at(-1);
+    assert.equal(request.url, saved ? "/api/favorites/oak" : "/api/favorites");
+    const res = await (saved ? DELETE : POST)(new Request("https://example.test" + request.url, request.options),
+      { params: Promise.resolve({ listingId: "oak" }) });
+    request.resolve(res);
+    await heart.transitions.at(-1);
+    assert.deepEqual(ownerCalls, []);
+    assert.equal(res.status, 409);
+    assert.match(res.headers.get("cache-control"), /private, no-store/);
+    assert.equal(f.saved(heart), saved);
+    assert.deepEqual(heart.management, []);
+    assert.match(f.toasts.at(-1)[0], /account.*reload/i);
+    assert.equal(new Headers(request.options.headers).get(viewer.RENDERED_ACCOUNT_HEADER), "buyer-a");
+  }
+  const current = f.mount("oak", true, "buyer-b");
+  f.click(current);
+  const { url, options, resolve } = f.requests.at(-1);
+  const res = await DELETE(new Request("https://example.test" + url, options), { params: Promise.resolve({ listingId: "oak" }) });
+  resolve(res);
+  await current.transitions.at(-1);
+  assert.deepEqual(ownerCalls, [["remove", "buyer-b", "oak"]]);
+  assert.deepEqual(current.management, [["oak", false]]);
+});
+
+test("a late Saved removal cannot hide the next account's matching piece", async t => {
+  const f = favorites(t, true);
+  const previous = f.mount("oak", true, "buyer-a");
+  const trigger = { isConnected: true };
+  f.click(previous, trigger);
+  trigger.isConnected = false;
+  previous.unmount();
+  const current = f.mount("oak", true, "buyer-b");
+  await f.answer(previous, 0);
+  assert.equal(f.saved(current), true);
+  assert.deepEqual(previous.management, []);
+  assert.deepEqual(f.toasts, []);
+});
 
 test("a refused second save preserves the same listing's confirmed save in both hearts", async t => {
   const f = favorites(t), first = f.mount(), second = f.mount();

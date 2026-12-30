@@ -5,6 +5,7 @@ import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
 
+import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import { privateJson, privateResponse } from "../src/lib/privateResponse.ts";
 
@@ -65,6 +66,7 @@ function fixture(options = {}) {
     },
     "@/lib/requestOriginGuard": { getExplicitCrossOriginPostRejection: () => null },
     "@/lib/httpStatus": { HTTP_STATUS },
+    "@/lib/renderedAccountPrecondition": renderedAccount,
     "@/lib/serverErrorLogger": {
       logServerError: (error, context) => state.errors.push({ error, context }),
     },

@@ -38,6 +38,7 @@ export type ListingCardData = {
 type Props = {
   listing: ListingCardData;
   initialSaved?: boolean;
+  favoriteViewerId?: string;
   variant?: "grid" | "scroll";
   href?: string | null;
   // On the maker's own pages every card is theirs, so the maker row repeats.
@@ -48,7 +49,7 @@ type Props = {
 
 type PhotoState = "idle" | "pending" | "revealed";
 
-export default function ListingCard({ listing: l, initialSaved = false, href, hideMaker = false, hideFavorite = false }: Props) {
+export default function ListingCard({ listing: l, initialSaved = false, favoriteViewerId, href, hideMaker = false, hideFavorite = false }: Props) {
   const photoRef = useRef<HTMLDivElement>(null);
   const photoPendingRef = useRef(false);
   const [photoState, setPhotoState] = useState<PhotoState>("idle");
@@ -155,7 +156,7 @@ export default function ListingCard({ listing: l, initialSaved = false, href, hi
           photo
         )}
         {/* Heart — top right */}
-        {!hideFavorite && <FavoriteButton listingId={l.id} initialSaved={initialSaved} />}
+        {!hideFavorite && <FavoriteButton key={favoriteViewerId} listingId={l.id} initialSaved={initialSaved} viewerId={favoriteViewerId} />}
       </div>
 
       {/* Metadata area */}
