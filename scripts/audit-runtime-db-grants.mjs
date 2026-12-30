@@ -531,6 +531,7 @@ export const STAFF_READ_FUNCTION_IDENTITIES = Object.freeze([
   "grainline_order_staff_record_label_voided(text,text)",
   "grainline_order_staff_append_note(text,text,text)",
   "grainline_order_staff_capability_mint(text,text,text,jsonb)",
+  "grainline_order_staff_page_v3(text,text,integer,integer)",
   "grainline_user_staff_directory_count(text,text)",
   "grainline_user_staff_directory_page(text,text,integer)",
   "grainline_user_staff_seller_timeline(text,text)",
@@ -2110,6 +2111,11 @@ export function sellerProfileRlsForceExpected(inventory) {
 }
 
 export function runtimePrivateFunctionNames(inventory) {
+  const refundReaderPrivate = [
+    "grainline_order_refund_evidence_v2",
+    "grainline_order_seller_list_group_v2",
+    "grainline_order_staff_page_v3",
+  ].filter((name) => inventory?.functions?.includes(name));
   const directUploadActivated = directUploadRlsActivationExpected(inventory);
   const reservationActivated =
     checkoutStockReservationRlsActivationExpected(inventory);
@@ -2148,11 +2154,13 @@ export function runtimePrivateFunctionNames(inventory) {
     && !commissionDomainActivated
     && !adminAuditPrepared
     && !adminAuditActivated
+    && refundReaderPrivate.length === 0
   ) {
     return [...RUNTIME_PRIVATE_FUNCTIONS];
   }
   return sortedUnique([
     ...RUNTIME_PRIVATE_FUNCTIONS,
+    ...refundReaderPrivate,
     ...(directUploadActivated
       ? DIRECT_UPLOAD_ACTIVATION_FUNCTIONS
         .filter((entry) => !entry.runtimeExecute && !(

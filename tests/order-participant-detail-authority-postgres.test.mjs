@@ -278,6 +278,62 @@ async function createDatabase() {
 }
 
 describe("Order participant detail authority", () => {
+  it("classifies only this seller's candidate orders once for Sales counts and filtered pages", async () => {
+    const history = readFileSync(
+      process.env.ORDER_REFUND_HISTORY_MIGRATION_PATH ??
+        "prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql", "utf8",
+    );
+    const summary = readFileSync(
+      "prisma/migrations/20260901080000_prepare_order_participant_summary_authority/migration.sql", "utf8",
+    );
+    const database = await createDatabase();
+    try {
+      // Measure calls at the refund classification boundary, independent of timings or planner text.
+      await database.exec(`
+        INSERT INTO public."Order" (id, "sellerProfileId", "createdAt")
+        SELECT 'other-' || n, 'seller-2', timestamp '2026-09-01' FROM generate_series(1, 7) AS n;
+        CREATE SEQUENCE public.classifications;
+        CREATE FUNCTION public.grainline_order_seller_list_group_v2(oid text)
+        RETURNS text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $test$
+        BEGIN
+          IF oid NOT IN ('order-1', 'order-2', 'order-3') THEN
+            RAISE EXCEPTION 'An unrelated order was classified';
+          END IF;
+          PERFORM pg_catalog.nextval('public.classifications');
+          RETURN CASE oid WHEN 'order-1' THEN 'TO_SHIP' WHEN 'order-2' THEN 'ON_HOLD' ELSE 'DONE' END;
+        END
+        $test$;
+        ${migrationFunction(summary, "grainline_order_summary_items")}
+        ${migrationFunction(history, "grainline_order_seller_group_counts_v2")}
+        ${migrationFunction(history, "grainline_order_seller_group_page_v3")}
+      `);
+      const calls = async () => (await database.query(
+        "SELECT CASE WHEN is_called THEN last_value ELSE 0 END::integer AS n FROM public.classifications",
+      )).rows[0].n;
+      const totals = await database.query(
+        "SELECT * FROM public.grainline_order_seller_group_counts_v2('seller-user-1')",
+      );
+      assert.deepEqual(Object.values(totals.rows[0]).map(Number), [3, 1, 0, 1, 1]);
+      assert.equal(await calls(), 3);
+      const read = async (group, limit, cursor = null) => {
+        await database.query("SELECT setval('public.classifications', 1, false)");
+        const page = await database.query(
+          "SELECT order_id FROM public.grainline_order_seller_group_page_v3('seller-user-1', $1, $2, $3, $4, false)",
+          [group, limit, cursor ? Date.parse("2026-08-31T09:00:00Z") : null, cursor],
+        );
+        return page.rows.map(row => row.order_id);
+      };
+      assert.deepEqual(await read("ALL", 1), ["order-1"]);
+      assert.equal(await calls(), 1);
+      assert.deepEqual(await read("ON_HOLD", 25), ["order-2"]);
+      assert.equal(await calls(), 3);
+      assert.deepEqual(await read("DONE", 25, "order-2"), ["order-3"]);
+      assert.equal(await calls(), 1);
+    } finally {
+      await database.close();
+    }
+  });
+
   it("returns one actor-bound buyer projection without provider identifiers", async () => {
     const database = await createDatabase();
     try {
@@ -472,6 +528,14 @@ describe("Order participant detail authority", () => {
       const payment = readFileSync(
         "prisma/migrations/20260829020000_prepare_order_payment_event_read_authority/migration.sql", "utf8",
       );
+      const history = readFileSync(
+        process.env.ORDER_REFUND_HISTORY_MIGRATION_PATH ??
+          "prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql", "utf8",
+      );
+      const evidence = history.slice(
+        history.indexOf("CREATE FUNCTION public.grainline_order_refund_evidence_v2("),
+        history.indexOf("CREATE FUNCTION public.grainline_order_seller_list_group_v2("),
+      );
       // Keep the fixture subtotal consistent with its five item lines.
       await database.exec(`
         UPDATE public."Order" SET "itemsSubtotalCents" = 1000 WHERE id = 'order-1';
@@ -484,10 +548,67 @@ describe("Order participant detail authority", () => {
         ${migrationFunction(payment, "grainline_order_payment_buyer_refund_outcomes")}
         REVOKE ALL ON FUNCTION public.grainline_order_payment_buyer_refund_outcomes(text,text[]) FROM PUBLIC;
         GRANT EXECUTE ON FUNCTION public.grainline_order_payment_buyer_refund_outcomes(text,text[]) TO grainline_app_runtime;
+        ALTER TABLE public."Order" ADD COLUMN "stripeChargeId" text, ADD COLUMN "chargedTotalCents" integer,
+          ADD COLUMN "refundClaimId" text, ADD COLUMN "caseResolutionClaimId" text,
+          ADD COLUMN "sellerRefundLockedAt" timestamp, ADD COLUMN "blockedCheckoutRefundRequiredAt" timestamp,
+          ADD COLUMN "blockedCheckoutRefundRecordedAt" timestamp;
+        UPDATE public."Order" SET "stripeChargeId"='ch_receipt1', "chargedTotalCents"=1175,
+          "sellerRefundId"='re_secret' WHERE id='order-1';
+        UPDATE public."Order" SET "stripeChargeId"='ch_receipt3', "chargedTotalCents"=300 WHERE id='order-3';
+        CREATE TABLE public."SystemAuditLog" ("targetType" text, "targetId" text, action text, "actorId" text, metadata jsonb);
+        CREATE TABLE public."StripeWebhookEvent" (id text, type text, "sourceObjectId" text, "processedAt" timestamp, "lastError" text);
+        ALTER TABLE public."OrderPaymentEvent" ADD COLUMN "stripeObjectId" text, ADD COLUMN "stripeObjectType" text,
+          ADD COLUMN "stripeEventId" text, ADD COLUMN "stripeEventCreatedSeconds" bigint,
+          ADD COLUMN reason text, ADD COLUMN metadata jsonb;
+        ${evidence}
+        ${migrationFunction(history, "grainline_order_payment_buyer_refund_outcomes_v2")}
+        REVOKE ALL ON FUNCTION public.grainline_order_refund_evidence_v2(text) FROM PUBLIC;
+        REVOKE ALL ON FUNCTION public.grainline_order_payment_buyer_refund_outcomes_v2(text,text[]) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION public.grainline_order_payment_buyer_refund_outcomes_v2(text,text[]) TO grainline_app_runtime;
+        -- Saved amounts alone cannot confirm a refund. Exercise the original
+        -- saved-only row before adding the corroborating records.
+        DO $verify$
+        BEGIN
+          IF (SELECT evidence_state FROM public.grainline_order_payment_buyer_refund_outcomes_v2(
+            'buyer-1', ARRAY['order-1'])) IS DISTINCT FROM 'REVIEW' THEN
+            RAISE EXCEPTION 'Saved-only refund needs review';
+          END IF;
+        END
+        $verify$;
+        INSERT INTO public."OrderPaymentEvent" (id,"orderId","eventType","amountCents",currency,status,"createdAt")
+          VALUES ('success','order-1','REFUND',500,'usd','succeeded','2026-08-31 15:00:00');
+        UPDATE public."OrderPaymentEvent" e SET "stripeObjectType"='refund',
+          "stripeObjectId"=coalesce(o."sellerRefundId",'re_pending'), "stripeEventId"='evt_'||e.id,
+          "stripeEventCreatedSeconds"=extract(epoch FROM e."createdAt")::bigint,
+          metadata=jsonb_build_object('stripeEventType','charge.refunded','chargeId',o."stripeChargeId",
+            'orderTotalCents',o."chargedTotalCents",'localRefundEvidenceId',NULL,'localRefundEvidenceAction',NULL,
+            'pendingLocalRefundLock',false,'totalRefundedCents',e."amountCents",
+            'latestRefundId',coalesce(o."sellerRefundId",'re_pending'),'latestRefundAmountCents',e."amountCents")
+          FROM public."Order" o WHERE o.id=e."orderId";
+        INSERT INTO public."StripeWebhookEvent"
+          SELECT "stripeEventId",'charge.refunded',metadata->>'chargeId',"createdAt",NULL FROM public."OrderPaymentEvent";
+        INSERT INTO public."SystemAuditLog"
+          SELECT 'ORDER',"orderId",'STRIPE_REFUND_RECORDED',"stripeEventId",
+            jsonb_build_object('orderPaymentEventId',id,'stripeChargeId',metadata->>'chargeId',
+              'stripeRefundId',"stripeObjectId",'amountCents',"amountCents",'currency',currency,'status',status)
+          FROM public."OrderPaymentEvent";
         REVOKE ALL ON ALL TABLES IN SCHEMA public FROM grainline_app_runtime;
         SET SESSION AUTHORIZATION grainline_app_runtime;
       `);
       await assert.rejects(database.query('SELECT * FROM public."Order"'), { code: "42501" });
+      const prior = await database.query(`SELECT order_id, amount_cents, status
+        FROM public.grainline_order_payment_buyer_refund_outcomes('buyer-1', ARRAY['order-3','order-1'])`);
+      assert.deepEqual(prior.rows, [
+        { order_id: "order-3", amount_cents: 300, status: "pending" },
+        { order_id: "order-1", amount_cents: 500, status: "succeeded" },
+      ]);
+      const current = await database.query(`SELECT order_id, amount_cents, status, evidence_state
+        FROM public.grainline_order_payment_buyer_refund_outcomes_v2('buyer-1', ARRAY['order-3','order-1'])`);
+      assert.deepEqual(current.rows, [
+        { ...prior.rows[0], evidence_state: "PENDING" }, { ...prior.rows[1], evidence_state: "PARTIAL" },
+      ]);
+      await assert.rejects(database.query("SELECT * FROM public.grainline_order_refund_evidence_v2('order-1')"),
+        { code: "42501" });
       const reader = receiptPage({
         $queryRaw: async sql => (await database.query(sql.text, sql.values)).rows,
       }, async id => ({

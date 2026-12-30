@@ -4497,6 +4497,19 @@ describe("database grant inventory guardrails", () => {
     const adminMarketplaceActivityPrepared = existsSync(
       "prisma/migrations/20261222020000_prepare_admin_marketplace_activity/migration.sql",
     );
+    const refundHistoryPrepared = existsSync(
+      "prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql",
+    );
+    const refundHistoryFunctions = [
+      "grainline_order_payment_buyer_refund_outcomes_v2",
+      "grainline_order_payment_seller_refund_outcomes_v2",
+      "grainline_order_payment_staff_timeline_v2",
+      "grainline_order_refund_evidence_v2",
+      "grainline_order_seller_group_counts_v2",
+      "grainline_order_seller_group_page_v3",
+      "grainline_order_seller_list_group_v2",
+      "grainline_order_staff_page_v3",
+    ];
     const sellerListPrivacyPrepared = existsSync(
       "prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal/migration.sql",
     );
@@ -4983,6 +4996,7 @@ describe("database grant inventory guardrails", () => {
         ? ["grainline_staff_marketplace_activity"]
         : []),
       ...(sellerListPrivacyPrepared ? sellerListPrivacyFunctions : []),
+      ...(refundHistoryPrepared ? refundHistoryFunctions : []),
       ...(accountDeletionClaimFencePrepared
         ? accountDeletionClaimFenceFunctionNames
         : []),
@@ -5242,6 +5256,7 @@ describe("database grant inventory guardrails", () => {
         + (adminSellerTimelinePrepared ? 1 : 0)
         + (adminMarketplaceActivityPrepared ? 1 : 0)
         + (sellerListPrivacyPrepared ? 3 : 0) // one PUBLIC revoke per successor
+        + (refundHistoryPrepared ? 8 : 0) // five app readers, one staff reader and two helpers
         + (orderItemQuoteRuntimeLockMigrationPresent ? 1 : 0)
         + (serviceReferenceLeastPrivilegeMigrationPresent ? 1 : 0)
         + (emailServiceLeastPrivilegePrepared
@@ -6220,7 +6235,25 @@ describe("database grant inventory guardrails", () => {
     assert.ok(hold >= 0 && hold < rebuild, "isolate the successor before rebuilding predecessors");
     assert.equal(normalized.split(held).length, 2, "leave it held through the Clerk proof");
 
-    const successor = workflow.slice(shopStep, end).replace(/\\\n\s*/g, "");
+    const refundStep = workflow.indexOf("- name: Verify refund history readers after shop removal", shopStep);
+    assert.ok(shopStep < refundStep && refundStep < end);
+    const refundPath = "prisma/migrations/20261230123000_prepare_order_refund_history_readers";
+    const heldRefund = '"$RUNNER_TEMP/order-refund-history-final"';
+    const isolateRefund = normalized.indexOf(`mv ${refundPath} ${heldRefund}`);
+    assert.ok(isolateRefund >= 0 && isolateRefund < rebuild);
+    assert.equal(workflow.slice(start, refundStep).split(heldRefund).length, 2);
+    const refundStepSource = workflow.slice(refundStep, end);
+    const restoreRefund = refundStepSource.indexOf(`mv ${heldRefund} ${refundPath}`);
+    const verifyRefund = refundStepSource.indexOf("8e4259365df668b2597974886aa917512867798790db047e58cf6144456e7dde");
+    const deployRefund = refundStepSource.indexOf("npx prisma migrate deploy");
+    const statusRefund = refundStepSource.indexOf("npx prisma migrate status");
+    const auditRefund = refundStepSource.indexOf("npm run audit:db-grants");
+    assert.ok(restoreRefund >= 0 && restoreRefund < verifyRefund && verifyRefund < deployRefund);
+    assert.ok(deployRefund < statusRefund && statusRefund < auditRefund);
+    assert.equal(refundStepSource.match(/npm run audit:db-grants/g)?.length, 1);
+    assert.match(refundStepSource.slice(auditRefund), /--staff-read-stage=order-user-combined/);
+
+    const successor = workflow.slice(shopStep, refundStep).replace(/\\\n\s*/g, "");
     const restore = successor.indexOf(`mv ${held} ${migration}`);
     const checksum = successor.indexOf(
       "bed6510fe73a95357a993dca15eea6fa10ed65f23d9698ef15a36e36d3ab97eb",

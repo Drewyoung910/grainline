@@ -131,6 +131,7 @@ export default function ActionForm({
   // comes back when the person kept editing while it was saving.
   const latestDraftRef = useRef<Array<[string, FormDataEntryValue]> | null>(null);
   const dirtyRef = useRef(false);
+  const resumeEditRef = useRef<(() => HTMLInputElement | HTMLTextAreaElement | null) | null>(null);
 
   // Links inside the form leave the page too, so they ask like any other.
   const { armHistoryGuard } = useUnsavedChangesGuard({
@@ -155,8 +156,28 @@ export default function ActionForm({
   useEffect(() => {
     const form = formRef.current;
     if (!form) return;
+    // React resets plain inputs before the result effects can read the caret.
+    const beforeReset = () => {
+      resumeEditRef.current = null;
+      if (!preserveOnError || !lastSubmissionRef.current || !editedSinceSubmitRef.current) return;
+      const field = document.activeElement;
+      if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)
+        || field.form !== form || !field.name || field.type === "password") return;
+      const { value, selectionStart, selectionEnd, selectionDirection } = field;
+      if (selectionStart === null || selectionEnd === null) return;
+      resumeEditRef.current = () => {
+        if (!field.isConnected || field.form !== form || document.activeElement !== field
+          || field.value !== value || field.selectionStart === null) return null;
+        field.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? "none");
+        return field;
+      };
+    };
+    form.addEventListener("reset", beforeReset);
     form.addEventListener(FORM_DRAFT_CHANGE_EVENT, markEdited);
-    return () => form.removeEventListener(FORM_DRAFT_CHANGE_EVENT, markEdited);
+    return () => {
+      form.removeEventListener("reset", beforeReset);
+      form.removeEventListener(FORM_DRAFT_CHANGE_EVENT, markEdited);
+    };
   });
 
   // Changing a label or id is not another successful submission.
@@ -187,23 +208,9 @@ export default function ActionForm({
     }
   }, [id, state, successToast]);
 
-  // Server errors render beside the submit buttons at the end of the form.
-  // Bring each new error into view, and give it focus when the disabled
-  // submit button dropped focus to the page, without stealing focus from a
-  // field the user is still typing in.
   useEffect(() => {
     if (errorAsToast && state?.error) emitToast(state.error, "error");
   }, [errorAsToast, state]);
-
-  useEffect(() => {
-    const errorElement = errorRef.current;
-    if (!state?.error || !errorElement) return;
-    errorElement.scrollIntoView({ block: "nearest" });
-    const active = document.activeElement;
-    if (!active || active === document.body) {
-      errorElement.focus({ preventScroll: true });
-    }
-  }, [state]);
 
   useEffect(() => {
     if (!preserveOnError || !state?.error || !lastSubmissionRef.current || !formRef.current) return;
@@ -217,6 +224,39 @@ export default function ActionForm({
       detail: { formId, values: Object.fromEntries(values) },
     }));
   }, [id, preserveOnError, state]);
+
+  // Restore selection only after the values are back. Keep the inline alert and
+  // surface an offscreen refusal without scrolling away from continued typing.
+  useEffect(() => {
+    const resume = resumeEditRef.current;
+    resumeEditRef.current = null;
+    const editing = resume?.();
+    const errorElement = errorRef.current;
+    if (!state?.error || !errorElement) return;
+    if (editing) {
+      // Keep one alert. Let it return to the buttons when the editor loses focus.
+      const viewport = window.visualViewport;
+      const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+      if (errorElement.getBoundingClientRect().bottom <= bottom) return;
+      errorElement.style.position = "sticky";
+      errorElement.style.bottom = `${Math.max(0, window.innerHeight - bottom) + 8}px`;
+      const unpin = () => {
+        errorElement.style.position = "";
+        errorElement.style.bottom = "";
+        editing.removeEventListener("blur", unpin);
+      };
+      editing.addEventListener("blur", unpin);
+      if (editing.getBoundingClientRect().bottom > errorElement.getBoundingClientRect().top) {
+        editing.scrollIntoView({ block: "center" });
+      }
+      return unpin;
+    }
+    errorElement.scrollIntoView({ block: "nearest" });
+    const active = document.activeElement;
+    if (!active || active === document.body) {
+      errorElement.focus({ preventScroll: true });
+    }
+  }, [state]);
 
   useEffect(() => {
     if (uploadWaitMessage) uploadWaitRef.current?.scrollIntoView({ block: "nearest" });
@@ -235,6 +275,7 @@ export default function ActionForm({
       setUploadWaitMessage("A photo is still uploading. Save again once it finishes.");
       return;
     }
+    resumeEditRef.current = null;
     editedSinceSubmitRef.current = false;
     if (!preserveOnError) return;
     lastSubmissionRef.current = Array.from(new FormData(event.currentTarget).entries());
@@ -271,7 +312,7 @@ export default function ActionForm({
             ref={errorRef}
             role="alert"
             tabIndex={-1}
-            className="mt-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+            className="mt-3 scroll-mb-2 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
           >
             {state.error}
           </div>

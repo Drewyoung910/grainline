@@ -144,12 +144,13 @@ async function OrdersContent() {
                           <div className="h-16 w-16 shrink-0 rounded-lg bg-neutral-100" />
                         )}
                         <div className="min-w-0 flex-1">
-                          <Link
-                            href={publicListingPath(it.listingId, it.title)}
-                            className="block truncate text-sm font-medium hover:underline"
+                          <a
+                            href={publicListingPath(it.listingId)}
+                            referrerPolicy="no-referrer"
+                            className="block wrap-anywhere text-sm font-medium underline underline-offset-2"
                           >
                             {it.title}
-                          </Link>
+                          </a>
                           <div className="text-xs text-neutral-500">
                             Maker: {it.sellerName}
                           </div>

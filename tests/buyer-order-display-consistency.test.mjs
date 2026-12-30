@@ -116,7 +116,7 @@ function orderRowRenderer(path) {
       __order: order,
       Link,
       LocalDate,
-      publicListingPath: (id) => `/listing/${id}`,
+      publicListingPath: (id, ...extra) => { assert.deepEqual(extra, []); return `/listing/${id}`; },
       refundOutcomes: outcomes,
       refunds: outcomes,
       orderTotalCents,
@@ -188,12 +188,21 @@ describe("My Account recent-order status (#1256)", () => {
     {
       __order: order, refundOutcomes: outcomes, Link, LocalDate, fmtMoney, orderTotalCents,
       DEFAULT_CURRENCY: money.DEFAULT_CURRENCY,
-      publicListingPath: (id) => `/listing/${id}`,
+      publicListingPath: (id, ...extra) => { assert.deepEqual(extra, []); return `/listing/${id}`; },
       ...paymentPresentation,
     },
   ));
 
   for (const [page, render] of [["account", accountOrdersRow], ["dashboard", dashboardOrdersRow]]) {
+    it(`opens the ${page} listing by ID without sending the old title or order URL`, () => {
+      const order = summaryOrder();
+      const html = render(order, new Map());
+      const links = [...html.matchAll(/<a href="(\/listing\/[^"]+)"([^>]*)>/gi)];
+      assert.equal(links.length, 1);
+      assert.equal(links[0][1], "/listing/" + order.items[0].listingId);
+      assert.match(links[0][2], /referrerpolicy="no-referrer"/i);
+    });
+
     it(`keeps the ${page} refund amount consistent with the provider status`, () => {
       const order = summaryOrder({ sellerRefundAmountCents: 2500 });
       const show = (status, amountCents = 2500) => render(order, new Map([
