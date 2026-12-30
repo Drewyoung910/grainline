@@ -1325,13 +1325,14 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       // Only a fresh account read after the attempt can confirm a lost reply.
       // Retire that exact browser copy or a remount could undo a later removal.
       let cleanupWarning: string | null = null;
-      function reconcile(saved: AnonymousCartItem[], account: CartItem[], phase: "before" | "after" | "resume" | "discard") {
+      function reconcile(
+        saved: AnonymousCartItem[], account: CartItem[], phase: "before" | "after" | "resume" | "discard",
+        current = readAnonymousCartItems(),
+      ) {
         if (!Array.isArray(account)) throw new Error("We couldn't verify your cart.");
         const present = new Map(account.map(item => [
           anonymousCartLineKey(item.listing.id, item.selectedVariantOptionIds), item.quantity,
         ] as const));
-        const current = phase === "discard" ? tryReadAnonymousCartItems() : readAnonymousCartItems();
-        if (!current) throw new Error("We couldn't read your saved cart. Try discarding the items again.");
         const local = new Map(current.map(item => [item.lineKey, item]));
         const missing: AnonymousCartItem[] = [];
         const confirmed = new Set<AnonymousCartItem>();
@@ -1366,7 +1367,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       const requested = previous?.retry ?? retry;
       if (mode === "discard") {
         if (previous?.review && retry) {
-          reconcile(retry, data.items, "discard");
+          const current = tryReadAnonymousCartItems();
+          if (!current) throw new Error("We couldn't read your saved cart. Try discarding the items again.");
+          reconcile(retry, data.items, "discard", current);
           pendingRestoreRef.current = cleanupWarning
             ? { ...previous, message: "We couldn't discard the saved items. Try again." }
             : null;
@@ -1378,9 +1381,21 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       // If a restore was interrupted, an absent row can mean either an unsent
       // draft or a deliberate removal on another device. Only the buyer knows.
       const resumed = mode === "restore" && !requested ? anonymousItems.filter(item => item.restorePending) : [];
-      const waiting = resumed.length ? reconcile(resumed, data.items, "resume").missing : [];
+      // Keep the choice if the saved cart became unreadable during the account request.
+      // An empty result is conclusive only when the storage read succeeded.
+      const review = previous?.review && requested ? requested : resumed;
+      const current = review.length ? tryReadAnonymousCartItems() : [];
+      if (!current) {
+        pendingRestoreRef.current = {
+          review: true, retry: review, message: "We couldn't read your saved items. Please try again.",
+        };
+        setItems(data.items);
+        setError(pendingRestoreRef.current, "cart");
+        return;
+      }
+      const waiting = resumed.length ? reconcile(resumed, data.items, "resume", current).missing : [];
       const toRestore = requested
-        ? reconcile(requested, data.items, previous?.review ? "resume" : "after").missing
+        ? reconcile(requested, data.items, previous?.review ? "resume" : "after", previous?.review ? current : undefined).missing
         : anonymousItems.filter(item => !item.restorePending);
       function pending(lines: AnonymousCartItem[], message: string): RestoreFailure | null {
         if (waiting.length) return {
