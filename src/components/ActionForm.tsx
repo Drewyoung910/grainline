@@ -126,9 +126,7 @@ export default function ActionForm({
   // Edits made after the last submit. A completed save must not overwrite them
   // with the older submitted values.
   const editedSinceSubmitRef = useRef(false);
-  // The draft as it stood after the latest edit. React resets the
-  // form's plain fields, so this (not the older submitted values) is what
-  // comes back when the person kept editing while it was saving.
+  // Only a reset needs a snapshot. Otherwise the current controls still hold the draft.
   const latestDraftRef = useRef<Array<[string, FormDataEntryValue]> | null>(null);
   const dirtyRef = useRef(false);
   const resumeEditRef = useRef<(() => HTMLInputElement | HTMLTextAreaElement | null) | null>(null);
@@ -144,13 +142,8 @@ export default function ActionForm({
   function markEdited() {
     dirtyRef.current = true;
     editedSinceSubmitRef.current = true;
+    latestDraftRef.current = null;
     armHistoryGuard();
-    if (!preserveOnError) return;
-    // After the change commits (a button's React update lands after its
-    // event), record the draft.
-    window.setTimeout(() => {
-      if (formRef.current) latestDraftRef.current = Array.from(new FormData(formRef.current).entries());
-    }, 0);
   }
 
   useEffect(() => {
@@ -160,6 +153,9 @@ export default function ActionForm({
     const beforeReset = () => {
       resumeEditRef.current = null;
       if (!preserveOnError || !lastSubmissionRef.current || !editedSinceSubmitRef.current) return;
+      // Capture the committed controls once. A pending save can settle
+      // before the timer for the last keystroke gets a chance to run.
+      latestDraftRef.current = Array.from(new FormData(form).entries());
       const field = document.activeElement;
       if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)
         || field.form !== form || !field.name || field.type === "password") return;
@@ -214,12 +210,10 @@ export default function ActionForm({
 
   useEffect(() => {
     if (!preserveOnError || !state?.error || !lastSubmissionRef.current || !formRef.current) return;
-    // The latest draft when it was edited during the save, else what was sent.
-    const values = editedSinceSubmitRef.current && latestDraftRef.current
-      ? latestDraftRef.current
-      : lastSubmissionRef.current;
+    const snapshot = editedSinceSubmitRef.current ? latestDraftRef.current : lastSubmissionRef.current;
     const formId = formRef.current.id || id || null;
-    restoreFormValues(formRef.current, values);
+    if (snapshot) restoreFormValues(formRef.current, snapshot);
+    const values = snapshot ?? Array.from(new FormData(formRef.current).entries());
     document.dispatchEvent(new CustomEvent("actionform:error", {
       detail: { formId, values: Object.fromEntries(values) },
     }));
@@ -279,7 +273,7 @@ export default function ActionForm({
     editedSinceSubmitRef.current = false;
     if (!preserveOnError) return;
     lastSubmissionRef.current = Array.from(new FormData(event.currentTarget).entries());
-    latestDraftRef.current = lastSubmissionRef.current;
+    latestDraftRef.current = null;
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLFormElement>) {

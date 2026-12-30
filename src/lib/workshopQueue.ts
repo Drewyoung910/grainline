@@ -189,7 +189,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       key: "cases",
       icon: "alert",
       title: plural(input.openCases, "open case"),
-      detail: "Open the order to see the case and any reply deadline",
+      detail: "Open the order in Sales to check for a reply deadline. You can search by full order ID.",
       href: "/dashboard/sales",
     });
   }

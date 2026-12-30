@@ -1112,7 +1112,7 @@ class Input {
   constructor(name, value, type = "text") { Object.assign(this, { name, value, type, checked: false }); }
 }
 class Select {}
-function actionFixture() {
+function actionFixture(extraFields = []) {
   const runtime = hooks();
   const form = new EventTarget();
   form.id = "fixture";
@@ -1121,7 +1121,7 @@ function actionFixture() {
   const revision = new Input("revision", "r1", "hidden");
   const optedIn = new Input("optedIn", "on", "checkbox");
   optedIn.checked = true;
-  const fields = [city, title, revision, optedIn];
+  const fields = [city, title, revision, optedIn, ...extraFields];
   form.querySelectorAll = () => fields;
   class FormDataPort {
     constructor() { this.values = fields.filter((f) => f.type !== "checkbox" || f.checked).map((f) => [f.name, f.value]); }
@@ -1214,6 +1214,7 @@ test("successful saves retain newer plain-field edits, not stale hidden server r
   f.optedIn.checked = false;
   f.edited();
   // Explicitly model React's native reset and the server's fresh defaults.
+  f.form.dispatchEvent(new Event("reset"));
   f.city.value = "Submitted";
   f.title.value = "Fresh server title";
   f.optedIn.checked = true;
@@ -1231,6 +1232,7 @@ test("refused saves keep the latest signaled draft; a successful unchanged submi
   f.submit();
   f.city.value = "Newer";
   f.edited();
+  f.form.dispatchEvent(new Event("reset"));
   f.city.value = "Submitted";
   f.complete({ ok: false, error: "Controlled refusal" });
   assert.equal(f.city.value, "Newer");
@@ -1238,6 +1240,77 @@ test("refused saves keep the latest signaled draft; a successful unchanged submi
   f.submit();
   f.complete({ ok: true });
   assert.equal(f.dirty, false);
+});
+
+test("a pending save can settle in the same turn as the final edit", () => {
+  for (const result of [{ ok: false, error: "Add a photo" }, { ok: true }]) {
+    const f = actionFixture();
+    f.submit();
+    f.pending(true);
+    f.title.value = "Oak desk";
+    f.edited();
+    // No timer runs between the final change and the native reset.
+    f.title.value = "Oak desk with drawer";
+    f.form.dispatchEvent(new Event(draftState.FORM_DRAFT_CHANGE_EVENT));
+    f.form.dispatchEvent(new Event("reset"));
+    f.title.value = "Same";
+    f.complete(result);
+    assert.equal(f.title.value, "Oak desk with drawer");
+    assert.equal(f.dirty, true);
+    assert.deepEqual(f.events.map(e => e.type), [result.ok ? "actionform:ok" : "actionform:error"]);
+    if (!result.ok) assert.equal(f.events[0].detail.values.title, f.title.value);
+  }
+});
+
+test("a pending edit without a reset keeps live fields and the reported draft through retry", () => {
+  const photos = new Input("imageUrlsJson", '["first"]', "hidden");
+  const f = actionFixture([photos]);
+  f.submit();
+  f.pending(true);
+  f.title.value = "Changed oak table";
+  f.document.activeElement = f.title;
+  f.edited();
+  assert.equal(f.trySave(), false);
+  // A scripted widget signals before React commits its hidden value.
+  f.form.dispatchEvent(new Event(draftState.FORM_DRAFT_CHANGE_EVENT));
+  photos.value = '["second"]';
+  f.complete({ ok: false, error: "Retry" });
+  assert.equal(f.title.value, "Changed oak table");
+  assert.equal(photos.value, '["second"]');
+  assert.equal(f.events[0].detail.values.imageUrlsJson, '["second"]');
+  assert.equal(f.events[0].detail.values.title, f.title.value);
+  assert.equal(f.document.activeElement, f.title);
+  assert.equal(f.dirty, true);
+  f.pending(false);
+  assert.equal(f.trySave(), true);
+  f.title.value = "Latest title";
+  f.edited();
+  f.revision.value = "r2";
+  f.complete({ ok: true });
+  assert.equal(f.title.value, "Latest title");
+  assert.equal(f.revision.value, "r2");
+  assert.equal(f.dirty, true);
+  assert.deepEqual(f.toasts, ["Saved"]);
+  f.submit();
+  f.complete({ ok: true });
+  assert.equal(f.dirty, false);
+});
+
+test("a reset keeps committed widget edits on refusal and fresh server versions on success", () => {
+  for (const result of [{ ok: true }, { ok: false, error: "Retry" }]) {
+    const photos = new Input("imageUrlsJson", '["first"]', "hidden");
+    const f = actionFixture([photos]);
+    f.submit();
+    f.form.dispatchEvent(new Event(draftState.FORM_DRAFT_CHANGE_EVENT));
+    photos.value = '["second"]';
+    f.form.dispatchEvent(new Event("reset"));
+    photos.value = result.ok ? '["server"]' : '["first"]';
+    if (result.ok) f.revision.value = "r2";
+    f.complete(result);
+    assert.equal(photos.value, result.ok ? '["server"]' : '["second"]');
+    assert.equal(f.revision.value, result.ok ? "r2" : "r1");
+    assert.equal(f.dirty, true);
+  }
 });
 
 function editWhileSaving() {
