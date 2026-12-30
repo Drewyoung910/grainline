@@ -26,6 +26,7 @@ const sheet = `
   section > span:last-child { white-space: nowrap; }
   main > div:last-child section:last-child { font-weight: 700; }
   small { display: block; font-size: .9rem; }
+  section small { white-space: pre-wrap; }
   article { text-align: center; padding: 2rem 1rem; border: 1px solid #9b806b; }
   article h1 { margin-top: 2rem; }
   article small { margin-top: 8rem; }
@@ -91,31 +92,40 @@ function buyerReceipt(body: HTMLElement, receipt: Receipt) {
   row(`Order total (${receipt.currency})`, receipt.total);
 }
 
+function openPreview(title: string, render: (body: HTMLElement) => void) {
+  // Never print the surrounding account page or use its URL as the print header.
+  const tab = window.open("about:blank", "_blank");
+  if (!tab) return false;
+  tab.opener = null;
+  const doc = tab.document;
+  doc.documentElement.lang = "en";
+  doc.title = title;
+  const viewport = doc.createElement("meta");
+  viewport.name = "viewport";
+  viewport.content = "width=device-width, initial-scale=1";
+  doc.head.append(viewport);
+  add(doc.head, "style", sheet);
+  render(doc.body);
+  const tools = add(doc.body, "footer");
+  add(tools, "button", "Print or save as PDF").addEventListener("click", () => tab.print());
+  add(tools, "p", "For privacy, turn off headers and footers in your print settings.");
+  return true;
+}
+
+// Both callers share exactly one recipient document. The renderer receives
+// only a quantity, even when titles, options or notes contain an amount.
+export function openGiftInsert(pieces: number) {
+  return openPreview("Grainline gift insert", body => giftInsert(body, pieces));
+}
+
 export default function BuyerPrintOptions(receipt: Receipt) {
   const [blocked, setBlocked] = useState(false);
 
   function preview(gift: boolean) {
-    // Never print the surrounding account page or use its URL as the print header.
-    const tab = window.open("about:blank", "_blank");
-    if (!tab) {
-      setBlocked(true);
-      return;
-    }
-    tab.opener = null;
-    setBlocked(false);
-    const doc = tab.document;
-    doc.documentElement.lang = "en";
-    doc.title = gift ? "Grainline gift insert" : "Grainline order receipt";
-    const viewport = doc.createElement("meta");
-    viewport.name = "viewport";
-    viewport.content = "width=device-width, initial-scale=1";
-    doc.head.append(viewport);
-    add(doc.head, "style", sheet);
-    if (gift) giftInsert(doc.body, receipt.pieceCount);
-    else buyerReceipt(doc.body, receipt);
-    const tools = add(doc.body, "footer");
-    add(tools, "button", "Print or save as PDF").addEventListener("click", () => tab.print());
-    add(tools, "p", "For privacy, turn off headers and footers in your print settings.");
+    const opened = gift
+      ? openGiftInsert(receipt.pieceCount)
+      : openPreview("Grainline order receipt", body => buyerReceipt(body, receipt));
+    setBlocked(!opened);
   }
 
   return (

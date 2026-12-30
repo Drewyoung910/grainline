@@ -84,3 +84,27 @@ test("Dashboard purchase history keeps missing-order help through sign-in until 
   assert.doesNotMatch(arrived, /No orders yet|don’t pay again|Get help with a missing order/);
   assert.deepEqual(readers, ["buyer", "buyer"]);
 });
+
+test("Known orders with an empty first read keep help without claiming no history", async () => {
+  const modules = {
+    "next/link": { default: ({ href, children }) => React.createElement("a", { href }, children) },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "signed-in" }) },
+    "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "buyer" }) },
+    "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "buyer" }) },
+    "@/lib/orderHistoryCursor": history,
+    "@/lib/orderPaymentEventReadAuthority": { buyerRefundOutcomes: async () => new Map() },
+    "@/lib/orderParticipantReadAuthority": {
+      countBuyerOrders: async () => 1,
+      readBuyerOrderSummaryPage: async () => ({ rows: [] }),
+    },
+  };
+  const Account = loadWithStubs("src/app/account/orders/page.tsx", modules).default;
+  const Dashboard = loadWithStubs("src/app/dashboard/orders/page.tsx", modules).default;
+  for (const page of [await Account({ searchParams: Promise.resolve({}) }), await Dashboard().props.children.type()]) {
+    const html = renderToStaticMarkup(page);
+    assert.doesNotMatch(html, /No orders yet|Payment received|Payment confirmed/);
+    assert.match(html, /Try reloading this page/);
+    assert.match(html, /If you see a charge, please don’t pay again/);
+    assert.match(html, /href="\/support">Get help with a missing order<\/a>/);
+  }
+});
