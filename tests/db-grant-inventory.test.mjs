@@ -6115,11 +6115,11 @@ describe("database grant inventory guardrails", () => {
       "apply the shop update correction after the historical rebuild and before the build");
     const stagedProof = workflow.slice(start, shopStep);
     const auditMatches = stagedProof.match(/npm run audit:db-grants/g) ?? [];
-    assert.equal(auditMatches.length, 11);
+    assert.equal(auditMatches.length, 12);
     const combinedStaffStageMatches = stagedProof.match(
       /--staff-read-stage=order-user-combined/g,
     ) ?? [];
-    assert.equal(combinedStaffStageMatches.length, 11);
+    assert.equal(combinedStaffStageMatches.length, 12);
     const preparationAudit = stagedProof.indexOf("npm run audit:db-grants");
     const runtimeConvergence = stagedProof.indexOf(
       "--file=scripts/provision-runtime-db-role.sql",
@@ -6274,6 +6274,17 @@ describe("database grant inventory guardrails", () => {
     const clerkProof = stagedProof.indexOf(
       "node --test tests/user-clerk-lifecycle-sync-postgres.test.mjs",
     );
+    const attachments = "prisma/migrations/20261208010000_prepare_private_message_attachments";
+    const heldAttachments = '"$RUNNER_TEMP/private-message-attachments-final"';
+    const holdAttachments = stagedProof.indexOf(`mv ${attachments} ${heldAttachments}`);
+    const fullChain = stagedProof.indexOf("node tools/database-full-chain/apply-ci-chain.mjs");
+    const clerkAudit = stagedProof.indexOf("npm run audit:db-grants", staffConvergence);
+    const restoreAttachments = stagedProof.indexOf(`mv ${heldAttachments} ${attachments}`);
+    const applyAttachments = stagedProof.indexOf("npx prisma migrate deploy", restoreAttachments);
+    assert.ok(holdAttachments >= 0 && holdAttachments < fullChain && fullChain < preparationAudit);
+    assert.equal(stagedProof.split(heldAttachments).length, 3);
+    assert.ok(staffConvergence < clerkAudit && clerkAudit < restoreAttachments
+      && restoreAttachments < applyAttachments && applyAttachments < finalAudit);
     assert.ok(finalAudit < clerkProof);
     const migration = "prisma/migrations/20261230120000_correct_shop_update_removal";
     const held = '"$RUNNER_TEMP/shop-update-removal-final"';

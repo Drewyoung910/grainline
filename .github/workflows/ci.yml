@@ -7678,6 +7678,9 @@ jobs:
             20261231113000_retain_featured_listing_choices
             20261231114500_correct_direct_message_email_recipient_throttle
           )
+          # The attachment migration replaces the mail enqueue function. Keep it
+          # out of the rebuild until the older mail function has been applied.
+          mv prisma/migrations/20261208010000_prepare_private_message_attachments "$RUNNER_TEMP/private-message-attachments-final"
           mkdir "$RUNNER_TEMP/order-label-final"
           for name in "${shipping[@]}"; do
             mv "prisma/migrations/$name" "$RUNNER_TEMP/order-label-final/$name"
@@ -7941,6 +7944,18 @@ jobs:
             --set=runtime_role=grainline_app_runtime \
             --set=migration_role=ci \
             --file=scripts/provision-order-staff-read-role.sql
+          GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
+            RUNTIME_DB_ROLE=grainline_app_runtime \
+            MIGRATION_DB_ROLE=ci \
+            npm run audit:db-grants -- \
+              --allow-loopback-ci \
+              --staff-read-stage=order-user-combined
+
+          # Restore the attachment-aware writer in migration order and verify its grants.
+          mv "$RUNNER_TEMP/private-message-attachments-final" prisma/migrations/20261208010000_prepare_private_message_attachments
+          echo "bfdc8e15bf04dee9dc6fcf983926bd761c87977b46451ccf655235960b7c2147  prisma/migrations/20261208010000_prepare_private_message_attachments/migration.sql" | sha256sum --check -
+          npx prisma migrate deploy
+          npx prisma migrate status
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
             RUNTIME_DB_ROLE=grainline_app_runtime \
             MIGRATION_DB_ROLE=ci \
