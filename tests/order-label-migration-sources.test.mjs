@@ -13,7 +13,7 @@ test("only the reviewed additive label sources follow the sealed refund reader s
   assert.equal(former.at(-1).name, "20261230123000_prepare_order_refund_history_readers");
   assert.deepEqual(former.filter(m => HELD.includes(m.name)).map(m => m.name), HELD);
   const available = all.filter(m => !HELD.includes(m.name));
-  assert.equal(available.length, 474);
+  assert.equal(available.length, 475);
   assert.deepEqual(available.slice(473).map(m => m.name), shippingMigrations);
   for (const migration of available.slice(473)) {
     assert.equal(sha256(migration.sql), migration.checksum);
@@ -32,6 +32,7 @@ test("only the reviewed additive label sources follow the sealed refund reader s
   for (const { sql } of available.slice(473)) {
     assert.doesNotMatch(sql, /^CREATE OR REPLACE FUNCTION public\./gmu);
   }
+  assert.match(available[474].sql, /ALTER TABLE postage965\.picker FORCE ROW LEVEL SECURITY/u);
 });
 
 test("partial, repeated, reordered and changed successors cannot yield a historical fixture", () => {

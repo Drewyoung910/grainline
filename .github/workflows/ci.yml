@@ -138,6 +138,7 @@ jobs:
           set -euo pipefail
           shipping=(
             20261231100000_prepare_order_label_dispatch_journal
+            20261231110000_prepare_order_label_quote_snapshot
           )
           holding="$RUNNER_TEMP/order-label-steps"
           mkdir "$holding"
@@ -7456,6 +7457,7 @@ jobs:
           set -euo pipefail
           shipping=(
             20261231100000_prepare_order_label_dispatch_journal
+            20261231110000_prepare_order_label_quote_snapshot
           )
           test "$HELD_SHIPPING_MIGRATIONS_DIR" = "$RUNNER_TEMP/order-label-steps"
           for name in "${shipping[@]}"; do
@@ -7667,6 +7669,7 @@ jobs:
             "$holding/migrations/$direct_message_email_outbox_migration"
           shipping=(
             20261231100000_prepare_order_label_dispatch_journal
+            20261231110000_prepare_order_label_quote_snapshot
           )
           mkdir "$RUNNER_TEMP/order-label-final"
           for name in "${shipping[@]}"; do
@@ -7977,9 +7980,11 @@ jobs:
           set -euo pipefail
           shipping=(
             20261231100000_prepare_order_label_dispatch_journal
+            20261231110000_prepare_order_label_quote_snapshot
           )
           checksums=(
             5b3d8a7eba111f00a0e58a12365b0bb5232c28340080fcfd12d0ecea0c28fd97
+            710107b671534cebdfc5fb74f54919e4d7e58f1f19bd94cf7f78e51aaa7c3907
           )
           for i in "${!shipping[@]}"; do
             name="${shipping[$i]}"

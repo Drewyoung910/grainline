@@ -13,11 +13,17 @@ export const LABEL_STEPS = Object.freeze([
     checksum: "5b3d8a7eba111f00a0e58a12365b0bb5232c28340080fcfd12d0ecea0c28fd97",
     manifest: "7a73e13423e439da119abc0a15fa27eeb0e8ef7e588623dcded728389560ae89",
   }),
+  Object.freeze({
+    applied: 475,
+    name: "20261231110000_prepare_order_label_quote_snapshot",
+    checksum: "710107b671534cebdfc5fb74f54919e4d7e58f1f19bd94cf7f78e51aaa7c3907",
+    manifest: "0ceeb814c4faab95d7519ec021e78f1405957c8f76a4b37d6f58d8a851f62ac4",
+  }),
 ]);
 
 export function verifyLabelSources(sources) {
   const all = [...sources];
-  assert.equal(all.length, 477);
+  assert.equal(all.length, 478);
   const prefix = all.slice(0, 476);
   const seal = rows => sha256(rows.map(([name, hash]) => name + " " + hash + "\n").join(""));
   assert.equal(prefix.at(-1)[0], REFUND_TARGET);
