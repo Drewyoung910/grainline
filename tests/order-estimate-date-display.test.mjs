@@ -532,6 +532,27 @@ test("two gift orders sharing a short number keep their own counts and no prices
   }
 });
 
+test("a zero-price historical line still counts on both gift inserts and the packing sheet", async () => {
+  const items = participantOrderItemsFromValue([["Tray", 1742, 1], ["Spare peg", 0, 2]].map(
+    ([title, priceCents, quantity], index) => ({
+      id: "line-" + index, listingId: "old-listing-" + index, listingLinkAvailable: false,
+      priceCents, quantity, selectedVariants: null,
+      listingSnapshot: { title, sellerName: "Workshop", imageUrls: [], tags: [], priceCents },
+    }),
+  ));
+  const order = packingOrder({ items, itemsSubtotalCents: 1742, giftNote: "Private note" });
+  const { packing } = await detail("seller", order);
+  const { print } = await detail("buyer", order);
+  const [sheet, insert] = previewTabs(nodes(Packing(packing)).filter(n => n.type === "button"));
+  const [receipt, gift] = previews(print);
+  assert.match(sheet.text.join(" "), /Spare peg Quantity 2/);
+  assert.match(receipt.text.join(" "), /Spare peg Maker: Workshop 2 × \$0\.00 \$0\.00/);
+  assert.ok(receipt.text.includes("$22.42"));
+  assert.ok(insert.text.includes("3 handmade pieces"));
+  assert.deepEqual(gift.text, insert.text);
+  assert.doesNotMatch(gift.text.join(" "), /Tray|Spare peg|Workshop|Private note|\$/);
+});
+
 test("buyer print previews isolate the receipt from the price-free gift insert", async () => {
   const item = order().items[0];
   const fixture = order({
