@@ -46,6 +46,10 @@ test("notification outcomes use one truthful icon mapping", () => {
     Icon: "x",
     color: "text-red-500",
   });
+  assert.deepEqual(notificationIcon("REVIEW_REPLY"), {
+    Icon: "star",
+    color: "text-amber-500",
+  });
   assert.deepEqual(notificationIcon("FUTURE_EVENT"), {
     Icon: "bell",
     color: "text-neutral-500",
