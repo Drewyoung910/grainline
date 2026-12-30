@@ -606,12 +606,13 @@ export default async function SellerOrderDetailPage({
                 )}
                 <div className="min-w-0 flex-1 wrap-anywhere">
                   {it.listingLinkAvailable ? (
-                    <Link
-                      href={publicListingPath(it.listingId, it.snapshot.title)}
-                      className="block text-sm font-medium hover:underline"
+                    <a
+                      href={publicListingPath(it.listingId)}
+                      referrerPolicy="no-referrer"
+                      className="block text-sm font-medium underline underline-offset-2"
                     >
                       {it.snapshot.title}
-                    </Link>
+                    </a>
                   ) : (
                     <span className="block text-sm font-medium text-neutral-500">
                       {it.snapshot.title}

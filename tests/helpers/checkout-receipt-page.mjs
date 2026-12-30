@@ -1,3 +1,4 @@
+import * as publicPaths from "../../src/lib/publicPaths.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Prisma } from "@prisma/client";
@@ -33,7 +34,7 @@ export function receiptPage(prisma, retrieveSession) {
       "@/lib/orderTotals": totals,
       "@/lib/orderCheckoutReceiptAuthority": authority,
       "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: cents => "cents-" + cents },
-      "@/lib/publicPaths": { publicListingPath: () => "/listing/example" },
+      "@/lib/publicPaths": publicPaths,
       "@/lib/ratelimit": { safeRateLimitOpen: async () => ({ success: true }) },
       "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: retrieveSession ?? (async id => {
         retrieved?.push(id);

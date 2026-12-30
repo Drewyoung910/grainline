@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { columns, maxBytes, previewListings, SheetError } from "@/lib/listingCsvPreview";
+import { columns, maxBytes, previewListings, SheetError, type ListingCsvSelection } from "@/lib/listingCsvPreview";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 
 const template = "data:text/csv;charset=utf-8," + encodeURIComponent(columns.join(",") + "\r\n");
 const size = 10;
 
-export default function ListingCsvPreview() {
-  const [rows, setRows] = useState<ReturnType<typeof previewListings>>([]);
+export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?: ListingCsvSelection } = {}) {
+  const [sheet, setSheet] = useState<{ id: symbol; rows: ReturnType<typeof previewListings> } | null>(null);
+  const rows = sheet?.rows ?? [];
   const [message, setMessage] = useState("");
   const [onlyErrors, setOnlyErrors] = useState(false);
   const [start, setStart] = useState(0);
@@ -18,7 +19,7 @@ export default function ListingCsvPreview() {
 
   function clear() {
     request.current = null;
-    setRows([]);
+    setSheet(null);
     setMessage("");
     setOnlyErrors(false);
     setStart(0);
@@ -47,7 +48,7 @@ export default function ListingCsvPreview() {
     try {
       const bytes = await file.arrayBuffer();
       if (read !== request.current) return;
-      setRows(previewListings(bytes));
+      setSheet({ id: read, rows: previewListings(bytes, Boolean(onUseRowAction)) });
       setMessage("");
     } catch (error) {
       if (read === request.current) {
@@ -66,6 +67,7 @@ export default function ListingCsvPreview() {
           <a className="underline" href={template} download="listings.csv">Download blank template</a>
           {" "}· Add a title, price in USD and listing type. Use IN_STOCK with a quantity or MADE_TO_ORDER without one.
         </p>
+        {onUseRowAction && <p>Use one row to fill only the title, price, description, materials and search description before you start editing.</p>}
         <label className="block">
           Choose a UTF-8 CSV (up to 2 MiB, 1,000 listings and 8,192 characters per field)
           <input ref={picker} type="file" disabled={!ready} accept=".csv,text/csv" className="mt-1 block w-full min-w-0" onChange={e => void choose(e.currentTarget)} />
@@ -87,6 +89,11 @@ export default function ListingCsvPreview() {
                 {row.price && <> · <bdi>{row.price}</bdi> USD</>}
                 {row.errors.map(error => <p className="text-red-800" key={error}>Error · {error}</p>)}
                 {row.notes.map(note => <p key={note}><bdi>{note}</bdi></p>)}
+                {onUseRowAction && row.text && (
+                  <button type="button" className="mt-2 block underline" onClick={() => {
+                    if (sheet?.id === request.current && row.text) onUseRowAction(row.text, row.line);
+                  }}>Use line {row.line}</button>
+                )}
               </li>
             ))}
           </ul>
