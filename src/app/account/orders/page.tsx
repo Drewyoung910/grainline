@@ -1,5 +1,6 @@
 // src/app/account/orders/page.tsx
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
+import OrderIdLookup from "@/components/OrderIdLookup";
 import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
@@ -111,6 +112,7 @@ export default async function AccountOrdersPage({
       <RememberListUrl listPath="/account/orders" />
       <WorkspacePageHeader title="Orders" description="Everything you've bought on Grainline." />
 
+      {totalOrders > 0 && <OrderIdLookup viewerId={me.id} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-center space-y-3">

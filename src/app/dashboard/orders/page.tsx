@@ -1,4 +1,5 @@
 // src/app/dashboard/orders/page.tsx
+import OrderIdLookup from "@/components/OrderIdLookup";
 import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
@@ -72,6 +73,7 @@ async function OrdersContent() {
         }
       />
 
+      {totalOrders > 0 && <OrderIdLookup viewerId={me.id} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">

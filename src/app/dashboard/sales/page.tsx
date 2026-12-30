@@ -1,4 +1,5 @@
 // src/app/dashboard/sales/page.tsx
+import OrderIdLookup from "@/components/OrderIdLookup";
 import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
@@ -263,6 +264,7 @@ async function SalesContent({
         </div>
       )}
 
+      {(groupCounts?.ALL ?? groupTotal) > 0 && <OrderIdLookup viewerId={me.id} sellerProfileId={seller.sellerProfileId} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">{TAB_EMPTY[group]}</div>
