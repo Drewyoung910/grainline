@@ -125,10 +125,11 @@ function orderRow(overrides = {}) {
   };
 }
 
-async function renderTabbedSales({ tab, cursor, rows, outcome, counts = { ALL: 3, TO_SHIP: 1, ON_HOLD: 0, SENT: 1, DONE: 1 } }) {
+async function renderTabbedSales({ tab, cursor, rows, outcome, list, counts = { ALL: 3, TO_SHIP: 1, ON_HOLD: 0, SENT: 1, DONE: 1 } }) {
   const calls = [];
   const page = loadWithStubs("src/app/dashboard/sales/page.tsx", {
     ...common,
+    ...(list && { "@/components/ListBackLink": list }),
     "@/lib/orderParticipantReadAuthority": {
       countSellerOrders: async () => counts.ALL,
       readSellerOrderGroupCounts: async () => counts,
@@ -141,6 +142,86 @@ async function renderTabbedSales({ tab, cursor, rows, outcome, counts = { ALL: 3
   const content = page.default({ searchParams: Promise.resolve({ tab, cursor }) }).props.children;
   return { html: renderToStaticMarkup(await content.type(content.props)), calls };
 }
+
+test("Sales return links restore only this maker's shop and use plain Orders without storage", async t => {
+  const path = "/dashboard/sales";
+  const cursor = history.buildOrderHistoryCursor({
+    direction: "older", page: 3, boundary: history.orderListCursorFromRow(orderRow({ id: "boundary_50" })),
+  });
+  const deep = path + "?tab=to-ship&cursor=" + cursor;
+  const saved = new Map();
+  const previous = globalThis.window;
+  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+  globalThis.window = {
+    location: new URL(deep, "https://example.test"),
+    sessionStorage: { setItem: (key, value) => saved.set(key, value), getItem: key => saved.get(key) ?? null },
+  };
+  // Commit the real list storage effect and both detail effects, without a browser.
+  const effects = { useEffect: fn => fn() };
+  const list = loadWithStubs("src/components/ListBackLink.tsx", { react: effects });
+  const pickup = orderRow({ id: "pickup_51", shippingTitle: "Local Pickup (Free)", shippingAmountCents: 0 });
+  const { calls, html } = await renderTabbedSales({
+    tab: "to-ship", cursor, rows: [pickup], list,
+    counts: { ALL: 52, TO_SHIP: 51, ON_HOLD: 1, SENT: 0, DONE: 0 },
+  });
+  assert.deepEqual([calls[0].group, calls[0].limit, calls[0].cursor.orderId], ["TO_SHIP", 26, "boundary_50"]);
+  assert.match(html, /Page 3 of 3/);
+  assert.match(html, />To get ready</);
+  assert.equal(html.split('href="/dashboard/sales/pickup_51"').length - 1, 2);
+  assert.deepEqual([...saved.values()], [deep]);
+
+  async function back(viewer, shop, analyticsRange) {
+    function BackLink(props) {
+      let target;
+      const Link = loadWithStubs("src/components/ListBackLink.tsx", {
+        "next/link": common["next/link"],
+        react: { ...effects, useState: initial => [target ?? initial, value => { target = value; }] },
+      }).default;
+      Link(props);
+      return Link(props);
+    }
+    const page = loadWithStubs("src/app/dashboard/sales/[orderId]/page.tsx", {
+      ...common,
+      "@/components/ListBackLink": { default: BackLink },
+      "@/lib/metricsState": loadWithStubs("src/lib/metricsState.ts"),
+      "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: viewer }) },
+      "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: shop }) },
+      "@/lib/orderParticipantDetailAuthority": {
+        readSellerOrderDetail: async (actor, id) => {
+          assert.equal(actor, viewer);
+          return orderRow({ id, items: [], sellerRefundState: "NONE" });
+        },
+      },
+      "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => new Map() },
+    });
+    const tree = await page.default({
+      params: Promise.resolve({ orderId: viewer === "user-1" && shop === "seller-1" ? pickup.id : "other" }),
+      searchParams: Promise.resolve({ analyticsRange }),
+    });
+    return Array.from(renderToStaticMarkup(tree).matchAll(/href="([^"]+)"[^>]*>[^<]*Back to (?:orders|analytics)/g),
+      m => m[1].replaceAll("&amp;", "&"));
+  }
+  assert.deepEqual(await back("user-1", "seller-1"), [deep, deep]);
+  const report = "/dashboard/analytics?range=yesterday";
+  assert.deepEqual(await back("user-1", "seller-1", "yesterday"), [report, report]);
+  assert.deepEqual(await back("user-2", "seller-1"), [path, path]);
+  assert.deepEqual(await back("user-1", "seller-2"), [path, path]);
+
+  window.location.search = "?tab=hold";
+  const held = await renderTabbedSales({
+    tab: "hold", list, rows: [orderRow({ listGroup: "ON_HOLD" })],
+    counts: { ALL: 52, TO_SHIP: 51, ON_HOLD: 1, SENT: 0, DONE: 0 },
+    outcome: { amountCents: 1200, currency: "usd", status: "pending" },
+  });
+  assert.match(held.html, />On hold<\/span>/);
+  assert.doesNotMatch(held.html, /Late:|Ship by/);
+  assert.deepEqual(await back("user-1", "seller-1"), [path + "?tab=hold", path + "?tab=hold"]);
+  saved.clear();
+  saved.set("grainline:list-return:" + path, deep); // A previous unscoped session.
+  assert.deepEqual(await back("user-1", "seller-1"), [path, path]);
+  window.sessionStorage.getItem = () => { throw new Error("disabled"); };
+  assert.deepEqual(await back("user-1", "seller-1"), [path, path]);
+});
 
 test("tabs show their counts and the requested tab is read from the database", async () => {
   const { html, calls } = await renderTabbedSales({ tab: "to-ship", rows: [orderRow()] });

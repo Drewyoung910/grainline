@@ -129,7 +129,9 @@ export default async function SellerOrderDetailPage({
   const range = sellerAnalyticsRange(analyticsRange);
   const orderHref = `/dashboard/sales/${encodeURIComponent(order.id)}${range ? `?analyticsRange=${range}` : ""}`;
   const BackLink = range ? Link : ListBackLink;
-  const backHref = range ? `/dashboard/analytics?range=${range}` : "/dashboard/sales";
+  const backProps = range
+    ? { href: `/dashboard/analytics?range=${range}` }
+    : { href: "/dashboard/sales", scope: JSON.stringify([me.id, seller.sellerProfileId]) };
   const backLabel = range ? "Back to analytics" : "Back to orders";
   const myItems = order.items;
 
@@ -281,7 +283,7 @@ export default async function SellerOrderDetailPage({
 
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
-      <BackLink href={backHref} className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
+      <BackLink key={backProps.scope} {...backProps} className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
         <ArrowLeft size={14} /> {backLabel}
       </BackLink>
       <header className="space-y-1">
@@ -940,7 +942,7 @@ export default async function SellerOrderDetailPage({
       </section>
 
       <div className="flex gap-3">
-        <BackLink href={backHref} className="btn btn-secondary btn-sm">
+        <BackLink key={backProps.scope} {...backProps} className="btn btn-secondary btn-sm">
           {backLabel}
         </BackLink>
         {order.buyerId ? (
