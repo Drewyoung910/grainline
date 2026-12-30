@@ -309,6 +309,20 @@ test("opening delivery settings from setup waits for this shop's policy save", a
   assert.equal(f.events[1], shipping);
 });
 
+test("reviewing a missing origin with a backup still saves shop edits before leaving", async t => {
+  const f = wizard(t, { ready: true, saved: { reviewPackages: true, needsLiveRateOrigin: true } });
+  assert.equal(f.view().delivery?.props.children, "Save and review delivery options");
+  const done = f.submit();
+  assert.deepEqual(f.events, [["shop", "Ask first", "Ships Monday"]]);
+  f.resolve({ ok: false, error: "Shorten the policy." });
+  await done;
+  assert.equal(f.events.length, 1);
+  const retry = f.submit();
+  f.resolve({ ok: true });
+  await retry;
+  assert.deepEqual(f.events.slice(1), [["shop", "Ask first", "Ships Monday"], shipping]);
+});
+
 for (const refusal of ["refused", "uncertain"]) {
   test(`setup keeps shop edits available when the save is ${refusal}`, async t => {
     const f = wizard(t), done = f.submit();
