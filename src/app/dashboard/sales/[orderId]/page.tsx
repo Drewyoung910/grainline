@@ -330,7 +330,7 @@ export default async function SellerOrderDetailPage({
         ) : (
           <>
             {status === "PENDING" && "New order. Someone's waiting on your handiwork."}
-            {status === "SHIPPED" && "Shipped. It's the carrier's problem now."}
+            {status === "SHIPPED" && "Marked as shipped. A carrier scan may take time to appear."}
             {status === "DELIVERED" && "Delivered. It survived the trip."}
             {status === "READY_FOR_PICKUP" && "Ready for pickup. Over to the buyer."}
             {status === "PICKED_UP" && "Picked up. It has left the workshop."}
