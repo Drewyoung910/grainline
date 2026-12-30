@@ -177,7 +177,7 @@ export default async function AdminCasesPage({
           <button className="btn btn-primary" type="submit">Find Case</button>
         </div>
         <p id="case-lookup-hint" className="mt-1 text-xs text-neutral-600">
-          Search all pages{statusFilter ? " in the selected status" : ""}. The table shows only the last eight characters.
+          Search all pages{statusFilter ? " in the selected status" : ""}. Expand a Case number in the table to see its full ID.
         </p>
         {lookup === "invalid" && <p role="alert" className="mt-1 text-sm text-red-700">Enter the full Case ID.</p>}
         {lookup === "limited" && (
@@ -231,7 +231,12 @@ export default async function AdminCasesPage({
                 {cases.map((c) => (
                   <tr key={c.id} className="hover:bg-neutral-50">
                     <td className="px-4 py-3 font-mono text-xs text-neutral-500">
-                      #{c.id.slice(-8)}
+                      <details className="w-32 max-w-full">
+                        <summary className="cursor-pointer py-1 underline underline-offset-2">
+                          #{c.id.slice(-8)}<span className="sr-only"> · Full Case ID</span>
+                        </summary>
+                        <span className="block select-all break-all text-neutral-800">{c.id}</span>
+                      </details>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-neutral-500">
                       #{c.orderId.slice(-8)}
