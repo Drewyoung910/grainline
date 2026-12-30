@@ -299,6 +299,31 @@ test("a missing ship-from address does not hide the saved package fields that ne
   }
 });
 
+test("a package review reopened after switching to pickup still explains what live rates need", async () => {
+  const shop = { ...address, allowLocalPickup: true, shippingFlatRateCents: null, shipFromCity: null };
+  const listing = { ...item, packagedHeightCm: null };
+  const fixedOrigin = { ...shop, shipFromCity: "Sample" };
+  const withHeight = { ...fixedOrigin, defaultPkgHeightCm: 10 };
+  for (const seller of [shop, fixedOrigin]) {
+    assert.deepEqual((await rates(seller, listing)).map(rate => rate.objectId), ["pickup"]);
+  }
+  assert.ok((await rates(withHeight, listing)).some(rate => rate.objectId !== "pickup"));
+  assert.equal(await hintFor(shop, listing), "");
+  for (const [piece, params] of [
+    [listing, { setup: "packages", packagePage: "2" }],
+    [{ ...listing, status: "DRAFT" }, { setup: "draft-package" }],
+  ]) {
+    let href;
+    const message = await hintFor(shop, piece, params, link => { href = link.href; });
+    assert.match(message, /offers pickup.*ship-from address.*packed height/);
+    assert.doesNotMatch(message, /amber-|weight|width|length/);
+    assert.equal(href, "/dashboard/seller?section=shipping&from=listing#ship-from");
+  }
+  const complete = await hintFor({ ...shop, defaultPkgHeightCm: 10 }, listing, { setup: "packages" });
+  assert.match(complete, /offers pickup.*ship-from address/);
+  assert.doesNotMatch(complete, /packed height|amber-/);
+});
+
 test("saved package links focus the missing address without sending draft or listing data", async () => {
   const draft = { ...item, status: "DRAFT", title: "Walnut stool" };
   for (const [shop, piece, params, hash] of [

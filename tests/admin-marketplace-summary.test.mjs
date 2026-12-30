@@ -569,14 +569,47 @@ test("shop sales advance once per four completed UTC weeks", async t => {
   }
 });
 
+test("repeat activity calendar advances at UTC close even without any disclosed outcomes", async t => {
+  const { read, rows, clock } = fixture(t);
+  const close = Date.UTC(2026, 11, 21);
+  for (const [now, range, next] of [
+    [close - 1, /Oct 26.*Nov 22, 2026 UTC/, "Dec 21, 2026"],
+    [close, /Nov 23.*Dec 20, 2026 UTC/, "Jan 18, 2027"],
+  ]) {
+    clock.mock.mockImplementation(() => now);
+    const monday = now < close ? close - 7 * day : close;
+    for (const [index, row] of rows.entries()) {
+      const start = monday - (index + 1) * 7 * day;
+      row.week_start = new Date(start).toISOString().slice(0, 10);
+      row.mature = start + 37 * day <= now;
+      if (!row.mature) row.paid_in_30_days = null;
+    }
+    const { html } = await render({ read });
+    for (const id of ["buyer-purchases", "shop-sales"]) {
+      const section = html.split('<section aria-labelledby="' + id + '">')[1].split("</section>")[0];
+      assert.ok(section.includes("next period closes " + next + " UTC"));
+      assert.match(section, range);
+      assert.match(section, /No groups meet/);
+      assert.doesNotMatch(section, /<dd|0 of 0|\d+ without a qualifying|NaN|1970/);
+    }
+  }
+  rows.length = 0;
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  const { html } = await render({ read });
+  assert.doesNotMatch(html, /id="buyer-purchases"|id="shop-sales"|next period closes/);
+});
+
 test("buyer returns count only disclosed outcomes in the latest completed period", async t => {
   const { read, rows } = fixture(t);
   const section = async () => (await render({ read })).html.split('<section aria-labelledby="buyer-purchases">')[1]?.split("</section>")[0];
   const pair = { bought: 12, quiet: 18 };
   const report = { continued: pair, returned: { bought: 10, quiet: 30 } };
-  assert.match(await section(), /No groups meet/);
+  assert.match(await section(), /No groups meet.*Oct 26.*Nov 22, 2026 UTC/);
   rows[2].buyer_purchases = report;
   const visible = await section();
+  assert.match(visible, /next period closes Dec 21, 2026 UTC/);
+  assert.match(visible, /<strong>Continued<\/strong>.*Sep 28.*Oct 25, 2026/);
+  assert.match(visible, /<strong>After a gap<\/strong>.*Aug 31.*Sep 27, 2026.*no qualifying order in Sep 28.*Oct 25, 2026/);
   assert.match(visible, /12 of 30 \(40%\)/);
   assert.match(visible, /10 of 40 \(25%\)/);
   assert.match(visible, /Nov 22/);
@@ -602,12 +635,15 @@ test("shop sales use three fixed four-week periods with independent disclosure c
   const { read, rows, calls } = fixture(t);
   const results = { continued: { sold: 15, quiet: 10 }, returned: { sold: 10, quiet: 30 } };
   const section = async () => (await render({ read })).html.split('<section aria-labelledby="shop-sales">')[1]?.split("</section>")[0];
-  assert.match(await section(), /No groups meet/);
+  assert.match(await section(), /No groups meet.*Oct 26.*Nov 22, 2026 UTC/);
   assert.match(calls[3][0], /shop_sales/);
   // Dec 7 is two weeks after the last fixed block ended on Nov 23 UTC.
   const last = rows[2];
   last.shop_sales = results;
   const visible = await section();
+  assert.match(visible, /next period closes Dec 21, 2026 UTC/);
+  assert.match(visible, /<strong>Continued<\/strong>.*Sep 28.*Oct 25, 2026/);
+  assert.match(visible, /<strong>After a gap<\/strong>.*Aug 31.*Sep 27, 2026.*no qualifying order in Sep 28.*Oct 25, 2026/);
   assert.match(visible, /15 of 25 \(60%\)/);
   assert.match(visible, /10 of 40 \(25%\)/);
   assert.match(visible, /Oct 26/);

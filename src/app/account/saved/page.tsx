@@ -122,6 +122,7 @@ export default async function SavedPage({
                       rating: null,
                     }}
                     initialSaved={true}
+                    favoriteViewerId={userId}
                     variant="grid"
                   />
                 </ClickTracker>

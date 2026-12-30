@@ -128,18 +128,27 @@ function checkRow(row: Row, line: number, firstTitleLine: Map<string, number>) {
     ["title", "title", 100], ["description", "description", 2000], ["meta_description", "metaDescription", 160],
   ] as const) {
     if (row[key].length > max) errors.push(key + " — Use at most " + max + " characters.");
-    form.set(target, row[key]);
+    else form.set(target, row[key]);
   }
-  if (!errors.length) {
+  // An oversized description must not hide a missing or repeated title.
+  if (form.has("title")) {
     const text = check("Text", listingTextInput(form));
-    if (text && !text.title) errors.push("Enter a title.");
-    if (text?.title) {
-      if (text.title !== row.title) notes.push(`The listing form would use “${text.title}” as the title.`);
-      const first = firstTitleLine.get(text.title);
-      if (first === undefined) firstTitleLine.set(text.title, line);
+    let title = text?.title;
+    // A description can expand during normalization even when the raw cell fits.
+    if (!text) {
+      const titleOnly = new FormData();
+      titleOnly.set("title", row.title);
+      const parsed = listingTextInput(titleOnly);
+      if (parsed.ok) title = parsed.value.title;
+    }
+    if (title === "") errors.push("Enter a title.");
+    if (title) {
+      if (title !== row.title) notes.push(`The listing form would use “${title}” as the title.`);
+      const first = firstTitleLine.get(title);
+      if (first === undefined) firstTitleLine.set(title, line);
       else notes.push(`Same title as line ${first}. Check that buyers can tell these pieces apart.`);
     }
-    if (text && !text.description) notes.push("A blank description may require manual review.");
+    if (text && form.has("description") && !text.description) notes.push("A blank description may require manual review.");
   }
   const cents = Number.isFinite(Number(row.price_usd)) ? parseMoneyInputToCents(row.price_usd) : null;
   if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(row.price_usd) || cents === null || cents <= 0) {

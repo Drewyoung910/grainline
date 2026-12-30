@@ -95,14 +95,6 @@ function trackingUrl(carrier: string | null | undefined, number: string | null |
   return null;
 }
 
-function fmtTimeRemaining(deadline: Date, now: Date): string {
-  const ms = deadline.getTime() - now.getTime();
-  if (ms <= 0) return "Deadline has passed";
-  const hours = Math.floor(ms / (1000 * 60 * 60));
-  if (hours >= 48) return `${Math.floor(hours / 24)} days`;
-  return `${hours} hour${hours !== 1 ? "s" : ""}`;
-}
-
 export default async function SellerOrderDetailPage({
   params,
   searchParams,
@@ -421,8 +413,7 @@ export default async function SellerOrderDetailPage({
           </div>
           {!escalateAvailable && activeCase.escalateUnlocksAt && activeCase.escalateUnlocksAt > now && (
             <div className="text-xs">
-              Escalation available in{" "}
-              {fmtTimeRemaining(activeCase.escalateUnlocksAt, now)}
+              Escalation available on <LocalDate date={activeCase.escalateUnlocksAt} precise />
             </div>
           )}
         </div>
@@ -624,7 +615,7 @@ export default async function SellerOrderDetailPage({
                     </span>
                   )}
                   {it.selectedVariants && Array.isArray(it.selectedVariants) && (it.selectedVariants as { groupName: string; optionLabel: string }[]).length > 0 && (
-                    <p className="text-xs text-neutral-500 mt-0.5">
+                    <p className="whitespace-pre-wrap text-xs text-neutral-500 mt-0.5">
                       {(it.selectedVariants as { groupName: string; optionLabel: string }[]).map((v) => `${v.groupName}: ${v.optionLabel}`).join(" · ")}
                     </p>
                   )}

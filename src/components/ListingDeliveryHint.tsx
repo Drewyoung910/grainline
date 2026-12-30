@@ -62,9 +62,15 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
     if (review && !reviewListingPackages(shop)) {
       const flat = safeSellerShippingCents(shop.shippingFlatRateCents);
       needsAttention = false;
-      message = flat === null
-        ? "Your shop offers pickup. Add a ship-from address to offer calculated shipping."
-        : flat === 0 ? "Your shop offers free shipping." : "Your shop uses a flat rate.";
+      if (flat === null) {
+        const parcel = listingPackageAdvice(shop, listing);
+        focusShipFrom = !!listing;
+        message = parcel.complete
+          ? "Your shop offers pickup. Add a ship-from address to offer calculated shipping."
+          : `Your shop offers pickup. Live rates need a ship-from address. ${packageGuidance(parcel)}`;
+      } else {
+        message = flat === 0 ? "Your shop offers free shipping." : "Your shop uses a flat rate.";
+      }
     } else {
       const parcel = listingPackageAdvice(shop, listing);
       if (!review && parcel.complete) return null;

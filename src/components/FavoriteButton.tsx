@@ -12,6 +12,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { favoriteErrorMessage } from "@/lib/favoriteFeedback";
@@ -45,10 +46,12 @@ const FAVORITE_CHANGED_EVENT = "grainline:favorite-changed";
 export default function FavoriteButton({
   listingId,
   initialSaved,
+  viewerId,
   size = 20,
 }: {
   listingId: string;
   initialSaved: boolean;
+  viewerId?: string;
   size?: number;
 }) {
   const [saved, setSaved] = useState(initialSaved);
@@ -85,6 +88,7 @@ export default function FavoriteButton({
     const stillHere = () => trigger.isConnected && window.location.href === page.href;
     pendingRef.current = true;
 
+    const headers: Record<string, string> = viewerId ? { [RENDERED_ACCOUNT_HEADER]: viewerId } : {};
     const next = !saved;
     setSaved(next); // optimistic
     if (next) setPopCount((count) => count + 1);
@@ -95,14 +99,20 @@ export default function FavoriteButton({
           ? await fetch("/api/favorites", {
               method: "POST",
               redirect: "error",
-              headers: { "Content-Type": "application/json" },
+              headers: { ...headers, "Content-Type": "application/json" },
               body: JSON.stringify({ listingId }),
             })
-          : await fetch(`/api/favorites/${listingId}`, { method: "DELETE", redirect: "error" });
+          : await fetch(`/api/favorites/${listingId}`, { method: "DELETE", redirect: "error", headers });
 
         if (res.status === 401) {
           setSaved(confirmedSaved.current);
           if (stillHere()) router.push(signInPathForRedirect(returnPath));
+          return;
+        }
+
+        if (res.status === 409 && viewerId) {
+          setSaved(confirmedSaved.current);
+          if (stillHere()) toast("Your account changed. Reload your saved pieces.", "error");
           return;
         }
 
@@ -125,6 +135,8 @@ export default function FavoriteButton({
           toast("Couldn’t confirm the change. Refresh to check your saved items.", "error");
           return;
         }
+        // A refreshed Saved page can have the same listing for another buyer.
+        if (viewerId && !trigger.isConnected) return;
         confirmedSaved.current = next;
         toast(next ? "Saved to favorites." : "Removed from favorites.", "success");
         reportManagementChange?.(listingId, next);
