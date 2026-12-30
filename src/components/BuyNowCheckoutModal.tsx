@@ -107,6 +107,7 @@ export default function BuyNowCheckoutModal({
   const router = useRouter();
 
   const [rawStep, setStep] = useState<ModalStep>("address");
+  const [oneTimeAddress, setOneTimeAddress] = useState(false);
   const [shippingAddress, setShippingAddress] =
     useState<ShippingAddress | null>(null);
   // A resumed checkout has no address in this dialog. Once it is cancelled
@@ -721,6 +722,8 @@ export default function BuyNowCheckoutModal({
               viewerId={viewerId}
               isSignedIn={isSignedIn}
               initialAddress={shippingAddress}
+              oneTimeAddress={oneTimeAddress}
+              onChooseOneTime={() => setOneTimeAddress(true)}
               onConfirm={handleAddressConfirmed}
             />
           )}

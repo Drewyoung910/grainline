@@ -5,7 +5,7 @@ import { ChevronDown } from "@/components/icons";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
 import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
 import { checkoutSignal } from "@/lib/checkoutRequest";
-import { addressLengthErrors } from "@/lib/checkoutAddress";
+import { addressLengthErrors, validCheckoutDestination } from "@/lib/checkoutAddress";
 import type { ShippingAddress } from "@/types/checkout";
 
 export type { ShippingAddress };
@@ -18,6 +18,8 @@ type Props = {
   /** The address already chosen for this checkout. "Change" reopens it as
    * entered instead of replacing it with the saved account address. */
   initialAddress?: ShippingAddress | null;
+  oneTimeAddress?: boolean;
+  onChooseOneTime?: () => void;
 };
 
 type FieldErrors = Partial<Record<keyof ShippingAddress, string>>;
@@ -44,7 +46,12 @@ function readSavedAddress(viewerId: string | null, signal?: AbortSignal) {
   });
 }
 
-export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, viewerId, initialAddress = null }: Props) {
+export default function ShippingAddressForm({
+  onConfirm, onBack, isSignedIn, viewerId, initialAddress = null, oneTimeAddress = false, onChooseOneTime,
+}: Props) {
+  // Retain only the one-time choice when an unsubmitted form is reopened.
+  // An address already confirmed for this checkout still wins.
+  const [reopenOneTime] = useState(oneTimeAddress && !initialAddress);
   const [name, setName] = useState(initialAddress?.name ?? "");
   const [line1, setLine1] = useState(initialAddress?.line1 ?? "");
   const [line2, setLine2] = useState(initialAddress?.line2 ?? "");
@@ -54,11 +61,13 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, vie
   const [phone, setPhone] = useState(formatUsPhoneForInput(initialAddress?.phone ?? ""));
   // A checkout draft can be a one-off destination or a recovered payment
   // address. Ask before saving it to the account on Back or Change.
-  const [saveAddress, setSaveAddress] = useState(!initialAddress);
+  const [saveAddress, setSaveAddress] = useState(!initialAddress && !reopenOneTime);
   // A failed read is not the same as "no saved address". Say so, offer a
   // retry, and don't default to overwriting an address we couldn't see.
   const [accountError, setAccountError] = useState<number | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [addressChoice, setAddressChoice] = useState<"clear" | "replace" | "empty" | null>(initialAddress || reopenOneTime ? "replace" : null);
+  const selectionRef = useRef<AbortController | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(isSignedIn && !initialAddress);
@@ -69,15 +78,18 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, vie
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+      selectionRef.current?.abort();
+    };
   }, []);
 
-  // `replace` (a manual retry) copies the saved address over every
+  // An explicit selection or retry copies the saved address over every
   // field, blank ones included, so a retry never mixes it with a draft typed
   // while the first read was failing.
   const loadSavedAddress = useCallback(async (signal: AbortSignal, replace = false): Promise<boolean> => {
     try {
-      const res = await readSavedAddress(viewerId, signal);
+      const res = await readSavedAddress(viewerId, checkoutSignal("standard", signal) ?? signal);
       if (!res.ok) {
         if (!signal.aborted) {
           setAccountError(accountIssue(res.status));
@@ -88,6 +100,14 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, vie
       }
       const data = await res.json();
       if (signal.aborted) return false;
+      if ((replace || reopenOneTime) && data?.accountConfirmed !== true) {
+        // A previous server version may not have checked the rendered account.
+        setAccountError(409);
+        setSaveAddress(false);
+        return false;
+      }
+      // Check the account on reopen without prefilling the profile.
+      if (reopenOneTime && !replace) return false;
       setLoadFailed(false);
       const fields: Array<[unknown, (value: string) => void]> = [
         [data.name, setName],
@@ -100,13 +120,24 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, vie
       ];
       // With no saved address there is nothing to replace the draft with.
       const hasSaved = fields.some(([value]) => typeof value === "string" && value);
-      if (replace && hasSaved) {
+      if (replace && fields.every(([value]) => value == null || value === "")) {
+        setAddressChoice("empty");
+        return false;
+      }
+      if (replace) {
+        // Never overwrite a complete checkout draft with a partial record.
+        if (!validCheckoutDestination(data)) {
+          setLoadFailed(true);
+          setSaveAddress(false);
+          return false;
+        }
         setErrors({});
         setSaveError(null);
       }
+      if (hasSaved) setAddressChoice("clear");
       for (const [value, set] of fields) {
         if (typeof value === "string" && value) set(value);
-        else if (replace && hasSaved) set("");
+        else if (replace) set("");
       }
       return true;
     } catch (error) {
@@ -119,7 +150,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, vie
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [viewerId]);
+  }, [viewerId, reopenOneTime]);
 
   useEffect(() => {
     if (!isSignedIn || initialAddress) {
@@ -272,6 +303,33 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, vie
     );
   }
 
+  async function chooseSaved() {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    const controller = new AbortController();
+    selectionRef.current = controller;
+    setLoadFailed(false);
+    setLoading(true);
+    try {
+      const loaded = await loadSavedAddress(controller.signal, true);
+      // Restore the fresh-checkout default only after an initial empty retry.
+      if (loaded && mountedRef.current) setSaveAddress(!addressChoice && !hasDraft);
+    } finally {
+      savingRef.current = false;
+      selectionRef.current = null;
+    }
+  }
+
+  function clearForOneOrder() {
+    if (savingRef.current) return;
+    for (const set of [setName, setLine1, setLine2, setCity, setState, setPostalCode, setPhone]) set("");
+    setSaveAddress(false);
+    setErrors({});
+    setSaveError(null);
+    setAddressChoice("replace");
+    onChooseOneTime?.();
+  }
+
   return (
     <form noValidate onSubmit={handleSubmit} className="space-y-4">
       {loadFailed && (
@@ -283,19 +341,21 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, vie
             type="button"
             disabled={saving}
             className="btn btn-secondary btn-sm"
-            onClick={() => {
-              if (savingRef.current) return;
-              setLoadFailed(false);
-              setLoading(true);
-              void loadSavedAddress(new AbortController().signal, true).then((loaded) => {
-                // A successful retry restores the usual default.
-                if (loaded && mountedRef.current) setSaveAddress(true);
-              });
-            }}
+            onClick={chooseSaved}
           >
             {hasDraft ? "Replace with saved address" : "Try again"}
           </button>
         </div>
+      )}
+      {!loadFailed && isSignedIn && viewerId && addressChoice && !saving && (
+        addressChoice === "empty" ? (
+          <p role="status" className="text-sm text-neutral-600">No saved address found. Your entries are unchanged.</p>
+        ) : (
+          <button type="button" className="btn btn-secondary btn-sm"
+            onClick={addressChoice === "clear" ? clearForOneOrder : chooseSaved}>
+            {addressChoice === "clear" ? "Clear fields for a one-time address" : "Replace with saved address"}
+          </button>
+        )
       )}
       <fieldset disabled={saving} className="min-w-0 space-y-4">
       {/* Full name */}
