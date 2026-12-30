@@ -45,6 +45,7 @@ export async function readWorkshopListingAttention(actorUserId: string) {
     listingCount: summary.listingCount,
     liveListingCount: summary.liveListingCount,
     unpublishedCount: summary.unpublishedCount,
+    draftCount: summary.statusCounts.DRAFT ?? 0,
     underReview: summary.statusCounts.PENDING_REVIEW ?? 0,
     underReviewTitle: summary.underReviewTitle,
     rejected: summary.statusCounts.REJECTED ?? 0,

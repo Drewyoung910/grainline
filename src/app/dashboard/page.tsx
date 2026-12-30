@@ -115,6 +115,11 @@ async function DashboardPageContent({
   // Never claim there's nothing to do when part of the answer failed to load.
   const attentionIncomplete = !orderQueue || !listingAttention || unreadMessages === null || openCases === null || deliveryReady === null || shopEditorState === null;
 
+  const packageTab = (listingAttention?.liveListingCount ?? 0) > 0
+    ? "active"
+    : listingAttention?.draftCount ? "draft" : null;
+  // Keep the draft link after the maker saves the address in the other tab.
+  const reviewingSetup = deliveryReady === false || (packageTab === "draft" && deliverySettings?.useCalculatedShipping);
   const shopStatus = workshopShopStatus({
     vacationMode,
     chargesEnabled,
@@ -163,8 +168,8 @@ async function DashboardPageContent({
             <span className={`rounded-full px-2.5 py-0.5 text-[12.5px] font-medium ${shopStatus.open ? "bg-green-100 text-green-800" : shopStatus.unknown ? "bg-[#EFEAE0] text-neutral-700" : "bg-amber-100 text-amber-900"}`}>{shopStatus.label}</span>
             <span className="min-w-0 truncate">{seller.displayName}</span>
           </p>
-          {shopStatus.open && reviewListingPackages(deliverySettings) && (
-            <Link href="/dashboard/listings?status=active&setup=packages" prefetch={false}
+          {packageTab && (shopStatus.open || reviewingSetup) && reviewListingPackages(deliverySettings) && (
+            <Link href={`/dashboard/listings?status=${packageTab}&setup=packages`} prefetch={false}
               className="mt-2 inline-block text-sm underline underline-offset-4">
               Check listing packages for calculated shipping
             </Link>

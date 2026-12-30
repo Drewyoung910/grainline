@@ -29,9 +29,10 @@ export function sellerDeliveryReady(settings: SellerDeliverySettings): boolean {
 // use carrier quotes when they have an origin. Pickup stays independent.
 export function reviewListingPackages(settings: SellerDeliverySettings | null): boolean {
   if (!settings) return false;
-  return safeSellerShippingCents(settings.shippingFlatRateCents) === null
-    ? checkoutShippingOrigin(settings) !== null
-    : settings.useCalculatedShipping === true;
+  if (safeSellerShippingCents(settings.shippingFlatRateCents) !== null) return settings.useCalculatedShipping === true;
+  // A maker setting up live rates can measure a piece before adding the origin.
+  return checkoutShippingOrigin(settings) !== null
+    || (settings.useCalculatedShipping === true && !settings.allowLocalPickup);
 }
 
 // One packed item, before any carrier lookup. An invalid listing override
