@@ -4,6 +4,8 @@ import { useEffect, useRef, type RefObject } from "react";
 
 const TAP_SLOP_PX = 10;
 const LATE_CLICK_MS = 400;
+// Capture dismissing clicks on window before document-level link guards.
+// Closing a menu over a link should never ask to discard a draft.
 const CAPTURE = { capture: true };
 
 type Options = {
@@ -26,11 +28,11 @@ function swallowClickOfThisTap() {
   };
   const disarm = () => {
     window.clearTimeout(timer);
-    document.removeEventListener("click", onClick, CAPTURE);
+    window.removeEventListener("click", onClick, CAPTURE);
     document.removeEventListener("pointerdown", disarm, CAPTURE);
   };
   const timer = window.setTimeout(disarm, LATE_CLICK_MS);
-  document.addEventListener("click", onClick, CAPTURE);
+  window.addEventListener("click", onClick, CAPTURE);
   document.addEventListener("pointerdown", disarm, CAPTURE);
 }
 
@@ -91,12 +93,12 @@ export function useOutsidePress({ active, inside, onOutsidePress, when }: Option
     document.addEventListener("pointerdown", onPointerDown, CAPTURE);
     document.addEventListener("pointerup", onPointerUp, CAPTURE);
     document.addEventListener("pointercancel", onPointerCancel, CAPTURE);
-    document.addEventListener("click", onClick, CAPTURE);
+    window.addEventListener("click", onClick, CAPTURE);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, CAPTURE);
       document.removeEventListener("pointerup", onPointerUp, CAPTURE);
       document.removeEventListener("pointercancel", onPointerCancel, CAPTURE);
-      document.removeEventListener("click", onClick, CAPTURE);
+      window.removeEventListener("click", onClick, CAPTURE);
     };
   }, [active]);
 }

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useId, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { RENDERED_ACCOUNT_HEADER } from "@/lib/renderedAccountPrecondition";
@@ -43,6 +43,8 @@ export default function BlockReportButton({ viewerId, targetUserId, targetName, 
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"menu" | "report">("menu");
   const [blocked, setBlocked] = useState(initialBlocked);
+  const blockNoteId = useId();
+  const noteOnBlock = targetType === "MESSAGE_THREAD" && !blocked;
   const [reportReason, setReportReason] = useState("SPAM");
   const [reportDetails, setReportDetails] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "done">("idle");
@@ -310,11 +312,17 @@ export default function BlockReportButton({ viewerId, targetUserId, targetName, 
                 <button
                   ref={menuFirstActionRef}
                   onClick={handleBlock}
+                  aria-describedby={noteOnBlock ? blockNoteId : undefined}
                   disabled={status === "loading"}
                   className="w-full rounded-xl px-3 py-2.5 text-left text-sm text-neutral-800 hover:bg-[#F7F5F0]"
                 >
                   {blocked ? `Unblock ${targetName}` : `Block ${targetName}`}
                 </button>
+                {noteOnBlock && (
+                  <p id={blockNoteId} className="px-3 pb-2 text-xs leading-5 text-neutral-700">
+                    Blocking clears any unsent reply. It won’t recall a message you already sent.
+                  </p>
+                )}
                 <button
                   onClick={() => setView("report")}
                   disabled={status === "loading"}

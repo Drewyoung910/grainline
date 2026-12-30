@@ -150,12 +150,13 @@ test("unarchive offers archive as its inverse and preserves a failed inverse as 
   assert.equal(f.refreshes(), 0);
 });
 
-function blockFixture(t, response, errorReader = async () => "Unavailable") {
+function blockFixture(t, response, errorReader = async () => "Unavailable", target = {}) {
   const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, Node: globalThis.Node };
   globalThis.Node = EventTarget;
   t.after(() => Object.assign(globalThis, originals));
   const events = [];
-  globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent: (event) => events.push(event.type), setTimeout: () => 1, clearTimeout() {} };
+  globalThis.window = Object.assign(new EventTarget(), { setTimeout: () => 1, clearTimeout() {} });
+  window.addEventListener("grainline:blocks-changed", (event) => events.push(event.type));
   globalThis.document = Object.assign(new EventTarget(), { body: {} });
   const requests = [];
   globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(options.method, url, options); };
@@ -171,16 +172,38 @@ function blockFixture(t, response, errorReader = async () => "Unavailable") {
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
     "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href), refresh() {} }) },
   }).default;
-  const props = { viewerId: "clerk-original", targetUserId: "fixture-user", targetName: "Fixture maker", afterBlockHref: "/browse" };
+  const props = { viewerId: "clerk-original", targetUserId: "fixture-user", targetName: "Fixture maker", afterBlockHref: "/browse", ...target };
   const render = () => h.render(Button, props);
   render();
   let tree = render();
   nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
   tree = render();
-  const block = nodes(tree).find((node) => node.type === "button" && node.props.children === "Block Fixture maker");
+  const block = nodes(tree).find((node) => node.type === "button" && node.props.children === (target.initialBlocked ? "Unblock Fixture maker" : "Block Fixture maker"));
   assert.ok(block);
   return { ...h, block, render, requests, toasts, navigations, events };
 }
+
+test("thread block explains draft loss before the action without delaying a block", async t => {
+  const ok = () => Response.json({ ok: true, blocked: true });
+  const thread = { targetType: "MESSAGE_THREAD", targetId: "thread", afterBlockHref: undefined };
+  for (const other of [{}, { ...thread, initialBlocked: true }, { targetType: "LISTING", targetId: "item" }]) {
+    const menu = blockFixture(t, ok, undefined, other);
+    assert.equal(menu.block.props["aria-describedby"], undefined);
+    menu.unmount();
+  }
+
+  const menu = blockFixture(t, ok, undefined, thread);
+  const hintId = menu.block.props["aria-describedby"];
+  assert.ok(hintId, "a block closes this composer and drops its draft");
+  const hint = nodes(menu.render()).find(node => node.props?.id === hintId);
+  assert.match(hint.props.children, /unsent reply/i);
+  assert.equal(menu.requests.length, 0);
+  await menu.block.props.onClick();
+  assert.deepEqual(menu.requests.map(request => request.method), ["POST"]);
+  assert.equal(menu.toasts[0][2].action.label, "Unblock");
+  assert.deepEqual(menu.navigations, []);
+  menu.unmount();
+});
 
 function blockRouteFixture(t) {
   const state = { actor: "original", writes: [], after: [] };
@@ -263,7 +286,10 @@ test("blocked account settings refuse a stale viewer before removing a block", a
 test("dismissing a report consumes the outside click without trapping later input", (t) => {
   const f = blockFixture(t, () => { throw new Error("should not write"); });
   const press = () => document.dispatchEvent(new Event("pointerdown", { cancelable: true }));
-  const click = () => document.dispatchEvent(new Event("click", { cancelable: true }));
+  const click = () => {
+    const event = new Event("click", { cancelable: true });
+    return window.dispatchEvent(event) && document.dispatchEvent(event);
+  };
   assert.equal(press(), false, "dismissal must not focus an underlying control");
   // No pointerup is guaranteed. The menu stays until an outside click or Escape.
   assert.ok(nodes(f.render()).some(node => node.props?.role === "dialog"));
