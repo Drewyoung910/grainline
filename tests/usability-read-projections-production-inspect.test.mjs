@@ -1,4 +1,4 @@
-import { shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
+import { reviewedSuccessors } from "./helpers/reviewed-shipping-sources.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -31,7 +31,7 @@ const LATER_SUCCESSOR_MIGRATIONS = new Set([
   "20261228010000_correct_catalog_in_stock_availability",
   "20261230120000_correct_shop_update_removal",
   "20261230123000_prepare_order_refund_history_readers",
-  ...shippingMigrations,
+  ...reviewedSuccessors(fullMigrationRoot),
 ]);
 for (const entry of readdirSync(fullMigrationRoot, { withFileTypes: true })) {
   if (!entry.isDirectory() || LATER_SUCCESSOR_MIGRATIONS.has(entry.name)) continue;

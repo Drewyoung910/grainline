@@ -2,10 +2,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import { HELD } from "../scripts/pending-order-case-ledger.mjs";
-import { reviewedRefundSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
+import { reviewedShippingSources, reviewedRefundSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
-const all = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const current = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const all = reviewedShippingSources(current);
+
+test("only the exact featured listing successor may follow the sealed shipping history", () => {
+  assert.equal(all.length, 478);
+  assert.throws(() => reviewedShippingSources(all));
+  assert.throws(() => reviewedShippingSources([...current, current.at(-1)]));
+  assert.throws(() => reviewedShippingSources(current.with(-1, current.at(-2)).with(-2, current.at(-1))));
+  for (const i of [0, 474, 475, 476, 477, 478]) {
+    const file = current[i];
+    const sql = file.sql + "\n";
+    assert.throws(() => reviewedShippingSources(current.toSpliced(i, 1)));
+    assert.throws(() => reviewedShippingSources(current.with(i, { ...file, sql })));
+    assert.throws(() => reviewedShippingSources(current.with(i, { ...file, sql, checksum: sha256(sql) })));
+    assert.throws(() => reviewedShippingSources(current.with(i, { ...file, name: file.name + "_changed" })));
+  }
+});
 
 test("only the reviewed additive label sources follow the sealed refund reader source", () => {
   const former = reviewedRefundSources(all);

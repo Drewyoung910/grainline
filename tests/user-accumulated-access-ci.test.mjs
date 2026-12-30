@@ -1358,6 +1358,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const shipping = [
       ["20261231100000_prepare_order_label_dispatch_journal", "5b3d8a7eba111f00a0e58a12365b0bb5232c28340080fcfd12d0ecea0c28fd97"],
       ["20261231110000_prepare_order_label_quote_snapshot", "710107b671534cebdfc5fb74f54919e4d7e58f1f19bd94cf7f78e51aaa7c3907"],
+      ["20261231113000_retain_featured_listing_choices", "105cadca93e48fd2a5f4ad2de4b79f0b5bc96c40787e840713390b6de06b06c6"],
     ];
     const shippingPaths = shipping.map(([name]) => `prisma/migrations/${name}/migration.sql`);
     const localShipping = shippingPaths.map(file => existsSync(path.join(root, file)));

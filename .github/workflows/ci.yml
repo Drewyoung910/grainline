@@ -132,6 +132,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
+      # Hold featured choices alongside shipping during historical checks.
       - name: Hold later shipping migrations during historical replay
         shell: bash
         run: |
@@ -139,6 +140,7 @@ jobs:
           shipping=(
             20261231100000_prepare_order_label_dispatch_journal
             20261231110000_prepare_order_label_quote_snapshot
+            20261231113000_retain_featured_listing_choices
           )
           holding="$RUNNER_TEMP/order-label-steps"
           mkdir "$holding"
@@ -7458,6 +7460,7 @@ jobs:
           shipping=(
             20261231100000_prepare_order_label_dispatch_journal
             20261231110000_prepare_order_label_quote_snapshot
+            20261231113000_retain_featured_listing_choices
           )
           test "$HELD_SHIPPING_MIGRATIONS_DIR" = "$RUNNER_TEMP/order-label-steps"
           for name in "${shipping[@]}"; do
@@ -7670,6 +7673,7 @@ jobs:
           shipping=(
             20261231100000_prepare_order_label_dispatch_journal
             20261231110000_prepare_order_label_quote_snapshot
+            20261231113000_retain_featured_listing_choices
           )
           mkdir "$RUNNER_TEMP/order-label-final"
           for name in "${shipping[@]}"; do
@@ -7981,10 +7985,12 @@ jobs:
           shipping=(
             20261231100000_prepare_order_label_dispatch_journal
             20261231110000_prepare_order_label_quote_snapshot
+            20261231113000_retain_featured_listing_choices
           )
           checksums=(
             5b3d8a7eba111f00a0e58a12365b0bb5232c28340080fcfd12d0ecea0c28fd97
             710107b671534cebdfc5fb74f54919e4d7e58f1f19bd94cf7f78e51aaa7c3907
+            105cadca93e48fd2a5f4ad2de4b79f0b5bc96c40787e840713390b6de06b06c6
           )
           for i in "${!shipping[@]}"; do
             name="${shipping[$i]}"

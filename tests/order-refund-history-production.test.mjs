@@ -1,4 +1,4 @@
-import { isolateShippingFixtures, reviewedRefundSources } from "./helpers/reviewed-shipping-sources.mjs";
+import { isolateShippingFixtures, reviewedShippingSources, reviewedRefundSources } from "./helpers/reviewed-shipping-sources.mjs";
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +19,7 @@ import { collectReviewedPendingMigrationIssues } from "../scripts/assert-reviewe
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
-const all = reviewedRefundSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
+const all = reviewedRefundSources(reviewedShippingSources(listMigrationArtifacts(process.cwd(), { migrationRoot })));
 const sources = new Map(all.map(f => [f.name, f.checksum]));
 const stock = "20261228010000_correct_catalog_in_stock_availability";
 const privacy = "20261222030000_prepare_seller_list_buyer_email_removal";

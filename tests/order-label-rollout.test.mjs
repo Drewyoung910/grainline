@@ -12,10 +12,10 @@ import { REFUND_TARGET } from "../scripts/order-refund-history-stage.mjs";
 import { LABEL_STEPS, labelSources, stageLabels, verifyLabelSources } from "../scripts/order-label-rollout-stage.mjs";
 import { compareLabelLedgers, readLabelLedger } from "../scripts/order-label-rollout-ledger.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
-import { reviewedRefundSources } from "./helpers/reviewed-shipping-sources.mjs";
+import { reviewedShippingSources, reviewedRefundSources } from "./helpers/reviewed-shipping-sources.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
-const all = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const all = reviewedShippingSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
 const refund = new Map(reviewedRefundSources(all).map(m => [m.name, m.checksum]));
 const sources = new Map(all.map(m => [m.name, m.checksum]));
 const stock = "20261228010000_correct_catalog_in_stock_availability";

@@ -1,4 +1,4 @@
-import { reviewedRefundSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
+import { featuredMigration, reviewedRefundSources, reviewedShippingSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
 import assert from "node:assert/strict";
 import { refundHistoryMigration, reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -245,16 +245,136 @@ async function proveLabelSuccessors(client, chain, labels) {
   assert.deepEqual(await receipts(), labels.sources.map(({ name, checksum }) => ({ name, checksum, ok: true })));
 }
 
+// Repeat the same seller actions against both writer bodies in disposable CI.
+async function proveFeaturedSelection(client, { retainsUnavailable }) {
+  const actor = "full_chain_featured_owner";
+  const shop = "full_chain_featured_shop";
+  const choices = Array.from({ length: 6 }, (_, index) => `featured_pick_${index}`);
+  const [, sold, removed] = choices;
+  const extra = "featured_pick_extra";
+  const selected = async () => (await client.query(
+    'SELECT "featuredListingIds" FROM public."SellerProfile" WHERE id = $1', [shop],
+  )).rows[0].featuredListingIds;
+  const add = { applied: true, featured: true };
+  const remove = { applied: true, featured: false };
+  const refuse = { applied: false, featured: false };
+  const toggle = async (id, expected) => {
+    // Functional check on disposable CI. Runtime login and grants are verified separately.
+    await client.query("SELECT set_config('app.user_id', $1, true)", [actor]);
+    const { rows } = await client.query(
+      "SELECT * FROM public.grainline_seller_owner_featured_listing_toggle($1, $2)", [shop, id],
+    );
+    assert.deepEqual(rows, [expected], id);
+  };
+  await client.query("BEGIN");
+  try {
+    await client.query(`
+      INSERT INTO public."User" (id, "clerkId", email, name, role, banned, "createdAt", "updatedAt")
+      VALUES ($1, 'user_test_featured_actor', 'featured-owner@example.test', 'Featured owner', 'USER', false, now(), now())
+    `, [actor]);
+    await client.query(`
+      INSERT INTO public."SellerProfile" (id, "userId", "ownerAccountActive", "displayName",
+        "displayNameNormalized", "createdAt", "updatedAt", "chargesEnabled", "stripeAccountSupported", "vacationMode")
+      VALUES ($1, $2, true, 'Featured shop', 'featured shop', now(), now(), true, true, false)
+    `, [shop, actor]);
+    await client.query(`
+      INSERT INTO public."Listing" (id, "sellerId", title, description, "priceCents", status,
+        "listingType", "stockQuantity", "isPrivate", "createdAt", "updatedAt")
+      SELECT id, $1, 'Bowl', 'Featured selection', 1200, 'ACTIVE', 'IN_STOCK', 2, false, now(), now()
+      FROM unnest($2::text[]) AS picks(id)
+    `, [shop, [...choices, extra]]);
+    for (const id of choices) await toggle(id, add);
+    assert.deepEqual(await selected(), choices);
+
+    await client.query(`
+      UPDATE public."Listing" SET status = 'SOLD_OUT', "stockQuantity" = 0 WHERE id = $1
+    `, [sold]);
+    // The old writer silently displaced the sold-out pick with a seventh choice.
+    await toggle(extra, retainsUnavailable ? refuse : add);
+    const pruned = [...choices.filter((id) => id !== sold), extra];
+    assert.deepEqual(await selected(), retainsUnavailable ? choices : pruned);
+
+    await client.query('UPDATE public."SellerProfile" SET "vacationMode" = true WHERE id = $1', [shop]);
+    await toggle(removed, remove);
+    const kept = choices.filter((id) => id !== removed);
+    assert.deepEqual(await selected(), retainsUnavailable ? kept : []);
+    if (retainsUnavailable) {
+      await toggle(extra, refuse);
+      await client.query('UPDATE public."SellerProfile" SET "vacationMode" = false WHERE id = $1', [shop]);
+      await toggle(extra, add);
+      const restocked = await client.query(`
+        UPDATE public."Listing" SET status = 'ACTIVE', "stockQuantity" = 2 WHERE id = $1
+        RETURNING "sellerPubliclyOrderable"
+      `, [sold]);
+      assert.deepEqual(restocked.rows, [{ sellerPubliclyOrderable: true }]);
+      assert.deepEqual(await selected(), [...kept, extra]);
+    }
+  } finally {
+    await client.query("ROLLBACK");
+  }
+}
+
+async function proveFeaturedSuccessor(client, chain, featured) {
+  const posture = async () => {
+    const { rows } = await client.query(`
+      SELECT encode(sha256(convert_to(p.prosrc, 'UTF8')), 'hex') AS body,
+        to_jsonb(p) - 'prosrc' AS metadata, p.proowner = current_user::regrole AS owned,
+        has_function_privilege('grainline_app_runtime', p.oid, 'EXECUTE') AS app,
+        has_function_privilege('grainline_staff_read_runtime', p.oid, 'EXECUTE') AS staff,
+        has_function_privilege('grainline_account_deletion_runtime', p.oid, 'EXECUTE') AS deletion,
+        (SELECT jsonb_agg(jsonb_build_array(c.oid, c.relowner, c.relacl, c.relrowsecurity,
+          c.relforcerowsecurity) ORDER BY c.oid) FROM pg_class c WHERE c.relnamespace='public'::regnamespace) AS tables,
+        (SELECT jsonb_agg(to_jsonb(pol) ORDER BY pol.oid) FROM pg_policy pol) AS policies,
+        (SELECT jsonb_agg(jsonb_build_array(a.attrelid, a.attnum, a.attacl) ORDER BY a.attrelid, a.attnum)
+          FROM pg_attribute a WHERE a.attacl IS NOT NULL) AS columns,
+        (SELECT jsonb_agg(jsonb_build_array(f.oid, f.proowner, f.proacl) ORDER BY f.oid)
+          FROM pg_proc f WHERE f.pronamespace='public'::regnamespace) AS functions
+      FROM pg_proc p WHERE p.oid='public.grainline_seller_owner_featured_listing_toggle(text,text)'::regprocedure
+    `);
+    assert.equal(rows.length, 1);
+    const { owned, app, staff, deletion } = rows[0];
+    assert.deepEqual({ owned, app, staff, deletion }, { owned: true, app: true, staff: false, deletion: false });
+    return rows[0];
+  };
+  const prefix = async () => (await client.query(`
+    SELECT to_jsonb(m)::text AS receipt FROM public._prisma_migrations m WHERE migration_name <> $1 ORDER BY id
+  `, [featuredMigration])).rows;
+  const receipts = async () => (await client.query(`
+    SELECT checksum, finished_at >= started_at AND rolled_back_at IS NULL AND logs IS NULL
+      AND applied_steps_count = 1 AS ok FROM public._prisma_migrations WHERE migration_name = $1
+  `, [featuredMigration])).rows;
+  const prior = await prefix();
+  assert.equal(prior.length, 478);
+  assert.deepEqual(await receipts(), []);
+  const before = await posture();
+  assert.equal(before.body, "e0cb4aaf6a8e4ae73d0b43c4e033f45387261a51489c00d2ca89e2079ea064d5");
+  await proveFeaturedSelection(client, { retainsUnavailable: false });
+  const result = await applyFullMigrationChain({ ...chain, migrationRoot: featured.root });
+  assert.deepEqual(result.applied, [featuredMigration]);
+  assert.deepEqual(result.roleConvergenceRetries, []);
+  assert.deepEqual(result.deviations, []);
+  assert.deepEqual(await receipts(), [{ checksum: featured.checksum, ok: true }]);
+  assert.deepEqual(await prefix(), prior);
+  assert.deepEqual(await posture(), {
+    ...before, body: "eaf645fa096f119924effdc7629775af1943cb41b10db099bb23c172568c7d10",
+  });
+  await proveFeaturedSelection(client, { retainsUnavailable: true });
+}
+
 // Both historical postflights and the email rollback require the original functions.
 // Stage the two reviewed successors separately after stock and seller-list privacy.
 function stageShopRemoval(root, directory) {
   const all = listMigrationArtifacts(root);
   const name = "20261230120000_correct_shop_update_removal";
   if (!all.some((entry) => entry.name === name)) {
-    assert.ok(!all.some((entry) => [refundHistoryMigration, ...shippingMigrations].includes(entry.name)));
+    assert.ok(!all.some((entry) => [refundHistoryMigration, ...shippingMigrations, featuredMigration].includes(entry.name)));
     return;
   }
-  const labels = stageLabelSuccessors(all, directory);
+  const labels = stageLabelSuccessors(reviewedShippingSources(all), directory);
+  const { checksum, sql } = all.at(-1);
+  const featured = { root: join(directory, "featured"), checksum };
+  mkdirSync(join(featured.root, featuredMigration), { recursive: true });
+  writeFileSync(join(featured.root, featuredMigration, "migration.sql"), sql, { flag: "wx" });
   const sources = reviewedShopSources(all);
   const refund = join(directory, "refund");
   assert.equal(sources.length, 475);
@@ -271,7 +391,7 @@ function stageShopRemoval(root, directory) {
     assert.equal(sha256(migration.sql), migration.checksum);
     writeFileSync(join(dir, "migration.sql"), migration.sql, { flag: "wx" });
   }
-  return { prior, tail, sources, labels, refund, refundSource: labels.predecessors.at(-1) };
+  return { prior, tail, sources, labels, featured, refund, refundSource: labels.predecessors.at(-1) };
 }
 
 async function proveShopRemoval(client, shop, chain, summary) {
@@ -1819,6 +1939,7 @@ test(
         ]]);
         assert.deepEqual(grants.rows, [{ n: 8, app: 5, staff: 1 }]);
         await proveLabelSuccessors(client, chain, shop.labels);
+        await proveFeaturedSuccessor(client, chain, shop.featured);
       }
     } finally {
       await client.end();
