@@ -1,4 +1,5 @@
 // src/app/dashboard/sales/page.tsx
+import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
@@ -262,11 +263,12 @@ async function SalesContent({
         </div>
       )}
 
+      {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">{TAB_EMPTY[group]}</div>
       ) : (
         <>
-          <ul className="space-y-4">
+          <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
             {orders.map((o) => {
               const myItems = o.items;
               const mySubtotalCents = o.itemsSubtotalCents;
@@ -303,14 +305,15 @@ async function SalesContent({
 
               return (
                 <li key={o.id} className="card-section">
-                  <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 px-4 py-3">
                     <div className="text-sm">
-                      <div className="flex items-center gap-2 font-medium">
+                      <div className="flex flex-wrap items-center gap-2 font-medium">
                         <Link
                           href={`/dashboard/sales/${o.id}`}
                           className="hover:underline"
                         >
                           Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
+                          <OrderEmailNumber orderId={o.id} inList />
                         </Link>
                         {refundHold ? (
                           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">On hold</span>

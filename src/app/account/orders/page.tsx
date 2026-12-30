@@ -1,5 +1,6 @@
 // src/app/account/orders/page.tsx
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
+import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { redirect } from "next/navigation";
@@ -110,9 +111,10 @@ export default async function AccountOrdersPage({
       <RememberListUrl listPath="/account/orders" />
       <WorkspacePageHeader title="Orders" description="Everything you've bought on Grainline." />
 
+      {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-center space-y-3">
-          <p className="text-neutral-600">No orders yet.</p>
+          <p className="text-neutral-600">{totalOrders > 0 ? "Your orders aren’t showing. Try reloading this page." : "No orders yet."}</p>
           <p className="text-sm text-neutral-600">
             Just paid? Your order may take a moment to appear. If you see a charge, please don’t pay again.{" "}
             <Link href="/support" prefetch={false} className="underline underline-offset-4">Get help with a missing order</Link>
@@ -126,7 +128,7 @@ export default async function AccountOrdersPage({
           </Link>
         </div>
       ) : (
-        <ul className="space-y-4">
+        <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
           {orders.map((order) => {
             const total = orderTotalCents(order);
             const refundOutcome = refundOutcomes.get(order.id) ?? null;
@@ -156,6 +158,7 @@ export default async function AccountOrdersPage({
                     className="text-sm font-medium hover:underline"
                   >
                     Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
+                    <OrderEmailNumber orderId={order.id} inList />
                   </Link>
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="text-xs text-neutral-500">

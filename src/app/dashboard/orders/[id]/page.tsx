@@ -14,6 +14,7 @@ import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav, { CaseMessageHistoryStart } from "@/components/CaseMessageHistoryNav";
 import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
+import { OrderEmailNumber } from "@/components/OrderEmailNumber";
 import CopyReference from "@/components/CopyReference";
 import LocalDate from "@/components/LocalDate";
 import { ArrowLeft, Truck, Gift } from "@/components/icons";
@@ -297,6 +298,11 @@ export default async function BuyerOrderDetailPage({
     && Number.isSafeInteger(total) && total > 0 && total === itemsSubtotal + shipping + tax + giftWrapping
     && historicalItems.length > 0
     && historicalItems.reduce((sum, item) => sum + item.priceCents * item.quantity, 0) === itemsSubtotal;
+  // Pending alone doesn't establish that work started. Older records can
+  // already have a handoff date even when their status still says pending.
+  const pendingMethod = order.fulfillmentStatus === "PENDING"
+    && !order.shippedAt && !order.deliveredAt && !order.pickupReadyAt && !order.pickedUpAt
+    ? order.fulfillmentMethod : null;
   const buyerStatus = deauthorizedPendingCaseAccess
     ? "On hold"
     : pendingMakerUnavailable
@@ -373,7 +379,10 @@ export default async function BuyerOrderDetailPage({
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
         </h1>
-        <CopyReference value={order.id} label="full order ID" />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <OrderEmailNumber orderId={order.id} />
+          <CopyReference value={order.id} label="full order ID" />
+        </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
             Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : orderPaymentPresentationLabel(paymentState, conflict, externalRefund)}
@@ -409,15 +418,14 @@ export default async function BuyerOrderDetailPage({
             This order hasn’t been marked as shipped.{" "}
             <a href={`#${lateShipmentHelp.id}`} className="underline hover:text-neutral-900">Get help with this order</a>.
           </>
-        ) : status === "PENDING" && estimateHasPassed ? (
-          order.fulfillmentMethod === "PICKUP" && !order.pickupReadyAt && !order.pickedUpAt
+        ) : status === "PENDING" ? (
+          pendingMethod === "PICKUP"
             ? "This order hasn’t been marked as ready for pickup."
-            : order.fulfillmentMethod === "SHIPPING" && !order.shippedAt && !order.deliveredAt
+            : pendingMethod === "SHIPPING"
               ? "This order hasn’t been marked as shipped."
               : "Check the order details below for updates."
         ) : (
           <>
-            {status === "PENDING" && "It's in the workshop. Your maker is on it."}
             {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> On its way. It&apos;s the carrier&apos;s turn now.</span>}
             {status === "DELIVERED" && "Delivered. Go see it in person."}
             {status === "READY_FOR_PICKUP" && (messageHref && !pickupUnconfirmed
@@ -490,7 +498,7 @@ export default async function BuyerOrderDetailPage({
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm space-y-1">
           <div className="font-medium text-amber-800 flex items-center gap-1.5"><Gift size={14} className="inline" /> Gift order</div>
           {order.giftWrapping && <div className="text-amber-700">Gift wrapping requested</div>}
-          {order.giftNote && <div className="whitespace-pre-wrap wrap-anywhere text-amber-700">Note: &ldquo;{order.giftNote}&rdquo;</div>}
+          {order.giftNote && <div className="whitespace-pre-wrap wrap-anywhere text-amber-700 print:hidden">Note: &ldquo;{order.giftNote}&rdquo;</div>}
         </div>
       )}
 

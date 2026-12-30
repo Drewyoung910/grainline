@@ -27,7 +27,12 @@ const buyerReceiptForm = loadWithStubs(source("src/components/BuyerReceiptConfir
   "@/components/ConfirmButton": loadWithStubs(source("src/components/ConfirmButton.tsx")),
 });
 
-const PrintOptions = loadWithStubs(source("src/components/BuyerPrintOptions.tsx"), {
+const buyerPrint = loadWithStubs(source("src/components/BuyerPrintOptions.tsx"), {
+  react: { ...React, useState: () => [false, () => {}] },
+});
+const PrintOptions = buyerPrint.default;
+const Packing = loadWithStubs(source("src/components/MakerPackingChecklist.tsx"), {
+  "./BuyerPrintOptions": buyerPrint,
   react: { ...React, useState: () => [false, () => {}] },
 }).default;
 
@@ -147,6 +152,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     } },
     "@/components/LocalDate": { default: LocalDate },
     "@/components/OrderTimeline": { default: Timeline },
+    "@/components/OrderEmailNumber": loadWithStubs(source("src/components/OrderEmailNumber.tsx")),
     "@/components/LabelSection": loadWithStubs(source("src/components/LabelSection.tsx"), {
       "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
       "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
@@ -302,6 +308,11 @@ test("maker packing preserves internal spacing in recorded monograms beside each
     ["□", "Tray", "Quantity 2", "Monogram: A B"],
     ["□", "Tray", "Quantity 1", "Monogram: A   B"],
   ]);
+  const { print } = await detail("buyer", packingOrder({ items }));
+  const [receipt] = previews(print);
+  for (const option of ["Monogram: A B", "Monogram: A   B"]) assert.ok(receipt.text.includes(option));
+  const receiptCss = receipt.document.head.children.find(node => node.tag === "style").text;
+  assert.match(receiptCss, /section small\s*\{[^}]*white-space:\s*pre-wrap\b/);
   // Preserving the text node alone still lets the default stylesheet collapse adjacent spaces.
   const css = tab.document.head.children.find(node => node.tag === "style").text;
   assert.match(css, /section p\s*\{[^}]*white-space:\s*pre-wrap\b/);
@@ -368,6 +379,58 @@ test("maker packing checklist requires a complete pending order without holds or
   }
 });
 
+test("a pending order can have a recorded handoff without being eligible for packing", async () => {
+  const when = new Date("2026-11-07T12:00:00Z");
+  for (const [fulfillmentMethod, field, milestone] of [
+    ["SHIPPING", "shippedAt", "Shipped"], ["SHIPPING", "deliveredAt", "Delivered"],
+    ["PICKUP", "pickupReadyAt", "Ready for pickup"], ["PICKUP", "pickedUpAt", "Picked up"],
+  ]) {
+    const fixture = packingOrder({ fulfillmentMethod, estimatedDeliveryDate: null, [field]: when });
+    const seller = await detail("seller", fixture);
+    assert.equal(seller.packing, undefined, field);
+    const buyer = await detail("buyer", fixture);
+    assert.ok(buyer.print, "a saved handoff does not prevent a paid receipt");
+    assert.match(buyer.html, /Check the order details below for updates/);
+    assert.doesNotMatch(buyer.html, /hasn’t been marked|Your maker is on it/);
+    for (const page of [buyer, seller]) assert.ok(page.timelineHtml.includes(milestone));
+  }
+});
+
+test("pending progress describes the missing handoff without promising workshop activity", async () => {
+  for (const [fulfillmentMethod, words] of [
+    ["PICKUP", "hasn’t been marked as ready for pickup"],
+    ["SHIPPING", "hasn’t been marked as shipped"],
+    [null, "Check the order details below for updates"],
+  ]) {
+    const fixture = packingOrder({ fulfillmentMethod, estimatedDeliveryDate: null });
+    const buyer = await detail("buyer", fixture);
+    assert.ok(buyer.html.includes(words));
+    assert.doesNotMatch(buyer.html, /Your maker is on it|in the workshop/);
+    const seller = await detail("seller", fixture);
+    assert.ok(seller.packing);
+    assert.match(seller.html, /href="\/messages\/new\?to=buyer&amp;workspace=workshop"/);
+  }
+});
+
+test("packing and receipt omit malformed options and never reconstruct missing choices", async () => {
+  const row = {
+    id: "old", listingId: "delisted", listingLinkAvailable: false, priceCents: 1742, quantity: 3,
+    listingSnapshot: { title: "Tray", sellerName: "Hidden maker", imageUrls: [], tags: [], priceCents: 1742 },
+    selectedVariants: [{ groupName: "Finish", optionLabel: "Incorrect $42", priceAdjustCents: "42" }],
+  };
+  assert.throws(() => participantOrderItemsFromValue([{ ...row, quantity: -1 }]), TypeError);
+  const items = participantOrderItemsFromValue([row]);
+  const fixture = packingOrder({ items });
+  const { packing } = await detail("seller", fixture);
+  const { print } = await detail("buyer", fixture);
+  const [workshop, insert] = previewTabs(nodes(Packing(packing)).filter(n => n.type === "button"));
+  assert.ok(workshop.text.includes("No option details shown."));
+  assert.ok(insert.text.includes("3 handmade pieces"));
+  const [receipt] = previews(print);
+  assert.ok(receipt.text.includes(print.total));
+  for (const tab of [workshop, receipt, insert]) assert.doesNotMatch(tab.text.join(" "), /Incorrect/);
+});
+
 test("buyer and maker gift notes preserve line breaks and wrap long words", async () => {
   const giftNote = "For Rowan,\n" + "walnut".repeat(24) + "\nFrom Linden";
   for (const role of ["buyer", "seller"]) {
@@ -376,6 +439,96 @@ test("buyer and maker gift notes preserve line breaks and wrap long words", asyn
     assert.equal(note?.[2], giftNote, role);
     assert.match(note[1], /\bwhitespace-pre-wrap\b/, role);
     assert.match(note[1], /\bwrap-anywhere\b/, role);
+    assert.match(note[1], /\bprint:hidden\b/, role);
+    if (role === "seller") assert.match(html, /<section id="seller-notes" class="[^"]*print:hidden/);
+  }
+});
+
+test("gift insert uses only the packed piece count across wrapping and note combinations", async () => {
+  for (const [giftWrapping, giftWrappingPriceCents, giftNote, quantities] of [
+    [true, 250, "Hidden gift", [2, 1]], [true, 0, null, [1]], [true, null, "Hidden gift", [3]],
+    [false, 250, "Hidden gift", [1]], [false, 0, null, [3]], [false, null, "  ", [2, 1]],
+  ]) {
+    const fixture = packingOrder({ giftWrapping, giftWrappingPriceCents, giftNote });
+    fixture.items = quantities.map((quantity, index) => ({ ...fixture.items[index], quantity }));
+    fixture.itemsSubtotalCents = fixture.items.reduce((sum, item) => sum + item.priceCents * item.quantity, 0);
+    const { packing } = await detail("seller", fixture);
+    const { print } = await detail("buyer", fixture);
+    assert.deepEqual(packing.items.map(item => item.quantity), quantities);
+    const count = packing.items.reduce((sum, item) => sum + item.quantity, 0);
+    assert.equal(print.pieceCount, count, "match the packing quantities, not the row count");
+
+    // Catch receipt fields used even in metadata or hidden markup.
+    const reads = new Set();
+    const buttons = nodes(PrintOptions(new Proxy(print, {
+      get(target, key) { reads.add(key); return target[key]; },
+    }))).filter(node => node.type === "button");
+    const button = label => buttons.find(node => node.props.children === label);
+    const gift = button("Gift insert");
+    const [first] = previewTabs([gift]);
+    assert.deepEqual([...reads], ["pieceCount"]);
+    const makerButtons = nodes(Packing(packing)).filter(node => node.type === "button");
+    const insert = makerButtons.find(node => node.props.children === "Preview gift insert");
+    assert.equal(Boolean(insert), giftWrapping || Boolean(giftNote?.trim()));
+    if (insert) {
+      assert.equal(insert.props.type, "button");
+      const [sheet, workshop, retry] = previewTabs([insert, makerButtons[0], insert]);
+      assert.deepEqual(sheet.text, first.text);
+      assert.deepEqual(retry.text, first.text);
+      assert.equal(sheet.document.title, first.document.title);
+      assert.equal(workshop.document.title, "Workshop packing checklist");
+      assert.ok(workshop.text.includes("Workshop copy only. Keep this sheet out of the package."));
+    }
+    const [receipt] = previewTabs([button("Printable receipt")]);
+    assert.ok(receipt.text.includes(print.total));
+    assert.equal(receipt.text.includes("Gift wrapping"), giftWrappingPriceCents > 0);
+    if (giftWrappingPriceCents > 0) assert.ok(receipt.text.includes("$2.50"));
+    reads.clear();
+    const [again] = previewTabs([gift]);
+    assert.deepEqual([...reads], ["pieceCount"]);
+    assert.equal(first.document.title, "Grainline gift insert");
+    assert.deepEqual(first.text.slice(1, -2), [
+      "Grainline", "A gift for you", count === 1 ? "One handmade piece" : `${count} handmade pieces`,
+      "For help with this gift, please ask the sender to check their order.",
+    ]);
+    assert.deepEqual(again.text, first.text);
+  }
+});
+
+test("two gift orders sharing a short number keep their own counts and no prices or recipient details", async () => {
+  let blocked = false;
+  const Checklist = loadWithStubs(source("src/components/MakerPackingChecklist.tsx"), {
+    "./BuyerPrintOptions": buyerPrint,
+    react: { ...React, useState: () => [blocked, value => { blocked = value; }] },
+  }).default;
+  const buttons = [];
+  for (const [label, quantity] of [["Alex $42", 2], ["Blair $29", 1]]) {
+    const fixture = packingOrder({
+      id: `order-${quantity}-sameAB12`, shipToName: label, buyerName: label, giftNote: label + "\nPrivate message",
+      giftWrapping: true, giftWrappingPriceCents: 250, itemsSubtotalCents: 2000 * quantity,
+    });
+    fixture.items = [{ ...fixture.items[0], quantity, priceCents: 2000,
+      snapshot: { ...fixture.items[0].snapshot, title: "Tray $19" },
+      selectedVariants: [{ groupName: "Name", optionLabel: label, priceAdjustCents: 100 }] }];
+    const { packing } = await detail("seller", fixture);
+    const { print } = await detail("buyer", fixture);
+    const [receipt] = previews(print);
+    assert.ok(receipt.text.includes(quantity === 2 ? "$47.50" : "$27.50"));
+    assert.ok(receipt.text.includes("Name: " + label));
+    const view = () => nodes(Checklist(packing));
+    const insert = view().find(n => n.props.children === "Preview gift insert");
+    assert.ok(insert);
+    buttons.push(insert);
+    const [workshop] = previewTabs([view().find(n => n.props.children === "Preview packing checklist")]);
+    assert.ok(workshop.text.includes("Name: " + label));
+    assert.doesNotMatch(workshop.text.join(" "), /Private message/);
+    assert.ok(view().some(n => n.props.role === "alert"));
+  }
+  const tabs = previewTabs([buttons[1], buttons[0], buttons[1]]);
+  assert.deepEqual(tabs.map(t => t.text[3]), ["One handmade piece", "2 handmade pieces", "One handmade piece"]);
+  for (const tab of tabs) {
+    assert.equal(tab.document.title, "Grainline gift insert");
+    assert.doesNotMatch(tab.text.join(" "), /Alex|Blair|Private message|Tray|Fixture street|sameAB12|\$|Maker|Name:|Gift wrapping/);
   }
 });
 
@@ -482,6 +635,20 @@ test("buyer print previews need a paid, consistent receipt without a refund or o
   const thread = { id: "case", reason: "DAMAGED", createdAt: new Date("2026-11-05"), status: "OPEN" };
   assert.equal(await view({}, null, thread), undefined);
   assert.equal(await view({}, null, { ...thread, status: "RESOLVED", resolution: "REFUND_PARTIAL", refundAmountCents: 50 }), undefined);
+});
+
+test("order details match email references without changing the receipt or the workshop reference", async () => {
+  for (const id of ["one_aB17xq94", "two_aB17xq94", "old_zX17XQ94"]) {
+    const fixture = packingOrder({ id });
+    const buyer = await detail("buyer", fixture);
+    const maker = await detail("seller", fixture);
+    for (const page of [buyer, maker]) {
+      assert.ok(page.html.includes("#" + id.slice(-8)));
+      assert.match(page.html, /Email number #17XQ94/);
+    }
+    assert.equal(buyer.print.reference, id);
+    assert.equal(maker.packing.shortOrderId, id.slice(-8));
+  }
 });
 
 test("a delisted piece keeps the buyer’s locked review and maker reply readable on the delivered order", async () => {
@@ -825,7 +992,7 @@ test("buyer late shipment notice respects the existing UTC forecast and stronger
   const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null });
   const render = async (changes, thread = null) => (await detail("buyer", { ...pending, ...changes }, null, null, thread)).html;
   const sameDay = await render({});
-  assert.match(sameDay, /Your maker is on it.*Open case fixture/);
+  assert.match(sameDay, /hasn’t been marked as shipped.*Open case fixture/);
   assert.doesNotMatch(sameDay, /href="#order-help"/);
   t.mock.timers.setTime(Date.parse("2026-11-11T00:00:00Z"));
   assert.match(await render({}), /href="#order-help"/);
@@ -857,7 +1024,8 @@ test("a buyer gets support guidance while the pending order's maker is unavailab
       shippingAmountCents: fulfillmentMethod === "PICKUP" ? 0 : 500,
     });
     const reviewOnly = await detail("buyer", pending);
-    assert.match(reviewOnly.html, /Your maker is on it/);
+    assert.match(reviewOnly.html, fulfillmentMethod === "PICKUP"
+      ? /hasn’t been marked as ready for pickup/ : /hasn’t been marked as shipped/);
     assert.match(reviewOnly.html, /href="\/messages\/new\?to=maker&amp;workspace=account"/);
     const { html } = await detail("buyer", { ...pending, sellerUserId: null });
     assert.match(html, /maker is unavailable for messages/);
@@ -909,7 +1077,7 @@ test("a pending shipment with a purchased label under review offers support with
   assert.doesNotMatch(html, /Your maker is on it|Open case fixture|Fulfillment is paused|On hold|deauthorized/);
 
   const ordinary = await detail("buyer", { ...pending, reviewNeeded: false });
-  assert.match(ordinary.html, /Your maker is on it/);
+  assert.match(ordinary.html, /hasn’t been marked as shipped/);
   const unavailable = await detail("buyer", { ...pending, sellerUserId: null });
   assert.match(unavailable.html, /maker is unavailable for messages/);
   const refund = await detail("buyer", { ...pending, sellerRefundState: "PROCESSING" });
@@ -927,7 +1095,7 @@ test("buyer sees a paused handoff and retains Case access on a deauthorized pend
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
   const pending = { fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, trackingCarrier: null };
   const ordinary = await detail("buyer", order(pending));
-  assert.match(ordinary.html, /Your maker is on it/);
+  assert.match(ordinary.html, /hasn’t been marked as shipped/);
   assert.doesNotMatch(ordinary.html, /Open case fixture/);
   for (const fulfillmentMethod of ["SHIPPING", "PICKUP"]) {
     const paused = order({ ...pending, fulfillmentMethod, deauthorizedCaseAccess: true, reviewNeeded: true });
@@ -1400,6 +1568,11 @@ test("manual shipment history stays visible when postage arrives late", async ()
     assert.match(seller, /MANUAL123/);
     assert.match(seller, /Do not use this label/);
     assert.doesNotMatch(seller, /LATE456|Download Label|Enter tracking manually|(?:Purchase [Ll]abel|Get label rates)/);
+    const held = (await detail("seller", { ...fixture, deauthorizedReviewHold: true })).html;
+    assert.match(held, /Staff must review payout and fulfillment/);
+    assert.match(held, /Do not use this label/);
+    assert.match(held, /MANUAL123/);
+    assert.doesNotMatch(held, /LATE456|Download Label|Enter tracking manually|Get label rates/);
     const buyer = (await detail("buyer", fixture)).html;
     assert.match(buyer, /MANUAL123/);
     assert.doesNotMatch(buyer, /LATE456|Do not use this label|Download Label/);

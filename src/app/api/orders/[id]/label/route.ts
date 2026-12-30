@@ -57,6 +57,9 @@ import {
 import { stripe } from "@/lib/stripe";
 
 const LabelSchema = z.object({
+  // A newer picker needs a quote receipt. Never strip its intent and replace rates on rollback.
+  requestRates: z.never().optional(),
+  review: z.never().optional(),
   rateObjectId: z.string().min(1).max(255).optional().nullable(),
 });
 
@@ -264,6 +267,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!purchaseLimit.success) {
       return privateResponse(rateLimitResponse(purchaseLimit.reset, "Too many label purchase attempts."));
     }
+    // Check local configuration before reserving a rate. Once a claim commits,
+    // even a lost reply must be reconciled before another purchase.
+    try {
+      shippoCredentialTestMode();
+    } catch {
+      logServerError(new Error("Shippo mode unavailable"), { source: "label_purchase_route" });
+      return privateJson(
+        { code: "LABEL_PURCHASE_UNAVAILABLE", orderId, error: "Label purchases are unavailable. Contact support." },
+        { status: HTTP_STATUS.SERVICE_UNAVAILABLE },
+      );
+    }
     const claim = await claimSellerLabelPurchase({
       actorUserId: actor.id, orderId, rateObjectId: selectedRateId,
     });
@@ -342,9 +356,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           { status: HTTP_STATUS.BAD_GATEWAY },
         );
       }
-      if (providerOutcome === "REJECTED" && providerRecord.outcome === "released") {
+      if (providerOutcome === "REJECTED" && providerRecord.outcome === "released" && providerRecord.orderId === orderId) {
         return privateJson(
-          { error: "The carrier declined this label. Request fresh rates to choose another service." },
+          {
+            code: "LABEL_DECLINED", orderId,
+            error: "The carrier declined this label. Check the order before requesting fresh rates.",
+          },
           { status: HTTP_STATUS.BAD_GATEWAY },
         );
       }

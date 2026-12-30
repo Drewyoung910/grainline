@@ -17,6 +17,7 @@ import { fulfillmentStatusLabel } from "../src/lib/fulfillmentLabels.ts";
 const ACCOUNT_PAGE = "src/app/account/page.tsx";
 const ACCOUNT_ORDERS_PAGE = "src/app/account/orders/page.tsx";
 const BUYER_ORDER_PAGE = "src/app/dashboard/orders/[id]/page.tsx";
+const { OrderEmailNumber } = loadWithStubs("src/components/OrderEmailNumber.tsx");
 const ORDER_TIMELINE = "src/components/OrderTimeline.tsx";
 
 function parse(path) {
@@ -114,6 +115,7 @@ function orderRowRenderer(path) {
     `${formatStatus}\n${statusColor}\n${paymentFor}\nconst __result = (${row})(__order);`,
     {
       __order: order,
+      OrderEmailNumber,
       Link,
       LocalDate,
       publicListingPath: (id, ...extra) => { assert.deepEqual(extra, []); return `/listing/${id}`; },
@@ -186,7 +188,7 @@ describe("My Account recent-order status (#1256)", () => {
   const dashboardOrdersRow = (order, outcomes) => renderToStaticMarkup(run(
     `const __result = (${dashboardRow})(__order);`,
     {
-      __order: order, refundOutcomes: outcomes, Link, LocalDate, fmtMoney, orderTotalCents,
+      __order: order, refundOutcomes: outcomes, OrderEmailNumber, Link, LocalDate, fmtMoney, orderTotalCents,
       DEFAULT_CURRENCY: money.DEFAULT_CURRENCY,
       publicListingPath: (id, ...extra) => { assert.deepEqual(extra, []); return `/listing/${id}`; },
       ...paymentPresentation,

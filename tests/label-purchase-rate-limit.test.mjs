@@ -15,7 +15,7 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready", stored = false, claim, carrier, record, quote } = {}) {
+function fixture({ blocked = [], preflight = "ready", stored = false, claim, carrier, record, quote, credentialMode = () => true } = {}) {
   const spent = [];
   const state = { quotes: 0, claims: 0, preflights: 0, records: [], selected: [], offers: [], transactions: [] };
   const purchaseLimiter = { name: "purchase" };
@@ -85,7 +85,7 @@ function fixture({ blocked = [], preflight = "ready", stored = false, claim, car
       },
       classifyShippoTransactionStatus: status => status === "SUCCESS" ? "SUCCESS" : status === "ERROR" ? "REJECTED" : "AMBIGUOUS",
       normalizeShippoRateCurrency: (value) => value.toLowerCase(),
-      shippoCredentialTestMode: () => true,
+      shippoCredentialTestMode: credentialMode,
       shippoRequest: async (path, options) => {
         if (path === "/transactions/") {
           const { rate } = JSON.parse(options.body);
@@ -125,6 +125,23 @@ function fixture({ blocked = [], preflight = "ready", stored = false, claim, car
   return { spent, state, post };
 }
 
+test("a receipt-based label request cannot replace rates or purchase through the older handler", async () => {
+  const review = {
+    quoteId: "order-label-quote:00000000-0000-4000-8000-000000000012",
+    rate: { objectId: "rate", amountCents: 900, currency: "usd", label: "USPS Ground",
+      carrier: "USPS", service: "Ground", estDays: null },
+  };
+  for (const body of [{ requestRates: true }, { review }, { review, rateObjectId: "rate" },
+    { requestRates: true, rateObjectId: "rate" }]) {
+    const { post, state, spent } = fixture({ stored: true });
+    const response = await post(body);
+    assert.equal(response.status, 400);
+    assert.deepEqual(spent, ["request"]);
+    assert.deepEqual([state.preflights, state.quotes, state.claims], [0, 0, 0]);
+    assert.deepEqual(state.transactions, []);
+  }
+});
+
 test("getting label rates does not use up the label purchase limit", async () => {
   const subject = fixture();
   const response = await subject.post({});
@@ -149,6 +166,22 @@ test("no usable rates are reported for this order before any purchase claim", as
     assert.deepEqual(subject.spent, ["request"]);
     assert.equal(subject.state.claims, 0);
   }
+});
+
+test("unavailable local carrier configuration cannot strand a claim or spend the rate", async () => {
+  const subject = fixture({
+    credentialMode: () => { throw new Error("private configuration detail"); },
+    claim: { outcome: "claimed", rateObjectId: "rate", claimId: "claim", claimGeneration: 1 },
+  });
+  const response = await subject.post({ rateObjectId: "rate" });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), {
+    code: "LABEL_PURCHASE_UNAVAILABLE", orderId: "order", error: "Label purchases are unavailable. Contact support.",
+  });
+  assert.deepEqual(subject.spent, ["request", "purchase"]);
+  assert.equal(subject.state.claims, 0);
+  assert.deepEqual(subject.state.transactions, []);
+  assert.deepEqual(subject.state.records, []);
 });
 
 test("buying a chosen rate spends one purchase token", async () => {
@@ -229,7 +262,14 @@ test("only a committed claim release invites another carrier-label attempt", asy
   const released = fixture({ claim, carrier, record: { outcome: "released", orderId: "order" } });
   const releasedResponse = await released.post({ rateObjectId: "rate" });
   assert.equal(releasedResponse.status, 502);
-  assert.match((await releasedResponse.json()).error, /declined.*fresh rates/);
+  assert.deepEqual(await releasedResponse.json(), {
+    code: "LABEL_DECLINED", orderId: "order",
+    error: "The carrier declined this label. Check the order before requesting fresh rates.",
+  });
+  const wrong = fixture({ claim, carrier, record: { outcome: "released", orderId: "other" } });
+  const mismatch = await wrong.post({ rateObjectId: "rate" });
+  assert.equal(mismatch.status, 502);
+  assert.match((await mismatch.json()).error, /unclear.*reconcile/);
   assert.equal(released.state.records[0].outcome, "REJECTED");
 
   const held = fixture({
