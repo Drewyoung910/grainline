@@ -224,21 +224,51 @@ describe("Buyer checkout payment messages", () => {
     const reader = receiptPage({ $queryRaw: async sql => {
       queries.push(sql);
       if (sql.text.includes("grainline_order_buyer_receipts_by_sessions")) {
-        return [row(), row({ order_id: "order-1", payment_index: 1n, created_at_epoch_millis: 1_699_999_999_000 })];
+        return [row(), row({ order_id: "order-1", payment_index: 1n, created_at_epoch_millis: 1_699_999_999_000,
+          seller_refund_state: "RECORDED", seller_refund_amount_cents: 675 })];
       }
       return [{ order_id: "order-1", amount_cents: 675, currency: "usd", status: "succeeded",
-        created_at_epoch_millis: 1_700_000_002_000 }];
+        evidence_state: "FULL", observed_saved_cents: 675, created_at_epoch_millis: 1_700_000_002_000 }];
     } });
     const html = await reader.render("buyer-a", ["cs_first", "cs_second"], 675);
     assert.deepEqual(queries.map(q => q.values), [
       ["cs_first", "cs_second", "buyer-a", "buyer-a"],
       ["buyer-a", "order-2", "order-1"],
     ]);
-    assert.match(queries[1].text, /grainline_order_payment_buyer_refund_outcomes/);
+    assert.match(queries[1].text, /grainline_order_payment_buyer_refund_outcomes_v2\(/);
     assert.match(html, /Original charges[\s\S]*cents-1350/);
     assert.match(html, /order-2[\s\S]*order-1[\s\S]*Refund recorded/);
     assert.equal(html.match(/Refund recorded/g)?.length, 1);
     assert.doesNotMatch(html, /Thanks for buying|href="\/cart"|has been paid/);
+  });
+
+  it("uses the refund comparison on older orders and mixed receipts without guessing a pending amount", async () => {
+    for (const [state, saved, selected, expected] of [
+      ["REVIEW", 675, null, "Refund needs review"],
+      ["REVIEW", 675, 250, "Refund needs review"],
+      ["PENDING", 675, 425, "Refund processing"],
+      ["PARTIAL", 250, 250, "Refund recorded"],
+      ["FULL", 675, 425, "Refund recorded"],
+    ]) {
+      const reader = receiptPage({ $queryRaw: async sql => {
+        if (sql.text.includes("grainline_order_buyer_receipts_by_sessions")) {
+          return [row({ seller_refund_state: "RECORDED", seller_refund_amount_cents: saved })];
+        }
+        assert.match(sql.text, /grainline_order_payment_buyer_refund_outcomes_v2\(/);
+        assert.deepEqual(sql.values, ["buyer-a", "order-2"]);
+        return [{
+          order_id: "order-2", amount_cents: selected, currency: "usd",
+          status: selected === null ? null : "succeeded",
+          created_at_epoch_millis: selected === null ? null : 1_700_000_002_000,
+          evidence_state: state, observed_saved_cents: saved,
+        }];
+      } });
+      const html = await reader.render("buyer-a", ["cs_first"], 675);
+      assert.ok(html.includes(expected), state);
+      assert.match(html, /Original charge[\s\S]*cents-675/);
+      assert.doesNotMatch(html, /cents-(250|425)|Fully refunded|href="\/cart"/);
+      if (state === "PENDING" || state === "REVIEW") assert.doesNotMatch(html, /Refund recorded/);
+    }
   });
 
   it("rejects invalid positions before any payment lookup", async () => {

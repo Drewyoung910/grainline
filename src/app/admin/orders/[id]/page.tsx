@@ -104,6 +104,12 @@ export default async function AdminOrderDetailPage({
     displayName: order.sellerDisplayName,
   }];
   const refundEvent = latestRefundLedgerEvent(paymentEvents);
+  const evidence = paymentEvents[0]?.refundEvidence;
+  // A refund can settle between the order read and the timeline read.
+  const refundChanged = (evidence?.state === "FULL" || evidence?.state === "PARTIAL")
+    && (order.sellerRefundState !== "RECORDED" || order.sellerRefundAmountCents == null
+      || order.sellerRefundAmountCents !== evidence.receiptCents);
+  const reviewRefund = refundChanged || evidence?.state === "REVIEW";
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -260,6 +266,19 @@ export default async function AdminOrderDetailPage({
             <span>Total</span>
             <span>{fmtMoney(total, currency)}</span>
           </div>
+          {evidence && (
+            <div className="border-t border-neutral-100 pt-2">
+              <p className="font-medium">{reviewRefund && order.sellerRefundState === "AMBIGUOUS"
+                ? "Refund evidence"
+                : reviewRefund ? "Refund needs review"
+                : evidence.state === "PENDING" ? "Refund pending"
+                : evidence.state === "FULL" ? "Full refund confirmed" : "Partial refund confirmed"}</p>
+              <p>Charge refund total {evidence.chargeCents == null ? "unverified" : fmtMoney(evidence.chargeCents, currency)}</p>
+              <p>Distinct successful receipts {evidence.receiptCents == null ? "unverified" : fmtMoney(evidence.receiptCents, currency)}</p>
+              {refundChanged && <p>The order and refund history disagree. Reload the order before relying on these totals.</p>}
+              {evidence.state === "REVIEW" && <p>Check the charge and each refund before clearing any hold.</p>}
+            </div>
+          )}
           {order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS" ? (
             <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
               <span>{order.sellerRefundState === "AMBIGUOUS" ? "Refund needs review" : "Refund processing"}</span>
@@ -276,6 +295,12 @@ export default async function AdminOrderDetailPage({
               <div className="mt-1 text-xs text-neutral-600">
                 Saved refund reference <span className="break-all font-mono">{order.sellerRefundId}</span>
               </div>
+              {paymentEvents.length === 0 && (
+                <p className="mt-1 text-sm">
+                  Refund needs review. No payment events are available to verify this refund.
+                  Check the charge and refund in Stripe before clearing any hold.
+                </p>
+              )}
               {order.sellerRefundAmountCents != null && (
                 <p className="mt-1 text-xs text-neutral-600">
                   This amount can include multiple refunds.

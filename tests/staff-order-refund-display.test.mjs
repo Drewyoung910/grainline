@@ -83,6 +83,44 @@ test("a saved reference alone cannot identify a maker refund or supply an amount
   assert.doesNotMatch(summary, /Case decision|Refund event/);
 });
 
+test("an ambiguous claim and a review verdict show one warning and keep both amounts", async () => {
+  const ambiguous = { sellerRefundState: "AMBIGUOUS", refundClaimState: "AMBIGUOUS" };
+  const { summary } = await render(ambiguous, [{
+    ...first, refundEvidence: { state: "REVIEW", chargeCents: 1150, receiptCents: 300 },
+  }]);
+  assert.equal(summary.match(/Refund needs review/g)?.length, 1);
+  assert.match(summary, /Charge refund total \$11\.50 Distinct successful receipts \$3\.00/);
+  assert.match(summary, /Check the charge and each refund before clearing any hold/);
+  assert.match(summary, /Refund needs review Manual review/);
+  assert.doesNotMatch(summary, /refund confirmed|Saved refund reference/);
+  const empty = await render(ambiguous, []);
+  assert.match(empty.summary, /Refund needs review Manual review/);
+  assert.doesNotMatch(empty.summary, /No payment events|Charge refund total/);
+});
+
+test("a saved refund with no timeline events needs review without inferring a Stripe result", async () => {
+  const { summary, history } = await render(recorded, []);
+  assert.match(summary, /Order refund amount \$3\.00/);
+  assert.match(summary, /Saved refund reference re_first/);
+  assert.match(summary, /Refund needs review/);
+  assert.match(summary, /No payment events/);
+  assert.doesNotMatch(summary, /refund confirmed|Refund pending|Refund event|Charge refund total \$|Distinct successful receipts \$/);
+  assert.equal(history, undefined);
+});
+
+test("an empty timeline alone does not create a refund or replace an existing status", async () => {
+  const clean = await render({}, []);
+  assert.doesNotMatch(clean.summary, /Refund needs review|No payment events|Saved refund reference/);
+  const processing = await render({ sellerRefundState: "PROCESSING" }, []);
+  assert.match(processing.summary, /Refund processing Pending/);
+  assert.doesNotMatch(processing.summary, /Refund needs review|No payment events/);
+  const checked = await render(recorded, [{
+    ...first, refundEvidence: { state: "PARTIAL", chargeCents: 300, receiptCents: 300 },
+  }]);
+  assert.match(checked.summary, /Partial refund confirmed/);
+  assert.doesNotMatch(checked.summary, /Refund needs review|No payment events/);
+});
+
 test("a failed event stays in history without adding a refund to the totals", async () => {
   const { summary, history } = await render({}, [{ ...first, status: "failed" }]);
   assert.doesNotMatch(summary, /Order refund amount|Saved refund reference|Refund event/);
@@ -193,4 +231,32 @@ test("a dismissed Case can coexist with a later refund on the order", async () =
   const text = await renderCase(dismissal, recorded);
   assert.match(text, /Dismissed — no refund through this case/);
   assert.doesNotMatch(text, /Resolve Case|Full Refund/);
+});
+
+test("staff recheck a changed refund between order and timeline reads before confirming totals", async () => {
+  // The second receipt takes a $3 partial to an $11.50 full refund after
+  // the order was fetched. The timeline now reflects both successes.
+  const evidence = { state: "FULL", chargeCents: 1150, receiptCents: 1150 };
+  const events = [
+    { ...first, id: "event-2", stripeEventId: "evt_next", stripeObjectId: "re_next",
+      amountCents: 850, refundEvidence: evidence },
+    { ...first, refundEvidence: evidence },
+  ];
+  for (const before of [recorded, { sellerRefundState: "PROCESSING" }, { sellerRefundState: "AMBIGUOUS" }, {}]) {
+    const { summary, history } = await render(before, events);
+    assert.equal(summary.match(/Refund needs review/g)?.length, 1);
+    assert.match(summary, /Reload the order/);
+    assert.doesNotMatch(summary, /refund confirmed/);
+    assert.match(summary, /Charge refund total \$11\.50 Distinct successful receipts \$11\.50/);
+    assert.match(history, /re_next .*\$8\.50.*re_first .*\$3\.00/);
+    if (before === recorded) assert.match(summary, /Order refund amount \$3\.00/);
+  }
+  const settled = await render({ ...recorded, sellerRefundAmountCents: 1150 }, events);
+  assert.match(settled.summary, /Full refund confirmed/);
+  assert.doesNotMatch(settled.summary, /Reload the order|Refund needs review/);
+  const partial = await render({}, [{
+    ...first, refundEvidence: { state: "PARTIAL", chargeCents: 300, receiptCents: 300 },
+  }]);
+  assert.match(partial.summary, /Refund needs review/);
+  assert.doesNotMatch(partial.summary, /Partial refund confirmed/);
 });

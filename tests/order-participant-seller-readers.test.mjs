@@ -48,7 +48,7 @@ for (const direction of ["older", "newer"]) {
       const record = { ...summary, created_at_epoch_millis: time, paid_at_epoch_millis: time + 60000 };
       if (grouped) Object.assign(record, { list_group: "TO_SHIP", processing_deadline_epoch_millis: time + 86400000 });
       const expected = grouped
-        ? ["seller_group_page_v2", [seller.actorUserId, "TO_SHIP", 1, ...boundary, newer]]
+        ? ["seller_group_page_v3", [seller.actorUserId, "TO_SHIP", 1, ...boundary, newer]]
         : ["seller_" + suffix + "_v2", [seller.actorUserId, 1, ...boundary]];
       for (const result of [record, { ...record, buyer_email: "unused@example.test" }]) {
         const client = clientFor(result);
@@ -83,4 +83,22 @@ test("missing seller projection fails without falling back to a legacy reader", 
   const client = { async $queryRaw() { calls++; throw failure; } };
   await assert.rejects(authority.readSellerOrderSummaryPage(seller, client), error => error === failure);
   assert.equal(calls, 1);
+});
+
+test("the seller hold tab pairs v2 counts with the private v3 grouped page", async () => {
+  const counts = await authority.readSellerOrderGroupCounts(seller.actorUserId, {
+    async $queryRaw([query], actor) {
+      assert.match(query, /FROM public\.grainline_order_seller_group_counts_v2\($/u);
+      assert.equal(actor, seller.actorUserId);
+      return [{ all_count: 1, to_ship_count: 0, hold_count: 1, sent_count: 0, done_count: 0 }];
+    },
+  });
+  assert.equal(counts.ON_HOLD, 1);
+  const client = clientFor({ ...summary, list_group: "ON_HOLD", processing_deadline_epoch_millis: null });
+  const page = await authority.readSellerOrderGroupPage({
+    actorUserId: seller.actorUserId, group: "ON_HOLD", limit: 25,
+  }, client);
+  assert.deepEqual(client.calls, [["seller_group_page_v3", [seller.actorUserId, "ON_HOLD", 25, null, null, false]]]);
+  assert.equal(page.rows[0].listGroup, "ON_HOLD");
+  assert.equal("buyerEmail" in page.rows[0], false);
 });

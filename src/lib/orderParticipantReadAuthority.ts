@@ -172,7 +172,7 @@ export async function readSellerOrderGroupCounts(
 ) {
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>`
-    SELECT * FROM public.grainline_order_seller_group_counts(${actorUserId})
+    SELECT * FROM public.grainline_order_seller_group_counts_v2(${actorUserId})
   `;
   return sellerOrderGroupCountsFromRows(rows);
 }
@@ -202,7 +202,7 @@ export async function readSellerOrderGroupPage(
   }
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
     SELECT *
-      FROM public.grainline_order_seller_group_page_v2(
+      FROM public.grainline_order_seller_group_page_v3(
         ${actorUserId},
         ${input.group},
         ${limit},

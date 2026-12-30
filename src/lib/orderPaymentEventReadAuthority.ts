@@ -36,8 +36,9 @@ export async function buyerRefundOutcomes(
   if (orderIds.length === 0) return new Map();
   validateOutcomeRequest(orderIds);
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT order_id, amount_cents, currency, status, created_at_epoch_millis
-      FROM public.grainline_order_payment_buyer_refund_outcomes(
+    SELECT order_id, amount_cents, currency, status, created_at_epoch_millis,
+           evidence_state, observed_saved_cents
+      FROM public.grainline_order_payment_buyer_refund_outcomes_v2(
         ${actorUserId},
         ${orderIdArraySql(orderIds)}
       )
@@ -53,8 +54,9 @@ export async function sellerRefundOutcomes(
   if (orderIds.length === 0) return new Map();
   validateOutcomeRequest(orderIds);
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT order_id, amount_cents, currency, status, created_at_epoch_millis
-      FROM public.grainline_order_payment_seller_refund_outcomes(
+    SELECT order_id, amount_cents, currency, status, created_at_epoch_millis,
+           evidence_state, observed_saved_cents
+      FROM public.grainline_order_payment_seller_refund_outcomes_v2(
         ${actorUserId},
         ${orderIdArraySql(orderIds)}
       )
@@ -162,8 +164,9 @@ export async function staffOrderPaymentTimeline(
            stripe_object_type, event_type, amount_cents, currency, status,
            reason, description, transfer_reversal_id,
            transfer_reversal_amount_cents, platform_funded_refund_cents,
-           original_transfer_amount_cents, created_at_epoch_millis
-      FROM public.grainline_order_payment_staff_timeline(
+           original_transfer_amount_cents, created_at_epoch_millis,
+           evidence_state, charge_cents, receipt_cents
+      FROM public.grainline_order_payment_staff_timeline_v2(
         ${actorUserId}, ${orderId}, 25
       )
   `;

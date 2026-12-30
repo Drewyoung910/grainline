@@ -12,6 +12,10 @@ const BASE_ROW = Object.freeze({
   order_id: "order-1",
   event_type: "REFUND",
   amount_cents: 500,
+  evidence_state: "PARTIAL",
+  observed_saved_cents: 500,
+  charge_cents: 500,
+  receipt_cents: 500n,
   currency: "usd",
   status: "succeeded",
   created_at_epoch_millis: 1_787_997_600_000n,
@@ -23,6 +27,8 @@ describe("OrderPaymentEvent read-state parsing", () => {
     assert.deepEqual(outcomes.get("order-1"), {
       eventType: "REFUND",
       amountCents: 500,
+      evidence: "PARTIAL",
+      observedSavedCents: 500,
       currency: "usd",
       status: "succeeded",
       createdAt: new Date(1_787_997_600_000),
@@ -80,6 +86,7 @@ describe("OrderPaymentEvent read-state parsing", () => {
       platform_funded_refund_cents: "25",
       original_transfer_amount_cents: "475",
     }]);
+    assert.deepEqual(event.refundEvidence, { state: "PARTIAL", chargeCents: 500, receiptCents: 500 });
     assert.deepEqual(event.refundAccounting, {
       transferReversalId: "trr_one",
       transferReversalAmountCents: 475,

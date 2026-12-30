@@ -39,7 +39,7 @@ export async function readStaffOrderPage(
   }
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
     SELECT *
-      FROM public.grainline_order_staff_page_v2(
+      FROM public.grainline_order_staff_page_v3(
         ${actorUserId}, ${scope}, ${requestedPage}, ${pageSize}
       )
   `);
