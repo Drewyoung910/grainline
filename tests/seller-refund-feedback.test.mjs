@@ -45,6 +45,32 @@ function panel(t, initial = {}, actions = sellerOrderActions()) {
   return { render, button, requests, refreshes: () => refreshes };
 }
 
+test("a seller checks listing quantities separately from the refund amount", t => {
+  const p = panel(t);
+  const preview = p.render();
+  assert.match(preview, /entire order through Stripe and cannot be undone/);
+  assert.match(preview, /Do not ship or hand over the order after refunding it/);
+  assert.match(preview, /Some items may go back into stock automatically/);
+  assert.doesNotMatch(preview, /returned to inventory automatically/);
+  for (const amount of [1250, 5000, null]) {
+    const html = p.render({ refundState: "RECORDED", alreadyRefundedCents: amount });
+    assert.match(html, /Refund issued/);
+    assert.match(html, /refund amount doesn’t show which items went back into stock/);
+    assert.match(html, /Check each listing before adjusting its quantity/);
+    if (amount == null) assert.doesNotMatch(html, /Amount:/);
+    else assert.ok(html.includes(money.formatCurrencyCents(amount, "USD")));
+    assert.doesNotMatch(html, /Confirm full refund|Try the refund again|stock restored/i);
+  }
+  for (const state of [
+    { refundState: "RECORDED", providerRefundPending: true },
+    { refundState: "AMBIGUOUS", providerRefundPending: false },
+    { refundState: "PROCESSING" },
+  ]) {
+    assert.doesNotMatch(p.render(state), /Refund issued|went back into stock|adjusting its quantity/);
+  }
+  assert.equal(p.requests.length, 0);
+});
+
 for (const first of ["refund", "fulfillment"]) {
   test(`a pending ${first} owns the order through a lost reply, even for stale handlers`, async t => {
     const actions = sellerOrderActions();
