@@ -265,7 +265,7 @@ export default async function BuyerOrderDetailPage({
     paid: order.paidAt != null,
     orderTotalCents: total,
     currency: order.currency,
-    recordedCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null) ?? activeCase?.refundAmountCents,
+    recordedCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null) ?? activeCase?.refundAmountCents ?? null,
     refundRecorded: sellerRefundIssued || hasCaseRefund,
     outcome: externalRefund,
     fulfillmentStatus: order.fulfillmentStatus,

@@ -6,7 +6,9 @@ import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { userIdByClerkId } from "@/lib/userIdentityAccess";
+import SalesCsvButton, { type SalesCsvResult } from "@/components/SalesCsvButton";
+import { accountFeedRatelimit, safeRateLimit } from "@/lib/ratelimit";
+import { userClerkGate, userIdByClerkId } from "@/lib/userIdentityAccess";
 import type { FulfillmentStatus } from "@prisma/client";
 import LocalDate from "@/components/LocalDate";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
@@ -111,6 +113,52 @@ function RefundedBadge() {
   );
 }
 
+async function readSalesPage(
+  pageInput: Parameters<typeof readSellerOrderSummaryPage>[0],
+  group: SellerOrderListGroup | null,
+) {
+  const orderPage = group
+    ? await readSellerOrderGroupPage({ ...pageInput, group })
+    : await readSellerOrderSummaryPage(pageInput);
+  const orders = orderPage.rows.slice(0, PAGE_SIZE);
+  const refundOutcomes = await sellerRefundOutcomes(pageInput.actorUserId, orders.map(o => o.id));
+  const cards = orders.map(o => {
+    const mySubtotalCents = o.itemsSubtotalCents;
+    const currency = o.currency ?? DEFAULT_CURRENCY;
+    // Orders are durably single-seller; use the complete checkout subtotal,
+    // not the five item summaries rendered on this list card.
+    const orderTotal = orderTotalCents(o, { itemsSubtotalCents: mySubtotalCents });
+    const status = o.fulfillmentStatus ?? "PENDING";
+    const refundOutcome = refundOutcomes.get(o.id) ?? null;
+    const { paymentState, refundCents: refundAmountCents, showRefundAmount, refundHold, conflict } = orderRefundPresentation({
+      paid: o.paidAt != null,
+      orderTotalCents: orderTotal,
+      currency: o.currency,
+      recordedCents: o.sellerRefundAmountCents,
+      refundRecorded: o.sellerRefundAmountCents != null,
+      outcome: refundOutcome,
+      fulfillmentStatus: o.fulfillmentStatus,
+    });
+    const paymentLabel = orderPaymentPresentationLabel(paymentState, conflict, refundOutcome);
+    return { o, orderTotal, currency, status, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel };
+  });
+
+  // Only fixed payment labels and UTC timestamps. Prefix every reference to
+  // keep legacy punctuation and long numeric IDs literal in spreadsheets.
+  const seen = new Set<string>();
+  const lines = ["Order reference,Placed (UTC),Payment status"];
+  const valid = cards.length > 0 && cards.every(({ o, paymentLabel }) => {
+    if (!/^[A-Za-z0-9._:-]{1,191}$/.test(o.id) || seen.has(o.id)
+      || !(o.createdAt instanceof Date) || !(o.createdAt.getTime() >= 0 && o.createdAt.getUTCFullYear() <= 9999)
+      || !/^[A-Za-z ]+$/.test(paymentLabel)) return false;
+    seen.add(o.id);
+    lines.push(`#${o.id},${o.createdAt.toISOString()},${paymentLabel}`);
+    return true;
+  });
+  const csv = valid ? lines.join("\r\n") + "\r\n" : null;
+  return { orders, cards, csv, hasLookahead: orderPage.rows.length > PAGE_SIZE };
+}
+
 export default function SalesPage(props: {
   searchParams: Promise<{ cursor?: string | string[]; tab?: string | string[] }>;
 }) {
@@ -201,11 +249,9 @@ async function SalesContent({
     direction: historyCursor?.direction ?? "older",
   } as const;
   const groupTotal = groupCounts ? groupCounts[group] : (setupTotal ?? await countSellerOrders(me.id));
-  const orderPage = groupCounts
-    ? await readSellerOrderGroupPage({ ...pageInput, group })
-    : await readSellerOrderSummaryPage(pageInput);
+  const selectedGroup = groupCounts ? group : null;
+  const { orders, cards, csv, hasLookahead } = await readSalesPage(pageInput, selectedGroup);
   const totalPages = Math.max(1, Math.ceil(groupTotal / PAGE_SIZE));
-  const orders = orderPage.rows.slice(0, PAGE_SIZE);
   if (historyCursor && (page > totalPages || (groupTotal > 0 && orders.length === 0))) {
     redirect(salesHref(group));
   }
@@ -213,13 +259,33 @@ async function SalesContent({
   // can disagree with the old page number because the boundary stays fixed.
   const expectedRows = Math.min(groupTotal - (page - 1) * PAGE_SIZE, PAGE_SIZE);
   const missingNext = historyCursor?.direction === "older" && page < totalPages
-    && orderPage.rows.length === PAGE_SIZE;
+    && !hasLookahead && orders.length === PAGE_SIZE;
   const showCounts = orders.length === expectedRows && !missingNext;
   const nowMs = Date.now();
-  const refundOutcomes = await sellerRefundOutcomes(
-    me.id,
-    orders.map((order) => order.id),
-  );
+  const sellerProfileId = seller.sellerProfileId;
+
+  async function downloadAction(): Promise<SalesCsvResult> {
+    "use server";
+    try {
+      const { userId, sessionId } = await auth();
+      if (!userId || !sessionId) return { state: "expired" };
+      const { success } = await safeRateLimit(accountFeedRatelimit, `sales-export:${userId}`);
+      if (!success) return { state: "limited" };
+      const viewer = await userClerkGate(prisma, userId);
+      if (!viewer || viewer.id !== pageInput.actorUserId || viewer.deletedAt || viewer.banned) return { state: "expired" };
+      const shop = await sellerOwnerCore(viewer.id);
+      if (!shop || shop.sellerProfileId !== sellerProfileId
+        || !await sellerOwnerPrivateState(viewer.id, sellerProfileId)) return { state: "expired" };
+
+      // A bookmark can now point to different orders or payment evidence.
+      const fresh = await readSalesPage(pageInput, selectedGroup);
+      if (!fresh.csv || fresh.csv !== csv) return { state: "changed" };
+      return { state: "ready", csv: fresh.csv };
+    } catch {
+      return { state: "error" };
+    }
+  }
+
   const firstOrder = orders[0];
   const lastOrder = orders.at(-1);
   const previousHref = page <= 1 || !firstOrder
@@ -265,32 +331,16 @@ async function SalesContent({
       )}
 
       {(groupCounts?.ALL ?? groupTotal) > 0 && <OrderIdLookup viewerId={me.id} sellerProfileId={seller.sellerProfileId} />}
+      {csv && <SalesCsvButton tab={TAB_LABELS[group]} page={page} count={orders.length} downloadAction={downloadAction} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">{TAB_EMPTY[group]}</div>
       ) : (
         <>
           <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
-            {orders.map((o) => {
+            {cards.map(({ o, orderTotal, currency, status, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel }) => {
               const myItems = o.items;
-              const mySubtotalCents = o.itemsSubtotalCents;
-              const currency = o.currency ?? DEFAULT_CURRENCY;
-              // Orders are durably single-seller; use the complete checkout subtotal,
-              // not the five item summaries rendered on this list card.
-              const orderTotal = orderTotalCents(o, { itemsSubtotalCents: mySubtotalCents });
-              const status = o.fulfillmentStatus ?? "PENDING";
-              const refundOutcome = refundOutcomes.get(o.id) ?? null;
-              const { paymentState, refundCents: refundAmountCents, showRefundAmount, refundHold, conflict } = orderRefundPresentation({
-                paid: o.paidAt != null,
-                orderTotalCents: orderTotal,
-                currency: o.currency,
-                recordedCents: o.sellerRefundAmountCents,
-                refundRecorded: o.sellerRefundAmountCents != null,
-                outcome: refundOutcome,
-                fulfillmentStatus: o.fulfillmentStatus,
-              });
               const refundProcessing = paymentState === "REFUND_PROCESSING";
-              const paymentLabel = orderPaymentPresentationLabel(paymentState, conflict, refundOutcome);
               const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
                 paymentState,
                 status,

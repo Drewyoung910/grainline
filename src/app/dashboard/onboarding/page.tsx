@@ -7,6 +7,7 @@ import { mirrorStripeChargesEnabled } from "@/lib/stripeWebhookMirror";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { safeRateLimit, stripeConnectRatelimit } from "@/lib/ratelimit";
 import type { Metadata } from "next";
+import { checkoutShippingOrigin } from "@/lib/shippingQuoteState";
 import { reviewListingPackages, sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerOnboardingState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
 
@@ -63,6 +64,7 @@ export default async function OnboardingPage({
     }
   }
 
+  const reviewPackages = reviewListingPackages(shopSettings);
   return (
     <OnboardingWizard
       key={seller.id}
@@ -85,7 +87,8 @@ export default async function OnboardingPage({
       listingCount={sp._count.listings}
       latestListing={sp.listings[0] ?? null}
       deliveryReady={deliveryReady}
-      reviewPackages={reviewListingPackages(shopSettings)}
+      reviewPackages={reviewPackages}
+      needsLiveRateOrigin={deliveryReady && reviewPackages && !!shopSettings && !checkoutShippingOrigin(shopSettings)}
     />
   );
 }

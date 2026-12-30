@@ -1,5 +1,7 @@
 import React from "react";
 import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
+import * as shipping from "../src/lib/shippingQuoteState.ts";
+import * as states from "../src/lib/usStates.ts";
 import * as versions from "../src/lib/stripeConnectV2State.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import assert from "node:assert/strict";
@@ -23,6 +25,7 @@ async function renderOnboarding({ shop, allowed, localChargesEnabled = false, fa
       sellerOwnerShopSettingsState: async () => shop ?? { allowLocalPickup: true, shippingFlatRateCents: null },
     },
     "@/lib/sellerDeliveryReadiness": delivery,
+    "@/lib/shippingQuoteState": shipping,
     "@/lib/stripeConnectV2State": versions,
     "@/lib/stripe": {
       stripe: { accounts: { retrieve: async () => { stripeCalls += 1; if (fail) throw new Error("unavailable"); return { id: "acct_1", charges_enabled: true }; } } },
@@ -183,4 +186,42 @@ test("setup can review the package before the ship-from address is complete", as
   assert.equal(props.deliveryReady, false);
   assert.equal(props.reviewPackages, true);
   assert.equal((await renderOnboarding({ shop: { ...shop, useCalculatedShipping: false }, allowed: false })).props.reviewPackages, false);
+});
+
+test("a valid backup keeps setup ready while live rates still need a ship-from address", async () => {
+  const Wizard = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
+    "next/navigation": { useRouter: () => ({}) },
+    "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
+    "@/lib/usStates": states,
+    "@/components/icons": { ChevronRight: () => null, Store: () => null },
+  }).default;
+  const shop = {
+    useCalculatedShipping: true, shippingFlatRateCents: 800, allowLocalPickup: false,
+    shipFromLine1: "1 Private St", shipFromCity: "  ", shipFromState: "TX", shipFromPostal: "77777", shipFromCountry: null,
+    defaultPkgWeightGrams: 500, defaultPkgLengthCm: 40, defaultPkgWidthCm: 25, defaultPkgHeightCm: 10,
+  };
+  const show = async changes => {
+    const { props } = await renderOnboarding({ shop: { ...shop, ...changes }, allowed: false, localChargesEnabled: true });
+    assert.equal(props.deliveryReady, true);
+    assert.doesNotMatch(JSON.stringify(props), /Private St|77777|defaultPkg|shipFromLine1/);
+    const step = initialStep => renderToStaticMarkup(React.createElement(Wizard, {
+      ...props, initialStep, listingCount: 1, latestListing: { id: "chair", title: "Chair", status: "DRAFT" },
+    }));
+    return [step(2), step(5)];
+  };
+  const [setup, summary] = await show({});
+  assert.match(setup, /For live rates, complete your ship-from address and check the packed weight and dimensions/);
+  assert.match(setup, /Save and review delivery options/);
+  assert.match(summary, /Delivery method selected.*complete your ship-from address/i);
+  assert.match(summary, /Ready to finish setup/);
+  assert.match(summary, /Check draft package/);
+  const [restored] = await show({ shipFromCity: "Sample" });
+  assert.match(restored, /For live rates, check the packed weight and dimensions/);
+  assert.doesNotMatch(restored, /complete your ship-from address|Save and review delivery options/i);
+  for (const change of [
+    { useCalculatedShipping: false },
+    { shippingFlatRateCents: null, allowLocalPickup: true },
+  ]) {
+    assert.doesNotMatch((await show(change)).join(" "), /complete your ship-from address|Save and review delivery options/i);
+  }
 });

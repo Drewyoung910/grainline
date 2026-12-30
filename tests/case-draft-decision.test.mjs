@@ -11,8 +11,8 @@ const nodes = node => Array.isArray(node) ? node.flatMap(nodes)
 const byType = (tree, type) => nodes(tree).filter(n => n.type === type).map(n => n.props);
 const denied = () => Response.json({error:"Denied"}, {status:403});
 
-function fixture(t, actor, respond = denied) {
-  const requests = [], prompts = [];
+function fixture(t, actor, respond = denied, items = [{listingId:"tray",title:"Tray",quantity:1}]) {
+  const requests = [], prompts = [], visits = [];
   const activity = caseThreadActivity();
   const old = globalThis.window;
   globalThis.window = { confirm(message) { prompts.push(message); return true; } };
@@ -31,7 +31,7 @@ function fixture(t, actor, respond = denied) {
       "@/hooks/useR2Upload":{shrinkLargeImageForRouteUpload:async file => file},
       "@/lib/uploadRules":{UPLOAD_MAX_COUNTS:{caseEvidenceImage:4},validateUploadFile(){},validateUploadSelection(){}},
       "@/lib/caseMessageBody":{CASE_MESSAGE_BODY_MAX_CODE_POINTS:5000},
-      "next/navigation":{useRouter:()=>({refresh(){},push(){}})},
+      "next/navigation":{useRouter:()=>({refresh(){},push(href){visits.push(href);}})},
       react:{
         useRef:value => slots[i++] ??= {current:value},
         useId:()=>name,
@@ -47,13 +47,14 @@ function fixture(t, actor, respond = denied) {
   const replyProps={attachmentsEnabled:true};
   const reply = control("CaseReplyBox",replyProps);
   const decision = actor==="staff"
-    ? control("CaseResolutionPanel",{queueHref:"/admin/cases",currency:"usd",orderTotalCents:1000,
-      canRestoreStock:true,restorableItems:[{listingId:"tray",title:"Tray",quantity:1}]})
+    ? control("CaseResolutionPanel",{orderId:"order",queueHref:"/admin/cases",currency:"usd",orderTotalCents:1000,
+      canRestoreStock:true,restorableItems:items})
     : control("CaseParticipantActions",{actor,canMark:true,marked:false,pendingClose:false,canEscalate:true});
   const field = () => byType(reply(),"textarea")[0];
   const picker = () => byType(reply(),"input")[0];
   return {
-    requests, prompts, field, picker,
+    requests, prompts, visits, field, picker,
+    decisionAlert:()=>byType(decision(),"p").find(p=>p.role==="alert")?.children,
     pauseImages:()=>{replyProps.attachmentsEnabled=false;},
     draft:value=>field().onChange({target:{value}}),
     choose:(input=picker(), count=1)=>input.onChange({target:{files:Array.from({length:count},()=>new File(["mock"],"test.jpeg"))}}),
@@ -183,6 +184,11 @@ test("staff partial form cannot dispatch over a reply, then keeps the exact amou
   const payloads=[];
   const f=fixture(t,"staff",(_action,init)=>{payloads.push(JSON.parse(init.body));return denied();});
   f.decisions()[1].onClick();
+  const guidance = byType(f.decisionForm().children, "p").map(p => p.children).join(" ");
+  assert.match(guidance, /maximum is a request limit/);
+  assert.match(guidance, /can’t confirm how many units came out of stock/);
+  assert.match(guidance, /ask the maker to check their stock/);
+  assert.doesNotMatch(guidance, /these in-stock items|manually restore/i);
   f.decisionInputs()[0].onChange({target:{value:"3.25"}});
   f.decisionInputs()[1].onChange({target:{value:"1"}});
   const submit=f.decisionForm().onSubmit;
@@ -254,4 +260,99 @@ test("declining a staff refund sends nothing and releases the decision lock", as
   assert.ok(!f.field().disabled);
   f.draft("I can still ask a question.");
   assert.ok(f.decisions().every(button => button.disabled));
+});
+
+const decisionReceipt = { ok: true, caseId: "one", orderId: "order", resolution: "REFUND_PARTIAL" };
+
+for (const [reason, respond] of [
+  ["lost connection", () => { throw new Error("lost"); }],
+  ["sign-in page", () => new Response("<html>Sign in</html>")],
+  ["empty response", () => new Response(null, { status: 204 })],
+  ["pending response", () => Response.json(decisionReceipt, { status: 202 })],
+  ["missing confirmation", () => Response.json({ ...decisionReceipt, ok: false })],
+  ["other Case", () => Response.json({ ...decisionReceipt, caseId: "other" })],
+  ["other order", () => Response.json({ ...decisionReceipt, orderId: "other" })],
+  ["different decision", () => Response.json({ ...decisionReceipt, resolution: "REFUND_FULL" })],
+  ["server error", () => Response.json({ error: "Server error" }, { status: 500 })],
+]) {
+  test("staff retains an unconfirmed refund and checks the order after " + reason, async t => {
+    const f = fixture(t, "staff", respond);
+    f.decisions()[1].onClick();
+    f.decisionInputs()[0].onChange({ target: { value: "3.25" } });
+    f.decisionInputs()[1].onChange({ target: { value: "1" } });
+    f.decisionForm().onSubmit({ preventDefault() {} });
+    await tick();
+    assert.deepEqual(f.visits, []);
+    assert.deepEqual(f.requests, ["resolve"]);
+    assert.deepEqual(f.decisionInputs().map(input => input.value), ["3.25", "1"]);
+    assert.match(f.decisionAlert(), /check the order.*before trying again/i);
+    assert.equal(f.decisions()[0].disabled, false);
+  });
+}
+
+test("staff sees a specific refusal and returns to the queue only on a confirmed refund", async t => {
+  const message = "Review the order’s payments, refunds and disputes.";
+  let response = Response.json({ error: message }, { status: 409 });
+  const f = fixture(t, "staff", () => response);
+  await f.decisions()[0].onClick();
+  assert.equal(f.decisionAlert(), message);
+  assert.deepEqual(f.visits, []);
+  response = Response.json({ ...decisionReceipt, resolution: "REFUND_FULL" });
+  await f.decisions()[0].onClick();
+  assert.deepEqual(f.visits, ["/admin/cases"]);
+});
+
+test("a confirmed partial refund returns staff to the queue", async t => {
+  const f = fixture(t, "staff", () => Response.json(decisionReceipt));
+  f.decisions()[1].onClick();
+  f.decisionInputs()[0].onChange({ target: { value: "3.25" } });
+  f.decisionForm().onSubmit({ preventDefault() {} });
+  await tick();
+  assert.deepEqual(f.visits, ["/admin/cases"]);
+});
+
+test("the stock request limit cannot exceed the API limit even across options", async t => {
+  const payloads = [];
+  const f = fixture(t, "staff", (_, init) => {
+    payloads.push(JSON.parse(init.body));
+    return denied();
+  }, [{ listingId: "tray", title: "Tray", quantity: 100 }]);
+  f.decisions()[1].onClick();
+  f.decisionInputs()[0].onChange({ target: { value: "3.25" } });
+  const quantity = f.decisionInputs()[1];
+  assert.equal(quantity.max, 99);
+  quantity.onChange({ target: { value: "100" } });
+  f.decisionForm().onSubmit({ preventDefault() {} });
+  assert.match(f.decisionAlert(), /99/);
+  assert.deepEqual(f.requests, []);
+  f.decisionInputs()[1].onChange({ target: { value: "99" } });
+  f.decisionForm().onSubmit({ preventDefault() {} });
+  await tick();
+  assert.deepEqual(payloads, [{
+    resolution: "REFUND_PARTIAL", refundAmountCents: 325,
+    restoreStock: [{ listingId: "tray", quantity: 99 }],
+  }]);
+});
+
+test("only positive quantities count toward the 50 listing limit", async t => {
+  const items = Array.from({ length: 51 }, (_, i) => ({ listingId: "id-" + i, title: "Tray " + i, quantity: 1 }));
+  const f = fixture(t, "staff", denied, items);
+  f.decisions()[1].onClick();
+  f.decisionInputs()[0].onChange({ target: { value: "3.25" } });
+  for (const input of f.decisionInputs().slice(1)) input.onChange({ target: { value: "1" } });
+  f.decisionForm().onSubmit({ preventDefault() {} });
+  assert.deepEqual(f.requests, []);
+  assert.match(f.decisionAlert(), /50 listings/);
+  f.decisionInputs()[1].onChange({ target: { value: "0" } });
+  f.decisionForm().onSubmit({ preventDefault() {} });
+  await tick();
+  assert.deepEqual(f.requests, ["resolve"]);
+});
+
+test("a lost dismissal receipt asks for a Case check without suggesting a refund", async t => {
+  const f = fixture(t, "staff", () => new Response("unconfirmed"));
+  await f.decisions()[2].onClick();
+  assert.deepEqual(f.visits, []);
+  assert.match(f.decisionAlert(), /Check the Case status/);
+  assert.doesNotMatch(f.decisionAlert(), /refund/i);
 });

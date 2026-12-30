@@ -555,3 +555,154 @@ test("Sales shows a pending amount only when that receipt accounts for the amoun
     else assert.doesNotMatch(text, /Refund (processing|status unconfirmed) \$/);
   }
 });
+
+async function salesExport(rows, { direction, legacy = false, outcomes = new Map(), tab = "to-ship" } = {}) {
+  const state = {
+    userId: "clerk-1", sessionId: "session", viewer: { id: "user-1" }, shop: "seller-1",
+    rows, calls: [], outcomes, refunds: [], active: true,
+  };
+  const read = async input => {
+    state.calls.push(input);
+    if (state.error) throw new Error("read failed");
+    return { rows: state.rows.slice(0, input.limit) };
+  };
+  const page = loadWithStubs("src/app/dashboard/sales/page.tsx", {
+    ...common,
+    "@clerk/nextjs/server": { auth: async () => ({ userId: state.userId, sessionId: state.sessionId }) },
+    "@/lib/userIdentityAccess": { userIdByClerkId: async () => state.viewer, userClerkGate: async () => state.viewer },
+    "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => state.shop && ({ sellerProfileId: state.shop, chargesEnabled: true }) },
+    "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => state.active && ({ onboardingComplete: true }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: !state.limited }) },
+    "@/lib/orderParticipantReadAuthority": {
+      countSellerOrders: async () => rows.length,
+      readSellerOrderGroupCounts: async () => {
+        if (legacy) throw Object.assign(new Error("missing"), { code: "42883" });
+        return { ALL: 76, TO_SHIP: tab === "hold" ? 75 : 76, ON_HOLD: tab === "hold" ? 1 : 0, SENT: 0, DONE: 0 };
+      },
+      readSellerOrderGroupPage: read, readSellerOrderSummaryPage: read,
+    },
+    "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async (actor, ids) => {
+      assert.equal(actor, "user-1"); state.refunds.push(ids); return state.outcomes;
+    } },
+    "@/lib/orderHistoryCursor": history,
+    "@/components/SalesCsvButton": { __esModule: true, default: props => { state.button = props; return null; } },
+    "@/components/OrderIdLookup": { __esModule: true, default: () => "separate-ID-lookup" },
+  });
+  const cursor = direction && history.buildOrderHistoryCursor({
+    direction, page: 2, boundary: history.orderListCursorFromRow(orderRow({ id: "boundary_26" })),
+  });
+  const content = page.default({ searchParams: Promise.resolve({ tab, cursor }) }).props.children;
+  state.html = renderToStaticMarkup(await content.type(content.props));
+  return state;
+}
+
+test("Sales CSV includes only the 25 visible filtered sales in display order", async () => {
+  for (const direction of ["older", "newer"]) {
+    const rows = Array.from({ length: 26 }, (_, i) => orderRow({ id: "order_number_" + i }));
+    const s = await salesExport(rows, { direction });
+    assert.ok(s.button, "Sales should offer this-page CSV");
+    const { tab, page, count, downloadAction } = s.button;
+    assert.deepEqual([tab, page, count], ["To ship", 2, 25]);
+    const result = await downloadAction("other-shop");
+    assert.deepEqual(result, { state: "ready", csv: [
+      "Order reference,Placed (UTC),Payment status",
+      ...rows.slice(0,25).map(r => "#" + r.id + ",2026-12-01T12:00:00.000Z,Paid"), "",
+    ].join("\r\n") });
+    assert.equal(s.calls.length, 2);
+    assert.equal(s.calls[1].actorUserId, "user-1");
+    assert.equal(s.calls[1].group, "TO_SHIP");
+    assert.equal(s.calls[1].direction, direction);
+    assert.equal(s.calls[1].limit, direction === "older" ? 26 : 25);
+    assert.deepEqual(s.calls[1], s.calls[0]);
+    const ids = rows.slice(0,25).map(x => x.id);
+    assert.deepEqual(s.refunds, [ids, ids]);
+  }
+});
+
+test("Sales CSV uses the fallback list and exact card payment labels, with no editable text or amounts", async () => {
+  const rows = [
+    orderRow({ id: "-legacy", buyerName: "=BUYER()", sellerNotes: "+NOTE", giftNote: "gift" }),
+    orderRow({ id: "01234567890123456789", paidAt: null }),
+    orderRow({ id: "partial", sellerRefundAmountCents: 300 }),
+    orderRow({ id: "full", sellerRefundAmountCents: 1200 }),
+  ];
+  const s = await salesExport(rows, { legacy: true });
+  assert.equal(s.button.tab, "All");
+  const result = await s.button.downloadAction();
+  assert.equal(result.state, "ready");
+  assert.deepEqual(result.csv.split("\r\n").slice(1, -1), [
+    "#-legacy,2026-12-01T12:00:00.000Z,Paid",
+    "#01234567890123456789,2026-12-01T12:00:00.000Z,Unpaid",
+    "#partial,2026-12-01T12:00:00.000Z,Partially refunded",
+    "#full,2026-12-01T12:00:00.000Z,Fully refunded",
+  ]);
+  assert.equal(s.calls[1].group, undefined);
+  assert.match(s.html, /Partially refunded/);
+  assert.match(s.html, /Fully refunded/);
+});
+
+test("Sales CSV omits the control on empty, duplicate, or unsafe rows while keeping ID lookup", async () => {
+  const invalid = ["=bad", "+cmd", "@cmd", "x\n123", "a,b", "a\"b", "a\t", "x".repeat(192)];
+  for (const rows of [[], [orderRow(), orderRow()], ...invalid.map(id => [orderRow(), orderRow({ id })])]) {
+    const s = await salesExport(rows, { legacy: rows.length > 0 });
+    assert.equal(s.button, undefined);
+    assert.match(s.html, /separate-ID-lookup/);
+  }
+});
+
+test("Sales CSV rejects stale or unavailable identities and limits before another list read", async () => {
+  const s = await salesExport([orderRow()]);
+  for (const change of [
+    { sessionId: null }, { userId: null }, { viewer: null }, { viewer: { id: "other" } },
+    { viewer: { id: "user-1", banned: true } }, { viewer: { id: "user-1", deletedAt: new Date() } },
+    { shop: "other" }, { shop: null }, { active: false }, { limited: true },
+  ]) {
+    const previous = { ...s };
+    Object.assign(s, change);
+    assert.deepEqual(await s.button.downloadAction(), { state: change.limited ? "limited" : "expired" });
+    assert.equal(s.calls.length, 1);
+    Object.assign(s, previous);
+  }
+});
+
+test("Sales CSV refuses replacement, reorder, date or payment drift, and allows a clean retry", async () => {
+  const rows = [orderRow(), orderRow({ id: "second" })];
+  const s = await salesExport(rows);
+  for (const next of [[], [rows[0]], [orderRow({ id: "third" }), rows[1]], [...rows].reverse(),
+    [orderRow({ createdAt: new Date(0) }), rows[1]]]) {
+    s.rows = next;
+    assert.deepEqual(await s.button.downloadAction(), { state: "changed" });
+  }
+  s.rows = rows;
+  s.outcomes.set(rows[0].id, { currency: "usd", status: "pending", amountCents: 1200,
+    evidence: "PENDING", observedSavedCents: null });
+  assert.deepEqual(await s.button.downloadAction(), { state: "changed" });
+  s.outcomes.clear();
+  s.error = true;
+  assert.deepEqual(await s.button.downloadAction(), { state: "error" });
+  s.error = false;
+  assert.equal((await s.button.downloadAction()).state, "ready");
+});
+
+test("Sales CSV and the card agree before a refund has any payment events", async () => {
+  const { orderPaymentRefundOutcomesFromRows } = await import("../src/lib/orderPaymentEventReadState.ts");
+  const row = orderRow({ listGroup: "ON_HOLD" });
+  const outcomes = orderPaymentRefundOutcomesFromRows([{
+    order_id: row.id, currency: "usd", evidence_state: "REVIEW",
+    amount_cents: null, observed_saved_cents: null, status: null, created_at_epoch_millis: null,
+  }]);
+  const s = await salesExport([row], { tab: "hold", outcomes });
+  const card = s.html.split("</nav>").at(-1);
+  assert.match(card, /Refund needs review/);
+  assert.match(card, />On hold<\/span>/);
+  assert.doesNotMatch(card, />Paid<|>To ship<|Ship by|Late:|Refund issued/);
+  assert.equal(s.button.tab, "On hold");
+  const file = await s.button.downloadAction();
+  assert.equal(file.state, "ready");
+  assert.deepEqual(file.csv.split("\r\n").slice(1), [
+    "#" + row.id + "," + row.createdAt.toISOString() + ",Refund needs review", "",
+  ]);
+  assert.deepEqual(s.calls.map(q => q.group), ["ON_HOLD", "ON_HOLD"]);
+  s.outcomes.clear();
+  assert.deepEqual(await s.button.downloadAction(), { state: "changed" });
+});

@@ -197,7 +197,7 @@ export default async function SellerOrderDetailPage({
     paid: order.paidAt != null,
     orderTotalCents: orderTotal,
     currency: order.currency,
-    recordedCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null) ?? activeCase?.refundAmountCents,
+    recordedCents: (sellerRefundIssued ? order.sellerRefundAmountCents : null) ?? activeCase?.refundAmountCents ?? null,
     refundRecorded: sellerRefundIssued || hasCaseRefund,
     outcome: externalRefund,
     fulfillmentStatus: order.fulfillmentStatus,
@@ -232,8 +232,11 @@ export default async function SellerOrderDetailPage({
   const sellerStatus = pendingHold
     ? "On hold"
     : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup });
+  // A first pending refund has no recorded amount yet. Showing its status
+  // must not make the purchased label available for reprint.
+  const firstRefundPending = externalRefund?.evidence === "PENDING" && externalRefund.observedSavedCents === null;
   const allowLabelDownload = !!order.paidAt && !caseUnresolved && !order.buyerDataPurgedAt
-    && !claimPending && !conflict && !deauthorizedReviewHold && paymentState !== "FULLY_REFUNDED"
+    && !claimPending && !firstRefundPending && !conflict && !deauthorizedReviewHold && paymentState !== "FULLY_REFUNDED"
     && !(refundProcessing && (refundCents ?? 0) >= orderTotal);
   const actionKey = [
     order.id, orderTotal, currency, sellerRefundState, paymentState, status,

@@ -36,6 +36,7 @@ interface Props {
   /** Owner delivery configuration. Individual packages and carrier rates can still be unavailable. */
   deliveryReady: boolean;
   reviewPackages: boolean;
+  needsLiveRateOrigin: boolean;
 }
 
 // Keep drafts editable before hydration. Outside a dialog the form's
@@ -67,6 +68,7 @@ export default function OnboardingWizard({
   listingCount,
   deliveryReady,
   reviewPackages,
+  needsLiveRateOrigin,
   latestListing,
 }: Props) {
   const router = useRouter();
@@ -623,7 +625,10 @@ export default function OnboardingWizard({
                 <p className="mt-0.5 text-neutral-600">
                   {deliveryReady
                     ? reviewPackages
-                      ? "For live rates, check the packed weight and dimensions on each listing or set package defaults in Shop settings."
+                      ? <>
+                          For live rates, {needsLiveRateOrigin && "complete your ship-from address and "}
+                          check the packed weight and dimensions on each listing or set package defaults in Shop settings.
+                        </>
                       : "You can change shipping and pickup in Shop settings."
                     : "Choose a flat rate or local pickup. For live rates, add a ship-from address and the packed weight and dimensions in shop settings or on each piece."}
                 </p>
@@ -679,7 +684,7 @@ export default function OnboardingWizard({
                   )}
                 </button>
               </div>
-              {!deliveryReady && (
+              {(!deliveryReady || needsLiveRateOrigin) && (
                 <button
                   type="submit"
                   name="next"
@@ -687,7 +692,7 @@ export default function OnboardingWizard({
                   disabled={!ready || loading}
                   className="text-sm font-medium underline underline-offset-4"
                 >
-                  Save and set delivery options
+                  {needsLiveRateOrigin ? "Save and review delivery options" : "Save and set delivery options"}
                 </button>
               )}
             </form>
@@ -930,6 +935,7 @@ export default function OnboardingWizard({
                   {deliveryReady
                     ? "Delivery method selected"
                     : "Choose a flat rate or pickup, or check your ship-from address and package details."}
+                  {needsLiveRateOrigin && ". Complete your ship-from address for live rates."}
                   {reviewPackages && hasListing && packageHref && (
                     <Link href={packageHref} prefetch={false} className="mt-1 block font-medium underline underline-offset-4">
                       {listingCount === 1 && latestIsDraft ? "Check draft package" : "Check listing packages"}
