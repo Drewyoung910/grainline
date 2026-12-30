@@ -5,6 +5,7 @@ import * as states from "../src/lib/usStates.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import * as packageInput from "../src/lib/listingPackageInput.ts";
 import * as settingsInput from "../src/lib/sellerShopSettingsInput.ts";
+import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const shipping = "/dashboard/seller?section=shipping&from=setup";
@@ -341,6 +342,7 @@ test("the setup summary links to shipping with a fixed return to setup", t => {
 test("only a successful setup-originated settings save returns to setup", async () => {
   const events = [], seller = { id: "shop", userId: "maker" };
   const Page = loadWithStubs("src/app/dashboard/seller/page.tsx", {
+    "@/lib/sellerDeliveryReadiness": delivery,
     "@clerk/nextjs/server": { auth: () => ({ userId: "clerk" }) },
     "@/lib/ensureSeller": { ensureSeller: () => ({ seller }), existingSellerForEdit: () => seller },
     "@/lib/ensureUser": { ensureUser: () => ({ id: "maker" }) },

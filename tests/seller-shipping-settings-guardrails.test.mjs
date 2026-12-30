@@ -137,6 +137,18 @@ describe("seller shipping settings guardrails", () => {
     }
   });
 
+  it("keeps the missing origin clear when all four package defaults are already saved", async () => {
+    const saved = { defaultPkgLengthCm: 40, defaultPkgWidthCm: 25, defaultPkgHeightCm: 10, defaultPkgWeightGrams: 500,
+      useCalculatedShipping: true, shipFromCity: null, freeShippingOverCents: 1 };
+    const page = await settingsForm(saved);
+    assert.equal(page.notices.length, 1);
+    assert.match(page.notices[0], /complete your ship-from address/i);
+    assert.doesNotMatch(page.notices[0], /and packed measurements/);
+    assert.equal(page.rendered.find(p => p.id === "ship-from").tabIndex, -1);
+    const missing = await settingsForm({ ...saved, defaultPkgHeightCm: 1001 });
+    assert.match(missing.notices[0], /ship-from address and packed measurements/);
+  });
+
   it("keeps valid shipping methods and unavailable settings free of missing-option warnings", async () => {
     for (const row of [
       null, { allowLocalPickup: true }, { shippingFlatRateCents: 0 },

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as packages from "../src/lib/listingPackageInput.ts";
 import * as settings from "../src/lib/sellerShopSettingsInput.ts";
+import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const initial = { city: "Austin", state: "TX", lat: "30.23456781", lng: "-97.79432674" };
@@ -55,6 +56,7 @@ async function fixture({ wait = true, projection = row => [row] } = {}) {
   const owner = loadWithStubs("src/lib/sellerOwnerPrivateAccess.ts");
   const seller = { id: "shop", userId: "owner" };
   const Page = loadWithStubs("src/app/dashboard/seller/page.tsx", {
+    "@/lib/sellerDeliveryReadiness": delivery,
     "@clerk/nextjs/server": { auth: () => ({ userId: "synthetic" }) },
     "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
     "@/lib/ensureSeller": { ensureSeller: () => ({ seller }), existingSellerForEdit: (_, id) => id === seller.id ? seller : null },

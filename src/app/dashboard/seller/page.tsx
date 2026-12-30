@@ -58,7 +58,7 @@ import {
 } from "@/lib/listingPackageInput";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { withDbUserContext } from "@/lib/dbUserContext";
-import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
+import { listingPackageAdvice, sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 import Link from "next/link";
@@ -664,8 +664,9 @@ export default async function SellerSettingsPage({
 
         {currentRow && !sellerDeliveryReady(currentRow) && (
           <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Your saved settings leave checkout with no delivery option. Allow local pickup, set a flat rate,
-            or add a ship-from address and packed measurements for live rates.
+            {listingPackageAdvice(currentRow).complete
+              ? "Your saved settings leave checkout with no delivery option. Complete your ship-from address for live rates, set a flat rate, or allow local pickup."
+              : "Your saved settings leave checkout with no delivery option. Allow local pickup, set a flat rate, or add a ship-from address and packed measurements for live rates."}
           </p>
         )}
         {fromListing && (
