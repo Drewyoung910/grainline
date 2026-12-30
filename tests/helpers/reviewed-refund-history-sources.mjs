@@ -7,8 +7,8 @@ export const refundHistoryMigration = "20261230123000_prepare_order_refund_histo
 export function reviewedShopSources(all) {
   assert.equal(all.length, 476);
   assert.equal(all.at(-1).name, refundHistoryMigration);
-  assert.equal(all.at(-1).checksum, "18408eff3fd6b246545e3052eb07b46eb987cd4254b9f467aa8b5f431e84b2c4");
+  assert.equal(all.at(-1).checksum, "8e4259365df668b2597974886aa917512867798790db047e58cf6144456e7dde");
   const manifest = all.map(m => `${m.name} ${m.checksum}\n`).join("");
-  assert.equal(sha256(manifest), "a8539b49707f028ca85a956931786edac92df669ff651ecc4ff281148c4c66ca");
+  assert.equal(sha256(manifest), "165080222c0c43680ad83f0e05e9b576fe2f2ed355c2628c0efce6204e9d4da7");
   return all.slice(0, -1);
 }

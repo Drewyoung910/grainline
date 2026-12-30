@@ -6,8 +6,8 @@ import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/sce
 import { HELD, SHOP_MANIFEST, SHOP_TARGET } from "./pending-order-case-ledger.mjs";
 
 export const REFUND_TARGET = "20261230123000_prepare_order_refund_history_readers";
-export const REFUND_MANIFEST = "a8539b49707f028ca85a956931786edac92df669ff651ecc4ff281148c4c66ca";
-const refundHash = "18408eff3fd6b246545e3052eb07b46eb987cd4254b9f467aa8b5f431e84b2c4";
+export const REFUND_MANIFEST = "165080222c0c43680ad83f0e05e9b576fe2f2ed355c2628c0efce6204e9d4da7";
+const refundHash = "8e4259365df668b2597974886aa917512867798790db047e58cf6144456e7dde";
 
 function verify(rows) {
   assert.equal(rows.length, 476);

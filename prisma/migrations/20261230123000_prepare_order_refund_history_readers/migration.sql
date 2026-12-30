@@ -181,19 +181,24 @@ BEGIN
   END IF;
 
   RETURN QUERY
+  -- Classify each owned order once. The four counts share the same result.
+  WITH owned AS MATERIALIZED (
+    SELECT source_order.id
+    FROM public."Order" AS source_order
+    JOIN public."SellerProfile" AS seller
+      ON seller.id = source_order."sellerProfileId"
+     AND seller."userId" = p_actor_user_id
+  ), grouped AS MATERIALIZED (
+    SELECT public.grainline_order_seller_list_group_v2(owned.id) AS list_group
+    FROM owned
+  )
   SELECT
     pg_catalog.count(*)::bigint,
     pg_catalog.count(*) FILTER (WHERE grouped.list_group = 'TO_SHIP')::bigint,
     pg_catalog.count(*) FILTER (WHERE grouped.list_group = 'SENT')::bigint,
     pg_catalog.count(*) FILTER (WHERE grouped.list_group = 'DONE')::bigint,
     pg_catalog.count(*) FILTER (WHERE grouped.list_group = 'ON_HOLD')::bigint
-    FROM (
-      SELECT public.grainline_order_seller_list_group_v2(source_order.id) AS list_group
-        FROM public."Order" AS source_order
-        JOIN public."SellerProfile" AS seller
-          ON seller.id = source_order."sellerProfileId"
-         AND seller."userId" = p_actor_user_id
-    ) AS grouped;
+    FROM grouped;
 END
 $grainline_order_seller_group_counts_v2$;
 
@@ -263,6 +268,41 @@ BEGIN
   END IF;
 
   RETURN QUERY
+  -- Apply ownership and the keyset boundary before any refund classification.
+  WITH owned AS MATERIALIZED (
+    SELECT source_order.id, source_order."createdAt"
+    FROM public."Order" AS source_order
+    JOIN public."SellerProfile" AS seller
+      ON seller.id = source_order."sellerProfileId"
+     AND seller."userId" = p_actor_user_id
+    WHERE (
+      cursor_created_at IS NULL
+      OR (
+        p_newer
+        AND (source_order."createdAt", source_order.id) > (cursor_created_at, p_cursor_order_id)
+      )
+      OR (
+        NOT p_newer
+        AND (source_order."createdAt", source_order.id) < (cursor_created_at, p_cursor_order_id)
+      )
+    )
+    ORDER BY
+      CASE WHEN p_newer THEN source_order."createdAt" END ASC,
+      CASE WHEN p_newer THEN source_order.id END ASC,
+      CASE WHEN NOT p_newer THEN source_order."createdAt" END DESC,
+      CASE WHEN NOT p_newer THEN source_order.id END DESC
+  ), chosen AS MATERIALIZED (
+    SELECT source_order.id
+    FROM owned AS source_order
+    WHERE p_list_group = 'ALL'
+       OR public.grainline_order_seller_list_group_v2(source_order.id) = p_list_group
+    ORDER BY
+      CASE WHEN p_newer THEN source_order."createdAt" END ASC,
+      CASE WHEN p_newer THEN source_order.id END ASC,
+      CASE WHEN NOT p_newer THEN source_order."createdAt" END DESC,
+      CASE WHEN NOT p_newer THEN source_order.id END DESC
+    LIMIT p_limit
+  )
   SELECT page_row.*
     FROM (
       SELECT
@@ -299,35 +339,14 @@ BEGIN
         CASE WHEN source_order."processingDeadline" IS NULL THEN NULL ELSE pg_catalog.floor(
           EXTRACT(EPOCH FROM (source_order."processingDeadline" AT TIME ZONE 'UTC')) * 1000
         )::bigint END AS processing_deadline_epoch_millis,
-        grouped.list_group AS list_group
-      FROM public."Order" AS source_order
-      JOIN public."SellerProfile" AS seller
-        ON seller.id = source_order."sellerProfileId"
-       AND seller."userId" = p_actor_user_id
+        CASE WHEN p_list_group = 'ALL'
+          THEN public.grainline_order_seller_list_group_v2(source_order.id)
+          ELSE p_list_group END AS list_group
+      FROM chosen
+      JOIN public."Order" AS source_order ON source_order.id = chosen.id
       LEFT JOIN public."User" AS buyer
         ON buyer.id = source_order."buyerId"
-      CROSS JOIN LATERAL (
-        SELECT public.grainline_order_seller_list_group_v2(source_order.id) AS list_group
-      ) AS grouped
       CROSS JOIN LATERAL public.grainline_order_summary_items(source_order.id) AS summary_items
-      WHERE (p_list_group = 'ALL' OR grouped.list_group = p_list_group)
-        AND (
-          cursor_created_at IS NULL
-          OR (
-            p_newer
-            AND (source_order."createdAt", source_order.id) > (cursor_created_at, p_cursor_order_id)
-          )
-          OR (
-            NOT p_newer
-            AND (source_order."createdAt", source_order.id) < (cursor_created_at, p_cursor_order_id)
-          )
-        )
-      ORDER BY
-        CASE WHEN p_newer THEN source_order."createdAt" END ASC,
-        CASE WHEN p_newer THEN source_order.id END ASC,
-        CASE WHEN NOT p_newer THEN source_order."createdAt" END DESC,
-        CASE WHEN NOT p_newer THEN source_order.id END DESC
-      LIMIT p_limit
     ) AS page_row
    ORDER BY page_row.created_at_epoch_millis DESC, page_row.order_id DESC;
 END
@@ -774,8 +793,8 @@ BEGIN
   FOR spec IN SELECT * FROM (VALUES
     ('public.grainline_order_refund_evidence_v2(text)'::regprocedure,'b6386cdb275725569a66068c0970293b31aa27c0bc65077c700ddd8a4a6ea6e1','internal'),
     ('public.grainline_order_seller_list_group_v2(text)'::regprocedure,'8b24ed220a919d994465ec0792abd4c1b437e310d27e2160a9f989e502601e3b','internal'),
-    ('public.grainline_order_seller_group_counts_v2(text)'::regprocedure,'70e1b112461962c255a405fbf008c0be8d875f1b11a5a878f9b752af157cba85','app'),
-    ('public.grainline_order_seller_group_page_v3(text,text,integer,bigint,text,boolean)'::regprocedure,'9ec4df8163995435f7098af3e653f6eb66beeeb4dd2f4697c59237f15f92e99a','app'),
+    ('public.grainline_order_seller_group_counts_v2(text)'::regprocedure,'ec06693b1aa508d9ea456e0b4425619a94ab45ff0fc2772300b2f7334b13908b','app'),
+    ('public.grainline_order_seller_group_page_v3(text,text,integer,bigint,text,boolean)'::regprocedure,'ee1bf308d9e35f3a21de165d8a7a14544fcc0e578c6547947385e53b9f436a63','app'),
     ('public.grainline_order_payment_buyer_refund_outcomes_v2(text,text[])'::regprocedure,'202e0ce4570d3d985368d66b3dab12818862784a93eaf3ea28b8625fd92b1e41','app'),
     ('public.grainline_order_payment_seller_refund_outcomes_v2(text,text[])'::regprocedure,'ca10b1be0a6d9800f80c1bca78d99ae5b3e89d2ee5a48745c8c0b5601d320574','app'),
     ('public.grainline_order_payment_staff_timeline_v2(text,text,integer)'::regprocedure,'3460a41c69a194f0d68afcbeeeedfd2673747a68c2f03a6b752174adb1a5b70f','app'),

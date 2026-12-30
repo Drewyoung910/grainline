@@ -278,6 +278,62 @@ async function createDatabase() {
 }
 
 describe("Order participant detail authority", () => {
+  it("classifies only this seller's candidate orders once for Sales counts and filtered pages", async () => {
+    const history = readFileSync(
+      process.env.ORDER_REFUND_HISTORY_MIGRATION_PATH ??
+        "prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql", "utf8",
+    );
+    const summary = readFileSync(
+      "prisma/migrations/20260901080000_prepare_order_participant_summary_authority/migration.sql", "utf8",
+    );
+    const database = await createDatabase();
+    try {
+      // Measure calls at the refund classification boundary, independent of timings or planner text.
+      await database.exec(`
+        INSERT INTO public."Order" (id, "sellerProfileId", "createdAt")
+        SELECT 'other-' || n, 'seller-2', timestamp '2026-09-01' FROM generate_series(1, 7) AS n;
+        CREATE SEQUENCE public.classifications;
+        CREATE FUNCTION public.grainline_order_seller_list_group_v2(oid text)
+        RETURNS text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $test$
+        BEGIN
+          IF oid NOT IN ('order-1', 'order-2', 'order-3') THEN
+            RAISE EXCEPTION 'An unrelated order was classified';
+          END IF;
+          PERFORM pg_catalog.nextval('public.classifications');
+          RETURN CASE oid WHEN 'order-1' THEN 'TO_SHIP' WHEN 'order-2' THEN 'ON_HOLD' ELSE 'DONE' END;
+        END
+        $test$;
+        ${migrationFunction(summary, "grainline_order_summary_items")}
+        ${migrationFunction(history, "grainline_order_seller_group_counts_v2")}
+        ${migrationFunction(history, "grainline_order_seller_group_page_v3")}
+      `);
+      const calls = async () => (await database.query(
+        "SELECT CASE WHEN is_called THEN last_value ELSE 0 END::integer AS n FROM public.classifications",
+      )).rows[0].n;
+      const totals = await database.query(
+        "SELECT * FROM public.grainline_order_seller_group_counts_v2('seller-user-1')",
+      );
+      assert.deepEqual(Object.values(totals.rows[0]).map(Number), [3, 1, 0, 1, 1]);
+      assert.equal(await calls(), 3);
+      const read = async (group, limit, cursor = null) => {
+        await database.query("SELECT setval('public.classifications', 1, false)");
+        const page = await database.query(
+          "SELECT order_id FROM public.grainline_order_seller_group_page_v3('seller-user-1', $1, $2, $3, $4, false)",
+          [group, limit, cursor ? Date.parse("2026-08-31T09:00:00Z") : null, cursor],
+        );
+        return page.rows.map(row => row.order_id);
+      };
+      assert.deepEqual(await read("ALL", 1), ["order-1"]);
+      assert.equal(await calls(), 1);
+      assert.deepEqual(await read("ON_HOLD", 25), ["order-2"]);
+      assert.equal(await calls(), 3);
+      assert.deepEqual(await read("DONE", 25, "order-2"), ["order-3"]);
+      assert.equal(await calls(), 1);
+    } finally {
+      await database.close();
+    }
+  });
+
   it("returns one actor-bound buyer projection without provider identifiers", async () => {
     const database = await createDatabase();
     try {

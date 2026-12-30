@@ -7926,7 +7926,7 @@ jobs:
         run: |
           set -euo pipefail
           mv "$RUNNER_TEMP/order-refund-history-final" prisma/migrations/20261230123000_prepare_order_refund_history_readers
-          echo "18408eff3fd6b246545e3052eb07b46eb987cd4254b9f467aa8b5f431e84b2c4  prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql" | sha256sum --check -
+          echo "8e4259365df668b2597974886aa917512867798790db047e58cf6144456e7dde  prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql" | sha256sum --check -
           npx prisma migrate deploy
           npx prisma migrate status
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \

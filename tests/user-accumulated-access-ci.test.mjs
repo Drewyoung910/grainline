@@ -1361,7 +1361,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const shopRemoval = "20261230120000_correct_shop_update_removal";
     const refundHistory = "20261230123000_prepare_order_refund_history_readers";
     const refundHistoryPath = `prisma/migrations/${refundHistory}/migration.sql`;
-    const refundHistoryHash = "18408eff3fd6b246545e3052eb07b46eb987cd4254b9f467aa8b5f431e84b2c4";
+    const refundHistoryHash = "8e4259365df668b2597974886aa917512867798790db047e58cf6144456e7dde";
     const lateReadProjectionPaths = [
       shopRemoval,
       refundHistory,

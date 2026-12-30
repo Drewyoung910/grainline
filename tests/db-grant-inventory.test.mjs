@@ -6244,7 +6244,7 @@ describe("database grant inventory guardrails", () => {
     assert.equal(workflow.slice(start, refundStep).split(heldRefund).length, 2);
     const refundStepSource = workflow.slice(refundStep, end);
     const restoreRefund = refundStepSource.indexOf(`mv ${heldRefund} ${refundPath}`);
-    const verifyRefund = refundStepSource.indexOf("18408eff3fd6b246545e3052eb07b46eb987cd4254b9f467aa8b5f431e84b2c4");
+    const verifyRefund = refundStepSource.indexOf("8e4259365df668b2597974886aa917512867798790db047e58cf6144456e7dde");
     const deployRefund = refundStepSource.indexOf("npx prisma migrate deploy");
     const statusRefund = refundStepSource.indexOf("npx prisma migrate status");
     const auditRefund = refundStepSource.indexOf("npm run audit:db-grants");
