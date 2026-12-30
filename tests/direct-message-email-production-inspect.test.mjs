@@ -1,3 +1,4 @@
+import { shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
@@ -27,6 +28,7 @@ const LATER_SUCCESSOR_MIGRATIONS = new Set([
   "20261228010000_correct_catalog_in_stock_availability",
   "20261230120000_correct_shop_update_removal",
   "20261230123000_prepare_order_refund_history_readers",
+  ...shippingMigrations,
 ]);
 const fullMigrationRoot = path.resolve(
   process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",

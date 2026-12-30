@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
+import { HELD } from "../scripts/pending-order-case-ledger.mjs";
+import { reviewedRefundSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
+
+const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
+const all = listMigrationArtifacts(process.cwd(), { migrationRoot });
+
+test("only the reviewed additive label sources follow the sealed refund reader source", () => {
+  const former = reviewedRefundSources(all);
+  assert.equal(former.length, 476);
+  assert.equal(former.at(-1).name, "20261230123000_prepare_order_refund_history_readers");
+  assert.deepEqual(former.filter(m => HELD.includes(m.name)).map(m => m.name), HELD);
+  const available = all.filter(m => !HELD.includes(m.name));
+  assert.equal(available.length, 474);
+  assert.deepEqual(available.slice(473).map(m => m.name), shippingMigrations);
+  for (const migration of available.slice(473)) {
+    assert.equal(sha256(migration.sql), migration.checksum);
+    assert.ok(migration.sql.includes(
+      "IF NOT (current_setting('server_version_num')::int/10000 = 17\n" +
+      "          OR (current_setting('server_version_num')::int/10000 = 16\n" +
+      "              AND session_user = 'ci' AND current_database() = 'grainline_ci')) OR NOT (",
+    ));
+    assert.ok(migration.sql.includes("WHERE session_user = current_user AND current_user = r.rolname AND r.rolcanlogin"));
+    assert.ok(migration.sql.includes("(r.rolname = 'ci' AND current_database() = 'grainline_ci' AND r.rolsuper)"));
+    assert.ok(migration.sql.includes("(r.rolname = 'neondb_owner' AND current_database()='neondb' AND NOT r.rolsuper AND r.rolbypassrls)"));
+    assert.doesNotMatch(migration.sql, /^\s*(?:GRANT|SET ROLE|CREATE POLICY|INSERT INTO public\.db1_label_dispatch)\b/imu);
+  }
+  const journal = available[473].sql;
+  assert.match(journal, /ALTER TABLE public\.db1_label_dispatch FORCE ROW LEVEL SECURITY/u);
+  for (const { sql } of available.slice(473)) {
+    assert.doesNotMatch(sql, /^CREATE OR REPLACE FUNCTION public\./gmu);
+  }
+});
+
+test("partial, repeated, reordered and changed successors cannot yield a historical fixture", () => {
+  const last = all.at(-1);
+  assert.throws(() => reviewedRefundSources(all.slice(0, -1)));
+  assert.throws(() => reviewedRefundSources([...all, last]));
+  assert.throws(() => reviewedRefundSources(all.with(-2, last).with(-1, all.at(-2))));
+  for (const index of [0, -4, -3, -2, -1]) {
+    assert.throws(() => reviewedRefundSources(all.with(index, { ...all.at(index), checksum: "0".repeat(64) })));
+  }
+});

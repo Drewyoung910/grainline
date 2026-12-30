@@ -132,6 +132,20 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
+      - name: Hold later shipping migrations during historical replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          shipping=(
+            20261231100000_prepare_order_label_dispatch_journal
+          )
+          holding="$RUNNER_TEMP/order-label-steps"
+          mkdir "$holding"
+          for name in "${shipping[@]}"; do
+            cmp "prisma/migrations/$name/migration.sql" "$RUNNER_TEMP/database-full-chain-source/migrations/$name/migration.sql"
+            mv "prisma/migrations/$name" "$holding/$name"
+          done
+          echo "HELD_SHIPPING_MIGRATIONS_DIR=$holding" >> "$GITHUB_ENV"
       - name: Isolate seller-list privacy successor from historical release guards
         shell: bash
         run: |
@@ -7436,6 +7450,21 @@ jobs:
           mv "$RUNNER_TEMP/seller-list-privacy-successor" \
             prisma/migrations/20261222030000_prepare_seller_list_buyer_email_removal
           echo "ORDER_SELLER_LIST_PRIVACY_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore shipping migration sources after historical replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          shipping=(
+            20261231100000_prepare_order_label_dispatch_journal
+          )
+          test "$HELD_SHIPPING_MIGRATIONS_DIR" = "$RUNNER_TEMP/order-label-steps"
+          for name in "${shipping[@]}"; do
+            test ! -e "prisma/migrations/$name"
+            cmp "$HELD_SHIPPING_MIGRATIONS_DIR/$name/migration.sql" "$RUNNER_TEMP/database-full-chain-source/migrations/$name/migration.sql"
+            mv "$HELD_SHIPPING_MIGRATIONS_DIR/$name" "prisma/migrations/$name"
+          done
+          rmdir "$HELD_SHIPPING_MIGRATIONS_DIR"
+          echo "HELD_SHIPPING_MIGRATIONS_DIR=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |
@@ -7636,6 +7665,13 @@ jobs:
           mv \
             "prisma/migrations/$direct_message_email_outbox_migration" \
             "$holding/migrations/$direct_message_email_outbox_migration"
+          shipping=(
+            20261231100000_prepare_order_label_dispatch_journal
+          )
+          mkdir "$RUNNER_TEMP/order-label-final"
+          for name in "${shipping[@]}"; do
+            mv "prisma/migrations/$name" "$RUNNER_TEMP/order-label-final/$name"
+          done
           mv prisma/migrations/20261230123000_prepare_order_refund_history_readers "$RUNNER_TEMP/order-refund-history-final"
           # Shop removal requires the restored email and AdminAuditLog routines.
           mv prisma/migrations/20261230120000_correct_shop_update_removal \
@@ -7935,6 +7971,31 @@ jobs:
             npm run audit:db-grants -- \
               --allow-loopback-ci \
               --staff-read-stage=order-user-combined
+      - name: Verify the reviewed shipping preparation after refund readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          shipping=(
+            20261231100000_prepare_order_label_dispatch_journal
+          )
+          checksums=(
+            5b3d8a7eba111f00a0e58a12365b0bb5232c28340080fcfd12d0ecea0c28fd97
+          )
+          for i in "${!shipping[@]}"; do
+            name="${shipping[$i]}"
+            test ! -e "prisma/migrations/$name"
+            mv "$RUNNER_TEMP/order-label-final/$name" "prisma/migrations/$name"
+            echo "${checksums[$i]}  prisma/migrations/$name/migration.sql" | sha256sum --check -
+            npx prisma migrate deploy
+            npx prisma migrate status
+            GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
+              RUNTIME_DB_ROLE=grainline_app_runtime \
+              MIGRATION_DB_ROLE=ci \
+              npm run audit:db-grants -- \
+                --allow-loopback-ci \
+                --staff-read-stage=order-user-combined
+          done
+          rmdir "$RUNNER_TEMP/order-label-final"
       - name: Production build
         run: npm run build
 
