@@ -28,13 +28,13 @@ import {
 import { featuredSources, retainedStage } from "../scripts/featured-choices-stage.mjs";
 import { compareReceipts } from "../scripts/featured-choices-release.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
-import { reviewedShippingSources } from "./helpers/reviewed-shipping-sources.mjs";
+import { mailMigration, reviewedFeaturedSources, reviewedShippingSources } from "./helpers/reviewed-shipping-sources.mjs";
 
 const sha = (x) => createHash("sha256").update(x).digest("hex");
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
 const actual = listMigrationArtifacts(process.cwd(), { migrationRoot });
 const expected = new Map(reviewedShippingSources(actual).map((m) => [m.name, m.checksum]));
-const all = new Map(actual.map((m) => [m.name, m.checksum]));
+const all = new Map(reviewedFeaturedSources(actual).map((m) => [m.name, m.checksum]));
 
 test("the exact shipping prefix precedes the single featured writer", () => {
   assert.deepEqual([...all].at(-1), [successor, checksum]);
@@ -160,6 +160,8 @@ test("hold exactly the three historical sources and restore all 479 after stagin
   const held = join(temp, "retained-choices");
   mkdirSync(temp);
   cpSync(migrationRoot, source, { recursive: true });
+  assert.throws(() => featuredSources(root));
+  renameSync(join(source, mailMigration), join(trial, mailMigration));
   assert.deepEqual(featuredSources(root), all);
   const stage = (command) => retainedStage(command, root, temp);
   const visible = () =>

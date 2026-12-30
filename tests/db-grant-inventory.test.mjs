@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -4534,6 +4534,17 @@ describe("database grant inventory guardrails", () => {
       assert.deepEqual([...sql.matchAll(/^CREATE OR REPLACE FUNCTION public\.(\w+)\(/gmu)].map(m => m[1]), [toggle]);
       assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
     }
+    const mailCorrection =
+      "prisma/migrations/20261231114500_correct_direct_message_email_recipient_throttle/migration.sql";
+    if (existsSync(mailCorrection)) {
+      assert.ok(existsSync(retainedChoices), "paired mail correction follows retained choices");
+      const sql = source(mailCorrection);
+      assert.equal(createHash("sha256").update(sql).digest("hex"), "3713eb53e4ef8c2cc4e97f21fa6caca0b9490b6a126c12e3088820556bb21c5e");
+      const existing = ["grainline_conversation_enqueue_message_email", "grainline_email_service_ops_health"];
+      assert.deepEqual([...sql.matchAll(/^CREATE OR REPLACE FUNCTION public\.(\w+)\(/gmu)].map(m => m[1]), existing);
+      for (const fn of existing) assert.deepEqual(inventory.functions.filter(name => name === fn), [fn]);
+      assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
+    }
     const refundHistoryFunctions = [
       "grainline_order_payment_buyer_refund_outcomes_v2",
       "grainline_order_payment_seller_refund_outcomes_v2",
@@ -6104,11 +6115,11 @@ describe("database grant inventory guardrails", () => {
       "apply the shop update correction after the historical rebuild and before the build");
     const stagedProof = workflow.slice(start, shopStep);
     const auditMatches = stagedProof.match(/npm run audit:db-grants/g) ?? [];
-    assert.equal(auditMatches.length, 11);
+    assert.equal(auditMatches.length, 12);
     const combinedStaffStageMatches = stagedProof.match(
       /--staff-read-stage=order-user-combined/g,
     ) ?? [];
-    assert.equal(combinedStaffStageMatches.length, 11);
+    assert.equal(combinedStaffStageMatches.length, 12);
     const preparationAudit = stagedProof.indexOf("npm run audit:db-grants");
     const runtimeConvergence = stagedProof.indexOf(
       "--file=scripts/provision-runtime-db-role.sql",
@@ -6263,6 +6274,17 @@ describe("database grant inventory guardrails", () => {
     const clerkProof = stagedProof.indexOf(
       "node --test tests/user-clerk-lifecycle-sync-postgres.test.mjs",
     );
+    const attachments = "prisma/migrations/20261208010000_prepare_private_message_attachments";
+    const heldAttachments = '"$RUNNER_TEMP/private-message-attachments-final"';
+    const holdAttachments = stagedProof.indexOf(`mv ${attachments} ${heldAttachments}`);
+    const fullChain = stagedProof.indexOf("node tools/database-full-chain/apply-ci-chain.mjs");
+    const clerkAudit = stagedProof.indexOf("npm run audit:db-grants", staffConvergence);
+    const restoreAttachments = stagedProof.indexOf(`mv ${heldAttachments} ${attachments}`);
+    const applyAttachments = stagedProof.indexOf("npx prisma migrate deploy", restoreAttachments);
+    assert.ok(holdAttachments >= 0 && holdAttachments < fullChain && fullChain < preparationAudit);
+    assert.equal(stagedProof.split(heldAttachments).length, 3);
+    assert.ok(staffConvergence < clerkAudit && clerkAudit < restoreAttachments
+      && restoreAttachments < applyAttachments && applyAttachments < finalAudit);
     assert.ok(finalAudit < clerkProof);
     const migration = "prisma/migrations/20261230120000_correct_shop_update_removal";
     const held = '"$RUNNER_TEMP/shop-update-removal-final"';

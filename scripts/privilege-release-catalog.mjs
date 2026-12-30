@@ -52,6 +52,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261231100000_prepare_order_label_dispatch_journal",
       "20261231110000_prepare_order_label_quote_snapshot",
       "20261231113000_retain_featured_listing_choices",
+      "20261231114500_correct_direct_message_email_recipient_throttle",
     ]),
     laterPendingMigrations: Object.freeze([]),
     tables: Object.freeze({
@@ -133,6 +134,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261231100000_prepare_order_label_dispatch_journal",
       "20261231110000_prepare_order_label_quote_snapshot",
       "20261231113000_retain_featured_listing_choices",
+      "20261231114500_correct_direct_message_email_recipient_throttle",
     ]),
     laterPendingMigrations: Object.freeze([
       "20261101080000_prepare_email_service_least_privilege",
