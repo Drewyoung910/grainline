@@ -312,7 +312,7 @@ export default function ActionForm({
             ref={errorRef}
             role="alert"
             tabIndex={-1}
-            className="mt-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+            className="mt-3 scroll-mb-2 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
           >
             {state.error}
           </div>
