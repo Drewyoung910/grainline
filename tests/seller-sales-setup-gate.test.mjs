@@ -706,3 +706,75 @@ test("Sales CSV and the card agree before a refund has any payment events", asyn
   s.outcomes.clear();
   assert.deepEqual(await s.button.downloadAction(), { state: "changed" });
 });
+
+test("Sales keeps a new refund hold visible without stale group counts or a To ship export", async () => {
+  const row = orderRow();
+  const outcome = {
+    currency: "usd", evidence: "REVIEW", observedSavedCents: null, status: null, amountCents: null,
+  };
+  const counts = { ALL: 1, TO_SHIP: 1, ON_HOLD: 0, SENT: 0, DONE: 0 };
+  // The claim can appear between counts and the All page, or between the page and outcomes.
+  for (const [tab, listGroup] of [["all", "ON_HOLD"], ["all", "TO_SHIP"], ["to-ship", "TO_SHIP"]]) {
+    const { html } = await renderTabbedSales({ tab, rows: [{ ...row, listGroup }], counts, outcome });
+    assert.match(html, />On hold<\/span>/);
+    assert.match(html, /Refund needs review/);
+    assert.doesNotMatch(html, /To ship \(1\)|To ship, 1 order|On hold \(0\)|On hold, 0 orders|1 order · Page|Late:|Ship by/);
+    assert.match(html, /View orders on hold/);
+  }
+  const changed = await salesExport([row], { outcomes: new Map([[row.id, outcome]]) });
+  assert.equal(changed.button, undefined);
+  const fresh = await renderTabbedSales({
+    tab: "hold", rows: [{ ...row, listGroup: "ON_HOLD" }], outcome,
+    counts: { ...counts, TO_SHIP: 0, ON_HOLD: 1 },
+  });
+  assert.match(fresh.html, /On hold \(1\)/);
+  assert.match(fresh.html, /To ship \(0\)/);
+  assert.match(fresh.html, /1 order · Page 1 of 1/);
+});
+
+test("Sales does not offer shipping, pickup or a filtered export from a superseded refund group", async () => {
+  const success = (evidence, amount) => ({
+    currency: "usd", status: "succeeded", amountCents: amount, evidence, observedSavedCents: amount,
+  });
+  const full = success("FULL", 1200);
+  for (const [tab, listGroup, fulfillmentStatus, saved, outcome] of [
+    ["hold", "ON_HOLD", "PENDING", null, null],
+    ["hold", "ON_HOLD", "READY_FOR_PICKUP", null, null],
+    ["hold", "ON_HOLD", "PENDING", 300, success("PARTIAL", 300)],
+    ["hold", "ON_HOLD", "PENDING", 1200, full],
+    ["hold", "ON_HOLD", "PENDING", null, full],
+    ["sent", "SENT", "SHIPPED", 1200, full],
+  ]) {
+    const row = orderRow({ listGroup, fulfillmentStatus, sellerRefundAmountCents: saved });
+    const view = await salesExport([row], { tab, outcomes: outcome ? new Map([[row.id, outcome]]) : new Map() });
+    const card = view.html.split("</nav>").at(-1);
+    assert.doesNotMatch(card, />To ship<|>Ready for pickup<|Late:|Ship by|Preparation was due|Ready by/);
+    assert.equal(view.button, undefined);
+    assert.match(card, /href="\/dashboard\/sales"[^>]*>Reload all orders/);
+    if (outcome === full && saved === null) {
+      assert.match(card, /Refund needs review/);
+      assert.doesNotMatch(card, /Fully refunded|Refund issued/);
+    }
+    if (fulfillmentStatus === "SHIPPED") assert.match(card, />Shipped</);
+  }
+});
+
+test("Sales preserves shipment and pickup history and keeps stable refund groups exportable", async () => {
+  for (const [tab, listGroup, fulfillmentStatus, evidence, label] of [
+    ["sent", "SENT", "SHIPPED", "PENDING", "Shipped"],
+    ["hold", "ON_HOLD", "READY_FOR_PICKUP", "PENDING", "On hold"],
+    ["done", "DONE", "DELIVERED", "PENDING", "Delivered"],
+    ["done", "DONE", "PICKED_UP", "FULL", "Picked up"],
+    ["done", "DONE", "SHIPPED", "FULL", "Shipped"],
+    ["sent", "SENT", "READY_FOR_PICKUP", "PARTIAL", "Ready for pickup"],
+  ]) {
+    const saved = evidence === "FULL" ? 1200 : 300;
+    const row = orderRow({ listGroup, fulfillmentStatus, sellerRefundAmountCents: saved });
+    const outcome = { currency: "usd", evidence, observedSavedCents: saved, amountCents: saved,
+      status: evidence === "PENDING" ? "pending" : "succeeded" };
+    const view = await salesExport([row], { tab, outcomes: new Map([[row.id, outcome]]) });
+    assert.ok(view.html.includes(">" + label + "<"), fulfillmentStatus + " " + evidence);
+    assert.doesNotMatch(view.html, /Reload all orders/);
+    assert.equal((await view.button.downloadAction()).state, "ready");
+  }
+});

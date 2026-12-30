@@ -140,7 +140,15 @@ async function readSalesPage(
       fulfillmentStatus: o.fulfillmentStatus,
     });
     const paymentLabel = orderPaymentPresentationLabel(paymentState, conflict, refundOutcome);
-    return { o, orderTotal, currency, status, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel };
+    // The group and refund reads can straddle a claim or settlement. Check
+    // membership only. The payment presenter still decides what is confirmed.
+    const completed = status === "DELIVERED" || status === "PICKED_UP";
+    const groupChanged = group !== null && "listGroup" in o && !completed && (
+      (o.listGroup === "ON_HOLD") !== Boolean(refundHold)
+      || (o.listGroup === "DONE") !== (paymentState === "FULLY_REFUNDED")
+      || (refundOutcome?.evidence === "FULL" && o.listGroup !== "DONE")
+    );
+    return { o, orderTotal, currency, status, groupChanged, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel };
   });
 
   // Only fixed payment labels and UTC timestamps. Prefix every reference to
@@ -155,8 +163,9 @@ async function readSalesPage(
     lines.push(`#${o.id},${o.createdAt.toISOString()},${paymentLabel}`);
     return true;
   });
-  const csv = valid ? lines.join("\r\n") + "\r\n" : null;
-  return { orders, cards, csv, hasLookahead: orderPage.rows.length > PAGE_SIZE };
+  const changed = cards.some(card => card.groupChanged);
+  const csv = valid && (!changed || group === "ALL") ? lines.join("\r\n") + "\r\n" : null;
+  return { orders, cards, csv, changed, hasLookahead: orderPage.rows.length > PAGE_SIZE };
 }
 
 export default function SalesPage(props: {
@@ -250,7 +259,7 @@ async function SalesContent({
   } as const;
   const groupTotal = groupCounts ? groupCounts[group] : (setupTotal ?? await countSellerOrders(me.id));
   const selectedGroup = groupCounts ? group : null;
-  const { orders, cards, csv, hasLookahead } = await readSalesPage(pageInput, selectedGroup);
+  const { orders, cards, csv, changed, hasLookahead } = await readSalesPage(pageInput, selectedGroup);
   const totalPages = Math.max(1, Math.ceil(groupTotal / PAGE_SIZE));
   if (historyCursor && (page > totalPages || (groupTotal > 0 && orders.length === 0))) {
     redirect(salesHref(group));
@@ -260,7 +269,11 @@ async function SalesContent({
   const expectedRows = Math.min(groupTotal - (page - 1) * PAGE_SIZE, PAGE_SIZE);
   const missingNext = historyCursor?.direction === "older" && page < totalPages
     && !hasLookahead && orders.length === PAGE_SIZE;
-  const showCounts = orders.length === expectedRows && !missingNext;
+  // The size of All can stay the same while orders move between tabs.
+  const staleGroups = changed || (groupCounts !== null && group === "ALL" &&
+    (["TO_SHIP", "ON_HOLD", "SENT", "DONE"] as const).some(tab =>
+      orders.filter(o => "listGroup" in o && o.listGroup === tab).length > groupCounts[tab]));
+  const showCounts = !staleGroups && orders.length === expectedRows && !missingNext;
   const nowMs = Date.now();
   const sellerProfileId = seller.sellerProfileId;
 
@@ -338,10 +351,10 @@ async function SalesContent({
       ) : (
         <>
           <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
-            {cards.map(({ o, orderTotal, currency, status, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel }) => {
+            {cards.map(({ o, orderTotal, currency, status, groupChanged, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel }) => {
               const myItems = o.items;
               const refundProcessing = paymentState === "REFUND_PROCESSING";
-              const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
+              const showRefundBadge = status !== "SHIPPED" && suppressActiveFulfillmentForPaymentState(
                 paymentState,
                 status,
               );
@@ -350,7 +363,7 @@ async function SalesContent({
               const pickupTitle = titleImpliesLocalPickup(o.shippingTitle ?? "");
               const preparationOnly = status === "PENDING" && (!o.shippingTitle?.trim() || pickupTitle);
               const shipBy: Date | null =
-                "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !suppressActiveFulfillment && !refundHold
+                "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !showRefundBadge && !refundHold && !groupChanged
                   ? o.shipBy
                   : null;
               const shipLate = shipBy !== null && shipBy.getTime() < nowMs;
@@ -369,7 +382,9 @@ async function SalesContent({
                         </Link>
                         {refundHold ? (
                           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">On hold</span>
-                        ) : suppressActiveFulfillment ? <RefundedBadge /> : <StatusBadge status={status} preparationOnly={preparationOnly} />}
+                        ) : showRefundBadge ? <RefundedBadge />
+                          : groupChanged && status !== "SHIPPED" ? <span>Check order status</span>
+                          : <StatusBadge status={status} preparationOnly={preparationOnly} />}
                         {o.sellerNotesPresent && (
                           <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
                             Notes
@@ -379,7 +394,7 @@ async function SalesContent({
                       <div className="text-neutral-500">
                         <LocalDate date={o.createdAt} />
                         {/* The badge already says Fully refunded; don't repeat it. */}
-                        {!suppressActiveFulfillment && ` · ${paymentLabel}`}
+                        {!showRefundBadge && ` · ${paymentLabel}`}
                       </div>
                       {status === "PENDING" && paymentState === "PARTIALLY_REFUNDED" && !pickupTitle && (
                         <p className="mt-1 max-w-sm text-sm text-neutral-700">
@@ -454,13 +469,23 @@ async function SalesContent({
           </ul>
 
           {/* Pagination */}
-          {historyCursor && !showCounts && (
+          {(staleGroups || (historyCursor && !showCounts)) && (
             <p className="text-sm text-neutral-600">
-              This page no longer matches the order count.{" "}
-              {historyCursor.direction === "older" && previousHref && previousHref !== salesHref(group) && (
+              {staleGroups ? "Order statuses and filters don’t match. Reload before shipping or arranging pickup."
+                : "This page no longer matches the order count."}{" "}
+              {historyCursor?.direction === "older" && previousHref && previousHref !== salesHref(group) && (
                 <Link href={previousHref} className="mr-4 underline">Previous</Link>
               )}
-              <Link href={salesHref(group)} className="underline">View the latest orders</Link>
+              {staleGroups ? (
+                <>
+                  <a href={salesHref("ALL")} className="underline">Reload all orders</a>
+                  {group !== "ON_HOLD" && cards.some(card => card.refundHold) && (
+                    <Link href={salesHref("ON_HOLD")} prefetch={false} className="ml-4 underline">View orders on hold</Link>
+                  )}
+                </>
+              ) : (
+                <Link href={salesHref(group)} className="underline">View the latest orders</Link>
+              )}
             </p>
           )}
           {showCounts && <div className="flex items-center justify-between text-sm text-neutral-500">

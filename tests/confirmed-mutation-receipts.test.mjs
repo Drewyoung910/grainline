@@ -167,6 +167,28 @@ test("final commission decisions stay disabled until an exact outcome is known",
   assert.deepEqual(feedback, []);
   assert.equal(render().props.role, "status");
   assert.match(render().props.children[0], /couldn’t confirm/i);
+
+  const receipt = { id: "brief", status: "CLOSED" };
+  for (const response of [
+    Response.json(receipt, { status: 202 }),
+    new Response("Not JSON"),
+    new Response(null, { status: 409 }),
+    Response.json({ ...receipt, error: "Refused" }),
+    Response.json({ id: "brief" }),
+    Response.json({ ...receipt, status: "FULFILLED" }),
+    Object.defineProperty(Response.json(receipt), "redirected", { value: true }),
+    Response.json({ ...receipt, error: "Commission request is no longer open" }, { status: 409 }),
+  ]) {
+    state.reset();
+    globalThis.fetch = async () => response;
+    await render().props.children[1].props.onClick();
+    assert.deepEqual(feedback, []);
+    assert.match(render().props.children[0], /couldn’t confirm/i);
+  }
+  state.reset();
+  globalThis.fetch = async () => Response.json(receipt);
+  await render().props.children[1].props.onClick();
+  assert.deepEqual(feedback, [["Request closed.", "success"]]);
 });
 
 test("a definite commission refusal reports the server error and remains retryable", async (t) => {

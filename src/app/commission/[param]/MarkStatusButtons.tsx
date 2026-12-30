@@ -36,7 +36,7 @@ export default function MarkStatusButtons({ requestId }: { requestId: string }) 
         status?: unknown;
         error?: unknown;
       } | null;
-      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 409) {
+      if (!res.redirected && res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 409) {
         toast(
           typeof data?.error === "string" && data.error
             ? data.error
@@ -49,14 +49,17 @@ export default function MarkStatusButtons({ requestId }: { requestId: string }) 
       }
       if (
         res.status === 409
+        && !res.redirected
         && data?.error === "Commission request is no longer open"
+        && Object.keys(data).length === 1
       ) {
         setOutcome("This request is no longer open.");
       } else if (
-        res.ok
+        res.status === 200
         && !res.redirected
         && data?.id === requestId
         && data.status === status
+        && Object.keys(data).length === 2
       ) {
         const message = status === "FULFILLED"
           ? "Request marked fulfilled."
