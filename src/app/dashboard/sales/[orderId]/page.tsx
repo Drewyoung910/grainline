@@ -250,6 +250,10 @@ export default async function SellerOrderDetailPage({
     ? unavailableCaseRecipientMessage(caseReplyUnavailableReason)
     : null;
 
+  const replyDeadline = activeCase?.status === "OPEN" && !caseReplyUnavailableMessage
+    && activeCase.sellerRespondBy instanceof Date && Number.isFinite(activeCase.sellerRespondBy.getTime())
+    ? activeCase.sellerRespondBy : null;
+
   // Workshop copy only. Never substitute the current listing for an incomplete purchase.
   const canPreviewPacking = order.fulfillmentStatus === "PENDING"
     && !order.shippedAt && !order.deliveredAt && !order.pickupReadyAt && !order.pickedUpAt
@@ -332,6 +336,11 @@ export default async function SellerOrderDetailPage({
             {status === "PICKED_UP" && "Picked up. It has left the workshop."}
           </>
         )}
+        {caseUnresolved && (
+          <a href="#case-status" className="mt-1 block w-fit py-2 underline underline-offset-4 print:hidden">
+            {replyDeadline ? "View case and reply deadline" : `View case · ${caseStatusLabel(activeCase.status)}`}
+          </a>
+        )}
       </div>
 
       <OrderTimeline
@@ -397,9 +406,9 @@ export default async function SellerOrderDetailPage({
               {REASON_LABELS[activeCase.reason] ?? activeCase.reason}
             </span>
           </div>
-          {!caseReplyUnavailableMessage && activeCase.sellerRespondBy && (
+          {replyDeadline && (
             <div className="font-medium">
-              Reply deadline: <LocalDate date={activeCase.sellerRespondBy} precise />
+              Reply deadline: <LocalDate date={replyDeadline} precise />
             </div>
           )}
         </div>

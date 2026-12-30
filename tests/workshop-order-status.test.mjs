@@ -197,6 +197,8 @@ test("Workshop keeps the seller's pending orders distinct from possible Case hol
   });
   assert.deepEqual(lookups, ["shop"]);
   assert.match(attention, /3 open cases/);
+  assert.match(attention, /href="\/dashboard\/sales"[^>]*>[\s\S]*search by full order ID/);
+  assert.doesNotMatch(attention, /#case-status|Reply deadline:/);
   assert.match(attention, /2 pending orders/);
   assert.match(attention, /Check for holds before shipping or pickup/);
   assert.doesNotMatch(attention, /to fulfill|elsewhere|All caught up/);

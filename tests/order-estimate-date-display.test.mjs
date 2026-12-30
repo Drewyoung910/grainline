@@ -105,7 +105,10 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
       buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
       sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
     },
-    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => activeCase },
+    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async input => {
+      assert.deepEqual(input, { actorUserId: actor, orderId: fixtureOrder.id });
+      return activeCase;
+    } },
     "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages: [], isHistoricalPage: historical }) },
     "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ status: preflightStatus, recipientUnavailableReason: unavailable ? "deleted" : null }) },
     "@/lib/caseActionState": await import("../src/lib/caseActionState.ts"),
@@ -183,7 +186,7 @@ function previews(print) {
   return previewTabs([receipt, gift]);
 }
 
-function previewTabs(buttons) {
+function previewTabs(buttons, onPrinted) {
   const saved = globalThis.window;
   const tabs = [];
   try {
@@ -211,6 +214,7 @@ function previewTabs(buttons) {
       tab.printAction();
       assert.equal(tab.prints, 1);
     }
+    onPrinted?.();
     globalThis.window.open = () => null;
     buttons.at(-1).props.onClick();
     assert.equal(tabs.length, buttons.length);
@@ -1701,15 +1705,47 @@ test("manual shipment history stays visible when postage arrives late", async ()
   }
 });
 
+test("Workshop sale links to its own open Case even when another hold takes priority", async () => {
+  const sellerRespondBy = new Date("2026-11-01T06:30:23.123Z");
+  const thread = { id: "case", reason: "OTHER", status: "OPEN", sellerRespondBy };
+  const sale = order({ id: "first-shared01", fulfillmentStatus: "PENDING", pendingPaymentHold: true });
+  const open = await detail("seller", sale, null, null, thread);
+  assert.equal(open.props.fulfillmentStopped, true);
+  assert.match(open.html, /Fulfillment is on hold. Do not ship or hand over this order/);
+  assert.match(open.html, /href="#case-status"[^>]*>View case and reply deadline</);
+  assert.ok(open.html.indexOf('href="#case-status"') < open.html.indexOf('id="case-status"'));
+  assert.equal(open.html.split(sellerRespondBy.toISOString()).length - 1, 1);
+  assert.doesNotMatch(open.html, /Download Label|New order\. Someone/);
+
+  const other = await detail("seller", order({ id: "second-shared01" }), null, null, null);
+  assert.doesNotMatch(other.html, /href="#case-status"|Reply deadline:/);
+  const changed = await detail("seller", sale, null, null, thread, false, false, "UNDER_REVIEW");
+  assert.doesNotMatch(changed.html, /href="#case-status"|Reply deadline:/);
+});
+
+test("Workshop Case shortcut does not promise a missing or unavailable reply deadline", async () => {
+  const render = async (sellerRespondBy, unavailable = false) =>
+    (await detail("seller", order(), null, null,
+      { id: "case", reason: "OTHER", status: "OPEN", sellerRespondBy }, unavailable)).html;
+  for (const html of [await render(null), await render(new Date(NaN)), await render(new Date(), true)]) {
+    assert.match(html, /href="#case-status"[^>]*>View case · Open</);
+    assert.doesNotMatch(html, /reply deadline|invalid date/i);
+  }
+});
+
 test("a seller's original case notification has exactly one destination through closure", async () => {
   const { safeNotificationPath } = await import("../src/lib/notificationLinks.ts");
   const target = safeNotificationPath("/dashboard/sales/order-fixture", "CASE_OPENED");
   assert.ok(target.endsWith("#case-status"));
   for (const status of ["OPEN", "IN_DISCUSSION", "PENDING_CLOSE", "UNDER_REVIEW", "RESOLVED", "CLOSED"]) {
     const { html } = await detail("seller", order(), null, undefined, {
-      id: "case", status, reason: "OTHER", resolution: status === "RESOLVED" ? "DISMISSED" : null,
+      id: "case", status, reason: "OTHER", sellerRespondBy: new Date("2026-11-01T06:05:00Z"),
+      resolution: status === "RESOLVED" ? "DISMISSED" : null,
     });
     assert.equal(html.split('id="case-status"').length - 1, 1, status);
+    const active = status !== "RESOLVED" && status !== "CLOSED";
+    assert.equal(html.split('href="#case-status"').length - 1, active ? 1 : 0, status);
+    if (status !== "OPEN") assert.doesNotMatch(html, /reply deadline|2026-11-01T06:05:00/i);
   }
 });
 
@@ -2124,3 +2160,64 @@ for (const area of ["account", "dashboard", "receipt"]) {
     }
   });
 }
+
+function blockedMakerPreview() {
+  let blocked = null;
+  const Checklist = loadWithStubs(source("src/components/MakerPackingChecklist.tsx"), {
+    "./BuyerPrintOptions": buyerPrint,
+    react: { ...React, useState: () => [blocked, value => { blocked = value; }] },
+  }).default;
+  const render = packing => renderToStaticMarkup(React.createElement(Checklist, packing));
+  function tryPreview(packing, name) {
+    const button = nodes(Checklist(packing)).find(n => n.type === "button" && n.props.children === name);
+    // This helper first opens and prints a separate document, then simulates a refused tab.
+    const [printed] = previewTabs([button], () => assert.doesNotMatch(render(packing), /role="alert"|<details|handmade piece/));
+    return { printed, inline: render(packing) };
+  }
+  return { render, tryPreview };
+}
+
+test("blocked maker checklist keeps temporary labels with the right item, quantity and option", async () => {
+  const fixture = packingOrder({ id: "private-prefix-sameAB12", giftWrapping: true });
+  fixture.items[0].selectedVariants[0].optionLabel = "A   B";
+  const { packing } = await detail("seller", fixture);
+  const view = blockedMakerPreview();
+  assert.doesNotMatch(view.render(packing), /checkbox|<details|role="alert"/);
+  const { inline, printed } = view.tryPreview(packing, "Preview packing checklist");
+  assert.match(inline, /print:hidden.*role="alert".*<details.*<summary.*checklist/s);
+  const labels = [...inline.matchAll(/<label\b[^>]*>(.*?)<\/label>/gs)].map(match => match[1]);
+  assert.equal(labels.length, 2);
+  for (const [i, label] of labels.entries()) {
+    assert.match(label, /type="checkbox"/);
+    assert.match(label, /Tray &lt;img&gt;/);
+    assert.ok(label.includes("Quantity " + (2 - i)));
+    assert.doesNotMatch(label, /<img| checked| name=|onchange/i);
+  }
+  assert.match(labels[0], /whitespace-pre-wrap[^>]*>Finish: A   B/);
+  assert.match(labels[1], /No option details shown/);
+  assert.match(inline, /Gift wrapping requested.*Gift note: see the order/s);
+  assert.doesNotMatch(inline, /private-prefix|Hidden gift|Hidden notes|\$|<form|<a /);
+  assert.ok(printed.text.includes("Finish: A   B"));
+  assert.doesNotMatch(view.render({ ...packing, items: structuredClone(packing.items) }), /checkbox|role="alert"/);
+  view.tryPreview(packing, "Preview packing checklist");
+});
+
+test("blocked maker gift insert offers only the piece count, separate from workshop details", async () => {
+  const view = blockedMakerPreview();
+  for (const count of [3, 1]) {
+    const fixture = packingOrder({ id: "different-" + count + "-sameAB12", giftNote: "Private message" });
+    if (count === 1) {
+      fixture.items = [fixture.items[1]];
+      fixture.itemsSubtotalCents = 1742;
+    }
+    const { packing } = await detail("seller", fixture);
+    assert.doesNotMatch(view.render(packing), /handmade piece|role="alert"/);
+    view.tryPreview(packing, "Preview packing checklist");
+    const { inline, printed } = view.tryPreview(packing, "Preview gift insert");
+    const label = count === 1 ? "One handmade piece" : "3 handmade pieces";
+    assert.ok(printed.text.includes(label));
+    assert.ok(inline.includes(label));
+    assert.match(inline, /role="alert"/);
+    assert.doesNotMatch(inline, /checkbox|<details|Tray|Oil|Hidden|Private message|sameAB12|\$/);
+  }
+});
