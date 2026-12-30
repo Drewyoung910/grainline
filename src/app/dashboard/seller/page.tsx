@@ -436,7 +436,7 @@ export default async function SellerSettingsPage({
       {section === "shipping" && (
         <ActionForm action={updateSellerProfile} key={seller.id} preserveOnError warnOnUnsavedChanges
           successToast={fromListing ? "Settings saved. Return to your listing tab." : undefined}
-          className="card-section space-y-6 p-6">
+          className="card-section overflow-clip! space-y-6 p-6">
           {fromSetup && (
             <>
               <input type="hidden" name="from" value="setup" />
