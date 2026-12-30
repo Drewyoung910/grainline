@@ -16,6 +16,7 @@ import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav, { CaseMessageHistoryStart } from "@/components/CaseMessageHistoryNav";
 import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
+import { OrderEmailNumber } from "@/components/OrderEmailNumber";
 import CopyReference from "@/components/CopyReference";
 import SellerRefundPanel from "@/components/SellerRefundPanel";
 import { sellerNotesVersion } from "@/lib/orderFulfillmentAuthority";
@@ -254,6 +255,7 @@ export default async function SellerOrderDetailPage({
 
   // Workshop copy only. Never substitute the current listing for an incomplete purchase.
   const canPreviewPacking = order.fulfillmentStatus === "PENDING"
+    && !order.shippedAt && !order.deliveredAt && !order.pickupReadyAt && !order.pickedUpAt
     && typeof order.giftWrapping === "boolean"
     && paymentState === "PAID" && sellerRefundState === "NONE" && !hasRefund
     && !fulfillmentStopped && order.reviewNeeded === false && deauthorizedReviewHold === false
@@ -286,7 +288,10 @@ export default async function SellerOrderDetailPage({
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
         </h1>
-        <CopyReference value={order.id} label="full order ID" />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <OrderEmailNumber orderId={order.id} />
+          <CopyReference value={order.id} label="full order ID" />
+        </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
             Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : paymentLabel}
@@ -357,16 +362,17 @@ export default async function SellerOrderDetailPage({
         currency={currency}
       />
 
-      {deauthorizedReviewHold ? (
+      {deauthorizedReviewHold && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE} Contact support before changing fulfillment.
         </div>
-      ) : order.labelAfterShipment ? (
+      )}
+      {order.labelAfterShipment ? (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           This label arrived after you entered tracking. Do not use this label.
           Contact support about the postage. Your original tracking is unchanged.
         </div>
-      ) : order.reviewNeeded && (
+      ) : !deauthorizedReviewHold && order.reviewNeeded && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {status === "PENDING" || status === "READY_FOR_PICKUP"
             ? suppressActiveFulfillment
@@ -380,7 +386,7 @@ export default async function SellerOrderDetailPage({
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm space-y-1">
           <div className="font-medium text-amber-800 flex items-center gap-1.5"><Gift size={14} className="inline" /> Gift order</div>
           {order.giftWrapping && <div className="text-amber-700">Gift wrapping requested</div>}
-          {order.giftNote && <div className="whitespace-pre-wrap wrap-anywhere text-amber-700">Note: &ldquo;{order.giftNote}&rdquo;</div>}
+          {order.giftNote && <div className="whitespace-pre-wrap wrap-anywhere text-amber-700 print:hidden">Note: &ldquo;{order.giftNote}&rdquo;</div>}
         </div>
       )}
 
@@ -916,7 +922,7 @@ export default async function SellerOrderDetailPage({
       </SellerOrderActions>
 
       {/* Seller notes */}
-      <section id="seller-notes" className="scroll-mt-28 card-section p-4 space-y-3">
+      <section id="seller-notes" className="scroll-mt-28 card-section p-4 space-y-3 print:hidden">
         <div className="font-medium">Seller notes</div>
         {order.buyerDataPurgedAt ? (
           <p className="text-sm text-neutral-500">

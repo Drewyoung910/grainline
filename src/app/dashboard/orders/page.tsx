@@ -1,4 +1,5 @@
 // src/app/dashboard/orders/page.tsx
+import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
@@ -71,9 +72,10 @@ async function OrdersContent() {
         }
       />
 
+      {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
-          <p>No orders yet.</p>
+          <p>{totalOrders > 0 ? "Your orders aren’t showing. Try reloading this page." : "No orders yet."}</p>
           <p className="mt-3 text-sm">
             Just paid? Your order may take a moment to appear. If you see a charge, please don’t pay again.{" "}
             <Link href="/support" prefetch={false} className="underline underline-offset-4">Get help with a missing order</Link>
@@ -81,7 +83,7 @@ async function OrdersContent() {
         </div>
       ) : (
         <>
-          <ul className="space-y-4">
+          <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
           {orders.map((o) => {
             const currency = o.currency ?? DEFAULT_CURRENCY;
             const itemsSubtotal =
@@ -115,6 +117,7 @@ async function OrdersContent() {
                         className="hover:underline"
                       >
                         Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
+                        <OrderEmailNumber orderId={o.id} inList />
                       </Link>
                     </div>
                     <div className="text-neutral-500">

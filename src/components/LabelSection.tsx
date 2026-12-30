@@ -140,6 +140,20 @@ export default function LabelSection({
         body: JSON.stringify({ rateObjectId }),
       });
       const data = await res.json();
+      // Keep the action lock through a fresh order read, even after a
+      // confirmed refusal. Another tab may have since bought postage.
+      if (rateObjectId && data?.orderId === orderId && Object.keys(data).length === 3) {
+        if (res.status === 502 && data.code === "LABEL_DECLINED"
+          && data.error === "The carrier declined this label. Check the order before requesting fresh rates.") {
+          setCheckStatus(data.error);
+          return;
+        }
+        if (res.status === 503 && data.code === "LABEL_PURCHASE_UNAVAILABLE"
+          && data.error === "Label purchases are unavailable. Contact support.") {
+          setCheckStatus(data.error);
+          return;
+        }
+      }
       // Only this exact pre-claim response confirms an empty quote. Keep the tab locked.
       if (!rateObjectId && res.status === 502 && data?.code === "LABEL_RATES_UNAVAILABLE"
         && data.orderId === orderId && data.error === NO_RATES && Object.keys(data).length === 3) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { openGiftInsert } from "./BuyerPrintOptions";
 
 type PackingItem = { title: string; quantity: number; options: string[] };
 
@@ -18,6 +19,8 @@ export default function MakerPackingChecklist({ shortOrderId, giftWrapping, hasG
   items: PackingItem[];
 }) {
   const [blocked, setBlocked] = useState(false);
+  const pieces = items.reduce((sum, item) => sum + item.quantity, 0);
+  const offerInsert = (giftWrapping || hasGiftNote) && Number.isSafeInteger(pieces) && pieces > 0;
 
   function preview() {
     const tab = window.open("about:blank", "_blank");
@@ -74,6 +77,15 @@ export default function MakerPackingChecklist({ shortOrderId, giftWrapping, hasG
     <div className="space-y-2 border-t border-neutral-100 px-4 py-3 print:hidden">
       <button type="button" className="btn btn-secondary btn-sm" onClick={preview}>Preview packing checklist</button>
       <p className="text-xs text-neutral-600">Opens in a new tab. For your workshop only.</p>
+      {offerInsert && (
+        <div className="space-y-2 border-t border-neutral-100 pt-3">
+          <button type="button" className="btn btn-secondary btn-sm"
+            onClick={() => setBlocked(!openGiftInsert(pieces))}>Preview gift insert</button>
+          <p className="text-xs text-neutral-600">
+            Opens in a new tab. For the package. Shows only the piece count and leaves space for a handwritten note.
+          </p>
+        </div>
+      )}
       {blocked && <p role="alert" className="text-sm text-red-700">Allow pop-ups for Grainline and try again.</p>}
     </div>
   );

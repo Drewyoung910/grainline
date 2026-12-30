@@ -861,7 +861,7 @@ describe("payment and fulfillment side-effect observability", () => {
     assert.match(route, /import \{ HTTP_STATUS \} from "@\/lib\/httpStatus"/);
     assert.match(route, /shippoRequest<ShippoTransaction>/);
     assert.doesNotMatch(route, /sanitizeShippoProviderErrorBody/);
-    assert.match(route, /The carrier declined this label\. Request fresh rates to choose another service\./);
+    assert.match(route, /code: "LABEL_DECLINED", orderId,\s+error: "The carrier declined this label\. Check the order before requesting fresh rates\."/);
     assert.match(shippoHttp, /void reader\?\.cancel\(\)\.catch\(\(\) => \{\}\)/);
     assert.match(shippoHttp, /Shippo request failed with HTTP \$\{response\.status\}/);
     assert.match(route, /status: 202/);
