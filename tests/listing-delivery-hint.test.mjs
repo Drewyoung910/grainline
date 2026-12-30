@@ -240,6 +240,32 @@ test("a complete saved parcel with no delivery method directs the maker to the m
   assert.doesNotMatch(incomplete, /all four measurements/);
 });
 
+test("a missing ship-from address does not hide the saved package fields that need attention", async () => {
+  const shop = { ...address, shipFromCity: null, defaultPkgLengthCm: 32, defaultPkgWidthCm: 1001 };
+  const piece = { ...item, packagedLengthCm: 1001, packagedWidthCm: 1001, packagedHeightCm: null };
+  for (const [listing, params] of [
+    [piece, {}],
+    [piece, { setup: "packages" }],
+    [{ ...piece, status: "DRAFT" }, { setup: "draft-package" }],
+  ]) {
+    const message = await hintFor(shop, listing, params, link => assert.match(link.href, /#ship-from$/));
+    assert.match(message, /flat rate.*local pickup.*ship-from/);
+    assert.match(message, /packed height for one item or set a shop default/);
+    assert.match(message, /Correct the packed width on this listing/);
+    assert.match(message, /Correct the packed length or clear that field/);
+    assert.doesNotMatch(message, /weight|all four measurements|1001/);
+    assert.equal(message.match(/role="status"/g)?.length, 1);
+  }
+  const fixedOrigin = { ...shop, shipFromCity: "Sample" };
+  const fixedPackage = { ...piece, packagedLengthCm: null, packagedWidthCm: 25, packagedHeightCm: 10 };
+  assert.deepEqual(await rates(fixedOrigin, piece), []);
+  assert.deepEqual(await rates(shop, fixedPackage), []);
+  assert.ok((await rates(fixedOrigin, fixedPackage)).length);
+  for (const fallback of [{ allowLocalPickup: true }, { shippingFlatRateCents: 0 }]) {
+    assert.equal(await hintFor({ ...shop, ...fallback }, piece), "");
+  }
+});
+
 test("saved package links focus the missing address without sending draft or listing data", async () => {
   const draft = { ...item, status: "DRAFT", title: "Walnut stool" };
   for (const [shop, piece, params, hash] of [

@@ -176,3 +176,11 @@ test("package setup offers a review for live rates with backup without sharing t
   const flat = await renderOnboarding({ allowed: false, shop: { ...shop, useCalculatedShipping: false } });
   assert.equal(flat.props.reviewPackages, false);
 });
+
+test("setup can review the package before the ship-from address is complete", async () => {
+  const shop = { useCalculatedShipping: true, shipFromCity: null, shippingFlatRateCents: null, allowLocalPickup: false };
+  const { props } = await renderOnboarding({ shop, allowed: false });
+  assert.equal(props.deliveryReady, false);
+  assert.equal(props.reviewPackages, true);
+  assert.equal((await renderOnboarding({ shop: { ...shop, useCalculatedShipping: false }, allowed: false })).props.reviewPackages, false);
+});

@@ -82,6 +82,10 @@ export default function SellerRefundPanel({
         {alreadyRefundedCents != null && (
           <div>Amount: {fmtMoney(alreadyRefundedCents, currency)}</div>
         )}
+        <p className="mt-1">
+          The refund amount doesn’t show which items went back into stock.
+          Check each listing before adjusting its quantity.
+        </p>
       </div>
     );
   }
@@ -152,9 +156,9 @@ export default function SellerRefundPanel({
       <div className="font-medium text-neutral-800">Refund order</div>
 
       <p className="text-xs text-neutral-600">
-        This refunds the entire order through Stripe. Eligible in-stock items are
-        returned to inventory automatically before handoff. If you have not shipped it yet,
-        do not ship it after refunding. This action cannot be undone.
+        This refunds the entire order through Stripe and cannot be undone.
+        Do not ship or hand over the order after refunding it.
+        Some items may go back into stock automatically. Check each listing before adjusting its quantity.
       </p>
 
       <p className="text-xs text-neutral-500">
