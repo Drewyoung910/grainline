@@ -134,7 +134,7 @@ export default function VariantSelector({
     : "Choose an option in each group to continue";
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
       {groups.map((group) => (
         <div key={group.id} className="min-w-0">
           <p id={`${baseId}-${group.id}-label`} className="block text-sm font-medium text-neutral-700 mb-2">
