@@ -501,12 +501,37 @@ test("Sales keeps uncertain refunds on hold, confirmed full refunds done and buy
     checkBuyerLabels(html, [label]);
     const card = html.split("</nav>")[1];
     assert.deepEqual(Array.from(card.matchAll(/>(On hold|Fully refunded|To ship)<\/span>/g), m => m[1]), [badge]);
+    assert.equal(card.match(/Open the order to check for holds\./g)?.length ?? 0, verdict === "PARTIAL" ? 1 : 0);
     if (group === "TO_SHIP") assert.match(card, /Late: was due/);
     else assert.doesNotMatch(card, /Ship by|Late:|Ready by/);
     if (group === "ON_HOLD") {
       assert.match(card, verdict === "REVIEW" ? /Refund needs review/ : /Refund processing/);
       assert.doesNotMatch(card, /Refund issued|Fully refunded/);
     }
+  }
+});
+
+test("Partial refund reminders avoid postage advice when the list lacks a fulfillment method", async () => {
+  const outcome = { evidence: "PARTIAL", status: "succeeded", amountCents: 300, observedSavedCents: 300, currency: "usd" };
+  for (const [shippingTitle, fulfillmentStatus, group, remind] of [
+    ["Ground", "PENDING", "TO_SHIP", true],
+    [null, "PENDING", "TO_SHIP", true],
+    ["Local Pickup (Free)", "PENDING", "TO_SHIP", false],
+    ["Parcel Pickup Point", "PENDING", "TO_SHIP", false],
+    ["Ground", "SHIPPED", "SENT", false],
+    ["Ground", "DELIVERED", "DONE", false],
+  ]) {
+    const { html } = await renderTabbedSales({
+      tab: "all",
+      rows: [orderRow({
+        shippingTitle, shippingAmountCents: 0, sellerRefundAmountCents: 300, fulfillmentStatus, listGroup: group,
+      })],
+      counts: { ALL: 1, TO_SHIP: 0, ON_HOLD: 0, SENT: 0, DONE: 0, [group]: 1 },
+      outcome,
+    });
+    assert.match(html, /Partially refunded/);
+    assert.equal(html.includes("Open the order to check for holds."), remind);
+    assert.doesNotMatch(html, /buying or using a label/);
   }
 });
 
