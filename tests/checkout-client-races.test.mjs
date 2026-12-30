@@ -246,7 +246,7 @@ test("an in-flight refresh retains the review until another tab's choice is know
   const pendingRestoreRef = { current: { review: true, message: "Check saved items", retry: [line] } };
   let local = [line];
   const f = cartLoadFixture(() => reply.promise, {
-    reviewingSavedItems: true, pendingRestoreRef, readAnonymousCartItems: () => local,
+    reviewingSavedItems: true, pendingRestoreRef, readAnonymousCartItems: () => local, tryReadAnonymousCartItems: () => local,
   });
   const refresh = f.load();
   const updates = () => f.calls.filter(([key]) => key === "error");
@@ -668,6 +668,37 @@ for (const fault of ["lost", "leave", "unsent"]) {
     await next.load(fault === "unsent" ? "restore" : "discard", next.alert().retry);
     assert.equal(cart.account.get("oak"), fault === "unsent" ? 2 : undefined);
     assert.equal(cart.posts.length, fault === "unsent" ? 2 : 1);
+    assert.deepEqual(cart.readAnonymousCartItems(), []);
+    assert.equal(next.alert(), null);
+  });
+}
+
+for (const action of ["mount", "refresh", "restore", "discard"]) {
+  test("a failed second saved-cart read preserves review during " + action, async () => {
+    const cart = interruptedCart("unsent");
+    await cart.mount(true).load("restore");
+    const next = cart.mount();
+    if (action !== "mount") await next.load("restore");
+    const before = cart.readAnonymousCartItems();
+    const read = cart.storage.getItem;
+    let reads = 0;
+    cart.storage.getItem = () => {
+      if (++reads === 2) throw Error("Storage unavailable");
+      return read();
+    };
+    await next.load(action === "mount" ? "restore" : action,
+      action === "restore" || action === "discard" ? next.alert().retry : undefined);
+    cart.storage.getItem = read;
+    const warning = next.alert();
+    assert.ok(warning?.review);
+    assert.deepEqual(warning.retry, before);
+    assert.deepEqual(cart.readAnonymousCartItems(), before);
+    assert.deepEqual(cart.posts, ["oak"]);
+    assert.equal(cart.account.size, 0);
+    if (action !== "discard") assert.deepEqual(next.calls.filter(([k]) => k === "failed").at(-1), ["failed", null]);
+    await next.load(action === "discard" ? "discard" : "restore", warning.retry);
+    assert.deepEqual(cart.posts, action === "discard" ? ["oak"] : ["oak", "oak"]);
+    assert.equal(cart.account.get("oak"), action === "discard" ? undefined : 2);
     assert.deepEqual(cart.readAnonymousCartItems(), []);
     assert.equal(next.alert(), null);
   });
