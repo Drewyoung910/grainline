@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -4532,6 +4532,17 @@ describe("database grant inventory guardrails", () => {
       assert.deepEqual(inventory.functions.filter(name => name === toggle), [toggle]);
       const sql = source(retainedChoices);
       assert.deepEqual([...sql.matchAll(/^CREATE OR REPLACE FUNCTION public\.(\w+)\(/gmu)].map(m => m[1]), [toggle]);
+      assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
+    }
+    const mailCorrection =
+      "prisma/migrations/20261231114500_correct_direct_message_email_recipient_throttle/migration.sql";
+    if (existsSync(mailCorrection)) {
+      assert.ok(existsSync(retainedChoices), "paired mail correction follows retained choices");
+      const sql = source(mailCorrection);
+      assert.equal(createHash("sha256").update(sql).digest("hex"), "3713eb53e4ef8c2cc4e97f21fa6caca0b9490b6a126c12e3088820556bb21c5e");
+      const existing = ["grainline_conversation_enqueue_message_email", "grainline_email_service_ops_health"];
+      assert.deepEqual([...sql.matchAll(/^CREATE OR REPLACE FUNCTION public\.(\w+)\(/gmu)].map(m => m[1]), existing);
+      for (const fn of existing) assert.deepEqual(inventory.functions.filter(name => name === fn), [fn]);
       assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
     }
     const refundHistoryFunctions = [

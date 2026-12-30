@@ -8,12 +8,14 @@ const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "pr
 const current = listMigrationArtifacts(process.cwd(), { migrationRoot });
 const all = reviewedShippingSources(current);
 
-test("only the exact featured listing successor may follow the sealed shipping history", () => {
+test("only the exact featured listing and mail successors may follow the sealed shipping history", () => {
   assert.equal(all.length, 478);
   assert.throws(() => reviewedShippingSources(all));
   assert.throws(() => reviewedShippingSources([...current, current.at(-1)]));
   assert.throws(() => reviewedShippingSources(current.with(-1, current.at(-2)).with(-2, current.at(-1))));
-  for (const i of [0, 474, 475, 476, 477, 478]) {
+  assert.throws(() => reviewedShippingSources(current.slice(0, -1)));
+  assert.throws(() => reviewedShippingSources(current.with(-2, current.at(-3)).with(-3, current.at(-2))));
+  for (const i of [0, 474, 475, 476, 477, 478, 479]) {
     const file = current[i];
     const sql = file.sql + "\n";
     assert.throws(() => reviewedShippingSources(current.toSpliced(i, 1)));

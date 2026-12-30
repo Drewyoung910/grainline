@@ -126,6 +126,22 @@ export async function provePrivateMessageAttachments({ connectionString, databas
     assert.equal(await countMessages(),before+1);
   });
   await checked("image-only sends share the ordinary atomic optional-email outbox", async () => {
+    // Roll back first. A committed job can still throttle the recipient even if the conversation clock is reset.
+    const unsent=await upload(); const before=await countMessages();
+    let rolledBackId;
+    await assert.rejects(runtime(actor,async db=>{
+      const sent=(await db.query("SELECT * FROM public.grainline_message_attachment_send($1,$2,$3,'photo.jpg',NULL)",[actor,conversation,unsent.id])).rows[0];
+      rolledBackId=sent.messageId;
+      const queued=(await db.query("SELECT * FROM public.grainline_conversation_enqueue_message_email($1,$2,$3,$4,'New message','Open the conversation to read and reply')",[actor,sent.messageId,randomUUID(),`${recipient}@example.test`])).rows[0];
+      assert.equal(queued.created,true);
+      assert.ok(queued.jobId);
+      throw Error("synthetic post-enqueue transaction failure");
+    }),/synthetic post-enqueue/);
+    assert.equal(await countMessages(),before);
+    assert.equal((await database.query('SELECT status FROM public."DirectUpload" WHERE id=$1',[unsent.id])).rows[0].status,"VERIFIED");
+    assert.equal((await database.query('SELECT "lastMessageEmailSentAt" FROM public."Conversation" WHERE id=$1',[conversation])).rows[0].lastMessageEmailSentAt,null);
+    assert.deepEqual((await database.query('SELECT id FROM public."EmailOutbox" WHERE "dedupKey"=$1',[`new-message:${rolledBackId}`])).rows,[]);
+
     const fresh=await upload(); let sentId;
     await runtime(actor,async db=>{
       const sent=(await db.query("SELECT * FROM public.grainline_message_attachment_send($1,$2,$3,'photo.jpg',NULL)",[actor,conversation,fresh.id])).rows[0];
@@ -136,16 +152,6 @@ export async function provePrivateMessageAttachments({ connectionString, databas
     });
     const job=(await database.query('SELECT "templateName",lane,"userId" FROM public."EmailOutbox" WHERE "dedupKey"=$1',[`new-message:${sentId}`])).rows;
     assert.deepEqual(job,[{templateName:"new_message",lane:"OPTIONAL",userId:recipient}]);
-    const unsent=await upload(); const before=await countMessages();
-    await database.query('UPDATE public."Conversation" SET "lastMessageEmailSentAt"=NULL WHERE id=$1',[conversation]);
-    await assert.rejects(runtime(actor,async db=>{
-      const sent=(await db.query("SELECT * FROM public.grainline_message_attachment_send($1,$2,$3,'photo.jpg',NULL)",[actor,conversation,unsent.id])).rows[0];
-      await db.query("SELECT * FROM public.grainline_conversation_enqueue_message_email($1,$2,$3,$4,'New message','Open the conversation to read and reply')",[actor,sent.messageId,randomUUID(),`${recipient}@example.test`]);
-      throw Error("synthetic post-enqueue transaction failure");
-    }),/synthetic post-enqueue/);
-    assert.equal(await countMessages(),before);
-    assert.equal((await database.query('SELECT status FROM public."DirectUpload" WHERE id=$1',[unsent.id])).rows[0].status,"VERIFIED");
-    assert.equal((await database.query('SELECT "lastMessageEmailSentAt" FROM public."Conversation" WHERE id=$1',[conversation])).rows[0].lastMessageEmailSentAt,null);
   });
   await checked("private send and the real block operation honor both lock winner orders", async () => {
     for(const blockFirst of [false,true]) {

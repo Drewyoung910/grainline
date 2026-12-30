@@ -1,4 +1,4 @@
-import { featuredMigration, reviewedRefundSources, reviewedShippingSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
+import { featuredMigration, mailMigration, reviewedRefundSources, reviewedShippingSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
 import assert from "node:assert/strict";
 import { refundHistoryMigration, reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -361,20 +361,43 @@ async function proveFeaturedSuccessor(client, chain, featured) {
   await proveFeaturedSelection(client, { retainsUnavailable: true });
 }
 
+async function proveMailSuccessor(client, chain, mail) {
+  const prefix = async () => (await client.query(`
+    SELECT to_jsonb(m)::text AS receipt FROM public._prisma_migrations m WHERE migration_name <> $1 ORDER BY id
+  `, [mailMigration])).rows;
+  const receipts = async () => (await client.query(`
+    SELECT checksum, finished_at >= started_at AND rolled_back_at IS NULL AND logs IS NULL
+      AND applied_steps_count = 1 AS ok FROM public._prisma_migrations WHERE migration_name = $1
+  `, [mailMigration])).rows;
+  const prior = await prefix();
+  assert.equal(prior.length, 479);
+  assert.deepEqual(await receipts(), []);
+  const result = await applyFullMigrationChain({ ...chain, migrationRoot: mail.root });
+  assert.deepEqual(result.applied, [mailMigration]);
+  assert.deepEqual(result.roleConvergenceRetries, []);
+  assert.deepEqual(result.deviations, []);
+  assert.deepEqual(await receipts(), [{ checksum: mail.checksum, ok: true }]);
+  assert.deepEqual(await prefix(), prior);
+}
+
 // Both historical postflights and the email rollback require the original functions.
 // Stage the two reviewed successors separately after stock and seller-list privacy.
 function stageShopRemoval(root, directory) {
   const all = listMigrationArtifacts(root);
   const name = "20261230120000_correct_shop_update_removal";
   if (!all.some((entry) => entry.name === name)) {
-    assert.ok(!all.some((entry) => [refundHistoryMigration, ...shippingMigrations, featuredMigration].includes(entry.name)));
+    assert.ok(!all.some((entry) => [refundHistoryMigration, ...shippingMigrations, featuredMigration, mailMigration].includes(entry.name)));
     return;
   }
   const labels = stageLabelSuccessors(reviewedShippingSources(all), directory);
-  const { checksum, sql } = all.at(-1);
-  const featured = { root: join(directory, "featured"), checksum };
-  mkdirSync(join(featured.root, featuredMigration), { recursive: true });
-  writeFileSync(join(featured.root, featuredMigration, "migration.sql"), sql, { flag: "wx" });
+  const stage = ({ name, sql, checksum }, folder) => {
+    const root = join(directory, folder);
+    mkdirSync(join(root, name), { recursive: true });
+    writeFileSync(join(root, name, "migration.sql"), sql, { flag: "wx" });
+    return { root, checksum };
+  };
+  const featured = stage(all.at(-2), "featured");
+  const mail = stage(all.at(-1), "mail");
   const sources = reviewedShopSources(all);
   const refund = join(directory, "refund");
   assert.equal(sources.length, 475);
@@ -391,7 +414,7 @@ function stageShopRemoval(root, directory) {
     assert.equal(sha256(migration.sql), migration.checksum);
     writeFileSync(join(dir, "migration.sql"), migration.sql, { flag: "wx" });
   }
-  return { prior, tail, sources, labels, featured, refund, refundSource: labels.predecessors.at(-1) };
+  return { prior, tail, sources, labels, featured, mail, refund, refundSource: labels.predecessors.at(-1) };
 }
 
 async function proveShopRemoval(client, shop, chain, summary) {
@@ -1940,6 +1963,7 @@ test(
         assert.deepEqual(grants.rows, [{ n: 8, app: 5, staff: 1 }]);
         await proveLabelSuccessors(client, chain, shop.labels);
         await proveFeaturedSuccessor(client, chain, shop.featured);
+        await proveMailSuccessor(client, chain, shop.mail);
       }
     } finally {
       await client.end();
