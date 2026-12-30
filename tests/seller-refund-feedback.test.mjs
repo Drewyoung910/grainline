@@ -259,6 +259,38 @@ for (const [name, response] of [
   });
 }
 
+const declined = {
+  code: "LABEL_DECLINED", orderId: "order",
+  error: "The carrier declined this label. Check the order before requesting fresh rates.",
+};
+const configurationHold = {
+  code: "LABEL_PURCHASE_UNAVAILABLE", orderId: "order", error: "Label purchases are unavailable. Contact support.",
+};
+
+for (const [status, result] of [[502, declined], [503, configurationHold]]) {
+  test("an exact " + result.code + " explains the hold without allowing a second purchase", async t => {
+    const actions = sellerOrderActions();
+    const p = panel(t, {}, actions);
+    const picker = labelPicker(actions);
+    const quote = picker().buy();
+    p.requests[0].resolve(Response.json({ requiresRateSelection: true, rates: [rate] }, { status: 202 }));
+    await quote;
+    picker().choose();
+    const buy = picker().buy;
+    const purchase = buy();
+    p.requests[1].resolve(Response.json(result, { status }));
+    await purchase;
+    const { html } = picker();
+    assert.ok(html.includes(result.error));
+    assert.match(html, /Check order status/);
+    assert.doesNotMatch(html, /couldn’t confirm|Purchase label|Get label rates/);
+    assert.match(p.render(), /disabled/);
+    void buy();
+    void p.button("Confirm full refund")();
+    assert.equal(p.requests.length, 2);
+  });
+}
+
 const unavailable = {
   code: "LABEL_RATES_UNAVAILABLE", orderId: "order", error: "No current shipping label rates are available.",
 };
@@ -283,6 +315,11 @@ test("no rates before purchase leaves the draft tab open and all purchase attemp
 });
 
 for (const [scenario, response, selected] of [
+  ["decline while quoting", declined],
+  ["another order declined", { ...declined, orderId: "other" }, true],
+  ["contradictory decline", { ...declined, ok: true }, true],
+  ["unconfirmed release", { error: declined.error }, true],
+  ["unexpected service status", configurationHold, true],
   ["older server", { error: unavailable.error }],
   ["different order", { ...unavailable, orderId: "other" }],
   ["contradictory result", { ...unavailable, ok: true }],

@@ -1568,6 +1568,11 @@ test("manual shipment history stays visible when postage arrives late", async ()
     assert.match(seller, /MANUAL123/);
     assert.match(seller, /Do not use this label/);
     assert.doesNotMatch(seller, /LATE456|Download Label|Enter tracking manually|(?:Purchase [Ll]abel|Get label rates)/);
+    const held = (await detail("seller", { ...fixture, deauthorizedReviewHold: true })).html;
+    assert.match(held, /Staff must review payout and fulfillment/);
+    assert.match(held, /Do not use this label/);
+    assert.match(held, /MANUAL123/);
+    assert.doesNotMatch(held, /LATE456|Download Label|Enter tracking manually|Get label rates/);
     const buyer = (await detail("buyer", fixture)).html;
     assert.match(buyer, /MANUAL123/);
     assert.doesNotMatch(buyer, /LATE456|Do not use this label|Download Label/);

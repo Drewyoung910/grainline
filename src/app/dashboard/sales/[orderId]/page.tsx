@@ -362,16 +362,17 @@ export default async function SellerOrderDetailPage({
         currency={currency}
       />
 
-      {deauthorizedReviewHold ? (
+      {deauthorizedReviewHold && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE} Contact support before changing fulfillment.
         </div>
-      ) : order.labelAfterShipment ? (
+      )}
+      {order.labelAfterShipment ? (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           This label arrived after you entered tracking. Do not use this label.
           Contact support about the postage. Your original tracking is unchanged.
         </div>
-      ) : order.reviewNeeded && (
+      ) : !deauthorizedReviewHold && order.reviewNeeded && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {status === "PENDING" || status === "READY_FOR_PICKUP"
             ? suppressActiveFulfillment
