@@ -4500,6 +4500,18 @@ describe("database grant inventory guardrails", () => {
     const refundHistoryPrepared = existsSync(
       "prisma/migrations/20261230123000_prepare_order_refund_history_readers/migration.sql",
     );
+    const journalPrepared = existsSync(
+      "prisma/migrations/20261231100000_prepare_order_label_dispatch_journal/migration.sql",
+    );
+    const dispatchRoles = "PUBLIC, grainline_app_runtime, grainline_staff_read_runtime, grainline_account_deletion_runtime";
+    const dispatchRevokes = journalPrepared ? [
+      `REVOKE ALL ON public.db1_label_dispatch FROM ${dispatchRoles}`,
+      `REVOKE ALL ON FUNCTION public.db1_label_frozen() FROM ${dispatchRoles}`,
+    ] : [];
+    assert.deepEqual(
+      inventory.publicRevokes.filter((sql) => /db1_label_/.test(sql)).sort(),
+      dispatchRevokes.sort(),
+    );
     const refundHistoryFunctions = [
       "grainline_order_payment_buyer_refund_outcomes_v2",
       "grainline_order_payment_seller_refund_outcomes_v2",
@@ -5256,6 +5268,7 @@ describe("database grant inventory guardrails", () => {
         + (adminSellerTimelinePrepared ? 1 : 0)
         + (adminMarketplaceActivityPrepared ? 1 : 0)
         + (sellerListPrivacyPrepared ? 3 : 0) // one PUBLIC revoke per successor
+        + dispatchRevokes.length
         + (refundHistoryPrepared ? 8 : 0) // five app readers, one staff reader and two helpers
         + (orderItemQuoteRuntimeLockMigrationPresent ? 1 : 0)
         + (serviceReferenceLeastPrivilegeMigrationPresent ? 1 : 0)
@@ -5841,6 +5854,7 @@ describe("database grant inventory guardrails", () => {
           ? ["CommissionInterest", "CommissionRequest"]
           : []),
         "Conversation",
+        ...(journalPrepared ? ["db1_label_dispatch"] : []),
         "DirectUpload",
         "DirectUploadReference",
         ...(favoriteRlsActivationPresent ? [FAVORITE_TABLE] : []),
@@ -5924,6 +5938,7 @@ describe("database grant inventory guardrails", () => {
           ? ["CommissionInterest", "CommissionRequest"]
           : []),
         "Conversation",
+        ...(journalPrepared ? ["db1_label_dispatch"] : []),
         "DirectUpload",
         "DirectUploadReference",
         ...(favoriteRlsActivationPresent ? [FAVORITE_TABLE] : []),
@@ -6242,7 +6257,20 @@ describe("database grant inventory guardrails", () => {
     const isolateRefund = normalized.indexOf(`mv ${refundPath} ${heldRefund}`);
     assert.ok(isolateRefund >= 0 && isolateRefund < rebuild);
     assert.equal(workflow.slice(start, refundStep).split(heldRefund).length, 2);
-    const refundStepSource = workflow.slice(refundStep, end);
+    const shippingStep = workflow.indexOf("- name: Verify the reviewed shipping preparation after refund readers", refundStep);
+    assert.ok(refundStep < shippingStep && shippingStep < end);
+    const shipping = workflow.slice(shippingStep, end);
+    const holdLabels = normalized.indexOf('mv "prisma/migrations/$name" "$RUNNER_TEMP/order-label-final/$name"');
+    assert.ok(holdLabels >= 0 && holdLabels < rebuild);
+    const restoreLabel = shipping.indexOf('mv "$RUNNER_TEMP/order-label-final/$name" "prisma/migrations/$name"');
+    const pinLabel = shipping.indexOf("sha256sum --check -");
+    const deployLabel = shipping.indexOf("npx prisma migrate deploy");
+    const statusLabel = shipping.indexOf("npx prisma migrate status");
+    const auditLabel = shipping.indexOf("npm run audit:db-grants");
+    assert.ok(restoreLabel >= 0 && restoreLabel < pinLabel && pinLabel < deployLabel && deployLabel < statusLabel && statusLabel < auditLabel);
+    assert.equal(shipping.match(/npm run audit:db-grants/g)?.length, 1);
+    assert.match(shipping.slice(auditLabel), /--staff-read-stage=order-user-combined/);
+    const refundStepSource = workflow.slice(refundStep, shippingStep);
     const restoreRefund = refundStepSource.indexOf(`mv ${heldRefund} ${refundPath}`);
     const verifyRefund = refundStepSource.indexOf("8e4259365df668b2597974886aa917512867798790db047e58cf6144456e7dde");
     const deployRefund = refundStepSource.indexOf("npx prisma migrate deploy");
