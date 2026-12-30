@@ -169,6 +169,7 @@ export default function OnboardingWizard({
     : latestListing?.status === "DRAFT"
       ? `/dashboard/listings/${latestListing.id}/edit?setup=draft-package#package`
       : latestListing?.status === "ACTIVE" ? "/dashboard/listings?status=active&setup=packages" : null;
+  const packageGuidance = "Defaults in Shop settings apply only to blank package fields. To change a saved measurement, edit the listing.";
   const stripeReady = hasStripeAccount && chargesEnabled;
   const canComplete = stripeReady && listingCount > 0 && deliveryReady;
   const latestListingTitle = latestListing?.title?.trim() || "Your latest listing";
@@ -627,10 +628,12 @@ export default function OnboardingWizard({
                     ? reviewPackages
                       ? <>
                           For live rates, {needsLiveRateOrigin && "complete your ship-from address and "}
-                          check the packed weight and dimensions on each listing or set package defaults in Shop settings.
+                          check the packed weight and dimensions on each listing.
+                          {!hasListing && " You can set package defaults in Shop settings."}
                         </>
                       : "You can change shipping and pickup in Shop settings."
                     : "Choose a flat rate or local pickup. For live rates, add a ship-from address and the packed weight and dimensions in shop settings or on each piece."}
+                  {reviewPackages && hasListing && ` ${packageGuidance}`}
                 </p>
               </div>
 
@@ -937,9 +940,12 @@ export default function OnboardingWizard({
                     : "Choose a flat rate or pickup, or check your ship-from address and package details."}
                   {needsLiveRateOrigin && ". Complete your ship-from address for live rates."}
                   {reviewPackages && hasListing && packageHref && (
-                    <Link href={packageHref} prefetch={false} className="mt-1 block font-medium underline underline-offset-4">
-                      {listingCount === 1 && latestIsDraft ? "Check draft package" : "Check listing packages"}
-                    </Link>
+                    <>
+                      <span className="mt-1 block">{packageGuidance}</span>
+                      <Link href={packageHref} prefetch={false} className="mt-1 block font-medium underline underline-offset-4">
+                        {listingCount === 1 && latestIsDraft ? "Check draft package" : "Check listing packages"}
+                      </Link>
+                    </>
                   )}
                 </span>
                 <Link href="/dashboard/seller?section=shipping&from=setup" className="btn btn-secondary btn-sm shrink-0">

@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { usePathname } from "next/navigation";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { REPLY_EXIT_MESSAGE } from "@/lib/messageDraftNavigation";
 import ConversationRail from "@/components/ConversationRail";
 
 function isThreadPath(pathname: string): boolean {
@@ -16,6 +18,22 @@ export default function MessagesShell({ children }: { children: React.ReactNode 
   const isThread = isThreadPath(pathname);
   const previousPathRef = React.useRef(pathname);
   const threadRef = React.useRef<HTMLDivElement>(null);
+
+  const shellRef = React.useRef<HTMLDivElement>(null);
+
+  // Back and the rail ask through Link.onNavigate. Removing the attached
+  // listing keeps the same thread. Header links live outside this shell.
+  const handlesReplyLink = React.useCallback((anchor: HTMLAnchorElement, url: URL) =>
+    Boolean(shellRef.current?.contains(anchor)) &&
+    (url.pathname === "/messages" || isThreadPath(url.pathname)), []);
+
+  // Read the mounted composer at activation. Never copy or clear its draft.
+  useUnsavedChangesGuard({
+    enabled: isThread,
+    isDirty: () => Boolean(shellRef.current?.querySelector("[data-unsent-reply]")),
+    ignoreLink: handlesReplyLink,
+    message: REPLY_EXIT_MESSAGE,
+  });
 
   React.useLayoutEffect(() => {
     const cameFromInbox = previousPathRef.current === "/messages" && isThread;
@@ -40,7 +58,7 @@ export default function MessagesShell({ children }: { children: React.ReactNode 
   // the left stays mounted while threads change on the right.
   if (pathname.startsWith("/messages/new")) return <>{children}</>;
   return (
-    <div data-messages-app className="mx-auto w-full max-w-[1600px] overflow-x-clip lg:px-6 lg:py-5">
+    <div ref={shellRef} data-messages-app className="mx-auto w-full max-w-[1600px] overflow-x-clip lg:px-6 lg:py-5">
       <div className="lg:grid lg:h-[calc(100dvh-var(--site-header-offset)-2.5rem)] lg:min-h-[360px] lg:grid-cols-[minmax(260px,336px)_minmax(0,1fr)] lg:overflow-hidden">
         <ConversationRail />
         <div ref={threadRef} className="h-full min-h-0 min-w-0">{children}</div>

@@ -1,3 +1,4 @@
+import * as publicPaths from "../src/lib/publicPaths.ts";
 import assert from "node:assert/strict";
 import { receiptPage } from "./helpers/checkout-receipt-page.mjs";
 import { describe, it } from "node:test";
@@ -128,6 +129,25 @@ describe("Buyer checkout payment messages", () => {
     assert.equal(notice({ seller_refund_state: "RECORDED", seller_refund_amount_cents: 25 }, success), "Refund needs review");
     for (const bad of [{ review_needed: null }, { seller_refund_state: "other" }, { seller_refund_amount_cents: 500 }]) {
       assert.throws(() => notice(bad));
+    }
+  });
+
+  it("keeps the purchase title on the receipt and out of the listing URL", async () => {
+    for (const available of [true, false]) {
+      const order = row();
+      const item = order.items[0];
+      item.listingLinkAvailable = available;
+      item.listingSnapshot.title = "Original custom desk for Pat";
+      const reader = receiptPage({ $queryRaw: async sql =>
+        sql.text.includes("grainline_order_buyer_receipts_by_sessions") ? [order] : [] });
+      const html = await reader.render("buyer-a", ["cs_first"], 675);
+      assert.ok(html.includes(item.listingSnapshot.title));
+      const links = [...html.matchAll(/<a\b[^>]*href="(\/listing\/[^"]+)"[^>]*>/g)];
+      assert.equal(links.length, available ? 1 : 0);
+      if (available) {
+        assert.equal(links[0][1], publicPaths.publicListingPath(item.listingId));
+        assert.match(links[0][0], /referrerpolicy="no-referrer"/i);
+      }
     }
   });
 

@@ -8,10 +8,11 @@ const jsx = { jsx: (type, props) => ({ type, props }) };
 
 test("commission sign-in is a choice after a 401, with the failed draft still available", async t => {
   const slots = [], pushes = [], submissions = [], posted = [], dirty = [];
-  let cursor, status = 401;
+  let cursor, unexpected, status = 401;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(url, "/api/commission");
     submissions.push(JSON.parse(options.body));
+    if (unexpected) return unexpected;
     return Response.json(status === 200 ? { id: "cmexample123456789" } : { error: "Refused" }, { status });
   });
   const Form = loadWithStubs("src/components/CommissionRequestForm.tsx", {
@@ -58,11 +59,32 @@ test("commission sign-in is a choice after a 401, with the failed draft still av
   status = 400;
   await submit();
   assert.equal(render().some(n => n.type === "a"), false);
+  for (const response of [
+    Response.json({}),
+    Response.json({ id: "brief", error: "Refused" }),
+    Response.json({ id: 42 }),
+    Response.json({ id: "not an id" }),
+    Response.json({ id: "brief" }, { status: 202 }),
+    new Response(null, { status: 204 }),
+    new Response(null, { status: 409 }),
+    new Response(null, { status: 503 }),
+    new Response("<html>Sign in</html>"),
+    Object.defineProperty(Response.json({ id: "brief" }), "redirected", { value: true }),
+  ]) {
+    unexpected = response;
+    await submit();
+    assert.deepEqual(posted, []);
+    assert.match(render().find(n => n.props.role === "alert").props.children, /couldn’t confirm/i);
+    assert.deepEqual(submissions.at(-1), submissions[0]);
+    assert.equal(field("title").value, title);
+    assert.equal(dirty.at(-1), true);
+  }
+  unexpected = undefined;
   status = 200;
   await submit();
   assert.deepEqual(posted, [true]);
-  assert.deepEqual(submissions[2], submissions[0]);
-  assert.deepEqual(submissions[2].referenceImageUrls, ["https://example.test/photo.jpg"]);
+  assert.deepEqual(submissions.at(-1), submissions[0]);
+  assert.deepEqual(submissions.at(-1).referenceImageUrls, ["https://example.test/photo.jpg"]);
 });
 
 test("commission visibility is clear before posting with either local location source", () => {

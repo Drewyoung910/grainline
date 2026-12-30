@@ -47,6 +47,7 @@ export function useUnsavedChangesGuard({
   isDirty,
   message,
   ignoreLinksInside,
+  ignoreLink,
   onDiscard,
 }: {
   enabled?: boolean;
@@ -54,6 +55,8 @@ export function useUnsavedChangesGuard({
   message: string;
   /** Links inside this element (the form's own) never prompt. */
   ignoreLinksInside?: RefObject<Element | null>;
+  /** Skip same-tab links handled by the page itself. */
+  ignoreLink?: (anchor: HTMLAnchorElement, url: URL) => boolean;
   /** Called when the user chooses to leave, so the form stops counting as dirty. */
   onDiscard?: () => void;
 }) {
@@ -132,6 +135,7 @@ export function useUnsavedChangesGuard({
       const url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return;
       if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      if (ignoreLink?.(anchor, url)) return;
       if (!window.confirm(messageRef.current)) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -182,7 +186,7 @@ export function useUnsavedChangesGuard({
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("popstate", onPopState);
     };
-  }, [enabled, ignoreLinksInside, armHistoryGuard]);
+  }, [enabled, ignoreLinksInside, ignoreLink, armHistoryGuard]);
 
   return { armHistoryGuard, disarmHistoryGuard, releaseHistoryGuard };
 }

@@ -116,7 +116,8 @@ test("plain preview only, local replacement and account reset discard earlier re
     "@/lib/listingCsvPreview": csv,
     "@/lib/localAccountState": { LOCAL_ACCOUNT_STATE_CLEARED_EVENT: "switch" },
   }).default;
-  const render = () => { cursor = 0; return panel(); };
+  let onUseRowAction;
+  const render = () => { cursor = 0; return panel({ onUseRowAction }); };
   const children = node => Array.isArray(node) ? node.flatMap(children)
     : node?.props ? [node, ...children(node.props.children)] : [];
   const find = (type, label) => children(render()).find(n => n.type === type && [n.props.type, n.props.children].includes(label)).props;
@@ -145,6 +146,32 @@ test("plain preview only, local replacement and account reset discard earlier re
     await Promise.resolve();
     assert.match(html(), /2 checked.*1 with errors.*&lt;b&gt;Tray&lt;\/b&gt;.*=2\+2/);
     assert.doesNotMatch(html(), /<b>|old&lt;|<form|type="submit"/);
+    assert.doesNotMatch(html(), /Use line/);
+    const selected = [];
+    onUseRowAction = (text, line) => selected.push({ text, line });
+    const button = () => children(render()).find(n => n.type === "button" && n.props.children?.[0] === "Use line ").props;
+    await submit(sample);
+    assert.match(html(), /Use line 3/);
+    assert.doesNotMatch(html(), /Use line 2/);
+    const previous = button();
+    assert.equal(previous.type, "button");
+    await submit(sample.replace("=2+2,10", "杯,.5"));
+    previous.onClick();
+    assert.equal(selected.length, 0, "a previous file cannot select the same line in its replacement");
+    const fresh = button();
+    fresh.onClick();
+    assert.deepEqual(selected, [{
+      line: 3, text: { title: "杯", price: ".5", description: "One", materials: "", metaDescription: "" },
+    }]);
+    find("button", "Clear preview").onClick();
+    fresh.onClick();
+    await submit(sample);
+    const switched = button();
+    events.dispatchEvent(new Event("switch"));
+    switched.onClick();
+    assert.equal(selected.length, 1);
+    onUseRowAction = undefined;
+    await submit(sample);
     find("input", "checkbox").onChange({ currentTarget: { checked: true } });
     assert.doesNotMatch(html(), /=2\+2/);
     const repeated = Array.from({ length: 11 }, (_, i) =>

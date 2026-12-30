@@ -1,3 +1,4 @@
+import * as publicPaths from "../src/lib/publicPaths.ts";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -147,7 +148,8 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     "@/lib/sellerFacingUser": sellerFacing, "@/lib/money": money,
     "@/lib/deliveryEstimate": estimateModule,
     "@/lib/publicPaths": { publicListingPath: (id, ...extra) => {
-      if (kind === "buyer") assert.deepEqual(extra, []);
+      if (kind !== "buyer") return publicPaths.publicListingPath(id, ...extra);
+      assert.deepEqual(extra, []);
       return `/listing/${id}`;
     } },
     "@/components/LocalDate": { default: LocalDate },
@@ -254,7 +256,9 @@ for (const kind of ["buyer", "seller"]) {
       const row = rows[i];
       assert.ok(row.includes(snapshot.title) && row.includes(option));
       assert.ok(row.includes("$17.42 × " + quantity) && row.includes(">" + amount + "</div>"));
-      assert.equal(row.match(/href="([^"]+)"/)?.[1], listingLinkAvailable ? "/listing/" + listingId : undefined);
+      const path = kind === "seller" ? publicPaths.publicListingPath(listingId) : "/listing/" + listingId;
+      assert.equal(row.match(/href="([^"]+)"/)?.[1], listingLinkAvailable ? path : undefined);
+      if (listingLinkAvailable) assert.match(row, /<a\b[^>]*referrerpolicy="no-referrer"/i);
       assert.match(row, /<div class="[^"]*\bwrap-anywhere\b[^"]*">\s*<(?:a|span)\b/);
       assert.doesNotMatch(row, /\btruncate\b/);
       if (kind === "seller") {

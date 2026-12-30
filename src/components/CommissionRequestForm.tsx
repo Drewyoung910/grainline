@@ -60,6 +60,7 @@ export default function CommissionRequestForm({
     onSubmittingChange?.(true);
     setSubmitting(true);
     setError(null);
+    const unconfirmed = "We couldn’t confirm your post. Check your commission requests before posting again.";
     try {
       const res = await fetch("/api/commission", {
         method: "POST",
@@ -78,6 +79,10 @@ export default function CommissionRequestForm({
             : {}),
         }),
       });
+      if (res.redirected) {
+        setError(unconfirmed);
+        return;
+      }
       if (res.status === 401) {
         // A link gives the buyer time to copy the draft and lets the page or
         // dialog ask before discarding it. Never send draft fields to sign-in.
@@ -91,14 +96,24 @@ export default function CommissionRequestForm({
         );
         return;
       }
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error ?? "Failed to submit");
+      const data = await res.json().catch(() => null) as { id?: unknown; error?: unknown } | null;
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 409) {
+        setError(typeof data?.error === "string" && data.error ? data.error : "Failed to submit");
+        return;
+      }
+      // The create route returns just the ID. Keep the draft until that receipt arrives.
+      if (
+        res.status !== 200
+        || typeof data?.id !== "string"
+        || !/^[A-Za-z0-9._:-]{1,191}$/u.test(data.id)
+        || Object.keys(data).length !== 1
+      ) {
+        setError(unconfirmed);
         return;
       }
       onPosted();
     } catch {
-      setError("Something went wrong. Please try again.");
+      setError(unconfirmed);
     } finally {
       onSubmittingChange?.(false);
       setSubmitting(false);

@@ -63,12 +63,13 @@ function ReceiptLines({
               )}
               <div className="wrap-anywhere">
                 {item.listingLinkAvailable ? (
-                  <Link
-                    href={publicListingPath(item.listingId, item.snapshot.title)}
-                    className="block text-sm font-medium hover:underline"
+                  <a
+                    href={publicListingPath(item.listingId)}
+                    referrerPolicy="no-referrer"
+                    className="block text-sm font-medium underline underline-offset-2"
                   >
                     {item.snapshot.title}
-                  </Link>
+                  </a>
                 ) : (
                   <div className="text-sm font-medium">{item.snapshot.title}</div>
                 )}

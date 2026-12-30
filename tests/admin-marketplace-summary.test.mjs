@@ -1136,6 +1136,36 @@ test("report never rounds a nonzero group to zero or a partial one to 100 percen
   assert.equal(calls.filter(value => value === "staff").length, 1);
 });
 
+test("first sales follow the same shops through day 60 and mark when half had a sale", async t => {
+  const { rows, read } = fixture(t);
+  Object.assign(rows[9], { shops_started: 32, paid_in_30_days: 12, first_paid_days_30_to_60: 10 });
+  Object.assign(rows[10], { shops_started: 40, paid_in_30_days: 20, first_paid_days_30_to_60: 10 });
+  Object.assign(rows[11], { shops_started: 43, paid_in_30_days: 11, first_paid_days_30_to_60: 10 });
+  const { html } = await render({ read });
+  const [second, first, below] = html.split("First sales within 60 days")[1].split("</dl>")[0].split("</div>");
+  assert.match(second, /Reached 50% during days 30–59/);
+  assert.match(second, /All shops by day 30.*12 of 32 \(37\.5%\)/);
+  assert.match(second, /All shops by day 60.*22 of 32 \(68\.8%\).*10 still waiting at day 60/);
+  assert.match(second, /Of those still waiting at day 30.*10 of 20 \(50%\)/);
+  assert.match(first, /Reached 50% before day 30.*20 of 40 \(50%\)/);
+  assert.match(below, /Below 50% at day 60.*21 of 43 .*22 still waiting at day 60/);
+});
+
+test("first sales never round a near-half cohort to exactly half", async t => {
+  const { rows, read } = fixture(t);
+  for (const [i, paid] of [990, 1000, 1001].entries()) {
+    Object.assign(rows[9 + i], { shops_started: 2001, paid_in_30_days: paid, first_paid_days_30_to_60: 10 });
+  }
+  const { html } = await render({ read });
+  const [month, later] = html.split("First sales within 60 days");
+  const [below, second, first] = later.split("</dl>")[0].split("</div>");
+  assert.match(below, /Below 50% at day 60.*1,000 of 2,001 \(just under 50%\)/);
+  assert.match(second, /Reached 50% during days 30–59.*1,000 of 2,001 \(just under 50%\)/);
+  assert.match(first, /Reached 50% before day 30.*1,001 of 2,001 \(just over 50%\)/);
+  assert.match(month, /1,000 \(just under 50%\)/);
+  assert.match(month, /1,001 \(just over 50%\)/);
+});
+
 test("an undisclosed later group cannot reveal a cumulative result for that week", async t => {
   const { rows, read } = fixture(t);
   Object.assign(rows[9], { shops_started: 100, paid_in_30_days: 40, first_paid_days_30_to_60: 15 });
@@ -1145,6 +1175,10 @@ test("an undisclosed later group cannot reveal a cumulative result for that week
   assert.match(html, /55 of 100 \(55%\)/);
   assert.match(html, /26 \(29\.9%\)/);
   assert.doesNotMatch(html, /of 87|of 61/);
+  const later = html.split("First sales within 60 days")[1].split("</dl>")[0];
+  assert.equal(later.match(/still waiting at day 60/g)?.length, 1);
+  assert.equal(later.match(/Reached 50%|Below 50%/g)?.length, 1);
+  assert.doesNotMatch(later, /29\.9%/);
 });
 
 test("support deadline counts require staff access and degrade independently without reading rows", async () => {
@@ -1498,7 +1532,7 @@ test("Stripe status distinguishes failed checks, missing coverage and disabled c
   assert.doesNotMatch(await show({ start: 0, unusable: 1 }), /disabled locally/);
   const html = await show({ start: 0, counts: { scanned: 5, refreshed: 3, disabled: 1, failed: 2, skippedUnsupported: 0, changed: 1 } });
   assert.match(html, /00:17 UTC/);
-  assert.match(html, /verified for 3 of 5/);
+  assert.match(html, /verified for 3 of 5 scanned connections \(60%\)/);
   assert.match(html, /charges enabled locally<[^>]+><[^>]+>2</);
   assert.match(html, /changed in either direction for 1/);
   const idle = await show({ start: 0, counts: { scanned: 0, refreshed: 0, disabled: 0, failed: 0, skippedUnsupported: 0, changed: 0 } });
@@ -1525,12 +1559,19 @@ test("a completed shop check with no connections differs from a scan that verifi
   const idle = { scanned: 0, refreshed: 0, disabled: 0, failed: 0, skippedUnsupported: 0, changed: 0 };
   const empty = await show(idle);
   assert.match(empty, /scanned no connections/);
-  assert.doesNotMatch(empty, /0 of 0|charges disabled locally|unavailable/);
+  assert.doesNotMatch(empty, /0 of 0|charges disabled locally|unavailable|%/);
   const failed = await show({ ...idle, scanned: 2, failed: 1, skippedUnsupported: 1 });
-  assert.match(failed, /Charge status verified for 0 of 2 scanned connections/);
+  assert.match(failed, /Charge status verified for 0 of 2 scanned connections \(0%\)/);
   assert.match(failed, /remain unverified/);
   assert.doesNotMatch(failed, /scanned no connections/);
-  assert.match(await show({ ...idle, scanned: 2 }), /Payment status counts unavailable/);
+  const partial = await show({ ...idle, scanned: 7, refreshed: 4, disabled: 2, changed: 2, failed: 1, skippedUnsupported: 2 });
+  assert.match(partial, /Charge status verified for 4 of 7 scanned connections \(57\.1%\)/);
+  assert.match(partial, /Changed and disabled counts can overlap/);
+  const almost = await show({ ...idle, scanned: 10000, refreshed: 9999, failed: 1 });
+  assert.match(almost, /9,999 of 10,000 scanned connections \(over 99\.9%\)/);
+  const invalid = await show({ ...idle, scanned: 2 });
+  assert.match(invalid, /Payment status counts unavailable/);
+  assert.doesNotMatch(invalid, /verified for|%/);
 });
 
 test("cached marketplace totals keep their measurement time and flag older readings", async t => {
