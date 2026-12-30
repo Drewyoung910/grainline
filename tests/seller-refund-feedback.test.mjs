@@ -374,3 +374,30 @@ for (const [scenario, response, selected] of [
     assert.equal(p.requests.length, selected ? 2 : 1);
   });
 }
+
+test("prior label review and lost replies point to support without unlocking the picker", async t => {
+  for (const lost of [false, true]) {
+    const actions = sellerOrderActions();
+    const p = panel(t, {}, actions);
+    const picker = labelPicker(actions);
+    const quote = picker().buy();
+    p.requests[0].resolve(Response.json({ requiresRateSelection: true, rates: [rate] }, { status: 202 }));
+    await quote;
+    picker().choose();
+    const buy = picker().buy;
+    const request = buy();
+    if (lost) p.requests[1].reject(new Error("Reply lost"));
+    else p.requests[1].resolve(Response.json({
+      code: "LABEL_PURCHASE_UNCONFIRMED", error: "Don’t buy another label.",
+    }, { status: 409 }));
+    await request;
+    const { html } = picker();
+    assert.match(html, /don’t buy another label/i);
+    assert.match(html, /href="\/support" target="_blank" rel="noopener noreferrer"/);
+    assert.match(html, /Check order status/);
+    assert.equal(picker().buy, undefined);
+    assert.match(p.render(), /disabled/);
+    void buy();
+    assert.equal(p.requests.length, 2);
+  }
+});

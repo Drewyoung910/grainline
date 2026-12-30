@@ -25,7 +25,10 @@ const defaultNotificationIcon: NotificationIcon = {
   color: "text-neutral-500",
 };
 
-const notificationIcons: Record<NotificationType, NotificationIcon> = {
+// A new bell event can arrive before the local Prisma client knows its type.
+export type NotificationDisplayType = NotificationType | "REVIEW_REPLY";
+
+const notificationIcons: Record<NotificationDisplayType, NotificationIcon> = {
   NEW_MESSAGE: { Icon: MessageCircle, color: "text-blue-600" },
   NEW_ORDER: { Icon: Package, color: "text-green-600" },
   ORDER_SHIPPED: { Icon: Package, color: "text-green-600" },
@@ -42,6 +45,7 @@ const notificationIcons: Record<NotificationType, NotificationIcon> = {
   VERIFICATION_REJECTED: { Icon: XCircle, color: "text-red-500" },
   BACK_IN_STOCK: { Icon: Bell, color: "text-neutral-500" },
   NEW_REVIEW: { Icon: Star, color: "text-amber-500" },
+  REVIEW_REPLY: { Icon: Star, color: "text-amber-500" },
   LOW_STOCK: { Icon: Bell, color: "text-neutral-500" },
   NEW_FAVORITE: { Icon: Heart, color: "text-red-500" },
   NEW_BLOG_COMMENT: { Icon: BookOpen, color: "text-neutral-500" },
@@ -59,7 +63,7 @@ const notificationIcons: Record<NotificationType, NotificationIcon> = {
   PAYOUT_FAILED: { Icon: XCircle, color: "text-red-500" },
 };
 
-export function notificationIcon(type: NotificationType): NotificationIcon {
+export function notificationIcon(type: NotificationDisplayType): NotificationIcon {
   // Keep the display resilient if a newer API enum reaches an older client.
   return notificationIcons[type] ?? defaultNotificationIcon;
 }

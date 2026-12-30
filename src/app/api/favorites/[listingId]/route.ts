@@ -1,3 +1,4 @@
+import { RENDERED_ACCOUNT_HEADER, renderedAccountIsCurrent } from "@/lib/renderedAccountPrecondition";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import { rateLimitResponse, safeRateLimit, saveRatelimit } from "@/lib/ratelimit";
@@ -20,6 +21,12 @@ export async function DELETE(req: Request, ctx: { params: Promise<Params> }) {
 
   const { userId } = await auth();
   if (!userId) return privateJson({ error: "Unauthorized" }, { status: 401 });
+
+  // The Saved page supplies its rendered account. Public hearts and older
+  // clients may not have a viewer, but a supplied value must match.
+  if (req.headers.has(RENDERED_ACCOUNT_HEADER) && !renderedAccountIsCurrent(req, userId)) {
+    return privateJson({ error: "Your account changed. Reload your saved pieces." }, { status: HTTP_STATUS.CONFLICT });
+  }
 
   const { success: rlOk, reset } = await safeRateLimit(saveRatelimit, userId);
   if (!rlOk) return privateResponse(rateLimitResponse(reset, "Too many save actions."));

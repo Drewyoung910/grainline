@@ -3,6 +3,7 @@ import * as crypto from "node:crypto";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ListingStatus } from "@prisma/client";
+import * as listingEdit from "../src/lib/listingEditState.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import * as delivery from "../src/lib/sellerDeliveryReadiness.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -39,10 +40,16 @@ async function formHint(listing, params = {}) {
     "@prisma/client": { ListingStatus },
     "node:crypto": crypto,
     "@/lib/sanitize": sanitize,
-    "@/lib/ensureSeller": { ensureSeller: async () => ({ seller: { id: "shop", userId: "owner", chargesEnabled: true } }) },
+    "@/lib/ensureSeller": {
+      ensureSeller: async () => ({ seller: { id: "shop", userId: "owner", chargesEnabled: true } }),
+      existingSellerForEdit: async () => ({ id: "shop", userId: "owner", chargesEnabled: true }),
+    },
+    "@/lib/listingEditState": listingEdit,
     "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: "owner" }) },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop", chargesEnabled: true }) },
-    "@/lib/listingOwnerAccess": { listingOwnerEditor: async () => listing },
+    "@/lib/listingOwnerAccess": { listingOwnerEditor: async () => listing ?? {
+      ...item, archivedAt: null, reservedForUserId: null, customOrderConversationId: null,
+    } },
     "@/components/ListingDeliveryHint": { __esModule: true, default: Marker },
   }).default;
   return findHint(await page({ params: Promise.resolve({ id: "chair" }), searchParams: Promise.resolve(params) }));
@@ -90,6 +97,32 @@ test("new listings advise a maker with no usable delivery method before the buye
   assert.match(await hintFor(address), /weight, length, width, and height/);
   assert.equal(await hintFor({ ...address, defaultPkgWeightGrams: 100,
     defaultPkgLengthCm: 20, defaultPkgWidthCm: 12, defaultPkgHeightCm: 7 }), "");
+});
+
+test("new and copied pieces with usable defaults need only the missing shipping origin for live rates", async () => {
+  const shop = { ...address, shipFromCity: null, freeShippingOverCents: 1,
+    defaultPkgLengthCm: 40, defaultPkgWidthCm: 25, defaultPkgHeightCm: 10, defaultPkgWeightGrams: 500 };
+  const blank = { ...item, packagedLengthCm: null, packagedWidthCm: null, packagedHeightCm: null, packagedWeightGrams: null };
+  const fixed = { ...shop, shipFromCity: "Sample" };
+  assert.deepEqual(await rates(shop, blank), []);
+  assert.ok((await rates(fixed, blank)).length);
+  for (const params of [{}, { copyText: item.id, fromShop: item.sellerId }]) {
+    let href;
+    const message = await hintFor(shop, undefined, params, link => { href = link.href; });
+    assert.match(message, /shop defaults.*all four measurements/i);
+    assert.match(message, /complete your ship-from address/i);
+    assert.doesNotMatch(message, /saved package|enter the packed|and packed measurements/i);
+    assert.equal(href, "/dashboard/seller?section=shipping#ship-from");
+    assert.equal(await hintFor(fixed, undefined, params), "");
+    for (const fallback of [{ allowLocalPickup: true }, { shippingFlatRateCents: 0 }, { shippingFlatRateCents: 900 }]) {
+      assert.equal(await hintFor({ ...shop, ...fallback }, undefined, params), "");
+    }
+    for (const defaultPkgHeightCm of [null, 1001]) {
+      const hint = await hintFor({ ...shop, defaultPkgHeightCm }, undefined, params);
+      assert.match(hint, /packed height/);
+      assert.doesNotMatch(hint, /all four measurements|width|length|weight/);
+    }
+  }
 });
 
 test("calculate each missing measurement from this piece and the corresponding shop default", async () => {
@@ -264,6 +297,31 @@ test("a missing ship-from address does not hide the saved package fields that ne
   for (const fallback of [{ allowLocalPickup: true }, { shippingFlatRateCents: 0 }]) {
     assert.equal(await hintFor({ ...shop, ...fallback }, piece), "");
   }
+});
+
+test("a package review reopened after switching to pickup still explains what live rates need", async () => {
+  const shop = { ...address, allowLocalPickup: true, shippingFlatRateCents: null, shipFromCity: null };
+  const listing = { ...item, packagedHeightCm: null };
+  const fixedOrigin = { ...shop, shipFromCity: "Sample" };
+  const withHeight = { ...fixedOrigin, defaultPkgHeightCm: 10 };
+  for (const seller of [shop, fixedOrigin]) {
+    assert.deepEqual((await rates(seller, listing)).map(rate => rate.objectId), ["pickup"]);
+  }
+  assert.ok((await rates(withHeight, listing)).some(rate => rate.objectId !== "pickup"));
+  assert.equal(await hintFor(shop, listing), "");
+  for (const [piece, params] of [
+    [listing, { setup: "packages", packagePage: "2" }],
+    [{ ...listing, status: "DRAFT" }, { setup: "draft-package" }],
+  ]) {
+    let href;
+    const message = await hintFor(shop, piece, params, link => { href = link.href; });
+    assert.match(message, /offers pickup.*ship-from address.*packed height/);
+    assert.doesNotMatch(message, /amber-|weight|width|length/);
+    assert.equal(href, "/dashboard/seller?section=shipping&from=listing#ship-from");
+  }
+  const complete = await hintFor({ ...shop, defaultPkgHeightCm: 10 }, listing, { setup: "packages" });
+  assert.match(complete, /offers pickup.*ship-from address/);
+  assert.doesNotMatch(complete, /packed height|amber-/);
 });
 
 test("saved package links focus the missing address without sending draft or listing data", async () => {

@@ -350,3 +350,26 @@ test("no new rate, an expired explicit choice and an active claim never buy the 
   assert.equal(held.state.claims, 0);
   for (const subject of [empty, stale, held]) assert.deepEqual(subject.state.transactions, []);
 });
+
+test("prior label claims give purchase-safe instructions without a new carrier request", async () => {
+  for (const reason of ["label_claim_active", "stale_claim", "state_changed", "label_purchased"]) {
+    const preflight = fixture({ preflight: reason });
+    const racing = fixture({ claim: { outcome: "conflict", reason } });
+    for (const subject of [preflight, racing]) {
+      const response = await subject.post({ rateObjectId: "rate" });
+      assert.equal(response.status, 409);
+      const { code, error } = await response.json();
+      assert.doesNotMatch(error, /try again|retrying|already being reconciled/i);
+      if (reason === "state_changed") assert.match(error, /contact support first/);
+      else if (reason === "label_purchased") assert.match(error, /already purchased.*don’t buy another/);
+      else {
+        assert.equal(code, "LABEL_PURCHASE_UNCONFIRMED");
+        assert.match(error, /don’t buy another label.*“Order”.*full order ID/);
+      }
+      assert.deepEqual(subject.state.transactions, []);
+      assert.deepEqual(subject.state.records, []);
+      assert.equal(subject.state.quotes, 0);
+      assert.equal(subject.state.claims, subject === preflight ? 0 : 1);
+    }
+  }
+});

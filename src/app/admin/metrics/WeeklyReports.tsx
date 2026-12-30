@@ -830,11 +830,16 @@ export function CommissionInterest({ rows, asOf }: { rows: Week[]; asOf: number 
 
 export function RepeatActivity({ rows, buyers = false }: { rows: Week[]; buyers?: boolean }) {
   const id = buyers ? "buyer-purchases" : "shop-sales";
-  const snapshot = rows.find(row => buyers ? row.buyer_purchases : row.shop_sales);
-  const end = snapshot ? Date.parse(snapshot.week_start) + 7 * 86400000 : 0;
-  const period = (n: number) => date.formatRange(end - n * 28 * 86400000, end - ((n - 1) * 28 + 1) * 86400000);
+  // The reader validates 12 descending weeks. Find the last complete block
+  // on its UTC calendar even when neither outcome can be disclosed.
+  const day = 86400000;
+  const anchor = Date.UTC(1970, 0, 5);
+  const lastWeek = rows.find(row => (Date.parse(row.week_start) + 7 * day - anchor) % (28 * day) === 0);
+  const end = lastWeek ? Date.parse(lastWeek.week_start) + 7 * day : 0;
+  const snapshot = buyers ? lastWeek?.buyer_purchases : lastWeek?.shop_sales;
+  const period = (n: number) => date.formatRange(end - n * 28 * day, end - ((n - 1) * 28 + 1) * day);
   const result = (segment: "continued" | "returned") => {
-    const pair = buyers ? snapshot?.buyer_purchases?.[segment] : snapshot?.shop_sales?.[segment];
+    const pair = snapshot?.[segment];
     if (!pair) return "Withheld";
     const active = "bought" in pair ? pair.bought : pair.sold;
     return (
@@ -847,7 +852,7 @@ export function RepeatActivity({ rows, buyers = false }: { rows: Week[]; buyers?
       </>
     );
   };
-  const baseline = buyers ? "Of buyers who purchased" : "Of shops that sold";
+  const baseline = buyers ? "Buyers who purchased" : "Shops that sold";
   return (
     <section aria-labelledby={id}>
       <h2 id={id} data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">
@@ -855,6 +860,7 @@ export function RepeatActivity({ rows, buyers = false }: { rows: Week[]; buyers?
       </h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Compare paid orders across three complete four-week periods in UTC.{" "}
+        {lastWeek && <>The next period closes {date.format(end + 28 * day)} UTC.{" "}</>}
         {buyers
           ? "Count each buyer account once across all shops. Purchases on opposite sides of a period boundary can be minutes apart."
           : "Count each shop once. A shop without a qualifying sale may still be open and taking orders."}
@@ -864,16 +870,21 @@ export function RepeatActivity({ rows, buyers = false }: { rows: Week[]; buyers?
           <h3 className="mt-4 text-base font-semibold">{buyers ? "Purchased" : "Sold"} during {period(1)}</h3>
           <dl className="mt-2 divide-y divide-neutral-200 rounded-2xl bg-white px-4 text-sm tabular-nums">
             <div className="flex flex-wrap items-baseline justify-between gap-2 py-4">
-              <dt>{baseline} in the preceding period ({period(2)})</dt>
+              <dt><strong>Continued</strong><span className="block">{baseline} in {period(2)}</span></dt>
               <dd className="font-semibold">{result("continued")}</dd>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-2 py-4">
-              <dt>{baseline} during {period(3)} but had no qualifying order in the following four weeks</dt>
+              <dt><strong>After a gap</strong><span className="block">{baseline} in {period(3)} but had no qualifying order in {period(2)}</span></dt>
               <dd className="font-semibold">{result("returned")}</dd>
             </div>
           </dl>
         </>
-      ) : <p className="mt-3 text-sm">No groups meet the reporting requirements yet.</p>}
+      ) : (
+        <p className="mt-3 text-sm">
+          No groups meet the reporting requirements yet.
+          {lastWeek && <> The latest period covers {period(1)} UTC.</>}
+        </p>
+      )}
       <p className="mt-2 max-w-3xl text-sm text-neutral-600">
         Each outcome needs at least 10 distinct buyers and 10 shops in the qualifying periods.
         Refunded orders count. Missing or anonymized records can change the results.

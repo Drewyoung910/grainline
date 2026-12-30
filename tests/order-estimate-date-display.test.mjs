@@ -298,7 +298,16 @@ test("maker packing preserves internal spacing in recorded monograms beside each
     listingSnapshot: { title: "Tray", sellerName: "Hidden maker", imageUrls: [], tags: [], priceCents: 1742 },
     selectedVariants: [{ groupName: "Monogram", optionLabel, priceAdjustCents: 0 }],
   })));
-  const { packing } = await detail("seller", packingOrder({ items }));
+  const { html, packing } = await detail("seller", packingOrder({ items }));
+  // The order rows above Preview packing checklist must preserve the same spacing as the sheet.
+  const lines = [...html.matchAll(/<li\b.*?<\/li>/gs)].map(match => match[0])
+    .filter(line => line.includes("Monogram:"));
+  assert.equal(lines.length, 2);
+  for (const [index, label] of ["A B", "A   B"].entries()) {
+    assert.match(lines[index], /<p class="[^"]*\bwhitespace-pre-wrap\b[^"]*">Monogram:/);
+    assert.ok(lines[index].includes("Monogram: " + label + "</p>"));
+    assert.ok(lines[index].includes("× " + (2 - index)));
+  }
   const Checklist = loadWithStubs(source("src/components/MakerPackingChecklist.tsx"), {
     react: { ...React, useState: () => [false, () => {}] },
   }).default;
@@ -530,6 +539,27 @@ test("two gift orders sharing a short number keep their own counts and no prices
     assert.equal(tab.document.title, "Grainline gift insert");
     assert.doesNotMatch(tab.text.join(" "), /Alex|Blair|Private message|Tray|Fixture street|sameAB12|\$|Maker|Name:|Gift wrapping/);
   }
+});
+
+test("a zero-price historical line still counts on both gift inserts and the packing sheet", async () => {
+  const items = participantOrderItemsFromValue([["Tray", 1742, 1], ["Spare peg", 0, 2]].map(
+    ([title, priceCents, quantity], index) => ({
+      id: "line-" + index, listingId: "old-listing-" + index, listingLinkAvailable: false,
+      priceCents, quantity, selectedVariants: null,
+      listingSnapshot: { title, sellerName: "Workshop", imageUrls: [], tags: [], priceCents },
+    }),
+  ));
+  const order = packingOrder({ items, itemsSubtotalCents: 1742, giftNote: "Private note" });
+  const { packing } = await detail("seller", order);
+  const { print } = await detail("buyer", order);
+  const [sheet, insert] = previewTabs(nodes(Packing(packing)).filter(n => n.type === "button"));
+  const [receipt, gift] = previews(print);
+  assert.match(sheet.text.join(" "), /Spare peg Quantity 2/);
+  assert.match(receipt.text.join(" "), /Spare peg Maker: Workshop 2 × \$0\.00 \$0\.00/);
+  assert.ok(receipt.text.includes("$22.42"));
+  assert.ok(insert.text.includes("3 handmade pieces"));
+  assert.deepEqual(gift.text, insert.text);
+  assert.doesNotMatch(gift.text.join(" "), /Tray|Spare peg|Workshop|Private note|\$/);
 });
 
 test("buyer print previews isolate the receipt from the price-free gift insert", async () => {
@@ -1437,6 +1467,51 @@ test("review evidence holds partial refunds without claiming payment or promptin
   }
 });
 
+for (const kind of ["buyer", "seller"]) {
+  test(`${kind} Case discussion shows its exact availability time through the final hour`, async t => {
+    const unlock = Date.UTC(2027, 0, 1, 0, 0, 23);
+    t.mock.timers.enable({ apis: ["Date"], now: unlock - 30 * 60_000 });
+    const discussion = {
+      id: "case", status: "IN_DISCUSSION", reason: "OTHER",
+      sellerRespondBy: new Date(unlock - 36 * 60 * 60_000), escalateUnlocksAt: new Date(unlock),
+    };
+    const render = async (unavailable = false, historical = false) =>
+      (await detail(kind, order(), null, undefined, discussion, unavailable, historical)).html;
+    const exact = discussion.escalateUnlocksAt.toISOString();
+    const expected = discussion.escalateUnlocksAt.toLocaleString("en-US", {
+      month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+      second: "2-digit", timeZone: "America/Chicago", timeZoneName: "short",
+    });
+    const label = 'Escalation available on <time dateTime="' + exact + '">' + expected + '</time>';
+    for (const remaining of [30 * 60_000, 1]) {
+      t.mock.timers.setTime(unlock - remaining);
+      const latest = await render();
+      assert.equal(latest.match(/Escalation available [^<]+/)?.[0], "Escalation available on ");
+      assert.doesNotMatch(latest, /Reply deadline:|Escalate to Staff/);
+      assert.ok(latest.includes(label));
+      assert.match(latest, /Write a reply/);
+    }
+    const older = await render(false, true);
+    assert.ok(older.includes(label));
+    const path = kind === "buyer" ? "orders" : "sales";
+    assert.ok(older.includes(`href="/dashboard/${path}/order-fixture#case-thread"`));
+    assert.doesNotMatch(older, /Write a reply|Escalate to Staff/);
+    const unavailable = await render(true);
+    assert.doesNotMatch(unavailable, /Escalation available|Write a reply/);
+    assert.match(unavailable, /Escalate to Staff/);
+    const noUnlock = { ...discussion, escalateUnlocksAt: null };
+    const noDate = await detail(kind, order(), null, undefined, noUnlock);
+    assert.doesNotMatch(noDate.html, /Escalation available|Escalate to Staff/);
+    const pending = await detail(kind, order(), null, undefined, { ...discussion, status: "PENDING_CLOSE" });
+    assert.doesNotMatch(pending.html, /Escalation available|Escalate to Staff/);
+    for (const elapsed of [0, 1]) {
+      t.mock.timers.setTime(unlock + elapsed);
+      const latest = await render();
+      assert.doesNotMatch(latest, /Escalation available|Reply deadline:/);
+      assert.match(latest, /Escalate to Staff/);
+    }
+  });
+}
 for (const minutes of [30, -1]) {
   test("seller Case reply deadline stays precise at " + minutes + " minutes left", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 12, 16, 0, 23) });

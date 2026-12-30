@@ -612,6 +612,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
 
   // Checkout step state
   const [step, setStep] = React.useState<CheckoutStep>("review");
+  const [oneTimeAddress, setOneTimeAddress] = React.useState(false);
   const [shippingAddress, setShippingAddress] =
     React.useState<ShippingAddress | null>(null);
 
@@ -2975,6 +2976,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             viewerId={viewerId}
             isSignedIn={!needsSignIn}
             initialAddress={shippingAddress}
+            oneTimeAddress={oneTimeAddress}
+            onChooseOneTime={() => setOneTimeAddress(true)}
             onBack={() => {
               setStep("review");
               router.push("/cart", { scroll: false });

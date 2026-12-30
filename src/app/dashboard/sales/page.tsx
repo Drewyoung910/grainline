@@ -241,7 +241,7 @@ async function SalesContent({
 
   return (
     <main className="mx-auto max-w-7xl p-8 space-y-6">
-      <RememberListUrl listPath="/dashboard/sales" />
+      <RememberListUrl listPath="/dashboard/sales" scope={JSON.stringify([me.id, seller.sellerProfileId])} />
       <WorkspacePageHeader title="Orders" description="Orders containing your listings." />
 
       {groupCounts && (groupCounts.ALL > 0 || orders.length > 0) && (
@@ -297,8 +297,8 @@ async function SalesContent({
               );
               // The list has a rate title but no fulfillment method. Use neutral
               // preparation wording for pickup and missing titles, never a handoff instruction.
-              const preparationOnly = status === "PENDING" &&
-                (!o.shippingTitle?.trim() || titleImpliesLocalPickup(o.shippingTitle));
+              const pickupTitle = titleImpliesLocalPickup(o.shippingTitle ?? "");
+              const preparationOnly = status === "PENDING" && (!o.shippingTitle?.trim() || pickupTitle);
               const shipBy: Date | null =
                 "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !suppressActiveFulfillment && !refundHold
                   ? o.shipBy
@@ -331,6 +331,11 @@ async function SalesContent({
                         {/* The badge already says Fully refunded; don't repeat it. */}
                         {!suppressActiveFulfillment && ` · ${paymentLabel}`}
                       </div>
+                      {status === "PENDING" && paymentState === "PARTIALLY_REFUNDED" && !pickupTitle && (
+                        <p className="mt-1 max-w-sm text-sm text-neutral-700">
+                          Open the order to check for holds.
+                        </p>
+                      )}
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user", "Name unavailable")}
                       </div>

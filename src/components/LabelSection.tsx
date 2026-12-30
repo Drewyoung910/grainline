@@ -46,6 +46,7 @@ export default function LabelSection({
 }: LabelSectionProps) {
   const actions = useSellerOrderActions();
   const [checkStatus, setCheckStatus] = React.useState<string | null>(null);
+  const [needsSupport, setNeedsSupport] = React.useState(false);
   const [ratesUnavailable, setRatesUnavailable] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [rates, setRates] = React.useState<Rate[] | null>(null);
@@ -120,6 +121,11 @@ export default function LabelSection({
     return (
       <div role="status" className="space-y-2 text-sm">
         <p>{checkStatus}</p>
+        {needsSupport && (
+          <a href="/support" target="_blank" rel="noopener noreferrer" className="block w-fit underline">
+            Contact support (opens in a new tab)
+          </a>
+        )}
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
           Check order status
         </button>
@@ -185,6 +191,7 @@ export default function LabelSection({
         return;
       }
       if (res.status >= 400 && res.status < 500 && typeof data?.error === "string" && data.error) {
+        setNeedsSupport(res.status === 409 && data.code === "LABEL_PURCHASE_UNCONFIRMED");
         setCheckStatus(data.error);
         return;
       }
@@ -193,7 +200,8 @@ export default function LabelSection({
     } finally {
       setLoading(false);
     }
-    setCheckStatus("We couldn’t confirm the label purchase. Check the order before retrying. Contact support if the status is unclear.");
+    setNeedsSupport(true);
+    setCheckStatus("We couldn’t confirm the label purchase. Don’t buy another label. Check the order status first. If it’s still unclear, choose “Order” in support and include your full order ID.");
   }
 
   const checkoutShipping = "Shipping charged at checkout: " + fmtMoney(shippingAmountCents, currency);

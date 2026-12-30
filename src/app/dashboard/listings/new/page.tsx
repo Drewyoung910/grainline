@@ -487,6 +487,7 @@ export default async function NewListingPage({
       {text && (
         <p className="mb-4 text-sm text-neutral-700">
           Only the saved title, description and search description were copied.
+          Give this piece its own descriptive title.
           Review the text, add new photos and set the price, options and delivery details before saving.
         </p>
       )}
