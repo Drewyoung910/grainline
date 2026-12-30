@@ -236,9 +236,29 @@ for (const [name, fields, expected] of [
     assert.equal(reply.status, 502);
     assert.equal(subject.state.claims, 1);
     assert.deepEqual(subject.state.records.map(row => row.outcome), [expected]);
+    assert.equal(subject.state.records[0].transactionId ?? null, expected === "REJECTED" ? carrier.object_id : null);
     assert.match((await reply.json()).error, /unclear.*reconcile/);
   });
 }
+
+test("a missing or nonterminal carrier receipt cannot release a label claim", async () => {
+  const claim = {
+    outcome: "claimed", orderId: "order", claimId: "claim", claimGeneration: 1,
+    rateObjectId: "rate", amountCents: 900, currency: "usd",
+  };
+  for (const fields of [
+    { status: "ERROR", object_id: null },
+    { status: "ERROR", object_id: "transaction", tracking_number: "USPS123" },
+    { status: "WAITING", object_id: "transaction" },
+  ]) {
+    const carrier = { ...fields, test: true, metadata: claim.claimId, rate: claim.rateObjectId };
+    const subject = fixture({ claim, carrier });
+    const reply = await subject.post({ rateObjectId: "rate" });
+    assert.equal(reply.status, 502);
+    assert.match((await reply.json()).error, /unclear.*reconcile/);
+    assert.deepEqual(subject.state.records.map(row => [row.outcome, row.transactionId ?? null]), [["AMBIGUOUS", null]]);
+  }
+});
 
 test("only a committed claim release invites another carrier-label attempt", async () => {
   const claim = {
@@ -271,6 +291,7 @@ test("only a committed claim release invites another carrier-label attempt", asy
   assert.equal(mismatch.status, 502);
   assert.match((await mismatch.json()).error, /unclear.*reconcile/);
   assert.equal(released.state.records[0].outcome, "REJECTED");
+  assert.equal(released.state.records[0].transactionId, carrier.object_id);
 
   const held = fixture({
     claim,

@@ -338,6 +338,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const providerRecord = await finalizeSellerLabelProviderResult({
         actorUserId: actor.id, orderId, claimId: claim.claimId,
         claimGeneration: claim.claimGeneration, outcome: providerOutcome,
+        transactionId: providerOutcome === "REJECTED" ? transaction.object_id : null,
         errorSummary: providerOutcome === "REJECTED"
           ? "Carrier rejected this label"
           : "Carrier returned an unresolved transaction",
