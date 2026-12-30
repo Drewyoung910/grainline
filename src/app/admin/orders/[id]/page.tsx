@@ -69,7 +69,7 @@ export default async function AdminOrderDetailPage({
     getOrderStaffReadClient(),
   );
 
-  if (!order) notFound();
+  if (!order || order.id !== id) notFound();
   const paymentEvents = await staffOrderPaymentTimeline(staff.id, order.id);
   const caseRecord = await getVisibleCaseByOrderId({
     actorUserId: staff.id,
