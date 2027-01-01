@@ -63,6 +63,9 @@ async function fetchAccountExport(viewerId: string): Promise<AccountExportResult
   if (!blob.size) {
     return { ok: false, error: "The export was empty. Please try again." };
   }
+  if (response.headers.get("X-Grainline-Export-Bytes") !== String(blob.size)) {
+    return { ok: false, error: "Could not verify the complete file. Reload Settings and try again." };
+  }
   return { ok: true, blob, filename };
 }
 

@@ -15,7 +15,12 @@ export function accountExportHeaders(userId: string, now = new Date()) {
 }
 
 export function accountExportJsonResponse(data: unknown, userId: string, now = new Date()) {
-  return new Response(JSON.stringify(data, null, 2), {
-    headers: accountExportHeaders(userId, now),
+  const file = new Blob([JSON.stringify(data, null, 2) ?? ""]);
+  return new Response(file.stream(), {
+    headers: {
+      ...accountExportHeaders(userId, now),
+      // Fetch exposes decoded bytes. HTTP Content-Length can describe a compressed transfer.
+      "X-Grainline-Export-Bytes": String(file.size),
+    },
   });
 }
