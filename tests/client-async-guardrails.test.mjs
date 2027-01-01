@@ -1,12 +1,29 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 function source(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 }
 
 describe("client async guardrails", () => {
+  it("signing out asks the draft guard before discarding a listing", async () => {
+    const calls = [];
+    let proceed = false;
+    const { signOutWithRetry } = loadWithStubs("src/lib/signOutWithRetry.ts", {
+      "@/hooks/useUnsavedChangesGuard": { confirmDraftNavigation: () => proceed },
+      "@/lib/localAccountState": { clearSignedOutLocalAccountState: () => calls.push("clear") },
+      "@/components/Toast": { emitToast: () => calls.push("toast") },
+    });
+    const leave = async () => { calls.push("sign out"); };
+    await signOutWithRetry(leave, "header");
+    assert.deepEqual(calls, []);
+    proceed = true;
+    await signOutWithRetry(leave, "user-avatar-menu");
+    assert.deepEqual(calls, ["sign out", "clear"]);
+  });
+
   it("keeps search suggestions on latest-request-wins semantics", () => {
     const searchBar = source("src/components/SearchBar.tsx");
 

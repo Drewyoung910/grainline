@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useActionState, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useActionState, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { unstable_rethrow } from "next/navigation";
 import { emitToast } from "@/components/Toast";
@@ -176,11 +176,11 @@ export default function ActionForm({
     };
   });
 
-  // Changing a label or id is not another successful submission.
   const handledResultRef = useRef<typeof state | null>(null);
-  useEffect(() => {
+  // The native reset has already run. Restore before the browser can deliver
+  // another input event and replace the draft with edits to the reset fields.
+  useLayoutEffect(() => {
     if (handledResultRef.current === state) return;
-    handledResultRef.current = state;
     if (state?.ok) {
       if (!editedSinceSubmitRef.current) dirtyRef.current = false;
       // A save resets the form's plain fields to their saved values. Bring
@@ -194,6 +194,17 @@ export default function ActionForm({
             changedNames.has(field.name) && !(field instanceof HTMLInputElement && field.type === "hidden"));
         }
       }
+    } else if (preserveOnError && state?.error && lastSubmissionRef.current && formRef.current) {
+      const snapshot = editedSinceSubmitRef.current ? latestDraftRef.current : lastSubmissionRef.current;
+      if (snapshot) restoreFormValues(formRef.current, snapshot);
+    }
+  }, [state, preserveOnError]);
+
+  // Changing a label or id is not another successful submission.
+  useEffect(() => {
+    if (handledResultRef.current === state) return;
+    handledResultRef.current = state;
+    if (state?.ok) {
       const formId = formRef.current?.id || id || null;
       document.dispatchEvent(new CustomEvent("actionform:ok", {
         detail: { formId },
@@ -212,7 +223,6 @@ export default function ActionForm({
     if (!preserveOnError || !state?.error || !lastSubmissionRef.current || !formRef.current) return;
     const snapshot = editedSinceSubmitRef.current ? latestDraftRef.current : lastSubmissionRef.current;
     const formId = formRef.current.id || id || null;
-    if (snapshot) restoreFormValues(formRef.current, snapshot);
     const values = snapshot ?? Array.from(new FormData(formRef.current).entries());
     document.dispatchEvent(new CustomEvent("actionform:error", {
       detail: { formId, values: Object.fromEntries(values) },
@@ -221,7 +231,7 @@ export default function ActionForm({
 
   // Restore selection only after the values are back. Keep the inline alert and
   // surface an offscreen refusal without scrolling away from continued typing.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const resume = resumeEditRef.current;
     resumeEditRef.current = null;
     const editing = resume?.();

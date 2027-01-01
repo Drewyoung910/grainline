@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useActionState, useEffect, useRef } from "react";
 import { useFormStatus } from "react-dom";
 import { appendNote, markReviewed, recordLabelVoided, type AdminOrderActionState } from "../../actions";
@@ -10,12 +11,12 @@ import {
 
 const initialState: AdminOrderActionState = { ok: false };
 
-function SubmitButton({ children }: { children: React.ReactNode }) {
+function SubmitButton({ children, disabled = false }: { children: React.ReactNode; disabled?: boolean }) {
   const { pending } = useFormStatus();
   return (
     <button
       type="submit"
-      disabled={pending}
+      disabled={pending || disabled}
       className="btn btn-secondary btn-sm active:bg-neutral-100"
     >
       {pending ? "Saving..." : children}
@@ -45,8 +46,44 @@ function ActionMessage({
   return null;
 }
 
+// React can reset uncontrolled fields before the new action result arrives.
+// Hold one submission locally until it settles, and only recover known refusals.
+function useOrderDraft(
+  state: AdminOrderActionState,
+  pending: boolean,
+  staffId: string,
+  staffRole: string,
+  viewerKey?: string,
+) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const submitted = useRef<{ viewerKey: string; text: string } | null>(null);
+
+  useEffect(() => {
+    const draft = submitted.current;
+    if (!draft) return;
+    if (draft.viewerKey !== viewerKey) {
+      submitted.current = null;
+      return;
+    }
+    if (pending) return;
+    submitted.current = null;
+    const input = field.current;
+    if (!state.ok && staffId && state.restoreFor?.id === staffId &&
+        state.restoreFor.role === staffRole && input && !input.value) {
+      input.value = draft.text;
+    }
+  }, [state, pending, staffId, staffRole, viewerKey]);
+
+  function capture() {
+    submitted.current = viewerKey && field.current ? { viewerKey, text: field.current.value } : null;
+  }
+  return { field, capture };
+}
+
 export default function AdminOrderActions({
   orderId,
+  staffId,
+  staffRole,
   reviewNeeded,
   labelStatus,
   labelClawbackStatus,
@@ -54,18 +91,21 @@ export default function AdminOrderActions({
   refundClaimState,
 }: {
   orderId: string;
+  staffId: string;
+  staffRole: string;
   reviewNeeded: boolean;
   labelStatus: string | null;
   labelClawbackStatus: string | null;
   canReconcileRefundClaim: boolean;
   refundClaimState: "pending" | "ambiguous" | null;
 }) {
-  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const viewer = useAuth();
+  const viewerKey = viewer?.isLoaded && viewer.userId && viewer.sessionId
+    ? JSON.stringify([viewer.userId, viewer.sessionId])
+    : undefined;
   const [reviewState, reviewAction] = useActionState(markReviewed.bind(null, orderId), initialState);
-  const labelField = useRef<HTMLTextAreaElement>(null);
-  const submittedEvidence = useRef("");
   const [labelState, labelAction, labelPending] = useActionState(recordLabelVoided.bind(null, orderId), initialState);
-  const [noteState, noteAction] = useActionState(appendNote.bind(null, orderId), initialState);
+  const [noteState, noteAction, notePending] = useActionState(appendNote.bind(null, orderId), initialState);
   const [refundState, refundAction] = useActionState<RefundReconciliationActionState, FormData>(
     reconcileAmbiguousOrderRefund.bind(null, orderId),
     initialState,
@@ -76,20 +116,8 @@ export default function AdminOrderActions({
   const canRecordLabelVoided = labelStatus === "PURCHASED" && noLabelRetry;
   const canMarkReviewed = noLabelRetry && labelClawbackStatus !== "MANUAL_REVIEW";
 
-  useEffect(() => {
-    if (noteState.ok) noteRef.current?.form?.reset();
-  }, [noteState.ok]);
-
-  // React can reset the form before the new action result reaches onReset.
-  // Keep one local copy until this submission settles. Never echo it from the server.
-  useEffect(() => {
-    if (labelPending) return;
-    const field = labelField.current;
-    if (labelState.labelNotesFull && field && !field.value) {
-      field.value = submittedEvidence.current;
-    }
-    submittedEvidence.current = "";
-  }, [labelPending, labelState]);
+  const { field: labelField, capture: captureLabel } = useOrderDraft(labelState, labelPending, staffId, staffRole, viewerKey);
+  const { field: noteField, capture: captureNote } = useOrderDraft(noteState, notePending, staffId, staffRole, viewerKey);
 
   return (
     <div className="space-y-5">
@@ -168,6 +196,11 @@ export default function AdminOrderActions({
         </div>
       )}
 
+      <p className="text-sm text-neutral-600">
+        Reloading or switching accounts clears unsaved evidence and notes.
+        If you need to renew your admin PIN, reload before you start typing.
+      </p>
+
       {canRecordLabelVoided && (
         <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-sm text-amber-900">
@@ -176,6 +209,7 @@ export default function AdminOrderActions({
             This flags the order for review. Other refund checks still apply.
           </p>
           <form
+            key={viewerKey}
             action={labelAction}
             className="space-y-2"
             onSubmit={(event) => {
@@ -183,7 +217,7 @@ export default function AdminOrderActions({
                 event.preventDefault();
                 return;
               }
-              submittedEvidence.current = labelField.current?.value ?? "";
+              captureLabel();
             }}
           >
             <label htmlFor="label-void-evidence" className="block text-sm font-medium text-amber-950">
@@ -192,6 +226,7 @@ export default function AdminOrderActions({
             <textarea
               id="label-void-evidence"
               ref={labelField}
+              disabled={!viewerKey}
               readOnly={labelPending}
               name="evidence"
               rows={3}
@@ -201,7 +236,7 @@ export default function AdminOrderActions({
               placeholder="Record the carrier confirmation, provider reference, or reconciliation details..."
               className="w-full rounded-md border border-amber-300 bg-white px-3 py-2 text-sm"
             />
-            <SubmitButton>Record Label Voided in Grainline</SubmitButton>
+            <SubmitButton disabled={!viewerKey}>Record Label Voided in Grainline</SubmitButton>
             <ActionMessage state={labelState} />
           </form>
         </div>
@@ -209,9 +244,11 @@ export default function AdminOrderActions({
 
       <div className="space-y-2">
         <p className="text-sm font-medium text-neutral-700">Append internal note</p>
-        <form action={noteAction} className="space-y-2">
+        <form key={viewerKey} action={noteAction} onSubmit={captureNote} className="space-y-2">
           <textarea
-            ref={noteRef}
+            ref={noteField}
+            disabled={!viewerKey}
+            readOnly={notePending}
             name="note"
             rows={3}
             maxLength={2000}
@@ -219,7 +256,7 @@ export default function AdminOrderActions({
             required
             className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"
           />
-          <SubmitButton>Append Note</SubmitButton>
+          <SubmitButton disabled={!viewerKey}>Append Note</SubmitButton>
           <ActionMessage state={noteState} />
         </form>
       </div>

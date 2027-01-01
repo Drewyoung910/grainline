@@ -18,7 +18,7 @@ function submit(t, action, { onLine = true, connectionErrorMessage = copy } = {}
     react: {
       createContext: () => ({ Provider: "provider" }),
       useActionState: (run, state) => { wrapped = run; return [state, () => {}]; },
-      useEffect() {}, useRef: (current) => ({ current }), useState: (value) => [value, () => {}],
+      useEffect() {}, useLayoutEffect() {}, useRef: (current) => ({ current }), useState: (value) => [value, () => {}],
     },
     "react/jsx-runtime": { jsx: () => null, jsxs: () => null },
     "@/hooks/useUnsavedChangesGuard": { useUnsavedChangesGuard: () => ({ armHistoryGuard() {} }) },
