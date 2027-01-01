@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { reviewReplyPreferencesSource } from "./helpers/review-reply-preferences-source.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -73,6 +74,16 @@ const featuredSql = readFileSync(
   "utf8",
 );
 sourceByIdentity.set(featuredIdentity, functionSourceFromMigration(featuredSql, featuredName));
+const replyValidator = "public.grainline_notification_preferences_valid(jsonb)";
+const replyWriter = "public.grainline_user_owner_notification_preference_update(text, text, boolean)";
+const preferenceSql = reviewReplyPreferencesSource();
+const validatorBody = (sql) => sql
+  .split('grainline_notification_preferences_valid"(preferences JSONB)')[1]
+  .split("AS $$")[1].split("$$;")[0];
+const preferenceBody = (sql) => functionSourceFromMigration(sql, "grainline_user_owner_notification_preference_update");
+sourceByIdentity.set(replyValidator, validatorBody(preferenceSql));
+sourceByIdentity.set(replyWriter, preferenceBody(preferenceSql));
+
 const shopActions = [
   "grainline_admin_audit_append(text, text, text, text, text, jsonb)",
   "grainline_email_outbox_cancel_seller_broadcast(text)",
@@ -106,6 +117,7 @@ function readyRows(expectedFunctions, expectedRole, sourceOverrides = new Map())
     database_name: "neondb",
     read_only: true,
     function_exists: true,
+    reply_enum: true,
     function_execute: true,
     source: sourceOverrides.get(entry.identity) ?? sourceByIdentity.get(entry.identity),
   }));
@@ -234,6 +246,7 @@ test("production readiness accepts sealed activated runtime bodies read-only", a
         const expected = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter(
           (entry) => entry.executeRole === (this.staff ? "staff" : "runtime"),
         );
+        assert.match(sql, /pg_catalog\.pg_enum[\s\S]+enumlabel = 'REVIEW_REPLY'/u);
         assert.deepEqual(values, [expected.map((entry) => entry.identity)]);
         return {
           rows: readyRows(expected, role, activatedSourceByIdentity),
@@ -351,4 +364,31 @@ test("runtime readiness requires the retained featured listing writer and its ex
   assert.deepEqual(issues({ function_execute: false }), [
     `${featuredIdentity} is absent or not executable`,
   ]);
+});
+
+test("review reply preferences require the exact installed validator, writer and enum", () => {
+  const role = "grainline_app_runtime";
+  const previous = new Map([
+    [replyValidator, validatorBody(readFileSync(
+      `${migrationRoot}/20260531033000_prune_unsupported_email_preferences/migration.sql`, "utf8",
+    ))],
+    [replyWriter, preferenceBody(readFileSync(
+      `${migrationRoot}/20261027030000_correct_email_eligibility_lock_order/migration.sql`, "utf8",
+    ))],
+  ]);
+  const expected = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter((entry) => previous.has(entry.identity));
+  assert.deepEqual(expected.map((entry) => entry.identity), [...previous.keys()]);
+  const rows = readyRows(expected, role);
+  const issues = (values) => collectPrivateTableRuntimeReadinessIssues(values, expected, role);
+  assert.deepEqual(issues(rows), []);
+  assert.deepEqual(issues([{ ...rows[0], reply_enum: false }, rows[1]]), ["review reply notification type is absent"]);
+  for (const [i, entry] of expected.entries()) {
+    assert.equal(entry.executeRole, "runtime");
+    assert.deepEqual(entry.sourceSha256s, [sha256(rows[i].source)]);
+    const change = (fields) => rows.map((row, index) => i === index ? { ...row, ...fields } : row);
+    for (const source of [previous.get(entry.identity), rows[i].source + " "]) {
+      assert.deepEqual(issues(change({ source })), [`${entry.identity} body drifted`]);
+    }
+    assert.deepEqual(issues(change({ function_execute: false })), [`${entry.identity} is absent or not executable`]);
+  }
 });

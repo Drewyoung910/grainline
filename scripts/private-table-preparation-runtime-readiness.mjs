@@ -111,6 +111,9 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
 
 // Pin installed corrections for current builds. Keep historical preparation
 // and activation catalogs exact for their original inspections.
+const replyValidator = "public.grainline_notification_preferences_valid(jsonb)";
+const replyWriter = "public.grainline_user_owner_notification_preference_update(text, text, boolean)";
+
 function currentRuntimeReadiness() {
   const entries = [...privateTableRuntimeReadinessFunctionsForSelections(
     PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS,
@@ -137,6 +140,11 @@ function currentRuntimeReadiness() {
     || entries[writer].sourceSha256 !== "43a52b3b7126fef70af88ea8401006c51bffb79acb31eddda97c847517fa8617"
   ) throw new Error("featured listing runtime predecessor drifted");
   entries[writer] = required(featured, "eaf645fa096f119924effdc7629775af1943cb41b10db099bb23c172568c7d10");
+
+  entries.push(
+    required(replyValidator, "5824b1c2f200ef968bbd0fffc739362b539a2b30878195545d5511b59336c2f9"),
+    required(replyWriter, "51e8cfc87b3db2e84bf088f0eb7739120390165cefe90a9178e44644b2c4f873"),
+  );
   return Object.freeze(entries);
 }
 
@@ -178,6 +186,9 @@ export function collectPrivateTableRuntimeReadinessIssues(
     }
     if (row?.function_exists !== true || row?.function_execute !== true) {
       issues.push(`${identity} is absent or not executable`);
+    }
+    if (identity === replyValidator && row?.reply_enum !== true) {
+      issues.push("review reply notification type is absent");
     }
     const observedSourceSha256 = typeof row?.source === "string"
       ? sourceSha256(row.source)
@@ -240,6 +251,11 @@ async function inspectRole({
                procedure.oid,
                'EXECUTE'
              ), false) AS function_execute,
+             EXISTS (
+               SELECT 1 FROM pg_catalog.pg_enum
+                WHERE enumtypid = 'public."NotificationType"'::pg_catalog.regtype
+                  AND enumlabel = 'REVIEW_REPLY'
+             ) AS reply_enum,
              procedure.prosrc AS source
         FROM expected
         LEFT JOIN pg_catalog.pg_proc AS procedure

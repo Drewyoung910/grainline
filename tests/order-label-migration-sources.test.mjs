@@ -2,20 +2,25 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import { HELD } from "../scripts/pending-order-case-ledger.mjs";
-import { reviewedShippingSources, reviewedRefundSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
+import { mailMigration, reviewedMailSources, reviewedShippingSources, reviewedRefundSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
 const current = listMigrationArtifacts(process.cwd(), { migrationRoot });
 const all = reviewedShippingSources(current);
 
-test("only the exact featured listing and mail successors may follow the sealed shipping history", () => {
+test("only the exact featured listing, mail and preference successors may follow the sealed shipping history", () => {
+  const mail = reviewedMailSources(current);
+  assert.equal(mail.length, 480);
+  assert.equal(mail.at(-1).name, mailMigration);
   assert.equal(all.length, 478);
   assert.throws(() => reviewedShippingSources(all));
   assert.throws(() => reviewedShippingSources([...current, current.at(-1)]));
   assert.throws(() => reviewedShippingSources(current.with(-1, current.at(-2)).with(-2, current.at(-1))));
   assert.throws(() => reviewedShippingSources(current.slice(0, -1)));
   assert.throws(() => reviewedShippingSources(current.with(-2, current.at(-3)).with(-3, current.at(-2))));
-  for (const i of [0, 474, 475, 476, 477, 478, 479]) {
+  assert.throws(() => reviewedShippingSources(current.slice(0, -2)));
+  assert.throws(() => reviewedShippingSources(current.with(-3, current.at(-4)).with(-4, current.at(-3))));
+  for (const i of [0, 474, 475, 476, 477, 478, 479, 480]) {
     const file = current[i];
     const sql = file.sql + "\n";
     assert.throws(() => reviewedShippingSources(current.toSpliced(i, 1)));

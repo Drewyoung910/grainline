@@ -1946,6 +1946,7 @@ enum NotificationType {
   LISTING_FLAGGED_BY_USER
   PAYMENT_DISPUTE
   PAYOUT_FAILED
+  REVIEW_REPLY
 }
 
 model Notification {

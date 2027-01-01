@@ -83,6 +83,19 @@ test("someone who switched one off earlier can switch it back on", async () => {
   assert.equal(subject.state.updates[0].enabled, true);
 });
 
+test("review replies can be muted in app and restored without changing email", async () => {
+  const { state, post } = fixture();
+  assert.equal((await post("REVIEW_REPLY", false, "previous")).status, 409);
+  assert.equal((await post("EMAIL_REVIEW_REPLY", true)).status, 400);
+  assert.equal((await post("REVIEW_REPLY", false)).status, 200);
+  assert.equal((await post("REVIEW_REPLY", true)).status, 200);
+  assert.deepEqual(state.updates.map(row => [row.userId, row.preferenceKey, row.enabled]), [
+    ["me", "REVIEW_REPLY", false],
+    ["me", "REVIEW_REPLY", true],
+  ]);
+  assert.deepEqual(state.clears, []);
+});
+
 test("ordinary notices still toggle both ways", async () => {
   const subject = fixture();
   assert.equal((await subject.post("NEW_FAVORITE", false)).status, 200);

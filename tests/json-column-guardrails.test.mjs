@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { reviewReplyPreferencesSource } from "./helpers/review-reply-preferences-source.mjs";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 const {
+  VALID_IN_APP_PREFERENCE_KEYS,
   VALID_PREFERENCE_KEYS,
 } = await import("../src/lib/notificationPreferenceKeys.ts");
 
@@ -17,6 +19,8 @@ const migration = [
 ].join("\n");
 const preferencePruneMigration = source("prisma/migrations/20260531033000_prune_unsupported_email_preferences/migration.sql");
 const schema = source("prisma/schema.prisma");
+// The two original validators predate the separate buyer alert.
+const originalKeys = VALID_PREFERENCE_KEYS.filter((key) => key !== "REVIEW_REPLY");
 
 describe("json column guardrails", () => {
   it("keeps notification preference DB validation aligned with runtime keys", () => {
@@ -27,9 +31,22 @@ describe("json column guardrails", () => {
     assert.match(migration, /VALIDATE CONSTRAINT "User_notificationPreferences_shape_chk"/);
     assert.match(schema, /grainline_notification_preferences_valid\(\) enforces known/);
 
-    for (const key of VALID_PREFERENCE_KEYS) {
+    assert.doesNotMatch(migration, /'REVIEW_REPLY'/);
+    for (const key of originalKeys) {
       assert.match(migration, new RegExp(`'${key}'`), `${key} must be allowed by the DB validator`);
     }
+  });
+
+  it("keeps all and only current boolean preferences in the expanded validator", () => {
+    const sql = reviewReplyPreferencesSource();
+    const keys = sql.match(/WHERE pref\.key NOT IN \(([\s\S]*?)\)/u)?.[1];
+    assert.ok(keys);
+    assert.deepEqual([...keys.matchAll(/'([A-Z_]+)'/gu)].map((entry) => entry[1]), VALID_PREFERENCE_KEYS);
+    assert.match(sql, /jsonb_typeof\(pref\.value\) <> 'boolean'/);
+    assert.match(sql, /ALTER TYPE public\."NotificationType" ADD VALUE 'REVIEW_REPLY'/);
+    const enumBody = schema.match(/enum NotificationType \{([^}]*)\}/u)?.[1];
+    assert.ok(enumBody);
+    assert.deepEqual(enumBody.trim().split(/\s+/u), VALID_IN_APP_PREFERENCE_KEYS);
   });
 
   it("normalizes historical malformed notification preference rows before validation", () => {
@@ -47,7 +64,7 @@ describe("json column guardrails", () => {
     assert.match(preferencePruneMigration, /ADD CONSTRAINT "User_notificationPreferences_shape_chk"/);
     assert.match(preferencePruneMigration, /VALIDATE CONSTRAINT "User_notificationPreferences_shape_chk"/);
 
-    for (const key of VALID_PREFERENCE_KEYS) {
+    for (const key of originalKeys) {
       assert.match(preferencePruneMigration, new RegExp(`'${key}'`), `${key} must stay allowed by the narrowed DB validator`);
     }
 

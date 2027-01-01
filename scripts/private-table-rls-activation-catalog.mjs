@@ -596,6 +596,7 @@ const LISTING_DOMAIN_LATER_SOURCES = Object.freeze([
   "20261231110000_prepare_order_label_quote_snapshot",
   "20261231113000_retain_featured_listing_choices",
   "20261231114500_correct_direct_message_email_recipient_throttle",
+  "20261231115000_prepare_review_reply_preferences",
 ]);
 const COMMISSION_DOMAIN_LATER_SOURCES = Object.freeze([
   "20261130010000_correct_pending_order_case_eligibility",
@@ -616,6 +617,7 @@ const COMMISSION_DOMAIN_LATER_SOURCES = Object.freeze([
   "20261231110000_prepare_order_label_quote_snapshot",
   "20261231113000_retain_featured_listing_choices",
   "20261231114500_correct_direct_message_email_recipient_throttle",
+  "20261231115000_prepare_review_reply_preferences",
 ]);
 const ADMIN_AUDIT_LOG_LATER_SOURCES = Object.freeze([
   "20261102050000_prepare_listing_domain_authorities",

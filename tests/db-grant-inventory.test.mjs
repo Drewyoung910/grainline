@@ -4545,6 +4545,18 @@ describe("database grant inventory guardrails", () => {
       for (const fn of existing) assert.deepEqual(inventory.functions.filter(name => name === fn), [fn]);
       assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
     }
+    const replyPreferences =
+      "prisma/migrations/20261231115000_prepare_review_reply_preferences/migration.sql";
+    if (existsSync(replyPreferences)) {
+      assert.ok(existsSync(mailCorrection), "review preferences follow the mail correction");
+      const sql = source(replyPreferences);
+      assert.equal(createHash("sha256").update(sql).digest("hex"), "45d67981c486783fd16fd97f83d29bdf4a1d0d79b408db9cdc901d1d9e837ef0");
+      const existing = ["grainline_notification_preferences_valid", "grainline_user_owner_notification_preference_update"];
+      assert.deepEqual([...sql.matchAll(/^CREATE OR REPLACE FUNCTION public\."?(\w+)"?\(/gmu)].map(m => m[1]), existing);
+      for (const fn of existing) assert.deepEqual(inventory.functions.filter(name => name === fn), [fn]);
+      assert.match(sql, /^ALTER TYPE public\."NotificationType" ADD VALUE 'REVIEW_REPLY';$/mu);
+      assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER(?! TYPE )|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
+    }
     const refundHistoryFunctions = [
       "grainline_order_payment_buyer_refund_outcomes_v2",
       "grainline_order_payment_seller_refund_outcomes_v2",
