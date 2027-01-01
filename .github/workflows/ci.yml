@@ -132,7 +132,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
-      # Hold featured choices, mail and both review reply steps alongside shipping during historical checks.
+      # Hold featured choices, mail, both review reply steps and the Support export reader alongside shipping during historical checks.
       - name: Hold later shipping migrations during historical replay
         shell: bash
         run: |
@@ -144,6 +144,7 @@ jobs:
             20261231114500_correct_direct_message_email_recipient_throttle
             20261231115000_prepare_review_reply_preferences
             20261231115100_enable_review_reply_notice
+            20261231115200_isolate_internal_support_exports
           )
           holding="$RUNNER_TEMP/order-label-steps"
           mkdir "$holding"
@@ -7467,6 +7468,7 @@ jobs:
             20261231114500_correct_direct_message_email_recipient_throttle
             20261231115000_prepare_review_reply_preferences
             20261231115100_enable_review_reply_notice
+            20261231115200_isolate_internal_support_exports
           )
           test "$HELD_SHIPPING_MIGRATIONS_DIR" = "$RUNNER_TEMP/order-label-steps"
           for name in "${shipping[@]}"; do
@@ -7683,6 +7685,7 @@ jobs:
             20261231114500_correct_direct_message_email_recipient_throttle
             20261231115000_prepare_review_reply_preferences
             20261231115100_enable_review_reply_notice
+            20261231115200_isolate_internal_support_exports
           )
           # The attachment migration replaces the mail enqueue function. Keep it
           # out of the rebuild until the older mail function has been applied.
@@ -8013,6 +8016,7 @@ jobs:
             20261231114500_correct_direct_message_email_recipient_throttle
             20261231115000_prepare_review_reply_preferences
             20261231115100_enable_review_reply_notice
+            20261231115200_isolate_internal_support_exports
           )
           checksums=(
             5b3d8a7eba111f00a0e58a12365b0bb5232c28340080fcfd12d0ecea0c28fd97
@@ -8021,6 +8025,7 @@ jobs:
             3713eb53e4ef8c2cc4e97f21fa6caca0b9490b6a126c12e3088820556bb21c5e
             45d67981c486783fd16fd97f83d29bdf4a1d0d79b408db9cdc901d1d9e837ef0
             d66d601bd17c814436a1c9a4fe84e2a1fa039ab89370a55d1b1af053efa2afc2
+            549901a5ee5dabee02c9db6b5a50b78f6c30a8cadbf7b6194810e13f965ff048
           )
           for i in "${!shipping[@]}"; do
             name="${shipping[$i]}"

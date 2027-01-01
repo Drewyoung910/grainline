@@ -34,8 +34,19 @@ export const preferenceMigration = "20261231115000_prepare_review_reply_preferen
 
 export const noticeMigration = "20261231115100_enable_review_reply_notice";
 
+export const supportExportMigration = "20261231115200_isolate_internal_support_exports";
+
 // Validate the entire current checkout before exposing any historical prefix.
-export function reviewedPreferenceSources(sources) {
+export function reviewedNoticeSources(completeSources) {
+  assert.equal(completeSources.length, 483);
+  const reader = completeSources.at(-1);
+  assert.equal(reader.name, supportExportMigration);
+  assert.equal(reader.checksum, "549901a5ee5dabee02c9db6b5a50b78f6c30a8cadbf7b6194810e13f965ff048");
+  assert.equal(sha256(reader.sql), reader.checksum);
+  const catalog = completeSources.map(m => `${m.name} ${m.checksum}\n`).join("");
+  assert.equal(sha256(catalog), "c62e82bfe803be16d101235519d28ea40be7366594132c1746add1fe1bbc822f");
+
+  const sources = completeSources.slice(0, -1);
   assert.equal(sources.length, 482);
   const notice = sources.at(-1);
   assert.equal(notice.name, noticeMigration);
@@ -69,7 +80,11 @@ export function reviewedPreferenceSources(sources) {
   const manifest = current.map(m => `${m.name} ${m.checksum}\n`).join("");
   assert.equal(sha256(manifest), "a6c247a632909cc40b3f702cbeffb3b1c6e89a6358d6ca5b913efbbe8b716fc0");
   for (const { sql, checksum } of current) assert.equal(sha256(sql), checksum);
-  return files;
+  return sources;
+}
+
+export function reviewedPreferenceSources(current) {
+  return reviewedNoticeSources(current).slice(0, -1);
 }
 
 export function reviewedMailSources(sources) {
@@ -88,7 +103,7 @@ export function reviewedShippingSources(all) {
 
 export function reviewedSuccessors(migrationRoot) {
   reviewedShippingSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
-  return [...shippingMigrations, featuredMigration, mailMigration, preferenceMigration, noticeMigration];
+  return [...shippingMigrations, featuredMigration, mailMigration, preferenceMigration, noticeMigration, supportExportMigration];
 }
 
 export function isolateShippingFixtures(root) {

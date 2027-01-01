@@ -17,6 +17,10 @@ export function reviewReplyNoticeSource() {
   return currentSource("20261231115100_enable_review_reply_notice/migration.sql");
 }
 
+export function supportExportReaderSource() {
+  return currentSource("20261231115200_isolate_internal_support_exports/migration.sql");
+}
+
 export function previousNotificationCoreSource() {
   const root = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
   return readFileSync(join(root, "20261017010000_correct_dispute_first_event_case/migration.sql"), "utf8");

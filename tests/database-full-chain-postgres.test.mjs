@@ -1,4 +1,4 @@
-import { featuredMigration, mailMigration, preferenceMigration, noticeMigration, reviewedRefundSources, reviewedShippingSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
+import { featuredMigration, mailMigration, preferenceMigration, noticeMigration, supportExportMigration, reviewedRefundSources, reviewedShippingSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
 import assert from "node:assert/strict";
 import { refundHistoryMigration, reviewedShopSources } from "./helpers/reviewed-refund-history-sources.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import pg from "pg";
+import { proveSupportExportReader } from "../tools/database-full-chain/scenarios/support-export-reader.mjs";
 import { proveReviewReplyNotice, proveReviewReplyPreferences } from "../tools/database-full-chain/scenarios/review-reply-preferences.mjs";
 import { provePrivateMessageAttachments } from "../tools/database-full-chain/scenarios/private-message-attachments.mjs";
 import { proveUsabilityReadProjections } from "../tools/database-full-chain/scenarios/usability-read-projections.mjs";
@@ -387,7 +388,7 @@ function stageShopRemoval(root, directory) {
   const all = listMigrationArtifacts(root);
   const name = "20261230120000_correct_shop_update_removal";
   if (!all.some((entry) => entry.name === name)) {
-    assert.ok(!all.some((entry) => [refundHistoryMigration, ...shippingMigrations, featuredMigration, mailMigration, preferenceMigration, noticeMigration].includes(entry.name)));
+    assert.ok(!all.some((entry) => [refundHistoryMigration, ...shippingMigrations, featuredMigration, mailMigration, preferenceMigration, noticeMigration, supportExportMigration].includes(entry.name)));
     return;
   }
   const labels = stageLabelSuccessors(reviewedShippingSources(all), directory);
@@ -397,10 +398,11 @@ function stageShopRemoval(root, directory) {
     writeFileSync(join(root, name, "migration.sql"), sql, { flag: "wx" });
     return { root, name, checksum };
   };
-  const featured = stage(all.at(-4), "featured");
-  const mail = stage(all.at(-3), "mail");
-  const preferences = stage(all.at(-2), "preferences");
-  const notice = stage(all.at(-1), "notice");
+  const featured = stage(all.at(-5), "featured");
+  const mail = stage(all.at(-4), "mail");
+  const preferences = stage(all.at(-3), "preferences");
+  const notice = stage(all.at(-2), "notice");
+  const supportExport = stage(all.at(-1), "support-export");
   const sources = reviewedShopSources(all);
   const refund = join(directory, "refund");
   assert.equal(sources.length, 475);
@@ -417,7 +419,7 @@ function stageShopRemoval(root, directory) {
     assert.equal(sha256(migration.sql), migration.checksum);
     writeFileSync(join(dir, "migration.sql"), migration.sql, { flag: "wx" });
   }
-  return { prior, tail, sources, labels, featured, mail, preferences, notice, refund, refundSource: labels.predecessors.at(-1) };
+  return { prior, tail, sources, labels, featured, mail, preferences, notice, supportExport, refund, refundSource: labels.predecessors.at(-1) };
 }
 
 async function proveShopRemoval(client, shop, chain, summary) {
@@ -1969,6 +1971,7 @@ test(
         await proveMailSuccessor(client, chain, shop.mail);
         await proveReviewReplyPreferences(client, chain, shop.preferences);
         await proveReviewReplyNotice(client, chain, shop.notice);
+        await proveSupportExportReader(client, chain, shop.supportExport);
       }
     } finally {
       await client.end();
