@@ -147,3 +147,19 @@ export function storedPackageDimensionCmToIn(value: number | null | undefined): 
 export function storedPackageWeightGramsToLb(value: number | null | undefined): number | null {
   return editValue(value, POUNDS_TO_GRAMS, poundsToGrams);
 }
+
+// A saved size can be reused only if the listing fields reproduce it exactly.
+// Blank dimensions still inherit shop defaults and cannot describe a box here.
+export function savedPackageSize(source: Omit<ListingPackageStorageValues, "packagedWeightGrams">) {
+  const lengthIn = storedPackageDimensionCmToIn(source.packagedLengthCm);
+  const widthIn = storedPackageDimensionCmToIn(source.packagedWidthCm);
+  const heightIn = storedPackageDimensionCmToIn(source.packagedHeightCm);
+  if (lengthIn === null || widthIn === null || heightIn === null) return null;
+  const size = { lengthIn, widthIn, heightIn };
+  const parsed = parseListingPackageInput({ ...size, weightLb: null });
+  return parsed.ok
+    && parsed.value.packagedLengthCm === source.packagedLengthCm
+    && parsed.value.packagedWidthCm === source.packagedWidthCm
+    && parsed.value.packagedHeightCm === source.packagedHeightCm
+    ? size : null;
+}

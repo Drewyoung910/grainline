@@ -441,3 +441,60 @@ test("maker replies count supplementary characters once without clipping a long 
   await f.answer(owner, { data: { ok: true } });
   assert.equal(f.refreshes(), 1);
 });
+
+for (const clear of [true, false]) {
+  test("Ban: keep the lock and latest server row through a late success, intermediate clear " + clear, async t => {
+    const f = fixture(t, "src/components/BanUserButton.tsx", "BanUserButton");
+    const owner = f.mount({ userId: "member", userName: "Member", isBanned: true, bannedAtMs: 1 });
+    const update = time => {
+      owner.props = { ...owner.props, isBanned: time !== null, bannedAtMs: time };
+      owner.render();
+    };
+    owner.click("Unban");
+    const reason = () => nodes(owner.tree).find(n => n.type === "textarea")?.props;
+    reason().onChange({ target: { value: "First decision" } });
+    owner.render();
+    const submit = nodes(owner.tree).find(n => n.type === "form").props.onSubmit;
+    submit({ preventDefault() {} });
+    submit({ preventDefault() {} });
+    owner.render();
+    assert.equal(reason().disabled, true);
+    if (clear) {
+      update(null);
+      assert.equal(owner.button("Ban").props.disabled, true);
+      assert.equal(reason(), undefined);
+    }
+    update(2);
+    assert.equal(owner.button("Unban").props.disabled, true);
+    assert.equal(reason(), undefined);
+    await f.answer(owner, { data: { ok: true, warning: "Check shop settings." } });
+    update(2);
+    assert.equal(owner.button("Unban").props.disabled, false);
+    assert.deepEqual(f.requests.map(r => r.options.method), ["DELETE"]);
+    assert.deepEqual(f.toasts, [["Check shop settings.", "info"]]);
+    assert.equal(f.refreshes(), 1);
+  });
+}
+
+test("Ban: confirming the updated account leaves a later reason intact until a different ban arrives", async t => {
+  const f = fixture(t, "src/components/BanUserButton.tsx", "BanUserButton");
+  const owner = f.mount({ userId: "member", userName: "Member", isBanned: true, bannedAtMs: 1 });
+  const reason = () => nodes(owner.tree).find(n => n.type === "textarea")?.props;
+  owner.click("Unban");
+  reason().onChange({ target: { value: "Initial decision" } });
+  owner.render();
+  nodes(owner.tree).find(n => n.type === "form").props.onSubmit({ preventDefault() {} });
+  await f.answer(owner, { data: { ok: true } });
+  owner.click("Ban");
+  reason().onChange({ target: { value: "Later draft" } });
+  owner.render();
+  owner.props = { ...owner.props, isBanned: false, bannedAtMs: null };
+  owner.render();
+  assert.equal(reason().value, "Later draft");
+  assert.equal(owner.button("Confirm ban").props.disabled, false);
+  owner.props = { ...owner.props, isBanned: true, bannedAtMs: 2 };
+  owner.render();
+  assert.equal(reason(), undefined);
+  assert.equal(owner.button("Unban").props.disabled, false);
+  assert.equal(f.requests.length, 1);
+});

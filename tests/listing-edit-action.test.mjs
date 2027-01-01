@@ -497,6 +497,100 @@ test("the active ordinary editor offers a separate new listing from saved text o
   assert.deepEqual(another.writes, []);
 });
 
+test("the copied listing offers a complete saved parcel size separately from the weight", async () => {
+  const params = { copyText: savedTextSource.id, fromShop: savedTextSource.sellerId };
+  const source = { ...savedTextSource, packagedLengthCm: 60.96, packagedWidthCm: 31.24,
+    packagedHeightCm: 20.32, packagedWeightGrams: 3530 };
+  const offer = copy => findNode(copy.form, n => n.props?.size?.heightIn);
+  const copy = await loadCreateAction("new", null, { params, source });
+  assert.deepEqual(copy.reads, [["maker", source.id]]);
+  assert.deepEqual(copy.writes, []);
+  assert.ok(offer(copy), "missing optional parcel size");
+  assert.deepEqual(offer(copy).props, { viewerId: "clerk", size: { lengthIn: 24, widthIn: 12.3, heightIn: 8 } });
+  assert.equal(offer(await loadCreateAction("new")), null);
+  for (const packagedWidthCm of [null, 0, NaN, 0.01, 31.241, 610]) {
+    assert.equal(listingPackageInput.savedPackageSize({ ...source, packagedWidthCm }), null);
+  }
+  const partial = { ...source, packagedHeightCm: null, productHeightIn: 17 };
+  assert.equal(offer(await loadCreateAction("new", null, { params, source: partial })), null);
+  assert.deepEqual(listingPackageInput.savedPackageSize({ ...source, packagedWeightGrams: null }), offer(copy).props.size);
+});
+
+test("using saved size fills only empty live number inputs, preserves weight and uses normal draft events", async () => {
+  const viewer = { isLoaded: true, userId: "clerk", sessionId: "session" };
+  let saving = false;
+  const UseSize = loadWithStubs("src/components/ReusePackageSize.tsx", {
+    react: { useEffect: () => {}, useState: value => [value, () => {}] },
+    "react-dom": { useFormStatus: () => ({ pending: false }) },
+    "@clerk/nextjs": { useAuth: () => viewer },
+    "@/components/ActionForm": { useActionFormPending: () => saving },
+  }).default;
+  const source = { ...savedTextSource, packagedLengthCm: 60.96, packagedWidthCm: 31.24,
+    packagedHeightCm: 20.32, packagedWeightGrams: 3530 };
+  const copy = await loadCreateAction("new", null, { params: { copyText: source.id, fromShop: source.sellerId }, source });
+  const props = findNode(copy.form, n => n.props?.size?.heightIn).props;
+  const button = () => findNode(UseSize(props), n => n.type === "button");
+  assert.match(renderToStaticMarkup(UseSize(props)), /24 × 12.3 × 8 in/);
+  assert.equal(button().props.type, "button");
+  viewer.userId = "other";
+  assert.equal(button(), null);
+  viewer.userId = "clerk";
+  saving = true;
+  assert.equal(button().props.disabled, true);
+  saving = false;
+
+  const original = globalThis.HTMLInputElement;
+  const events = [];
+  const form = { elements: { namedItem: name => controls[name] } };
+  class Field {
+    constructor(name) {
+      Object.assign(this, { form, name, type: "number", value: "", validity: { badInput: false } });
+    }
+    matches() { return this.disabled; }
+    dispatchEvent(e) { events.push([this.name, e.type, e.bubbles]); }
+    focus() { events.push(this.name); }
+  }
+  const keys = ["pkgLengthIn", "pkgWidthIn", "pkgHeightIn"];
+  const controls = Object.fromEntries([...keys, "pkgWeightLb"].map(k => [k, new Field(k)]));
+  const click = (isConnected = true) => button().props.onClick({ currentTarget: { isConnected, form } });
+  globalThis.HTMLInputElement = Field;
+  try {
+    controls.pkgWeightLb.value = "2.50";
+    click(false);
+    for (const patch of [{ value: "7" }, { readOnly: true }, { disabled: true },
+      { form: {} }, { type: "hidden" }, { validity: { badInput: true } }]) {
+      controls.pkgHeightIn = Object.assign(new Field("pkgHeightIn"), patch);
+      click();
+      assert.equal(controls.pkgHeightIn.value, patch.value ?? "");
+      assert.equal(controls.pkgLengthIn.value + controls.pkgWidthIn.value, "");
+      assert.deepEqual(events, []);
+    }
+    controls.pkgHeightIn = new Field("pkgHeightIn");
+    click();
+    assert.deepEqual(keys.map(k => controls[k].value), ["24", "12.3", "8"]);
+    assert.equal(controls.pkgWeightLb.value, "2.50");
+    controls.pkgWidthIn.value = "17";
+    click();
+    assert.equal(controls.pkgWidthIn.value, "17");
+    assert.deepEqual(events, [...keys.map(k => [k, "input", true]), "pkgLengthIn"]);
+  } finally {
+    if (original) globalThis.HTMLInputElement = original;
+    else delete globalThis.HTMLInputElement;
+  }
+  assert.deepEqual(copy.writes, []);
+  const draft = newListingForm("true");
+  draft.delete("imageUrls");
+  draft.set("imageUrlsJson", JSON.stringify(["fresh-photo"]));
+  draft.set("imageOriginalUrlsJson", JSON.stringify(["fresh-photo"]));
+  draft.set("imageAltTextsJson", JSON.stringify(["New desk"]));
+  for (const field of Object.values(controls)) draft.set(field.name, field.value);
+  await assert.rejects(copy.action(null, draft), /^Error: redirect:\/listing\/new-listing\?preview=1$/);
+  assert.equal(copy.writes.length, 1);
+  const saved = copy.writes[0];
+  assert.deepEqual([saved.packagedLengthCm, saved.packagedWidthCm, saved.packagedHeightCm, saved.packagedWeightGrams],
+    [60.96, 43.18, 20.32, 1134]);
+});
+
 test("only the saved text copy suggests a descriptive title without changing it", async () => {
   const params = { copyText: savedTextSource.id, fromShop: savedTextSource.sellerId };
   const copy = await loadCreateAction("new", null, { params, source: savedTextSource });
