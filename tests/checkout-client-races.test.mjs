@@ -246,7 +246,7 @@ test("an in-flight refresh retains the review until another tab's choice is know
   const pendingRestoreRef = { current: { review: true, message: "Check saved items", retry: [line] } };
   let local = [line];
   const f = cartLoadFixture(() => reply.promise, {
-    reviewingSavedItems: true, pendingRestoreRef, readAnonymousCartItems: () => local,
+    reviewingSavedItems: true, pendingRestoreRef, readAnonymousCartItems: () => local, tryReadAnonymousCartItems: () => local,
   });
   const refresh = f.load();
   const updates = () => f.calls.filter(([key]) => key === "error");
@@ -671,6 +671,79 @@ for (const fault of ["lost", "leave", "unsent"]) {
     assert.deepEqual(cart.readAnonymousCartItems(), []);
     assert.equal(next.alert(), null);
   });
+}
+
+for (const action of ["mount", "refresh", "restore", "discard"]) {
+  test("a failed second saved-cart read preserves review during " + action, async () => {
+    const cart = interruptedCart("unsent");
+    await cart.mount(true).load("restore");
+    const next = cart.mount();
+    if (action !== "mount") await next.load("restore");
+    const before = cart.readAnonymousCartItems();
+    const read = cart.storage.getItem;
+    let reads = 0;
+    cart.storage.getItem = () => {
+      if (++reads === 2) throw Error("Storage unavailable");
+      return read();
+    };
+    await next.load(action === "mount" ? "restore" : action,
+      action === "restore" || action === "discard" ? next.alert().retry : undefined);
+    cart.storage.getItem = read;
+    const warning = next.alert();
+    assert.ok(warning?.review);
+    assert.deepEqual(warning.retry, before);
+    assert.deepEqual(cart.readAnonymousCartItems(), before);
+    assert.deepEqual(cart.posts, ["oak"]);
+    assert.equal(cart.account.size, 0);
+    if (action !== "discard") assert.deepEqual(next.calls.filter(([k]) => k === "failed").at(-1), ["failed", null]);
+    await next.load(action === "discard" ? "discard" : "restore", warning.retry);
+    assert.deepEqual(cart.posts, action === "discard" ? ["oak"] : ["oak", "oak"]);
+    assert.equal(cart.account.get("oak"), action === "discard" ? undefined : 2);
+    assert.deepEqual(cart.readAnonymousCartItems(), []);
+    assert.equal(next.alert(), null);
+  });
+}
+
+for (const choice of ["restore", "discard"]) {
+  for (const peer of ["unchanged", "in account", "replaced", "pending"]) {
+    test(`mixed saved cart after an unreadable review: ${choice}, ${peer}`, async () => {
+      const cart = interruptedCart("unsent");
+      await cart.mount(true).load("restore");
+      const [oak] = cart.readAnonymousCartItems();
+      const pine = cart.piece("pine");
+      cart.writeAnonymousCartItems([oak, pine]);
+      if (peer === "in account") cart.account.set("pine", 1);
+      const page = cart.mount();
+      const read = cart.storage.getItem;
+      let reads = 0;
+      cart.storage.getItem = () => {
+        if (++reads === 2) throw Error("Storage unavailable");
+        return read();
+      };
+      await page.load("restore");
+      cart.storage.getItem = read;
+      const warning = page.alert();
+      assert.ok(warning?.review);
+      assert.deepEqual(warning.retry, cart.readAnonymousCartItems());
+      assert.deepEqual(warning.retry.map(row => row.listingId), ["oak", "pine"]);
+      assert.deepEqual(cart.posts, ["oak"]);
+      const replacement = peer === "replaced" ? { ...pine, addedAt: 10 }
+        : peer === "pending" ? { ...pine, restorePending: true } : null;
+      if (replacement) cart.writeAnonymousCartItems([oak, replacement]);
+      const keep = replacement ? cart.readAnonymousCartItems().slice(1) : [];
+      await page.load(choice, warning.retry);
+      assert.deepEqual(cart.readAnonymousCartItems(), keep);
+      const restorePine = choice === "restore" && peer === "unchanged";
+      assert.deepEqual(cart.posts, choice === "discard" ? ["oak"] : restorePine ? ["oak", "oak", "pine"] : ["oak", "oak"]);
+      assert.equal(cart.account.get("pine"), peer === "in account" ? 1 : restorePine ? 2 : undefined);
+      if (peer === "in account" && choice === "restore") assert.match(page.alert(), /quantities changed/);
+      if (!replacement) {
+        await cart.mount().load("restore");
+        assert.deepEqual(cart.readAnonymousCartItems(), []);
+        assert.equal(cart.posts.filter(id => id === "pine").length, restorePine ? 1 : 0);
+      }
+    });
+  }
 }
 
 test("discard keeps the review open if it cannot verify the saved cart", async () => {
