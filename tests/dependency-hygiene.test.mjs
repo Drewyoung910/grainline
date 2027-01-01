@@ -125,7 +125,7 @@ describe("dependency hygiene guardrails", () => {
     );
     assert.equal(
       lock.packages?.["node_modules/js-yaml"]?.version,
-      "4.3.2",
+      "4.3.3",
     );
   });
 

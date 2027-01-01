@@ -541,26 +541,35 @@ export async function proveStockNotificationPreparedAuthorities({
     [[fixture.listings.owner, fixture.listings.foreign]],
   ));
   assert.deepEqual(sellerCounts, [{ listingId: fixture.listings.owner, value: "1" }]);
+  const exported = rowsOf(await runtimeQuery(
+    database,
+    fixture.subscriberA,
+    `SELECT "listingId", title, status, ("createdAt" AT TIME ZONE 'UTC')::text AS "subscribedAt"
+       FROM public.grainline_stock_notification_owner_export()`,
+  ));
+  assert.equal(exported.length, 1);
+  const { subscribedAt, ...listing } = exported[0];
+  assert.equal(typeof subscribedAt, "string");
+  assert.deepEqual(listing, {
+    listingId: fixture.listings.owner,
+    title: "Owner sold out",
+    status: "SOLD_OUT",
+  });
+
+  // The subscription uses the database clock. Preserve its exact UTC timestamp
+  // across the two actors and check both ends of the half-open interval.
   const rangeCount = rowsOf(await runtimeQuery(
     database,
     fixture.seller.userId,
     `SELECT public.grainline_stock_notification_seller_range_count(
-       '2026-01-01'::timestamp, '2027-01-01'::timestamp, true
-     ) AS value`,
+       $1::timestamp, $1::timestamp + interval '1 second', true
+     ) AS value,
+     public.grainline_stock_notification_seller_range_count(
+       $1::timestamp - interval '1 second', $1::timestamp, true
+     ) AS preceding`,
+    [subscribedAt],
   ));
-  assert.deepEqual(rangeCount, [{ value: "1" }]);
-
-  const exported = rowsOf(await runtimeQuery(
-    database,
-    fixture.subscriberA,
-    `SELECT "listingId", title, status
-       FROM public.grainline_stock_notification_owner_export()`,
-  ));
-  assert.deepEqual(exported, [{
-    listingId: fixture.listings.owner,
-    title: "Owner sold out",
-    status: "SOLD_OUT",
-  }]);
+  assert.deepEqual(rangeCount, [{ value: "1", preceding: "0" }]);
 
   await createRestockAudit(
     database,
