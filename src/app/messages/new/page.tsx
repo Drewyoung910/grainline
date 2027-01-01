@@ -112,11 +112,11 @@ export default async function NewConversationPage({
       <section className="card-section mx-auto max-w-lg bg-white p-6 sm:p-8">
         <h1 className="font-display text-2xl text-neutral-900">Start a conversation</h1>
         <p className="mt-3 text-sm text-neutral-600">
-          {/* With a listing, name the piece rather than the maker's account
-              name (their shop name isn't loaded here). */}
+          {/* The shop name isn't loaded here, so never show the account name,
+              which can be a maker's private name. */}
           {listingTitle
             ? `Message the maker about ${listingTitle}.`
-            : `Message ${other.name || "this Grainline member"}.`}
+            : "You can write your message on the next page."}
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <ActionForm action={startConversation}>

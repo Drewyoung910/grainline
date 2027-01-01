@@ -846,7 +846,8 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
   const archiveButtons = nodes(tree).filter(node => node.type === "archive-button").map(node => node.props);
   const formId = nodes(tree).find(node => node.type === "send-form")?.props.id;
   const archivedAt = nodes(tree).find(node => node.type === "archive-provider")?.props.archivedAt;
-  return { ...state, state, actor, send, copy, requestButtons, archiveButtons, formId, archivedAt, ...button.props };
+  const threadUser = nodes(tree).find(node => node.props?.otherUser)?.props.otherUser;
+  return { threadUser, ...state, state, actor, send, copy, requestButtons, archiveButtons, formId, archivedAt, ...button.props };
 }
 
 test("the composer warns an unanswered send may already be saved, even if now offline", async () => {
@@ -1564,6 +1565,25 @@ test("starting a conversation requires the account that reviewed the recipient a
   banned = false;
   await assert.rejects(submit, /redirect \/messages\/thread\?listing=table/);
   assert.deepEqual(calls, [["rate", "local-buyer"], ["start", "local-buyer", "maker", "table"]]);
+});
+
+test("a chat with a shop shows the shop name, never the maker's account name", async () => {
+  const shop = { displayName: "Oak & Iron", sellerProfileId: "shop", avatarImageUrl: null, acceptsCustomOrders: false };
+  assert.equal((await serverArchiveFixture(undefined, shop)).threadUser.name, "Oak & Iron");
+  const { default: NewConversation } = loadWithStubs(source("src/app/messages/new/page.tsx"), {
+    "react/jsx-runtime": jsx,
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "buyer" }) },
+    "next/navigation": { redirect: url => { throw new Error("redirect " + url); } },
+    "@/components/ActionForm": { default: "start-form" },
+    "@/lib/messageInputState": { messageRouteId },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: "buyer" }) },
+    "@/lib/userRelationshipAccess": { userRelationshipTargetState: async () => ({ id: "maker", name: "Private Person" }) },
+    "@/lib/blockAccess": { userBlockPairIsBlocked: async () => false },
+    "@/lib/conversationStartState": { canStartConversationWith: () => true },
+    "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
+  });
+  const tree = await NewConversation({ searchParams: Promise.resolve({ to: "maker" }) });
+  assert.doesNotMatch(JSON.stringify(tree), /Private Person/);
 });
 
 test("Back to conversations asks before leaving a reply and keeps the current inbox destination", async t => {

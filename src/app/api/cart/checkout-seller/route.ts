@@ -133,6 +133,22 @@ function expireCreatedCheckoutSession(sessionId: string, deadline: number) {
   return stripe.checkout.sessions.expire(sessionId, {}, options);
 }
 
+// A preparing lock has no session behind it: Stripe's answer was lost, so
+// there is nothing to finish. It clears when the lock expires.
+// CHECKOUT_HELD tells the cart a payable checkout exists, so it can
+// look it up and offer Continue or Cancel instead of only this message.
+function openCheckoutResponse(state: string) {
+  return privateJson(
+    state === "preparing"
+      ? { error: CHECKOUT_NOT_STARTED_MESSAGE }
+      : {
+          error: "These pieces are held by a checkout you already started. Finish it, or try again in about 30 minutes.",
+          code: "CHECKOUT_HELD",
+        },
+    { status: HTTP_STATUS.CONFLICT },
+  );
+}
+
 export async function POST(req: Request) {
   const providerDeadline = Date.now() + maxDuration * 1_000 - CHECKOUT_PROVIDER_DEADLINE_MARGIN_MS;
   let checkoutReservationId: string | null = null;
@@ -299,6 +315,7 @@ export async function POST(req: Request) {
     }
 
     const quantities = cartQuantitiesByListing(sellerItems);
+    let stockError: string | null = null;
     for (const item of sellerItems) {
       if (item.listing.listingType === "MADE_TO_ORDER" && item.quantity !== 1) {
         return privateJson(
@@ -319,18 +336,20 @@ export async function POST(req: Request) {
       if (item.listing.listingType === "IN_STOCK") {
         const available = item.listing.stockQuantity ?? 0;
         if (available <= 0) {
-          return privateJson(
-            { error: `"${item.listing.title}" is currently out of stock.` },
-            { status: HTTP_STATUS.BAD_REQUEST },
-          );
-        }
-        if (total > available) {
-          return privateJson(
-            { error: total > item.quantity ? `Only ${available} available across all options for "${item.listing.title}".` : `Only ${available} available for "${item.listing.title}".` },
-            { status: HTTP_STATUS.BAD_REQUEST },
-          );
+          stockError ??= `"${item.listing.title}" is currently out of stock.`;
+        } else if (total > available) {
+          stockError ??= total > item.quantity
+            ? `Only ${available} available across all options for "${item.listing.title}".`
+            : `Only ${available} available for "${item.listing.title}".`;
         }
       }
+    }
+    if (stockError) {
+      // This buyer's own open checkout may be holding the last piece. Say so,
+      // so the cart can offer to continue or cancel it.
+      const held = await getCheckoutLock(cartCheckoutLockKey(cart.id, sellerId));
+      if (held) return openCheckoutResponse(held.state);
+      return privateJson({ error: stockError }, { status: HTTP_STATUS.BAD_REQUEST });
     }
 
     const sellerContext = {
@@ -608,19 +627,7 @@ export async function POST(req: Request) {
           reused: true,
         });
       }
-      // A preparing lock has no session behind it: Stripe's answer was lost, so
-      // there is nothing to finish. It clears when the lock expires.
-      // CHECKOUT_HELD tells the cart a payable checkout exists, so it can
-      // look it up and offer Continue or Cancel instead of only this message.
-      return privateJson(
-        existingCheckoutLock.state === "preparing"
-          ? { error: CHECKOUT_NOT_STARTED_MESSAGE }
-          : {
-              error: "These pieces are held by a checkout you already started. Finish it, or try again in about 30 minutes.",
-              code: "CHECKOUT_HELD",
-            },
-        { status: HTTP_STATUS.CONFLICT },
-      );
+      return openCheckoutResponse(existingCheckoutLock.state);
     }
 
     // Preserve the existing checkout above, including last-unit retries.

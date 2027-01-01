@@ -2675,6 +2675,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       clearCompletedCheckoutSessions();
       setStep("shipping");
       router.replace("/cart?step=shipping", { scroll: false });
+      // The cart may have been read while this buyer's own hold had taken the
+      // last piece. Read it again now that the hold is released.
+      await load();
     } finally {
       setRollingBackCheckout(false);
     }
