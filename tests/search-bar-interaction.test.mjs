@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CATEGORY_LABELS } from "../src/lib/categories.ts";
+import { CATEGORY_LABELS, normalizeBrowseCategory } from "../src/lib/categories.ts";
+import * as listingPrice from "../src/lib/listingPrice.ts";
 import { browsePhraseContext, normalizeSearchQueryParameter } from "../src/lib/queryParams.ts";
 import * as areas from "../src/lib/searchAreas.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -15,6 +16,7 @@ import { isPublicCatalogTagCandidate } from "../src/lib/listingPublicCatalogFilt
 import * as requests from "../src/lib/searchSuggestionState.ts";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "../src/lib/localAccountState.ts";
 
+const browsePriceInput = loadWithStubs("src/lib/browsePriceInput.ts", { "@/lib/listingPrice": listingPrice });
 const term = "walnut desk under $500 in stock";
 const plain = "/browse?q=" + encodeURIComponent(term);
 const filtered = "/browse?category=FURNITURE&max=500&type=IN_STOCK&q=walnut+desk";
@@ -105,7 +107,8 @@ function fixture(t, { mobile = false, phonePopup = false, history = false, pathn
     "@/components/SearchParamsListener": { default: "query-listener" },
     "@/hooks/useUnsavedChangesGuard": guard,
     "@/lib/listingPublicCatalogFilter": { isPublicCatalogTagCandidate },
-    "@/lib/categories": { CATEGORY_LABELS },
+    "@/lib/categories": { CATEGORY_LABELS, normalizeBrowseCategory },
+    "@/lib/browsePriceInput": browsePriceInput,
     "@/lib/queryParams": { browsePhraseContext, normalizeSearchQueryParameter },
     "@/lib/searchAreas": areas, "@/lib/internalReturnUrl": { safeInternalPath },
     "@/lib/smartSearch": smart, "@/lib/recentSearches": recent,
@@ -2833,6 +2836,11 @@ for (const mobile of [false, true]) {
         assert.deepEqual(rows.filter(row => row.label === term).map(row => [row.kind, row.section, row.href]), [
           ["recent", "Recent", filtered], ["tag", "Recommended searches", undefined],
         ]);
+        const saved = f.role("option")[0];
+        assert.equal(saved["aria-label"], "Recent search for oak table, Furniture");
+        assert.equal(saved.children.props["aria-label"], saved["aria-label"]);
+        const html = renderToStaticMarkup(saved.children.props.children);
+        assert.match(html, />oak table<\/span><span class="[^"]*block[^"]*">Furniture</);
         assert.equal(f.role("option").at(-1)["aria-label"], "Search for oak table");
         const index = choice === "recent" ? 0 : rows.length - 1;
         if (mobile) {
@@ -2851,6 +2859,28 @@ for (const mobile of [false, true]) {
     }
   }
 }
+
+test("recent filters describe the saved destination without changing the words or click target", t => {
+  const f = fixture(t, { mobile: true });
+  f.key("Escape"); f.tick(500);
+  const href = "/browse?q=desk&min=19.01&max=25.90&type=IN_STOCK";
+  recent.rememberRecentSearch("old search");
+  recent.rememberRecentSearch("oak table", "/browse?q=oak+table");
+  recent.rememberRecentSearch("unknown", "/browse?q=unknown&category=INVALID&max=broken&type=INVALID");
+  recent.rememberRecentSearch("desk", href);
+  const saved = recent.loadRecentSearches();
+  f.input().onFocus(); f.render();
+  const rows = f.role("option").slice(0, saved.length);
+  assert.deepEqual(rows.map(row => row["aria-label"]), [
+    "Recent search for desk, $19.01–$25.90 in stock", "Recent search for unknown",
+    "Recent search for oak table", "Recent search for old search",
+  ]);
+  assert.match(renderToStaticMarkup(rows[0].children.props.children), />desk<.*>\$19.01–\$25.90 in stock</);
+  assert.deepEqual(recent.loadRecentSearches(), saved);
+  rows[0].children.props.onClick({ detail: 0 });
+  assert.deepEqual(f.pushed, [href]);
+  assert.deepEqual(recent.loadRecentSearches(), saved);
+});
 
 for (const source of ["browse", "home", "same"]) {
   test("Retry chosen area with price and stock before a URL report from " + source, async t => {

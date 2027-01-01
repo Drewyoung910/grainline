@@ -590,6 +590,7 @@ test("repeat activity calendar advances at UTC close even without any disclosed 
       assert.ok(section.includes("next period closes " + next + " UTC"));
       assert.match(section, range);
       assert.match(section, /No groups meet/);
+      assert.doesNotMatch(section, /Which (buyers|shops) count in each comparison/);
       assert.doesNotMatch(section, /<dd|0 of 0|\d+ without a qualifying|NaN|1970/);
     }
   }
@@ -611,6 +612,7 @@ test("buyer returns count only disclosed outcomes in the latest completed period
   assert.match(visible, /<strong>Continued<\/strong>.*Sep 28.*Oct 25, 2026/);
   assert.match(visible, /<strong>After a gap<\/strong>.*Aug 31.*Sep 27, 2026.*no qualifying order in Sep 28.*Oct 25, 2026/);
   assert.match(visible, /12 of 30 \(40%\)/);
+  assert.match(visible, /<summary[^>]*>Which buyers count in each comparison.*includes those without a qualifying order.*Only USD orders.*different shop.*one split cart.*separate visits/);
   assert.match(visible, /10 of 40 \(25%\)/);
   assert.match(visible, /Nov 22/);
   assert.doesNotMatch(visible, /shop_sales|buyer_purchases|buyerId/);
@@ -645,6 +647,7 @@ test("shop sales use three fixed four-week periods with independent disclosure c
   assert.match(visible, /<strong>Continued<\/strong>.*Sep 28.*Oct 25, 2026/);
   assert.match(visible, /<strong>After a gap<\/strong>.*Aug 31.*Sep 27, 2026.*no qualifying order in Sep 28.*Oct 25, 2026/);
   assert.match(visible, /15 of 25 \(60%\)/);
+  assert.match(visible, /<summary[^>]*>Which shops count in each comparison.*includes those without a qualifying order.*Only USD orders.*different buyers.*seasonal demand/);
   assert.match(visible, /10 of 40 \(25%\)/);
   assert.match(visible, /Oct 26/);
   assert.match(visible, /Nov 22/);

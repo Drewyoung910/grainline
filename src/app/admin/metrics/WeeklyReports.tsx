@@ -903,6 +903,20 @@ export function RepeatActivity({ rows, buyers = false }: { rows: Week[]; buyers?
               <dd className="font-semibold">{result("returned")}</dd>
             </div>
           </dl>
+          <details className="mt-2 max-w-3xl text-sm text-neutral-600">
+            <summary className="cursor-pointer py-3 font-medium">
+              {buyers ? "Which buyers count in each comparison?" : "Which shops count in each comparison?"}
+            </summary>
+            <p>
+              Each total starts with the earlier group and includes those without a qualifying order in the latest period.
+              Only USD orders with matching totals between non-staff accounts count.
+            </p>
+            <p className="mt-2">
+              {buyers
+                ? "A buyer can return to a different shop. Payments from one split cart can fall in different periods, so they don’t prove separate visits."
+                : "A shop can sell to different buyers in each period. Stock, delivery options and seasonal demand can all affect gaps in sales."}
+            </p>
+          </details>
         </>
       ) : (
         <p className="mt-3 text-sm">

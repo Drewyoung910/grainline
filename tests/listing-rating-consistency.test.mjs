@@ -424,6 +424,30 @@ test("long option group names wrap in both the heading and the missing-choice re
   assert.ok(html.includes(`Choose a ${name.toLowerCase()} to continue`));
 });
 
+test("a reserved buyer sees preparation and pickup guidance without a public shipping quote", async () => {
+  const listing = { isPrivate: true, reservedForUserId: "buyer", listingType: "MADE_TO_ORDER",
+    processingTimeMinDays: 4, processingTimeMaxDays: 7 };
+  const seller = { chargesEnabled: true, stripeAccountSupported: true, allowLocalPickup: true };
+  let reads = 0;
+  const show = (changes = {}) => renderRatings([], [], {
+    listing, seller, checkout: true, viewer: "buyer", quote: async () => { reads++; return []; }, ...changes,
+  });
+  const { purchase, guidance } = await show();
+  assert.match(purchase, /Ready in 4–7 days.*Preparation time only.*transit estimate.*For pickup, wait for the maker’s ready notice.*Buy now/);
+  assert.deepEqual(guidance, []);
+  assert.doesNotMatch(purchase, /arrives|guaranteed|business days/i);
+  const shipped = await show({ seller: { ...seller, allowLocalPickup: false } });
+  assert.match(shipped.purchase, /Preparation time only/);
+  assert.doesNotMatch(shipped.purchase, /For pickup/);
+  for (const changes of [
+    { checkout: false }, { viewer: "maker" }, { viewer: "other" },
+    { listing: { ...listing, currency: "cad" } }, { listing: { ...listing, processingTimeMaxDays: null } },
+  ]) {
+    assert.doesNotMatch((await show(changes)).purchase, /Preparation time only|transit estimate|ready notice/);
+  }
+  assert.equal(reads, 0);
+});
+
 test("only complete, still available selections show timing in the purchase panel", async () => {
   const group = (id, inStock = true) => ({ id, name: id, options: [
     { id: id + "1", label: "First", inStock, priceAdjustCents: 50 },
