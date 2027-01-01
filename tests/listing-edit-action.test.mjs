@@ -738,6 +738,10 @@ test("recent parcel edits hide on account changes and survive temporary auth loa
     assert.equal(editor().props.hidden, true);
     viewer.isLoaded = true;
     assert.equal(editor().props.hidden, false);
+    viewer.sessionId = null;
+    assert.equal(editor().props.hidden, true);
+    viewer.sessionId = "renewed";
+    assert.equal(editor().props.hidden, false);
     viewer.userId = "other";
     assert.equal(render().props.role, "alert");
     viewer.userId = "clerk";

@@ -224,10 +224,22 @@ function staffDraft(t, name) {
     const settled = commit();
     return { text: input.value, result, locked: !!saving.field.readOnly, editable: !settled.field.readOnly };
   }
-  return { state, send };
+  return { state, send, commit };
 }
 
 for (const name of ["note", "evidence"]) {
+  test(name + " cannot accept draft text before the session is known", t => {
+    const f = staffDraft(t, name);
+    f.state.loaded = false;
+    assert.equal(f.commit().field.disabled, true);
+    f.state.loaded = true;
+    f.state.session = null;
+    assert.equal(f.commit().field.disabled, true);
+    f.state.session = "known";
+    assert.equal(f.commit().field.disabled, false);
+    assert.deepEqual(f.state.calls, []);
+  });
+
   test(name + " restores a confirmed refusal and clears on success without resubmission", async t => {
     const f = staffDraft(t, name);
     const text = "Original\nprivate staff text";

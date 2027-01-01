@@ -11,12 +11,12 @@ import {
 
 const initialState: AdminOrderActionState = { ok: false };
 
-function SubmitButton({ children }: { children: React.ReactNode }) {
+function SubmitButton({ children, disabled = false }: { children: React.ReactNode; disabled?: boolean }) {
   const { pending } = useFormStatus();
   return (
     <button
       type="submit"
-      disabled={pending}
+      disabled={pending || disabled}
       className="btn btn-secondary btn-sm active:bg-neutral-100"
     >
       {pending ? "Saving..." : children}
@@ -226,6 +226,7 @@ export default function AdminOrderActions({
             <textarea
               id="label-void-evidence"
               ref={labelField}
+              disabled={!viewerKey}
               readOnly={labelPending}
               name="evidence"
               rows={3}
@@ -235,7 +236,7 @@ export default function AdminOrderActions({
               placeholder="Record the carrier confirmation, provider reference, or reconciliation details..."
               className="w-full rounded-md border border-amber-300 bg-white px-3 py-2 text-sm"
             />
-            <SubmitButton>Record Label Voided in Grainline</SubmitButton>
+            <SubmitButton disabled={!viewerKey}>Record Label Voided in Grainline</SubmitButton>
             <ActionMessage state={labelState} />
           </form>
         </div>
@@ -246,6 +247,7 @@ export default function AdminOrderActions({
         <form key={viewerKey} action={noteAction} onSubmit={captureNote} className="space-y-2">
           <textarea
             ref={noteField}
+            disabled={!viewerKey}
             readOnly={notePending}
             name="note"
             rows={3}
@@ -254,7 +256,7 @@ export default function AdminOrderActions({
             required
             className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"
           />
-          <SubmitButton>Append Note</SubmitButton>
+          <SubmitButton disabled={!viewerKey}>Append Note</SubmitButton>
           <ActionMessage state={noteState} />
         </form>
       </div>

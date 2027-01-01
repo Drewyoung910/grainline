@@ -1,3 +1,4 @@
+import { confirmDraftNavigation } from "@/hooks/useUnsavedChangesGuard";
 import { emitToast } from "@/components/Toast";
 import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
 
@@ -9,6 +10,7 @@ type SignOut = (options: { redirectUrl: string }) => Promise<unknown>;
  * instead of leaving the person with no menu and no explanation.
  */
 export async function signOutWithRetry(signOut: SignOut, source: string): Promise<void> {
+  if (!confirmDraftNavigation()) return;
   try {
     await signOut({ redirectUrl: "/" });
     clearSignedOutLocalAccountState();
