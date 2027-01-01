@@ -64,6 +64,15 @@ const catalogCorrection = readFileSync(
   "utf8",
 );
 sourceByIdentity.set(catalogIdentity, functionSourceFromMigration(catalogCorrection, catalogName));
+const featuredName = "grainline_seller_owner_featured_listing_toggle";
+const featuredIdentity = `${featuredName}(text, text)`;
+const featuredBefore = sourceByIdentity.get(featuredIdentity);
+const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
+const featuredSql = readFileSync(
+  `${migrationRoot}/20261231113000_retain_featured_listing_choices/migration.sql`,
+  "utf8",
+);
+sourceByIdentity.set(featuredIdentity, functionSourceFromMigration(featuredSql, featuredName));
 const shopActions = [
   "grainline_admin_audit_append(text, text, text, text, text, jsonb)",
   "grainline_email_outbox_cancel_seller_broadcast(text)",
@@ -320,4 +329,26 @@ test("shop removal requires both corrected functions and runtime execution", () 
       `${identity} is absent or not executable`,
     ]);
   }
+});
+
+test("runtime readiness requires the retained featured listing writer and its execute grant", () => {
+  const expected = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter(
+    (entry) => entry.identity === featuredIdentity,
+  );
+  assert.equal(expected.length, 1);
+  assert.equal(expected[0].executeRole, "runtime");
+  const role = "grainline_app_runtime";
+  const [row] = readyRows(expected, role);
+  const issues = (change) => collectPrivateTableRuntimeReadinessIssues(
+    [{ ...row, ...change }], expected, role,
+  );
+  assert.deepEqual(issues({}), []);
+  assert.deepEqual(expected[0].sourceSha256s, [sha256(row.source)]);
+  assert.ok(featuredBefore);
+  for (const source of [featuredBefore, row.source + " "]) {
+    assert.deepEqual(issues({ source }), [`${featuredIdentity} body drifted`]);
+  }
+  assert.deepEqual(issues({ function_execute: false }), [
+    `${featuredIdentity} is absent or not executable`,
+  ]);
 });
