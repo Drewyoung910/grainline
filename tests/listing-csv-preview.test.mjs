@@ -127,7 +127,7 @@ test("CSV bounds individual cells before parsing materials or displaying row ide
   assert.match(previewListings(data(base + ",".repeat(10000)))[0].errors[0], /columns/);
 });
 
-test("plain preview only, local replacement and account reset discard earlier reads", async () => {
+test("local preview finds original lines and discards earlier reads on replacement or account reset", async () => {
   const csv = await import("../src/lib/listingCsvPreview.ts");
   const cells = [];
   let cursor, mount, focus = 0;
@@ -194,8 +194,50 @@ test("plain preview only, local replacement and account reset discard earlier re
     events.dispatchEvent(new Event("switch"));
     switched.onClick();
     assert.equal(selected.length, 1);
+    // One quoted newline puts the twelfth listing on physical line 14.
+    await submit([
+      header, 'Plate 14,12,IN_STOCK,1,"Two\nlines",',
+      ...Array.from({ length: 10 }, (_, i) => "Oak plate " + i + ",15,IN_STOCK,1,,"),
+      "Oak bowl,24.50,IN_STOCK,1,Large,", "Oak bowl,0,IN_STOCK,1,,", "14,33,IN_STOCK,1,,",
+    ].join("\n"));
+    const search = value => find("input", "search").onChange({ currentTarget: { value } });
+    assert.match(html(), /Find by title or line number/, "a maker can locate physical line 14 beyond the first page");
+    assert.doesNotMatch(html(), /<form|<input[^>]+ name=|type="submit"/);
+    search("oak");
+    find("button", "Next rows").onClick();
+    assert.match(html(), /Showing 11–12 of 12.*Use line 14.*Line 15/);
+    search("  BoWL ");
+    assert.match(html(), /14 checked.*1 with errors.*Showing 1–2 of 2.*Use line 14.*Line 15/);
+    assert.doesNotMatch(html(), /Next rows|Use line 15/);
+    find("input", "checkbox").onChange({ currentTarget: { checked: true } });
+    assert.match(html(), /Showing 1–1 of 1.*Line 15/);
+    search("14");
+    assert.match(html(), /No matching rows/);
+    assert.doesNotMatch(html(), /Showing|Use line|<li\b/);
+    find("input", "checkbox").onChange({ currentTarget: { checked: false } });
+    assert.match(html(), /Showing 1–3 of 3.*Plate 14.*Use line 14.*Use line 16/, "numeric text also finds titles");
+    search("#14");
+    assert.match(html(), /Showing 1–1 of 1.*Line 14.*24\.50.*USD.*Use line 14/);
+    assert.doesNotMatch(html(), /Plate 14|Line 15/);
+    assert.equal(selected.length, 1, "search never prefills a row");
+    button().onClick();
+    assert.deepEqual(selected[1], {
+      line: 14, text: { title: "Oak bowl", price: "24.50", description: "Large", materials: "", metaDescription: "" },
+    });
+    search("#3");
+    assert.match(html(), /No matching rows/);
+    search("");
+    assert.match(html(), /Showing 1–10 of 14.*Plate 14/);
+    search("#14");
+    assert.match(html(), /Use line 14/);
     onUseRowAction = undefined;
     await submit(sample);
+    assert.equal(find("input", "search").value, "");
+    assert.match(html(), /Showing 1–2 of 2/);
+    search("tray");
+    assert.match(html(), /Showing 1–1 of 1.*Tray/);
+    assert.doesNotMatch(html(), /Use line/);
+    search("");
     find("input", "checkbox").onChange({ currentTarget: { checked: true } });
     assert.doesNotMatch(html(), /=2\+2/);
     const repeated = Array.from({ length: 11 }, (_, i) =>

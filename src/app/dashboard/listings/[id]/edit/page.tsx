@@ -748,6 +748,9 @@ export default async function EditListingPage(props: {
     );
   }
 
+  const canReuseSize = listing.sellerId === sellerCore.sellerProfileId
+    && listing.reservedForUserId === null && listing.customOrderConversationId === null
+    && listing.packagedLengthCm === null && listing.packagedWidthCm === null && listing.packagedHeightCm === null;
   const draftPackage = sp.setup === "draft-package" && listing.status === ListingStatus.DRAFT;
   const reviewingPackage = draftPackage || (sp.setup === "packages" && listing.status === ListingStatus.ACTIVE);
   const fromSetup = draftPackage && sp.packagePage === undefined;
@@ -960,7 +963,10 @@ export default async function EditListingPage(props: {
         />
         {!listing.isPrivate && (
           <Suspense fallback={null}>
-            <ListingDeliveryHint sellerId={listing.sellerId} userId={actor.id} listing={listing} review={reviewingPackage} />
+            <ListingDeliveryHint
+              sellerId={listing.sellerId} userId={actor.id} listing={listing} review={reviewingPackage}
+              sizeViewerId={canReuseSize ? userId : undefined}
+            />
           </Suspense>
         )}
 

@@ -20,7 +20,7 @@ import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ReusePackageSize from "@/components/ReusePackageSize";
 import ListingPackageFields from "@/components/ListingPackageFields";
 import { Suspense } from "react";
-import ListingDeliveryHint from "@/components/ListingDeliveryHint";
+import ListingDeliveryHint, { RecentPackageSizes } from "@/components/ListingDeliveryHint";
 import { ListingStatus } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
 import { publicListingPath } from "@/lib/publicPaths";
@@ -60,7 +60,6 @@ import {
   listingOwnerActionState,
   listingOwnerAiReviewContext,
   listingOwnerEditor,
-  listingOwnerRecentPackageSizes,
 } from "@/lib/listingOwnerAccess";
 import type { Metadata } from "next";
 
@@ -442,16 +441,6 @@ async function newListingContext(userId: string, params: Record<string, string |
   const text = savedListingText(source);
   if (!text) notFound();
   return { seller, text, size: savedPackageSize(source), showRecent: false };
-}
-
-async function RecentPackageSizes({ actorId, sellerId, viewerId }: {
-  actorId: string; sellerId: string; viewerId: string;
-}) {
-  const recent = await listingOwnerRecentPackageSizes(actorId, sellerId).catch(error => {
-    logServerError(error, { source: "listing_recent_package_sizes", level: "warning" });
-    return [];
-  });
-  return recent.length ? <ReusePackageSize key={JSON.stringify(recent)} viewerId={viewerId} recent={recent} /> : null;
 }
 
 export default async function NewListingPage({
