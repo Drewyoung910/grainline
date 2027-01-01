@@ -12,7 +12,8 @@ export type OrderLookupResult =
   | { state: "found"; id: string }
   | { state: "invalid" | "short" | "missing" | "expired" | "limited" | "error" };
 
-export default function OrderIdLookup({ viewerId, sellerProfileId }: {
+export default function OrderIdLookup({ viewerId, sellerProfileId, pageNumbers }: {
+  pageNumbers: string[];
   viewerId: string;
   sellerProfileId?: string;
 }) {
@@ -45,5 +46,5 @@ export default function OrderIdLookup({ viewerId, sellerProfileId }: {
     }
   }
 
-  return <OrderIdLookupForm sale={sale} findAction={findOrder} />;
+  return <OrderIdLookupForm sale={sale} pageNumbers={pageNumbers} findAction={findOrder} />;
 }

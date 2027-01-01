@@ -266,6 +266,26 @@ test("detail rechecks permission, masks purged buyer data and keeps inactive lis
   ]);
 });
 
+test("an unnamed buyer is not marked deleted and a purge overrides any residual contact details", async () => {
+  for (const [name, purged, expected] of [
+    [null, false, "Name unavailable"], ["   ", false, "Name unavailable"],
+    ["Taylor", false, "Taylor"], ["Erased Name", true, "Buyer data purged"],
+  ]) {
+    const f = fixture({ detail: {
+      id: ref, buyerId: purged ? null : "buyer", buyerDataPurgedAt: purged ? new Date(0) : null,
+      buyerName: name, buyerEmail: purged ? "erased@example.invalid" : null,
+      paidAt: null, processingDeadline: null, pickupReadyAt: null, pickedUpAt: null,
+      estimatedDeliveryDate: null, shippedAt: null, deliveredAt: null, createdAt: new Date(0),
+      sellerDisplayName: "Maker", fulfillmentStatus: "PENDING", sellerRefundState: "NONE",
+      refundClaimState: null, items: [],
+    } });
+    f.session.role = "ADMIN";
+    const html = await f.open("1");
+    assert.ok(html.includes(expected), expected);
+    assert.doesNotMatch(html, /Deleted user|Erased Name|erased@example/);
+  }
+});
+
 test("valid prior bookmarks offer only a deliberate detail link and a clean return", async () => {
   for (const orderId of [ref, " #" + ref + " "]) {
     const f = fixture({ detail: { id: ref, buyerEmail: "private@example.invalid" } });

@@ -343,7 +343,7 @@ async function SalesContent({
         </div>
       )}
 
-      {(groupCounts?.ALL ?? groupTotal) > 0 && <OrderIdLookup viewerId={me.id} sellerProfileId={seller.sellerProfileId} />}
+      {(groupCounts?.ALL ?? groupTotal) > 0 && <OrderIdLookup pageNumbers={orders.map(row => row.id.slice(-8))} viewerId={me.id} sellerProfileId={seller.sellerProfileId} />}
       {csv && <SalesCsvButton tab={TAB_LABELS[group]} page={page} count={orders.length} downloadAction={downloadAction} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
@@ -351,7 +351,7 @@ async function SalesContent({
       ) : (
         <>
           <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
-            {cards.map(({ o, orderTotal, currency, status, groupChanged, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel }) => {
+            {cards.map(({ o, orderTotal, currency, status, groupChanged, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel }, orderIndex) => {
               const myItems = o.items;
               const refundProcessing = paymentState === "REFUND_PROCESSING";
               const showRefundBadge = status !== "SHIPPED" && suppressActiveFulfillmentForPaymentState(
@@ -374,8 +374,9 @@ async function SalesContent({
                     <div className="text-sm">
                       <div className="flex flex-wrap items-center gap-2 font-medium">
                         <Link
+                          id={`listed-order-${orderIndex + 1}`}
                           href={`/dashboard/sales/${o.id}`}
-                          className="hover:underline"
+                          className="scroll-mt-28 target:underline hover:underline"
                         >
                           Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
                           <OrderEmailNumber orderId={o.id} inList />

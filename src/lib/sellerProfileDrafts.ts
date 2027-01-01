@@ -134,10 +134,16 @@ export async function saveSellerProfileDrafts(
       if (!wanted && removedAny && !result.featured) {
         const current = await sellerOwnerProfileEditorStateInTransaction(tx, sellerProfileId);
         const pruned = current ? [...featured].filter(id => !current.featuredListingIds.includes(id)) : [];
-        if (pruned.includes(listingId) && pruned.every(id => drafts.listingsToUnfeature.includes(id))) {
+        if (pruned.some(id => !drafts.listingsToUnfeature.includes(id))) {
+          throw new SellerProfileDraftRefusal("Your featured listings changed. Copy any unsaved edits, then reload to review your picks.");
+        }
+        if (pruned.includes(listingId)) {
           for (const id of pruned) featured.delete(id);
           return;
         }
+      }
+      if (!wanted) {
+        throw new SellerProfileDraftRefusal("We couldn't remove a featured listing. Check your picks and try again.");
       }
       throw new SellerProfileDraftRefusal("The shop may already have six featured listings, or a listing is unavailable. Reload the page to check your choices.");
     }

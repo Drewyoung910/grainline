@@ -406,14 +406,20 @@ export default async function ProfilePage({
       title: listing.title,
       photoUrl: listing.photos[0]?.url ?? null,
     })),
-    ...unavailableFeaturedIds.map((listingId, index) => ({
-      id: listingId,
-      title: unavailableFeaturedStates[index]?.title ?? "Unavailable listing",
-      photoUrl: null,
-      canSelect: false,
-      note: "Currently unavailable",
-      checkedNote: "Currently unavailable — uncheck to remove",
-    })),
+    // The writer prunes archived rows on the first change. Exclude them
+    // from both sides of the draft so we never submit a second removal.
+    // A missing owner read does not prove the piece was archived.
+    ...unavailableFeaturedIds.flatMap((listingId, index) => {
+      if (unavailableFeaturedStates[index]?.archivedAt != null) return [];
+      return [{
+        id: listingId,
+        title: unavailableFeaturedStates[index]?.title ?? "Unavailable listing",
+        photoUrl: null,
+        canSelect: false,
+        note: "Currently unavailable",
+        checkedNote: "Currently unavailable — uncheck to remove",
+      }];
+    }),
   ];
   const editableFeaturedIds = new Set(pickerListings.map((listing) => listing.id));
   const featured = storedFeaturedIds.filter((listingId) => editableFeaturedIds.has(listingId));

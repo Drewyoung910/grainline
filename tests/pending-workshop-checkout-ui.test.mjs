@@ -712,6 +712,33 @@ function shipping(t, request, initialAddress = address) {
 const addressAction = (f, label) => nodes(f.render()).find(node => node.type === "button" && node.props.children === label)?.props;
 const addressField = (f, key) => nodes(f.render()).find(node => node.props?.id === "sa-" + key)?.props;
 
+test("repeating the address choice in the same spot cannot undo the one-time choice", async t => {
+  const f = shipping(t, async () => response({ ...address, accountConfirmed: true }), null);
+  await flush();
+  const clear = "Clear fields for a one-time address";
+  const replace = "Replace with saved address";
+  const buttons = () => nodes(f.render()).filter(n => n.type === "button");
+  const slot = buttons().findIndex(n => n.props.children === clear);
+  assert.ok(slot >= 0);
+  const press = async () => {
+    const button = buttons()[slot];
+    if (button && !button.props.disabled) await button.props.onClick();
+    await flush();
+  };
+  await press();
+  await press();
+  assert.equal(f.requests.length, 1);
+  assert.equal(addressField(f, "line1").value, "");
+  assert.equal(f.saveBox().checked, false);
+  const restore = addressAction(f, replace);
+  assert.ok(restore && !restore.disabled);
+  await restore.onClick();
+  assert.equal(f.requests.length, 2);
+  assert.equal(addressField(f, "line1").value, address.line1);
+  assert.equal(f.saveBox().checked, false);
+  assert.deepEqual(f.confirmations, []);
+});
+
 test("one-time address clears all saved fields and never writes by default", async t => {
   const f = shipping(t, async () => response({ ...address, accountConfirmed: true, line2: "Unit 2", phone: "5125550199" }), null);
   await flush();

@@ -83,7 +83,7 @@ export default async function AdminOrderDetailPage({
   const total = orderTotalCents(order);
   const buyerName = order.buyerDataPurgedAt
     ? "Buyer data purged"
-    : order.buyerName ?? "Deleted user";
+    : order.buyerName?.trim() || "Name unavailable";
   const buyerEmail = order.buyerDataPurgedAt ? null : order.buyerEmail;
 
   // Fulfillment timeline entries

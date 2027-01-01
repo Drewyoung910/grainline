@@ -34,6 +34,17 @@ function scenario(snapshot, options = {}) {
   return { events, save, SellerProfileDraftRefusal };
 }
 
+test("an unexpected removal during save asks for a refresh without claiming six slots are full", async () => {
+  const f = scenario([]);
+  await assert.rejects(f.save(), error => {
+    assert.ok(error instanceof f.SellerProfileDraftRefusal);
+    assert.match(error.message, /featured listings changed/i);
+    assert.doesNotMatch(error.message, /six/i);
+    return true;
+  });
+  assert.deepEqual(f.events, ["first", "second", "verify"]);
+});
+
 test("one verified prune satisfies only the removals it already performed", async () => {
   const f = scenario(["vacation", "other-tab"]);
   await f.save();

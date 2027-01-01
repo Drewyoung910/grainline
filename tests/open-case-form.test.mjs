@@ -51,6 +51,17 @@ function fixture(t, respond, initial = true, reply = false) {
     submit: () => render().props.onSubmit({ preventDefault() {} }) };
 }
 
+test("a refused submission points to current Case and refund status without assuming the cause", async t => {
+  const f = fixture(t, () => Response.json({ error: "We couldn’t open a new case for this order." }, { status: 409 }));
+  await f.submit();
+  assert.match(f.html(), /case deadline, refunds and any existing case/i);
+  assert.doesNotMatch(f.html(), /order was refunded|window has closed/i);
+  assert.equal(f.find("textarea").value, draft);
+  assert.equal(f.requests.length, 1);
+  f.find("button").onClick();
+  assert.doesNotMatch(f.html(), /case deadline, refunds/i);
+});
+
 test("delivery changing mid-draft never silently recategorizes a missing package as damage", async t => {
   const f = fixture(t, () => Response.json({ ...receipt, reason: "OTHER" }, { status: 201 }));
   f.delivered();
