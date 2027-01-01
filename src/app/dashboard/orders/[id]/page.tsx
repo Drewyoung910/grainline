@@ -14,7 +14,6 @@ import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav, { CaseMessageHistoryStart } from "@/components/CaseMessageHistoryNav";
 import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
-import { OrderEmailNumber } from "@/components/OrderEmailNumber";
 import CopyReference from "@/components/CopyReference";
 import LocalDate from "@/components/LocalDate";
 import { ArrowLeft, Truck, Gift } from "@/components/icons";
@@ -59,6 +58,7 @@ import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import ReviewComposer from "@/components/ReviewComposer";
 import { lockReviewEligibleOrderItem } from "@/lib/orderEligibilityAuthority";
+import { orderNumber } from "@/lib/orderNumber";
 
 // Both buyer order lists remember themselves under the account list's key.
 const BUYER_ORDER_LISTS = ["/dashboard/orders"] as const;
@@ -377,12 +377,9 @@ export default async function BuyerOrderDetailPage({
       </ListBackLink>
       <header className="space-y-1">
         <h1 className="font-display page-title">
-          Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
+          Order <span className="text-neutral-500">#{orderNumber(order.id)}</span>
         </h1>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <OrderEmailNumber orderId={order.id} />
-          <CopyReference value={order.id} label="full order ID" />
-        </div>
+        <CopyReference value={order.id} label="order ID" />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
             Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : orderPaymentPresentationLabel(paymentState, conflict, externalRefund)}

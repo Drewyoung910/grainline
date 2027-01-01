@@ -5,6 +5,9 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as photos from "../src/lib/reviewPhotoState.ts";
 import * as uploads from "../src/lib/uploadedFileUrl.ts";
 
+// Link text, including the part only screen readers announce.
+const words = child => [child].flat(Infinity).map(n => n?.props ? words(n.props.children) : n ?? "").join("");
+
 const ORIGINAL_VERSION = "2026-12-21T12:00:00.000Z";
 const NEWER_VERSION = "2026-12-21T12:01:00.000Z";
 const SAVED_VERSION = "2026-12-21T12:02:00.000Z";
@@ -422,7 +425,7 @@ test("only a confirmed maker reply on edit offers the saved review without losin
   assert.equal(link.prefetch, false);
   assert.equal(link.target, "_blank");
   assert.equal(link.rel, "noopener noreferrer");
-  assert.match(link.children, /review.*new tab/i);
+  assert.match(words(link.children), /review.*new tab/i);
   assert.equal(f.render().textarea().value, "Unsaved change");
   assert.equal(f.render().rating().value, 8);
   assert.ok(f.render().removePhoto());

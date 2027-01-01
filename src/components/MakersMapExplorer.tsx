@@ -259,7 +259,7 @@ export default function MakersMapExplorer({
               {search && !outside && (
                 <button
                   type="button"
-                  className="mt-1 block min-h-11 font-medium text-neutral-700 underline underline-offset-4 hover:text-neutral-950"
+                  className="btn btn-secondary btn-sm mt-3 flex"
                   onClick={() => {
                     changeFilter("");
                     inputRef.current?.focus({ preventScroll: true });

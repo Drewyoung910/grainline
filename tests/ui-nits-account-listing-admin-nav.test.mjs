@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import ts from "typescript";
+import * as orderNumberModule from "../src/lib/orderNumber.ts";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -28,6 +29,7 @@ function loadModule(path, modules = {}) {
   const loaded = { exports: {} };
   const requireMapped = (name) => {
     if (name === "react") return React;
+    if (name === "@/lib/orderNumber") return orderNumberModule;
     if (!(name in modules)) throw new Error(`unmapped import ${name} in ${path}`);
     return modules[name];
   };

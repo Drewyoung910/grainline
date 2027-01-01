@@ -27,6 +27,7 @@ import ScrollFadeRow from "@/components/ScrollFadeRow";
 import { ownerRawFollowCount } from "@/lib/sellerFollowAccess";
 import { ChevronRight } from "@/components/icons";
 import { activeOrder, orderProgressFraction, orderProgressSteps } from "@/lib/orderProgress";
+import { orderNumber } from "@/lib/orderNumber";
 
 export const metadata: Metadata = {
   title: "My Account",
@@ -134,7 +135,7 @@ async function AccountPageContent() {
                 {onItsWay.items[0]?.title ?? "Your order"}
               </h2>
               <p className="mt-1 text-sm text-neutral-500">
-                {onItsWay.items[0]?.sellerName ? `${onItsWay.items[0].sellerName} · ` : ""}Order #{onItsWay.id.slice(-8)}
+                {onItsWay.items[0]?.sellerName ? `${onItsWay.items[0].sellerName} · ` : ""}Order #{orderNumber(onItsWay.id)}
                 {onItsWay.fulfillmentStatus === "SHIPPED" && onItsWay.labelCarrier && onItsWay.labelTrackingNumber
                   ? ` · ${onItsWay.labelCarrier} ${onItsWay.labelTrackingNumber}`
                   : ""}

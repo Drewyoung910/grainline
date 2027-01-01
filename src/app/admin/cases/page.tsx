@@ -12,6 +12,7 @@ import { redirect } from "next/navigation";
 import { getVisibleCaseById } from "@/lib/caseReadAuthority";
 import { getStaffCaseQueue } from "@/lib/caseStaffQueueAuthority";
 import { ChevronRight } from "@/components/icons";
+import { orderNumber } from "@/lib/orderNumber";
 
 const PAGE_SIZE = 25;
 
@@ -239,7 +240,7 @@ export default async function AdminCasesPage({
                       </details>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-neutral-500">
-                      #{c.orderId.slice(-8)}
+                      #{orderNumber(c.orderId)}
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-medium text-neutral-800">

@@ -2,6 +2,9 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { useEffect, useRef, useState } from "react";
+import { Search } from "@/components/icons";
+import LocalDate from "@/components/LocalDate";
+import { orderNumber } from "@/lib/orderNumber";
 import type { OrderLookupResult } from "./OrderIdLookup";
 
 type Props = { sale: boolean; findAction: (input: string) => Promise<OrderLookupResult> };
@@ -33,7 +36,7 @@ function Lookup({ sale, findAction }: Props) {
 
   useEffect(() => {
     if (!result || result.state === "pending") return;
-    if (result.state === "short" || result.state === "invalid") input.current?.focus();
+    if (result.state === "invalid") input.current?.focus();
     else status.current?.focus();
   }, [result]);
 
@@ -47,38 +50,45 @@ function Lookup({ sale, findAction }: Props) {
   }
 
   return (
-    <details className="mb-3 text-sm text-neutral-700 print:hidden" onToggle={e => {
-      if (!e.currentTarget.open) reset("");
-    }}>
-      <summary className="cursor-pointer font-medium">Find by full order ID</summary>
-      <form className="mt-2 max-w-xl" method="post" role="search" onSubmit={event => {
+    <div className="text-sm text-neutral-700 print:hidden">
+      <form className="flex max-w-md items-center gap-2" method="post" role="search" onSubmit={event => {
         event.preventDefault();
         if (result?.state !== "pending") void find();
       }}>
-        <label htmlFor="order-id" className="font-medium">Full order ID</label>
-        <p id="order-id-hint">Use “Copy full order ID” on an order page. This checks {sale ? "all your sales across every tab" : "all your purchases"}.</p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <input id="order-id" ref={input} type="search" value={value} required
-            aria-describedby="order-id-hint" autoComplete="off" autoCapitalize="none" spellCheck={false}
+        <div className="flex min-h-11 min-w-0 flex-1 items-center rounded-full border border-neutral-200 bg-white pl-4 focus-within:ring-2 focus-within:ring-neutral-300">
+          <Search size={16} className="shrink-0 text-neutral-500" />
+          <input id="order-number" ref={input} type="search" value={value} required
+            aria-label="Order number" placeholder="Order number"
+            autoComplete="off" autoCapitalize="characters" spellCheck={false}
             onChange={event => reset(event.target.value)}
-            className="min-h-11 min-w-0 flex-1 basis-48 rounded-lg border border-neutral-300 px-3 text-base" />
-          <button type="submit" disabled={result?.state === "pending"} className="btn btn-secondary">Find order</button>
+            className="min-w-0 flex-1 bg-transparent px-3 text-base focus-visible:shadow-none focus-visible:outline-none sm:text-sm" />
         </div>
+        <button type="submit" disabled={result?.state === "pending"} className="btn btn-secondary">Find</button>
       </form>
-      <div ref={status} tabIndex={-1} role="status" className="mt-2 wrap-anywhere">
+      <div ref={status} tabIndex={-1} role="status" className="wrap-anywhere focus:outline-none [&:not(:empty)]:mt-2">
         {result?.state === "pending" && "Checking…"}
-        {result?.state === "short" && "Short numbers can repeat. Compare them on this page or open the link in your email."}
-        {result?.state === "invalid" && "Paste the full order ID, including the original capitalization."}
-        {result?.state === "missing" && (sale ? "No matching sale in your shop." : "No matching purchase in your account.")}
+        {result?.state === "invalid" && "Enter the order number from your email or order page, like #AB12CD34."}
+        {result?.state === "missing" && (result.partial
+          ? "That number isn’t in your newest 500 orders. Open the order from its email instead."
+          : sale ? "No order with that number in your shop." : "No order with that number in your account.")}
         {result?.state === "expired" && "Your account or shop may have changed. Reload the page and try again."}
-        {result?.state === "limited" && "Please wait before searching again."}
-        {result?.state === "error" && "We couldn’t check this ID. Please try again."}
+        {result?.state === "limited" && "Please wait a moment before searching again."}
+        {result?.state === "error" && "We couldn’t search just now. Please try again."}
         {result?.state === "found" && (
-          <a className="font-medium underline underline-offset-4" href={`/dashboard/${sale ? "sales" : "orders"}/${result.id}`}>
-            View order <bdi>{result.id}</bdi>
-          </a>
+          <ul className="max-w-md divide-y divide-neutral-100 rounded-2xl bg-white shadow-sm ring-1 ring-stone-200/60">
+            {result.matches.map(match => (
+              <li key={match.id}>
+                <a className="flex min-h-11 flex-wrap items-baseline gap-x-2 px-4 py-3 hover:underline"
+                  href={`/dashboard/${sale ? "sales" : "orders"}/${match.id}`}>
+                  <span className="font-medium text-neutral-900">Order #{orderNumber(match.id)}</span>
+                  {match.title && <bdi className="min-w-0">{match.title}</bdi>}
+                  {match.placedAt && <span className="text-neutral-500"><LocalDate date={match.placedAt} dateOnly /></span>}
+                </a>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
-    </details>
+    </div>
   );
 }

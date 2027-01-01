@@ -556,7 +556,7 @@ test("Sales shows a pending amount only when that receipt accounts for the amoun
   }
 });
 
-async function salesExport(rows, { direction, legacy = false, outcomes = new Map(), tab = "to-ship" } = {}) {
+async function renderSales(rows, { direction, legacy = false, outcomes = new Map(), tab = "to-ship" } = {}) {
   const state = {
     userId: "clerk-1", sessionId: "session", viewer: { id: "user-1" }, shop: "seller-1",
     rows, calls: [], outcomes, refunds: [], active: true,
@@ -585,7 +585,6 @@ async function salesExport(rows, { direction, legacy = false, outcomes = new Map
       assert.equal(actor, "user-1"); state.refunds.push(ids); return state.outcomes;
     } },
     "@/lib/orderHistoryCursor": history,
-    "@/components/SalesCsvButton": { __esModule: true, default: props => { state.button = props; return null; } },
     "@/components/OrderIdLookup": { __esModule: true, default: () => "separate-ID-lookup" },
   });
   const cursor = direction && history.buildOrderHistoryCursor({
@@ -596,118 +595,29 @@ async function salesExport(rows, { direction, legacy = false, outcomes = new Map
   return state;
 }
 
-test("Sales CSV includes only the 25 visible filtered sales in display order", async () => {
-  for (const direction of ["older", "newer"]) {
-    const rows = Array.from({ length: 26 }, (_, i) => orderRow({ id: "order_number_" + i }));
-    const s = await salesExport(rows, { direction });
-    assert.ok(s.button, "Sales should offer this-page CSV");
-    const { tab, page, count, downloadAction } = s.button;
-    assert.deepEqual([tab, page, count], ["To ship", 2, 25]);
-    const result = await downloadAction("other-shop");
-    assert.deepEqual(result, { state: "ready", csv: [
-      "Order reference,Placed (UTC),Payment status",
-      ...rows.slice(0,25).map(r => "#" + r.id + ",2026-12-01T12:00:00.000Z,Paid"), "",
-    ].join("\r\n") });
-    assert.equal(s.calls.length, 2);
-    assert.equal(s.calls[1].actorUserId, "user-1");
-    assert.equal(s.calls[1].group, "TO_SHIP");
-    assert.equal(s.calls[1].direction, direction);
-    assert.equal(s.calls[1].limit, direction === "older" ? 26 : 25);
-    assert.deepEqual(s.calls[1], s.calls[0]);
-    const ids = rows.slice(0,25).map(x => x.id);
-    assert.deepEqual(s.refunds, [ids, ids]);
-  }
-});
-
-test("Sales CSV uses the fallback list and exact card payment labels, with no editable text or amounts", async () => {
-  const rows = [
-    orderRow({ id: "-legacy", buyerName: "=BUYER()", sellerNotes: "+NOTE", giftNote: "gift" }),
-    orderRow({ id: "01234567890123456789", paidAt: null }),
-    orderRow({ id: "partial", sellerRefundAmountCents: 300 }),
-    orderRow({ id: "full", sellerRefundAmountCents: 1200 }),
-  ];
-  const s = await salesExport(rows, { legacy: true });
-  assert.equal(s.button.tab, "All");
-  const result = await s.button.downloadAction();
-  assert.equal(result.state, "ready");
-  assert.deepEqual(result.csv.split("\r\n").slice(1, -1), [
-    "#-legacy,2026-12-01T12:00:00.000Z,Paid",
-    "#01234567890123456789,2026-12-01T12:00:00.000Z,Unpaid",
-    "#partial,2026-12-01T12:00:00.000Z,Partially refunded",
-    "#full,2026-12-01T12:00:00.000Z,Fully refunded",
-  ]);
-  assert.equal(s.calls[1].group, undefined);
-  assert.match(s.html, /Partially refunded/);
-  assert.match(s.html, /Fully refunded/);
-});
-
-test("Sales CSV omits the control on empty, duplicate, or unsafe rows while keeping ID lookup", async () => {
+test("Sales keeps order search on empty, duplicate, or unusual rows", async () => {
   const invalid = ["=bad", "+cmd", "@cmd", "x\n123", "a,b", "a\"b", "a\t", "x".repeat(192)];
   for (const rows of [[], [orderRow(), orderRow()], ...invalid.map(id => [orderRow(), orderRow({ id })])]) {
-    const s = await salesExport(rows, { legacy: rows.length > 0 });
-    assert.equal(s.button, undefined);
+    const s = await renderSales(rows, { legacy: rows.length > 0 });
     assert.match(s.html, /separate-ID-lookup/);
   }
 });
 
-test("Sales CSV rejects stale or unavailable identities and limits before another list read", async () => {
-  const s = await salesExport([orderRow()]);
-  for (const change of [
-    { sessionId: null }, { userId: null }, { viewer: null }, { viewer: { id: "other" } },
-    { viewer: { id: "user-1", banned: true } }, { viewer: { id: "user-1", deletedAt: new Date() } },
-    { shop: "other" }, { shop: null }, { active: false }, { limited: true },
-  ]) {
-    const previous = { ...s };
-    Object.assign(s, change);
-    assert.deepEqual(await s.button.downloadAction(), { state: change.limited ? "limited" : "expired" });
-    assert.equal(s.calls.length, 1);
-    Object.assign(s, previous);
-  }
-});
-
-test("Sales CSV refuses replacement, reorder, date or payment drift, and allows a clean retry", async () => {
-  const rows = [orderRow(), orderRow({ id: "second" })];
-  const s = await salesExport(rows);
-  for (const next of [[], [rows[0]], [orderRow({ id: "third" }), rows[1]], [...rows].reverse(),
-    [orderRow({ createdAt: new Date(0) }), rows[1]]]) {
-    s.rows = next;
-    assert.deepEqual(await s.button.downloadAction(), { state: "changed" });
-  }
-  s.rows = rows;
-  s.outcomes.set(rows[0].id, { currency: "usd", status: "pending", amountCents: 1200,
-    evidence: "PENDING", observedSavedCents: null });
-  assert.deepEqual(await s.button.downloadAction(), { state: "changed" });
-  s.outcomes.clear();
-  s.error = true;
-  assert.deepEqual(await s.button.downloadAction(), { state: "error" });
-  s.error = false;
-  assert.equal((await s.button.downloadAction()).state, "ready");
-});
-
-test("Sales CSV and the card agree before a refund has any payment events", async () => {
+test("a refund without payment events needs review and is not offered for shipping", async () => {
   const { orderPaymentRefundOutcomesFromRows } = await import("../src/lib/orderPaymentEventReadState.ts");
   const row = orderRow({ listGroup: "ON_HOLD" });
   const outcomes = orderPaymentRefundOutcomesFromRows([{
     order_id: row.id, currency: "usd", evidence_state: "REVIEW",
     amount_cents: null, observed_saved_cents: null, status: null, created_at_epoch_millis: null,
   }]);
-  const s = await salesExport([row], { tab: "hold", outcomes });
+  const s = await renderSales([row], { tab: "hold", outcomes });
   const card = s.html.split("</nav>").at(-1);
   assert.match(card, /Refund needs review/);
   assert.match(card, />On hold<\/span>/);
   assert.doesNotMatch(card, />Paid<|>To ship<|Ship by|Late:|Refund issued/);
-  assert.equal(s.button.tab, "On hold");
-  const file = await s.button.downloadAction();
-  assert.equal(file.state, "ready");
-  assert.deepEqual(file.csv.split("\r\n").slice(1), [
-    "#" + row.id + "," + row.createdAt.toISOString() + ",Refund needs review", "",
-  ]);
-  assert.deepEqual(s.calls.map(q => q.group), ["ON_HOLD", "ON_HOLD"]);
-  s.outcomes.clear();
-  assert.deepEqual(await s.button.downloadAction(), { state: "changed" });
 });
 
-test("Sales keeps a new refund hold visible without stale group counts or a To ship export", async () => {
+test("Sales keeps a new refund hold visible without stale group counts", async () => {
   const row = orderRow();
   const outcome = {
     currency: "usd", evidence: "REVIEW", observedSavedCents: null, status: null, amountCents: null,
@@ -721,8 +631,8 @@ test("Sales keeps a new refund hold visible without stale group counts or a To s
     assert.doesNotMatch(html, /To ship \(1\)|To ship, 1 order|On hold \(0\)|On hold, 0 orders|1 order · Page|Late:|Ship by/);
     assert.match(html, /View orders on hold/);
   }
-  const changed = await salesExport([row], { outcomes: new Map([[row.id, outcome]]) });
-  assert.equal(changed.button, undefined);
+  const changed = await renderSales([row], { outcomes: new Map([[row.id, outcome]]) });
+  assert.doesNotMatch(changed.html, />To ship<\/span>/);
   const fresh = await renderTabbedSales({
     tab: "hold", rows: [{ ...row, listGroup: "ON_HOLD" }], outcome,
     counts: { ...counts, TO_SHIP: 0, ON_HOLD: 1 },
@@ -732,7 +642,7 @@ test("Sales keeps a new refund hold visible without stale group counts or a To s
   assert.match(fresh.html, /1 order · Page 1 of 1/);
 });
 
-test("Sales does not offer shipping, pickup or a filtered export from a superseded refund group", async () => {
+test("Sales does not offer shipping or pickup from a superseded refund group", async () => {
   const success = (evidence, amount) => ({
     currency: "usd", status: "succeeded", amountCents: amount, evidence, observedSavedCents: amount,
   });
@@ -746,10 +656,9 @@ test("Sales does not offer shipping, pickup or a filtered export from a supersed
     ["sent", "SENT", "SHIPPED", 1200, full],
   ]) {
     const row = orderRow({ listGroup, fulfillmentStatus, sellerRefundAmountCents: saved });
-    const view = await salesExport([row], { tab, outcomes: outcome ? new Map([[row.id, outcome]]) : new Map() });
+    const view = await renderSales([row], { tab, outcomes: outcome ? new Map([[row.id, outcome]]) : new Map() });
     const card = view.html.split("</nav>").at(-1);
     assert.doesNotMatch(card, />To ship<|>Ready for pickup<|Late:|Ship by|Preparation was due|Ready by/);
-    assert.equal(view.button, undefined);
     assert.match(card, /href="\/dashboard\/sales"[^>]*>Reload all orders/);
     if (outcome === full && saved === null) {
       assert.match(card, /Refund needs review/);
@@ -759,7 +668,7 @@ test("Sales does not offer shipping, pickup or a filtered export from a supersed
   }
 });
 
-test("Sales preserves shipment and pickup history and keeps stable refund groups exportable", async () => {
+test("Sales preserves shipment and pickup history in stable refund groups", async () => {
   for (const [tab, listGroup, fulfillmentStatus, evidence, label] of [
     ["sent", "SENT", "SHIPPED", "PENDING", "Shipped"],
     ["hold", "ON_HOLD", "READY_FOR_PICKUP", "PENDING", "On hold"],
@@ -772,9 +681,8 @@ test("Sales preserves shipment and pickup history and keeps stable refund groups
     const row = orderRow({ listGroup, fulfillmentStatus, sellerRefundAmountCents: saved });
     const outcome = { currency: "usd", evidence, observedSavedCents: saved, amountCents: saved,
       status: evidence === "PENDING" ? "pending" : "succeeded" };
-    const view = await salesExport([row], { tab, outcomes: new Map([[row.id, outcome]]) });
+    const view = await renderSales([row], { tab, outcomes: new Map([[row.id, outcome]]) });
     assert.ok(view.html.includes(">" + label + "<"), fulfillmentStatus + " " + evidence);
     assert.doesNotMatch(view.html, /Reload all orders/);
-    assert.equal((await view.button.downloadAction()).state, "ready");
   }
 });

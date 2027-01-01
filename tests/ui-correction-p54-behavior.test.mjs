@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import * as orderNumberModule from "../src/lib/orderNumber.ts";
 
 const jsx = {
   Fragment: Symbol("Fragment"),
@@ -16,6 +17,7 @@ function load(path, ports = {}, globals = {}) {
   new Function("require", "module", "exports", ...Object.keys(globals), code)(
     (name) => {
       if (name === "react/jsx-runtime") return jsx;
+      if (name === "@/lib/orderNumber") return orderNumberModule;
       assert.ok(Object.hasOwn(ports, name), `unmapped import: ${name}`);
       return ports[name];
     }, compiledModule, compiledModule.exports, ...Object.values(globals),

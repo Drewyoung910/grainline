@@ -41,27 +41,30 @@ export default function ReusePackageSize({ viewerId, size, recent = [] }: {
   }, []);
   if (cleared || !isLoaded || !sessionId || userId !== viewerId) return null;
   return (
-    <div className="rounded-lg border border-neutral-200 p-4 text-sm">
-      <p>{size ? "Original listing’s saved parcel" : "Parcel sizes from recent listings"} (length × width × height)</p>
-      {size && <p className="font-medium">{size.lengthIn} × {size.widthIn} × {size.heightIn} in</p>}
-      <p className="mt-1 text-neutral-600">Fill only the three empty dimensions. Check the fit and enter this item’s weight separately.</p>
+    <div className="text-sm">
+      <p className="text-neutral-600">
+        {size
+          ? `The listing you copied ships in a ${size.lengthIn} × ${size.widthIn} × ${size.heightIn} in box.`
+          : "Reuse a box size from a recent listing (length × width × height)."}{" "}
+        Enter this piece’s weight yourself.
+      </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {(size ? [size] : recent).map(parcel => (
           <button
             key={JSON.stringify(parcel)}
             type="button"
-            className="min-h-11 rounded-md border border-neutral-300 px-3 font-medium disabled:opacity-50"
+            className="btn btn-secondary btn-sm"
             disabled={pending || saving}
             onClick={({ currentTarget }) => {
               const { form } = currentTarget;
               if (form && currentTarget.isConnected && !currentTarget.disabled) setBlocked(!fillSize(form, parcel));
             }}
           >
-            {size ? "Use saved size" : `Use ${parcel.lengthIn} × ${parcel.widthIn} × ${parcel.heightIn} in`}
+            {size ? "Use this box size" : `${parcel.lengthIn} × ${parcel.widthIn} × ${parcel.heightIn} in`}
           </button>
         ))}
       </div>
-      {blocked && <p role="status" className="mt-2">Nothing changed. Clear length, width and height to use this size.</p>}
+      {blocked && <p role="status" className="mt-2">Clear the length, width and height first, then try again.</p>}
     </div>
   );
 }

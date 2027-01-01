@@ -41,7 +41,7 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
     input.value = "";
     clear();
     if (!file) return;
-    if (file.size > maxBytes) return setMessage("Split the file into parts of 2 MiB or less.");
+    if (file.size > maxBytes) return setMessage("That file is too big. Split it into files of 2 MB or less.");
     const read = Symbol();
     request.current = read;
     setMessage("Checking listings…");
@@ -52,7 +52,7 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
       setMessage("");
     } catch (error) {
       if (read === request.current) {
-        setMessage(error instanceof SheetError ? error.message : "Couldn’t check the file. Choose a UTF-8 CSV and try again.");
+        setMessage(error instanceof SheetError ? error.message : "Couldn’t check the file. Save it as a CSV and try again.");
       }
     }
   }
@@ -61,16 +61,15 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
   const visible = onlyErrors ? errors : rows;
   const end = Math.min(start + size, visible.length);
   return (
-      <div className="space-y-3 pb-4">
-        <p>Check a spreadsheet on this device. Nothing is uploaded, saved or published. Each listing still needs a photo you have permission to use.</p>
+      <div className="space-y-3 py-4">
+        <p>Your spreadsheet stays on this device. Nothing is saved or published until you save the listing.</p>
         <p>
-          <a className="underline" href={template} download="listings.csv">Download blank template</a>
-          {" "}· Add a title, price in USD and listing type. Use IN_STOCK with a quantity or MADE_TO_ORDER without one.
+          <a className="btn btn-secondary btn-sm" href={template} download="listings.csv">Download the template</a>
         </p>
-        {onUseRowAction && <p>Use one row to fill only the title, price, description, materials and search description before you start editing.</p>}
+        {onUseRowAction && <p>Fill in the template, then pick a row to copy its title, price, description, materials and search description. For the listing type, write In stock with a quantity, or Made to order.</p>}
         <label className="block">
-          Choose a UTF-8 CSV (up to 2 MiB, 1,000 listings and 8,192 characters per field)
-          <input ref={picker} type="file" disabled={!ready} accept=".csv,text/csv" className="mt-1 block w-full min-w-0" onChange={e => void choose(e.currentTarget)} />
+          Choose your file (CSV, up to 2 MB)
+          <input ref={picker} type="file" disabled={!ready} accept=".csv,text/csv" className="mt-2 block w-full min-w-0 file:mr-3 file:min-h-9 file:cursor-pointer file:rounded-full file:border file:border-solid file:border-stone-300 file:bg-white file:px-4 file:text-sm file:font-medium" onChange={e => void choose(e.currentTarget)} />
         </label>
         <p role="status">{message || (rows.length > 0 && `${rows.length} checked · ${errors.length} with errors · Showing ${start + 1}–${end} of ${visible.length}`)}</p>
         {(rows.length > 0 || message) && (
@@ -78,7 +77,7 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
             {errors.length > 0 && (
               <label><input type="checkbox" checked={onlyErrors} onChange={e => { setOnlyErrors(e.currentTarget.checked); setStart(0); }} /> Only rows with errors</label>
             )}
-            <button className="underline" type="button" onClick={() => { clear(); picker.current?.focus(); }}>Clear preview</button>
+            <button className="btn btn-secondary btn-sm" type="button" onClick={() => { clear(); picker.current?.focus(); }}>Clear</button>
           </div>
         )}
         {rows.length > 0 && (
@@ -90,7 +89,7 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
                 {row.errors.map(error => <p className="text-red-800" key={error}>Error · {error}</p>)}
                 {row.notes.map(note => <p key={note}><bdi>{note}</bdi></p>)}
                 {onUseRowAction && row.text && (
-                  <button type="button" className="mt-2 block underline" onClick={() => {
+                  <button type="button" className="btn btn-secondary btn-sm mt-2 flex" onClick={() => {
                     if (sheet?.id === request.current && row.text) onUseRowAction(row.text, row.line);
                   }}>Use line {row.line}</button>
                 )}

@@ -130,7 +130,7 @@ function conflictResponse(reason: OrderLabelConflictReason) {
     case "label_claim_active":
       return privateJson({
         code: "LABEL_PURCHASE_UNCONFIRMED",
-        error: "We can’t confirm this label purchase. To avoid paying twice, don’t buy another label. Contact support, choose “Order” and include your full order ID.",
+        error: "We can’t confirm this label purchase. To avoid paying twice, don’t buy another label. Contact support, choose “Order” and include the order ID from this page.",
       }, { status: HTTP_STATUS.CONFLICT });
     case "address_missing":
       return privateJson({ error: "The shipping address, ship-from address, or sender phone is incomplete." }, { status: HTTP_STATUS.CONFLICT });

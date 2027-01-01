@@ -1845,7 +1845,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
   const separateOrdersLink = (
     <Link href="/account/orders" prefetch={false} target="_blank" rel="noopener noreferrer"
       className="underline underline-offset-2">
-      View orders (opens in a new tab)
+      View orders<span className="sr-only"> (opens in a new tab)</span>
     </Link>
   );
   if (waitingForCart && showOrderHelp) {
@@ -2816,7 +2816,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
               <div className="flex max-w-full flex-wrap gap-2">
                 {heldCheckout.recentReceipt && (
                   <Link href={heldCheckout.recentReceipt} target="_blank" rel="noopener noreferrer" prefetch={false} className="btn btn-secondary btn-sm">
-                    View recent receipt (opens in a new tab)
+                    View recent receipt<span className="sr-only"> (opens in a new tab)</span>
                   </Link>
                 )}
                 {heldCheckout.canReturnToCart && (

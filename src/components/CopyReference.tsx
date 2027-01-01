@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Copy } from "@/components/icons";
 
 export default function CopyReference({ value, label }: { value: string; label: string }) {
   const [result, setResult] = useState<{ value: string; copied: boolean } | null>(null);
@@ -19,8 +20,9 @@ export default function CopyReference({ value, label }: { value: string; label: 
       <button
         type="button"
         onClick={copy}
-        className="min-h-9 font-medium underline underline-offset-4"
+        className="btn btn-secondary btn-sm gap-1.5"
       >
+        <Copy size={14} className="shrink-0" />
         Copy {label}
       </button>
       <span role="status" className="min-w-0 wrap-anywhere">

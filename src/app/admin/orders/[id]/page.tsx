@@ -16,6 +16,7 @@ import { getVisibleCaseByOrderId } from "@/lib/caseReadAuthority";
 import { staffOrderPaymentTimeline } from "@/lib/orderPaymentEventReadAuthority";
 import { readStaffOrderDetail } from "@/lib/orderStaffReadAuthority";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
+import { orderNumber } from "@/lib/orderNumber";
 
 function fmtMoney(cents: number | null | undefined, currency = DEFAULT_CURRENCY) {
   if (cents == null) return "—";
@@ -118,7 +119,7 @@ export default async function AdminOrderDetailPage({
         <div>
           <div className="flex items-center gap-3">
             <h1 className="font-display text-2xl font-semibold">
-              Order <span className="font-sans tabular-nums">#{order.id.slice(-8)}</span>
+              Order <span className="font-sans tabular-nums">#{orderNumber(order.id)}</span>
             </h1>
             {order.reviewNeeded && (
               <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">

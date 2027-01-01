@@ -3,6 +3,7 @@ import { orderTotalCents } from "./orderTotals.ts";
 import { fulfillmentStatusLabel } from "./fulfillmentLabels.ts";
 import { orderIsPickup } from "./orderProgress.ts";
 import { orderPaymentPresentationLabel, orderRefundPresentation, suppressActiveFulfillmentForPaymentState } from "./orderPaymentPresentation.ts";
+import { orderNumber } from "./orderNumber.ts";
 
 type QueueOrder = Readonly<{
   id: string;
@@ -176,7 +177,7 @@ export type WorkshopAttentionRow = Readonly<{
 function orderTargets(orders: readonly AttentionOrder[], href = "/dashboard/sales", capped = false) {
   const orderLinks = orders.map(order => ({
     href: `/dashboard/sales/${encodeURIComponent(order.id)}`,
-    label: `#${order.id.slice(-8)} · ${order.name}`,
+    label: `#${orderNumber(order.id)} · ${order.name}`,
   }));
   return orderLinks.length === 1 && !capped ? { href: orderLinks[0].href } : { href, orderLinks };
 }
@@ -189,7 +190,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       key: "cases",
       icon: "alert",
       title: plural(input.openCases, "open case"),
-      detail: "Open the order in Sales to check for a reply deadline. You can search by full order ID.",
+      detail: "Open the order to check for a reply deadline. You can search Orders by its number.",
       href: "/dashboard/sales",
     });
   }
@@ -200,7 +201,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       icon: "alert",
       title: input.refundReviews.length === 1 ? "Refund needs review" : "Refunds need review",
       detail: input.refundReviews.length === 1
-        ? `Check order #${first.id.slice(-8)} with support. Do not issue another refund.`
+        ? `Check order #${orderNumber(first.id)} with support. Do not issue another refund.`
         : `Check ${input.refundReviews.length} orders with support. Do not repeat these refunds.`,
       ...orderTargets(input.refundReviews),
     });
@@ -213,7 +214,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       title: "Check shipping",
       detail: input.shippingReviews.length > 1
         ? `Check shipping details for ${input.shippingReviews.length} orders.`
-        : `Check shipping details for order #${first.id.slice(-8)} before shipping.`,
+        : `Check shipping details for order #${orderNumber(first.id)} before shipping.`,
       ...orderTargets(input.shippingReviews),
     });
   }

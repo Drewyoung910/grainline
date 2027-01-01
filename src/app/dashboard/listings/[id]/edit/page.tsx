@@ -780,7 +780,7 @@ export default async function EditListingPage(props: {
             target="_blank"
             rel="noopener noreferrer"
           >
-            Start a new listing with the saved text (opens in a new tab)
+            Start a new listing with the saved text<span className="sr-only"> (opens in a new tab)</span>
           </Link>
         </p>
       )}

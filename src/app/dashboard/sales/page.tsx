@@ -1,14 +1,11 @@
 // src/app/dashboard/sales/page.tsx
 import OrderIdLookup from "@/components/OrderIdLookup";
-import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
-import SalesCsvButton, { type SalesCsvResult } from "@/components/SalesCsvButton";
-import { accountFeedRatelimit, safeRateLimit } from "@/lib/ratelimit";
-import { userClerkGate, userIdByClerkId } from "@/lib/userIdentityAccess";
+import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import type { FulfillmentStatus } from "@prisma/client";
 import LocalDate from "@/components/LocalDate";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
@@ -46,6 +43,7 @@ import { sellerOwnerPrivateState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import { ChevronRight } from "@/components/icons";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+import { orderNumber } from "@/lib/orderNumber";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -151,21 +149,8 @@ async function readSalesPage(
     return { o, orderTotal, currency, status, groupChanged, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel };
   });
 
-  // Only fixed payment labels and UTC timestamps. Prefix every reference to
-  // keep legacy punctuation and long numeric IDs literal in spreadsheets.
-  const seen = new Set<string>();
-  const lines = ["Order reference,Placed (UTC),Payment status"];
-  const valid = cards.length > 0 && cards.every(({ o, paymentLabel }) => {
-    if (!/^[A-Za-z0-9._:-]{1,191}$/.test(o.id) || seen.has(o.id)
-      || !(o.createdAt instanceof Date) || !(o.createdAt.getTime() >= 0 && o.createdAt.getUTCFullYear() <= 9999)
-      || !/^[A-Za-z ]+$/.test(paymentLabel)) return false;
-    seen.add(o.id);
-    lines.push(`#${o.id},${o.createdAt.toISOString()},${paymentLabel}`);
-    return true;
-  });
   const changed = cards.some(card => card.groupChanged);
-  const csv = valid && (!changed || group === "ALL") ? lines.join("\r\n") + "\r\n" : null;
-  return { orders, cards, csv, changed, hasLookahead: orderPage.rows.length > PAGE_SIZE };
+  return { orders, cards, changed, hasLookahead: orderPage.rows.length > PAGE_SIZE };
 }
 
 export default function SalesPage(props: {
@@ -259,7 +244,7 @@ async function SalesContent({
   } as const;
   const groupTotal = groupCounts ? groupCounts[group] : (setupTotal ?? await countSellerOrders(me.id));
   const selectedGroup = groupCounts ? group : null;
-  const { orders, cards, csv, changed, hasLookahead } = await readSalesPage(pageInput, selectedGroup);
+  const { orders, cards, changed, hasLookahead } = await readSalesPage(pageInput, selectedGroup);
   const totalPages = Math.max(1, Math.ceil(groupTotal / PAGE_SIZE));
   if (historyCursor && (page > totalPages || (groupTotal > 0 && orders.length === 0))) {
     redirect(salesHref(group));
@@ -275,30 +260,6 @@ async function SalesContent({
       orders.filter(o => "listGroup" in o && o.listGroup === tab).length > groupCounts[tab]));
   const showCounts = !staleGroups && orders.length === expectedRows && !missingNext;
   const nowMs = Date.now();
-  const sellerProfileId = seller.sellerProfileId;
-
-  async function downloadAction(): Promise<SalesCsvResult> {
-    "use server";
-    try {
-      const { userId, sessionId } = await auth();
-      if (!userId || !sessionId) return { state: "expired" };
-      const { success } = await safeRateLimit(accountFeedRatelimit, `sales-export:${userId}`);
-      if (!success) return { state: "limited" };
-      const viewer = await userClerkGate(prisma, userId);
-      if (!viewer || viewer.id !== pageInput.actorUserId || viewer.deletedAt || viewer.banned) return { state: "expired" };
-      const shop = await sellerOwnerCore(viewer.id);
-      if (!shop || shop.sellerProfileId !== sellerProfileId
-        || !await sellerOwnerPrivateState(viewer.id, sellerProfileId)) return { state: "expired" };
-
-      // A bookmark can now point to different orders or payment evidence.
-      const fresh = await readSalesPage(pageInput, selectedGroup);
-      if (!fresh.csv || fresh.csv !== csv) return { state: "changed" };
-      return { state: "ready", csv: fresh.csv };
-    } catch {
-      return { state: "error" };
-    }
-  }
-
   const firstOrder = orders[0];
   const lastOrder = orders.at(-1);
   const previousHref = page <= 1 || !firstOrder
@@ -344,13 +305,11 @@ async function SalesContent({
       )}
 
       {(groupCounts?.ALL ?? groupTotal) > 0 && <OrderIdLookup viewerId={me.id} sellerProfileId={seller.sellerProfileId} />}
-      {csv && <SalesCsvButton tab={TAB_LABELS[group]} page={page} count={orders.length} downloadAction={downloadAction} />}
-      {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">{TAB_EMPTY[group]}</div>
       ) : (
         <>
-          <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
+          <ul className="space-y-4">
             {cards.map(({ o, orderTotal, currency, status, groupChanged, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel }) => {
               const myItems = o.items;
               const refundProcessing = paymentState === "REFUND_PROCESSING";
@@ -377,8 +336,7 @@ async function SalesContent({
                           href={`/dashboard/sales/${o.id}`}
                           className="hover:underline"
                         >
-                          Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
-                          <OrderEmailNumber orderId={o.id} inList />
+                          Order <span className="text-neutral-500">#{orderNumber(o.id)}</span>
                         </Link>
                         {refundHold ? (
                           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">On hold</span>

@@ -279,7 +279,7 @@ export default function ShippingAddressForm({
         </p>
         {accountError === 401 && (
           <a href="/sign-in" target="_blank" rel="noopener noreferrer" className="inline-block text-sm underline">
-            Sign in (new tab)
+            Sign in<span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
         {hasDraft && (

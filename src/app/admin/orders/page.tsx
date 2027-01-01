@@ -14,6 +14,7 @@ import { readStaffOrderDetail, readStaffOrderPage } from "@/lib/orderStaffReadAu
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { ChevronRight } from "@/components/icons";
 import { publicSellerPath } from "@/lib/publicPaths";
+import { orderNumber } from "@/lib/orderNumber";
 
 const PAGE_SIZE = 25;
 
@@ -53,7 +54,7 @@ export default async function AllOrdersPage({
             prefetch={false}
             className="font-medium underline underline-offset-4"
           >
-            View order #{id.slice(-8)}
+            View order #{orderNumber(id)}
           </Link>
         ) : (
           <p role="status">No order found. Check the full order ID and try again.</p>
@@ -118,9 +119,9 @@ export default async function AllOrdersPage({
         <Link
           href={review ? "/admin/orders" : "/admin/orders?filter=review"}
           prefetch={false}
-          className="text-sm font-medium underline underline-offset-4"
+          className="btn btn-secondary btn-sm"
         >
-          {review ? "Show all orders and search by ID" : "Show only orders needing review"}
+          {review ? "Show all orders" : "Needs review only"}
         </Link>
       </div>
       {review ? (
@@ -184,7 +185,7 @@ export default async function AllOrdersPage({
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs text-neutral-500">
-                            #{order.id.slice(-8)}
+                            #{orderNumber(order.id)}
                           </span>
                           {order.reviewNeeded && (
                             <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">

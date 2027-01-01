@@ -14,7 +14,7 @@ function renderCopy(setResult) {
   const CopyReference = loadWithStubs("src/components/CopyReference.tsx", {
     react: { useState: () => [null, setResult] },
   }).default;
-  return CopyReference({ value: "order_full_id", label: "full order ID" });
+  return CopyReference({ value: "order_full_id", label: "order ID" });
 }
 
 describe("copyable references", () => {
@@ -79,7 +79,7 @@ describe("copyable references", () => {
     const seller = readFileSync("src/app/dashboard/sales/[orderId]/page.tsx", "utf8");
     const support = readFileSync("src/components/SupportRequestForm.tsx", "utf8");
     for (const source of [buyer, seller]) {
-      assert.match(source, /<CopyReference value=\{order\.id\} label="full order ID" \/>/);
+      assert.match(source, /<CopyReference value=\{order\.id\} label="order ID" \/>/);
     }
     assert.match(support, /<CopyReference value=\{receipt\.requestId\} label="request ID" \/>/);
   });

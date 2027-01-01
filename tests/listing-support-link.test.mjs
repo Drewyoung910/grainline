@@ -5,6 +5,9 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as paths from "../src/lib/publicPaths.ts";
 import * as variants from "../src/lib/listingVariantSelection.ts";
 
+// Link text, including the part only screen readers announce.
+const words = child => [child].flat(Infinity).map(n => n?.props ? words(n.props.children) : n || "").join("");
+
 function nodes(tree) {
   if (Array.isArray(tree)) return tree.flatMap(nodes);
   return tree?.props ? [tree, ...nodes(tree.props.children)] : [];
@@ -64,7 +67,7 @@ test("signed-out public listing visitors can contact support without forwarding 
     assert.equal(link.props.target, undefined);
     assert.equal(link.props.rel, "noopener noreferrer");
     assert.equal(link.props.onClick, undefined);
-    assert.equal(link.props.children, "Report this listing to Support");
+    assert.equal(words(link.props.children), "Report this listing to Support");
   }
 });
 
@@ -95,7 +98,7 @@ test("a listing with unsaved variant options stays open without including those 
   assert.equal(support[0].props.href, "/support#topic=other&listingId=desk");
   assert.equal(support[0].props.target, "_blank");
   assert.equal(support[0].props.rel, "noopener noreferrer");
-  assert.match(support[0].props.children, /opens in a new tab/);
+  assert.match(words(support[0].props.children), /opens in a new tab/);
 });
 
 test("an old maker preview link reflects the current listing after approval", async () => {

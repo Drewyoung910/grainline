@@ -20,6 +20,9 @@ import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
+// Link text, including the part only screen readers announce.
+const words = child => [child].flat(Infinity).map(n => n?.props ? words(n.props.children) : n ?? "").join("");
+
 function findNode(node, matches) {
   if (!node || typeof node !== "object") return null;
   if (Array.isArray(node)) {
@@ -446,7 +449,7 @@ test("the active ordinary editor offers a separate new listing from saved text o
   assert.ok(link, "missing saved text link");
   assert.equal(link.props.target, "_blank");
   assert.equal(link.props.prefetch, false);
-  assert.match(link.props.children, /saved text.*new tab/i);
+  assert.match(words(link.props.children), /saved text.*new tab/i);
   const params = Object.fromEntries(new URL(link.props.href, "https://example.test").searchParams);
   assert.deepEqual(params, { copyText: savedTextSource.id, fromShop: savedTextSource.sellerId });
   const source = { ...savedTextSource, photos: [{ url: "source-photo" }], variantGroups: [{ name: "source-option" }] };
@@ -647,7 +650,7 @@ test("new listing can use a recent size without importing other listing data or 
     "@/components/ActionForm": { useActionFormPending: () => false },
   }).default;
   const element = Size(panel.props);
-  const button = findNode(element, n => n.props?.children === "Use 15 × 12.3 × 8 in");
+  const button = findNode(element, n => n.props?.children === "15 × 12.3 × 8 in");
   assert.equal(button.props.type, "button");
   assert.equal(button.props.name, undefined);
   viewer.userId = "other";

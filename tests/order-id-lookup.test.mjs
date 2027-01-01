@@ -3,6 +3,7 @@ import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as detailState from "../src/lib/orderParticipantDetailState.ts";
 import * as context from "../src/lib/dbUserContextState.ts";
+import * as history from "../src/lib/orderHistoryCursor.ts";
 
 // The two older orders share the visible eight characters, a third shares six.
 // These are separate buyer and seller histories. A successful read exposes one ID.
@@ -11,7 +12,7 @@ function fixture() {
     "oldest_ab12XZ98", "last_QQ12xz98"].map(id => ({
     id, buyer: "buyer", seller: "maker", buyerName: "Private", buyerEmail: "hidden@example.invalid",
   }));
-  const state = { actor: "buyer", session: "active", shop: "shop", calls: [], keys: [], private: true };
+  const state = { actor: "buyer", session: "active", shop: "shop", calls: [], pages: [], keys: [], private: true };
   const prisma = { async $queryRaw({ sql, args }) {
     state.calls.push({ sql, args });
     const side = sql.includes("buyer_detail_v4") ? "buyer" : "seller";
@@ -32,9 +33,22 @@ function fixture() {
     "@/lib/db": { prisma }, "@/lib/dbUserContextState": context, "@/lib/orderParticipantDetailState": detailState,
     "@prisma/client": { Prisma: { sql: (parts, ...args) => ({ sql: parts.join("?"), args }) } },
   });
+  const readPage = side => async ({ actorUserId, limit, cursor }) => {
+    state.pages.push({ actorUserId, limit, cursor, side });
+    if (state.failPage) throw new Error("read failed");
+    const own = orders.filter(o => o[side] === actorUserId);
+    const start = cursor ? own.findIndex(o => o.id === cursor.orderId) + 1 : 0;
+    return { rows: own.slice(start, start + limit).map(o => ({
+      id: o.id, createdAt: new Date(1_700_000_000_000), items: [{ title: "Tray" }], buyerName: "Private",
+    })) };
+  };
   const Lookup = loadWithStubs("src/components/OrderIdLookup.tsx", {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-" + state.actor, sessionId: state.session }) },
     "@/lib/db": { prisma }, "@/lib/orderParticipantDetailAuthority": authority,
+    "@/lib/orderHistoryCursor": history,
+    "@/lib/orderParticipantReadAuthority": {
+      readBuyerOrderSummaryPage: readPage("buyer"), readSellerOrderSummaryPage: readPage("seller"),
+    },
     "@/lib/orderReferenceInput": loadWithStubs("src/lib/orderReferenceInput.ts"),
     "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: state.actor, banned: state.banned, deletedAt: state.deletedAt }) },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: state.shop }) },
@@ -46,18 +60,18 @@ function fixture() {
 
 for (const sale of [false, true]) {
   const side = sale ? "seller" : "buyer";
-  test(side + " uses one scoped read for a copied ID beyond page two and none for short references", async () => {
+  test(side + " opens a copied full ID with one scoped read", async () => {
     const { state, orders, action } = fixture();
     const id = orders.at(-2).id;
     assert.ok(!orders.slice(0, 50).some(o => o.id === id));
     state.actor = sale ? "maker" : "buyer";
     const find = action(sale);
-    for (const short of ["#12XZ98", "ab12XZ98", "QQ12xz98"]) assert.deepEqual(await find(short), { state: "short" });
     for (const bad of [null, [id], {}, "", "invalid/segment", "a".repeat(192), "private@example.invalid"]) {
       assert.deepEqual(await find(bad), { state: "invalid" });
     }
     assert.equal(state.calls.length, 0);
-    assert.deepEqual(await find(" #" + id + " "), { state: "found", id });
+    assert.deepEqual(await find(" #" + id + " "), { state: "found", matches: [{ id, placedAt: null, title: null }] });
+    assert.equal(state.pages.length, 0);
     assert.equal(state.calls.length, 1);
     assert.deepEqual(state.calls[0].args.slice(-2), [state.actor, id]);
     assert.match(state.calls[0].sql, sale ? /grainline_order_seller_detail_v5/ : /grainline_order_buyer_detail_v4/);
@@ -76,14 +90,47 @@ for (const sale of [false, true]) {
   });
 }
 
+for (const sale of [false, true]) {
+  test((sale ? "seller" : "buyer") + " finds every own order for the number in an email or on a page", async () => {
+    const { state, orders, action } = fixture();
+    state.actor = sale ? "maker" : "buyer";
+    orders.push({ id: "foreign_ab12XZ98", buyer: "someone", seller: "elsewhere" });
+    const ids = async number => (await action(sale)(number)).matches?.map(m => m.id);
+    assert.deepEqual(await ids("#AB12XZ98"), ["first_ab12XZ98", "oldest_ab12XZ98"]);
+    assert.deepEqual(await ids(" ab12xz98 "), ["first_ab12XZ98", "oldest_ab12XZ98"]);
+    // Emails sent before this change used six characters.
+    assert.deepEqual(await ids("#12XZ98"), ["first_ab12XZ98", "oldest_ab12XZ98", "last_QQ12xz98"]);
+    assert.deepEqual(await action(sale)("ZZZZZZZZ"), { state: "missing" });
+    assert.ok(state.pages.every(p => p.actorUserId === state.actor && p.side === (sale ? "seller" : "buyer")));
+    assert.doesNotMatch(JSON.stringify(await action(sale)("AB12XZ98")), /Private|hidden@/);
+    assert.equal(state.calls.length, 0);
+    state.failPage = true;
+    assert.deepEqual(await action(sale)("AB12XZ98"), { state: "error" });
+  });
+}
+
+test("number search reads five pages at most and says when older orders were not checked", async () => {
+  const { state, orders, action } = fixture();
+  const buyer = { buyer: "buyer", seller: "maker" };
+  orders.length = 0;
+  for (let i = 0; i < 499; i++) orders.push({ id: "bulk_row_" + i + "_xxxxxxxx", ...buyer });
+  orders.push({ id: "edge_ab12XZ98", ...buyer }, { id: "beyond_cd34EF56", ...buyer });
+  assert.deepEqual((await action(false)("AB12XZ98")).matches.map(m => m.id), ["edge_ab12XZ98"]);
+  assert.equal(state.pages.length, 5);
+  assert.deepEqual(await action(false)("CD34EF56"), { state: "missing", partial: true });
+  assert.equal(state.pages.length, 10);
+});
+
 test("an unavailable session, account, shop or limiter prevents the order read", async () => {
   for (const change of [{ session: null }, { banned: true }, { deletedAt: new Date() }, { shop: "other" }, { private: false }, { limited: true }]) {
     const { state, action } = fixture();
     state.actor = "maker";
     const find = action(true);
     Object.assign(state, change);
-    assert.deepEqual(await find("first_ab12XZ98"), { state: change.limited ? "limited" : "expired" });
-    assert.equal(state.calls.length, 0);
+    for (const number of ["first_ab12XZ98", "AB12XZ98"]) {
+      assert.deepEqual(await find(number), { state: change.limited ? "limited" : "expired" });
+    }
+    assert.equal(state.calls.length + state.pages.length, 0);
   }
 });
 
@@ -100,7 +147,7 @@ function form(sale, findAction) {
     useEffect() {},
   };
   const View = loadWithStubs("src/components/OrderIdLookupForm.tsx", {
-    react: hooks, "@clerk/nextjs": { useAuth: () => ({ isLoaded: true, sessionId: "active" }) },
+    react: hooks, "@/components/icons": {}, "@clerk/nextjs": { useAuth: () => ({ isLoaded: true, sessionId: "active" }) },
   }).default({ sale, findAction });
   const nodes = t => Array.isArray(t) ? t.flatMap(nodes) : t?.props ? [t, ...nodes(t.props.children)] : [];
   const get = tag => {
@@ -117,7 +164,7 @@ function form(sale, findAction) {
   } };
 }
 
-test("only a verified match gets a link, and editing or closing retires stale results", async () => {
+test("only verified matches get links, and editing retires stale results", async () => {
   for (const sale of [false, true]) {
     const { state, action, orders } = fixture();
     const id = "a".repeat(183) + "ab12XZ98";
@@ -132,15 +179,14 @@ test("only a verified match gets a link, and editing or closing retires stale re
     await view.submit("waiting");
     await view.submit(id);
     assert.equal(view.get("a").href, (sale ? "/dashboard/sales/" : "/dashboard/orders/") + id);
-    await view.submit("ab12XZ98");
-    release({ state: "found", id });
+    await view.submit("ZZZZZZZZ");
+    release({ state: "found", matches: [{ id, placedAt: null, title: null }] });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(view.get("a"), undefined);
     await view.submit("missing_id");
     assert.equal(view.get("a"), undefined);
     await view.submit(id);
-    view.get("details").onToggle({ currentTarget: { open: false } });
-    assert.equal(view.get("input").value, "");
+    view.get("input").onChange({ target: { value: "changed" } });
     assert.equal(view.get("a"), undefined);
   }
 });
