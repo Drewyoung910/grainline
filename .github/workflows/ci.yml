@@ -132,7 +132,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
-      # Hold featured choices and the mail pair alongside shipping during historical checks.
+      # Hold featured choices, mail and review preferences alongside shipping during historical checks.
       - name: Hold later shipping migrations during historical replay
         shell: bash
         run: |
@@ -142,6 +142,7 @@ jobs:
             20261231110000_prepare_order_label_quote_snapshot
             20261231113000_retain_featured_listing_choices
             20261231114500_correct_direct_message_email_recipient_throttle
+            20261231115000_prepare_review_reply_preferences
           )
           holding="$RUNNER_TEMP/order-label-steps"
           mkdir "$holding"
@@ -5580,7 +5581,7 @@ jobs:
           predecessor=e92b7a329cf3f7c1d45e8c2857e26b336d26ff65
           predecessor_schema_blob=8a28e26d614771b9ce0a2febf8bc8a717b3ed1b9
           predecessor_staff_blob=43e85a986eb4790e222482e81a00afbfcc91dce5
-          current_schema_blob=4046ad7366a52db084d17988ca790b336ba30035
+          current_schema_blob=ec02b43dbc321619ea5a13efde977066c87d0733
           git cat-file -e "$predecessor^{commit}"
           git merge-base --is-ancestor "$predecessor" HEAD
           test "$(git hash-object prisma/schema.prisma)" = "$current_schema_blob"
@@ -5600,11 +5601,11 @@ jobs:
           schema="$root/prisma/schema.prisma"
           current="$holding/current-schema.$$.prisma"
           test ! -e "$current"
-          test "$(git hash-object "$schema")" = 4046ad7366a52db084d17988ca790b336ba30035
+          test "$(git hash-object "$schema")" = ec02b43dbc321619ea5a13efde977066c87d0733
           cp "$schema" "$current"
           cleanup() {
             mv "$current" "$schema"
-            test "$(git hash-object "$schema")" = 4046ad7366a52db084d17988ca790b336ba30035
+            test "$(git hash-object "$schema")" = ec02b43dbc321619ea5a13efde977066c87d0733
           }
           trap cleanup EXIT
           cp "$holding/predecessor-schema.prisma" "$schema"
@@ -7463,6 +7464,7 @@ jobs:
             20261231110000_prepare_order_label_quote_snapshot
             20261231113000_retain_featured_listing_choices
             20261231114500_correct_direct_message_email_recipient_throttle
+            20261231115000_prepare_review_reply_preferences
           )
           test "$HELD_SHIPPING_MIGRATIONS_DIR" = "$RUNNER_TEMP/order-label-steps"
           for name in "${shipping[@]}"; do
@@ -7677,6 +7679,7 @@ jobs:
             20261231110000_prepare_order_label_quote_snapshot
             20261231113000_retain_featured_listing_choices
             20261231114500_correct_direct_message_email_recipient_throttle
+            20261231115000_prepare_review_reply_preferences
           )
           # The attachment migration replaces the mail enqueue function. Keep it
           # out of the rebuild until the older mail function has been applied.
@@ -8005,12 +8008,14 @@ jobs:
             20261231110000_prepare_order_label_quote_snapshot
             20261231113000_retain_featured_listing_choices
             20261231114500_correct_direct_message_email_recipient_throttle
+            20261231115000_prepare_review_reply_preferences
           )
           checksums=(
             5b3d8a7eba111f00a0e58a12365b0bb5232c28340080fcfd12d0ecea0c28fd97
             710107b671534cebdfc5fb74f54919e4d7e58f1f19bd94cf7f78e51aaa7c3907
             105cadca93e48fd2a5f4ad2de4b79f0b5bc96c40787e840713390b6de06b06c6
             3713eb53e4ef8c2cc4e97f21fa6caca0b9490b6a126c12e3088820556bb21c5e
+            45d67981c486783fd16fd97f83d29bdf4a1d0d79b408db9cdc901d1d9e837ef0
           )
           for i in "${!shipping[@]}"; do
             name="${shipping[$i]}"

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { reviewReplyPreferencesSource } from "./helpers/review-reply-preferences-source.mjs";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -83,7 +84,13 @@ describe("User owner-private authorities", () => {
     const applicationEmailKeys = [...emailBlock.matchAll(/"([A-Z0-9_]+)"/gu)].map((match) => match[1]);
     const block = functionBlock("grainline_user_owner_notification_preference_update");
     assert.deepEqual(arrayValues(block, "email_preference :="), applicationEmailKeys);
-    assert.deepEqual(arrayValues(block, "p_preference_key <> ALL"), applicationKeys);
+    // The original owner routine predates reply alerts. Pin both contracts.
+    assert.ok(applicationKeys.includes("REVIEW_REPLY"));
+    assert.deepEqual(arrayValues(block, "p_preference_key <> ALL"),
+      applicationKeys.filter((key) => key !== "REVIEW_REPLY"));
+    const current = reviewReplyPreferencesSource();
+    assert.deepEqual(arrayValues(current, "email_preference :="), applicationEmailKeys);
+    assert.deepEqual(arrayValues(current, "p_preference_key <> ALL"), applicationKeys);
     assert.match(block, /WHEN p_enabled AND email_preference THEN changed_at/);
     assert.match(block, /pg_catalog\.jsonb_set/);
     assert.match(block, /pg_catalog\.to_jsonb/);

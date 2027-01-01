@@ -160,6 +160,11 @@ export default async function AccountSettingsPage({
             label="Replies to your comments"
             description="When someone replies to a comment you left on a story"
           />
+          <Row
+            type="REVIEW_REPLY"
+            label="Replies to your reviews"
+            description="When a maker replies to a review you wrote"
+          />
         </section>
 
         {/* In-App: Orders & Cases */}
