@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { reviewReplyPreferencesSource } from "./helpers/review-reply-preferences-source.mjs";
+import {
+  previousNotificationCoreSource,
+  reviewReplyNoticeSource,
+  reviewReplyPreferencesSource,
+} from "./helpers/review-reply-preferences-source.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -84,6 +88,16 @@ const preferenceBody = (sql) => functionSourceFromMigration(sql, "grainline_user
 sourceByIdentity.set(replyValidator, validatorBody(preferenceSql));
 sourceByIdentity.set(replyWriter, preferenceBody(preferenceSql));
 
+const coreName = "grainline_notification_create_core";
+const socialName = "grainline_notification_create_social_event";
+const reviewIdentity = (name) => `public.${name}(text, text, public."NotificationType", text, text, text)`;
+const coreIdentity = reviewIdentity(coreName);
+const socialIdentity = reviewIdentity(socialName);
+sourceByIdentity.set(coreIdentity, functionSourceFromMigration(reviewReplyNoticeSource(), coreName));
+sourceByIdentity.set(socialIdentity, functionSourceFromMigration(readFileSync(
+  `${migrationRoot}/20260722051500_prepare_notification_rls/migration.sql`, "utf8",
+), socialName));
+
 const shopActions = [
   "grainline_admin_audit_append(text, text, text, text, text, jsonb)",
   "grainline_email_outbox_cancel_seller_broadcast(text)",
@@ -118,7 +132,7 @@ function readyRows(expectedFunctions, expectedRole, sourceOverrides = new Map())
     read_only: true,
     function_exists: true,
     reply_enum: true,
-    function_execute: true,
+    function_execute: entry.identity !== coreIdentity,
     source: sourceOverrides.get(entry.identity) ?? sourceByIdentity.get(entry.identity),
   }));
 }
@@ -247,6 +261,7 @@ test("production readiness accepts sealed activated runtime bodies read-only", a
           (entry) => entry.executeRole === (this.staff ? "staff" : "runtime"),
         );
         assert.match(sql, /pg_catalog\.pg_enum[\s\S]+enumlabel = 'REVIEW_REPLY'/u);
+        if (!this.staff) expected.push({ identity: coreIdentity });
         assert.deepEqual(values, [expected.map((entry) => entry.identity)]);
         return {
           rows: readyRows(expected, role, activatedSourceByIdentity),
@@ -391,4 +406,50 @@ test("review reply preferences require the exact installed validator, writer and
     }
     assert.deepEqual(issues(change({ function_execute: false })), [`${entry.identity} is absent or not executable`]);
   }
+});
+
+test("review reply sender checks the exact installed private source and social wrapper", async () => {
+  const social = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter((entry) => entry.identity === socialIdentity);
+  assert.equal(social.length, 1);
+  assert.equal(social[0].executeRole, "runtime");
+  assert.deepEqual(social[0].sourceSha256s, [sha256(sourceByIdentity.get(socialIdentity))]);
+  assert.ok(!PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.some((entry) => entry.identity.includes(coreName)));
+  const oldCore = functionSourceFromMigration(previousNotificationCoreSource(), coreName);
+  const retained = verifyPrivateTablePreparationSource(
+    "admin_audit_log_v1",
+    process.cwd(),
+    privateTableRuntimeReadinessMigrationOverride("admin_audit_log_v1"),
+  ).release.retainedFunctions
+    .filter((entry) => entry.name === coreName);
+  assert.equal(retained.length, 1);
+  assert.equal(retained[0].sourceSha256, sha256(oldCore));
+  assert.deepEqual(retained[0].executeRoles, []);
+  assert.notEqual(sha256(oldCore), sha256(sourceByIdentity.get(coreIdentity)));
+
+  async function reject(identity, fields) {
+    const calls = [];
+    class FixtureClient {
+      async connect() {}
+      async query(sql, [identities] = []) {
+        calls.push(sql);
+        if (!identities) return { rows: [] };
+        const rows = readyRows(identities.map((item) => ({ identity: item })), "grainline_app_runtime");
+        assert.ok(identities.includes(identity));
+        return { rows: rows.map((row) => row.function_identity === identity ? { ...row, ...fields } : row) };
+      }
+      async end() {}
+    }
+    await assert.rejects(
+      verifyPrivateTableRuntimeReadiness({ env: productionEnv, ClientImpl: FixtureClient }),
+      /readiness gate stopped/u,
+    );
+    assert.equal(calls.at(-1), "ROLLBACK");
+    assert.ok(!calls.includes("COMMIT"));
+  }
+  for (const fields of [
+    { source: oldCore }, { source: sourceByIdentity.get(coreIdentity) + " " },
+    { function_exists: false }, { function_execute: true }, { function_execute: null },
+  ]) await reject(coreIdentity, fields);
+  await reject(socialIdentity, { function_execute: false });
+  await reject(socialIdentity, { source: sourceByIdentity.get(socialIdentity) + " " });
 });

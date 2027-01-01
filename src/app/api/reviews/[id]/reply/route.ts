@@ -2,6 +2,8 @@ import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { sanitizeRichText } from "@/lib/sanitize";
+import { createNotification } from "@/lib/notifications";
+import { NOTIFICATION_SOURCE_TYPES } from "@/lib/notificationSources";
 import { reviewTextLengthError } from "@/lib/reviewText";
 import { containsProfanity, containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
@@ -83,7 +85,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   // Find review + ensure current user owns the shop/listing
   const review = await prisma.review.findUnique({
     where: { id },
-    select: { id: true, sellerReply: true },
+    select: { id: true, sellerReply: true, reviewerId: true },
   });
   if (!review) return privateJson({ error: "Not found" }, { status: HTTP_STATUS.NOT_FOUND });
 
@@ -111,6 +113,22 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   });
   if (!replySaved) {
     return privateJson({ error: "Review reply is no longer available." }, { status: HTTP_STATUS.CONFLICT });
+  }
+
+  // Only the winning write can notify. The notification service rechecks
+  // the saved reply, both accounts, blocks and the buyer's preferences.
+  if (review.reviewerId !== me.id) {
+    await createNotification({
+      userId: review.reviewerId,
+      type: "REVIEW_REPLY",
+      title: "A maker replied to your review",
+      body: "Open My Reviews to read their reply.",
+      link: `/account/reviews?review=${encodeURIComponent(review.id)}`,
+      dedupScope: review.id,
+      relatedUserId: me.id,
+      sourceType: NOTIFICATION_SOURCE_TYPES.REVIEW,
+      sourceId: review.id,
+    });
   }
 
   return privateJson({ ok: true });

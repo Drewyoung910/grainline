@@ -114,6 +114,12 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
 const replyValidator = "public.grainline_notification_preferences_valid(jsonb)";
 const replyWriter = "public.grainline_user_owner_notification_preference_update(text, text, boolean)";
 
+// The private core can be observed in pg_proc but must never be executable by the app.
+const replyCore = Object.freeze({
+  identity: 'public.grainline_notification_create_core(text, text, public."NotificationType", text, text, text)',
+  sourceSha256: "dd491449529ead63191dc3a84cf41c4d5fdce8956d5140fa263e557af3a2e40e",
+});
+
 function currentRuntimeReadiness() {
   const entries = [...privateTableRuntimeReadinessFunctionsForSelections(
     PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS,
@@ -142,6 +148,10 @@ function currentRuntimeReadiness() {
   entries[writer] = required(featured, "eaf645fa096f119924effdc7629775af1943cb41b10db099bb23c172568c7d10");
 
   entries.push(
+    required(
+      'public.grainline_notification_create_social_event(text, text, public."NotificationType", text, text, text)',
+      "049eafda86793350f31b89ff9af1259f0ca0b3e3b4c6de187c4838013dd89a21",
+    ),
     required(replyValidator, "5824b1c2f200ef968bbd0fffc739362b539a2b30878195545d5511b59336c2f9"),
     required(replyWriter, "51e8cfc87b3db2e84bf088f0eb7739120390165cefe90a9178e44644b2c4f873"),
   );
@@ -184,7 +194,11 @@ export function collectPrivateTableRuntimeReadinessIssues(
     ) {
       issues.push(`${identity} database identity drifted`);
     }
-    if (row?.function_exists !== true || row?.function_execute !== true) {
+    if (identity === replyCore.identity) {
+      if (row?.function_exists !== true || row?.function_execute !== false) {
+        issues.push("review reply core is absent or not private");
+      }
+    } else if (row?.function_exists !== true || row?.function_execute !== true) {
       issues.push(`${identity} is absent or not executable`);
     }
     if (identity === replyValidator && row?.reply_enum !== true) {
@@ -246,11 +260,11 @@ async function inspectRole({
              current_database()::text AS database_name,
              pg_catalog.current_setting('transaction_read_only') = 'on' AS read_only,
              procedure.oid IS NOT NULL AS function_exists,
-             COALESCE(pg_catalog.has_function_privilege(
+             pg_catalog.has_function_privilege(
                current_user,
                procedure.oid,
                'EXECUTE'
-             ), false) AS function_execute,
+             ) AS function_execute,
              EXISTS (
                SELECT 1 FROM pg_catalog.pg_enum
                 WHERE enumtypid = 'public."NotificationType"'::pg_catalog.regtype
@@ -299,7 +313,7 @@ export async function verifyPrivateTableRuntimeReadiness({
   await inspectRole({
     ClientImpl,
     connectionString: env.DATABASE_URL,
-    expectedFunctions: runtimeFunctions,
+    expectedFunctions: [...runtimeFunctions, replyCore],
     expectedRole: "grainline_app_runtime",
     applicationName: "grainline-private-table-runtime-readiness",
   });

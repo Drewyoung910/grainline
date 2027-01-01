@@ -46,18 +46,18 @@ describe("Bucket B Notification RLS inventory", () => {
     const databaseOwnedLabelCount = (
       orderLabelAuthority.match(/'ORDER_SHIPPED'::public\."NotificationType"/g) ?? []
     ).length;
-    assert.equal(objectLiteralCreateCount, 54);
+    assert.equal(objectLiteralCreateCount, 55);
     assert.equal(indirectCreateCount, 0);
-    assert.equal(objectLiteralCreateCount + indirectCreateCount, 54);
+    assert.equal(objectLiteralCreateCount + indirectCreateCount, 55);
     assert.equal(fulfillmentPayloadCount, 0);
     assert.equal(backInStockClaimCount, 1);
     assert.equal(databaseOwnedLabelCount, 1);
     assert.equal(
       objectLiteralCreateCount + fulfillmentPayloadCount + backInStockClaimCount
         + databaseOwnedLabelCount,
-      56,
+      57,
     );
-    assert.equal(createCallers.length, 30);
+    assert.equal(createCallers.length, 31);
     assert.deepEqual(directAccess.sort(), []);
   });
 
@@ -65,8 +65,8 @@ describe("Bucket B Notification RLS inventory", () => {
     const plan = fs.readFileSync("docs/rls-bucket-b-notification-plan.md", "utf8");
     const strategy = fs.readFileSync("STRATEGY.md", "utf8");
     assert.match(plan, /Bucket B means `Notification` only/);
-    assert.match(plan, /54 notification-helper calls/);
-    assert.match(plan, /56 distinct emission paths/);
+    assert.match(plan, /55 notification-helper calls/);
+    assert.match(plan, /57 distinct emission paths/);
     assert.match(plan, /column-level `UPDATE \(read\)` only/);
     assert.match(plan, /Do not grant direct `INSERT` or `DELETE`/);
     assert.match(plan, /atomic activation-transaction purge/);
@@ -81,8 +81,8 @@ describe("Bucket B Notification RLS inventory", () => {
     assert.match(plan, /activation migration remains absent/);
     assert.match(plan, /one-statement `SECURITY INVOKER`\s+recipient RPC direction/);
     assert.match(plan, /Recipient RPCs are distinct from cross-user creation\/cleanup service\s+authority/);
-    assert.match(plan, /All 56 emission paths now carry reviewed creation authority/);
-    assert.match(plan, /56 distinct emission paths\. All 56 are currently\s+authority-bound and none are source-less/);
+    assert.match(plan, /All 57 emission paths now carry reviewed creation authority/);
+    assert.match(plan, /57 distinct emission paths\. All 57 are currently\s+authority-bound and none are source-less/);
     assert.match(plan, /missing SQL wrapper\/revoke\/runtime grant/);
     assert.match(plan, /notification-create-authority-inventory\.md/);
     assert.match(plan, /fixed-column insert primitive ungranted to runtime/);
@@ -95,7 +95,7 @@ describe("Bucket B Notification RLS inventory", () => {
     assert.match(strategy, /runtime-ungranted fixed-column core/);
     assert.match(strategy, /`SECURITY INVOKER` recipient RPCs/);
     assert.match(strategy, /must not be conflated\s+with recipient RPCs/);
-    assert.match(strategy, /AST gate covers all 55 application emission paths/);
+    assert.match(strategy, /AST gate covers all 56 application emission paths/);
     assert.match(strategy, /executes all 26 family-dispatched\s+private-core source-validation branches/);
     assert.match(strategy, /59 creation cases cover all 38 successful source\/type pairs/);
     assert.match(strategy, /byte-pinned split migration\s+and database-first rollback have passed disposable PostgreSQL proof/);
@@ -129,15 +129,15 @@ describe("Bucket B Notification RLS inventory", () => {
 
   it("pins the complete creation-authority family inventory", () => {
     const inventory = fs.readFileSync("docs/notification-create-authority-inventory.md", "utf8");
-    const familyCounts = [5, 10, 2, 3, 13, 4, 3, 3, 3, 10];
+    const familyCounts = [5, 10, 2, 3, 13, 4, 4, 3, 3, 10];
 
-    assert.equal(familyCounts.reduce((sum, count) => sum + count, 0), 56);
-    assert.match(inventory, /54 notification-helper calls across 30 files/);
+    assert.equal(familyCounts.reduce((sum, count) => sum + count, 0), 57);
+    assert.match(inventory, /55 notification-helper calls across 31 files/);
     assert.match(inventory, /four strict retryable\s+object-literal calls to `createNotificationOrThrow`/);
-    assert.match(inventory, /56\s+distinct emission paths/);
-    assert.match(inventory, /56 authority-bound paths/);
+    assert.match(inventory, /57\s+distinct emission paths/);
+    assert.match(inventory, /57 authority-bound paths/);
     assert.match(inventory, /0 source-less paths/);
-    assert.match(inventory, /30 literal creation sites currently carrying `relatedUserId`/);
+    assert.match(inventory, /31 literal creation sites currently carrying `relatedUserId`/);
     assert.match(inventory, /database-owned shipping-label provider-record operation/);
     assert.match(inventory, /internal fixed-column insert primitive ungranted to `PUBLIC` and the\s+runtime role/);
     assert.match(inventory, /Grant runtime only reviewed family functions/);
@@ -159,6 +159,7 @@ describe("Bucket B Notification RLS inventory", () => {
     const favorite = fs.readFileSync("src/app/api/favorites/route.ts", "utf8");
     const follow = fs.readFileSync("src/app/api/follow/[sellerId]/route.ts", "utf8");
     const review = fs.readFileSync("src/app/api/reviews/route.ts", "utf8");
+    const reply = fs.readFileSync("src/app/api/reviews/[id]/reply/route.ts", "utf8");
     const followerBlog = fs.readFileSync("src/lib/followerBlogNotifications.ts", "utf8");
     const followerListing = fs.readFileSync("src/lib/followerListingNotifications.ts", "utf8");
     const messagePage = fs.readFileSync("src/app/messages/[id]/page.tsx", "utf8");
@@ -217,6 +218,8 @@ describe("Bucket B Notification RLS inventory", () => {
     assert.match(favorite, /sourceType: NOTIFICATION_SOURCE_TYPES\.FAVORITE,\s*sourceId: listingId/);
     assert.match(follow, /sourceType: NOTIFICATION_SOURCE_TYPES\.FOLLOW,\s*sourceId: sellerId/);
     assert.match(review, /sourceType: NOTIFICATION_SOURCE_TYPES\.REVIEW,\s*sourceId: created\.id/);
+    assert.match(reply, /userId: review\.reviewerId,\s*type: "REVIEW_REPLY"/);
+    assert.match(reply, /relatedUserId: me\.id,\s*sourceType: NOTIFICATION_SOURCE_TYPES\.REVIEW,\s*sourceId: review\.id/);
     assert.match(messagePage, /sourceType: NOTIFICATION_SOURCE_TYPES\.MESSAGE,\s*sourceId: committedNotificationMessageId/);
     assert.match(customOrderRequest, /sourceType: NOTIFICATION_SOURCE_TYPES\.MESSAGE,\s*sourceId: requestMessage\.messageId/);
     assert.match(customOrderReady, /sourceType: NOTIFICATION_SOURCE_TYPES\.MESSAGE,\s*sourceId: messageId/);
@@ -251,6 +254,7 @@ describe("Bucket B Notification RLS inventory", () => {
       favorite,
       follow,
       review,
+      reply,
       followerBlog,
       followerListing,
       messagePage,
@@ -277,7 +281,7 @@ describe("Bucket B Notification RLS inventory", () => {
       refundFinalization,
       labelFinalization,
     ].reduce((count, source) => count + (source.match(/createNotification(?:OrThrow)?\(\{[\s\S]{0,700}?sourceType:/g) ?? []).length, 0);
-    assert.equal(taggedCreationCount, 41);
+    assert.equal(taggedCreationCount, 42);
     assert.doesNotMatch(labelFinalization, /createNotification(?:OrThrow)?/);
     assert.match(labelAuthority, /INSERT INTO public\."Notification"/);
     assert.match(labelAuthority, /locked_order\."sellerProfileId" IS DISTINCT FROM seller_id/);
@@ -324,7 +328,7 @@ describe("Bucket B Notification RLS inventory", () => {
       }
       return count + (source.match(/relatedUserId\s*:/g) ?? []).length;
     }, 0);
-    assert.equal(relatedUserAssignments, 30);
+    assert.equal(relatedUserAssignments, 31);
 
     assert.match(accountDeletion, /deleteAccountNotificationServiceRows\(tx, user\.id\)/);
     assert.doesNotMatch(accountDeletion, /tx\.notification\.|FROM "Notification"/);
