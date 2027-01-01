@@ -538,7 +538,9 @@ export default async function AdminOrderDetailPage({
       {/* Admin actions */}
       <Section title="Admin Actions">
         <AdminOrderActions
-          key={JSON.stringify([order.id, staff.role])}
+          key={JSON.stringify([order.id, staff.id, staff.role])}
+          staffId={staff.id}
+          staffRole={staff.role}
           orderId={order.id}
           reviewNeeded={order.reviewNeeded}
           labelStatus={order.labelStatus ?? null}

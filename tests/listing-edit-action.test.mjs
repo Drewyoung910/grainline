@@ -315,7 +315,7 @@ test("older line endings do not inflate listing counters or the public edit limi
   }
 });
 
-async function loadCreateAction(kind, postSave = null, copy = null) {
+async function loadCreateAction(kind, postSave = null, copy = null, listingOwnerRecentPackageSizes = async () => []) {
   const reads = [];
   const events = [];
   const writes = [];
@@ -336,7 +336,7 @@ async function loadCreateAction(kind, postSave = null, copy = null) {
       existingSellerForEdit,
       ensureSeller: () => {
         calls.bootstrap++;
-        return { me: { id: current.userId }, seller: { ...current } };
+        return { me: { id: current.userId, clerkId: "clerk" }, seller: { ...current } };
       },
     },
     "@/lib/userRelationshipAccess": { userConversationParticipants: () => [] },
@@ -348,6 +348,7 @@ async function loadCreateAction(kind, postSave = null, copy = null) {
     "@/lib/listingEditState": editState,
     "@/components/CharCounter": loadWithStubs("src/components/CharCounter.tsx"),
     "@/lib/listingOwnerAccess": {
+      listingOwnerRecentPackageSizes,
       listingOwnerEditor: async (actor, id) => {
         reads.push([actor, id]);
         return copy.source;
@@ -589,6 +590,164 @@ test("using saved size fills only empty live number inputs, preserves weight and
   const saved = copy.writes[0];
   assert.deepEqual([saved.packagedLengthCm, saved.packagedWidthCm, saved.packagedHeightCm, saved.packagedWeightGrams],
     [60.96, 43.18, 20.32, 1134]);
+});
+
+function recentNode(page) {
+  return findNode(page.form, n => n.props?.actorId && n.props?.viewerId && n.props?.sellerId);
+}
+
+test("new listing can use a recent size without importing other listing data or changing defaults", async () => {
+  const box = { sellerProfileId: "shop", packagedLengthCm: 60.96, packagedWidthCm: 31.24, packagedHeightCm: 20.32 };
+  const small = { ...box, packagedLengthCm: 38.1 };
+  let rows = [box, { ...box, packagedWeightGrams: 7000, title: "Private" },
+    { ...box, packagedWidthCm: null }, { ...box, packagedHeightCm: 10.111 }, small,
+    { ...box, packagedLengthCm: 25.4 }, { ...box, packagedLengthCm: 50.8 }];
+  const calls = [];
+  const { listingOwnerRecentPackageSizes } = loadWithStubs("src/lib/listingOwnerAccess.ts", {
+    "@prisma/client": { ListingStatus, ListingType: {}, Category: {} },
+    "@/lib/listingPackageInput": listingPackageInput,
+    "@/lib/dbUserContext": { withDbUserContext: (user, fn) => fn({
+      $queryRaw(strings, ...values) {
+        const sql = strings.join("?");
+        calls.push([user, values, sql]);
+        return Promise.resolve(rows);
+      },
+    }) },
+  });
+  const fresh = await loadCreateAction("new", {}, null, listingOwnerRecentPackageSizes);
+  const node = recentNode(fresh);
+  assert.ok(node, "missing recent sizes on fresh listing");
+  const panel = await node.type(node.props);
+  assert.deepEqual(panel.props, { viewerId: "clerk", recent: [
+    { lengthIn: 24, widthIn: 12.3, heightIn: 8 },
+    { lengthIn: 15, widthIn: 12.3, heightIn: 8 },
+    { lengthIn: 10, widthIn: 12.3, heightIn: 8 },
+  ] });
+  assert.deepEqual(calls.map(([user, values]) => [user, values]), [["maker", [12, "shop"]]]);
+  const sql = calls[0][2];
+  assert.match(sql, /grainline_listing_owner_export_page\(NULL::timestamp, NULL::text, \?::integer\)/);
+  assert.match(sql, /grainline_listing_owner_action_state\(recent.id\)/);
+  assert.match(sql, /owned\."sellerProfileId" = \?::text/);
+  assert.match(sql, /owned.status = 'ACTIVE' AND owned."archivedAt" IS NULL/);
+  assert.match(sql, /owned."isPrivate" = false AND owned."reservedForUserId" IS NULL/);
+  assert.match(sql, /owned."customOrderConversationId" IS NULL/);
+  assert.doesNotMatch(sql, /weight|price|title|default|description|product|\*/i);
+  for (const invalid of [[], [box, { ...box, sellerProfileId: "other" }], Array(13).fill(box),
+    [{ ...box, packagedLengthCm: null, defaultPkgLengthCm: 15 }]]) {
+    rows = invalid;
+    assert.equal(await node.type(node.props), null);
+  }
+  assert.deepEqual(fresh.writes, []);
+
+  const viewer = { userId: "clerk", sessionId: "session", isLoaded: true };
+  const Size = loadWithStubs("src/components/ReusePackageSize.tsx", {
+    react: { useState: v => [v, () => {}], useEffect() {} },
+    "react-dom": { useFormStatus: () => ({ pending: false }) },
+    "@clerk/nextjs": { useAuth: () => viewer },
+    "@/components/ActionForm": { useActionFormPending: () => false },
+  }).default;
+  const element = Size(panel.props);
+  const button = findNode(element, n => n.props?.children === "Use 15 × 12.3 × 8 in");
+  assert.equal(button.props.type, "button");
+  assert.equal(button.props.name, undefined);
+  viewer.userId = "other";
+  assert.equal(Size(panel.props), null);
+  viewer.userId = "clerk";
+  const fields = {};
+  const form = { elements: { namedItem: key => fields[key] } };
+  const orig = globalThis.HTMLInputElement;
+  class Field {
+    constructor(name) { Object.assign(this, { form, name, type: "number", value: "", validity: {} }); }
+    matches() { return false; }
+    dispatchEvent(e) { assert.equal(e.type, "input"); }
+    focus() {}
+  }
+  globalThis.HTMLInputElement = Field;
+  try {
+    for (const name of ["pkgLengthIn", "pkgWidthIn", "pkgHeightIn", "pkgWeightLb"]) fields[name] = new Field(name);
+    fields.pkgWeightLb.value = "2.50";
+    const click = isConnected => button.props.onClick({ currentTarget: { form, isConnected } });
+    click(false);
+    assert.equal(fields.pkgLengthIn.value, "");
+    click(true);
+    assert.deepEqual(Object.values(fields).map(x => x.value), ["15", "12.3", "8", "2.50"]);
+    fields.pkgWidthIn.value = "17";
+    click(true);
+    assert.equal(fields.pkgWidthIn.value, "17");
+  } finally {
+    if (orig) globalThis.HTMLInputElement = orig;
+    else delete globalThis.HTMLInputElement;
+  }
+  assert.deepEqual(fresh.writes, []);
+  const data = newListingForm("true");
+  for (const field of Object.values(fields)) data.set(field.name, field.value);
+  await assert.rejects(fresh.action(null, data), /redirect:.*preview=1/);
+  assert.equal(fresh.writes.length, 1);
+  const [draft] = fresh.writes;
+  assert.deepEqual([draft.packagedLengthCm, draft.packagedWidthCm, draft.packagedHeightCm, draft.packagedWeightGrams],
+    [38.1, 43.18, 20.32, 1134]);
+  const edit = await loadEditAction({ listing: { ...baseListing, ...draft, id: baseListing.id, sellerId: baseListing.sellerId } });
+  const initial = findNode(edit.tree, n => n.props?.initialValues?.lengthIn)?.props.initialValues;
+  assert.deepEqual(initial, { lengthIn: 15, widthIn: 17, heightIn: 8, weightLb: 2.5 });
+  assert.equal(recentNode({ form: edit.tree }), null);
+  Object.assign(fresh.current, { userId: "other", id: "different-shop" });
+  assert.match((await fresh.action(null, data)).error, /shop changed/i);
+  assert.equal(fresh.writes.length, 1);
+});
+
+test("recent parcel suggestions fail softly and never replace the copy or custom path", async () => {
+  const fresh = await loadCreateAction("new", null, null, async () => { throw new Error("no reader"); });
+  const node = recentNode(fresh);
+  assert.equal(await node.type(node.props), null);
+  assert.deepEqual(fresh.events, ["listing_recent_package_sizes"]);
+  assert.deepEqual(fresh.writes, []);
+  assert.equal(recentNode(await loadCreateAction("custom")), null);
+  assert.equal(recentNode(await loadCreateAction("new", null, {
+    params: { copyText: savedTextSource.id, fromShop: savedTextSource.sellerId }, source: savedTextSource,
+  })), null);
+});
+
+test("recent parcel edits hide on account changes and survive temporary auth loading", () => {
+  const viewer = { isLoaded: true, userId: "clerk", sessionId: "s" };
+  const form = new EventTarget();
+  const state = [];
+  let index, mount;
+  const Editor = loadWithStubs("src/components/NewListingCsv.tsx", {
+    react: {
+      useRef: () => ({ current: form }),
+      useState(value) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = value;
+        return [state[slot], next => { state[slot] = next; }];
+      },
+      useEffect: fn => { mount = fn; },
+    },
+    "@clerk/nextjs": { useAuth: () => viewer },
+    "@/lib/localAccountState": { LOCAL_ACCOUNT_STATE_CLEARED_EVENT: "changed" },
+    "@/lib/formDraftChange": { FORM_DRAFT_CHANGE_EVENT: "draft" },
+  }).default;
+  const render = () => { index = 0; return Editor({ viewerId: "clerk", children: "editor" }); };
+  const editor = () => findNode(render(), n => n.props?.children === "editor");
+  const prior = globalThis.window;
+  globalThis.window = new EventTarget();
+  try {
+    assert.equal(editor().props.hidden, false);
+    const detach = mount();
+    form.dispatchEvent(new Event("input"));
+    viewer.isLoaded = false;
+    assert.equal(editor().props.hidden, true);
+    viewer.isLoaded = true;
+    assert.equal(editor().props.hidden, false);
+    viewer.userId = "other";
+    assert.equal(render().props.role, "alert");
+    viewer.userId = "clerk";
+    globalThis.window.dispatchEvent(new Event("changed"));
+    assert.equal(render().props.role, "alert");
+    detach();
+  } finally {
+    if (prior === undefined) delete globalThis.window;
+    else globalThis.window = prior;
+  }
 });
 
 test("only the saved text copy suggests a descriptive title without changing it", async () => {

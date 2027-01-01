@@ -1415,18 +1415,24 @@ test("refund work counts orders once, independently of hourly alerts and staff q
   assert.match(html, /Refund work in progress/);
   assert.match(html, /3 paid orders/);
   assert.match(html, /00:32 UTC/);
-  assert.match(html, /1 of 3 in the order review queue/);
-  assert.match(html, /2 outside the order review queue/);
+  assert.match(html, /1 of 3 with a saved review flag/);
+  assert.match(html, /2 without a saved review flag/);
   assert.match(html, /ask payments support to check the refund records/);
   const unflagged = await show({ ...sample, outsideQueue: 3 });
-  assert.match(unflagged, /0 of 3 in the order review queue/);
-  assert.match(unflagged, /The flagged list omits these orders/);
+  assert.match(unflagged, /0 of 3 with a saved review flag/);
+  assert.doesNotMatch(unflagged, /The flagged list omits|outside the order review queue/);
+  assert.match(unflagged, /Refund evidence can still put these orders in the review queue/);
+  assert.match(html, /href="\/admin\/orders\?filter=review".*View orders needing review/);
+  assert.match(html, /all review reasons/);
+  for (const hidden of [unflagged, await show({ state: "disabled" }), await show({ state: "unavailable" })]) {
+    assert.doesNotMatch(hidden, /filter=review/);
+  }
   const nav = (page, label) => page.split('aria-label="' + label + '"')[1]?.split("</nav>")[0] ?? "";
-  assert.match(nav(html, "Work to review"), /href="#refund-work".*paid orders outside the review queue/);
+  assert.match(nav(html, "Work to review"), /href="#refund-work".*paid orders without a saved review flag/);
   assert.equal(html.split('id="refund-work"').length, 2);
   const routine = await show({ ...sample, outsideQueue: 0 });
-  assert.match(routine, /3 of 3 in the order review queue/);
-  assert.doesNotMatch(routine, /The flagged list omits these orders/);
+  assert.match(routine, /3 of 3 with a saved review flag/);
+  assert.doesNotMatch(routine, /Refund evidence can still put these orders in the review queue/);
   assert.doesNotMatch(nav(routine, "Work to review"), /href="#refund-work"/);
   assert.match(nav(routine, "Metric sections"), /href="#refund-work"/);
   assert.match(html, /1 case with a refund record/);
@@ -1449,7 +1455,7 @@ test("refund work counts orders once, independently of hourly alerts and staff q
   const failed = await show({ state: "unavailable" });
   assert.match(failed, /Refund workload unavailable/);
   assert.match(failed, /They can miss open refunds/);
-  assert.doesNotMatch(failed, /of [0-9]+ in the order review queue/);
+  assert.doesNotMatch(failed, /of [0-9]+ with a saved review flag/);
   assert.match(nav(failed, "Metric sections"), /href="#refund-work"/);
   assert.match(nav(failed, "Work to review"), /href="#refund-work"/);
   assert.equal(failed.split('id="refund-work"').length, 2);

@@ -58,7 +58,8 @@ export default function NewListingCsv({ viewerId, children }: { viewerId: string
 
   if (!viewerId) return children;
   const session = isLoaded && userId === viewerId && !cleared ? sessionId : null;
-  if (used && (cleared || (isLoaded && session !== used.session))) {
+  const editing = Boolean(used || started);
+  if (editing && (cleared || (isLoaded && (!session || (used && session !== used.session))))) {
     return <p role="alert">Your account changed. Reload before starting another listing.</p>;
   }
   return (
@@ -74,7 +75,7 @@ export default function NewListingCsv({ viewerId, children }: { viewerId: string
         </div>
       )}
       {used && <p role="status" className="mb-4 text-sm">Copied text and price from line {used.line}. Check the listing type, stock and shipping, then add your own photos and options.</p>}
-      <div ref={editor} hidden={Boolean(used && !isLoaded)}>{children}</div>
+      <div ref={editor} hidden={editing && !isLoaded}>{children}</div>
     </>
   );
 }

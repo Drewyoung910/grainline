@@ -12,7 +12,7 @@ const link = {
     React.createElement("a", { href, "data-prefetch": prefetch === false ? "off" : undefined }, children),
 };
 
-function fixture({ unlocked = true, detail = { id: ref }, fail = false, total = 0 } = {}) {
+function fixture({ unlocked = true, detail = { id: ref }, fail = false, unflagged = false, total = 0 } = {}) {
   const calls = [];
   const staffClient = {};
   const session = { id: "staff-1", role: "EMPLOYEE", userId: "clerk", pin: unlocked, limited: false };
@@ -56,7 +56,7 @@ function fixture({ unlocked = true, detail = { id: ref }, fail = false, total = 
         const offset = (safePage - 1) * size;
         const orders = Array.from({ length: Math.min(total - offset, size) }, (_, i) => ({
           id: "queue-order-" + (offset + i + 1), buyerLabel: "Buyer data purged",
-          sellerLabel: "Workshop", itemCount: 0, items: [],
+          sellerLabel: "Workshop", itemCount: 0, items: [], reviewNeeded: scope === "REVIEW_NEEDED" && !unflagged,
         }));
         return { orders, totalCount: total, safePage };
       },
@@ -323,4 +323,43 @@ test("typing a new reference hides the last match and keeps edits made during a 
   assert.match(render().html, /View order #another-order/);
   edit("");
   assert.doesNotMatch(render().html, /View order/);
+});
+
+test("review-only orders use the full staff queue before pagination and preserve the return page", async () => {
+  const f = fixture({ total: 53 });
+  const list = await f.render({});
+  assert.match(list, /href="\/admin\/orders\?filter=review" data-prefetch="off"/);
+  const review = await f.render({ filter: "review", page: "2" });
+  assert.deepEqual(f.calls, [
+    ["list", "staff-1", "ALL", 1, 25],
+    ["list", "staff-1", "REVIEW_NEEDED", 2, 25],
+  ]);
+  assert.match(review, /Orders needing review/);
+  assert.match(review, /all review reasons/);
+  assert.match(review, /href="\/admin\/orders" data-prefetch="off"/);
+  assert.doesNotMatch(review, /role="search"|orderId=|filter=refunds/);
+  assert.match(review, /href="\?filter=review&amp;page=1"/);
+  assert.match(review, /href="\?filter=review&amp;page=3"/);
+  assert.match(review, /type="hidden" name="filter" value="review"/);
+  assert.match(review, /\/admin\/orders\/queue-order-26\?reviewPage=2/);
+  assert.equal(navigation.staffReviewNavigation({ reviewPage: "2" }, "orders").queueHref,
+    "/admin/orders?filter=review&page=2");
+  assert.equal(navigation.staffReviewNavigation({ reviewPage: ["2", "3"] }, "orders").queueHref, "/admin/orders");
+  const last = await f.render({ filter: "review", page: "22" });
+  assert.match(last, /queue-order-53\?reviewPage=3/);
+  assert.doesNotMatch(last, /queue-order-54|filter=review&amp;page=4/);
+  assert.match(await fixture().render({ filter: "review" }), /No orders currently need review/);
+});
+
+test("unsupported or mixed filters cannot become an unrestricted list or detail query", async () => {
+  const locked = fixture({ unlocked: false });
+  assert.match(await locked.render({ filter: "review" }), /PIN required/);
+  assert.deepEqual(locked.calls, []);
+  const f = fixture({ total: 3 });
+  for (const params of [
+    { filter: ["review", "review"] }, { filter: "refunds" }, { filter: "unknown" },
+    { filter: "review", orderId: ref },
+  ]) await assert.rejects(f.render(params), /missing/);
+  assert.deepEqual(f.calls, []);
+  await assert.rejects(fixture({ total: 1, unflagged: true }).render({ filter: "review" }), /inconsistent/);
 });

@@ -60,6 +60,7 @@ import {
   listingOwnerActionState,
   listingOwnerAiReviewContext,
   listingOwnerEditor,
+  listingOwnerRecentPackageSizes,
 } from "@/lib/listingOwnerAccess";
 import type { Metadata } from "next";
 
@@ -428,7 +429,8 @@ async function createListing(displayedSellerId: string, _prevState: unknown, for
 async function newListingContext(userId: string, params: Record<string, string | string[]>) {
   const { copyText, fromShop } = params;
   if (copyText === undefined && fromShop === undefined) {
-    return { seller: (await ensureSeller()).seller, text: null, size: null };
+    const { me, seller } = await ensureSeller();
+    return { seller, text: null, size: null, showRecent: me?.clerkId === userId && me.id === seller.userId };
   }
 
   // A stale copy link must never create a shop for another signed-in account.
@@ -439,7 +441,17 @@ async function newListingContext(userId: string, params: Record<string, string |
   if (!source || source.id !== copyText || source.sellerId !== seller.id) notFound();
   const text = savedListingText(source);
   if (!text) notFound();
-  return { seller, text, size: savedPackageSize(source) };
+  return { seller, text, size: savedPackageSize(source), showRecent: false };
+}
+
+async function RecentPackageSizes({ actorId, sellerId, viewerId }: {
+  actorId: string; sellerId: string; viewerId: string;
+}) {
+  const recent = await listingOwnerRecentPackageSizes(actorId, sellerId).catch(error => {
+    logServerError(error, { source: "listing_recent_package_sizes", level: "warning" });
+    return [];
+  });
+  return recent.length ? <ReusePackageSize key={JSON.stringify(recent)} viewerId={viewerId} recent={recent} /> : null;
 }
 
 export default async function NewListingPage({
@@ -454,7 +466,7 @@ export default async function NewListingPage({
     redirect("/sign-in?redirect_url=/dashboard/listings/new");
   }
 
-  const { seller, text, size } = await newListingContext(userId, sp);
+  const { seller, text, size, showRecent } = await newListingContext(userId, sp);
   const chargesEnabled = seller.chargesEnabled;
   const vacationMode = seller.vacationMode;
   const publishBlockedMessage = !chargesEnabled
@@ -588,6 +600,11 @@ export default async function NewListingPage({
         <ListingTypeVariantSection />
 
         {size && <ReusePackageSize key={JSON.stringify(size)} viewerId={userId} size={size} />}
+        {showRecent && (
+          <Suspense fallback={null}>
+            <RecentPackageSizes actorId={seller.userId} sellerId={seller.id} viewerId={userId} />
+          </Suspense>
+        )}
         <ListingPackageFields />
         <Suspense fallback={null}>
           <ListingDeliveryHint sellerId={seller.id} userId={seller.userId} />
