@@ -1339,7 +1339,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         for (const item of saved) {
           const copy = local.get(item.lineKey);
           if (!copy || !sameGuestChoice(copy, item)) continue;
-          if ((phase === "resume" || phase === "discard") && !copy.restorePending) continue;
+          if ((phase === "resume" || phase === "discard") && copy.restorePending !== item.restorePending) continue;
           if (phase === "discard") {
             confirmed.add(copy);
           } else if (!present.has(item.lineKey)) {
@@ -1386,8 +1386,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
       const review = previous?.review && requested ? requested : resumed;
       const current = review.length ? tryReadAnonymousCartItems() : [];
       if (!current) {
+        // This read stopped the initial merge, including any fresh guest lines.
+        // Later attempts must stay scoped to the choices already shown.
         pendingRestoreRef.current = {
-          review: true, retry: review, message: "We couldn't read your saved items. Please try again.",
+          review: true, retry: requested ?? anonymousItems,
+          message: "We couldn't read your saved items. Please try again.",
         };
         setItems(data.items);
         setError(pendingRestoreRef.current, "cart");
@@ -1447,8 +1450,8 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           setError(pendingRestoreRef.current ?? cleanupWarning ?? (verified ? null : message), "cart");
         } else if (waiting.length) {
           setError(pendingRestoreRef.current, "cart");
-        } else if (notice) {
-          setError(notice, "cart");
+        } else if (notice || cleanupWarning) {
+          setError(notice || cleanupWarning, "cart");
         }
         applyCheckoutAvailability(refreshedData);
         setItems(refreshedData.items || []);
@@ -2754,6 +2757,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                   {item.quantity} × {item.snapshot.title} {item.snapshot.variantLabels?.join(", ")}
                 </li>)}
               </ul>}
+              {error.review && error.retry.some(item => !item.restorePending) && step === "review" && !heldCheckout && (
+                <p>Discarding removes all items listed above from this device, including new ones. Your account cart stays the same.</p>
+              )}
               {step === "review" && !heldCheckout && (
                 <>
                   <button type="button" className="btn btn-secondary ml-2 aria-disabled:opacity-50"
