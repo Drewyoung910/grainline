@@ -10,7 +10,8 @@ import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import { canSuggest, readSuggestionJson } from "@/lib/searchSuggestionState";
 import { areaChoices, areaRequest, publicAreas, selectedAreaHref, type Area } from "@/lib/searchAreas";
-import { CATEGORY_LABELS } from "@/lib/categories";
+import { CATEGORY_LABELS, normalizeBrowseCategory } from "@/lib/categories";
+import { browsePriceRangeError } from "@/lib/browsePriceInput";
 import { browsePhraseContext, normalizeSearchQueryParameter } from "@/lib/queryParams";
 import { isPublicCatalogTagCandidate } from "@/lib/listingPublicCatalogFilter";
 import {
@@ -52,7 +53,7 @@ type SuggestionsResponse = {
 type HeaderItem = { type: "search" | "maker" | "tag"; label: string; href: string };
 type SuggestionSection = "Suggestions" | "Makers" | "Matching makers";
 type SearchOption =
-  | { kind: "recent"; key: string; section: "Recent"; label: string; href: string | null }
+  | { kind: "recent"; key: string; section: "Recent"; label: string; href: string | null; filters: string }
   | { kind: "clearRecent"; key: string; section: "Recent"; label: string }
   | { kind: "area"; key: string; section: "Search"; label: string; href: string }
   | { kind: "smart"; key: string; section: "Search"; label: string; smart: SmartSearch }
@@ -91,6 +92,21 @@ function filteredLabel(label: string, params: URLSearchParams): string {
   const price = min && max ? `$${min}–$${max}` : max ? `up to $${max}` : "";
   const availability = type === "IN_STOCK" ? "in stock" : type === "MADE_TO_ORDER" ? "made to order" : "";
   return [label, price, availability].filter(Boolean).join(" ");
+}
+
+// Two identical phrases can lead to different results. Describe the saved
+// filters without reinterpreting the shopper's words as a new Smart search.
+function recentFilters(href: string | null) {
+  if (!href) return "";
+  const params = new URL(href, "https://browse.invalid").searchParams;
+  const category = normalizeBrowseCategory(params.get("category"));
+  const min = params.get("min") ?? "";
+  const max = params.get("max") ?? "";
+  if ([min, max].some(value => value && !/^\d{1,6}(?:\.\d{1,2})?$/.test(value)) || browsePriceRangeError(min, max)) {
+    params.delete("min");
+    params.delete("max");
+  }
+  return [category && CATEGORY_LABELS[category], filteredLabel("", params)].filter(Boolean).join(" · ");
 }
 
 function phraseOption(phrase: string, filters: URLSearchParams | null): SearchOption {
@@ -341,6 +357,7 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
 }
 
 function searchOptionLabel(option: SearchOption): string | undefined {
+  if (option.kind === "recent") return [`Recent search for ${option.label}`, option.filters].filter(Boolean).join(", ");
   if (option.kind === "tag") return `Search for ${humanizeSearchTag(option.label)}`;
   if (option.kind === "category") return `Browse ${option.label}`;
   if (option.kind !== "item") return undefined;
@@ -397,7 +414,10 @@ function SearchOptionContent({ option, query }: { option: SearchOption; query: s
       return (
         <>
           <Clock size={14} className="shrink-0 text-neutral-500" />
-          <span className="min-w-0 truncate">{option.label}</span>
+          <span className="min-w-0">
+            <span className="block truncate">{option.label}</span>
+            {option.filters && <span className="block wrap-anywhere text-xs text-neutral-600">{option.filters}</span>}
+          </span>
         </>
       );
     case "clearRecent":
@@ -939,6 +959,7 @@ export default function SearchBar({
               section: "Recent" as const,
               label: recent.term,
               href: recent.href,
+              filters: recentFilters(recent.href),
             })),
             {
               kind: "clearRecent" as const,

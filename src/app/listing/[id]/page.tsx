@@ -290,8 +290,8 @@ export default async function ListingPage({
     (listing.listingType === "IN_STOCK" && (listing.stockQuantity ?? 0) <= 0) ||
     hasSoldOutRequiredOption(listing.variantGroups);
   const newCheckoutEnabled = marketplaceTransactionsEnabled();
-  const showShippingGuide = newCheckoutEnabled && !isPreview && isPublicListingDetail(listing)
-    && listing.currency?.toLowerCase() === DEFAULT_CURRENCY;
+  const showCheckoutGuide = newCheckoutEnabled && !isPreview && listing.currency?.toLowerCase() === DEFAULT_CURRENCY;
+  const showShippingGuide = showCheckoutGuide && isPublicListingDetail(listing);
   const canSubscribeForStockNotification = stockNotificationAvailable({
     ...listing,
     publicListingDetail: isPublicListingDetail(listing),
@@ -423,6 +423,7 @@ export default async function ListingPage({
     listing.seller.stripeAccountSupported &&
     listing.seller.acceptingNewOrders !== false;
 
+  const showPreparationGuide = showShippingGuide || (showCheckoutGuide && reservedForMe);
   const processingLabel = isOutOfStock || listing.status === "SOLD" || listing.seller.acceptingNewOrders === false
     ? null
     : listingReadinessLabel(listing);
@@ -622,7 +623,7 @@ export default async function ListingPage({
             listingType={listing.listingType}
             stockQuantity={listing.stockQuantity}
             processingLabel={processingLabel}
-            processingNote={processingLabel && showShippingGuide && canBuy && !checkoutHeldForViewer
+            processingNote={processingLabel && showPreparationGuide && canBuy && !checkoutHeldForViewer
               ? "Preparation time only. Check for a transit estimate at checkout."
                 + (listing.seller.allowLocalPickup ? " For pickup, wait for the maker’s ready notice." : "")
               : null}
