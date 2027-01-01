@@ -69,6 +69,7 @@ import {
   privateTableRlsActivation,
 } from "./private-table-rls-activation-catalog.mjs";
 import {
+  STAFF_TICKET_INSPECTION,
   privateTableFunctionExecuteRoles,
   privateTablePreparation,
 } from "./private-table-preparation-catalog.mjs";
@@ -5168,6 +5169,8 @@ export async function auditLiveDatabase({
   const functionResult = await client.query(
     `SELECT
         p.proname AS function_name,
+        CASE WHEN p.proname = 'grainline_support_request_staff_by_id'
+          THEN (${STAFF_TICKET_INSPECTION}) END AS staff_ticket_exact,
         pg_get_function_identity_arguments(p.oid) AS args,
         pg_catalog.oidvectortypes(p.proargtypes) AS argument_types,
         pg_get_userbyid(p.proowner) AS owner_name,
@@ -5219,6 +5222,10 @@ export async function auditLiveDatabase({
   const runtimePrivateFunctionNameSet = new Set(
     runtimePrivateFunctionNames(liveAuthorityInventory),
   );
+  if (functionResult.rows.some((row) =>
+    row.function_name === "grainline_support_request_staff_by_id"
+    && (row.staff_ticket_exact !== true || row.runtime_direct_execute !== true)
+  )) issues.push("Support ticket lookup definition or direct execution differs");
   issues.push(...collectRuntimeFunctionGrantOptionIssues(functionResult.rows));
   issues.push(...collectPublicFunctionExecuteIssues(functionResult.rows));
   issues.push(

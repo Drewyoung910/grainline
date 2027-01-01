@@ -87,7 +87,7 @@ import {
   ORDER_ZERO_DIRECT_COMPATIBLE_PUBLIC_REVOKE_COUNT,
 } from "../scripts/stage-order-zero-direct-compatible-prefix.mjs";
 import { postgresChannelBindingClientOptions } from "../scripts/postgres-url-safety.mjs";
-import { privateTablePreparation } from "../scripts/private-table-preparation-catalog.mjs";
+import { privateTablePreparation, STAFF_TICKET_INSPECTION } from "../scripts/private-table-preparation-catalog.mjs";
 import { listingDomainPreparationMigrationPath } from "./helpers/listing-domain-preparation-migration-path.mjs";
 
 const LISTING_DOMAIN_PREPARATION_LIVE_MIGRATION =
@@ -4579,6 +4579,30 @@ describe("database grant inventory guardrails", () => {
       assert.deepEqual(inventory.functions.filter(name => name === reader), [reader]);
       assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
     }
+    const ticket = "prisma/migrations/20261231115300_read_staff_support_ticket/migration.sql";
+    const ticketName = "grainline_support_request_staff_by_id";
+    const provisioning = source("scripts/provision-runtime-db-role.sql");
+    // The SellerProfile replay installs the exact historical provisioner
+    // while this migration and its successor grants are held outside the tree.
+    const sellerProfileReplay = createHash("sha256").update(provisioning).digest("hex")
+      === "a707ca8834f2eaa06c5fd6296d8becf5932d20dbed24b39a558653ba35e05031";
+    if (sellerProfileReplay) {
+      assert.equal(existsSync(ticket), false);
+      assert.ok(!provisioning.includes(ticketName));
+    } else {
+      assert.ok(provisioning.includes(STAFF_TICKET_INSPECTION));
+    }
+    if (existsSync(ticket)) {
+      assert.ok(existsSync(supportExport));
+      const sql = source(ticket);
+      assert.equal(createHash("sha256").update(sql).digest("hex"), "8b049fb37c1be8a17ede5ea5d38c98d89874cceb9c58eb5dae05ff1b447a6f5c");
+      assert.deepEqual(sql.match(/^(?:GRANT|REVOKE).*$/gmu), [
+        "REVOKE ALL ON FUNCTION public.grainline_support_request_staff_by_id(text) FROM PUBLIC;",
+        "GRANT EXECUTE ON FUNCTION public.grainline_support_request_staff_by_id(text) TO grainline_app_runtime;",
+      ]);
+    } else {
+      assert.ok(!inventory.functions.includes(ticketName));
+    }
     const refundHistoryFunctions = [
       "grainline_order_payment_buyer_refund_outcomes_v2",
       "grainline_order_payment_seller_refund_outcomes_v2",
@@ -5075,6 +5099,7 @@ describe("database grant inventory guardrails", () => {
         ? ["grainline_staff_marketplace_activity"]
         : []),
       ...(sellerListPrivacyPrepared ? sellerListPrivacyFunctions : []),
+      ...(existsSync(ticket) ? [ticketName] : []),
       ...(refundHistoryPrepared ? refundHistoryFunctions : []),
       ...(accountDeletionClaimFencePrepared
         ? accountDeletionClaimFenceFunctionNames
@@ -5336,6 +5361,7 @@ describe("database grant inventory guardrails", () => {
         + (adminMarketplaceActivityPrepared ? 1 : 0)
         + (sellerListPrivacyPrepared ? 3 : 0) // one PUBLIC revoke per successor
         + dispatchRevokes.length
+        + Number(existsSync(ticket))
         + (refundHistoryPrepared ? 8 : 0) // five app readers, one staff reader and two helpers
         + (orderItemQuoteRuntimeLockMigrationPresent ? 1 : 0)
         + (serviceReferenceLeastPrivilegeMigrationPresent ? 1 : 0)
