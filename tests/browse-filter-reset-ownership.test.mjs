@@ -184,6 +184,79 @@ function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = 
 
 function params(href) { return new URL(href, "https://fixture.invalid").searchParams; }
 
+test("desktop category Escape never takes focus back from a later Tab", t => {
+  const f = fixture(t);
+  let keydown, finish;
+  document.addEventListener = (type, handler) => { if (type === "keydown") keydown = handler; };
+  window.setTimeout = callback => { finish = callback; return 1; };
+  f.click("All categories");
+  const trigger = f.all().find(n => n.props?.["aria-controls"] === "fixture-category-options");
+  const target = { focus() { document.activeElement = target; } };
+  trigger.props.ref.current = target;
+  keydown({ key: "Escape" });
+  f.render();
+  const returned = document.activeElement === target;
+  const closing = f.all().find(n => n.props?.id === "fixture-category-options");
+  const next = f.input("min");
+  document.activeElement = next;
+  finish();
+  f.render();
+  assert.equal(document.activeElement, next);
+  assert.equal(returned, true);
+  assert.equal(closing.props.inert, true);
+  assert.ok(!f.all().some(n => n.props?.id === "fixture-category-options"));
+  assert.deepEqual(f.navigations, []);
+});
+
+test("desktop category can reopen while its blur animation is ending", t => {
+  const f = fixture(t);
+  let pending = false;
+  window.setTimeout = () => { pending = true; return 1; };
+  window.clearTimeout = () => { pending = false; };
+  f.click("All categories");
+  const menu = f.all().find(n => n.props?.onBlur && n.type === "div");
+  menu.props.onBlur({ currentTarget: { contains: () => false }, relatedTarget: f.input("min") });
+  f.render();
+  assert.equal(pending, true);
+  f.click("All categories");
+  assert.equal(pending, false);
+  assert.equal(f.all().find(n => n.props?.id === "fixture-category-options").props.inert, false);
+  assert.deepEqual(f.navigations, []);
+});
+
+test("desktop category choices leave modified or prevented clicks alone", t => {
+  const f = fixture(t, { query: "q=desk" });
+  f.click("All categories");
+  const trigger = f.all().find(n => n.props?.["aria-controls"] === "fixture-category-options");
+  let focused = 0;
+  trigger.props.ref.current = { focus() { focused++; } };
+  for (const extras of [{ metaKey: true }, { ctrlKey: true }, { defaultPrevented: true }]) {
+    f.click("Gifts", extras);
+    assert.ok(f.all().some(n => n.props?.id === "fixture-category-options"));
+    assert.equal(focused, 0);
+    assert.deepEqual(f.navigations, []);
+  }
+});
+
+test("desktop category selection hands focus to its trigger only for keyboard activation", t => {
+  const f = fixture(t, { query: "q=desk" });
+  f.click("All categories");
+  const trigger = f.all().find(n => n.props?.["aria-controls"] === "fixture-category-options");
+  let focused = 0;
+  trigger.props.ref.current = { focus() { focused++; } };
+  f.click("Gifts", { detail: 0 });
+  assert.equal(focused, 1);
+  assert.equal(f.navigations.length, 1);
+  assert.equal(params(f.navigations[0][0]).get("q"), "desk");
+  assert.equal(params(f.navigations[0][0]).get("category"), "STORAGE");
+  assert.ok(!f.all().some(n => n.props?.id === "fixture-category-options"));
+  f.click("Gifts");
+  f.click("All categories", { detail: 1 });
+  assert.equal(focused, 1);
+  assert.equal(f.navigations.length, 2);
+  assert.equal(params(f.navigations[1][0]).has("category"), false);
+});
+
 test("desktop category button names its displayed choice through pending changes", t => {
   const f = fixture(t, { query: "q=desk&category=TOOLS&max=450" });
   function category() {

@@ -136,9 +136,22 @@ export default async function AdminCaseDetailPage({
   const currency = caseRecord.order.currency ?? DEFAULT_CURRENCY;
   const isActive =
     caseRecord.status !== "RESOLVED" && caseRecord.status !== "CLOSED";
+  const canRestoreRefundStock = refundMayRestoreStock(order);
+  // An existing claim may require its original quantities on retry. For a new
+  // request, one quantity covers every purchased option of the same listing.
+  const converted = new Set<string>();
+  if (canRestoreRefundStock && order.sellerRefundState === "NONE" && order.refundClaimState == null) {
+    for (const item of order.items) {
+      if (item.currentListingType === "IN_STOCK" && item.savedListingType === "MADE_TO_ORDER") {
+        converted.add(item.listingId);
+      }
+    }
+  }
   const restorableRefundItems = Array.from(
     caseRecord.order.items.reduce((items, item) => {
-      if (item.currentListingType !== "IN_STOCK" || item.quantity <= 0) return items;
+      if (item.currentListingType !== "IN_STOCK" || item.quantity <= 0 || converted.has(item.listingId)) {
+        return items;
+      }
       const existing = items.get(item.listingId);
       items.set(item.listingId, {
         listingId: item.listingId,
@@ -151,7 +164,6 @@ export default async function AdminCaseDetailPage({
   );
   const hasRefundReference = order.sellerRefundState === "RECORDED" && Boolean(order.sellerRefundId);
   const hasPurchasedLabel = order.labelStatus === "PURCHASED";
-  const canRestoreRefundStock = refundMayRestoreStock(caseRecord.order);
 
   const deadline = fmtDeadline(caseRecord.sellerRespondBy);
   const orderHref = `/admin/orders/${encodeURIComponent(caseRecord.order.id)}${origin}`;
@@ -370,6 +382,13 @@ export default async function AdminCaseDetailPage({
                 </>
               ) : "Check the order for refund status."}
             </p>
+            {converted.size > 0 && (
+              <p className="mb-4 text-sm text-neutral-700">
+                Some pieces were made to order and are now listed as in stock.
+                They’re excluded from partial refund stock requests. After a full refund,
+                check inventory with the maker.
+              </p>
+            )}
             <CaseResolutionPanel
               orderId={caseRecord.orderId}
               queueHref={queueHref}

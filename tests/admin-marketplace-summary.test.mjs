@@ -832,6 +832,40 @@ test("preparation results require both sides for each method and no hidden ident
   }
 });
 
+test("withheld account weeks still show the completed UTC period at Monday rollover", async t => {
+  const { read, rows, clock } = fixture(t);
+  const close = Date.UTC(2027, 0, 4);
+  const accounts = async () => (await render({ read })).html
+    .split('<section aria-labelledby="new-accounts">')[1]?.split("</section>")[0];
+
+  for (const [now, range] of [
+    [close - 1, /Oct 5.*Dec 27, 2026 UTC/],
+    [close, /Oct 12, 2026.*Jan 3, 2027 UTC/],
+  ]) {
+    clock.mock.mockImplementation(() => now);
+    if (now === close) assert.equal(await accounts(), undefined, "last week's report is stale");
+    const monday = now < close ? close - 7 * day : close;
+    for (const [index, row] of rows.entries()) {
+      const start = monday - (index + 1) * 7 * day;
+      row.week_start = new Date(start).toISOString().slice(0, 10);
+      row.mature = start + 37 * day <= now;
+      row.accounts_created = null;
+      row.paid_in_30_days = null;
+    }
+    const section = await accounts();
+    assert.match(section, /All weeks are withheld/);
+    assert.match(section, range);
+    assert.doesNotMatch(section, /<ol|previous week|>0<|%/);
+  }
+
+  rows[0].accounts_created = 10;
+  const visible = await accounts();
+  assert.match(visible, /Dec 28.*<strong>10<\/strong>.*Withheld/);
+  assert.doesNotMatch(visible, /All weeks are withheld|previous week/);
+  rows.pop();
+  assert.equal(await accounts(), undefined, "incomplete weeks have no reporting period");
+});
+
 test("local account counts stay independent of shop starts and never expose a small payment complement", async t => {
   const { rows, read, calls } = fixture(t);
   rows[0].accounts_created = 1234;

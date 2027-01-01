@@ -161,7 +161,7 @@ export function NewAccounts({ rows }: { rows: Week[] }) {
         </div>
       )}
       <p className="mt-2 text-sm text-neutral-600">
-        {peak === 0 ? "All weeks are withheld. " : ""}We withhold counts below 10, including zero.
+        {peak === 0 ? "All weeks are withheld. " + weekRange(rows) + ". " : ""}We withhold counts below 10, including zero.
       </p>
     </section>
   );
