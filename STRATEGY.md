@@ -769,7 +769,7 @@ derives seller identity through mutable Listing ownership, while Order now
 retains the immutable checkout seller in `sellerProfileId`. The label provider-
 record operation must therefore own its source-bound `ORDER_SHIPPED`
 Notification, preference check and deterministic deduplication in the same
-database transaction. The 56-path Notification gate must count that one
+database transaction. The 57-path Notification gate must count that one
 database-owned emission explicitly; do not add a synthetic application helper
 call merely to satisfy a callsite counter.
 Staff, maintenance and write
@@ -2696,7 +2696,8 @@ policies, and legacy table CRUD; the RPC application deploys and is verified;
 only then may a locked activation migration purge pre-authority rows, install
 the policies, enable initial `NO FORCE`, and narrow table grants. Keep three
 evidence layers distinct:
-the AST gate covers all 55 application emission paths; disposable PostgreSQL
+the AST gate covers all 56 application emission paths and the database-owned
+shipping-label path. The earlier disposable PostgreSQL
 run `29893071538` at exact source
 `187ac2fa5a5b7c08a3889b27ef57c873ee7a79ea` executes all 26 family-dispatched
 private-core source-validation branches plus the dedicated back-in-stock claim
@@ -2711,10 +2712,12 @@ do not retroactively count the earlier draft run as that proof.
 
 Extra-high review accepts the current source-derived shared create function and
 split migration topology for continued proof, not production activation. The
-original 54/54 and 55/55 callsite results, current 56/56 result, and 59-case live result
+earlier 54/54, 55/55 and 56/56 callsite results and 59-case live result
 validate the architecture, the
 granted boundary, every top-level private-core source branch, every successful
-source/type pair, and the security-relevant action/recipient variants.
+source/type pair at that revision, and its action and recipient variants.
+The maker reply adds a new direction for the review source. It requires
+separate database verification with the preference and reply migrations.
 The latest isolated PostgreSQL proof is green and also passes catalog/grant,
 direct-denial, recipient context reset, service replay, the one-shot stock
 claim, and both two-session block-race checks. The byte-pinned split migration
@@ -2789,10 +2792,10 @@ order relationships.
 
 Production activation also has a permanent completeness gate:
 `npm run audit:rls-notification-readiness`. It inventories the real TypeScript
-emission paths, requires the exact 56-path contract, and fails on dynamic calls,
+emission paths, requires the exact 57-path contract, and fails on dynamic calls,
 missing source pairs, or source constants that do not dispatch through a
 reviewed service family whose draft SQL function, `PUBLIC` execute revoke, and
-runtime grant are present. Its current 56/56 result passes the
+runtime grant are present. Its current 57/57 result passes the
 creation-authority gate; ordinary tests retain the exact count and authority
 surface tripwires so new or dynamic paths cannot disappear silently. This green
 gate is only one activation prerequisite.

@@ -15,13 +15,25 @@ describe("Notification RLS activation completeness gate", () => {
   it("inventories all emission paths and reaches exact creation-authority coverage", () => {
     const result = notificationActivationReadiness();
 
-    assert.equal(result.expectedCount, 56);
-    assert.equal(result.totalCount, 56);
-    assert.equal(result.coveredCount, 56);
+    assert.equal(result.expectedCount, 57);
+    assert.equal(result.totalCount, 57);
+    assert.equal(result.coveredCount, 57);
     assert.equal(result.uncoveredCount, 0);
     assert.equal(result.unresolvedCalls.length, 0);
     assert.equal(result.ready, true);
     assert.deepEqual(result.uncovered, []);
+  });
+
+  it("binds the maker reply to exactly one review source through social authority", () => {
+    const result = collectNotificationEmissionPaths();
+    const replies = result.emissions.filter((emission) => emission.type === "REVIEW_REPLY");
+    assert.equal(replies.length, 1);
+    const [reply] = replies;
+    assert.equal(reply.file, "src/app/api/reviews/[id]/reply/route.ts");
+    assert.equal(reply.kind, "direct");
+    assert.equal(reply.sourceType, "NOTIFICATION_SOURCE_TYPES.REVIEW");
+    assert.equal(reply.authorityFunction, "grainline_notification_create_social_event");
+    assert.ok(reply.hasSourcePair && reply.hasServiceDispatch && reply.hasSqlAuthority);
   });
 
   it("counts strict retryable notification helpers as reviewed emission paths", () => {
@@ -97,7 +109,7 @@ describe("Notification RLS activation completeness gate", () => {
     }
   });
 
-  it("exits zero only for the exact reviewed 56-path contract", () => {
+  it("exits zero only for the exact reviewed 57-path contract", () => {
     const result = spawnSync(process.execPath, ["scripts/notification-rls-activation-readiness.mjs"], {
       cwd: process.cwd(),
       encoding: "utf8",
@@ -106,7 +118,7 @@ describe("Notification RLS activation completeness gate", () => {
     assert.equal(result.status, 0);
     assert.equal(result.stderr, "");
     assert.match(result.stdout, /"ready": true/);
-    assert.match(result.stdout, /"coveredCount": 56/);
+    assert.match(result.stdout, /"coveredCount": 57/);
     assert.match(result.stdout, /"uncoveredCount": 0/);
   });
 });

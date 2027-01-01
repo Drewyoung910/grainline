@@ -6,18 +6,18 @@ buyer-receipt correction prepared after that activation.
 
 ## Count Contract
 
-The source has 54 notification-helper calls across 30 files. All pass object
-literals: 50 use the existing best-effort `createNotification` helper, while
+The source has 55 notification-helper calls across 31 files. All pass object
+literals: 51 use the existing best-effort `createNotification` helper, while
 payout, shipped, ready-for-pickup and buyer receipt use four strict retryable
 object-literal calls to `createNotificationOrThrow`. One dedicated back-in-stock
 claim and the database-owned shipping-label provider-record operation each
 derive their Notification write inside fixed owner authority. The inventory
-therefore covers 56
+therefore covers 57
 distinct emission paths:
 
-- 56 authority-bound paths;
+- 57 authority-bound paths;
 - 0 source-less paths;
-- 30 literal creation sites currently carrying `relatedUserId`, plus the
+- 31 literal creation sites currently carrying `relatedUserId`, plus the
   back-in-stock and shipping-label operations' database-derived relationships.
 
 The earlier count of 51 calls and 46 source-less paths omitted the fulfillment
@@ -37,8 +37,10 @@ one staff-decision notification for the seller, bound to the atomic staff
 pickup completion with buyer-authored receipt evidence and a strict seller
 notification. The later fixed-authority conversion preserves shipped and
 ready-for-pickup as two explicit, independently inventoried strict call sites,
-preserving the current 56/0 split without preserving the unsafe seller
-transition or the old indirection.
+preserving the earlier 56/0 split. A maker reply adds one best-effort alert to
+the original reviewer. It uses the review ID and the same social-event wrapper
+as the new-review alert. The 1151 migration separately checks the saved reply,
+the maker, the recipient, account eligibility, blocks and the buyer preference.
 Tests pin direct calls, emission paths, and family state so those concepts are
 not conflated again.
 
@@ -52,11 +54,11 @@ not conflated again.
 | Listing moderation and reports | 3 | Listing approval/rejection; listing-reported warning | Implemented draft validation: atomic staff-review audit or exact `UserReport`, listing owner, reporter, decision type, and canonical listing/dashboard route |
 | Case lifecycle | 13 | Open, message, mark-resolved, resolve/refund, seller decision notice, timeout escalation and auto-close | Implemented validation: durable `Case`, `CaseMessage`, atomic user-audit, or system-audit source; exact parties/staff/cron actor, order route, event type and recorded transition |
 | Commission lifecycle | 4 | Seller interest, buyer close/fulfill, expiry notifications | Implemented draft validation: durable `CommissionInterest` or final-state `CommissionRequest`, conversation, interested seller, buyer/recipient, CLOSED/FULFILLED/EXPIRED state and route |
-| Social and review events | 3 | Favorite, follow, review | Implemented draft validation: `Favorite`, `Follow`, `Review`, listing/seller ownership and event actor |
+| Social and review events | 4 | Favorite, follow, review, maker reply | Implemented draft validation: `Favorite`, `Follow`, `Review`, listing/seller ownership and event actor |
 | Inventory events | 3 | Seller low stock, subscriber back in stock, webhook low stock | Implemented draft validation: checkout low-stock binds `OrderItem`, paid `Order`, and completed reservation; manual low-stock binds an atomic audit; back-in-stock binds an atomic SOLD_OUT→ACTIVE audit plus the locked subscription and performs claim/create/consume as one owner operation |
 | Messaging and custom orders | 3 | New message, custom-order request, custom-order-ready link | Implemented draft validation: `Message`, `Conversation`, participant pair and kind; ready links additionally bind the reserved `Listing`, seller, buyer, conversation and canonical route |
 | Order, payment and fulfillment | 10 | Order buyer/seller notices, refund, shipment/pickup/label purchase, dispute and payout failure | Implemented validation: checkout and fulfillment system audits, `OrderPaymentEvent` refund/dispute evidence, `SellerPayoutEvent`, exact buyer/seller relationships, provider event identity, and derived payload/routes. Label purchase is database-owned inside its provider-record operation so it binds the durable `Order.sellerProfileId` rather than mutable Listing ownership |
-| **Total** | **56** |  |  |
+| **Total** | **57** |  |  |
 
 ## Chosen Hybrid
 
@@ -67,8 +69,8 @@ arbitrary-recipient insert function merely because HTTP users do not insert
 notifications directly. That shortcut would restore broad cross-user authority
 to any runtime query that could invoke it.
 
-The original 54/54 and 55/55 results, and the current 56/56 result, were reached without
-one undifferentiated provenance shape.
+The 57/57 source check preserves the distinct authority families used by the
+earlier 54/54, 55/55 and 56/56 checks.
 Keep the ten authority families above distinct:
 
 1. Keep an internal fixed-column insert primitive ungranted to `PUBLIC` and the
@@ -155,7 +157,7 @@ pairs and the security-relevant action/status/recipient-direction variants;
 every case proves valid creation, replay, and forged-recipient rejection. That
 was distinct from the then-current 54/54 callsite result. The later seller
 decision path reuses the already-proven staff `CaseMessage` source branch. The
-current callsite contract is 56/56 after replacing seller-authored pickup
+callsite contract reached 56/56 after replacing seller-authored pickup
 completion with buyer-authored receipt confirmation and converting seller
 fulfillment to two explicit fixed-authority finalization paths; the replacement
 `order_fulfillment` direction requires fresh PostgreSQL proof and a compatible
@@ -167,10 +169,10 @@ production activation. The later accepted provider proof is recorded in
 final review remain current gates.
 The permanent completeness gate is
 `npm run audit:rls-notification-readiness`: it inventories the real TypeScript
-call graph, requires exactly 56 emission paths, and blocks activation until all
-56 carry a source pair dispatched through a reviewed family whose SQL
+call graph, requires exactly 57 emission paths, and blocks activation until all
+57 carry a source pair dispatched through a reviewed family whose SQL
 function, `PUBLIC` execute revoke, and runtime grant are also present. Its current
-56/56 passes for creation-authority coverage. This is necessary but not
+57/57 passes for creation-authority coverage. This is necessary but not
 sufficient for activation: recipient reads, concurrency, legacy cleanup,
 complete source-branch execution, final migration/rollback proof, provider
 evidence, and the pre-activation review remain open.
