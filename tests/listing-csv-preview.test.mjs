@@ -91,6 +91,30 @@ test("a meta description that expands on save keeps missing and repeated title f
   assert.match(repeated.notes.join(" "), /Same title as line 2/);
 });
 
+test("CSV reports description errors even when the title is too long", async () => {
+  const { previewListings } = await import("../src/lib/listingCsvPreview.ts");
+  const meta = "Hand thrown ".repeat(12) + "clay bowl 8½ in.";
+  const input = data([
+    "title,price_usd,listing_type,description,meta_description",
+    "x".repeat(101) + ",25,MADE_TO_ORDER,Stoneware," + meta,
+    "½".repeat(51) + ",25,MADE_TO_ORDER," + "½".repeat(1700) + "," + meta,
+  ].join("\n"));
+  for (const prefill of [false, true]) {
+    const [long, expanded] = previewListings(input, prefill);
+    assert.deepEqual(long.errors, [
+      "title — Use at most 100 characters.",
+      "meta_description — Meta description must fit within 160 characters. Some characters expand when saved.",
+    ]);
+    assert.deepEqual(expanded.errors, [
+      "title — Title must fit within 150 characters. Some characters expand when saved.",
+      "description — Description must fit within 5000 characters. Some characters expand when saved.",
+      "meta_description — Meta description must fit within 160 characters. Some characters expand when saved.",
+    ]);
+    assert.equal(long.text, undefined);
+    assert.equal(expanded.text, undefined);
+  }
+});
+
 test("CSV bounds individual cells before parsing materials or displaying row identifiers", async () => {
   const { previewListings, SheetError } = await import("../src/lib/listingCsvPreview.ts");
   const base = "title,price_usd,listing_type,row_key,materials\nTray,35,MADE_TO_ORDER,";

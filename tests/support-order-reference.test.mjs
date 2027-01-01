@@ -3,6 +3,8 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as reference from "../src/lib/supportReference.ts";
+import * as paths from "../src/lib/publicPaths.ts";
 import * as support from "../src/lib/supportRequest.ts";
 import { parseBoundedPositiveIntParam } from "../src/lib/queryParams.ts";
 
@@ -24,14 +26,18 @@ test("order guidance points to the existing full-ID button without requiring an 
   assert.doesNotMatch(intake(false), /Copy full order ID|name="orderId"/);
 });
 
-async function orderReference(input) {
-  const result = support.normalizeSupportRequest("support", {
-    email: "requester@example.test", topic: "order", message: "When is pickup?", orderId: input,
+async function orderReference(orderId) {
+  return staffCard({ topic: "order", message: "When is pickup?", orderId });
+}
+
+async function staffCard(fields, kind = "SUPPORT") {
+  const result = support.normalizeSupportRequest(kind.toLowerCase(), {
+    email: "requester@example.test", topic: "other", ...fields,
   });
   assert.equal(result.ok, true);
-  assert.equal(result.request.orderId, input);
+  assert.equal(result.request.orderId, fields.orderId ?? null);
   const request = {
-    ...result.request, id: "request", kind: "SUPPORT", status: "OPEN",
+    ...result.request, id: "request", kind, status: "OPEN",
     createdAt: new Date("2026-11-01T00:00:00Z"), slaDueAt: new Date("2026-11-04T00:00:00Z"),
   };
   const page = loadWithStubs("src/app/admin/support/page.tsx", {
@@ -39,6 +45,8 @@ async function orderReference(input) {
     "@/lib/adminPageAccess": { requireAdminPageAccess: async () => ({ id: "staff", role: "EMPLOYEE" }) },
     "@/lib/queryParams": { parseBoundedPositiveIntParam },
     "@/lib/supportRequest": support,
+    "@/lib/supportReference": reference,
+    "@/lib/publicPaths": paths,
     "@/lib/supportRequestAccess": { readSupportRequestStaffState: async () => ({ activeCount: 1, active: [request], recent: [] }) },
     "@/lib/userStaffAccess": { userStaffAdminLabels: async () => [] },
     "@/components/InlineActionButton": { default: () => null },
@@ -59,5 +67,48 @@ test("full order references still link to the exact order", async () => {
     const html = await orderReference(ref);
     assert.ok(html.includes('href="/admin/orders/' + ref + '"'), ref);
     assert.ok(html.includes(">" + ref + "</a>"), ref);
+  }
+});
+
+const uuid = "5cd488ad-34ca-44cd-8cc0-efaeab23c4f6";
+const cuid = "cm3z321ab0001t48fd70v391b";
+const concern = "Please check this description.";
+
+test("staff can open just the supplied commission ID from the current and legacy Support handoffs", async () => {
+  for (const [id, gap] of [[uuid, "\n\n"], [cuid, "\r\n\r\n"]]) {
+    const message = `Commission request ID ${id}${gap}${concern}`;
+    const html = await staffCard({ message });
+    assert.ok(html.includes(`href="/commission/${id}"`));
+    assert.ok(html.includes(`>${id}</a>`));
+    assert.ok(html.includes(message));
+    assert.doesNotMatch(html, /href="[^"]*(?:requester|description|preview=)/);
+  }
+});
+
+test("unrelated, ambiguous and edited text remains a message without a commission link", async () => {
+  const line = `Commission request ID ${uuid}`;
+  const message = `${line}\n\n${concern}`;
+  for (const fields of [
+    { orderId: "order_123" }, { listingId: cuid }, { topic: "seller" },
+    { message: line }, { message: "See below\n" + message }, { message: message + "\n" + line },
+    ...["new", "denver-co", "guest@example.test", uuid + "?photo=1", uuid + " extra"]
+      .map(id => ({ message: message.replace(uuid, id) })),
+  ]) {
+    const html = await staffCard({ message, ...fields });
+    assert.doesNotMatch(html, /href="\/commission\//);
+    assert.ok(html.includes(fields.message ?? message));
+  }
+  assert.doesNotMatch(await staffCard({ message }, "DATA_REQUEST"), /href="\/commission\//);
+});
+
+test("staff can preview exact listing IDs but free text does not become a listing URL", async () => {
+  for (const listingId of [uuid, cuid]) {
+    const html = await staffCard({ message: concern, listingId });
+    assert.ok(html.includes(`href="${paths.publicListingPath(listingId)}?preview=admin"`));
+  }
+  for (const listingId of ["guest@example.test", "5555555555", uuid + "--different", uuid + "?buyer=none"]) {
+    const html = await staffCard({ message: concern, listingId });
+    assert.ok(html.includes(listingId));
+    assert.doesNotMatch(html, /href="\/listing\//);
   }
 });

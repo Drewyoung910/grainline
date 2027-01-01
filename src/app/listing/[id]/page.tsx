@@ -436,7 +436,8 @@ export default async function ListingPage({
     sku: listing.id,
     brand: { "@type": "Brand", name: sellerName },
     url: siteUrl(publicListingPath(listing.id, listing.title)),
-    offers: {
+    // Pausing orders leaves the product and reviews public, without an offer to buy.
+    offers: listing.seller.acceptingNewOrders === false ? undefined : {
       "@type": "Offer",
       priceCurrency: (listing.currency || DEFAULT_CURRENCY).toUpperCase(),
       price: formatCurrencyMinorUnitAmount(listing.priceCents, listing.currency),
