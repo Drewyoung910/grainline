@@ -20,15 +20,16 @@ function fixture(options = {}) {
   const actor = options.actor === undefined
     ? { id: "owner", banned: false, deletedAt: null } : options.actor;
   const state = { owner: "owner", active: true, reply: options.reply ?? null,
-    reads: 0, writes: 0, gateCalls: 0, sellerOwnerCalls: 0,
+    notices: [], reads: 0, writes: 0, gateCalls: 0, sellerOwnerCalls: 0,
     sellerOwnerReviewReplyCalls: 0 };
   let bothRead;
   const barrier = new Promise((resolve) => { bothRead = resolve; });
   const prisma = { review: {
-    findUnique: async () => {
+    findUnique: async ({ select }) => {
       state.reads++;
       if (options.missingReview) return null;
       const snapshot = { id: "review", sellerReply: state.reply };
+      if (select.reviewerId) snapshot.reviewerId = options.reviewerId ?? "buyer";
       if (options.concurrent) {
         if (state.reads === 2) bothRead();
         await barrier;
@@ -39,6 +40,14 @@ function fixture(options = {}) {
   const dependencies = {
     "@clerk/nextjs/server": { auth: async () => ({ userId: options.signedOut ? null : "clerk-owner" }) },
     "@/lib/db": { prisma },
+    "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { REVIEW: "review" } },
+    "@/lib/notifications": {
+      createNotification: async (notice) => {
+        state.notices.push({ ...notice, saved: state.reply });
+        // The service returns nothing if delivery failed.
+        return options.unavailableNotice ? undefined : { id: "notice" };
+      },
+    },
     zod: require("zod"),
     "@/lib/sanitize": sanitize,
     "@/lib/reviewText": reviewText,
@@ -169,6 +178,8 @@ test("two admitted replies issue conditional writes and only one can succeed", a
   assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409]);
   assert.equal(subject.state.reads, 2);
   assert.equal(subject.state.writes, 2);
+  assert.equal(subject.state.notices.length, 1);
+  assert.equal(subject.state.notices[0].saved, subject.state.reply);
   assert.ok(["First reply", "Second reply"].includes(subject.state.reply));
   for (const response of responses) {
     assert.equal(response.headers.get("cache-control"), "private, no-store, max-age=0");
@@ -185,6 +196,7 @@ test("write refuses ownership, activity or existing-reply changes after the pref
     const subject = fixture({ changeBeforeWrite });
     assert.equal((await subject.post("Unauthorized overwrite")).status, 409);
     assert.notEqual(subject.state.reply, "Unauthorized overwrite");
+    assert.deepEqual(subject.state.notices, []);
   }
 });
 
@@ -197,4 +209,32 @@ test("active owner reply succeeds without a nested User lookup", async () => {
   assert.equal(subject.state.sellerOwnerCalls, 1);
   assert.equal(subject.state.sellerOwnerReviewReplyCalls, 1);
   assert.equal(subject.state.reply, "Thanks for your review");
+});
+
+test("only the successful reply notifies its reviewer, using the exact private review destination", async () => {
+  const subject = fixture({ reviewerId: "buyer-2", unavailableNotice: true });
+  const reply = "A personal detail that should stay out of the bell";
+  assert.equal((await subject.post(reply)).status, 200);
+  assert.equal((await subject.post()).status, 409);
+  assert.equal(subject.state.notices.length, 1);
+  const { saved, ...notice } = subject.state.notices[0];
+  assert.equal(saved, reply);
+  assert.deepEqual(notice, {
+    userId: "buyer-2", type: "REVIEW_REPLY",
+    title: "A maker replied to your review",
+    body: "Open My Reviews to read their reply.",
+    link: "/account/reviews?review=review", dedupScope: "review",
+    relatedUserId: "owner", sourceType: "review", sourceId: "review",
+  });
+});
+
+test("a reply cannot raise a self-notice and refused replies raise none", async () => {
+  for (const options of [
+    { reviewerId: "owner" }, { foreignOwner: true }, { missingReview: true },
+    { inactiveSeller: true }, { reply: "Existing" }, { signedOut: true },
+  ]) {
+    const subject = fixture(options);
+    await subject.post();
+    assert.deepEqual(subject.state.notices, []);
+  }
 });

@@ -18,10 +18,11 @@ import { HELD } from "../scripts/pending-order-case-ledger.mjs";
 import { recipientSources } from "../scripts/message-recipient-stage.mjs";
 import { checksum, checkedPrefix, manifest, successor } from "../scripts/review-reply-posture.mjs";
 import { replySources, replyStage } from "../scripts/review-reply-stage.mjs";
+import { noticeMigration, reviewedPreferenceSources } from "./helpers/reviewed-shipping-sources.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
-const actual = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const actual = reviewedPreferenceSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
 const expected = new Map(actual.slice(0,-1).map((m) => [m.name, m.checksum]));
 const all = new Map(actual.map((m) => [m.name, m.checksum]));
 test("only the sealed 1150 review preference can follow the recipient correction", () => {
@@ -47,6 +48,8 @@ test("hold exactly the three historical sources and restore all 481 after stagin
   const held = join(temp, "review-reply");
   mkdirSync(temp);
   cpSync(migrationRoot, source, { recursive: true });
+  assert.throws(() => replySources(root));
+  renameSync(join(source, noticeMigration), join(trial, noticeMigration));
   assert.deepEqual(replySources(root), all);
   const stage = (command) => replyStage(command, root, temp);
   const visible = () =>

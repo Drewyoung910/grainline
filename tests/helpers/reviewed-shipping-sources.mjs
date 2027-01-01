@@ -32,8 +32,19 @@ export const mailMigration = "20261231114500_correct_direct_message_email_recipi
 
 export const preferenceMigration = "20261231115000_prepare_review_reply_preferences";
 
+export const noticeMigration = "20261231115100_enable_review_reply_notice";
+
 // Validate the entire current checkout before exposing any historical prefix.
-export function reviewedMailSources(files) {
+export function reviewedPreferenceSources(sources) {
+  assert.equal(sources.length, 482);
+  const notice = sources.at(-1);
+  assert.equal(notice.name, noticeMigration);
+  assert.equal(notice.checksum, "d66d601bd17c814436a1c9a4fe84e2a1fa039ab89370a55d1b1af053efa2afc2");
+  assert.equal(sha256(notice.sql), notice.checksum);
+  const full = sources.map(m => `${m.name} ${m.checksum}\n`).join("");
+  assert.equal(sha256(full), "29cf88f4f2f4511dac8c4bf2b9dc1b84b8d876e2b8cc8c5b7bb2836a038bf82e");
+
+  const files = sources.slice(0, -1);
   assert.equal(files.length, 481);
   const preference = files.at(-1);
   assert.equal(preference.name, preferenceMigration);
@@ -58,7 +69,11 @@ export function reviewedMailSources(files) {
   const manifest = current.map(m => `${m.name} ${m.checksum}\n`).join("");
   assert.equal(sha256(manifest), "a6c247a632909cc40b3f702cbeffb3b1c6e89a6358d6ca5b913efbbe8b716fc0");
   for (const { sql, checksum } of current) assert.equal(sha256(sql), checksum);
-  return all;
+  return files;
+}
+
+export function reviewedMailSources(sources) {
+  return reviewedPreferenceSources(sources).slice(0, -1);
 }
 
 export function reviewedFeaturedSources(files) {
@@ -73,7 +88,7 @@ export function reviewedShippingSources(all) {
 
 export function reviewedSuccessors(migrationRoot) {
   reviewedShippingSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
-  return [...shippingMigrations, featuredMigration, mailMigration, preferenceMigration];
+  return [...shippingMigrations, featuredMigration, mailMigration, preferenceMigration, noticeMigration];
 }
 
 export function isolateShippingFixtures(root) {
