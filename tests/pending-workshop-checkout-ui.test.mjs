@@ -1491,6 +1491,20 @@ test("cart Back retires the active form before a late completion can advance to 
   assert.deepEqual(f.paths, ["/checkout/success?session_id=cs_a&session_ids=cs_a"]);
 });
 
+test("returning to shipping rereads the cart after this buyer's hold is released", async t => {
+  // The cart was first read while the buyer's own checkout held the last piece.
+  let held = true;
+  const f = await cartPayment(t, ["a"], [], null, rows => rows.map(row => ({ ...row, stockExceeded: held })));
+  const closing = f.button("Back to shipping").onClick();
+  held = false;
+  f.pending.resolve(response({ results: [{ sessionId: "cs_a", status: "restored" }] }));
+  await closing;
+  await flush();
+  f.view().find(n => n.type === "rate-picker").props.onSelect({ objectId: "pickup", token: "pickup", amountCents: 0 });
+  const proceed = f.view().find(n => n.props.onClick?.name === "handleProceedToPayment");
+  assert.ok(!proceed.props.disabled);
+});
+
 for (const outcome of ["restored", "processing", "retry"]) {
   test(`cart completion after ${outcome} cannot replace rollback recovery`, async t => {
     const f = await cartPayment(t, ["a"]);
@@ -2425,7 +2439,14 @@ for (const [code, lookup, refusal] of [
     if (refusal) {
       assert.equal(review, undefined);
       assert.equal(get("payment-panel"), undefined);
-      assert.ok(view().some(n => n.props.role === "alert" && n.props.children === refusal.error));
+      const reason = () => view().some(n => n.props.role === "alert" && n.props.children === refusal.error);
+      assert.ok(reason());
+      // The rate list reloads by itself after a refusal. That must not hide why
+      // checkout failed; trying again or changing the address does.
+      get("rates").onSelect(null);
+      assert.ok(reason(), "an automatic rate reload keeps the reason on screen");
+      get("rates").onSelect({ objectId: "pickup", amountCents: 0 });
+      assert.ok(reason(), "a replacement rate keeps the reason on screen");
       assert.equal(view().some(n => n.props.children === "Price changed" || n.props.children === "Listing changed"), false);
       view().find(n => n.props["aria-label"] === "Close").props.onClick();
       view();

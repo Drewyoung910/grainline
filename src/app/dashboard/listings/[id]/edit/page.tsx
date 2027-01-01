@@ -1,4 +1,5 @@
 // src/app/dashboard/listings/[id]/edit/page.tsx
+import { keepSavedOptionIds } from "@/lib/savedOptionIds";
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
@@ -437,14 +438,14 @@ async function saveListing(listingId: string, stockContext: EditContext, formDat
           originalUrl: photo.originalUrl ?? photo.url,
           altText: photo.altText,
         })),
-        variantGroups: variantGroups.map((group) => ({
+        variantGroups: keepSavedOptionIds(variantGroups.map((group) => ({
           name: group.name,
           options: group.options.filter((option) => option.label).map((option) => ({
             label: option.label,
             priceAdjustCents: option.priceAdjustCents,
             inStock: option.inStock,
           })),
-        })),
+        })), listing.variantGroups),
       });
       if (!updated.applied) {
         throw new StockMutationConflict(

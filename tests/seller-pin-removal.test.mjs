@@ -55,6 +55,7 @@ function pickup(defaults) {
     assert.equal(parsed.ok, true);
     return {
       setPublic: checked => section.find(n => n.props.name === "publicMapOptIn").props.onChange({ target: { checked } }),
+      publicBox: section.find(n => n.props.name === "publicMapOptIn").props,
       publicDisabled: section.find(n => n.props.name === "publicMapOptIn").props.disabled,
       changeRadius: value => picker.find(n => n.props.type === "range").props.onChange({ target: { value } }),
       edited, parsed: parsed.value, fields: form, search, select: props.onSelect,
@@ -174,4 +175,36 @@ test("changing the radius deliberately still uses whole miles and requires a new
   assert.equal(render().publicDisabled, false);
   assert.equal(render().parsed.publicMapOptIn, false);
   assert.equal(render().parsed.publicMapExactConsent, false);
+});
+
+// A finished form action resets the form to each field's default. Any field
+// React controls must keep that default on its current value, or the next save
+// quietly sends the value from when the page opened.
+test("a map choice survives the form reset after a save", () => {
+  for (const opted of [true, false]) {
+    const render = pickup({ defaultLat: 30, defaultLng: -97, defaultPublicMapOptIn: opted });
+    render().setPublic(!opted);
+    const box = { defaultChecked: opted };
+    render().publicBox.ref(box);
+    assert.equal(box.defaultChecked, !opted);
+  }
+});
+
+test("the ship-from State survives the form reset after a save", () => {
+  const state = [];
+  let cursor;
+  const react = { useState(initial) {
+    const i = cursor++;
+    if (!(i in state)) state[i] = initial;
+    return [state[i], value => { state[i] = value; }];
+  } };
+  const Fields = loadWithStubs("src/components/SellerShipFromAddressFields.tsx", {
+    react, "@/lib/usStates": { US_STATES: [{ code: "OK", name: "Oklahoma" }, { code: "TX", name: "Texas" }], normalizeUsState: value => value },
+  }).default;
+  const list = () => { cursor = 0; return nodes(Fields({ defaults: { shipFromState: "TX" } })).find(n => n.props.name === "shipFromState").props; };
+  const options = ["", "OK", "TX"].map(value => ({ value, defaultSelected: false }));
+  const reset = () => { list().ref({ options }); return options.filter(o => o.defaultSelected).map(o => o.value); };
+  assert.deepEqual(reset(), ["TX"]);
+  list().onChange({ target: { value: "OK" } });
+  assert.deepEqual(reset(), ["OK"]);
 });

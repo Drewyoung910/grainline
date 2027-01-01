@@ -1042,3 +1042,14 @@ for (const mobile of [false, true]) {
     assert.equal(f.positionRequests.length, 0);
   });
 }
+
+test("phone filters without a search leave the sort alone, so a later search shows best matches", t => {
+  const f = fixture(t, { mobile: true });
+  f.click("Filters");
+  f.submitMobile("20");
+  assert.equal(params(f.navigations.at(-1)[0]).has("sort"), false);
+  f.route("sort=newest");
+  f.click("Filters");
+  f.submitMobile("20");
+  assert.equal(params(f.navigations.at(-1)[0]).get("sort"), "newest");
+});

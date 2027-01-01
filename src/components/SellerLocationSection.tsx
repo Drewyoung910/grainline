@@ -109,6 +109,9 @@ export default function SellerLocationSection({
           id="publicMapOptIn"
           name="publicMapOptIn"
           type="checkbox"
+          // A completed form action resets checkboxes. Without this, a pin the
+          // maker turned off comes back on with the next save.
+          ref={(box) => { if (box) box.defaultChecked = mapOptIn; }}
           checked={mapOptIn}
           onChange={(event) => {
             const checked = event.target.checked;
@@ -140,6 +143,7 @@ export default function SellerLocationSection({
             id="publicMapExactConsent"
             name="publicMapExactConsent"
             type="checkbox"
+            ref={(box) => { if (box) box.defaultChecked = exactConsent; }}
             checked={exactConsent}
             onChange={(event) => {
               const checked = event.target.checked;

@@ -13,6 +13,7 @@ import * as listingPackageInput from "../src/lib/listingPackageInput.ts";
 import * as listingInput from "../src/lib/listingFormInput.ts";
 import * as stockMutation from "../src/lib/listingStockMutation.ts";
 import * as listingVariants from "../src/lib/listingVariants.ts";
+import * as savedOptionIds from "../src/lib/savedOptionIds.ts";
 import * as variantState from "../src/lib/variantEditorState.ts";
 import { planPhotoAltTextBackfill } from "../src/lib/photoAltTextBackfillState.ts";
 import * as queryParams from "../src/lib/queryParams.ts";
@@ -158,6 +159,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     },
     "@/lib/formJson": formJson,
     "@/lib/listingEditState": editState,
+    "@/lib/savedOptionIds": savedOptionIds,
     "@/lib/listingFulfillmentDays": fulfillmentDays,
     "@/lib/listingPrice": listingPrice,
     "@/lib/listingMaterials": listingMaterials,
@@ -346,6 +348,7 @@ async function loadCreateAction(kind, postSave = null, copy = null, listingOwner
       findLatestActorCustomOrderRequest: () => null,
     },
     "@/lib/listingEditState": editState,
+    "@/lib/savedOptionIds": savedOptionIds,
     "@/components/CharCounter": loadWithStubs("src/components/CharCounter.tsx"),
     "@/lib/listingOwnerAccess": {
       listingOwnerRecentPackageSizes,
@@ -1212,8 +1215,39 @@ test("clearing a saved option name cannot silently remove it on edit", async () 
   field(node => node.props?.title === "Remove option").onClick({ detail: 1 });
   await assert.rejects(submit(), /edit\?saved=1/);
   assert.deepEqual(contentUpdates[0].variantGroups, [{
-    name: "Wood", options: [{ label: "Ash", priceAdjustCents: 250, inStock: false }],
+    id: "wood", name: "Wood", options: [{ id: "ash", label: "Ash", priceAdjustCents: 250, inStock: false }],
   }]);
+});
+
+test("saving a listing keeps the option ids buyers already have in their carts", async () => {
+  const saved = [{ id: "size", name: "Size", sortOrder: 0, options: [
+    { id: "large", label: "Large", sortOrder: 0, inStock: true, priceAdjustCents: 5000 },
+    { id: "small", label: "Small", sortOrder: 1, inStock: true, priceAdjustCents: 0 },
+  ] }];
+  const { action, contentUpdates } = await loadEditAction({ listing: { ...draft, variantGroups: saved } });
+  const submit = groups => action(null, formWith({ ...inStockForm, title: "Walnut table",
+    variantGroupsJson: JSON.stringify(variantState.serializeVariantGroups(groups, "IN_STOCK")) }));
+  const option = (label, priceAdjustCents = 0) => ({ label, priceAdjustCents, inStock: true });
+  await assert.rejects(submit([{ name: "Size", options: [option("Large", 5000), option("Small")] }]), /saved=1/);
+  const [same] = contentUpdates.at(-1).variantGroups;
+  assert.equal(same.id, "size");
+  assert.deepEqual(same.options.map(o => o.id), ["large", "small"]);
+});
+
+test("option ids follow the name, never the position, and are used once", () => {
+  const { keepSavedOptionIds } = savedOptionIds;
+  const saved = [
+    { id: "size", name: "Size", options: [{ id: "large", label: "Large" }, { id: "small", label: "Small" }] },
+    { id: "wood", name: "Wood", options: [{ id: "oak", label: "Oak" }] },
+  ];
+  const ids = groups => keepSavedOptionIds(groups, saved).map(g => [g.id, g.options.map(o => o.id)]);
+  const group = (name, ...labels) => ({ name, options: labels.map(label => ({ label })) });
+  assert.deepEqual(ids([group("Wood", "Oak"), group("Size", "Small", "Large")]), [["wood", ["oak"]], ["size", ["small", "large"]]]);
+  // A renamed option is a different choice. A buyer must not silently get it.
+  assert.deepEqual(ids([group("Size", "Huge", "Small")]), [["size", [undefined, "small"]]]);
+  assert.deepEqual(ids([group("Length", "Large")]), [[undefined, [undefined]]]);
+  assert.deepEqual(ids([group("Size", "Large", "Large"), group("Size", "Large")]),
+    [["size", ["large", undefined]], [undefined, [undefined]]]);
 });
 
 test("unnamed options with a price or stock edit must be completed before listing creation", async () => {

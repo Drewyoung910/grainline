@@ -55,7 +55,7 @@ test("listing edit content update is owner-, version-, and state-bound", async (
   assert.doesNotMatch(editPage, /tx\.listingVariantGroup\.(?:create|delete|update)/u);
   assert.doesNotMatch(editPage, /tx\.photo\.(?:create|delete|update)/u);
   assert.match(editPage, /photos: photoManifest\.photos\.map/u);
-  assert.match(editPage, /variantGroups: variantGroups\.map/u);
+  assert.match(editPage, /variantGroups: keepSavedOptionIds\(variantGroups\.map/u);
 
   assert.match(
     provision,

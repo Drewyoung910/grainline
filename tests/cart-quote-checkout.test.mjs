@@ -178,6 +178,27 @@ test("shipping checks all options against the same stock before the private read
   }
 });
 
+test("a buyer whose own checkout holds the last piece is offered that checkout, not told it is out of stock", async () => {
+  for (const stockQuantity of [0, 1]) {
+    for (const [state, expected] of [["ready", /held by a checkout you already started/], ["preparing", /didn't start/]]) {
+      const f = checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", {
+        listingOverrides: { stockQuantity },
+        existingLock: { state, payloadHash: "other", sessionId: "cs_prior", clientSecret: "cs_prior_secret_mock" },
+      });
+      const reply = await f.post();
+      const data = await reply.json();
+      assert.equal(reply.status, 409, `${state} with ${stockQuantity} left`);
+      assert.match(data.error, expected);
+      assert.equal(data.code, state === "ready" ? "CHECKOUT_HELD" : undefined);
+      assert.equal(f.state.reservations + f.state.createCalls, 0);
+    }
+  }
+  const gone = checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", { listingOverrides: { stockQuantity: 0 } });
+  const reply = await gone.post();
+  assert.equal(reply.status, 400);
+  assert.match((await reply.json()).error, /out of stock/);
+});
+
 test("seller checkout refuses shared overstock before the private read or payment preparation", async () => {
   const f = checkout([line("oak", 2), line("maple", 2)]);
   const [rate] = (await quote(["oak", "maple"].map(option => line(option, 2, { stockQuantity: 4 })))).rates;
@@ -185,7 +206,8 @@ test("seller checkout refuses shared overstock before the private read or paymen
   assert.match((await response.json()).error, /3 available across/i);
   assert.equal(response.status, 400);
   assert.equal(f.state.sellerReads ?? 0, 0);
-  assert.equal(f.state.lockReads, 0);
+  // Only looks for this buyer's own open checkout.
+  assert.equal(f.state.lockReads, 1);
   assert.equal(f.state.reservations + f.state.createCalls, 0);
 });
 
