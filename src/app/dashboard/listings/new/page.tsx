@@ -17,6 +17,7 @@ import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import CharCounter, { InputCharCounter } from "@/components/CharCounter";
 import TagsInput from "@/components/TagsInput";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
+import ReusePackageSize from "@/components/ReusePackageSize";
 import ListingPackageFields from "@/components/ListingPackageFields";
 import { Suspense } from "react";
 import ListingDeliveryHint from "@/components/ListingDeliveryHint";
@@ -47,7 +48,7 @@ import { backfillEmptyAltTexts } from "@/lib/photoAltTextBackfill";
 import { syncGuildMemberListingThreshold } from "@/lib/guildListingThreshold";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
-import { parseListingPackageInput } from "@/lib/listingPackageInput";
+import { parseListingPackageInput, savedPackageSize } from "@/lib/listingPackageInput";
 import {
   sellerOwnerListingMetroSource,
   sellerOwnerListingReview,
@@ -427,7 +428,7 @@ async function createListing(displayedSellerId: string, _prevState: unknown, for
 async function newListingContext(userId: string, params: Record<string, string | string[]>) {
   const { copyText, fromShop } = params;
   if (copyText === undefined && fromShop === undefined) {
-    return { seller: (await ensureSeller()).seller, text: null };
+    return { seller: (await ensureSeller()).seller, text: null, size: null };
   }
 
   // A stale copy link must never create a shop for another signed-in account.
@@ -438,7 +439,7 @@ async function newListingContext(userId: string, params: Record<string, string |
   if (!source || source.id !== copyText || source.sellerId !== seller.id) notFound();
   const text = savedListingText(source);
   if (!text) notFound();
-  return { seller, text };
+  return { seller, text, size: savedPackageSize(source) };
 }
 
 export default async function NewListingPage({
@@ -453,7 +454,7 @@ export default async function NewListingPage({
     redirect("/sign-in?redirect_url=/dashboard/listings/new");
   }
 
-  const { seller, text } = await newListingContext(userId, sp);
+  const { seller, text, size } = await newListingContext(userId, sp);
   const chargesEnabled = seller.chargesEnabled;
   const vacationMode = seller.vacationMode;
   const publishBlockedMessage = !chargesEnabled
@@ -586,6 +587,7 @@ export default async function NewListingPage({
 
         <ListingTypeVariantSection />
 
+        {size && <ReusePackageSize key={JSON.stringify(size)} viewerId={userId} size={size} />}
         <ListingPackageFields />
         <Suspense fallback={null}>
           <ListingDeliveryHint sellerId={seller.id} userId={seller.userId} />

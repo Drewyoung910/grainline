@@ -1032,6 +1032,50 @@ test("repeated thread parameters use only the first listing and inbox", async ()
   assert.equal((await f.archiveAction(null, new FormData())).href, "/messages?workspace=account&tab=archived");
 });
 
+function inboxSearch(props) {
+  const Controls = loadWithStubs(source("src/components/MessageInboxControls.tsx"), {
+    "react/jsx-runtime": jsx, "next/link": { default: "link" },
+    "@/components/SegmentedControl": { default: "tabs" },
+  }).default;
+  const tree = nodes(Controls({ tab: "unread", query: "", unreadTotal: 1, awaitingReplyTotal: 0, ...props }));
+  return {
+    field: tree.find(n => n.props?.name === "q").props,
+    clear: tree.find(n => n.props?.["aria-label"] === "Clear message search"),
+    tabs: tree.find(n => n.type === "tabs").props.options,
+  };
+}
+
+test("phone inbox clears an unsent search locally without adding it to tab links", () => {
+  const { field, clear, tabs } = inboxSearch({ workspace: "workshop" });
+  const input = { value: "oak & iron", focus() { this.focused = true; } };
+  assert.equal(field.defaultValue, "");
+  assert.equal(clear?.type, "button");
+  assert.equal(clear.props.type, "button");
+  assert.match(field.className, /\bpeer\b/);
+  assert.match(clear.props.className, /peer-placeholder-shown:hidden/);
+  clear.props.onClick({ currentTarget: { form: { querySelector(selector) {
+    assert.equal(selector, 'input[name="q"]');
+    return input;
+  } } } });
+  assert.equal(input.value, "");
+  assert.equal(input.focused, true);
+  assert.equal(tabs.find(tab => tab.value === "sent").href, "/messages?workspace=workshop&tab=sent");
+});
+
+test("rail Clear keeps its existing query callback and returns focus to its own search", () => {
+  const changes = [];
+  const { clear } = inboxSearch({ compact: true, query: "maple", onQueryChange: value => changes.push(value) });
+  clear.props.onClick({ currentTarget: { form: { querySelector: () => ({ focus: () => changes.push("focused") }) } } });
+  assert.deepEqual(changes, ["", "focused"]);
+});
+
+test("phone inbox still clears a committed search by link and keeps the workspace and tab", () => {
+  const { clear, tabs } = inboxSearch({ query: "oak & iron", workspace: "account" });
+  assert.equal(clear.type, "link");
+  assert.equal(clear.props.href, "/messages?workspace=account&tab=unread");
+  assert.equal(tabs.find(tab => tab.value === "sent").href, "/messages?workspace=account&tab=sent&q=oak+%26+iron");
+});
+
 test("mobile inbox keeps the first cursor, search and workspace even on an empty filtered page", async () => {
   const reads = [];
   const Page = loadWithStubs(source("src/app/messages/page.tsx"), {

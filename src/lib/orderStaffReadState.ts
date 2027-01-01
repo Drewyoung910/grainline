@@ -199,6 +199,7 @@ export type StaffOrderDetailItem = Readonly<{
   priceCents: number;
   quantity: number;
   currentListingType: "MADE_TO_ORDER" | "IN_STOCK" | null;
+  savedListingType: HistoricalOrderItemSnapshot["listingType"];
   listingActive: boolean;
   snapshot: HistoricalOrderItemSnapshot;
   selectedVariants: SelectedVariantSnapshot[] | null;
@@ -211,6 +212,8 @@ function detailItems(value: unknown): StaffOrderDetailItem[] {
   return value.map((candidate) => {
     if (!isRecord(candidate)) throw new TypeError("Staff Order detail item is invalid");
     const priceCents = integer(candidate.priceCents, "detail item price", 0, MAX_CENTS);
+    // Keep the purchase type even when a missing display field forces the snapshot fallback.
+    const savedType = isRecord(candidate.listingSnapshot) ? candidate.listingSnapshot.listingType : null;
     const currentListingType = optionalText(candidate.currentListingType, "current listing type", 32);
     if (currentListingType != null && !LISTING_TYPES.has(currentListingType)) {
       throw new TypeError("Staff Order current listing type is invalid");
@@ -221,6 +224,7 @@ function detailItems(value: unknown): StaffOrderDetailItem[] {
       priceCents,
       quantity: integer(candidate.quantity, "detail item quantity", 1, 10_000),
       currentListingType: currentListingType as StaffOrderDetailItem["currentListingType"],
+      savedListingType: savedType === "MADE_TO_ORDER" || savedType === "IN_STOCK" ? savedType : null,
       listingActive: boolean(candidate.listingActive, "detail listing visibility"),
       snapshot: readHistoricalOrderItemSnapshot(candidate.listingSnapshot, priceCents),
       selectedVariants: selectedVariants(candidate.selectedVariants),

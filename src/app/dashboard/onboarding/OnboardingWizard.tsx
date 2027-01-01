@@ -629,11 +629,12 @@ export default function OnboardingWizard({
                       ? <>
                           For live rates, {needsLiveRateOrigin && "complete your ship-from address and "}
                           check the packed weight and dimensions on each listing.
-                          {!hasListing && " You can set package defaults in Shop settings."}
                         </>
                       : "You can change shipping and pickup in Shop settings."
-                    : "Choose a flat rate or local pickup. For live rates, add a ship-from address and the packed weight and dimensions in shop settings or on each piece."}
-                  {reviewPackages && hasListing && ` ${packageGuidance}`}
+                    : "Choose a flat rate or local pickup. For live rates, add a ship-from address in Shop settings and check the packed weight and dimensions on each listing."}
+                  {(!deliveryReady || reviewPackages) && (hasListing
+                    ? ` ${packageGuidance}`
+                    : " You can set package defaults in Shop settings.")}
                 </p>
               </div>
 

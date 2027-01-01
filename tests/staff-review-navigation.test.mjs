@@ -9,6 +9,7 @@ import * as caseLabels from "../src/lib/caseLabels.ts";
 import * as navigation from "../src/lib/staffReviewNavigation.ts";
 import * as money from "../src/lib/money.ts";
 import * as queryParams from "../src/lib/queryParams.ts";
+import * as refundRoute from "../src/lib/refundRouteState.ts";
 import * as totals from "../src/lib/orderTotals.ts";
 
 const link = {
@@ -37,6 +38,7 @@ async function render(page, search, { visibleCase = record, detailOrder = order,
     "@/lib/queryParams": queryParams,
     "@/lib/money": money,
     "@/lib/orderTotals": totals,
+    "@/lib/refundRouteState": refundRoute,
     "@/lib/adminPageAccess": { requireAdminPageAccess: async () => staff },
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/caseStaffQueueAuthority": { getStaffCaseQueue: async () => ({
@@ -246,4 +248,73 @@ test("saved refund guidance stays with the current staff decision and a recorded
     const { html } = await render("cases/[id]", query, { detailOrder: paid, ...options });
     assert.doesNotMatch(html, /refund reference is already on file|opens in a new tab|re_prior/);
   }
+});
+
+test("a new partial Case request never offers made-to-order purchases as stock", async () => {
+  const line = (id, savedListingType, quantity, currentListingType = "IN_STOCK") => ({
+    listingId: id, currentListingType, quantity, savedListingType, snapshot: { title: id },
+  });
+  const items = [
+    line("custom", "MADE_TO_ORDER", 1),
+    line("tray", "IN_STOCK", 2),
+    line("mixed", "IN_STOCK", 2),
+    line("tray", "IN_STOCK", 3),
+    line("mixed", "MADE_TO_ORDER", 1),
+    line("now-custom", "IN_STOCK", 1, "MADE_TO_ORDER"),
+  ];
+  for (const entry of [items, items.toReversed()]) {
+    const detailOrder = { ...order, items: entry };
+    const { html, panel } = await render("cases/[id]", {}, { detailOrder });
+    assert.equal(panel.canRestoreStock, true);
+    assert.deepEqual(panel.restorableItems, [{ listingId: "tray", title: "tray", quantity: 5 }]);
+    assert.equal(panel.orderTotalCents, order.chargedTotalCents);
+    assert.match(html, /made to order/i);
+    assert.match(html, /check inventory with the maker/i);
+  }
+});
+
+test("a saved refund can still retry its original quantities after a type change", async () => {
+  const items = [{ listingId: "cup", quantity: 2, savedListingType: "MADE_TO_ORDER",
+    currentListingType: "IN_STOCK", snapshot: { title: "Cup" } }];
+  for (const state of [
+    { sellerRefundState: "PROCESSING", refundClaimState: "PENDING" },
+    { sellerRefundState: "AMBIGUOUS", refundClaimState: "AMBIGUOUS" },
+    { sellerRefundState: "RECORDED", sellerRefundId: "re_existing" },
+    { sellerRefundState: "NONE", refundClaimState: "PENDING" },
+  ]) {
+    const detailOrder = { ...order, ...state, items };
+    const { panel, html } = await render("cases/[id]", {}, { detailOrder });
+    assert.equal(panel.canRestoreStock, true);
+    assert.deepEqual(panel.restorableItems, [{ listingId: "cup", title: "Cup", quantity: 2 }]);
+    assert.doesNotMatch(html, /made to order/i);
+  }
+});
+
+test("the partial refund warning stays off fulfilled, historical and closed decisions", async () => {
+  const items = [{ listingId: "cup", quantity: 2, savedListingType: "MADE_TO_ORDER",
+    currentListingType: "IN_STOCK", snapshot: { title: "Cup" } }];
+  for (const fulfillmentStatus of ["DELIVERED", "SHIPPED", "PICKED_UP"]) {
+    const detailOrder = { ...order, items, fulfillmentStatus };
+    const { panel, html } = await render("cases/[id]", {}, { detailOrder });
+    assert.equal(panel.canRestoreStock, false);
+    assert.doesNotMatch(html, /made to order/i);
+  }
+  for (const [params, options] of [
+    [{ caseBefore: "older" }, {}],
+    [{}, { visibleCase: { ...record, status: "RESOLVED" } }],
+    [{}, { staff: null }],
+  ]) {
+    const { html, panel } = await render("cases/[id]", params, { ...options, detailOrder: { ...order, items } });
+    assert.equal(panel, undefined);
+    assert.doesNotMatch(html, /made to order/i);
+  }
+});
+
+test("keep the manual check for older purchases without a saved type", async () => {
+  const items = [{ listingId: "cup", quantity: 1, savedListingType: null,
+    currentListingType: "IN_STOCK", snapshot: { title: "Cup" } }];
+  const { panel, html } = await render("cases/[id]", {}, { detailOrder: { ...order, items } });
+  assert.equal(panel.canRestoreStock, true);
+  assert.deepEqual(panel.restorableItems, [{ listingId: "cup", title: "Cup", quantity: 1 }]);
+  assert.doesNotMatch(html, /made to order/i);
 });

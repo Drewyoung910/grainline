@@ -42,6 +42,8 @@ export default async function AdminUsersPage({
 
   const users = await userStaffDirectoryPage(staffClient, { actorId: staff.id, query: q, page });
 
+  const showBanHelp = users.some((user) => !user.banned && user.role !== "ADMIN");
+
   function pageHref(nextPage: number) {
     const params = new URLSearchParams();
     if (q) params.set("q", q);
@@ -115,8 +117,14 @@ export default async function AdminUsersPage({
       </form>
 
       {/* Users table */}
+      {showBanHelp && (
+        <p id="ban-status-help" className="text-sm text-neutral-600">
+          “No ban” doesn’t confirm sign-in access. If an unban showed an error or the person still
+          can’t sign in, ask support to check the account. Don’t ban the person again to retry.
+        </p>
+      )}
       <div className="relative overflow-x-auto rounded-xl border border-neutral-200 bg-white">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm" aria-describedby={showBanHelp ? "ban-status-help" : undefined}>
           <caption className="sr-only">Admin user management list</caption>
           <thead className="border-b border-neutral-200 bg-neutral-50">
             <tr>
@@ -199,7 +207,7 @@ export default async function AdminUsersPage({
                         )}
                       </div>
                     ) : (
-                      <span className="text-xs text-green-700 font-medium">Active</span>
+                      <span className="text-xs text-neutral-700 font-medium">No ban</span>
                     )}
                   </td>
                   <td className={`sticky right-0 space-y-1 px-4 py-3 shadow-[-1px_0_0_#e5e5e5] ${
@@ -213,6 +221,7 @@ export default async function AdminUsersPage({
                       <>
                         {u.role !== "ADMIN" && (
                           <BanUserButton
+                            bannedAtMs={u.bannedAt?.getTime() ?? null}
                             userId={u.id}
                             isBanned={u.banned}
                             userName={u.name ?? u.email}

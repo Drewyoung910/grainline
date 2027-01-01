@@ -26,7 +26,7 @@ function text(tree) {
 
 // Actual component/effect handlers with explicit DOM, geolocation, form-data
 // and navigation ports. No browser permission or external request is used.
-function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = {}) {
+function fixture(t, { mobile = false, query = "", mount, areaName, cityHint, sharedQuery } = {}) {
   const originals = Object.fromEntries(["window", "document", "navigator", "FormData"]
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   t.after(() => {
@@ -53,7 +53,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = 
   let cursor = 0, dirty = false, tree, searchParams = new URLSearchParams(query);
   const owner = pendingQueries.createBrowsePendingQuery(query);
   const pendingParamsRef = { current: query };
-  const queryContext = {
+  const queryContext = sharedQuery ?? {
     get query() { return pendingParamsRef.current; }, pendingParamsRef,
     resetFilterDraftsRef: { current: null },
     navigateQuery(next, options) { pendingParamsRef.current = owner.request(next); dirty = true; navigations.push([pendingQueries.browseQueryHref(next), options]); },
@@ -146,7 +146,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = 
   }
   render();
   return {
-    click, navigations, positionRequests, scrolls, render,
+    click, navigations, positionRequests, scrolls, render, queryContext,
     escape() { onEscape(); render(); },
     all: () => nodes(tree),
     input: name => nodes(tree).find(node => node.type === "input" && node.props.name === name),
@@ -183,6 +183,79 @@ function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = 
 }
 
 function params(href) { return new URL(href, "https://fixture.invalid").searchParams; }
+
+test("desktop category Escape never takes focus back from a later Tab", t => {
+  const f = fixture(t);
+  let keydown, finish;
+  document.addEventListener = (type, handler) => { if (type === "keydown") keydown = handler; };
+  window.setTimeout = callback => { finish = callback; return 1; };
+  f.click("All categories");
+  const trigger = f.all().find(n => n.props?.["aria-controls"] === "fixture-category-options");
+  const target = { focus() { document.activeElement = target; } };
+  trigger.props.ref.current = target;
+  keydown({ key: "Escape" });
+  f.render();
+  const returned = document.activeElement === target;
+  const closing = f.all().find(n => n.props?.id === "fixture-category-options");
+  const next = f.input("min");
+  document.activeElement = next;
+  finish();
+  f.render();
+  assert.equal(document.activeElement, next);
+  assert.equal(returned, true);
+  assert.equal(closing.props.inert, true);
+  assert.ok(!f.all().some(n => n.props?.id === "fixture-category-options"));
+  assert.deepEqual(f.navigations, []);
+});
+
+test("desktop category can reopen while its blur animation is ending", t => {
+  const f = fixture(t);
+  let pending = false;
+  window.setTimeout = () => { pending = true; return 1; };
+  window.clearTimeout = () => { pending = false; };
+  f.click("All categories");
+  const menu = f.all().find(n => n.props?.onBlur && n.type === "div");
+  menu.props.onBlur({ currentTarget: { contains: () => false }, relatedTarget: f.input("min") });
+  f.render();
+  assert.equal(pending, true);
+  f.click("All categories");
+  assert.equal(pending, false);
+  assert.equal(f.all().find(n => n.props?.id === "fixture-category-options").props.inert, false);
+  assert.deepEqual(f.navigations, []);
+});
+
+test("desktop category choices leave modified or prevented clicks alone", t => {
+  const f = fixture(t, { query: "q=desk" });
+  f.click("All categories");
+  const trigger = f.all().find(n => n.props?.["aria-controls"] === "fixture-category-options");
+  let focused = 0;
+  trigger.props.ref.current = { focus() { focused++; } };
+  for (const extras of [{ metaKey: true }, { ctrlKey: true }, { defaultPrevented: true }]) {
+    f.click("Gifts", extras);
+    assert.ok(f.all().some(n => n.props?.id === "fixture-category-options"));
+    assert.equal(focused, 0);
+    assert.deepEqual(f.navigations, []);
+  }
+});
+
+test("desktop category selection hands focus to its trigger only for keyboard activation", t => {
+  const f = fixture(t, { query: "q=desk" });
+  f.click("All categories");
+  const trigger = f.all().find(n => n.props?.["aria-controls"] === "fixture-category-options");
+  let focused = 0;
+  trigger.props.ref.current = { focus() { focused++; } };
+  f.click("Gifts", { detail: 0 });
+  assert.equal(focused, 1);
+  assert.equal(f.navigations.length, 1);
+  assert.equal(params(f.navigations[0][0]).get("q"), "desk");
+  assert.equal(params(f.navigations[0][0]).get("category"), "STORAGE");
+  assert.ok(!f.all().some(n => n.props?.id === "fixture-category-options"));
+  f.click("Gifts");
+  f.click("All categories", { detail: 1 });
+  assert.equal(focused, 1);
+  assert.equal(f.navigations.length, 2);
+  assert.equal(params(f.navigations[1][0]).has("category"), false);
+});
 
 test("desktop category button names its displayed choice through pending changes", t => {
   const f = fixture(t, { query: "q=desk&category=TOOLS&max=450" });
@@ -564,6 +637,27 @@ test("a matching filter commit keeps a new detection and rapid distance choices"
   assert.deepEqual(Object.fromEntries(applied), { tag: "oak", lat: "40.70", lng: "-74.00", radius: "25" });
   f.removeChip(["lat", "lng", "radius"]);
   assert.ok(f.all().some(node => node.type === "button" && text(node) === "Use my location"));
+});
+
+test("mobile Reset also retires unapplied desktop prices before the next filter choice", async t => {
+  const query = "q=desk&type=IN_STOCK";
+  const sidebar = fixture(t, { query });
+  sidebar.price("min", "$49.99");
+  sidebar.price("max", "$1,250.01");
+  await t.test("both layouts share the same query owner", t => {
+    const phone = fixture(t, { query, mobile: true, sharedQuery: sidebar.queryContext });
+    phone.click("Filters");
+    phone.click("Reset", { metaKey: true });
+    sidebar.render();
+    assert.equal(sidebar.input("min").props.value, "$49.99");
+    assert.deepEqual(sidebar.navigations, []);
+    phone.click("Reset");
+  });
+  sidebar.render();
+  assert.equal(sidebar.input("min").props.value, "");
+  assert.equal(sidebar.input("max").props.value, "");
+  sidebar.click("oak");
+  assert.deepEqual(sidebar.navigations.map(([href]) => href), ["/browse?q=desk", "/browse?q=desk&tag=oak"]);
 });
 
 test("a valid mobile Apply preserves query/view and normalizes the price", t => {

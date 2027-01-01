@@ -59,7 +59,11 @@ function authorityFailureResponse(
   if (sqlState === null) return null;
   if (sqlState === "42501") {
     return privateJson(
-      { error: "Your staff authority changed. Refresh and try again." },
+      {
+        error: stage === "provider"
+          ? "You can’t continue this refund. Ask an administrator to verify the original Case refund."
+          : "Your staff authority changed. Refresh and try again.",
+      },
       { status: HTTP_STATUS.FORBIDDEN },
     );
   }
@@ -310,17 +314,20 @@ export async function POST(
           );
         }
 
-        // A connection or provider read failure does not prove that Stripe
-        // created a refund. Keep the exact claim pending so a later request
-        // inspects Stripe before reusing the claim-bound idempotency key.
+        // Report a refusal from the claim clock or staff authority before
+        // returning the provider retry hint.
+        const refusal = authorityFailureResponse(stripeError, "provider");
         Sentry.captureException(stripeError, {
-          tags: { source: "case_refund_provider_retryable" },
+          tags: { source: refusal ? "case_refund_recovery_authority" : "case_refund_provider_retryable" },
           extra: {
             caseId: prepared.caseId,
             orderId: prepared.orderId,
             resolutionClaimId: prepared.claimId,
           },
         });
+        if (refusal) return refusal;
+
+        // Leave an uncertain outcome pending for inspection before any retry.
         return privateJson(
           {
             error:

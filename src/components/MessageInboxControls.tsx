@@ -130,21 +130,26 @@ export default function MessageInboxControls({
             autoComplete="off"
             maxLength={200}
             placeholder="Search messages"
-            className="min-w-0 flex-1 bg-transparent py-2 pr-2 text-base outline-none focus-visible:shadow-none focus-visible:outline-none lg:text-sm"
+            className="peer min-w-0 flex-1 bg-transparent py-2 pr-2 text-base outline-none focus-visible:shadow-none focus-visible:outline-none lg:text-sm"
           />
-          {query && controlled ? (
+          {controlled || !query ? (
             <button
               type="button"
-              onClick={() => onQueryChange?.("")}
+              onClick={(event) => {
+                const field = event.currentTarget.form?.querySelector<HTMLInputElement>('input[name="q"]');
+                if (controlled) onQueryChange?.("");
+                else if (field) field.value = "";
+                field?.focus();
+              }}
               onPointerUp={(event) => event.currentTarget.blur()}
               aria-label="Clear message search"
-              className="group flex min-h-11 min-w-11 items-center justify-center rounded-full text-neutral-400 transition-colors hover:text-neutral-700 focus-visible:outline-none"
+              className="group flex min-h-11 min-w-11 items-center justify-center rounded-full text-neutral-400 peer-placeholder-shown:hidden transition-colors hover:text-neutral-700 focus-visible:outline-none"
             >
               <span className="flex size-9 items-center justify-center rounded-full transition-colors group-hover:bg-neutral-100 group-active:bg-neutral-200/70 group-focus-visible:bg-neutral-100">
                 <X size={15} />
               </span>
             </button>
-          ) : query ? (
+          ) : (
             <Link
               href={clearHref}
               aria-label="Clear message search"
@@ -154,7 +159,7 @@ export default function MessageInboxControls({
                 <X size={15} />
               </span>
             </Link>
-          ) : null}
+          )}
         </div>
       </form>
     </div>

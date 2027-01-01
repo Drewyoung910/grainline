@@ -1,40 +1,47 @@
 "use client";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
 export function BanUserButton({
   userId,
   isBanned,
+  bannedAtMs,
   userName,
 }: {
   userId: string;
   isBanned: boolean;
+  bannedAtMs?: number | null;
   userName: string;
 }) {
-  // The page's fresh server status wins. Our own result only bridges the
-  // moment between a successful request and the refresh that confirms it.
-  const [pending, setPending] = useState<boolean | null>(null);
-  const [seenIsBanned, setSeenIsBanned] = useState(isBanned);
-  if (seenIsBanned !== isBanned) {
-    setSeenIsBanned(isBanned);
-    setPending(null);
-  }
-  const banned = pending ?? isBanned;
+  // A newer row must not remount this control and release an in-flight request.
+  const busy = useRef(false);
+  const [row, setRow] = useState({ isBanned, bannedAtMs, banned: isBanned });
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const { banned } = row;
+  if (row.isBanned !== isBanned || row.bannedAtMs !== bannedAtMs) {
+    setRow({ isBanned, bannedAtMs, banned: isBanned });
+    // Keep a new draft when the server confirms our optimistic state.
+    if (banned !== isBanned || row.isBanned === isBanned) {
+      setOpen(false);
+      setReason("");
+    }
+  }
   const reasonPanelId = useId();
   const router = useRouter();
   const { toast } = useToast();
 
   async function handleToggle() {
+    if (busy.current) return;
     const trimmedReason = reason.trim();
     if (!trimmedReason) {
       toast(`Add a reason before ${banned ? "unbanning" : "banning"} this user.`, "error");
       return;
     }
 
+    busy.current = true;
     setLoading(true);
     try {
       const res = await fetch(`/api/admin/users/${userId}/ban`, {
@@ -46,7 +53,8 @@ export function BanUserButton({
         // An unban can succeed while the shop stays offline. Staff must see that.
         const data = await res.json().catch(() => null) as { warning?: string } | null;
         if (data?.warning) toast(data.warning, "info");
-        setPending(!banned);
+        // A late success can only bridge the exact state that submitted it.
+        setRow((current) => current === row ? { ...current, banned: !banned } : current);
         setOpen(false);
         setReason("");
         router.refresh();
@@ -57,6 +65,7 @@ export function BanUserButton({
     } catch {
       toast("Network error. Please try again.", "error");
     } finally {
+      busy.current = false;
       setLoading(false);
     }
   }
@@ -96,6 +105,7 @@ export function BanUserButton({
           <textarea
             id={`ban-reason-${userId}`}
             value={reason}
+            disabled={loading}
             onChange={(event) => setReason(event.target.value)}
             maxLength={500}
             rows={3}
