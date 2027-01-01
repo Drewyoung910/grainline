@@ -25,6 +25,7 @@ import { supportExportSources, supportExportStage } from "../scripts/support-exp
 import { noticeSources } from "../scripts/review-notice-stage.mjs";
 import { successor as notice, manifest as noticeManifest } from "../scripts/review-notice-posture.mjs";
 import { successor as prefs } from "../scripts/review-reply-posture.mjs";
+import { staffTicketMigration, reviewedSupportExportSources } from "./helpers/reviewed-shipping-sources.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import { HELD, SHOP_TARGET, TARGET as CASE } from "../scripts/pending-order-case-ledger.mjs";
 import {
@@ -37,7 +38,7 @@ import { successor as featured, manifest as featuredManifest } from "../scripts/
 import { successor as recipient, manifest as mailManifest } from "../scripts/message-recipient-posture.mjs";
 const sha = (x) => createHash("sha256").update(x).digest("hex");
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
-const files = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const files = reviewedSupportExportSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
 const sources = new Map(files.map((x) => [x.name, x.checksum]));
 function body(migration, name) {
   const sql = files.find((m) => m.name === migration).sql;
@@ -166,6 +167,8 @@ test("use the exact 1151 tree plus the single owner reader, even during interrup
       .sort((a, b) => a.localeCompare(b, "en"));
   mkdirSync(temp);
   cpSync(migrationRoot, main, { recursive: true });
+  assert.throws(() => supportExportSources(root));
+  renameSync(join(main, staffTicketMigration), join(trial, staffTicketMigration));
   const prefix = checkedPrefix(sources);
   assert.equal(prefix.size, 482);
   assert.equal([...prefix.keys()].at(-1), notice);

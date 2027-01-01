@@ -36,8 +36,19 @@ export const noticeMigration = "20261231115100_enable_review_reply_notice";
 
 export const supportExportMigration = "20261231115200_isolate_internal_support_exports";
 
+export const staffTicketMigration = "20261231115300_read_staff_support_ticket";
+
 // Validate the entire current checkout before exposing any historical prefix.
-export function reviewedNoticeSources(completeSources) {
+export function reviewedSupportExportSources(checkoutSources) {
+  assert.equal(checkoutSources.length, 484);
+  const staff = checkoutSources.at(-1);
+  assert.equal(staff.name, staffTicketMigration);
+  assert.equal(staff.checksum, "8b049fb37c1be8a17ede5ea5d38c98d89874cceb9c58eb5dae05ff1b447a6f5c");
+  assert.equal(sha256(staff.sql), staff.checksum);
+  const staffManifest = checkoutSources.map(m => `${m.name} ${m.checksum}\n`).join("");
+  assert.equal(sha256(staffManifest), "ca3a5fe8269168a23b3d915b93f51b2dd224fbd71ea0cd6af93d0f67ee8924fe");
+
+  const completeSources = checkoutSources.slice(0, -1);
   assert.equal(completeSources.length, 483);
   const reader = completeSources.at(-1);
   assert.equal(reader.name, supportExportMigration);
@@ -80,7 +91,11 @@ export function reviewedNoticeSources(completeSources) {
   const manifest = current.map(m => `${m.name} ${m.checksum}\n`).join("");
   assert.equal(sha256(manifest), "a6c247a632909cc40b3f702cbeffb3b1c6e89a6358d6ca5b913efbbe8b716fc0");
   for (const { sql, checksum } of current) assert.equal(sha256(sql), checksum);
-  return sources;
+  return completeSources;
+}
+
+export function reviewedNoticeSources(all) {
+  return reviewedSupportExportSources(all).slice(0, -1);
 }
 
 export function reviewedPreferenceSources(current) {
@@ -103,7 +118,7 @@ export function reviewedShippingSources(all) {
 
 export function reviewedSuccessors(migrationRoot) {
   reviewedShippingSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
-  return [...shippingMigrations, featuredMigration, mailMigration, preferenceMigration, noticeMigration, supportExportMigration];
+  return [...shippingMigrations, featuredMigration, mailMigration, preferenceMigration, noticeMigration, supportExportMigration, staffTicketMigration];
 }
 
 export function isolateShippingFixtures(root) {

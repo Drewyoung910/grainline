@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import { HELD } from "../scripts/pending-order-case-ledger.mjs";
-import { noticeMigration, reviewedNoticeSources, supportExportMigration, mailMigration, preferenceMigration, reviewedMailSources, reviewedPreferenceSources, reviewedShippingSources, reviewedRefundSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
+import { staffTicketMigration, reviewedSupportExportSources, noticeMigration, reviewedNoticeSources, supportExportMigration, mailMigration, preferenceMigration, reviewedMailSources, reviewedPreferenceSources, reviewedShippingSources, reviewedRefundSources, shippingMigrations } from "./helpers/reviewed-shipping-sources.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
 const current = listMigrationArtifacts(process.cwd(), { migrationRoot });
 const all = reviewedShippingSources(current);
 
-test("only the exact featured listing, mail, preference, reply and Support reader successors may follow the sealed shipping history", () => {
-  assert.equal(current.length, 483);
-  assert.equal(current.at(-1).name, supportExportMigration);
+test("only the exact featured listing, mail, preference, reply and both Support reader successors may follow the sealed shipping history", () => {
+  assert.equal(current.length, 484);
+  assert.equal(current.at(-1).name, staffTicketMigration);
+  const owner = reviewedSupportExportSources(current);
+  assert.equal(owner.length, 483);
+  assert.equal(owner.at(-1).name, supportExportMigration);
   const notices = reviewedNoticeSources(current);
   assert.equal(notices.length, 482);
   assert.equal(notices.at(-1).name, noticeMigration);
@@ -32,7 +35,9 @@ test("only the exact featured listing, mail, preference, reply and Support reade
   assert.throws(() => reviewedShippingSources(current.with(-4, current.at(-5)).with(-5, current.at(-4))));
   assert.throws(() => reviewedShippingSources(current.slice(0, -4)));
   assert.throws(() => reviewedShippingSources(current.with(-5, current.at(-6)).with(-6, current.at(-5))));
-  for (const i of [0, 474, 475, 476, 477, 478, 479, 480, 481, 482]) {
+  assert.throws(() => reviewedShippingSources(current.slice(0, -5)));
+  assert.throws(() => reviewedShippingSources(current.with(-6, current.at(-7)).with(-7, current.at(-6))));
+  for (const i of [0, 474, 475, 476, 477, 478, 479, 480, 481, 482, 483]) {
     const file = current[i];
     const sql = file.sql + "\n";
     assert.throws(() => reviewedShippingSources(current.toSpliced(i, 1)));

@@ -5,6 +5,30 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+// The deployment script may restore a missing direct app grant only on this
+// definition. The live audit and startup check also require that grant.
+export const STAFF_TICKET_IDENTITY = "public.grainline_support_request_staff_by_id(text)";
+export const STAFF_TICKET_BODY = "e2ef519cf223af3d2299a736a3edf207a80bdfdce6d164b0bc93566410783639";
+export const STAFF_TICKET_INSPECTION = `SELECT pg_catalog.count(*) = 1 AND pg_catalog.bool_and((
+    p.oid = pg_catalog.to_regprocedure('${STAFF_TICKET_IDENTITY}')
+    AND p.proowner = (SELECT relowner FROM pg_catalog.pg_class
+                       WHERE oid = pg_catalog.to_regclass('public."SupportRequest"'))
+    AND p.prokind = 'f' AND p.prosecdef AND NOT p.proleakproof
+    AND p.prolang = (SELECT oid FROM pg_catalog.pg_language WHERE lanname = 'plpgsql')
+    AND p.provolatile = 's' AND p.proparallel = 'u' AND p.prorettype = 'jsonb'::pg_catalog.regtype
+    AND NOT p.proisstrict AND NOT p.proretset AND p.pronargdefaults = 0
+    AND p.proargnames = ARRAY['p_id'] AND p.proconfig = ARRAY['search_path=pg_catalog']
+    AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex')
+      = '${STAFF_TICKET_BODY}'
+    AND EXISTS (SELECT FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = p.proowner)
+    AND NOT EXISTS (SELECT FROM pg_catalog.aclexplode(p.proacl) a
+      WHERE a.grantor <> p.proowner OR a.is_grantable OR a.privilege_type <> 'EXECUTE'
+        OR (a.grantee <> p.proowner AND a.grantee IS DISTINCT FROM pg_catalog.to_regrole('grainline_app_runtime')::oid))
+  ) IS TRUE)
+  FROM pg_catalog.pg_proc p
+ WHERE p.pronamespace = 'public'::pg_catalog.regnamespace
+   AND p.proname = 'grainline_support_request_staff_by_id'`;
+
 const RELEASE_ID_PATTERN = /^[a-z][a-z0-9_]{2,63}$/u;
 
 export const PRIVATE_TABLE_PREPARATION_CONFIRMATION =
