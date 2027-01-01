@@ -40,7 +40,7 @@ function choicePillClass(active: boolean) {
 }
 
 export default function MobileFilterBar({ popularTags, areaName, cityHint }: { popularTags: string[]; areaName?: string; cityHint?: CityHint }) {
-  const { query: pendingQuery, navigateQuery } = useBrowsePendingQuery();
+  const { query: pendingQuery, resetFilterDraftsRef, navigateQuery } = useBrowsePendingQuery();
   const searchParams = React.useMemo(() => new URLSearchParams(pendingQuery), [pendingQuery]);
   const baseId = React.useId();
   const q = searchParams.get("q") ?? "";
@@ -579,6 +579,7 @@ export default function MobileFilterBar({ popularTags, areaName, cityHint }: { p
         onClick={(event) => {
           if (event.defaultPrevented || !isPlainClick(event)) return;
           event.preventDefault();
+          resetFilterDraftsRef.current?.();
           navigateQuery(q ? new URLSearchParams({ q }).toString() : "");
           setPriceError(null);
           setMobileOpen(false);

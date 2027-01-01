@@ -26,7 +26,7 @@ function text(tree) {
 
 // Actual component/effect handlers with explicit DOM, geolocation, form-data
 // and navigation ports. No browser permission or external request is used.
-function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = {}) {
+function fixture(t, { mobile = false, query = "", mount, areaName, cityHint, sharedQuery } = {}) {
   const originals = Object.fromEntries(["window", "document", "navigator", "FormData"]
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   t.after(() => {
@@ -53,7 +53,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = 
   let cursor = 0, dirty = false, tree, searchParams = new URLSearchParams(query);
   const owner = pendingQueries.createBrowsePendingQuery(query);
   const pendingParamsRef = { current: query };
-  const queryContext = {
+  const queryContext = sharedQuery ?? {
     get query() { return pendingParamsRef.current; }, pendingParamsRef,
     resetFilterDraftsRef: { current: null },
     navigateQuery(next, options) { pendingParamsRef.current = owner.request(next); dirty = true; navigations.push([pendingQueries.browseQueryHref(next), options]); },
@@ -146,7 +146,7 @@ function fixture(t, { mobile = false, query = "", mount, areaName, cityHint } = 
   }
   render();
   return {
-    click, navigations, positionRequests, scrolls, render,
+    click, navigations, positionRequests, scrolls, render, queryContext,
     escape() { onEscape(); render(); },
     all: () => nodes(tree),
     input: name => nodes(tree).find(node => node.type === "input" && node.props.name === name),
@@ -637,6 +637,27 @@ test("a matching filter commit keeps a new detection and rapid distance choices"
   assert.deepEqual(Object.fromEntries(applied), { tag: "oak", lat: "40.70", lng: "-74.00", radius: "25" });
   f.removeChip(["lat", "lng", "radius"]);
   assert.ok(f.all().some(node => node.type === "button" && text(node) === "Use my location"));
+});
+
+test("mobile Reset also retires unapplied desktop prices before the next filter choice", async t => {
+  const query = "q=desk&type=IN_STOCK";
+  const sidebar = fixture(t, { query });
+  sidebar.price("min", "$49.99");
+  sidebar.price("max", "$1,250.01");
+  await t.test("both layouts share the same query owner", t => {
+    const phone = fixture(t, { query, mobile: true, sharedQuery: sidebar.queryContext });
+    phone.click("Filters");
+    phone.click("Reset", { metaKey: true });
+    sidebar.render();
+    assert.equal(sidebar.input("min").props.value, "$49.99");
+    assert.deepEqual(sidebar.navigations, []);
+    phone.click("Reset");
+  });
+  sidebar.render();
+  assert.equal(sidebar.input("min").props.value, "");
+  assert.equal(sidebar.input("max").props.value, "");
+  sidebar.click("oak");
+  assert.deepEqual(sidebar.navigations.map(([href]) => href), ["/browse?q=desk", "/browse?q=desk&tag=oak"]);
 });
 
 test("a valid mobile Apply preserves query/view and normalizes the price", t => {

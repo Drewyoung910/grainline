@@ -222,6 +222,15 @@ test("a valid backup keeps setup ready while live rates still need a ship-from a
   for (const step of [setup, summary, ...free, ...noBackup]) {
     assert.match(step, guidance);
   }
+  const unconfigured = { shippingFlatRateCents: null, useCalculatedShipping: false };
+  const [start, finish] = await show(unconfigured, { ready: false });
+  assert.match(start, guidance);
+  assert.match(start, /add a ship-from address in Shop settings and check the packed weight and dimensions on each listing/);
+  assert.match(start, /Save and set delivery options/);
+  assert.doesNotMatch(finish, /Ready to finish setup/);
+  const [firstPiece] = await show(unconfigured, { ready: false, hasListing: false });
+  assert.match(firstPiece, /You can set package defaults in Shop settings/);
+  assert.doesNotMatch(firstPiece, guidance);
   const empty = await show({}, { hasListing: false });
   assert.match(empty[0], /You can set package defaults in Shop settings/);
   assert.doesNotMatch(empty.join(" "), guidance);
