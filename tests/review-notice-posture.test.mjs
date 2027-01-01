@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { preferenceMigration as prefs } from "./helpers/reviewed-shipping-sources.mjs";
+import { preferenceMigration as prefs, reviewedNoticeSources } from "./helpers/reviewed-shipping-sources.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import { HELD, SHOP_TARGET, TARGET as CASE } from "../scripts/pending-order-case-ledger.mjs";
 import {
@@ -19,7 +19,8 @@ import { compareReceipts } from "../scripts/review-notice-release.mjs";
 
 const sha = (x) => createHash("sha256").update(x).digest("hex");
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
-const files = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const currentSources = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const files = reviewedNoticeSources(currentSources);
 const sources = new Map(files.map((x) => [x.name, x.checksum]));
 const images = "20261208010000_prepare_private_message_attachments";
 const outbox = "20261201020000_enqueue_direct_message_email_outbox";

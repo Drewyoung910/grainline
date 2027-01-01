@@ -17,13 +17,14 @@ import { HELD } from "../scripts/pending-order-case-ledger.mjs";
 import { replySources } from "../scripts/review-reply-stage.mjs";
 import { checkedPrefix, checksum, manifest, successor } from "../scripts/review-notice-posture.mjs";
 import { noticeSources, noticeStage } from "../scripts/review-notice-stage.mjs";
-import { noticeMigration, preferenceMigration, reviewedPreferenceSources } from "./helpers/reviewed-shipping-sources.mjs";
+import { noticeMigration, preferenceMigration, reviewedPreferenceSources, reviewedNoticeSources, supportExportMigration } from "./helpers/reviewed-shipping-sources.mjs";
 import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
-const files = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const currentSources = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const files = reviewedNoticeSources(currentSources);
 const entries = (items) => items.map((m) => [m.name, m.checksum]);
-const prefix = new Map(entries(reviewedPreferenceSources(files)));
+const prefix = new Map(entries(reviewedPreferenceSources(currentSources)));
 const all = new Map(entries(files));
 
 test("the notice requires the exact 1150 preference and all previous sources in order", () => {
@@ -54,6 +55,8 @@ test("stage 478 then 479, verify and restore 482, including an interrupted move"
   const held = join(temp, "review-notice");
   mkdirSync(temp);
   cpSync(migrationRoot, source, { recursive: true });
+  assert.throws(() => noticeSources(root));
+  renameSync(join(source, supportExportMigration), join(trial, supportExportMigration));
   const stage = (command) => noticeStage(command, root, temp);
   const visible = () =>
     readdirSync(source)
