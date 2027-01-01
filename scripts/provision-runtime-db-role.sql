@@ -7203,6 +7203,43 @@ SELECT format(
    AND to_regprocedure(function_signature) IS NOT NULL;
 \gexec
 
+-- The exact ticket reader is absent on older branches. A present name
+-- must have the reviewed body, owner, signature and restricted privileges.
+WITH ticket(valid) AS (
+SELECT pg_catalog.count(*) = 1 AND pg_catalog.bool_and((
+    p.oid = pg_catalog.to_regprocedure('public.grainline_support_request_staff_by_id(text)')
+    AND p.proowner = (SELECT relowner FROM pg_catalog.pg_class
+                       WHERE oid = pg_catalog.to_regclass('public."SupportRequest"'))
+    AND p.prokind = 'f' AND p.prosecdef AND NOT p.proleakproof
+    AND p.prolang = (SELECT oid FROM pg_catalog.pg_language WHERE lanname = 'plpgsql')
+    AND p.provolatile = 's' AND p.proparallel = 'u' AND p.prorettype = 'jsonb'::pg_catalog.regtype
+    AND NOT p.proisstrict AND NOT p.proretset AND p.pronargdefaults = 0
+    AND p.proargnames = ARRAY['p_id'] AND p.proconfig = ARRAY['search_path=pg_catalog']
+    AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex')
+      = 'e2ef519cf223af3d2299a736a3edf207a80bdfdce6d164b0bc93566410783639'
+    AND EXISTS (SELECT FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = p.proowner)
+    AND NOT EXISTS (SELECT FROM pg_catalog.aclexplode(p.proacl) a
+      WHERE a.grantor <> p.proowner OR a.is_grantable OR a.privilege_type <> 'EXECUTE'
+        OR (a.grantee <> p.proowner AND a.grantee IS DISTINCT FROM pg_catalog.to_regrole('grainline_app_runtime')::oid))
+  ) IS TRUE)
+  FROM pg_catalog.pg_proc p
+ WHERE p.pronamespace = 'public'::pg_catalog.regnamespace
+   AND p.proname = 'grainline_support_request_staff_by_id'
+)
+SELECT CASE WHEN NOT valid OR :'runtime_role' <> 'grainline_app_runtime'
+  THEN 'DO $stop$ BEGIN RAISE EXCEPTION ''Support ticket lookup posture mismatch''; END $stop$'
+  ELSE 'GRANT EXECUTE ON FUNCTION public.grainline_support_request_staff_by_id(text) TO grainline_app_runtime'
+  END
+FROM ticket
+WHERE EXISTS (SELECT FROM pg_catalog.pg_proc
+  WHERE pronamespace = 'public'::pg_catalog.regnamespace AND proname = 'grainline_support_request_staff_by_id')
+  AND (NOT valid OR :'runtime_role' <> 'grainline_app_runtime' OR NOT EXISTS (
+    SELECT FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+    WHERE p.oid = pg_catalog.to_regprocedure('public.grainline_support_request_staff_by_id(text)')
+      AND a.grantee = pg_catalog.to_regrole('grainline_app_runtime')::oid
+  ));
+\gexec
+
 -- Optional additive refund readers. An absent bundle is an older prefix.
 -- Refuse a partial set, unexpected overload or a different owner/definer posture.
 WITH refund_reader(signature, audience) AS (

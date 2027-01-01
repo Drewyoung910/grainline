@@ -25,3 +25,7 @@ export function previousNotificationCoreSource() {
   const root = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
   return readFileSync(join(root, "20261017010000_correct_dispute_first_event_case/migration.sql"), "utf8");
 }
+
+export function staffTicketReaderSource() {
+  return currentSource("20261231115300_read_staff_support_ticket/migration.sql");
+}
