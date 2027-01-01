@@ -46,7 +46,7 @@ export type ListingPublicCustomerPhotoPage = Readonly<{
 
 const ID = /^[A-Za-z0-9._:-]{1,191}$/u;
 const REVIEW_CONTEXT_CHUNK_SIZE = 200;
-const MAX_REVIEW_CONTEXTS = 10_000;
+export const MAX_REVIEW_CONTEXTS = 10_000;
 
 function validId(value: unknown): value is string {
   return typeof value === "string" && ID.test(value);

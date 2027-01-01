@@ -56,7 +56,11 @@ import {
 } from "@/lib/userReportAccess";
 import { ownerSellerFaqExportRows } from "@/lib/sellerFaqAccess";
 import { listingOwnerExportRows } from "@/lib/listingOwnerAccess";
-import { listingActorReviewContexts } from "@/lib/listingReviewHistoryAccess";
+import {
+  listingActorReviewContexts,
+  MAX_REVIEW_CONTEXTS,
+  type ListingActorReviewContext,
+} from "@/lib/listingReviewHistoryAccess";
 
 export const runtime = "nodejs";
 
@@ -84,12 +88,16 @@ async function exportOwnerReviews(userId: string) {
       photos: { orderBy: { sortOrder: "asc" }, select: { url: true, altText: true, sortOrder: true } },
     },
   });
-  const contexts = await listingActorReviewContexts(
-    userId,
-    reviews.map((review) => review.id),
-  );
-  const contextByReviewId = new Map(contexts.map((context) => [context.reviewId, context]));
-  if (contextByReviewId.size !== reviews.length) {
+  const contextByReviewId = new Map<string, ListingActorReviewContext>();
+  for (let offset = 0; offset < reviews.length; offset += MAX_REVIEW_CONTEXTS) {
+    const ids = reviews.slice(offset, offset + MAX_REVIEW_CONTEXTS).map((review) => review.id);
+    const contexts = await listingActorReviewContexts(userId, ids);
+    for (const context of contexts) contextByReviewId.set(context.reviewId, context);
+  }
+  if (
+    contextByReviewId.size !== reviews.length
+    || reviews.some((review) => contextByReviewId.get(review.id)?.listingId !== review.listingId)
+  ) {
     throw new Error("Account export Listing review history is incomplete");
   }
   return reviews.map((review) => ({

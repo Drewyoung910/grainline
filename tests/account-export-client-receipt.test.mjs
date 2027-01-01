@@ -92,3 +92,52 @@ test("same-tick export clicks share one client lock and a late account switch su
   assert.equal(subject.calls.length, 1);
   assert.match(subject.notices[0][0], /current account/i);
 });
+
+test("a clean 200 cut inside a UTF-8 character is refused, but split chunks survive", async t => {
+  const file = accountExportJsonResponse({ account: { name: "桜" } }, "db_123");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const split = bytes.indexOf(0xe6) + 1;
+  assert.ok(split > 0);
+  const results = [false, true].map(complete => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, split));
+      if (complete) controller.enqueue(bytes.slice(split));
+      controller.close();
+    },
+  }), { headers: file.headers }));
+  const subject = fixture(t, () => results.shift());
+  assert.equal((await subject.fetcher(VIEWER_ID)).ok, false);
+  const retry = await subject.fetcher(VIEWER_ID);
+  assert.equal(retry.ok, true);
+  assert.deepEqual(new Uint8Array(await retry.blob.arrayBuffer()), bytes);
+});
+
+test("account export checks the decoded UTF-8 size before downloading", async t => {
+  const payload = { account: { name: "Jos\u00e9 \u{1fab5}" } };
+  const text = JSON.stringify(payload, null, 2);
+  const expected = Buffer.byteLength(text);
+  const file = accountExportJsonResponse(payload, "db_123");
+  const receipt = "X-Grainline-Export-Bytes";
+  assert.equal(file.headers.get(receipt), String(expected));
+  assert.notEqual(expected, text.length);
+
+  const missingOrWrong = [null, "", "0", String(text.length), "0" + expected, expected + " bytes"];
+  const responses = missingOrWrong.map(value => {
+    const headers = new Headers(file.headers);
+    if (value === null) headers.delete(receipt);
+    else headers.set(receipt, value);
+    return new Response(text, { headers });
+  });
+  responses.push(new Response(text.slice(0, -1), { headers: file.headers }));
+  const decoded = new Headers(file.headers);
+  decoded.set("Content-Encoding", "gzip");
+  decoded.set("Content-Length", "32");
+  responses.push(new Response(text, { headers: decoded }));
+  const subject = fixture(t, () => responses.shift());
+  while (responses.length > 1) {
+    assert.equal((await subject.fetcher(VIEWER_ID)).ok, false);
+  }
+  const retry = await subject.fetcher(VIEWER_ID);
+  assert.equal(retry.ok, true);
+  assert.equal(await retry.blob.text(), text);
+});
