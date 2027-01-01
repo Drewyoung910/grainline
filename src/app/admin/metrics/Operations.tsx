@@ -93,7 +93,7 @@ export function FollowUpSummary({ reports, operations, workload }: {
   if (workload.state === "unavailable") {
     links.push({ id: "refund-work", title: "Refunds", reasons: ["report unavailable"] });
   } else if (workload.state === "available" && workload.outsideQueue > 0) {
-    links.push({ id: "refund-work", title: "Refunds", reasons: ["paid orders outside the review queue"] });
+    links.push({ id: "refund-work", title: "Refunds", reasons: ["paid orders without a saved review flag"] });
   }
   for (const [id, title, report] of [
     ["postage-retries", "Label costs", retries],
@@ -583,12 +583,20 @@ export function RefundWorkload({ report }: { report: RefundReport }) {
             <p className="mt-2 text-sm">Includes {number.format(recordedCases)} {recordedCases === 1 ? "case" : "cases"} with a refund record. Check the current case status before closing.</p>
           )}
           <p className="mt-2 text-sm">
-            {number.format(orders - outsideQueue)} of {number.format(orders)} in the order review queue at this check.
+            {number.format(orders - outsideQueue)} of {number.format(orders)} with a saved review flag at this check.
+            {orders > outsideQueue && (
+              <>
+                {" "}<Link href="/admin/orders?filter=review" prefetch={false} className="font-medium underline underline-offset-4">
+                  View orders needing review
+                </Link>{" "}
+                (all review reasons, including other work).
+              </>
+            )}
           </p>
           {outsideQueue > 0 && (
             <p className="mt-1 text-sm text-amber-900">
-              {number.format(outsideQueue)} outside the order review queue. Some requests may still be processing.{" "}
-              The flagged list omits these orders. If the gap persists, ask payments support to check the refund records
+              {number.format(outsideQueue)} without a saved review flag. Some requests may still be processing.{" "}
+              Refund evidence can still put these orders in the review queue. If the gap persists, ask payments support to check the refund records
               using the UTC time above.
             </p>
           )}

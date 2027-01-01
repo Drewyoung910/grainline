@@ -21,7 +21,13 @@ import {
   recordStaffOrderLabelVoided,
 } from "@/lib/orderStaffMutationAuthority";
 
-export type AdminOrderActionState = { ok: boolean; error?: string; labelNotesFull?: true };
+export type AdminOrderActionState = {
+  ok: boolean;
+  error?: string;
+  labelNotesFull?: true;
+  // Only a confirmed refusal after requireAdmin can offer local recovery.
+  restoreFor?: { id: string; role: string };
+};
 
 const ORDER_NOTE_MAX_CHARS = 2_000;
 const ORDER_REVIEW_NOTE_MAX_CHARS = 10_000;
@@ -96,15 +102,22 @@ export async function recordLabelVoided(
   _prevState: unknown,
   formData: FormData,
 ): Promise<AdminOrderActionState> {
+  let restoreFor: AdminOrderActionState["restoreFor"];
   try {
     const admin = await requireAdmin();
+    restoreFor = { id: admin.id, role: admin.role };
     const evidence = staffText(formData, "evidence");
     if (!evidence || codePointLength(evidence) < 10) {
-      return { ok: false, error: "Add at least 10 characters of carrier void or reconciliation evidence." };
+      return {
+        ok: false,
+        restoreFor,
+        error: "Add at least 10 characters of carrier void or reconciliation evidence.",
+      };
     }
     if (evidence.length > LABEL_VOID_EVIDENCE_MAX_CHARS) {
       return {
         ok: false,
+        restoreFor,
         error: `Evidence is limited to ${LABEL_VOID_EVIDENCE_MAX_CHARS.toLocaleString("en-US")} characters.`,
       };
     }
@@ -132,23 +145,31 @@ export async function recordLabelVoided(
 
     if (result.noteStatus === "missing") return { ok: false, error: "Order not found." };
     if (result.noteStatus === "too_long") {
-      return LABEL_RECORD_CAPACITY_ERROR;
+      return { ...LABEL_RECORD_CAPACITY_ERROR, restoreFor };
     }
     revalidatePath(`/admin/orders/${orderId}`);
     revalidatePath("/admin/flagged");
     revalidatePath("/admin/orders");
     return { ok: true };
   } catch (error) {
-    if (error instanceof LabelVoidTransitionError) {
+    if (error instanceof LabelVoidTransitionError && restoreFor) {
       if (error.status === "missing") return { ok: false, error: "Order not found." };
       if (error.status === "not_purchased") {
-        return { ok: false, error: "This order does not have a purchased Grainline label." };
+        return {
+          ok: false,
+          restoreFor,
+          error: "This order does not have a purchased Grainline label.",
+        };
       }
       if (error.status === "active_clawback") {
-        return { ok: false, error: "Resolve active label-cost reconciliation before voiding the label status." };
+        return {
+          ok: false,
+          restoreFor,
+          error: "Resolve active label-cost reconciliation before voiding the label status.",
+        };
       }
       if (error.status === "too_long") {
-        return LABEL_RECORD_CAPACITY_ERROR;
+        return { ...LABEL_RECORD_CAPACITY_ERROR, restoreFor };
       }
     }
     const pinExpired = adminPinExpiredActionState(error);
@@ -164,10 +185,15 @@ export async function recordLabelVoided(
 export async function appendNote(orderId: string, _prevState: unknown, formData: FormData): Promise<AdminOrderActionState> {
   try {
     const admin = await requireAdmin();
+    const restoreFor = { id: admin.id, role: admin.role };
     const note = staffText(formData, "note");
-    if (!note) return { ok: false, error: "Enter a note before appending." };
+    if (!note) return { ok: false, restoreFor, error: "Enter a note before appending." };
     if (note.length > ORDER_NOTE_MAX_CHARS) {
-      return { ok: false, error: `Notes are limited to ${ORDER_NOTE_MAX_CHARS.toLocaleString("en-US")} characters per append.` };
+      return {
+        ok: false,
+        restoreFor,
+        error: `Notes are limited to ${ORDER_NOTE_MAX_CHARS.toLocaleString("en-US")} characters per append.`,
+      };
     }
 
     const result = await appendStaffOrderNote(
@@ -181,6 +207,7 @@ export async function appendNote(orderId: string, _prevState: unknown, formData:
     if (result === "too_long") {
       return {
         ok: false,
+        restoreFor,
         error: `This order already has too many review notes. Keep total notes under ${ORDER_REVIEW_NOTE_MAX_CHARS.toLocaleString("en-US")} characters.`,
       };
     }
