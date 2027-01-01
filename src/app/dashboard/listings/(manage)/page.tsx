@@ -26,8 +26,6 @@ import {
   workshopListingFilterCounts,
 } from "@/lib/workshopQueue";
 import { deleteListing, setStatus, withdrawListingReview } from "../actions";
-import ListingTitleReview from "@/components/ListingTitleReview";
-import ListingCsvDisclosure from "@/components/ListingCsvDisclosure";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -84,14 +82,6 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
     },
   }));
 
-  // The summary lacks the rejection reason, so it cannot rule out staff removal.
-  const titleRows = reviewingPackages ? [] : listings
-    .filter(l => l.status !== "REJECTED" && listingEditBlockReason(l) === null)
-    .map(l => ({
-      id: l.id, title: l.title, revision: l.updatedAt.getTime(),
-      limit: Math.max(l.isPrivate ? 150 : 100, l.title.length),
-    }));
-
   const hrefFor = (status: string, pageNumber = 1) => {
     const query = new URLSearchParams();
     if (status !== "all") query.set("status", status);
@@ -122,12 +112,6 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
           </>
         }
       />
-
-      {!reviewingPackages && <ListingCsvDisclosure key={me.id} />}
-
-      {titleRows.length > 0 && (
-        <ListingTitleReview key={JSON.stringify([me.id, filter, page])} viewerId={userId} rows={titleRows} />
-      )}
 
       {reviewingPackages && (
         <section className="rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm">

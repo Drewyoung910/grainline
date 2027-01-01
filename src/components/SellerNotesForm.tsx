@@ -154,7 +154,7 @@ export default function SellerNotesForm({
         {uncertain && (
           <a href={`/dashboard/sales/${encodeURIComponent(orderId)}#seller-notes`} target="_blank"
             rel="noopener noreferrer" className="text-sm underline">
-            Check saved notes (opens in a new tab)
+            Check saved notes<span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
         {saved && (

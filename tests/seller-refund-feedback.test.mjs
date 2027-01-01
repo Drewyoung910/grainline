@@ -332,7 +332,7 @@ test("no rates before purchase leaves the draft tab open and all purchase attemp
   const { html } = picker();
   assert.match(html, /No current shipping label rates.*This request did not buy a label/);
   assert.match(html, /href="\/dashboard\/sales\/order" target="_blank" rel="noopener noreferrer"/);
-  assert.match(html, /Check order status \(opens in a new tab\)/);
+  assert.match(html, /Check order status<span class="sr-only"> \(opens in a new tab\)/);
   assert.doesNotMatch(html, /<button|<form|<input/);
   assert.match(p.render(), /disabled/);
   void buy();

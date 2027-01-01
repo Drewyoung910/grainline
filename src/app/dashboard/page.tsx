@@ -24,6 +24,7 @@ import { readWorkshopListingAttention, readWorkshopOrderQueue } from "@/lib/work
 import { workshopOrderSummary, workshopAttentionRows, workshopShopStatus, type WorkshopAttentionRow } from "@/lib/workshopQueue";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { getCaseSellerActiveCount } from "@/lib/caseSellerAggregateAuthority";
+import { orderNumber } from "@/lib/orderNumber";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 type DashboardPageProps = {
@@ -284,8 +285,8 @@ async function DashboardPageContent({
                     </div>
                   )}
                   {row.orderLinks && row.orderLinks.length > 0 && (
-                    <details className="mb-2 ml-[52px] text-sm">
-                      <summary className="cursor-pointer py-3">View listed orders ({row.orderLinks.length})</summary>
+                    <div className="smooth-details mb-2 ml-[52px] text-sm"><details>
+                      <summary className="cursor-pointer py-3 font-medium">View orders ({row.orderLinks.length})</summary>
                       <ul>
                         {row.orderLinks.map(order => (
                           <li key={order.href}>
@@ -295,7 +296,7 @@ async function DashboardPageContent({
                           </li>
                         ))}
                       </ul>
-                    </details>
+                    </details></div>
                   )}
                 </li>
               );
@@ -342,7 +343,7 @@ async function DashboardPageContent({
                     />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium text-neutral-900 group-hover:underline">
-                        {item?.title ?? `Order #${order.id.slice(-8)}`}
+                        {item?.title ?? `Order #${orderNumber(order.id)}`}
                         {extraItems > 0 ? ` and ${extraItems} more` : ""}
                       </span>
                       <span className="block truncate text-sm text-neutral-500">

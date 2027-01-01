@@ -131,11 +131,11 @@ export default function BuyerPrintOptions(receipt: Receipt) {
   return (
     <div className="space-y-2 border-t border-neutral-100 px-4 py-3 print:hidden">
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => preview(false)}>Printable receipt</button>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => preview(true)}>Gift insert</button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => preview(false)}>Print receipt</button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => preview(true)}>Print gift insert</button>
       </div>
       <p className="text-xs text-neutral-600">
-        Each preview opens in a new tab. The gift insert shows only the piece count and leaves room for a note.
+        The gift insert has no prices and leaves room for a note.
       </p>
       {blocked && <p role="alert" className="text-sm text-red-700">Allow pop-ups for Grainline and try again.</p>}
     </div>

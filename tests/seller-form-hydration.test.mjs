@@ -109,7 +109,7 @@ for (const outcome of ["lost", "conflict", "mismatched", "saved", "pickup"]) {
     assert.match(html, outcome === "conflict" ? /Order changed/ : /couldn’t confirm/);
     assert.match(html, /Entered tracking.*UPS.*NEW456/);
     assert.match(html, /href="\/dashboard\/sales\/order" target="_blank" rel="noopener noreferrer"/);
-    assert.match(html, /Check order status \(opens in a new tab\)/);
+    assert.match(html, /Check order status<span class="sr-only"> \(opens in a new tab\)/);
     assert.doesNotMatch(renderToStaticMarkup(render("other")), /NEW456/);
   });
 }

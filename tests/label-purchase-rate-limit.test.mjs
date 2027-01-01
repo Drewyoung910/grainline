@@ -364,7 +364,7 @@ test("prior label claims give purchase-safe instructions without a new carrier r
       else if (reason === "label_purchased") assert.match(error, /already purchased.*don’t buy another/);
       else {
         assert.equal(code, "LABEL_PURCHASE_UNCONFIRMED");
-        assert.match(error, /don’t buy another label.*“Order”.*full order ID/);
+        assert.match(error, /don’t buy another label.*“Order”.*order ID from this page/);
       }
       assert.deepEqual(subject.state.transactions, []);
       assert.deepEqual(subject.state.records, []);

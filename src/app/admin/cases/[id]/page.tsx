@@ -22,6 +22,7 @@ import CaseMessageAttachments from "@/components/CaseMessageAttachments";
 import { getVisibleCaseById } from "@/lib/caseReadAuthority";
 import { readStaffOrderDetail } from "@/lib/orderStaffReadAuthority";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
+import { orderNumber } from "@/lib/orderNumber";
 
 function fmtMoney(cents: number | null | undefined, currency = DEFAULT_CURRENCY) {
   if (cents == null) return "—";
@@ -218,7 +219,7 @@ export default async function AdminCaseDetailPage({
                   href={orderHref}
                   className="font-mono font-medium text-[#2C1F1A] hover:underline"
                 >
-                  #{caseRecord.order.id.slice(-8)}
+                  #{orderNumber(caseRecord.order.id)}
                 </Link>
               }
             />

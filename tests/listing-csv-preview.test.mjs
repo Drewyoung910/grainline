@@ -3,30 +3,6 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
-import * as queue from "../src/lib/workshopQueue.ts";
-import * as query from "../src/lib/queryParams.ts";
-
-test("Listings offers one local CSV check outside the editor, except during package review", async () => {
-  const Marker = () => null;
-  const Page = loadWithStubs("src/app/dashboard/listings/(manage)/page.tsx", {
-    "@clerk/nextjs/server": { auth: async () => ({ userId: "fixture" }) },
-    "@/lib/ensureSeller": { ensureSeller: async () => ({ me: { id: "maker" }, seller: { id: "shop" } }) },
-    "@/lib/workshopQueue": queue, "@/lib/queryParams": query,
-    "@/lib/workshopData": { readWorkshopListingsPage: async () => ({
-      summary: { statusCounts: {}, inStock: 0 }, rows: [], page: 1, totalPages: 1,
-    }) },
-    "@/lib/stockNotificationAccess": { sellerStockNotificationCounts: async () => new Map() },
-    "@/components/ListingCsvDisclosure": { default: Marker },
-  }).default;
-  const panels = async params => {
-    const tree = await Page({ searchParams: Promise.resolve(params) });
-    return React.Children.toArray(tree.props.children).filter(child => child.type === Marker);
-  };
-  const ordinary = await panels({});
-  assert.equal(ordinary.length, 1);
-  assert.deepEqual(ordinary[0].props, {});
-  assert.equal((await panels({ setup: "packages" })).length, 0);
-});
 
 const data = value => new TextEncoder().encode(value).buffer;
 const header = "title,price_usd,listing_type,stock_quantity,description,tags";
@@ -50,6 +26,15 @@ test("CSV preserves source lines, flags changed tags and uses ordinary validatio
   assert.throws(() => previewListings(data(header + ",photo_url\n1")), /Unknown heading/);
   assert.throws(() => previewListings(data(header + "\n1".repeat(1001))), /1,?000/);
   assert.throws(() => previewListings(Uint8Array.of(255).buffer), /UTF-8/);
+});
+
+test("the spreadsheet accepts plain listing types and still refuses unknown ones", async () => {
+  const { previewListings } = await import("../src/lib/listingCsvPreview.ts");
+  const rows = type => previewListings(data("title,price_usd,listing_type,stock_quantity\nOak bowl,20," + type + (/stock|ready/i.test(type) ? ",2" : ",")));
+  const errors = type => rows(type)[0].errors.join(" ");
+  for (const type of ["IN_STOCK", "In stock", "Ready-made"]) assert.equal(errors(type), errors("IN_STOCK"));
+  assert.equal(errors("Made to order"), errors("MADE_TO_ORDER"));
+  assert.notEqual(errors("rental"), errors("MADE_TO_ORDER"));
 });
 
 test("CSV title suggestions keep separate keys, physical lines and independent errors", async () => {
@@ -160,7 +145,7 @@ test("plain preview only, local replacement and account reset discard earlier re
     assert.equal(find("input", "file").disabled, true);
     const unmount = mount();
     assert.equal(find("input", "file").disabled, false);
-    assert.match(html(), /Nothing is uploaded.*photo.*Download blank template/);
+    assert.match(html(), /stays on this device.*Nothing is saved.*Download the template/);
     assert.doesNotMatch(html(), /<form|<input[^>]+ name=|type="submit"/);
     let finish;
     const late = new Promise(resolve => { finish = resolve; });
@@ -187,7 +172,7 @@ test("plain preview only, local replacement and account reset discard earlier re
     assert.deepEqual(selected, [{
       line: 3, text: { title: "杯", price: ".5", description: "One", materials: "", metaDescription: "" },
     }]);
-    find("button", "Clear preview").onClick();
+    find("button", "Clear").onClick();
     fresh.onClick();
     await submit(sample);
     const switched = button();
@@ -219,7 +204,7 @@ test("plain preview only, local replacement and account reset discard earlier re
     find("button", "Next rows").onClick();
     assert.match(html(), /Plate10/);
     find("input", "file").ref.current = { focus: () => { focus++; } };
-    find("button", "Clear preview").onClick();
+    find("button", "Clear").onClick();
     assert.equal(focus, 1);
     assert.doesNotMatch(html(), /Plate/);
     for (const event of ["switch", "pagehide"]) {
@@ -241,7 +226,7 @@ test("plain preview only, local replacement and account reset discard earlier re
     const remounted = mount();
     assert.doesNotMatch(html(), /Tray/);
     choose({ size: csv.maxBytes + 1, arrayBuffer: assert.fail });
-    assert.match(html(), /Split the file/);
+    assert.match(html(), /Split it into files/);
     await submit("title,price_usd,listing_type,row_key\nTray,28,MADE_TO_ORDER,<img>");
     assert.match(html(), /&lt;img&gt;/);
     assert.doesNotMatch(html(), /<img/);
@@ -280,21 +265,21 @@ test("only an open CSV disclosure mounts the checker, including an opening befor
   const render = () => renderToStaticMarkup(Disclosure());
   function toggle(open) {
     native.current.open = open;
-    Disclosure().props.onToggle({ currentTarget: native.current });
+    Disclosure().props.children.props.onToggle({ currentTarget: native.current });
   }
   const closed = render();
-  assert.match(closed, /<summary[^>]*>Check listings from a CSV/);
-  assert.doesNotMatch(closed, /Loading CSV|type="file"/);
+  assert.match(closed, /<summary[^>]*>Start from a spreadsheet row/);
+  assert.doesNotMatch(closed, /Loading…|type="file"/);
   mount();
   assert.equal(render(), closed);
   assert.equal(loads, 0);
   toggle(true);
-  assert.match(render(), /Loading CSV checker/);
+  assert.match(render(), /Loading…/);
   assert.equal((await load()).default, Panel);
   toggle(false);
   assert.equal(render(), closed);
   native.current.open = true;
   mount();
-  assert.match(render(), /Loading CSV checker/);
-  assert.match(renderToStaticMarkup(React.createElement(await load())), /Couldn’t load the CSV checker/);
+  assert.match(render(), /Loading…/);
+  assert.match(renderToStaticMarkup(React.createElement(await load())), /Couldn’t load the spreadsheet tool/);
 });

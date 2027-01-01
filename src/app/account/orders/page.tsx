@@ -1,7 +1,6 @@
 // src/app/account/orders/page.tsx
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import OrderIdLookup from "@/components/OrderIdLookup";
-import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { redirect } from "next/navigation";
@@ -28,6 +27,7 @@ import {
 import type { Metadata } from "next";
 import { ChevronRight } from "@/components/icons";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+import { orderNumber } from "@/lib/orderNumber";
 
 export const metadata: Metadata = {
   title: "My Orders",
@@ -112,8 +112,7 @@ export default async function AccountOrdersPage({
       <RememberListUrl listPath="/account/orders" />
       <WorkspacePageHeader title="Orders" description="Everything you've bought on Grainline." />
 
-      {totalOrders > 0 && <OrderIdLookup viewerId={me.id} />}
-      {orders.length > 0 && <OrderEmailHint />}
+      {totalOrders > 0 && <div className="mb-6"><OrderIdLookup viewerId={me.id} /></div>}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-center space-y-3">
           <p className="text-neutral-600">{totalOrders > 0 ? "Your orders aren’t showing. Try reloading this page." : "No orders yet."}</p>
@@ -130,7 +129,7 @@ export default async function AccountOrdersPage({
           </Link>
         </div>
       ) : (
-        <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
+        <ul className="space-y-4">
           {orders.map((order) => {
             const total = orderTotalCents(order);
             const refundOutcome = refundOutcomes.get(order.id) ?? null;
@@ -159,8 +158,7 @@ export default async function AccountOrdersPage({
                     href={`/dashboard/orders/${order.id}`}
                     className="text-sm font-medium hover:underline"
                   >
-                    Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
-                    <OrderEmailNumber orderId={order.id} inList />
+                    Order <span className="text-neutral-500">#{orderNumber(order.id)}</span>
                   </Link>
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="text-xs text-neutral-500">

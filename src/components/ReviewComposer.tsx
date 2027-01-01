@@ -409,7 +409,7 @@ export default function ReviewComposer(props: {
             rel="noopener noreferrer"
             className="underline"
           >
-            View saved review (opens in a new tab)
+            View saved review<span className="sr-only"> (opens in a new tab)</span>
           </Link>
         </p>
       )}

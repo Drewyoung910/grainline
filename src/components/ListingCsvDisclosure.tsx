@@ -5,14 +5,14 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 
 function Unavailable() {
-  return <p role="alert" className="pb-4">Couldn’t load the CSV checker. Reload the page to try again.</p>;
+  return <p role="alert" className="pb-4">Couldn’t load the spreadsheet tool. Reload the page to try again.</p>;
 }
 
 type Props = { onUseRowAction?: ListingCsvSelection };
 
 const Preview = dynamic<Props>(() => import("./ListingCsvPreview").catch(() => Unavailable), {
   ssr: false,
-  loading: () => <p role="status" className="pb-4">Loading CSV checker…</p>,
+  loading: () => <p role="status" className="pb-4">Loading…</p>,
 });
 
 export default function ListingCsvDisclosure({ onUseRowAction }: Props = {}) {
@@ -23,9 +23,9 @@ export default function ListingCsvDisclosure({ onUseRowAction }: Props = {}) {
   useEffect(() => { setOpen(Boolean(panel.current?.open)); }, []);
 
   return (
-    <details ref={panel} className="rounded-xl border border-stone-200 px-4 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
-      <summary className="cursor-pointer py-3 font-medium">{onUseRowAction ? "Start with one CSV row" : "Check listings from a CSV"}</summary>
+    <div className="smooth-details text-sm"><details ref={panel} onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary className="min-h-11 cursor-pointer border-y border-stone-200/80 py-3 font-medium">Start from a spreadsheet row</summary>
       {open && <Preview onUseRowAction={onUseRowAction} />}
-    </details>
+    </details></div>
   );
 }

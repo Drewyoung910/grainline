@@ -22,8 +22,8 @@ test("order guidance points to the existing full-ID button without requiring an 
   assert.match(field, /maxLength="80"/i);
   assert.doesNotMatch(field, /required|pattern=/);
   assert.match(field, /aria-describedby="support-order-id-hint"/);
-  assert.match(html, /id="support-order-id-hint"[^>]*>[^<]*Copy full order ID/);
-  assert.doesNotMatch(intake(false), /Copy full order ID|name="orderId"/);
+  assert.match(html, /id="support-order-id-hint"[^>]*>[^<]*Copy order ID/);
+  assert.doesNotMatch(intake(false), /Copy order ID|name="orderId"/);
 });
 
 async function orderReference(orderId) {

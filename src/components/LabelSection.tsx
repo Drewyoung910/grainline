@@ -110,8 +110,8 @@ export default function LabelSection({
     return (
       <div role="status" className="space-y-2 text-sm">
         <p>{NO_RATES} This request did not buy a label.</p>
-        <a href={`/dashboard/sales/${encodeURIComponent(orderId)}`} target="_blank" rel="noopener noreferrer" className="underline">
-          Check order status (opens in a new tab)
+        <a href={`/dashboard/sales/${encodeURIComponent(orderId)}`} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
+          Check order status<span className="sr-only"> (opens in a new tab)</span>
         </a>
       </div>
     );
@@ -122,8 +122,8 @@ export default function LabelSection({
       <div role="status" className="space-y-2 text-sm">
         <p>{checkStatus}</p>
         {needsSupport && (
-          <a href="/support" target="_blank" rel="noopener noreferrer" className="block w-fit underline">
-            Contact support (opens in a new tab)
+          <a href="/support" target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm mr-2">
+            Contact support<span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
@@ -201,7 +201,7 @@ export default function LabelSection({
       setLoading(false);
     }
     setNeedsSupport(true);
-    setCheckStatus("We couldn’t confirm the label purchase. Don’t buy another label. Check the order status first. If it’s still unclear, choose “Order” in support and include your full order ID.");
+    setCheckStatus("We couldn’t confirm the label purchase. Don’t buy another label. Check the order status first. If it’s still unclear, choose “Order” in support and include the order ID from this page.");
   }
 
   const checkoutShipping = "Shipping charged at checkout: " + fmtMoney(shippingAmountCents, currency);

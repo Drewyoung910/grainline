@@ -1,6 +1,5 @@
 // src/app/dashboard/orders/page.tsx
 import OrderIdLookup from "@/components/OrderIdLookup";
-import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
@@ -26,6 +25,7 @@ import {
 } from "@/lib/orderParticipantReadAuthority";
 import { ChevronRight } from "@/components/icons";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+import { orderNumber } from "@/lib/orderNumber";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -74,7 +74,6 @@ async function OrdersContent() {
       />
 
       {totalOrders > 0 && <OrderIdLookup viewerId={me.id} />}
-      {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
           <p>{totalOrders > 0 ? "Your orders aren’t showing. Try reloading this page." : "No orders yet."}</p>
@@ -85,7 +84,7 @@ async function OrdersContent() {
         </div>
       ) : (
         <>
-          <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
+          <ul className="space-y-4">
           {orders.map((o) => {
             const currency = o.currency ?? DEFAULT_CURRENCY;
             const itemsSubtotal =
@@ -118,8 +117,7 @@ async function OrdersContent() {
                         href={`/dashboard/orders/${o.id}`}
                         className="hover:underline"
                       >
-                        Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
-                        <OrderEmailNumber orderId={o.id} inList />
+                        Order <span className="text-neutral-500">#{orderNumber(o.id)}</span>
                       </Link>
                     </div>
                     <div className="text-neutral-500">

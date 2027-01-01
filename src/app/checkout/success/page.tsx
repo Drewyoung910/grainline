@@ -21,6 +21,7 @@ import { readBuyerCheckoutReceipts } from "@/lib/orderCheckoutReceiptAuthority";
 import { checkoutReceiptRatelimit, safeRateLimitOpen } from "@/lib/ratelimit";
 import type { OrderCheckoutReceipt } from "@/lib/orderCheckoutReceiptState";
 import type { Metadata } from "next";
+import { orderNumber } from "@/lib/orderNumber";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -457,7 +458,7 @@ export default async function CheckoutSuccessPage({
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-neutral-50 px-4 py-3 text-sm">
                     <div>
                       <Link href={`/dashboard/orders/${order.id}`} prefetch={false} className="font-medium underline underline-offset-4">
-                        Order #{order.id.slice(-8)}
+                        Order #{orderNumber(order.id)}
                       </Link>
                       <div className="text-neutral-500"><LocalDate date={order.createdAt} /></div>
                     </div>
@@ -489,7 +490,7 @@ export default async function CheckoutSuccessPage({
         <h1 className="font-display text-2xl font-semibold">{hasNotice ? "Payment receipt" : "Thanks for buying handmade."}</h1>
         <p className="text-neutral-600 text-sm">
           <Link href={`/dashboard/orders/${order.id}`} prefetch={false} className="underline underline-offset-4">
-            Order <span className="font-mono">#{order.id.slice(-8)}</span>
+            Order <span className="font-mono">#{orderNumber(order.id)}</span>
           </Link>{" "}
           {!hasNotice && "has been paid."}
         </p>

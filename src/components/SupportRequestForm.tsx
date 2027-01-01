@@ -236,7 +236,7 @@ export default function SupportRequestForm({
             <label htmlFor="support-order-id" className="block text-sm font-medium text-neutral-800">Order ID</label>
             <input id="support-order-id" name="orderId" type="text" maxLength={80} className={fieldClass()} aria-describedby="support-order-id-hint" />
             <p id="support-order-id-hint" className="text-xs text-neutral-600">
-              On the order page, choose “Copy full order ID” and paste it here.
+              On the order page, choose “Copy order ID” and paste it here.
             </p>
           </div>
         )}

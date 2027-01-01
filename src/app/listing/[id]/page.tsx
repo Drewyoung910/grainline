@@ -790,9 +790,8 @@ export default async function ListingPage({
                 rel="noopener noreferrer"
                 className="inline-block py-1 text-sm text-neutral-700 underline underline-offset-4 hover:text-neutral-950"
               >
-                {listing.variantGroups.length
-                  ? "Report this listing to Support (opens in a new tab)"
-                  : "Report this listing to Support"}
+                Report this listing to Support
+                {listing.variantGroups.length > 0 && <span className="sr-only"> (opens in a new tab)</span>}
               </a>
             )}
           </div>

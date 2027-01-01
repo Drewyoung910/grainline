@@ -18,6 +18,9 @@ import * as checkoutAddress from "../src/lib/checkoutAddress.ts";
 import * as renderedAccount from "../src/lib/renderedAccountPrecondition.ts";
 import * as internalReturnUrl from "../src/lib/internalReturnUrl.ts";
 
+// Link text, including the part only screen readers announce.
+const words = child => [child].flat(Infinity).map(n => n?.props ? words(n.props.children) : n ?? "").join("");
+
 const source = (file) => path.join(process.env.GRAINLINE_PENDING_UI_BASELINE_ROOT || process.cwd(), file);
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 const nodes = (tree) => !tree || typeof tree !== "object" ? [] : Array.isArray(tree)
@@ -1915,7 +1918,7 @@ test("checking a recent receipt leaves the unverified cart available for status 
   assert.equal(recent().rel, "noopener noreferrer");
   assert.equal(recent().replace, undefined);
   assert.equal(recent().prefetch, false);
-  assert.match(recent().children, /opens in a new tab/);
+  assert.match(words(recent().children), /opens in a new tab/);
   assert.ok(f.button("Return to cart"));
   assert.equal(f.panel(), undefined);
   f.button("Check payment status").onClick();
@@ -2158,7 +2161,7 @@ for (const restored of [false, true]) {
     }
     assert.equal(f.panel().sellerName, "b");
     assert.ok(f.button("Check payment status"));
-    assert.deepEqual(orders().map(({ props: p }) => [p.children, p.target, p.rel, p.prefetch]), [
+    assert.deepEqual(orders().map(({ props: p }) => [words(p.children), p.target, p.rel, p.prefetch]), [
       ["View orders (opens in a new tab)", "_blank", "noopener noreferrer", false],
     ]);
     assert.equal(f.paths.length, 0);
@@ -2251,7 +2254,7 @@ for (const initial of [true, false]) {
     t.mock.timers.tick(4_999);
     assert.deepEqual(links(), []);
     t.mock.timers.tick(1);
-    assert.deepEqual(links().map(p => [p.href, p.children, p.target, p.rel, p.prefetch, p.onClick]), [
+    assert.deepEqual(links().map(p => [p.href, words(p.children), p.target, p.rel, p.prefetch, p.onClick]), [
       ["/account/orders", "View orders (opens in a new tab)", "_blank", "noopener noreferrer", false, undefined],
     ]);
     hidden();

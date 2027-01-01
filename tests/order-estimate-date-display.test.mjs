@@ -157,7 +157,6 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     } },
     "@/components/LocalDate": { default: LocalDate },
     "@/components/OrderTimeline": { default: Timeline },
-    "@/components/OrderEmailNumber": loadWithStubs(source("src/components/OrderEmailNumber.tsx")),
     "@/components/LabelSection": loadWithStubs(source("src/components/LabelSection.tsx"), {
       "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
       "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
@@ -278,7 +277,7 @@ for (const kind of ["buyer", "seller"]) {
 test("maker packing preview limits order details to the short number and gift flags", async () => {
   const fixture = packingOrder({ id: "hidden-prefix-aB17xq94" });
   const { packing, print } = await detail("seller", fixture);
-  assert.deepEqual(packing, { shortOrderId: "aB17xq94", giftWrapping: false, hasGiftNote: true, items: [
+  assert.deepEqual(packing, { shortOrderId: "AB17XQ94", giftWrapping: false, hasGiftNote: true, items: [
     { title: "Tray <img>", quantity: 2, options: ["Finish: Oil", "Size: Large"] },
     { title: "Tray <img>", quantity: 1, options: [] },
   ] });
@@ -289,12 +288,12 @@ test("maker packing preview limits order details to the short number and gift fl
     react: { ...React, useState: () => [blocked, value => { blocked = value; }] },
   }).default;
   const button = nodes(Checklist(packing)).find(node => node.type === "button");
-  assert.equal(button.props.children, "Preview packing checklist");
+  assert.equal(button.props.children, "Print packing checklist");
   const [tab] = previewTabs([button]);
   assert.match(renderToStaticMarkup(React.createElement(Checklist, packing)), /Allow pop-ups/);
   assert.equal(tab.document.title, "Workshop packing checklist");
   assert.deepEqual(tab.text.slice(1, -2), [
-    "Packing checklist", "Order #aB17xq94", "Gift note: see the order", "Workshop copy only. Keep this sheet out of the package.",
+    "Packing checklist", "Order #AB17XQ94", "Gift note: see the order", "Workshop copy only. Keep this sheet out of the package.",
     "□", "Tray <img>", "Quantity 2", "Finish: Oil", "Size: Large",
     "□", "Tray <img>", "Quantity 1", "No option details shown.",
   ]);
@@ -307,7 +306,7 @@ test("maker packing preserves internal spacing in recorded monograms beside each
     selectedVariants: [{ groupName: "Monogram", optionLabel, priceAdjustCents: 0 }],
   })));
   const { html, packing } = await detail("seller", packingOrder({ items }));
-  // The order rows above Preview packing checklist must preserve the same spacing as the sheet.
+  // The order rows above Print packing checklist must preserve the same spacing as the sheet.
   const lines = [...html.matchAll(/<li\b.*?<\/li>/gs)].map(match => match[0])
     .filter(line => line.includes("Monogram:"));
   assert.equal(lines.length, 2);
@@ -348,7 +347,7 @@ test("maker packing keeps gift note reminders independent of wrapping and fees",
     const button = nodes(Checklist(packing)).find(node => node.type === "button");
     const [tab] = previewTabs([button]);
     assert.deepEqual(tab.text.slice(1, -2), [
-      "Packing checklist", "Order #bF25zx17",
+      "Packing checklist", "Order #BF25ZX17",
       ...(giftWrapping ? ["Gift wrapping requested"] : []),
       ...(hasGiftNote ? ["Gift note: see the order"] : []),
       "Workshop copy only. Keep this sheet out of the package.",
@@ -481,11 +480,11 @@ test("gift insert uses only the packed piece count across wrapping and note comb
       get(target, key) { reads.add(key); return target[key]; },
     }))).filter(node => node.type === "button");
     const button = label => buttons.find(node => node.props.children === label);
-    const gift = button("Gift insert");
+    const gift = button("Print gift insert");
     const [first] = previewTabs([gift]);
     assert.deepEqual([...reads], ["pieceCount"]);
     const makerButtons = nodes(Packing(packing)).filter(node => node.type === "button");
-    const insert = makerButtons.find(node => node.props.children === "Preview gift insert");
+    const insert = makerButtons.find(node => node.props.children === "Print gift insert");
     assert.equal(Boolean(insert), giftWrapping || Boolean(giftNote?.trim()));
     if (insert) {
       assert.equal(insert.props.type, "button");
@@ -496,7 +495,7 @@ test("gift insert uses only the packed piece count across wrapping and note comb
       assert.equal(workshop.document.title, "Workshop packing checklist");
       assert.ok(workshop.text.includes("Workshop copy only. Keep this sheet out of the package."));
     }
-    const [receipt] = previewTabs([button("Printable receipt")]);
+    const [receipt] = previewTabs([button("Print receipt")]);
     assert.ok(receipt.text.includes(print.total));
     assert.equal(receipt.text.includes("Gift wrapping"), giftWrappingPriceCents > 0);
     if (giftWrappingPriceCents > 0) assert.ok(receipt.text.includes("$2.50"));
@@ -533,10 +532,10 @@ test("two gift orders sharing a short number keep their own counts and no prices
     assert.ok(receipt.text.includes(quantity === 2 ? "$47.50" : "$27.50"));
     assert.ok(receipt.text.includes("Name: " + label));
     const view = () => nodes(Checklist(packing));
-    const insert = view().find(n => n.props.children === "Preview gift insert");
+    const insert = view().find(n => n.props.children === "Print gift insert");
     assert.ok(insert);
     buttons.push(insert);
-    const [workshop] = previewTabs([view().find(n => n.props.children === "Preview packing checklist")]);
+    const [workshop] = previewTabs([view().find(n => n.props.children === "Print packing checklist")]);
     assert.ok(workshop.text.includes("Name: " + label));
     assert.doesNotMatch(workshop.text.join(" "), /Private message/);
     assert.ok(view().some(n => n.props.role === "alert"));
@@ -716,17 +715,17 @@ test("buyer print previews need a paid, consistent receipt without a refund or o
   assert.equal(await view({}, null, { ...thread, status: "RESOLVED", resolution: "REFUND_PARTIAL", refundAmountCents: 50 }), undefined);
 });
 
-test("order details match email references without changing the receipt or the workshop reference", async () => {
+test("order details and the packing sheet show the one short order number", async () => {
   for (const id of ["one_aB17xq94", "two_aB17xq94", "old_zX17XQ94"]) {
     const fixture = packingOrder({ id });
     const buyer = await detail("buyer", fixture);
     const maker = await detail("seller", fixture);
     for (const page of [buyer, maker]) {
-      assert.ok(page.html.includes("#" + id.slice(-8)));
-      assert.match(page.html, /Email number #17XQ94/);
+      assert.ok(page.html.includes("#" + id.slice(-8).toUpperCase()));
+      assert.doesNotMatch(page.html, /Email number/);
     }
     assert.equal(buyer.print.reference, id);
-    assert.equal(maker.packing.shortOrderId, id.slice(-8));
+    assert.equal(maker.packing.shortOrderId, id.slice(-8).toUpperCase());
   }
 });
 
@@ -2234,7 +2233,7 @@ test("blocked maker checklist keeps temporary labels with the right item, quanti
   const { packing } = await detail("seller", fixture);
   const view = blockedMakerPreview();
   assert.doesNotMatch(view.render(packing), /checkbox|<details|role="alert"/);
-  const { inline, printed } = view.tryPreview(packing, "Preview packing checklist");
+  const { inline, printed } = view.tryPreview(packing, "Print packing checklist");
   assert.match(inline, /print:hidden.*role="alert".*<details.*<summary.*checklist/s);
   const labels = [...inline.matchAll(/<label\b[^>]*>(.*?)<\/label>/gs)].map(match => match[1]);
   assert.equal(labels.length, 2);
@@ -2250,7 +2249,7 @@ test("blocked maker checklist keeps temporary labels with the right item, quanti
   assert.doesNotMatch(inline, /private-prefix|Hidden gift|Hidden notes|\$|<form|<a /);
   assert.ok(printed.text.includes("Finish: A   B"));
   assert.doesNotMatch(view.render({ ...packing, items: structuredClone(packing.items) }), /checkbox|role="alert"/);
-  view.tryPreview(packing, "Preview packing checklist");
+  view.tryPreview(packing, "Print packing checklist");
 });
 
 test("blocked maker gift insert offers only the piece count, separate from workshop details", async () => {
@@ -2263,8 +2262,8 @@ test("blocked maker gift insert offers only the piece count, separate from works
     }
     const { packing } = await detail("seller", fixture);
     assert.doesNotMatch(view.render(packing), /handmade piece|role="alert"/);
-    view.tryPreview(packing, "Preview packing checklist");
-    const { inline, printed } = view.tryPreview(packing, "Preview gift insert");
+    view.tryPreview(packing, "Print packing checklist");
+    const { inline, printed } = view.tryPreview(packing, "Print gift insert");
     const label = count === 1 ? "One handmade piece" : "3 handmade pieces";
     assert.ok(printed.text.includes(label));
     assert.ok(inline.includes(label));

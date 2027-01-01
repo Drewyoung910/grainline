@@ -115,7 +115,7 @@ test("a confirmed conflict after a lost response keeps edits while checking the 
   await f.submit();
   assert.equal(JSON.parse(f.requests[1].body).description, edited);
   assert.ok(f.html().includes(error));
-  assert.match(f.html(), /Your draft stays in this tab.*Check order status \(opens in a new tab\)/);
+  assert.match(f.html(), /Your draft stays in this tab.*Check order status<span class="sr-only"> \(opens in a new tab\)/);
   assert.match(f.html(), /href="\/dashboard\/orders\/order" target="_blank" rel="noopener noreferrer"/);
   await f.submit();
   assert.equal(f.requests.length, 2);

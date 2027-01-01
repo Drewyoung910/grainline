@@ -22,6 +22,7 @@ import {
 } from "@/lib/emailPreferencePolicy";
 import type { EmailNotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
 import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
+import { orderNumber } from "@/lib/orderNumber";
 
 const EMAIL_FROM = requiredProductionEnv("EMAIL_FROM");
 const HAS_RESEND = !!process.env.RESEND_API_KEY && !!EMAIL_FROM;
@@ -67,7 +68,7 @@ function truncateSubjectText(s: string, maxLength: number) {
 
 function shortId(id: string | null | undefined) {
   const normalized = safeSubject(id ?? "");
-  return normalized ? normalized.slice(-6).toUpperCase() : "";
+  return normalized ? orderNumber(normalized) : "";
 }
 
 function orderSubjectSuffix(orderId: string) {

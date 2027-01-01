@@ -958,8 +958,8 @@ export default function AnalyticsPage() {
           </div>
         ) : null}
         {data && !loading && (
-          <details className="mt-3 max-w-3xl text-sm text-neutral-600">
-            <summary className="cursor-pointer py-2 font-medium">Activity per 100 views and counting rules</summary>
+          <div className="smooth-details mt-3 max-w-3xl text-sm text-neutral-600"><details>
+            <summary className="min-h-11 cursor-pointer py-2 font-medium">Activity per 100 views and counting rules</summary>
             <p>Views and card clicks are filtered separately, including repeat activity from the same
               browser or network. These comparisons can exceed 100. They don’t measure the percentage
               of visitors who clicked or bought something.</p>
@@ -992,7 +992,7 @@ export default function AnalyticsPage() {
               It must have been added during this period at least 24 hours ago. Changing quantity doesn’t
               restart the clock. Removing it or buying the same listing later can lower an earlier count,
               even if the buyer chose a different option. An open line doesn’t tell us whether a buyer gave up.</p>
-          </details>
+          </details></div>
         )}
       </section>
 
@@ -1190,8 +1190,8 @@ export default function AnalyticsPage() {
               delivered and picked-up orders across all dates, before fees. Shipping and response rates
               use the 90 days before the last calculation. Both thresholds apply even without eligible activity.
             </p>
-            <details className="mt-2 text-sm text-neutral-600">
-              <summary className="cursor-pointer py-2 font-medium">How shipping and replies count</summary>
+            <div className="smooth-details mt-2 text-sm text-neutral-600"><details>
+              <summary className="min-h-11 cursor-pointer py-2 font-medium">How shipping and replies count</summary>
               <p>Shipping counts orders marked shipped during the window with a preparation deadline.
                 Pickup and orders still waiting to ship are outside that rate. We compare the recorded
                 shipment time with the deadline, even if the carrier collects the parcel later.</p>
@@ -1202,7 +1202,7 @@ export default function AnalyticsPage() {
               <p className="mt-2">A new question in an older thread doesn’t restart the clock.
                 Archiving or blocking doesn’t remove a conversation from this calculation.
                 You never need to contact someone who makes you feel unsafe.</p>
-            </details>
+            </details></div>
             {data.guildMetrics.lastCalculatedAt && (
               <p className="text-xs text-neutral-500 mt-1">
                 Last updated: {new Date(data.guildMetrics.lastCalculatedAt).toLocaleString("en-US")}
