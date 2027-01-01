@@ -109,9 +109,9 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
   return Object.freeze([...latestByRoleAndIdentity.values()]);
 }
 
-// The shop removal app requires both corrections together. Keep the original
-// preparation and activation catalogs exact for their historical inspections.
-function shopRemovalReadiness() {
+// Pin installed corrections for current builds. Keep historical preparation
+// and activation catalogs exact for their original inspections.
+function currentRuntimeReadiness() {
   const entries = [...privateTableRuntimeReadinessFunctionsForSelections(
     PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS,
   )];
@@ -129,10 +129,18 @@ function shopRemovalReadiness() {
   });
   entries[index] = required(audit, "980d7fdc34d77223fbbb901278cf5ee76f67171e2636607a82843b6e0a8c9615");
   entries.push(required(cancel, "0427afb517b9ecabbeb93059b4fc723da59384bfe0c5df374badcc1089645eb5"));
+
+  const featured = "grainline_seller_owner_featured_listing_toggle(text, text)";
+  const writer = entries.findIndex((entry) => entry.identity === featured);
+  if (
+    entries[writer]?.executeRole !== "runtime"
+    || entries[writer].sourceSha256 !== "43a52b3b7126fef70af88ea8401006c51bffb79acb31eddda97c847517fa8617"
+  ) throw new Error("featured listing runtime predecessor drifted");
+  entries[writer] = required(featured, "eaf645fa096f119924effdc7629775af1943cb41b10db099bb23c172568c7d10");
   return Object.freeze(entries);
 }
 
-export const PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS = shopRemovalReadiness();
+export const PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS = currentRuntimeReadiness();
 
 const stopped = () => new Error(
   "private-table runtime readiness gate stopped; preparation is absent or authority drifted",

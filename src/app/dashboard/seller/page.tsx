@@ -7,6 +7,7 @@ import { ensureSeller, existingSellerForEdit } from "@/lib/ensureSeller";
 import { revalidatePath } from "next/cache";
 import SellerLocationSection from "@/components/SellerLocationSection";
 import VacationModeForm from "./VacationModeForm";
+import ShippingRemovalNotice from "@/components/ShippingRemovalNotice";
 import SellerShipFromAddressFields from "@/components/SellerShipFromAddressFields";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
@@ -284,9 +285,9 @@ export default async function SellerSettingsPage({
   }
   if (!me) redirect("/sign-in?redirect_url=/dashboard/seller");
 
-  const [row, draftCount, userRow, latestPayoutFailure] = await Promise.all([
+  const [row, { draftCount, activeCount }, userRow, latestPayoutFailure] = await Promise.all([
     sellerOwnerShopSettingsState(seller.id, seller.userId),
-    listingOwnerCounts(me.id).then((counts) => counts.draftCount),
+    listingOwnerCounts(me.id),
     userOwnerNotificationPreferences(prisma, me.id),
     latestSellerPayoutFailure(me.id),
   ]);
@@ -435,7 +436,7 @@ export default async function SellerSettingsPage({
       {section === "shipping" && (
         <ActionForm action={updateSellerProfile} key={seller.id} preserveOnError warnOnUnsavedChanges
           successToast={fromListing ? "Settings saved. Return to your listing tab." : undefined}
-          className="card-section space-y-6 p-6">
+          className="card-section overflow-clip! space-y-6 p-6">
           {fromSetup && (
             <>
               <input type="hidden" name="from" value="setup" />
@@ -521,7 +522,7 @@ export default async function SellerSettingsPage({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               id="allowLocalPickup"
               name="allowLocalPickup"
@@ -662,13 +663,13 @@ export default async function SellerSettingsPage({
           </div>
         </div>
 
-        {currentRow && !sellerDeliveryReady(currentRow) && (
+        {currentRow && !sellerDeliveryReady(currentRow) ? (
           <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             {listingPackageAdvice(currentRow).complete
               ? "Your saved settings leave checkout with no delivery option. Complete your ship-from address for live rates, set a flat rate, or allow local pickup."
               : "Your saved settings leave checkout with no delivery option. Allow local pickup, set a flat rate, or add a ship-from address and packed measurements for live rates."}
           </p>
-        )}
+        ) : currentRow && activeCount > 0 ? <ShippingRemovalNotice /> : null}
         {fromListing && (
           <p className="text-sm text-neutral-600">
             After saving, switch back to your listing tab. Save any listing edits there before refreshing the delivery check.

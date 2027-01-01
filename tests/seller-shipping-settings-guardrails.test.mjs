@@ -36,7 +36,8 @@ describe("seller shipping settings guardrails", () => {
     assert.match(sellerSettings, /used if the carrier quote provider is temporarily unavailable\./);
   });
 
-  async function settingsForm(saved, params = {}) {
+  async function settingsForm(saved, params = {}, activeCount = 0) {
+    const Preview = () => null;
     const writes = [];
     const row = saved === undefined ? { defaultPkgLengthCm: 31.1, defaultPkgWidthCm: 94.3, defaultPkgHeightCm: 0.3, defaultPkgWeightGrams: 5557 } : saved;
     const owner = loadWithStubs("src/lib/ensureSeller.ts", {
@@ -50,7 +51,8 @@ describe("seller shipping settings guardrails", () => {
       "@clerk/nextjs/server": { auth: () => ({ userId: "clerk" }) },
       "@/lib/ensureSeller": { ...owner, ensureSeller: () => ({ seller: { id: "shop", userId: "maker" } }) },
       "@/lib/ensureUser": { ensureUser: () => ({ id: "maker" }) },
-      "@/lib/listingOwnerAccess": { listingOwnerCounts: async () => ({ draftCount: 0 }) },
+      "@/lib/listingOwnerAccess": { listingOwnerCounts: async () => ({ draftCount: 0, activeCount }) },
+      "@/components/ShippingRemovalNotice": { default: Preview },
       "@/lib/listingPackageInput": packageInput,
       "@/lib/addressFields": addresses,
       "@/lib/textLength": textLength,
@@ -69,11 +71,12 @@ describe("seller shipping settings guardrails", () => {
     const tree = await page({ searchParams: Promise.resolve({ section: "shipping", ...params }) });
     const inputs = new Map();
     const notices = [], rendered = [];
-    let action, expectedSellerId;
+    let action, expectedSellerId, preview = false;
     function visit(node) {
       if (Array.isArray(node)) return node.forEach(visit);
       if (!node?.props) return;
       rendered.push(node.props);
+      if (node.type === Preview) preview = true;
       if (node.props.name === "expectedSellerId") expectedSellerId = node.props.value;
       if (node.props.role === "status") notices.push(node.props.children);
       if (node.props.action) action = node.props.action;
@@ -81,7 +84,7 @@ describe("seller shipping settings guardrails", () => {
       visit(node.props.children);
     }
     visit(tree);
-    return { action, expectedSellerId, inputs, row, writes, notices, rendered };
+    return { action, expectedSellerId, inputs, row, writes, notices, rendered, preview };
   }
 
   it("shipping settings guide makers back to the original listing tab only after saving there", async () => {
@@ -120,6 +123,74 @@ describe("seller shipping settings guardrails", () => {
       assert.equal(f.rendered.find(p => p.action).successToast, undefined);
       assert.equal(f.rendered.some(p => typeof p.children === "string" && /listing tab/i.test(p.children)), false);
     }
+  });
+
+  it("previews losing delivery only for active listings with an existing option", async () => {
+    for (const saved of [{ allowLocalPickup: true }, { shippingFlatRateCents: 0 },
+      { shipFromLine1: "1 Mill", shipFromCity: "Austin", shipFromState: "TX", shipFromPostal: "78701" }]) {
+      const form = await settingsForm(saved, {}, 1);
+      assert.equal(form.preview, true);
+      assert.deepEqual(form.writes, []);
+      assert.deepEqual(form.notices, []);
+      assert.equal((await settingsForm(saved)).preview, false);
+    }
+    assert.equal((await settingsForm({}, {}, 2)).preview, false);
+    assert.equal((await settingsForm(null, {}, 2)).preview, false);
+  });
+
+  it("checks the current draft and restored fields without submitting or inferring a rate", async () => {
+    const doc = new EventTarget();
+    const form = Object.assign(new EventTarget(), { ownerDocument: doc });
+    const values = {
+      allowLocalPickup: { checked: true }, shippingFlatRate: { value: "" },
+      shipFromLine1: { value: "1 Mill" }, shipFromState: { value: "TX" }, shipFromCity: { value: " " },
+      shipFromPostal: { value: "78701" }, shipFromCountry: { value: "US" },
+    };
+    form.querySelector = selector => values[selector.split('"')[1]];
+    const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+    let warn, cleanup;
+    const Notice = loadWithStubs("src/components/ShippingRemovalNotice.tsx", {
+      "@/lib/shippingQuoteState": { checkoutShippingOrigin },
+      react: {
+        useRef: () => ({ current: { closest: () => form } }),
+        useState: initial => initial === false ? [warn, value => { warn = value; }] : [null, () => {}],
+        useEffect: mount => { cleanup = mount(); },
+      },
+    }).default;
+    Notice();
+    assert.equal(warn, false);
+    values.allowLocalPickup.checked = false;
+    form.dispatchEvent(new Event("change"));
+    await settled();
+    assert.equal(warn, true);
+    for (const rate of ["0", "9.50", ""]) {
+      values.shippingFlatRate.value = rate;
+      form.dispatchEvent(new Event("input"));
+      await settled();
+      assert.equal(warn, rate === "");
+    }
+    // A reset can leave the controlled select unselected until the city edit commits.
+    values.shipFromState.value = "";
+    values.shipFromCity.value = "Austin";
+    form.dispatchEvent(new Event("input"));
+    values.shipFromState.value = "TX";
+    await settled();
+    assert.equal(warn, false);
+    values.shipFromState.value = "";
+    doc.dispatchEvent(new Event("actionform:error"));
+    assert.equal(warn, true);
+    form.dispatchEvent(new Event("reset"));
+    values.allowLocalPickup.checked = true;
+    await settled();
+    assert.equal(warn, false);
+    values.allowLocalPickup.checked = false;
+    doc.dispatchEvent(new Event("actionform:ok"));
+    assert.equal(warn, true);
+    values.allowLocalPickup.checked = true;
+    form.dispatchEvent(new Event("input"));
+    cleanup();
+    await settled();
+    assert.equal(warn, true);
   });
 
   it("warns after the last pickup or flat rate is removed without blocking the save", async () => {
