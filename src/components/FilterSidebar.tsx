@@ -308,12 +308,12 @@ export default function FilterSidebar({ popularTags, areaName, cityHint }: { pop
 
   const closeCategoryMenu = React.useCallback((returnFocus = false) => {
     if (!categoryOpen || categoryCloseTimerRef.current !== null) return;
+    if (returnFocus) categoryButtonRef.current?.focus({ preventScroll: true });
     setCategoryClosing(true);
     categoryCloseTimerRef.current = window.setTimeout(() => {
       categoryCloseTimerRef.current = null;
       setCategoryClosing(false);
       setCategoryOpen(false);
-      if (returnFocus) categoryButtonRef.current?.focus({ preventScroll: true });
     }, 140);
   }, [categoryOpen]);
 
@@ -365,7 +365,7 @@ export default function FilterSidebar({ popularTags, areaName, cityHint }: { pop
                   window.clearTimeout(categoryCloseTimerRef.current);
                   categoryCloseTimerRef.current = null;
                 }
-                if (categoryOpen) closeCategoryMenu();
+                if (categoryOpen && !categoryClosing) closeCategoryMenu();
                 else {
                   setCategoryClosing(false);
                   setCategoryOpen(true);
@@ -379,6 +379,7 @@ export default function FilterSidebar({ popularTags, areaName, cityHint }: { pop
             {categoryOpen && (
               <nav
                 id={`${baseId}-category-options`}
+                inert={categoryClosing}
                 aria-labelledby={`${baseId}-category`}
                 className={`scrollbar-hidden absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 max-h-[min(26rem,calc(100dvh-var(--site-header-offset)-4rem))] origin-top flex flex-col gap-0.5 overflow-y-auto rounded-2xl bg-white p-1.5 popover-shadow motion-reduce:animate-none ${
                   categoryClosing ? "pointer-events-none animate-menu-out" : "animate-menu-in"
@@ -395,6 +396,8 @@ export default function FilterSidebar({ popularTags, areaName, cityHint }: { pop
                       data-filter-changes={JSON.stringify({ category: value || null })}
                       onPointerUp={(event) => event.currentTarget.blur()}
                       onClick={(event) => {
+                        if (event.defaultPrevented || !isPlainClick(event)) return;
+                        if (event.detail === 0) categoryButtonRef.current?.focus({ preventScroll: true });
                         handleFilterLinkClick(event);
                         setCategoryClosing(false);
                         setCategoryOpen(false);

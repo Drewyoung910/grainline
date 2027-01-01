@@ -152,3 +152,17 @@ describe("Order staff read state", () => {
     assert.equal(detail?.items[0].selectedVariants?.[0].optionLabel, label);
   });
 });
+
+describe("staff purchase type for inventory decisions", () => {
+  it("preserves an explicit purchase type even if the display snapshot is incomplete", () => {
+    for (const listingType of ["MADE_TO_ORDER", "IN_STOCK", "UNKNOWN", null, 0, ["IN_STOCK"]]) {
+      const row = detailRow();
+      row.items[0].listingSnapshot = { listingType };
+      const item = staffOrderDetailFromRows([row]).items[0];
+      assert.equal(item.snapshot.title, "Purchased item");
+      assert.equal(item.currentListingType, "IN_STOCK");
+      assert.equal(item.savedListingType, ["MADE_TO_ORDER", "IN_STOCK"].includes(listingType) ? listingType : null);
+    }
+    assert.equal(staffOrderDetailFromRows([detailRow()]).items[0].savedListingType, null);
+  });
+});
