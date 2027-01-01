@@ -19,6 +19,7 @@ import {
   readSupportRequestStaffState,
   type SupportRequestStaffRow,
 } from "@/lib/supportRequestAccess";
+import { isSupportItemId, supportCommissionId } from "@/lib/supportReference";
 import { publicListingPath } from "@/lib/publicPaths";
 import { ChevronRight } from "@/components/icons";
 
@@ -68,6 +69,9 @@ function RequestCard({
   const overdue = request.status !== "CLOSED" && remaining < 0;
   const dueSoon = request.status !== "CLOSED" && remaining >= 0 && remaining <= 86_400_000;
   const providerDeletion = isProviderDeletion(request);
+  const commissionId = request.kind === "SUPPORT" && request.topic === "other" && !request.listingId && !request.orderId
+    ? supportCommissionId(request.message)
+    : null;
   const emailState = providerDeletion
     ? { label: "Internal follow-up", tone: "neutral", message: null }
     : supportRequestEmailNotificationState(request);
@@ -145,12 +149,31 @@ function RequestCard({
               <div>
                 <dt className="text-xs font-medium uppercase text-neutral-500">Listing ID</dt>
                 <dd>
-                  <Link
-                    href={`${publicListingPath(request.listingId)}?preview=admin`}
-                    className="font-mono text-xs font-medium text-neutral-700 underline underline-offset-2 hover:text-neutral-950"
+                  {isSupportItemId(request.listingId) ? (
+                    <a
+                      href={`${publicListingPath(request.listingId)}?preview=admin`}
+                      referrerPolicy="no-referrer"
+                      className="font-mono text-xs font-medium text-neutral-700 underline underline-offset-2 hover:text-neutral-950 wrap-anywhere"
+                    >
+                      {request.listingId}
+                    </a>
+                  ) : (
+                    <span className="font-mono text-xs wrap-anywhere">{request.listingId}</span>
+                  )}
+                </dd>
+              </div>
+            )}
+            {commissionId && (
+              <div>
+                <dt className="text-xs font-medium uppercase text-neutral-500">Supplied commission request ID</dt>
+                <dd>
+                  <a
+                    href={`/commission/${commissionId}`}
+                    referrerPolicy="no-referrer"
+                    className="font-mono text-xs font-medium text-neutral-700 underline underline-offset-2 hover:text-neutral-950 wrap-anywhere"
                   >
-                    {request.listingId}
-                  </Link>
+                    {commissionId}
+                  </a>
                 </dd>
               </div>
             )}

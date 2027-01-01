@@ -114,7 +114,7 @@ async function renderRatings(piece, otherPieces = [], { listing, seller, checkou
     purchase: renderToStaticMarkup(React.createElement(panel, tree.find((node) => node.type === "panel").props)),
     reviews: renderToStaticMarkup(await reviews(tree.find((node) => node.type === "reviews").props)),
     aggregate: product.aggregateRating,
-    availability: product.offers.availability,
+    availability: product.offers?.availability,
     details: tree.filter(node => node.type === "dd").map(node => node.props.children),
   };
 }
@@ -251,6 +251,29 @@ test("listing type stays separate from availability when a required option sells
   }
   const made = await renderRatings([], [], { listing: { listingType: "MADE_TO_ORDER" } });
   assert.ok(made.details.includes("Made to order"));
+});
+
+test("a paused maker keeps the public product and its own rating without advertising an offer", async () => {
+  const view = (acceptingNewOrders, status = "ACTIVE") => renderRatings([4.5], [1], {
+    checkout: true,
+    listing: { status, priceCents: 7123 },
+    seller: { chargesEnabled: true, stripeAccountSupported: true, acceptingNewOrders },
+  });
+  const open = await view(true);
+  const { offers, ...product } = open.product;
+  assert.equal(open.panelProps.canBuy, true);
+  assert.equal(offers.price, "71.23");
+  assert.equal(offers.availability, "https://schema.org/InStock");
+  assert.deepEqual(product.aggregateRating, { "@type": "AggregateRating", ratingValue: "4.5", reviewCount: 1 });
+
+  const paused = await view(false);
+  assert.equal(paused.panelProps.canBuy, false);
+  assert.match(paused.purchase, /In Stock · 1 available/);
+  assert.deepEqual(paused.product, product);
+
+  const soldOut = await view(true, "SOLD_OUT");
+  assert.equal(soldOut.panelProps.canBuy, false);
+  assert.equal(soldOut.availability, "https://schema.org/OutOfStock");
 });
 
 test("paused makers and unavailable pieces have no public processing estimate", async () => {

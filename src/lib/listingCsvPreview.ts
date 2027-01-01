@@ -124,23 +124,27 @@ function checkRow(row: Row, line: number, firstTitleLine: Map<string, number>) {
     if (result.ok) return result.value;
     errors.push(label + " — " + result.error);
   }
-  for (const [key, target, max] of [
+  const textFields = [
     ["title", "title", 100], ["description", "description", 2000], ["meta_description", "metaDescription", 160],
-  ] as const) {
+  ] as const;
+  for (const [key, target, max] of textFields) {
     if (row[key].length > max) errors.push(key + " — Use at most " + max + " characters.");
     else form.set(target, row[key]);
   }
-  // An oversized description must not hide a missing or repeated title.
-  if (form.has("title")) {
-    const text = check("Text", listingTextInput(form));
-    let title = text?.title;
-    // A description can expand during normalization even when the raw cell fits.
-    if (!text) {
-      const titleOnly = new FormData();
-      titleOnly.set("title", row.title);
-      const parsed = listingTextInput(titleOnly);
-      if (parsed.ok) title = parsed.value.title;
+  const text = listingTextInput(form);
+  let title = text.ok ? text.value.title : undefined;
+  if (!text.ok) {
+    // The editor reports its first error. Check each in-bounds cell separately
+    // so one value that expands on save cannot hide another field's error.
+    for (const [key, target] of textFields) {
+      if (!form.has(target)) continue;
+      const field = new FormData();
+      field.set(target, row[key]);
+      const value = check(key, listingTextInput(field));
+      if (key === "title") title = value?.title;
     }
+  }
+  if (form.has("title")) {
     if (title === "") errors.push("Enter a title.");
     if (title) {
       if (title !== row.title) notes.push(`The listing form would use “${title}” as the title.`);
@@ -148,7 +152,7 @@ function checkRow(row: Row, line: number, firstTitleLine: Map<string, number>) {
       if (first === undefined) firstTitleLine.set(title, line);
       else notes.push(`Same title as line ${first}. Check that buyers can tell these pieces apart.`);
     }
-    if (text && form.has("description") && !text.description) notes.push("A blank description may require manual review.");
+    if (text.ok && form.has("description") && !text.value.description) notes.push("A blank description may require manual review.");
   }
   const cents = Number.isFinite(Number(row.price_usd)) ? parseMoneyInputToCents(row.price_usd) : null;
   if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(row.price_usd) || cents === null || cents <= 0) {
