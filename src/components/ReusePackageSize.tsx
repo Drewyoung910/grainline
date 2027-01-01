@@ -26,7 +26,9 @@ function fillSize(form: HTMLFormElement, size: Size) {
   return true;
 }
 
-export default function ReusePackageSize({ viewerId, size }: { viewerId: string; size: Size }) {
+export default function ReusePackageSize({ viewerId, size, recent = [] }: {
+  viewerId: string; size?: Size; recent?: readonly Size[];
+}) {
   const { userId, isLoaded, sessionId } = useAuth();
   const { pending } = useFormStatus();
   const saving = useActionFormPending();
@@ -40,18 +42,28 @@ export default function ReusePackageSize({ viewerId, size }: { viewerId: string;
   if (cleared || !isLoaded || !sessionId || userId !== viewerId) return null;
   return (
     <div className="text-sm">
-      <p className="text-neutral-600">The listing you copied ships in a {size.lengthIn} × {size.widthIn} × {size.heightIn} in box. Enter this piece’s weight yourself.</p>
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm mt-2"
-        disabled={pending || saving}
-        onClick={({ currentTarget }) => {
-          const { form } = currentTarget;
-          if (form && currentTarget.isConnected && !currentTarget.disabled) setBlocked(!fillSize(form, size));
-        }}
-      >
-        Use this box size
-      </button>
+      <p className="text-neutral-600">
+        {size
+          ? `The listing you copied ships in a ${size.lengthIn} × ${size.widthIn} × ${size.heightIn} in box.`
+          : "Reuse a box size from a recent listing (length × width × height)."}{" "}
+        Enter this piece’s weight yourself.
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {(size ? [size] : recent).map(parcel => (
+          <button
+            key={JSON.stringify(parcel)}
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={pending || saving}
+            onClick={({ currentTarget }) => {
+              const { form } = currentTarget;
+              if (form && currentTarget.isConnected && !currentTarget.disabled) setBlocked(!fillSize(form, parcel));
+            }}
+          >
+            {size ? "Use this box size" : `${parcel.lengthIn} × ${parcel.widthIn} × ${parcel.heightIn} in`}
+          </button>
+        ))}
+      </div>
       {blocked && <p role="status" className="mt-2">Clear the length, width and height first, then try again.</p>}
     </div>
   );

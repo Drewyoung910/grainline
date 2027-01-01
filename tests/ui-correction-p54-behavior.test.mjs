@@ -1091,6 +1091,14 @@ function hooks() {
   const slots = [];
   let cursor = 0;
   let effects = [];
+  let layout = [];
+  function schedule(queue, create, deps) {
+    const i = cursor++;
+    const old = slots[i];
+    if (!old || !deps || deps.some((dep, index) => !Object.is(dep, old.deps?.[index]))) {
+      queue.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: create() }; });
+    }
+  }
   const react = {
     useRef(initial) { const i = cursor++; return slots[i] ??= { current: initial }; },
     useState(initial) {
@@ -1100,15 +1108,19 @@ function hooks() {
     },
     useCallback(callback) { cursor++; return callback; },
     useId() { cursor++; return "fixture-id"; },
-    useEffect(create, deps) {
-      const i = cursor++;
-      const old = slots[i];
-      if (!old || !deps || deps.some((dep, index) => !Object.is(dep, old.deps?.[index]))) {
-        effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: create() }; });
-      }
+    useLayoutEffect(create, deps) { schedule(layout, create, deps); },
+    useEffect(create, deps) { schedule(effects, create, deps); },
+  };
+  return {
+    react,
+    unmount() { slots.forEach(slot => slot?.cleanup?.()); },
+    begin() { cursor = 0; effects = []; layout = []; },
+    commit(beforePassive) {
+      layout.forEach(effect => effect());
+      beforePassive?.();
+      effects.forEach(effect => effect());
     },
   };
-  return { react, unmount() { slots.forEach(slot => slot?.cleanup?.()); }, begin() { cursor = 0; effects = []; }, commit() { effects.forEach((effect) => effect()); } };
 }
 class Input {
   constructor(name, value, type = "text") { Object.assign(this, { name, value, type, checked: false }); }
@@ -1155,7 +1167,7 @@ function actionFixture(extraFields = []) {
     window: { innerHeight: 700, setTimeout: (callback) => timers.push(callback) },
     HTMLTextAreaElement: class TextArea {}, document,
   }).default;
-  function render(props = {}, notice) {
+  function render(props = {}, notice, beforePassive) {
     runtime.begin();
     tree = ActionForm({ action: async () => result, preserveOnError: true, warnOnUnsavedChanges: true, ...props });
     nodes(tree).find((node) => node.type === "form").props.ref.current = form;
@@ -1163,7 +1175,7 @@ function actionFixture(extraFields = []) {
     if (status?.props.ref) status.props.ref.current = notice;
     const error = nodes(tree).find((node) => node.props?.role === "alert");
     if (error) error.props.ref.current = alert;
-    runtime.commit();
+    runtime.commit(beforePassive);
   }
   render();
   return {
@@ -1180,7 +1192,7 @@ function actionFixture(extraFields = []) {
     },
     submit() { nodes(tree).find((node) => node.type === "form").props.onSubmitCapture({ currentTarget: form }); },
     edited() { form.dispatchEvent(new Event(draftState.FORM_DRAFT_CHANGE_EVENT)); while (timers.length) timers.shift()(); },
-    complete(next) { result = next; render(); },
+    complete(next, beforePassive) { result = next; render({}, undefined, beforePassive); },
   };
 }
 test("an edit during a pending action cannot submit the form again until settlement", () => {
@@ -1243,6 +1255,30 @@ test("refused saves keep the latest signaled draft; a successful unchanged submi
   f.complete({ ok: true });
   assert.equal(f.dirty, false);
 });
+
+for (const ok of [false, true]) {
+  test("first post-reset keystroke extends the draft after a " + (ok ? "save" : "refusal"), () => {
+    const f = actionFixture();
+    f.city.value = "Walnut";
+    f.submit();
+    f.pending(true);
+    f.title.value = "Side table";
+    f.edited();
+    f.form.dispatchEvent(new Event("reset"));
+    f.title.value = "Same";
+    f.city.value = ok ? "Walnut" : "";
+    f.revision.value = "r2";
+    f.complete(ok ? { ok } : { ok, error: "Check the details" }, () => {
+      f.title.value += "s";
+      f.edited();
+    });
+    assert.equal(f.title.value, "Side tables");
+    assert.equal(f.city.value, "Walnut");
+    if (ok) assert.equal(f.revision.value, "r2");
+    assert.equal(f.dirty, true);
+    assert.deepEqual(f.events.map(e => e.type), [ok ? "actionform:ok" : "actionform:error"]);
+  });
+}
 
 test("a pending save can settle in the same turn as the final edit", () => {
   for (const result of [{ ok: false, error: "Add a photo" }, { ok: true }]) {

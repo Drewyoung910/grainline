@@ -3,6 +3,7 @@ import {
   previousNotificationCoreSource,
   reviewReplyNoticeSource,
   reviewReplyPreferencesSource,
+  supportExportReaderSource,
 } from "./helpers/review-reply-preferences-source.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -87,6 +88,10 @@ const validatorBody = (sql) => sql
 const preferenceBody = (sql) => functionSourceFromMigration(sql, "grainline_user_owner_notification_preference_update");
 sourceByIdentity.set(replyValidator, validatorBody(preferenceSql));
 sourceByIdentity.set(replyWriter, preferenceBody(preferenceSql));
+
+const supportName = "grainline_support_request_owner_export";
+const supportIdentity = `public.${supportName}()`;
+sourceByIdentity.set(supportIdentity, functionSourceFromMigration(supportExportReaderSource(), supportName));
 
 const coreName = "grainline_notification_create_core";
 const socialName = "grainline_notification_create_social_event";
@@ -408,7 +413,7 @@ test("review reply preferences require the exact installed validator, writer and
   }
 });
 
-test("review reply sender checks the exact installed private source and social wrapper", async () => {
+test("the reply sender and Support export require the reviewed installed bodies and execution rights", async () => {
   const social = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter((entry) => entry.identity === socialIdentity);
   assert.equal(social.length, 1);
   assert.equal(social[0].executeRole, "runtime");
@@ -450,6 +455,19 @@ test("review reply sender checks the exact installed private source and social w
     { source: oldCore }, { source: sourceByIdentity.get(coreIdentity) + " " },
     { function_exists: false }, { function_execute: true }, { function_execute: null },
   ]) await reject(coreIdentity, fields);
+  const support = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter((entry) => entry.identity === supportIdentity);
+  assert.equal(support.length, 1);
+  assert.equal(support[0].executeRole, "runtime");
+  const installed = sourceByIdentity.get(supportIdentity);
+  assert.deepEqual(support[0].sourceSha256s, [sha256(installed)]);
+  const original = functionSourceFromMigration(readFileSync(
+    `${migrationRoot}/20261023050000_correct_support_request_email_reuse_privacy/migration.sql`, "utf8",
+  ), supportName);
+  assert.notEqual(original, installed);
+  for (const fields of [
+    { source: original }, { source: installed + " " }, { source: null },
+    { function_exists: false }, { function_execute: false }, { function_execute: null },
+  ]) await reject(supportIdentity, fields);
   await reject(socialIdentity, { function_execute: false });
   await reject(socialIdentity, { source: sourceByIdentity.get(socialIdentity) + " " });
 });

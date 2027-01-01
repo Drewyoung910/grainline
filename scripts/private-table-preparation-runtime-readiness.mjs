@@ -149,6 +149,10 @@ function currentRuntimeReadiness() {
 
   entries.push(
     required(
+      "public.grainline_support_request_owner_export()",
+      "02eb3d5841eee8aa0907b3d3b75dd36c29b34929e2d5841ca28912e584edf859",
+    ),
+    required(
       'public.grainline_notification_create_social_event(text, text, public."NotificationType", text, text, text)',
       "049eafda86793350f31b89ff9af1259f0ca0b3e3b4c6de187c4838013dd89a21",
     ),

@@ -4568,6 +4568,17 @@ describe("database grant inventory guardrails", () => {
       assert.deepEqual(inventory.functions.filter(name => name === core), [core]);
       assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
     }
+    const supportExport =
+      "prisma/migrations/20261231115200_isolate_internal_support_exports/migration.sql";
+    if (existsSync(supportExport)) {
+      assert.ok(existsSync(replyNotice), "Support export reader follows the reply notice");
+      const sql = source(supportExport);
+      assert.equal(createHash("sha256").update(sql).digest("hex"), "549901a5ee5dabee02c9db6b5a50b78f6c30a8cadbf7b6194810e13f965ff048");
+      const reader = "grainline_support_request_owner_export";
+      assert.deepEqual([...sql.matchAll(/^CREATE OR REPLACE FUNCTION public\.(\w+)\(/gmu)].map(m => m[1]), [reader]);
+      assert.deepEqual(inventory.functions.filter(name => name === reader), [reader]);
+      assert.doesNotMatch(sql, /^\s*(?:GRANT|REVOKE|ALTER|CREATE POLICY|SET ROLE|SET SESSION AUTHORIZATION)\b/imu);
+    }
     const refundHistoryFunctions = [
       "grainline_order_payment_buyer_refund_outcomes_v2",
       "grainline_order_payment_seller_refund_outcomes_v2",

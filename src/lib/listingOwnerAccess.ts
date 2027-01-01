@@ -5,6 +5,7 @@ import {
   type DbUserContextTransactionClient,
 } from "@/lib/dbUserContext";
 import { syncListingDirectUploadReferences } from "@/lib/directUploadLifecycle";
+import { savedPackageSize } from "@/lib/listingPackageInput";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 import { isTextWithinCodePointRange } from "@/lib/textLength";
 
@@ -1584,6 +1585,41 @@ function parseListingOwnerExportRow(row: ListingOwnerExportRow): ListingOwnerExp
     photos,
     variantGroups,
   });
+}
+
+// Read just the dimensions for this editor. Never load an entire shop export.
+// The export page can include archived and custom listings, so require the
+// current owner action state in the same statement before offering a size.
+export async function listingOwnerRecentPackageSizes(userId: string, sellerId: string) {
+  if (!validId(userId) || !validId(sellerId)) return [];
+  const limit = 12;
+  const rows = await withDbUserContext(userId, client => client.$queryRaw<Array<{
+    sellerProfileId: unknown;
+    packagedLengthCm: unknown;
+    packagedWidthCm: unknown;
+    packagedHeightCm: unknown;
+  }>>`
+    SELECT owned."sellerProfileId", recent."packagedLengthCm",
+           recent."packagedWidthCm", recent."packagedHeightCm"
+      FROM public.grainline_listing_owner_export_page(NULL::timestamp, NULL::text, ${limit}::integer) AS recent
+      JOIN LATERAL public.grainline_listing_owner_action_state(recent.id) AS owned
+        ON owned."listingId" = recent.id
+     WHERE owned."sellerProfileId" = ${sellerId}::text
+       AND owned.status = 'ACTIVE' AND owned."archivedAt" IS NULL
+       AND owned."isPrivate" = false AND owned."reservedForUserId" IS NULL
+       AND owned."customOrderConversationId" IS NULL
+     ORDER BY recent."createdAt" DESC, recent.id DESC
+  `);
+  if (rows.length > limit || rows.some(row => row.sellerProfileId !== sellerId)) return [];
+  const sizes = new Map<string, NonNullable<ReturnType<typeof savedPackageSize>>>();
+  for (const { packagedLengthCm, packagedWidthCm, packagedHeightCm } of rows) {
+    if (!validNullableFinite(packagedLengthCm) || !validNullableFinite(packagedWidthCm)
+      || !validNullableFinite(packagedHeightCm)) continue;
+    const size = savedPackageSize({ packagedLengthCm, packagedWidthCm, packagedHeightCm });
+    if (size) sizes.set(JSON.stringify(size), size);
+    if (sizes.size === 3) break;
+  }
+  return [...sizes.values()];
 }
 
 const LISTING_OWNER_EXPORT_PAGE_LIMIT = 100;

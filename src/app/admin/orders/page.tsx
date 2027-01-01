@@ -31,11 +31,13 @@ function fmtMoney(cents: number | null | undefined, currency = DEFAULT_CURRENCY)
 export default async function AllOrdersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string | string[]; orderId?: string | string[] }>;
+  searchParams: Promise<{ page?: string | string[]; orderId?: string | string[]; filter?: string | string[] }>;
 }) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
-  const { page: pageParam, orderId } = await searchParams;
+  const { page: pageParam, orderId, filter } = await searchParams;
+  const review = filter === "review";
+  if (filter !== undefined && (!review || orderId !== undefined)) notFound();
   const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
   // Old bookmarked searches may still carry an ID. Never submit another
   // search to that URL, and do not fetch the whole queue to restore one match.
@@ -68,13 +70,16 @@ export default async function AllOrdersPage({
 
   const result = await readStaffOrderPage(
     staff.id,
-    "ALL",
+    review ? "REVIEW_NEEDED" : "ALL",
     requestedPage,
     PAGE_SIZE,
     getOrderStaffReadClient(),
   );
   if (!result) notFound();
   const { totalCount: total, safePage, orders } = result;
+  if (review && (orders.some(order => !order.reviewNeeded) || (total > 0 && !orders.length))) {
+    throw new Error("Order review queue is inconsistent");
+  }
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const lastPage = Math.min(1000, totalPages);
 
@@ -107,18 +112,38 @@ export default async function AllOrdersPage({
 
   return (
     <div>
-      <h1 className="mb-4 font-display text-2xl font-semibold">All Orders</h1>
-      <OrderLookup key={`${staffId}:${staffRole}:${safePage}`} page={safePage} findAction={findOrder} />
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+        <h1 className="font-display text-2xl font-semibold">
+          {review ? "Orders needing review" : "All Orders"}
+        </h1>
+        <Link
+          href={review ? "/admin/orders" : "/admin/orders?filter=review"}
+          prefetch={false}
+          className="btn btn-secondary btn-sm"
+        >
+          {review ? "Show all orders" : "Needs review only"}
+        </Link>
+      </div>
+      {review ? (
+        <p className="mb-3 max-w-2xl text-sm text-neutral-600">
+          This queue includes all review reasons. It can include orders flagged by refund evidence and may miss other open refunds.{" "}
+          <Link href="/admin/flagged" prefetch={false} className="underline underline-offset-4">
+            See review reasons
+          </Link>
+        </p>
+      ) : (
+        <OrderLookup key={`${staffId}:${staffRole}:${safePage}`} page={safePage} findAction={findOrder} />
+      )}
       {totalPages > lastPage && (
         <p className="mb-2 text-sm text-amber-900">
-          This list shows the newest {(lastPage * PAGE_SIZE).toLocaleString("en-US")} orders. Use the full ID to find an older order.
+          This list shows the newest {(lastPage * PAGE_SIZE).toLocaleString("en-US")} orders. {review ? "Search all orders by ID for an older order." : "Use the full ID to find an older order."}
         </p>
       )}
       <p className="text-sm text-neutral-500 mb-6">{total} orders total</p>
 
       {total === 0 ? (
         <div className="card-section px-6 py-16 text-center text-neutral-500">
-          No orders yet
+          {review ? "No orders currently need review." : "No orders yet"}
         </div>
       ) : (
         <>
@@ -203,7 +228,7 @@ export default async function AllOrdersPage({
                       </td>
                       <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                         <Link
-                          href={`/admin/orders/${encodeURIComponent(order.id)}?orderPage=${safePage}`}
+                          href={`/admin/orders/${encodeURIComponent(order.id)}?${review ? "reviewPage" : "orderPage"}=${safePage}`}
                           prefetch={false}
                           className="group inline-flex items-center gap-1 py-1.5 font-medium text-[#2C1F1A] hover:underline text-xs whitespace-nowrap"
                         >
@@ -225,6 +250,7 @@ export default async function AllOrdersPage({
             </span>
             {lastPage > 2 && (
               <form action="/admin/orders" method="get" className="flex items-center gap-2">
+                {review && <input type="hidden" name="filter" value="review" />}
                 <label htmlFor="order-page">Go to page</label>
                 <input
                   id="order-page" name="page" type="number" min={1} max={lastPage} required
@@ -236,7 +262,7 @@ export default async function AllOrdersPage({
             <div className="flex gap-2">
               {safePage > 1 ? (
                 <Link
-                  href={`?page=${safePage - 1}`}
+                  href={`?${review ? "filter=review&" : ""}page=${safePage - 1}`}
                   prefetch={false}
                   className="btn btn-secondary btn-sm"
                 >
@@ -249,7 +275,7 @@ export default async function AllOrdersPage({
               )}
               {safePage < lastPage ? (
                 <Link
-                  href={`?page=${safePage + 1}`}
+                  href={`?${review ? "filter=review&" : ""}page=${safePage + 1}`}
                   prefetch={false}
                   className="btn btn-secondary btn-sm"
                 >
