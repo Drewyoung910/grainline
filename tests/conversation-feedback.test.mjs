@@ -1835,3 +1835,49 @@ test("a new message alert refreshes the filtered desktop inbox even when one unr
     h.unmount();
   }
 });
+
+test("muted conversation refreshes use the desktop inbox and bound burst reads", async t => {
+  const f = desktopInbox(t);
+  await f.load();
+  f.render().find(n => n.type === "controls").props.onQueryChange("oak");
+  f.render();
+  await f.load();
+  const reads = [];
+  globalThis.fetch = async (url, init) => {
+    reads.push([url, init.headers[f.header]]);
+    return Response.json(f.page);
+  };
+  const draft = { value: "Still writing" };
+  document.activeElement = draft;
+  const before = window.location.href;
+  const timers = new Map();
+  window.setTimeout = (fn, delay) => { timers.set(fn, delay); return fn; };
+  window.clearTimeout = fn => timers.delete(fn);
+  const arrive = () => document.dispatchEvent(new Event("grainline:thread-arrival"));
+  const fire = async () => {
+    assert.equal(timers.size, 1);
+    const [fn] = timers.keys();
+    timers.delete(fn);
+    fn();
+    await flush();
+    return f.render().filter(n => n.type === "row").map(n => n.props.id);
+  };
+  f.page.conversations = [{ id: "newer", unreadCount: 0 }];
+  arrive();
+  arrive();
+  assert.deepEqual([...timers.values()], [500]);
+  assert.deepEqual(await fire(), ["newer"]);
+  assert.deepEqual(reads, [["/api/messages/inbox?q=oak", f.viewer.user.id]]);
+  for (let i = 0; i < 10; i++) arrive();
+  assert.equal(timers.size, 1);
+  assert.ok([...timers.values()][0] > 55_000);
+  document.dispatchEvent(new Event("actionform:ok"));
+  assert.deepEqual([...timers.values()], [500], "sending a reply takes priority and replaces the delayed refresh");
+  await fire();
+  assert.equal(reads.length, 2);
+  assert.equal(document.activeElement, draft);
+  assert.equal(window.location.href, before);
+  window.matchMedia = () => ({ matches: false });
+  arrive();
+  assert.equal(timers.size, 0);
+});
