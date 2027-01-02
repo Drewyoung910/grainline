@@ -5,6 +5,9 @@ import { prisma } from "@/lib/db";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ResolveReportButton } from "@/components/admin/ResolveReportButton";
+import ActionForm from "@/components/ActionForm";
+import BlogStatusButton from "@/components/BlogStatusButton";
+import { deleteReportedBlogComment } from "./actions";
 import { DeleteListingButton } from "@/components/admin/DeleteListingButton";
 import { STAFF_REMOVAL_REJECTION_REASON } from "@/lib/listingActionState";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
@@ -306,7 +309,19 @@ export default async function AdminReportsPage({
                         {!blogCommentContextMap.get(r.targetId)!.postPublic && (
                           <p className="text-xs text-neutral-500">The post is no longer public, so it has no link to open.</p>
                         )}
+                        <ActionForm action={deleteReportedBlogComment.bind(null, r.targetId)} successToast="Comment deleted">
+                          <BlogStatusButton
+                            className="btn btn-danger btn-sm mt-1"
+                            pendingLabel="Deleting…"
+                            confirm="Delete this comment from the story? Replies to it stay. This can't be undone."
+                          >
+                            Delete comment
+                          </BlogStatusButton>
+                        </ActionForm>
                       </div>
+                    )}
+                    {r.targetType === "BLOG_COMMENT" && !blogCommentContextMap.has(r.targetId) && (
+                      <span className="text-xs text-neutral-500">This comment has been deleted.</span>
                     )}
                     {r.targetType === "BLOG_COMMENT" && blogCommentSlugMap.has(r.targetId) && (
                       <Link href={`/blog/${blogCommentSlugMap.get(r.targetId)}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
