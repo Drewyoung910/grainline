@@ -58,7 +58,7 @@ test("the story page shortens names before they reach the browser and counts rep
     params: Promise.resolve({ slug: "post" }), searchParams: Promise.resolve({}),
   }));
   assert.match(html, />Jordan S\.</);
-  assert.match(html, /3 comments shown/);
+  assert.match(html, /3 comments</);
   assert.doesNotMatch(html + JSON.stringify(sent), /Smithson|Rivera|robin@/);
   assert.equal(sent.replies[0].authorName, "Casey R.");
 });
