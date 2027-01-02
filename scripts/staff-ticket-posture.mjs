@@ -93,7 +93,7 @@ const ticketQuery = `
       AND EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee='grainline_app_runtime'::regrole)
   ) AS granted`;
 
-export async function readStaffTicket(client, sources, root, phase, trustedDigest) {
+export async function readStaffTicket(client, sources, root, phase, trustedDigest, inventoryReceipt) {
   assert.match(trustedDigest, hex);
   assert.ok(phase === "before" || phase === "after");
   const installed = phase === "after";
@@ -134,6 +134,7 @@ export async function readStaffTicket(client, sources, root, phase, trustedDiges
     root,
     "after",
     trustedDigest,
+    inventoryReceipt,
   );
   assert.ok(inspected && checked);
   if (!installed) requireSupport(predecessor, trustedDigest);

@@ -41,11 +41,11 @@ const catalog = `
  FROM pg_proc actor
  WHERE actor.pronamespace='public'::regnamespace AND actor.proname='grainline_seller_owner_featured_listing_toggle'`;
 
-export async function inspectFeatured(client, sources, root, phase) {
+export async function inspectFeatured(client, sources, root, phase, inventoryReceipt) {
   assert.ok(phase === "before" || phase === "after");
   assert.equal(LABEL_STEPS.at(-1).name, target);
   const { readLabelSnapshot } = await import("./order-label-rollout-posture.mjs");
-  const snapshot = await readLabelSnapshot(client, sources, target, root);
+  const snapshot = await readLabelSnapshot(client, sources, target, root, inventoryReceipt);
   const { rows } = await client.query(catalog);
   return validateFeatured(snapshot, rows, phase);
 }
@@ -131,7 +131,7 @@ export function partitionAttempts(rows, phase) {
   return { old, receipt: sha(JSON.stringify([row.id, successor, checksum, row.started_us, row.finished_us])) };
 }
 
-export async function readRetained(client, sources, root, phase) {
+export async function readRetained(client, sources, root, phase, inventoryReceipt) {
   const prefix = checkedPrefix(sources);
   let receipt;
   const delegate = {
@@ -145,7 +145,7 @@ export async function readRetained(client, sources, root, phase) {
       return { rows: result.old };
     },
   };
-  const predecessor = await inspectFeatured(delegate, prefix, root, phase);
+  const predecessor = await inspectFeatured(delegate, prefix, root, phase, inventoryReceipt);
   assert.notEqual(receipt, undefined);
   return { successor, manifest, receipt, predecessor };
 }

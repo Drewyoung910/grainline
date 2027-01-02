@@ -83,6 +83,18 @@ function applied(rows, name, checksum) {
   return row.hash;
 }
 
+export async function readLookupDefinition(client, phase) {
+  assert.ok(phase === "before" || phase === "after");
+  const installed = phase === "after";
+  const { rows: ops } = await client.query(definition);
+  assert.equal(ops.length, 1);
+  const [op] = ops;
+  assert.equal(op.internal, true);
+  assert.equal(op.language, installed ? "plpgsql" : "sql");
+  assert.equal(op.body, installed ? nextBody : currentBody);
+  return op;
+}
+
 export async function inspectLookup(client, phase) {
   assert.ok(phase === "before" || phase === "after");
   const installed = phase === "after";
@@ -91,12 +103,7 @@ export async function inspectLookup(client, phase) {
     AND current_setting('search_path')='pg_catalog' AND session_user=current_user
     AND current_setting('server_version_num')::int / 10000=17 AS ok`);
   assert.deepEqual(context, [{ ok: true }]);
-  const { rows: ops } = await client.query(definition);
-  assert.equal(ops.length, 1);
-  const [op] = ops;
-  assert.equal(op.internal, true);
-  assert.equal(op.language, installed ? "plpgsql" : "sql");
-  assert.equal(op.body, installed ? nextBody : currentBody);
+  const op = await readLookupDefinition(client, phase);
   const { rows: ledger } = await client.query(history);
   assert.equal(ledger.length, 484 + Number(installed));
   const peers = ledger.filter((row) => row.migration_name !== lookupName);

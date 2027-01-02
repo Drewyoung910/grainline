@@ -151,7 +151,7 @@ function compareReader(before, after) {
   assert.deepEqual(after, { ...before, phase: "after" });
 }
 
-export async function readSupportExport(client, sources, root, phase, trustedDigest) {
+export async function readSupportExport(client, sources, root, phase, trustedDigest, inventoryReceipt) {
   assert.match(trustedDigest, hex);
   assert.ok(phase === "before" || phase === "after");
   const base = checkedPrefix(sources);
@@ -174,6 +174,7 @@ export async function readSupportExport(client, sources, root, phase, trustedDig
     base,
     root,
     "after",
+    inventoryReceipt,
   );
   assert.ok(checked);
   if (phase === "before") requireNotice(predecessor, trustedDigest);

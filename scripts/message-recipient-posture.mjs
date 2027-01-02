@@ -31,7 +31,7 @@ const ledger = `
            (EXTRACT(EPOCH FROM finished_at) * 1000000)::bigint::text AS finished_us,
            (EXTRACT(EPOCH FROM rolled_back_at) * 1000000)::bigint::text AS rolled_back_us
       FROM public._prisma_migrations`;
-const sealedLedger = ledger.replace("SELECT logs", "SELECT encode(sha256(convert_to(to_jsonb(m)::text,'UTF8')),'hex') AS tuple_hash, logs") + " m";
+export const sealedLedger = ledger.replace("SELECT logs", "SELECT encode(sha256(convert_to(to_jsonb(m)::text,'UTF8')),'hex') AS tuple_hash, logs") + " m";
 
 function attempts(rows, phase) {
   const installed = phase === "after";
@@ -131,7 +131,7 @@ const catalog = `
           'Conversation','EmailOutbox','ResendWebhookEvent'))
    )::text,'UTF8')),'hex') AS preserved`;
 
-function validate(value, phase) {
+export function validateRecipient(value, phase) {
   assert.equal(value.successor, successor);
   assert.equal(value.manifest, manifest);
   assert.match(value.history, hex);
@@ -150,7 +150,7 @@ function validate(value, phase) {
   assert.equal(prior.predecessor.snapshot.ledger.applied, 475);
 }
 
-export async function readRecipient(client, sources, root, phase) {
+export async function readRecipient(client, sources, root, phase, inventoryReceipt) {
   assert.ok(phase === "before" || phase === "after");
   const prefix = checkedPrefix(sources);
   const { rows } = await client.query(catalog);
@@ -169,7 +169,7 @@ export async function readRecipient(client, sources, root, phase) {
       checked = attempts(rows, phase);
       return { rows: checked.previous };
     },
-  }, prefix, root, "after");
+  }, prefix, root, "after", inventoryReceipt);
   assert.ok(checked);
   return {
     successor, manifest, receipt: checked.receipt, history: checked.history, predecessor,
@@ -178,8 +178,8 @@ export async function readRecipient(client, sources, root, phase) {
 }
 
 export function compareRecipient(before, after) {
-  validate(before, "before");
-  validate(after, "after");
+  validateRecipient(before, "before");
+  validateRecipient(after, "after");
   // Both predecessor digests include the two changed bodies. Our preserved
   // digest covers every other field, including all original owner and ACL data.
   const old = before.predecessor.predecessor;

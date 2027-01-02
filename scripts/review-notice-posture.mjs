@@ -193,7 +193,7 @@ function validate(value, phase) {
   assert.equal(retained.snapshot.ledger.applied, 475);
 }
 
-export async function readNotice(client, sources, root, phase) {
+export async function readNotice(client, sources, root, phase, inventoryReceipt) {
   assert.ok(phase === "before" || phase === "after");
   const prefix = checkPreferences(checkedPrefix(sources));
   const { rows } = await client.query(catalog);
@@ -214,7 +214,7 @@ export async function readNotice(client, sources, root, phase) {
       checked = { receipt: current.receipt, history: current.history, preferenceReceipt: prior.receipt };
       return { rows: prior.previous };
     },
-  }, prefix, root, "after");
+  }, prefix, root, "after", inventoryReceipt);
   assert.ok(checked);
   const result = {
     successor, manifest, ...checked, predecessor,
