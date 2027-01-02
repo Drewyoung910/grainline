@@ -138,6 +138,7 @@ test("shop owner can verify each listing before cancelling Delete or Back to dra
   t.after(() => { if (original) globalThis.window = original; else delete globalThis.window; });
   globalThis.window = { confirm: message => { prompts.push(message); return false; } };
   const Actions = loadWithStubs("src/app/seller/[id]/shop/ShopListingActions.tsx", {
+    "@/components/Toast": { useToast: () => ({ toast: () => assert.fail("unexpected notice") }) },
     react: { useTransition: () => [false, () => assert.fail("cancelled action started")], useState: () => [null] },
   }).default;
   assert.equal(ownerActions.length, listings.length);
@@ -302,4 +303,36 @@ test("only public Shop cards project blocked variants as unavailable", async () 
     assert.deepEqual(cards.map(c => c.listing.stockQuantity), owner ? [2, 2, 0, null, null] : [0, 2, 0, 0, null]);
     assert.ok(cards.every(c => !("variantGroups" in c.listing)));
   }
+});
+
+test("shop actions send successes and persistent warnings through the accessible provider", async () => {
+  let pending;
+  const feedback = [];
+  const Actions = loadWithStubs("src/app/seller/[id]/shop/ShopListingActions.tsx", {
+    react: { useTransition: () => [false, run => { pending = run(); }], useState: () => [null, () => {}] },
+    "@/components/Toast": { useToast: () => ({ toast: (...args) => feedback.push(args) }) },
+    "./actions": {
+      hideListingAction: async () => ({ ok: true }),
+      markSoldAction: async () => ({ ok: false, error: "Refresh first." }),
+      publishListingAction: async id => {
+        if (id === "stale") throw new Error("internal request details");
+        return { status: "ACTIVE", warning: "Published. Check the photos." };
+      },
+    },
+  }).default;
+  async function click(status, button, listingId = "piece") {
+    const tree = Actions({ listingTitle: "Maple box", listingId, status });
+    nodes(tree).find(n => n.type === "button" && n.props.children === button).props.onClick();
+    await pending;
+  }
+  await click("ACTIVE", "Hide");
+  await click("ACTIVE", "Mark sold");
+  await click("DRAFT", "Publish");
+  await click("REJECTED", "Resubmit for Review", "stale");
+  assert.deepEqual(feedback.map(([, type]) => type), ["success", "error", "error", "error"]);
+  assert.match(feedback[0][0], /Hidden/);
+  assert.match(feedback[1][0], /Refresh first/);
+  assert.match(feedback[2][0], /Published. Check the photos/);
+  assert.match(feedback[3][0], /couldn't confirm/);
+  assert.doesNotMatch(feedback[3][0], /internal request details/);
 });
