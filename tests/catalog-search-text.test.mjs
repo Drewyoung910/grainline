@@ -42,7 +42,11 @@ test("max with a dollar amount is a price, and a bare number or size is not", ()
 });
 
 test("the live catalog function finds and orders pieces by the prepared words", async () => {
-  const sql = readFileSync("prisma/migrations/20261228010000_correct_catalog_in_stock_availability/migration.sql", "utf8");
+  const sql = readFileSync(
+    process.env.CATALOG_IN_STOCK_MIGRATION_PATH ||
+      "prisma/migrations/20261228010000_correct_catalog_in_stock_availability/migration.sql",
+    "utf8",
+  );
   const end = "$grainline_listing_public_catalog_page$;";
   const start = sql.indexOf("CREATE OR REPLACE FUNCTION public.grainline_listing_public_catalog_page");
   const db = new PGlite();
