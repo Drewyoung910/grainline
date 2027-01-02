@@ -89,6 +89,13 @@ for (const first of ["refund", "fulfillment"]) {
     const form = () => Form({ orderId: "order", action: "ready_for_pickup" });
     const { onSubmit } = form().props;
     const refund = p.button("Confirm full refund");
+    const oldWindow = globalThis.window;
+    let confirmations = 0;
+    globalThis.window = { confirm() { confirmations++; return true; } };
+    t.after(() => {
+      if (oldWindow === undefined) delete globalThis.window;
+      else globalThis.window = oldWindow;
+    });
     const pickup = () => onSubmit({ preventDefault() {} });
     const [start, other] = first === "refund" ? [refund, pickup] : [pickup, refund];
     const pending = start();
@@ -100,6 +107,7 @@ for (const first of ["refund", "fulfillment"]) {
     await new Promise(resolve => setImmediate(resolve));
     await other();
     assert.equal(p.requests.length, 1);
+    assert.equal(confirmations, first === "refund" ? 0 : 1);
     const unrelated = first === "refund" ? renderToStaticMarkup(form()) : p.render();
     assert.match(unrelated, /<button[^>]+disabled/);
   });
