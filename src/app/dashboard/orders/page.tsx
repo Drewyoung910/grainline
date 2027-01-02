@@ -1,7 +1,6 @@
 // src/app/dashboard/orders/page.tsx
 import { orderNumber } from "@/lib/orderNumber";
 import OrderIdLookup from "@/components/OrderIdLookup";
-import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
@@ -75,7 +74,6 @@ async function OrdersContent() {
       />
 
       {totalOrders > 0 && <OrderIdLookup pageNumbers={orders.map(row => row.id.slice(-8))} viewerId={me.id} />}
-      {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
           <p>{totalOrders > 0 ? "Your orders aren’t showing. Try reloading this page." : "No orders yet."}</p>
@@ -86,7 +84,7 @@ async function OrdersContent() {
         </div>
       ) : (
         <>
-          <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
+          <ul className="space-y-4">
           {orders.map((o, orderIndex) => {
             const currency = o.currency ?? DEFAULT_CURRENCY;
             const itemsSubtotal =
@@ -121,7 +119,6 @@ async function OrdersContent() {
                         className="scroll-mt-28 target:underline hover:underline"
                       >
                         Order <span className="text-neutral-500">#{orderNumber(o.id)}</span>
-                        <OrderEmailNumber orderId={o.id} inList />
                       </Link>
                     </div>
                     <div className="text-neutral-500">

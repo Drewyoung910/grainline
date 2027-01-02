@@ -106,7 +106,7 @@ export default function FulfillmentActionForm({
               <br />Check whether this number is already on the order before entering it again.
             </p>
             <a href={`/dashboard/sales/${encodeURIComponent(orderId)}`} target="_blank" rel="noopener noreferrer" className="underline">
-              Check order status (opens in a new tab)
+              Check order status<span className="sr-only"> (opens in a new tab)</span>
             </a>
           </>
         ) : (

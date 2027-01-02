@@ -449,7 +449,7 @@ test("the active ordinary editor offers a separate new listing from saved text o
   assert.ok(link, "missing saved text link");
   assert.equal(link.props.target, "_blank");
   assert.equal(link.props.prefetch, false);
-  assert.match(link.props.children, /saved text.*new tab/i);
+  assert.match(JSON.stringify(link.props.children), /saved text.*sr-only.*new tab/i);
   const params = Object.fromEntries(new URL(link.props.href, "https://example.test").searchParams);
   assert.deepEqual(params, { copyText: savedTextSource.id, fromShop: savedTextSource.sellerId });
   const source = { ...savedTextSource, photos: [{ url: "source-photo" }], variantGroups: [{ name: "source-option" }] };

@@ -111,7 +111,7 @@ export default function LabelSection({
       <div role="status" className="space-y-2 text-sm">
         <p>{NO_RATES} This request did not buy a label.</p>
         <a href={`/dashboard/sales/${encodeURIComponent(orderId)}`} target="_blank" rel="noopener noreferrer" className="underline">
-          Check order status (opens in a new tab)
+          Check order status<span className="sr-only"> (opens in a new tab)</span>
         </a>
       </div>
     );
@@ -123,7 +123,7 @@ export default function LabelSection({
         <p>{checkStatus}</p>
         {needsSupport && (
           <a href="/support" target="_blank" rel="noopener noreferrer" className="block w-fit underline">
-            Contact support (opens in a new tab)
+            Contact support<span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>

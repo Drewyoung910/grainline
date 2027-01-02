@@ -8,9 +8,7 @@ import * as labels from "../src/lib/fulfillmentLabels.ts";
 import * as totals from "../src/lib/orderTotals.ts";
 import * as payments from "../src/lib/orderPaymentPresentation.ts";
 
-const references = loadWithStubs("src/components/OrderEmailNumber.tsx");
-
-test("a buyer can match an email number on this page without filtering or selecting an order", async () => {
+test("a buyer sees one order number per order and full links", async () => {
   const ids = ["one_aB17xq94", "two_aB17xq94", ...Array.from({ length: 18 }, (_, i) => "other_" + i), "old_zX17XQ94"];
   const rows = ids.map((id, i) => ({
     id, createdAt: new Date(Date.UTC(2026, 11, 1) - i * 1000), paidAt: new Date("2026-11-30"),
@@ -21,7 +19,6 @@ test("a buyer can match an email number on this page without filtering or select
   const { default: Page } = loadWithStubs("src/app/account/orders/page.tsx", {
     "next/link": { default: ({ id, href, children }) => React.createElement("a", { id, href }, children) },
     "@/components/OrderIdLookup": { default: ({ pageNumbers }) => { displayed = pageNumbers; return null; } },
-    "@/components/OrderEmailNumber": references,
     "@/lib/orderNumber": loadWithStubs("src/lib/orderNumber.ts"),
     "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "buyer" }) },
     "@/lib/orderHistoryCursor": history,
@@ -45,11 +42,8 @@ test("a buyer can match an email number on this page without filtering or select
   for (const [i, id] of ids.slice(0, 20).entries()) {
     assert.ok(first.includes(`id="listed-order-${i + 1}" href="/dashboard/orders/${id}"`));
   }
-  assert.equal(first.match(/#17XQ94/g)?.length, 2);
+  assert.doesNotMatch(first, /#17XQ94|older email/i);
   assert.equal(first.match(/#AB17XQ94/g)?.length, 2);
-  assert.match(first, /<details[^>]*><summary[^>]*>[^<]*on this page<\/summary>/);
-  assert.match(first, /numbers can repeat/i);
-  assert.match(first, /older emails/i);
   assert.doesNotMatch(first, /#aB17xq94/);
   assert.doesNotMatch(first, /<form|<input|<details[^>]+\bopen\b|old_zX17XQ94/);
   assert.match(first, /Preparing/);
@@ -59,7 +53,6 @@ test("a buyer can match an email number on this page without filtering or select
   const older = await render(next[1]);
   assert.deepEqual(displayed, ["zX17XQ94"]);
   assert.ok(older.includes('id="listed-order-1" href="/dashboard/orders/old_zX17XQ94"'));
-  assert.equal(older.match(/#17XQ94/g)?.length, 1);
   assert.match(older, /href="\/dashboard\/orders\/old_zX17XQ94"/);
   assert.match(older, /href="\/account\/orders">← Previous/);
   assert.doesNotMatch(older, /one_aB17xq94|two_aB17xq94/);
@@ -68,7 +61,7 @@ test("a buyer can match an email number on this page without filtering or select
   assert.equal(reads, 3);
 });
 
-test("Dashboard and Sales match the same email numbers without changing their destinations or grouping", async () => {
+test("Dashboard and Sales show one order number without changing destinations or grouping", async () => {
   const ids = ["one_aB17xq94", "two_aB17xq94", "old_zX17XQ94"];
   const rows = ids.map((id, i) => ({
     id, createdAt: new Date(Date.UTC(2026, 11, 1) - i * 1000), paidAt: new Date("2026-11-30"),
@@ -81,7 +74,6 @@ test("Dashboard and Sales match the same email numbers without changing their de
     "next/link": { default: ({ id, href, children }) => React.createElement("a", { id, href }, children) },
     "@/components/OrderIdLookup": { default: ({ pageNumbers }) => { displayed = pageNumbers; return null; } },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "signed-in" }) },
-    "@/components/OrderEmailNumber": references,
     "@/lib/orderNumber": loadWithStubs("src/lib/orderNumber.ts"),
     "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "viewer" }) },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop", chargesEnabled: true }) },
@@ -116,9 +108,7 @@ test("Dashboard and Sales match the same email numbers without changing their de
     for (const [i, id] of ids.entries()) {
       assert.ok(html.includes(`id="listed-order-${i + 1}" href="/dashboard/${path}/${id}"`));
     }
-    assert.match(html, /numbers can repeat/i);
-    assert.match(html, /peer-open:\[&amp;_\[data-email-reference\]\]:block/);
-    assert.equal(html.match(/#17XQ94/g)?.length, 3);
+    assert.doesNotMatch(html, /#17XQ94|older email/i);
     assert.equal(html.match(/#AB17XQ94/g)?.length, 2);
     assert.equal(html.match(/#ZX17XQ94/g)?.length, 1);
     assert.doesNotMatch(html, /private@example\.test|<form|<input/);

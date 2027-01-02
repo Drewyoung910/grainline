@@ -2,7 +2,6 @@
 import { orderNumber } from "@/lib/orderNumber";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import OrderIdLookup from "@/components/OrderIdLookup";
-import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { redirect } from "next/navigation";
@@ -114,7 +113,6 @@ export default async function AccountOrdersPage({
       <WorkspacePageHeader title="Orders" description="Everything you've bought on Grainline." />
 
       {totalOrders > 0 && <OrderIdLookup pageNumbers={orders.map(row => row.id.slice(-8))} viewerId={me.id} />}
-      {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-center space-y-3">
           <p className="text-neutral-600">{totalOrders > 0 ? "Your orders aren’t showing. Try reloading this page." : "No orders yet."}</p>
@@ -131,7 +129,7 @@ export default async function AccountOrdersPage({
           </Link>
         </div>
       ) : (
-        <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
+        <ul className="space-y-4">
           {orders.map((order, orderIndex) => {
             const total = orderTotalCents(order);
             const refundOutcome = refundOutcomes.get(order.id) ?? null;
@@ -162,7 +160,6 @@ export default async function AccountOrdersPage({
                     className="scroll-mt-28 target:underline text-sm font-medium hover:underline"
                   >
                     Order <span className="text-neutral-500">#{orderNumber(order.id)}</span>
-                    <OrderEmailNumber orderId={order.id} inList />
                   </Link>
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="text-xs text-neutral-500">

@@ -164,7 +164,7 @@ export default function OpenCaseForm({
       <p className="text-sm text-neutral-700">
         Trouble submitting?{" "}
         <Link href="/support" target="_blank" rel="noopener noreferrer" className="underline">
-          Contact support (opens in a new tab)
+          Contact support<span className="sr-only"> (opens in a new tab)</span>
         </Link>. A support request does not open a case or extend the deadline.
       </p>
 
@@ -178,7 +178,7 @@ export default function OpenCaseForm({
           </p>
           <div className="flex flex-wrap gap-2">
             <Link href={`/dashboard/orders/${encodeURIComponent(orderId)}`} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
-              Check order status (opens in a new tab)
+              Check order status<span className="sr-only"> (opens in a new tab)</span>
             </Link>
             <button type="button" className="underline" onClick={() => {
               submitting.current = false;
