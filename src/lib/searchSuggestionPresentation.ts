@@ -77,6 +77,7 @@ const products = [
 export const productNames: ReadonlySet<string> = new Set(products.flatMap(product => [product, productPlural(product)]));
 
 const singulars = new Map(nouns.map(noun => [productPlural(noun), noun]));
+export const productSingulars: ReadonlyMap<string, string> = singulars;
 const singular = (word: string) => singulars.get(word) ?? word;
 const labelText = (raw: string) => humanizeSearchTag(raw).replace(/\s+/gu, " ");
 const keyOf = (label: string) => labelText(label).normalize("NFC").toLowerCase();

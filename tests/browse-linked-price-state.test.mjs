@@ -9,6 +9,7 @@ import * as publicPaths from "../src/lib/publicPaths.ts";
 import * as areas from "../src/lib/searchAreas.ts";
 import * as display from "../src/lib/locationDisplay.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as catalogText from "../src/lib/catalogSearchText.ts";
 
 const root = process.env.BROWSE_LINKED_PRICE_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
@@ -27,7 +28,7 @@ function text(tree) {
 // Actual async Browse page, price parser, range helper and rendered branches.
 // Auth, public catalog/projections and JSX are explicit ports; no database or
 // browser is used and no claim is made about actual catalog authorization.
-async function render(query, { total = 0, popularTags = [], featured = [], viewer = null, pieces = [], cards, cities = [area], catalog } = {}) {
+async function render(query, { total = 0, popularTags = [], featured = [], viewer = null, pieces = [], cards, cities = [area], catalog, shops = [] } = {}) {
   const calls = [];
   const observations = [];
   const money = loadWithStubs(source("src/lib/money.ts"));
@@ -60,10 +61,13 @@ async function render(query, { total = 0, popularTags = [], featured = [], viewe
     "@/lib/cityCatalog": { citiesWithPieces: async () => cities },
     "@/components/BrowseAreaPicker": { default: "area-picker" },
     "@/lib/popularTags": { getPopularListingTags: async () => popularTags },
+    "@/lib/catalogSearchText": catalogText,
     "@/lib/searchWordForms": { searchWordForms: word => [word] },
     "@/lib/searchSuggestionResults": suggestions, "@/lib/publicPaths": publicPaths,
     "@/lib/sellerRatingSummary": { getSellerRatingMap: async () => new Map() },
-    "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: async (_, ids) =>
+    "@/lib/sellerProfilePublicAccess": {
+      sellerPublicNameSuggestions: async () => { if (shops instanceof Error) throw shops; return shops; },
+      sellerPublicListingCards: async (_, ids) =>
       cards ?? ids.map(listingId => ({ listingId, sellerProfileId: "maker" })) },
     "@/lib/tags": tags,
     "@/lib/sanitize": { normalizeDisplayNameForLookup: value => value },
@@ -1327,4 +1331,17 @@ test("a spaced singular cannot rely on the first word alone at its destination",
     const result = await render({ q }, { featured: [{ ...feature, title }] });
     assert.equal(joined(result.tree), undefined, title);
   }
+});
+
+test("searching a shop's exact name links that shop even when other shops fill the page", async () => {
+  const pieces = [{ id: "stool", sellerId: "maker", title: "Oak stool" }];
+  const cards = [{ listingId: "stool", sellerProfileId: "maker", displayName: "Other Shop" }];
+  const link = async shops => {
+    const f = await render({ q: "Oak & Iron" }, { pieces, cards, shops });
+    return nodes(f.tree).find(node => text(node).startsWith("View maker") && node.props.href)?.props.href;
+  };
+  assert.match(await link([{ id: "iron", displayName: "Oak & Iron" }, { id: "x", displayName: "Oak & Iron Works" }]), /\/seller\/iron/);
+  assert.equal(await link([{ id: "x", displayName: "Oak & Iron Works" }]), undefined);
+  assert.equal(await link([{ id: "a", displayName: "Oak & Iron" }, { id: "b", displayName: "oak & iron" }]), undefined, "two shops with one name");
+  assert.equal(await link(new Error("offline")), undefined, "a failed lookup never breaks the results");
 });
