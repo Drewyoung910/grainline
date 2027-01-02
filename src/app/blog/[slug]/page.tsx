@@ -607,7 +607,9 @@ export default async function BlogPostPage({
       <section id="comments" className="mb-10 scroll-mt-24">
         <BlogCommentTarget />
         <h2 className="font-display text-2xl font-semibold mb-1">
-          {commentCount} comment{commentCount !== 1 ? "s" : ""} shown
+          {commentCount === 0
+            ? "No comments yet"
+            : `${commentCount} comment${commentCount === 1 ? "" : "s"}${hasMoreComments ? " shown" : ""}`}
         </h2>
         <p className="text-xs text-neutral-500 mb-5">Comments are moderated before appearing.</p>
 
