@@ -46,7 +46,14 @@ for (const outcome of ["lost", "conflict", "mismatched", "saved", "pickup"]) {
   test(`manual shipment tracking after a ${outcome} reply`, async t => {
     const action = outcome === "pickup" ? "ready_for_pickup" : "shipped";
     const actions = sellerOrderActions();
-    const slots = [], requests = [];
+    const slots = [], requests = [], prompts = [];
+    let accept = false;
+    const oldWindow = globalThis.window;
+    globalThis.window = { confirm(message) { prompts.push(message); return accept; } };
+    t.after(() => {
+      if (oldWindow === undefined) delete globalThis.window;
+      else globalThis.window = oldWindow;
+    });
     let index, refreshes = 0, number = "OLD123";
     t.mock.method(globalThis, "FormData", class extends FormData {
       constructor() {
@@ -85,6 +92,28 @@ for (const outcome of ["lost", "conflict", "mismatched", "saved", "pickup"]) {
       return Form({ orderId, action });
     }
     const submit = render().props.onSubmit;
+    if (action === "shipped") {
+      for (const malformed of ["", "1234", "BAD\nCODE", "7".repeat(101)]) {
+        number = malformed;
+        await submit({ preventDefault() {} });
+        assert.equal(prompts.length, 0);
+        assert.deepEqual(requests, []);
+      }
+      number = "  OLD123  ";
+    }
+    // Declining must leave the inputs usable and release the refund and label controls.
+    await submit({ preventDefault() {} });
+    assert.deepEqual(requests, []);
+    assert.equal(actions.useSellerOrderActions().busy, false);
+    assert.equal(prompts.length, 1);
+    if (action === "shipped") {
+      assert.match(prompts[0], /UPS.*OLD123/);
+      assert.match(prompts[0], /can’t change/i);
+    } else {
+      assert.match(prompts[0], /ready for pickup/i);
+      assert.doesNotMatch(prompts[0], /tracking|OLD123|UPS/i);
+    }
+    accept = true;
     if (outcome === "lost") {
       await submit({ preventDefault() {} });
       const refused = renderToStaticMarkup(render());
@@ -95,6 +124,11 @@ for (const outcome of ["lost", "conflict", "mismatched", "saved", "pickup"]) {
     // Two events before React repaints must still issue just one request.
     await Promise.all([submit({ preventDefault() {} }), submit({ preventDefault() {} })]);
     const html = renderToStaticMarkup(render());
+    assert.equal(prompts.length, outcome === "lost" ? 3 : 2);
+    if (action === "shipped") {
+      assert.match(prompts.at(-1), /UPS.*NEW456/);
+      assert.doesNotMatch(prompts.at(-1), /OLD123/);
+    }
     assert.equal(requests.length, outcome === "lost" ? 2 : 1);
     assert.deepEqual(requests.at(-1), action === "shipped"
       ? { action, trackingCarrier: "UPS", trackingNumber: number } : { action });
