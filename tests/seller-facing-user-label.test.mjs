@@ -114,8 +114,10 @@ describe("seller-facing user labels", () => {
     assert.match(adminOrders, /const buyer = order\.buyerLabel/);
     assert.match(adminOrders, /buyerEmail && buyerEmail !== buyer/);
     assert.match(adminOrderDetail, /order\.buyerDataPurgedAt[\s\S]*?\? "Buyer data purged"/);
-    assert.match(adminOrderDetail, /order\.buyerDataPurgedAt \? null : order\.buyerEmail/);
-    assert.match(adminOrderDetail, /<Field label="Stripe email" value=\{order\.buyerDataPurgedAt \? null : order\.buyerEmail\} \/>/);
+    assert.match(adminOrderDetail, /const buyerEmail = order\.buyerDataPurgedAt \? null : order\.buyerEmail/);
+    assert.equal(adminOrderDetail.match(/order\.buyerEmail\b/g)?.length, 1);
+    assert.match(adminOrderDetail, /<Field label="Email" value=\{buyerEmail \?\? "—"\} \/>/);
+    assert.doesNotMatch(adminOrderDetail, /Stripe email/);
     assert.match(staffReadState, /Staff Order purged buyer data is inconsistent/);
   });
 

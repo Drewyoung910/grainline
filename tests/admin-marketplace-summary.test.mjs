@@ -240,8 +240,10 @@ test("marketplace activity keeps independent windows and current cart state expl
   });
   assert.match(html, /Marketplace activity signals/u);
   assert.match(html, /independent aggregate signals, not one shopper cohort/u);
-  assert.match(html, /Times a listing card was clicked across the site/u);
-  assert.match(html, /Seller checkout reservations[\s\S]*5[\s\S]*1 open · 3 completed · 1 released/u);
+  assert.match(html, /Listing card clicks[\s\S]*15[\s\S]*Repeat clicks are filtered and daily limits apply/u);
+  assert.match(html, /Orders marked paid[\s\S]*3[\s\S]*Across 2 shops[\s\S]*test orders[\s\S]*blocked[\s\S]*refunded/u);
+  assert.match(html, /made-to-order pieces even when no stock is held/u);
+  assert.match(html, /Checkout attempts by shop[\s\S]*5[\s\S]*1 open · 3 completed · 1 released/u);
   assert.match(html, /Carts right now[\s\S]*4[\s\S]*6 lines · 8 units · 3 lines older than 24 hours/u);
   assert.doesNotMatch(html, /conversion rate/u);
 });
@@ -1541,7 +1543,7 @@ test("postage attempts stay distinct from review inventory and missing reports",
     packages, retries: async () => report })).html.split("Shipping label cost retries")[1].split("Dispute recovery")[0];
   const empty = { start: 0, end: day, completed: 0, failed: 1, unfinished: 1, freshness: { latest: "missing", trailingGaps: 48 }, missing: 45, unusable: 1, totals: null };
   assert.match(await show(null), /Retry counts unavailable/);
-  assert.doesNotMatch(await show(empty), /No retry attempts|Retry attempts|filter=labels/);
+  assert.doesNotMatch(await show(empty), /No retry attempts|Retry attempts|filter=labels|filter=review/);
   const partial = { ...empty, completed: 1, missing: 44 };
   assert.match(await show({ ...partial, totals: { attempted: 0 } }), /No retry attempts in validated runs/);
   const html = await show({ ...partial, latestOtherFailure: Date.UTC(2026, 11, 31, 23, 30), totals: { attempted: 7, finalized: 3, failed: 3, manualReview: 2, skipped: 1 } }, true);
@@ -1549,7 +1551,8 @@ test("postage attempts stay distinct from review inventory and missing reports",
   assert.match(html, /Of those failures, sent for review<[^>]+><[^>]+>2</);
   assert.match(html, /Check unconfirmed deductions/);
   assert.match(html, /Latest failure without a referral.*2026-12-31T23:30:00.000Z/);
-  assert.match(html, /orders\?filter=labels/);
+  assert.match(html, /href="\/admin\/orders\?filter=review".*View all orders needing review/);
+  assert.doesNotMatch(html, /filter=labels/);
 });
 
 test("dispute recovery distinguishes actions from payments and the label queue", async () => {
@@ -1563,7 +1566,7 @@ test("dispute recovery distinguishes actions from payments and the label queue",
   assert.match(html, /Check unconfirmed actions/);
   assert.match(html, /referral for manual review.*23:05 UTC/);
   assert.match(html, /2026-12-31T23:35:00.000Z.*23:35 UTC/);
-  assert.doesNotMatch(html, /filter=labels|deductions|recovered funds/);
+  assert.doesNotMatch(html, /filter=labels|filter=review|deductions|recovered funds/);
 });
 
 test("Stripe status distinguishes failed checks, missing coverage and disabled charges", async () => {

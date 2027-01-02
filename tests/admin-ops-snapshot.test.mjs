@@ -95,7 +95,7 @@ test("restricted projection matches the job and does not return raw diagnostic f
   const snapshot = await readOpsSnapshot();
   assert.equal(snapshot.state, "complete");
   assert.equal(snapshot.issues.length, 6);
-  assert.deepEqual(snapshot.issues.flatMap(issue => issue.href ?? []), ["/admin/orders?filter=labels"]);
+  assert.deepEqual(snapshot.issues.flatMap(issue => issue.href ?? []), ["/admin/orders?filter=review"]);
   assert.ok(snapshot.issues.some(x => /Label purchases or costs/.test(x.label) && x.count === 1));
   assert.deepEqual(snapshot.issues.filter(x => x.capped).map(x => x.count).sort(), [25, 25, 50]);
   assert.ok(snapshot.issues.some(x => /Refunds/.test(x.label) && x.count === 1));
