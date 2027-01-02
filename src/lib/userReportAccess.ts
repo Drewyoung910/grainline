@@ -35,7 +35,7 @@ type UserReportSubmittedExportRow = Readonly<{
   createdAt: Date;
 }>;
 
-type UserReportReceivedExportRow = Omit<
+export type UserReportReceivedExportRow = Omit<
   UserReportSubmittedExportRow,
   "reportedId" | "details"
 >;

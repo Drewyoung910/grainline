@@ -1,3 +1,6 @@
+import type { OwnerBlockExportRow } from "./blockAccess";
+import type { UserReportReceivedExportRow } from "./userReportAccess";
+
 type ExportUser = {
   id: string;
   email: string | null;
@@ -39,9 +42,9 @@ type AccountExportCollections = {
   commissionRequests: readonly unknown[];
   commissionInterests: readonly unknown[];
   notifications: unknown[];
-  blocks: unknown[];
+  blocks: readonly OwnerBlockExportRow[];
   userReportsSubmitted: unknown[];
-  userReportsReceived: unknown[];
+  userReportsReceived: readonly UserReportReceivedExportRow[];
   supportRequests: unknown[];
   emailSuppressions: unknown[];
   emailOutboxRows: unknown[];
@@ -74,6 +77,23 @@ function sellerProfileForExport(value: unknown) {
     }
   }
   return profile;
+}
+
+// A received report can refer to a private conversation. Keep the public
+// resolution, but include a reference only for a known public target type.
+const publicReportTargets = new Set(["LISTING", "REVIEW", "BLOG_COMMENT", "SELLER_PROFILE", "SELLER"]);
+
+function receivedReportForExport(row: UserReportReceivedExportRow) {
+  return {
+    id: row.id,
+    reason: row.reason,
+    targetType: row.targetType,
+    targetId: row.targetType && publicReportTargets.has(row.targetType) ? row.targetId : null,
+    resolved: row.resolved,
+    resolvedAt: row.resolvedAt,
+    resolutionNote: row.resolutionNote,
+    createdAt: row.createdAt,
+  };
 }
 
 export function buildAccountExportPayload(
@@ -122,9 +142,11 @@ export function buildAccountExportPayload(
     commissionRequests: data.commissionRequests,
     commissionInterests: data.commissionInterests,
     notifications: data.notifications,
-    blocks: data.blocks,
+    blocks: data.blocks
+      .filter(row => row.blockerId === user.id)
+      .map(({ blockerId, blockedId, createdAt }) => ({ blockerId, blockedId, createdAt })),
     userReportsSubmitted: data.userReportsSubmitted,
-    userReportsReceived: data.userReportsReceived,
+    userReportsReceived: data.userReportsReceived.map(receivedReportForExport),
     supportRequests: data.supportRequests,
     emailSuppressions: data.emailSuppressions,
     emailOutboxRows: data.emailOutboxRows,
