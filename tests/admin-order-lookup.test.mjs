@@ -120,6 +120,7 @@ test("order search distinguishes Case navigation from copying a support request 
   const f = fixture();
   const page = await f.render({});
   assert.match(page, /In a Case, follow the Order ID link/);
+  assert.match(page, /Copy full order ID/);
   const help = page.match(/<input[^>]*id="order-lookup"[^>]*title="([^"]+)"/)?.[1];
   assert.match(help, /Enter the full order ID.*copy it from a support request/);
   const { result, html } = await f.submit("#ABC01234");
@@ -377,7 +378,7 @@ test("unsupported or mixed filters cannot become an unrestricted list or detail 
   assert.deepEqual(locked.calls, []);
   const f = fixture({ total: 3 });
   for (const params of [
-    { filter: ["review", "review"] }, { filter: "refunds" }, { filter: "unknown" },
+    { filter: ["review", "review"] }, { filter: "refunds" }, { filter: "labels" }, { filter: "unknown" },
     { filter: "review", orderId: ref },
   ]) await assert.rejects(f.render(params), /missing/);
   assert.deepEqual(f.calls, []);

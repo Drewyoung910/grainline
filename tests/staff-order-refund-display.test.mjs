@@ -27,7 +27,7 @@ async function render(refund, events, decision = null) {
   };
   const page = loadWithStubs("src/app/admin/orders/[id]/page.tsx", {
     "next/link": { default: ({ children }) => children },
-    "@/components/LocalDate": { default: () => null },
+    "@/components/LocalDate": loadWithStubs("src/components/LocalDate.tsx"),
     "./AdminOrderActions": { default: () => null },
     "@/lib/adminPageAccess": { requireAdminPageAccess: async () => ({ id: "staff", role: "ADMIN" }) },
     "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => ({}) },
@@ -43,12 +43,22 @@ async function render(refund, events, decision = null) {
     "@/lib/fulfillmentLabels": fulfillment,
   });
   const tree = await page.default({ params: Promise.resolve({ id: order.id }), searchParams: Promise.resolve({}) });
-  const text = renderToStaticMarkup(tree).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const html = renderToStaticMarkup(tree);
+  const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   const [summary, history] = text.split("Stripe Payment Events");
   assert.match(summary, /Total \$11\.50/);
   assert.doesNotMatch(summary, /Seller refund|External Stripe refund|Case refund/);
-  return { summary, history };
+  return { summary, history, html };
 }
+
+test("one buyer email and unambiguous order and event instants, with no contact after purge", async () => {
+  const buyerEmail = "confirmed@example.test";
+  const { html, summary } = await render({ buyerEmail }, [first]);
+  assert.equal(summary.split(buyerEmail).length, 2);
+  assert.doesNotMatch(html, /Stripe email/);
+  assert.equal(html.match(/<time dateTime="2026-11-05T12:00:00.000Z">[^<]*CST<\/time>/g)?.length, 4);
+  assert.ok(!(await render({ buyerEmail, buyerDataPurgedAt: at }, [])).html.includes(buyerEmail));
+});
 
 test("an order amount is separate from the saved reference and the Case decision", async () => {
   const extra = { ...first, id: "event-2", stripeEventId: "evt_next", stripeObjectId: "re_next", amountCents: 850 };

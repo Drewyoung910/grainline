@@ -62,7 +62,10 @@ describe("case route observability follow-ups", () => {
     const page = source("src/app/admin/cases/[id]/page.tsx");
 
     assert.match(page, /import LocalDate from "@\/components\/LocalDate"/);
-    assert.match(page, /<LocalDate date=\{caseRecord\.sellerRespondBy\} \/>/);
+    assert.match(page, /<LocalDate date=\{caseRecord\.sellerRespondBy\} precise \/>/);
+    for (const instant of ["caseRecord.createdAt", "msg.createdAt", "caseRecord.resolvedAt"]) {
+      assert.ok(page.includes('<LocalDate date={' + instant + '} precise />'), instant);
+    }
     assert.match(page, /buyer and maker can both see this reply/);
     assert.match(page, /Keep\s+internal payment details private/);
     assert.doesNotMatch(page, /deadline\.toLocaleString/);
