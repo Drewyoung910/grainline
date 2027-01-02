@@ -37,7 +37,7 @@ function fixture(t, now, zone = "America/Chicago") {
   globalThis.setTimeout = schedule;
   globalThis.clearTimeout = id => timers.delete(id);
   globalThis.window = { location: { origin: "https://fixture.invalid" }, matchMedia: () => ({ matches: false }), setTimeout: schedule, clearTimeout: globalThis.clearTimeout };
-  globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  globalThis.document = Object.assign(new EventTarget(), { hidden: false });
   globalThis.fetch = async (...args) => { requests.push(args); throw new Error("No real message request is permitted"); };
   globalThis.requestAnimationFrame = fn => { fn(); return 1; };
   globalThis.EventSource = class {
@@ -673,4 +673,42 @@ test("the live conversation announces new replies once without reading private t
   h.props = { ...h.props, liveUpdates: false };
   h.render();
   assert.equal(nodes(h.tree).some(n => n.props?.role === "status" && n.props.className === "sr-only"), false);
+});
+
+test("live replies can refresh the open inbox without bell notifications or exposing message data", async t => {
+  const f = fixture(t, "2026-12-08T05:59:30Z");
+  const hints = [], pending = [];
+  document.addEventListener("grainline:thread-arrival", event => hints.push(event.detail));
+  globalThis.fetch = () => new Promise(resolve => pending.push(resolve));
+  const msg = id => initialMessage("2026-12-08T05:40:00Z", id);
+  const h = f.thread([msg("a")]);
+  const emit = (...messages) => f.streams[0].onmessage({ data: JSON.stringify({ type: "messages", messages }) });
+  const finish = async (status = 200) => {
+    pending.shift()(new Response(null, { status }));
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  emit({ ...msg("b"), senderId: "buyer", recipientId: "maker" });
+  emit(msg("c"));
+  emit(msg("d"));
+  assert.deepEqual(hints, []);
+  await finish();
+  assert.deepEqual(hints, [], "one read is still in progress");
+  await finish();
+  assert.deepEqual(hints, [undefined]);
+  emit(msg("d"));
+  await finish();
+  assert.equal(hints.length, 1, "a replay adds no work for the inbox");
+  emit({ ...msg("e"), readAt: "2026-12-08T05:42:00Z" });
+  assert.deepEqual(hints, [undefined, undefined], "a reply already read in a second tab also changes the preview");
+  assert.equal(pending.length, 0);
+  emit(msg("f"));
+  await finish(503);
+  assert.equal(hints.length, 2);
+  emit(msg("f"));
+  await finish();
+  assert.equal(hints.length, 3, "the existing read retry can finish the refresh");
+  emit(msg("g"));
+  h.unmount();
+  await finish();
+  assert.equal(hints.length, 3, "the unmounted thread can't trigger a late refresh");
 });

@@ -262,12 +262,14 @@ export default function ThreadMessages({
     conversationId: string;
     requested: number;
     completed: number;
+    refreshInbox: boolean;
     inFlight: boolean;
     controller: AbortController | null;
   }>({
     conversationId: convoId,
     requested: 0,
     completed: 0,
+    refreshInbox: false,
     inFlight: false,
     controller: null,
   });
@@ -319,6 +321,11 @@ export default function ThreadMessages({
         if (!response.ok || controller.signal.aborted || readRequestRef.current !== state) return;
         state.completed = Math.max(state.completed, requested);
       }
+      // Let the existing read finish before the list asks for counts.
+      if (state.refreshInbox && state.completed === state.requested) {
+        state.refreshInbox = false;
+        document.dispatchEvent(new Event("grainline:thread-arrival"));
+      }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
       // Keep the request pending. A later arrival or visibility change retries it.
@@ -346,7 +353,12 @@ export default function ThreadMessages({
       added += 1;
     }
     if (added) setArrivals(count => count + added);
-    if (!fresh.some((message) => message.recipientId === meId && !message.readAt)) return;
+    if (!fresh.some((message) => message.recipientId === meId && !message.readAt)) {
+      // A second tab may have read the new reply before this stream saw it.
+      if (added) document.dispatchEvent(new Event("grainline:thread-arrival"));
+      return;
+    }
+    if (added) state.refreshInbox = true;
     state.requested += 1;
     void flushPendingReadRequests();
   }, [convoId, flushPendingReadRequests, liveUpdates, meId]);
@@ -358,6 +370,7 @@ export default function ThreadMessages({
       conversationId: convoId,
       requested: 0,
       completed: 0,
+      refreshInbox: false,
       inFlight: false,
       controller: null as AbortController | null,
     };

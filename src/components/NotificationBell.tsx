@@ -99,13 +99,16 @@ function timeAgo(dateStr: string): string {
 export default function NotificationBell({
   initialUnreadCount,
   overlay = false,
+  refreshMessageList = false,
 }: {
   initialUnreadCount: number;
   overlay?: boolean;
+  refreshMessageList?: boolean;
 }) {
   const { isLoaded, isSignedIn, user } = useUser();
   const activeUserId = isSignedIn ? user?.id ?? null : null;
   const activeUserIdRef = React.useRef(activeUserId);
+  const lastNoticeIds = React.useRef<Set<string> | null>(null);
   React.useEffect(() => { activeUserIdRef.current = activeUserId; }, [activeUserId]);
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -188,6 +191,18 @@ export default function NotificationBell({
       const data = await res.json();
       if (requestId !== requestRef.current || controller.signal.aborted) return;
       const normalized = normalizeNotificationsResponse(data);
+      // Only the desktop bell signals the list. Two conversations can trade
+      // unread messages without changing the total in the header.
+      if (refreshMessageList && activeUserIdRef.current === activeUserId && !document.hidden
+          && Array.isArray(data?.notifications) && data.notifications.length === normalized.notifications.length) {
+        const previous = lastNoticeIds.current;
+        lastNoticeIds.current = new Set(normalized.notifications.map(item => item.id));
+        if (previous && normalized.notifications.some(item =>
+          item.type === "NEW_MESSAGE" && !item.read && !previous.has(item.id)
+        )) {
+          document.dispatchEvent(new Event("grainline:message-alert"));
+        }
+      }
       setNotifications(normalized.notifications);
       setUnreadCount(normalized.unreadCount);
       setLoaded(true);
@@ -199,9 +214,10 @@ export default function NotificationBell({
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [activeUserId, isLoaded]);
+  }, [activeUserId, isLoaded, refreshMessageList]);
 
   React.useEffect(() => {
+    lastNoticeIds.current = null;
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;

@@ -15,6 +15,7 @@ import { parseConversationRailPage, type ConversationRailPage } from "@/lib/mess
 
 const DESKTOP = "(min-width: 1024px)";
 const REFRESH_AFTER_SEND_MS = 500;
+const LIVE_REFRESH_INTERVAL_MS = 60_000;
 
 // Order links encode the thread segment. Inbox rows carry the decoded ID.
 function currentConversationId(pathname: string) {
@@ -29,7 +30,7 @@ function currentConversationId(pathname: string) {
 
 // The list beside an open thread, desktop only. It loads separately so opening
 // a conversation never blanks it, and it refreshes when the thread changes,
-// after sending, when the tab regains focus or when the header count changes.
+// after sending, when the tab regains focus or on a new message alert or count.
 export default function ConversationRail() {
   const { user } = useUser();
   return user ? <ViewerRail key={user.id} viewerId={user.id} /> : <div aria-hidden="true" className="hidden lg:block" />;
@@ -48,6 +49,7 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
   const [query, setQuery] = React.useState("");
   const [inboxReturnPath, setInboxReturnPath] = React.useState("/messages");
   const [contextReady, setContextReady] = React.useState(false);
+  const nextLiveRefresh = React.useRef(0);
   const changedDesktopInbox = React.useRef(false);
   const controllerRef = React.useRef<AbortController | null>(null);
   const resultsRef = React.useRef<HTMLDivElement>(null);
@@ -116,9 +118,27 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
 
   React.useEffect(() => {
     let timer: number | null = null;
-    const afterSend = () => {
+    const runRefresh = () => {
+      timer = null;
+      void load();
+    };
+    const scheduleRefresh = () => {
       if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(() => void load(), REFRESH_AFTER_SEND_MS);
+      timer = window.setTimeout(runRefresh, REFRESH_AFTER_SEND_MS);
+    };
+    // A busy thread can receive more replies than the inbox read budget.
+    // Refresh once for the burst, then only if another arrival needs it.
+    const onArrival = () => {
+      if (timer !== null || document.hidden || !window.matchMedia(DESKTOP).matches) return;
+      const delay = Math.max(REFRESH_AFTER_SEND_MS, nextLiveRefresh.current - performance.now());
+      timer = window.setTimeout(() => {
+        if (document.hidden) {
+          timer = null;
+          return;
+        }
+        nextLiveRefresh.current = performance.now() + LIVE_REFRESH_INTERVAL_MS;
+        runRefresh();
+      }, delay);
     };
     const refreshInbox = () => void load();
     const media = window.matchMedia(DESKTOP);
@@ -130,13 +150,17 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
         router.refresh();
       }
     };
-    document.addEventListener("actionform:ok", afterSend);
+    document.addEventListener("actionform:ok", scheduleRefresh);
+    document.addEventListener("grainline:message-alert", scheduleRefresh);
+    document.addEventListener("grainline:thread-arrival", onArrival);
     document.addEventListener("grainline:archive-changed", refreshInbox);
     window.addEventListener("focus", refreshInbox);
     media.addEventListener("change", onMedia);
     return () => {
       if (timer !== null) window.clearTimeout(timer);
-      document.removeEventListener("actionform:ok", afterSend);
+      document.removeEventListener("actionform:ok", scheduleRefresh);
+      document.removeEventListener("grainline:message-alert", scheduleRefresh);
+      document.removeEventListener("grainline:thread-arrival", onArrival);
       document.removeEventListener("grainline:archive-changed", refreshInbox);
       window.removeEventListener("focus", refreshInbox);
       media.removeEventListener("change", onMedia);
