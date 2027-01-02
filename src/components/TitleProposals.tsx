@@ -84,19 +84,19 @@ export default function TitleProposals({ rows }: { rows: TitleRow[] }) {
                 onChange={e => propose(row, e.currentTarget.value)} />
             </label>
             {change && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <div className="flex flex-wrap items-center gap-2">
                 {stale ? <p role="alert">This listing changed. Clear this proposal to start from the latest title.</p>
                   : problem ? <p role="status">{problem}</p> : (
                     <>
-                      <button type="button" className="min-h-11 underline" onClick={() => copyTitle(change)}>
+                      <button type="button" className="btn btn-secondary btn-sm min-h-11" onClick={() => copyTitle(change)}>
                         Copy proposed title
                       </button>
                       <span role="status">{copy?.proposal === change && copy.message}</span>
-                      <a className="inline-flex min-h-11 items-center underline" target="_blank" rel="noopener noreferrer"
+                      <a className="btn btn-secondary btn-sm min-h-11" target="_blank" rel="noopener noreferrer"
                         href={`/dashboard/listings/${encodeURIComponent(row.id)}/edit`}>Open editor (new tab)</a>
                     </>
                   )}
-                <button type="button" className="min-h-11 underline" onClick={() => propose(row, row.title)}>Clear proposal</button>
+                <button type="button" className="btn btn-secondary btn-sm min-h-11" onClick={() => propose(row, row.title)}>Clear proposal</button>
               </div>
             )}
           </fieldset>

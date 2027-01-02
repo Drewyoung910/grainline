@@ -1,4 +1,5 @@
 // src/app/dashboard/page.tsx
+import { orderNumber } from "@/lib/orderNumber";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
@@ -342,7 +343,7 @@ async function DashboardPageContent({
                     />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium text-neutral-900 group-hover:underline">
-                        {item?.title ?? `Order #${order.id.slice(-8)}`}
+                        {item?.title ?? `Order #${orderNumber(order.id)}`}
                         {extraItems > 0 ? ` and ${extraItems} more` : ""}
                       </span>
                       <span className="block truncate text-sm text-neutral-500">

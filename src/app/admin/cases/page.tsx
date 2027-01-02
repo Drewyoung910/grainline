@@ -1,4 +1,5 @@
 // src/app/admin/cases/page.tsx
+import { orderNumber } from "@/lib/orderNumber";
 import LocalDate from "@/components/LocalDate";
 import Link from "next/link";
 import type { CaseStatus } from "@prisma/client";
@@ -239,7 +240,7 @@ export default async function AdminCasesPage({
                       </details>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-neutral-500">
-                      #{c.orderId.slice(-8)}
+                      #{orderNumber(c.orderId)}
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-medium text-neutral-800">

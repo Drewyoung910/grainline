@@ -1,3 +1,4 @@
+import { orderNumber } from "@/lib/orderNumber";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { publicSellerPath } from "@/lib/publicPaths";
@@ -88,7 +89,7 @@ export default async function FlaggedOrdersPage({
                   return (
                     <tr key={order.id} className="hover:bg-neutral-50">
                       <td className="px-4 py-3 font-mono text-xs text-neutral-500">
-                        #{order.id.slice(-8)}
+                        #{orderNumber(order.id)}
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-medium text-neutral-800">{buyer}</div>

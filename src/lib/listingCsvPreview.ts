@@ -161,13 +161,16 @@ function checkRow(row: Row, line: number, firstTitleLine: Map<string, number>) {
     const error = listingPriceMaxError(cents);
     if (error) errors.push(error);
   }
-  form.set("listingType", row.listing_type);
+  // Accept the listing form labels and the spreadsheet codes. Inventory
+  // and processing times still go through the same checks for each type.
+  const listingType = row.listing_type.toUpperCase().replace(/[ -]/g, "_");
+  form.set("listingType", listingType);
   form.set("stockQuantity", row.stock_quantity);
   check("Inventory", listingInventoryInput(form));
-  if (row.listing_type === "IN_STOCK") {
+  if (listingType === "IN_STOCK") {
     if (row.processing_min_days || row.processing_max_days) errors.push("Leave processing days blank for in-stock listings.");
     check("ships_within_days", parseListingFulfillmentDays(row.ships_within_days, "Ships-within time"));
-  } else if (row.listing_type === "MADE_TO_ORDER") {
+  } else if (listingType === "MADE_TO_ORDER") {
     if (row.stock_quantity || row.ships_within_days) errors.push("Leave stock and ships_within_days blank for made-to-order listings.");
     const min = check("processing_min_days", parseListingFulfillmentDays(row.processing_min_days, "Minimum processing time"));
     const max = check("processing_max_days", parseListingFulfillmentDays(row.processing_max_days, "Maximum processing time"));

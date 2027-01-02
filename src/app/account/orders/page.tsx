@@ -1,4 +1,5 @@
 // src/app/account/orders/page.tsx
+import { orderNumber } from "@/lib/orderNumber";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import OrderIdLookup from "@/components/OrderIdLookup";
 import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
@@ -160,7 +161,7 @@ export default async function AccountOrdersPage({
                     href={`/dashboard/orders/${order.id}`}
                     className="scroll-mt-28 target:underline text-sm font-medium hover:underline"
                   >
-                    Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
+                    Order <span className="text-neutral-500">#{orderNumber(order.id)}</span>
                     <OrderEmailNumber orderId={order.id} inList />
                   </Link>
                   <div className="flex flex-wrap items-center gap-3">

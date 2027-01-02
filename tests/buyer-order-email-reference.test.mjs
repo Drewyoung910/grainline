@@ -22,6 +22,7 @@ test("a buyer can match an email number on this page without filtering or select
     "next/link": { default: ({ id, href, children }) => React.createElement("a", { id, href }, children) },
     "@/components/OrderIdLookup": { default: ({ pageNumbers }) => { displayed = pageNumbers; return null; } },
     "@/components/OrderEmailNumber": references,
+    "@/lib/orderNumber": loadWithStubs("src/lib/orderNumber.ts"),
     "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "buyer" }) },
     "@/lib/orderHistoryCursor": history,
     "@/lib/orderPaymentPresentation": payments,
@@ -45,9 +46,11 @@ test("a buyer can match an email number on this page without filtering or select
     assert.ok(first.includes(`id="listed-order-${i + 1}" href="/dashboard/orders/${id}"`));
   }
   assert.equal(first.match(/#17XQ94/g)?.length, 2);
-  assert.equal(first.match(/#aB17xq94/g)?.length, 2);
+  assert.equal(first.match(/#AB17XQ94/g)?.length, 2);
   assert.match(first, /<details[^>]*><summary[^>]*>[^<]*on this page<\/summary>/);
   assert.match(first, /numbers can repeat/i);
+  assert.match(first, /older emails/i);
+  assert.doesNotMatch(first, /#aB17xq94/);
   assert.doesNotMatch(first, /<form|<input|<details[^>]+\bopen\b|old_zX17XQ94/);
   assert.match(first, /Preparing/);
   assert.deepEqual([...new Set([...first.matchAll(/href="\/dashboard\/orders\/([^"]+)"/g)].map(m => m[1]))], ids.slice(0, 20));
@@ -79,6 +82,7 @@ test("Dashboard and Sales match the same email numbers without changing their de
     "@/components/OrderIdLookup": { default: ({ pageNumbers }) => { displayed = pageNumbers; return null; } },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "signed-in" }) },
     "@/components/OrderEmailNumber": references,
+    "@/lib/orderNumber": loadWithStubs("src/lib/orderNumber.ts"),
     "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "viewer" }) },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop", chargesEnabled: true }) },
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ onboardingComplete: true }) },
@@ -115,8 +119,8 @@ test("Dashboard and Sales match the same email numbers without changing their de
     assert.match(html, /numbers can repeat/i);
     assert.match(html, /peer-open:\[&amp;_\[data-email-reference\]\]:block/);
     assert.equal(html.match(/#17XQ94/g)?.length, 3);
-    assert.equal(html.match(/#aB17xq94/g)?.length, 2);
-    assert.equal(html.match(/#zX17XQ94/g)?.length, 1);
+    assert.equal(html.match(/#AB17XQ94/g)?.length, 2);
+    assert.equal(html.match(/#ZX17XQ94/g)?.length, 1);
     assert.doesNotMatch(html, /private@example\.test|<form|<input/);
     for (const id of ids) assert.ok(html.includes(`href="/dashboard/${path}/${id}"`));
   }

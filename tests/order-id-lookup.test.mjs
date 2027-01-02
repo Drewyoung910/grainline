@@ -12,6 +12,18 @@ function fixture() {
     id, buyer: "buyer", seller: "maker", buyerName: "Private", buyerEmail: "hidden@example.invalid",
   }));
   const state = { actor: "buyer", session: "active", shop: "shop", calls: [], keys: [], private: true };
+  state.reads = [];
+  const pageReader = side => async ({ actorUserId, limit, cursor }) => {
+    state.reads.push({ side, actorUserId, limit, cursor });
+    if (state.failPage === state.reads.length) throw new Error("missing page");
+    const rows = (state.history ?? orders).filter(row => row[side] === actorUserId);
+    const start = cursor ? rows.findIndex(row => row.id === cursor.orderId) + 1 : 0;
+    const page = rows.slice(start, start + limit).map(row => ({
+      ...row, createdAt: new Date("2026-12-15T18:00:00Z"), items: [{ title: "Walnut top", notes: "Hidden" }],
+    }));
+    return { rows: page, cursor: page.length === limit
+      ? { createdAtEpochMillis: page.at(-1).createdAt.getTime(), orderId: page.at(-1).id } : null };
+  };
   const prisma = { async $queryRaw({ sql, args }) {
     state.calls.push({ sql, args });
     const side = sql.includes("buyer_detail_v4") ? "buyer" : "seller";
@@ -34,6 +46,7 @@ function fixture() {
   });
   const Lookup = loadWithStubs("src/components/OrderIdLookup.tsx", {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-" + state.actor, sessionId: state.session }) },
+    "@/lib/orderParticipantReadAuthority": { readBuyerOrderSummaryPage: pageReader("buyer"), readSellerOrderSummaryPage: pageReader("seller") },
     "@/lib/db": { prisma }, "@/lib/orderParticipantDetailAuthority": authority,
     "@/lib/orderReferenceInput": loadWithStubs("src/lib/orderReferenceInput.ts"),
     "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: state.actor, banned: state.banned, deletedAt: state.deletedAt }) },
@@ -84,6 +97,8 @@ test("an unavailable session, account, shop or limiter prevents the order read",
     Object.assign(state, change);
     assert.deepEqual(await find("first_ab12XZ98"), { state: change.limited ? "limited" : "expired" });
     assert.equal(state.calls.length, 0);
+    assert.deepEqual(await find("#12XZ98", true), { state: change.limited ? "limited" : "expired" });
+    assert.equal(state.reads.length, 0);
   }
 });
 
@@ -100,6 +115,7 @@ function form(sale, findAction, pageNumbers = []) {
     useEffect() {},
   };
   const View = loadWithStubs("src/components/OrderIdLookupForm.tsx", {
+    "@/components/LocalDate": { default: () => null },
     react: hooks, "@clerk/nextjs": { useAuth: () => ({ isLoaded: true, sessionId: "active" }) },
     "@/lib/orderReferenceInput": loadWithStubs("src/lib/orderReferenceInput.ts"),
   }).default({ sale, findAction, pageNumbers });
@@ -108,7 +124,10 @@ function form(sale, findAction, pageNumbers = []) {
     i = 0;
     return nodes(View.type(View.props)).find(n => n.type === tag)?.props;
   };
-  return { get, key: View.key, links() {
+  return { get, key: View.key, recent() {
+    i = 0;
+    return nodes(View.type(View.props)).find(n => n.type === "button" && n.props.type === "button")?.props;
+  }, links() {
     i = 0;
     return nodes(View.type(View.props)).filter(n => n.type === "a").map(n => n.props.href);
   }, async submit(value) {
@@ -169,5 +188,73 @@ test("only a verified match gets a link, and editing or closing retires stale re
     view.get("details").onToggle({ currentTarget: { open: false } });
     assert.equal(view.get("input").value, "");
     assert.equal(view.get("a"), undefined);
+  }
+});
+
+for (const sale of [false, true]) {
+  test((sale ? "Sales" : "Purchases") + " can explicitly compare short numbers beyond the visible list, including ties", async () => {
+    const { state, action, orders } = fixture();
+    state.actor = sale ? "maker" : "buyer";
+    const find = action(sale);
+    const make = i => ({ ...orders[0], id: "entry_" + String(i).padStart(8, "0") });
+    state.history = Array.from({ length: 501 }, (_, i) => make(i));
+    state.history[99] = orders[0];
+    state.history[100] = orders.at(-2);
+    state.history[499] = orders.at(-1);
+    state.history[500] = { ...orders[0], id: "older_ab12XZ98" };
+    assert.deepEqual(await find("#12XZ98"), { state: "short" });
+    assert.equal(state.reads.length, 0);
+    const result = await find("#12XZ98", true);
+    assert.equal(result.state, "recent");
+    assert.equal(result.capped, true);
+    assert.deepEqual(result.matches, [orders[0], orders.at(-2), orders.at(-1)].map(({ id }) => ({
+      id, placedAt: "2026-12-15T18:00:00.000Z", title: "Walnut top",
+    })));
+    assert.equal(state.reads.length, 5);
+    assert.equal(state.reads[1].cursor.orderId, orders[0].id);
+    assert.ok(state.reads.every(r => r.side === (sale ? "seller" : "buyer") && r.actorUserId === state.actor && r.limit === 100));
+    assert.deepEqual(await find("ZZ123456", true), { state: "recent", capped: true, matches: [] });
+    state.history = orders;
+    const exact = await find("Ab12xz98", true);
+    assert.deepEqual(exact.matches.map(m => m.id), [orders[0].id, orders.at(-2).id]);
+    assert.equal(exact.capped, false);
+    state.actor = "new-account";
+    const attempts = state.reads.length;
+    assert.deepEqual(await find("Ab12xz98", true), { state: "expired" });
+    assert.equal(state.reads.length, attempts);
+  });
+}
+test("a failed later read never returns earlier partial matches as the complete list", async () => {
+  const { state, action, orders } = fixture();
+  state.history = Array.from({ length: 101 }, (_, i) => ({ ...orders[0], id: i + "_ab12xz98" }));
+  state.failPage = 2;
+  assert.deepEqual(await action(false)("Ab12xz98", true), { state: "error" });
+});
+
+test("recent order comparison is opt-in and discards a delayed response after editing or closing", async () => {
+  for (const sale of [false, true]) {
+    const calls = [];
+    let respond;
+    const page = form(sale, (value, recent) => {
+      calls.push([value, recent]);
+      return new Promise(resolve => { respond = resolve; });
+    }, ["ab12xz98"]);
+    const result = { state: "recent", capped: true, matches: ["x_ab12xz98", "y_ab12xz98"].map(id => ({
+      id, title: null, placedAt: "2026-12-15T18:00:00.000Z",
+    })) };
+    for (const action of ["edit", "close", "view"]) {
+      await page.submit("#AB12XZ98");
+      assert.deepEqual(page.links(), ["#listed-order-1"]);
+      page.recent().onClick();
+      assert.equal(page.recent(), undefined);
+      assert.deepEqual(calls.at(-1), ["#AB12XZ98", true]);
+      if (action === "edit") page.get("input").onChange({ target: { value: "999999" } });
+      if (action === "close") page.get("details").onToggle({ currentTarget: { open: false } });
+      respond(result);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(page.links(), action !== "view" ? [] :
+        result.matches.map(({ id }) => "/dashboard/" + (sale ? "sales" : "orders") + "/" + id));
+    }
+    assert.equal(calls.length, 3);
   }
 });

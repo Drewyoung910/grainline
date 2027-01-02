@@ -19,7 +19,7 @@ export default function CopyReference({ value, label }: { value: string; label: 
       <button
         type="button"
         onClick={copy}
-        className="min-h-9 font-medium underline underline-offset-4"
+        className="btn btn-secondary btn-sm"
       >
         Copy {label}
       </button>

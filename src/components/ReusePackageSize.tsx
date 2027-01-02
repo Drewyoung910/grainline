@@ -50,7 +50,7 @@ export default function ReusePackageSize({ viewerId, size, recent = [] }: {
           <button
             key={JSON.stringify(parcel)}
             type="button"
-            className="min-h-11 rounded-md border border-neutral-300 px-3 font-medium disabled:opacity-50"
+            className="btn btn-secondary btn-sm min-h-11 max-w-full wrap-anywhere"
             disabled={pending || saving}
             onClick={({ currentTarget }) => {
               const { form } = currentTarget;

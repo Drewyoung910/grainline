@@ -1,4 +1,5 @@
 // src/lib/email.ts
+import { orderNumber } from "@/lib/orderNumber";
 import { Resend } from "resend";
 import * as Sentry from "@sentry/nextjs";
 import { isFirstPartyMediaUrl } from "@/lib/urlValidation";
@@ -67,7 +68,7 @@ function truncateSubjectText(s: string, maxLength: number) {
 
 function shortId(id: string | null | undefined) {
   const normalized = safeSubject(id ?? "");
-  return normalized ? normalized.slice(-6).toUpperCase() : "";
+  return normalized ? orderNumber(normalized) : "";
 }
 
 function orderSubjectSuffix(orderId: string) {

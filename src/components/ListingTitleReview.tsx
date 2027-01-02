@@ -32,7 +32,7 @@ export default function ListingTitleReview({ viewerId, rows }: { viewerId: strin
     <details className="rounded-xl border border-stone-200 px-4 text-sm" onToggle={e => {
       if (e.currentTarget.open) setOpened(true);
     }}>
-      <summary className="cursor-pointer py-3 font-medium">Review titles on this page</summary>
+      <summary className="tool-toggle min-h-11 pr-2 py-3 font-medium">Review titles on this page</summary>
       {opened && <Proposals key={sessionId} rows={rows} />}
     </details>
   );

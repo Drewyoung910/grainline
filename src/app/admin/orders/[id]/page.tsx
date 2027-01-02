@@ -1,3 +1,4 @@
+import { orderNumber } from "@/lib/orderNumber";
 import LocalDate from "@/components/LocalDate";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -118,7 +119,7 @@ export default async function AdminOrderDetailPage({
         <div>
           <div className="flex items-center gap-3">
             <h1 className="font-display text-2xl font-semibold">
-              Order <span className="font-sans tabular-nums">#{order.id.slice(-8)}</span>
+              Order <span className="font-sans tabular-nums">#{orderNumber(order.id)}</span>
             </h1>
             {order.reviewNeeded && (
               <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">

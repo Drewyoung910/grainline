@@ -1,4 +1,5 @@
 // src/app/dashboard/sales/page.tsx
+import { orderNumber } from "@/lib/orderNumber";
 import OrderIdLookup from "@/components/OrderIdLookup";
 import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
@@ -165,7 +166,21 @@ async function readSalesPage(
   });
   const changed = cards.some(card => card.groupChanged);
   const csv = valid && (!changed || group === "ALL") ? lines.join("\r\n") + "\r\n" : null;
-  return { orders, cards, csv, changed, hasLookahead: orderPage.rows.length > PAGE_SIZE };
+  // The page previews up to five lines. Use the stored subtotal and full line
+  // count before refunds, never a sum of the preview or a payout estimate.
+  // Older orders can have a zero placeholder. Keep the plain file available.
+  let subtotalCsv: string | null = null;
+  if (csv && orders.every(o => o.currency === DEFAULT_CURRENCY
+    && Number.isSafeInteger(o.itemCount) && o.itemCount > 0
+    && Number.isSafeInteger(o.itemsSubtotalCents) && o.itemsSubtotalCents > 0)) {
+    const detail = [lines[0] + ",Order lines,Original item subtotal (USD before refunds)"];
+    orders.forEach((order, i) => {
+      const cents = String(order.itemsSubtotalCents).padStart(3, "0");
+      detail.push(`${lines[i + 1]},${order.itemCount},${cents.slice(0, -2)}.${cents.slice(-2)}`);
+    });
+    subtotalCsv = detail.join("\r\n") + "\r\n";
+  }
+  return { orders, cards, csv, subtotalCsv, changed, hasLookahead: orderPage.rows.length > PAGE_SIZE };
 }
 
 export default function SalesPage(props: {
@@ -259,7 +274,7 @@ async function SalesContent({
   } as const;
   const groupTotal = groupCounts ? groupCounts[group] : (setupTotal ?? await countSellerOrders(me.id));
   const selectedGroup = groupCounts ? group : null;
-  const { orders, cards, csv, changed, hasLookahead } = await readSalesPage(pageInput, selectedGroup);
+  const { orders, cards, csv, subtotalCsv, changed, hasLookahead } = await readSalesPage(pageInput, selectedGroup);
   const totalPages = Math.max(1, Math.ceil(groupTotal / PAGE_SIZE));
   if (historyCursor && (page > totalPages || (groupTotal > 0 && orders.length === 0))) {
     redirect(salesHref(group));
@@ -277,7 +292,7 @@ async function SalesContent({
   const nowMs = Date.now();
   const sellerProfileId = seller.sellerProfileId;
 
-  async function downloadAction(): Promise<SalesCsvResult> {
+  async function downloadAction(includeSubtotals = false): Promise<SalesCsvResult> {
     "use server";
     try {
       const { userId, sessionId } = await auth();
@@ -293,6 +308,10 @@ async function SalesContent({
       // A bookmark can now point to different orders or payment evidence.
       const fresh = await readSalesPage(pageInput, selectedGroup);
       if (!fresh.csv || fresh.csv !== csv) return { state: "changed" };
+      if (includeSubtotals === true) {
+        if (!fresh.subtotalCsv || fresh.subtotalCsv !== subtotalCsv) return { state: "changed" };
+        return { state: "ready", csv: fresh.subtotalCsv };
+      }
       return { state: "ready", csv: fresh.csv };
     } catch {
       return { state: "error" };
@@ -344,7 +363,7 @@ async function SalesContent({
       )}
 
       {(groupCounts?.ALL ?? groupTotal) > 0 && <OrderIdLookup pageNumbers={orders.map(row => row.id.slice(-8))} viewerId={me.id} sellerProfileId={seller.sellerProfileId} />}
-      {csv && <SalesCsvButton tab={TAB_LABELS[group]} page={page} count={orders.length} downloadAction={downloadAction} />}
+      {csv && <SalesCsvButton tab={TAB_LABELS[group]} page={page} count={orders.length} canIncludeSubtotals={subtotalCsv !== null} downloadAction={downloadAction} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">{TAB_EMPTY[group]}</div>
@@ -378,7 +397,7 @@ async function SalesContent({
                           href={`/dashboard/sales/${o.id}`}
                           className="scroll-mt-28 target:underline hover:underline"
                         >
-                          Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
+                          Order <span className="text-neutral-500">#{orderNumber(o.id)}</span>
                           <OrderEmailNumber orderId={o.id} inList />
                         </Link>
                         {refundHold ? (

@@ -24,7 +24,7 @@ export default function ListingCsvDisclosure({ onUseRowAction }: Props = {}) {
 
   return (
     <details ref={panel} className="rounded-xl border border-stone-200 px-4 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
-      <summary className="cursor-pointer py-3 font-medium">{onUseRowAction ? "Start with one CSV row" : "Check listings from a CSV"}</summary>
+      <summary className="tool-toggle min-h-11 pr-2 py-3 font-medium">{onUseRowAction ? "Start with one CSV row" : "Check listings from a CSV"}</summary>
       {open && <Preview onUseRowAction={onUseRowAction} />}
     </details>
   );

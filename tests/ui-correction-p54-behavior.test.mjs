@@ -80,6 +80,7 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
     "@/lib/checkoutStockReservationRepairState": repair,
     "@/lib/publicPaths": load("src/lib/publicPaths.ts"),
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: (cents) => `CENTS:${cents}` },
+    "@/lib/orderNumber": load("src/lib/orderNumber.ts"),
     "@/lib/orderTotals": load("src/lib/orderTotals.ts"),
     "@/lib/checkoutStockReservationAuthority": {
       resumeCheckoutStockReservations: async input => {

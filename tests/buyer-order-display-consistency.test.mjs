@@ -1,3 +1,4 @@
+import { orderNumber } from "../src/lib/orderNumber.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -114,7 +115,7 @@ function orderRowRenderer(path) {
   return (order, outcomes = new Map()) => renderToStaticMarkup(run(
     `${formatStatus}\n${statusColor}\n${paymentFor}\nconst __result = (${row})(__order);`,
     {
-      __order: order,
+      orderNumber, __order: order,
       OrderEmailNumber,
       Link,
       LocalDate,
@@ -174,6 +175,7 @@ describe("My Account recent-order status (#1256)", () => {
       "active order details",
     );
     const render = (fulfillmentStatus) => renderToStaticMarkup(run(`const __result = (${line});`, {
+      orderNumber,
       onItsWay: summaryOrder({ ...label, sellerRefundAmountCents: 2500, fulfillmentStatus }),
     }));
     assert.doesNotMatch(render("PENDING"), /UPS|TRACK123/);
@@ -188,7 +190,7 @@ describe("My Account recent-order status (#1256)", () => {
   const dashboardOrdersRow = (order, outcomes) => renderToStaticMarkup(run(
     `const __result = (${dashboardRow})(__order);`,
     {
-      __order: order, refundOutcomes: outcomes, OrderEmailNumber, Link, LocalDate, fmtMoney, orderTotalCents,
+      orderNumber, __order: order, refundOutcomes: outcomes, OrderEmailNumber, Link, LocalDate, fmtMoney, orderTotalCents,
       DEFAULT_CURRENCY: money.DEFAULT_CURRENCY,
       publicListingPath: (id, ...extra) => { assert.deepEqual(extra, []); return `/listing/${id}`; },
       ...paymentPresentation,
