@@ -227,6 +227,8 @@ export default function AdminOrderActions({
         </a>{" "}
         before submitting. Enter your PIN there if asked, then return here to submit.
         A rejected PIN check, a reload or an account change can clear unsaved evidence and notes.
+        {" "}Refunds, disputes and Case decisions can replace saved review notes.
+        Don’t use this field as your only copy of evidence.
       </p>
 
       {canRecordLabelVoided && (
