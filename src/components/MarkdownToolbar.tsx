@@ -79,8 +79,8 @@ export default function MarkdownToolbar({
 
   const editor = useEditor({
     extensions: [
-      StarterKit,
-      TipTapLink.configure({ openOnClick: false }),
+      StarterKit.configure({ link: false }),
+      TipTapLink.configure({ openOnClick: false, defaultProtocol: "https" }),
       TipTapImage,
       Markdown,
     ],

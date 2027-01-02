@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { getRecentlyViewed, setRecentlyViewed } from "@/lib/recentlyViewed";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
-import { useToast } from "@/components/Toast";
 import { publicListingPath } from "@/lib/publicPaths";
 import { formatCurrencyCents } from "@/lib/money";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -21,7 +20,6 @@ type RecentListing = {
 };
 
 export default function RecentlyViewed() {
-  const { toast } = useToast();
   const [listings, setListings] = React.useState<RecentListing[]>([]);
   // Do not server-render a section that immediately vanishes for a visitor
   // with no local viewing history.
@@ -39,22 +37,23 @@ export default function RecentlyViewed() {
       signal: controller.signal,
     })
       .then(async (r) => {
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(data?.error || "Could not load recently viewed listings.");
-        return data;
+        if (!r.ok) return null;
+        return r.json();
       })
       .then((data) => {
         if (!active || controller.signal.aborted) return;
         // Account cleanup may have cleared the history while this was
         // loading; don't write the old list back.
         if (getRecentlyViewed().length === 0) return;
-        const nextListings = (data.listings ?? []).slice(0, 6);
+        if (!Array.isArray(data?.listings)) return;
+        const nextListings = data.listings.slice(0, 6);
         setRecentlyViewed(Array.isArray(data.ids) ? data.ids : nextListings.map((listing: RecentListing) => listing.id));
         setListings(nextListings);
       })
       .catch((error) => {
         if (!active || (error instanceof DOMException && error.name === "AbortError")) return;
-        toast(error instanceof Error ? error.message : "Could not load recently viewed listings.", "error");
+        // A failed background read should leave local history intact.
+        setListings([]);
       })
       .finally(() => {
         if (active && !controller.signal.aborted) setLoading(false);
@@ -73,7 +72,7 @@ export default function RecentlyViewed() {
       controller.abort();
       window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
     };
-  }, [toast]);
+  }, []);
 
   if (!loading && listings.length === 0) return null;
 
