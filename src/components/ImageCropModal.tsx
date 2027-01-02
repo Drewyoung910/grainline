@@ -45,10 +45,10 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
   React.useEffect(() => {
     const frame = frameRef.current;
     if (!frame || typeof ResizeObserver === "undefined") return;
-    let lastWidth = frame.getBoundingClientRect().width;
+    let lastWidth = frame.offsetWidth;
     setFrameWidth(lastWidth);
     const observer = new ResizeObserver(() => {
-      const width = frame.getBoundingClientRect().width;
+      const width = frame.offsetWidth;
       if (width <= 0 || Math.abs(width - lastWidth) < 0.5) return;
       const ratio = width / lastWidth;
       lastWidth = width;
@@ -94,12 +94,12 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
   function clampOffset(nextOffset: { x: number; y: number }, zoomValue = zoom) {
     const frame = frameRef.current;
     if (!frame || naturalSize.width <= 0 || naturalSize.height <= 0) return nextOffset;
-    const frameRect = frame.getBoundingClientRect();
+    const frameSize = { width: frame.offsetWidth, height: frame.offsetHeight };
     const scale = getDisplayScale(frame, naturalSize, zoomValue);
     const scaledWidth = naturalSize.width * scale;
     const scaledHeight = naturalSize.height * scale;
-    const maxX = Math.max(0, (scaledWidth - frameRect.width) / 2);
-    const maxY = Math.max(0, (scaledHeight - frameRect.height) / 2);
+    const maxX = Math.max(0, (scaledWidth - frameSize.width) / 2);
+    const maxY = Math.max(0, (scaledHeight - frameSize.height) / 2);
     return {
       x: clamp(nextOffset.x, -maxX, maxX),
       y: clamp(nextOffset.y, -maxY, maxY),
@@ -118,9 +118,8 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
     setProcessing(true);
     setError(null);
     try {
-      const frameRect = frame.getBoundingClientRect();
-      const frameWidth = frameRect.width;
-      const frameHeight = frameRect.height;
+      const frameWidth = frame.offsetWidth;
+      const frameHeight = frame.offsetHeight;
       const coverScale = Math.max(frameWidth / naturalSize.width, frameHeight / naturalSize.height);
       const displayScale = coverScale * zoom;
       const sourceWidth = frameWidth / displayScale;
@@ -142,6 +141,9 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
       // crops (especially banners) don't lose detail vs the original upload.
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
+      // JPEG has no transparency, so clear pixels would save as black.
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, outputWidth, outputHeight);
       ctx.drawImage(img, sx, sy, sourceWidth, sourceHeight, 0, 0, outputWidth, outputHeight);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.95));
       if (!blob) throw new Error("Could not prepare image crop.");
@@ -217,7 +219,7 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
                   height: event.currentTarget.naturalHeight,
                 });
               }}
-              className="pointer-events-none absolute left-1/2 top-1/2 max-w-none select-none"
+              className="pointer-events-none absolute left-1/2 top-1/2 max-w-none select-none bg-white"
               style={{
                 width: naturalSize.width,
                 height: naturalSize.height,
@@ -280,10 +282,11 @@ function getDisplayScale(
   zoom: number,
 ) {
   if (!frame || naturalSize.width <= 0 || naturalSize.height <= 0) return 1;
-  const frameRect = frame.getBoundingClientRect();
+  // The dialog grows as it opens. offsetWidth ignores that, so the photo fills
+  // the finished frame instead of leaving dark strips beside it.
   const coverScale = Math.max(
-    frameRect.width / Math.max(1, naturalSize.width),
-    frameRect.height / Math.max(1, naturalSize.height),
+    frame.offsetWidth / Math.max(1, naturalSize.width),
+    frame.offsetHeight / Math.max(1, naturalSize.height),
   );
   return Math.max(coverScale, 0.01) * zoom;
 }

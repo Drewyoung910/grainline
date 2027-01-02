@@ -2065,13 +2065,27 @@ test("a maker can fix an eleventh tag without losing it or the existing ten", ()
   assert.deepEqual(JSON.parse(render().hidden), [...initial.filter(t => t !== "tag3"), "walnut"]);
 });
 
-test("a refused paste and overlong tags stay editable without a shortened submission", () => {
+test("a repeated tag is skipped without refusing a paste or holding up a save", () => {
   const render = listingTags(["oak"]);
   render().field.onPaste({
     clipboardData: { getData: () => "maple, OAK; ash" }, currentTarget: {}, preventDefault() {},
   });
-  assert.match(render().field.value, /maple.*OAK.*ash/);
-  assert.match(render().status, /already|duplicate/i);
+  assert.equal(render().field.value, "ash");
+  assert.equal(render().hidden, '["oak","maple","ash"]');
+  render().type("Oak");
+  assert.equal(render().hidden, '["oak","maple"]');
+  render().enter();
+  assert.equal(render().field.value, "");
+  assert.ok(!render().status);
+});
+
+test("a refused paste and overlong tags stay editable without a shortened submission", () => {
+  const render = listingTags(["oak"]);
+  render().field.onPaste({
+    clipboardData: { getData: () => "maple, hand carved walnut serving bowl; ash" }, currentTarget: {}, preventDefault() {},
+  });
+  assert.match(render().field.value, /maple.*serving bowl.*ash/);
+  assert.match(render().status, /24/);
   render().type("hand carved walnut serving bowl");
   render().field.onBlur();
   assert.equal(render().field.value, "hand carved walnut serving bowl");

@@ -12,7 +12,8 @@ function parseTags(tags: string[], raw: string, max: number) {
     const tag = tagBeforeTruncation(part);
     if (!tag) return { error: "Use letters or numbers in each tag." };
     if (tag.length > MAX_TAG_LENGTH) return { error: `Shorten each tag to ${MAX_TAG_LENGTH} characters or fewer.` };
-    if (next.includes(tag)) return { error: `The tag “${tag}” is already in the list.` };
+    // Repeating a tag loses nothing, so it must not hold up a paste or a save.
+    if (next.includes(tag)) continue;
     if (next.length >= max) return { error: `You can add up to ${max} tags. Remove one or clear the extra text.` };
     next.push(tag);
   }
