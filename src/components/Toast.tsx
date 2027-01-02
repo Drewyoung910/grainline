@@ -71,6 +71,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   // toast button removes the toast (otherwise focus drops to the page body).
   const returnFocus = useRef<Map<number, HTMLElement>>(new Map());
   const retainedIds = useRef<Set<number>>(new Set());
+  // The latest plain error for each message.
+  const shown = useRef<Map<string, number>>(new Map());
 
   const releaseFocus = useCallback((id: number, toastElement: Element | null) => {
     const target = returnFocus.current.get(id);
@@ -145,13 +147,24 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const toast = useCallback((message: string, type: ToastType = "info", options?: ToastOptions) => {
     const id = nextId.current++;
+    // Repeating an error replaces it, so retries don't pile up. The new one is
+    // still announced. Leave one the visitor is focused on.
+    if (type === "error" && !options?.action) {
+      const repeated = shown.current.get(message);
+      if (repeated !== undefined && activeIds.current.includes(repeated)
+        && !(typeof document !== "undefined" && document.querySelector(`[data-toast-id="${repeated}"]`)?.contains(document.activeElement))) {
+        activeIds.current = activeIds.current.filter((activeId) => activeId !== repeated);
+        removeToast(repeated);
+      }
+      shown.current.set(message, id);
+    }
     setToasts((prev) => [...prev, { id, message, type, action: options?.action }]);
     activeIds.current.push(id);
     if (type === "error" || options?.action) retainedIds.current.add(id);
     if (type !== "error") scheduleDismiss(id, options?.action ? ACTION_AUTO_DISMISS_MS : AUTO_DISMISS_MS);
     trimToasts();
     return id;
-  }, [scheduleDismiss, trimToasts]);
+  }, [scheduleDismiss, trimToasts, removeToast]);
 
   useEffect(() => {
     const activeTimers = timers.current;

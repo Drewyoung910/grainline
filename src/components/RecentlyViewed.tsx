@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { getRecentlyViewed, setRecentlyViewed } from "@/lib/recentlyViewed";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
-import { useToast } from "@/components/Toast";
 import { publicListingPath } from "@/lib/publicPaths";
 import { formatCurrencyCents } from "@/lib/money";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -21,7 +20,6 @@ type RecentListing = {
 };
 
 export default function RecentlyViewed() {
-  const { toast } = useToast();
   const [listings, setListings] = React.useState<RecentListing[]>([]);
   // Do not server-render a section that immediately vanishes for a visitor
   // with no local viewing history.
@@ -54,7 +52,7 @@ export default function RecentlyViewed() {
       })
       .catch((error) => {
         if (!active || (error instanceof DOMException && error.name === "AbortError")) return;
-        toast(error instanceof Error ? error.message : "Could not load recently viewed listings.", "error");
+        // This row is optional, so a failed load just leaves it out.
       })
       .finally(() => {
         if (active && !controller.signal.aborted) setLoading(false);
@@ -73,7 +71,7 @@ export default function RecentlyViewed() {
       controller.abort();
       window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
     };
-  }, [toast]);
+  }, []);
 
   if (!loading && listings.length === 0) return null;
 

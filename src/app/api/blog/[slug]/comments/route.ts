@@ -20,6 +20,7 @@ import {
   readBoundedJson,
 } from "@/lib/requestBody";
 import { HTTP_STATUS } from "@/lib/httpStatus";
+import { publicReviewerName } from "@/lib/reviewAuthorPrivacy";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { getBlockedUserIdsFor } from "@/lib/blocks";
 import { z } from "zod";
@@ -121,7 +122,7 @@ export async function GET(
     authorSellerAvatarUrl: string | null;
   }) {
     return {
-      name: row.authorName,
+      name: publicReviewerName(row.authorName, "User"),
       imageUrl: row.authorImageUrl,
       sellerProfile: row.authorSellerProfilePresent
         ? { avatarImageUrl: row.authorSellerAvatarUrl }

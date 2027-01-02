@@ -16,7 +16,7 @@ export const metadata: Metadata = staticPublicPageMetadata({
 
 export default async function AboutPage() {
   const { userId } = await auth();
-  const makerLink = userId ? "/dashboard" : "/sign-up";
+  const makerLink = userId ? "/dashboard" : "/become-a-maker";
 
   const [listingCount, marketplaceCounts, memberCount] = await Promise.all([
     listingPublicCatalogCount(null, {}),

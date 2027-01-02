@@ -189,6 +189,10 @@ export default function CaseResolutionPanel({
                 of stock. Request only units you know were deducted and the buyer won’t receive.
                 If unsure, ask the maker to check their stock.
               </p>
+              <p className="mt-1 text-xs font-medium text-amber-900">
+                If you restore anything, the maker can’t ship or hand over the rest of this order.
+                Leave these blank if other pieces still have to go out.
+              </p>
               <div className="mt-3 space-y-2">
                 {restorableItems.map((item) => (
                   <label key={item.listingId} className="flex items-center justify-between gap-3">

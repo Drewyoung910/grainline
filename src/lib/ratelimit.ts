@@ -522,9 +522,10 @@ export const unsubscribeRatelimit = new Ratelimit({
   prefix: "rl:unsubscribe",
 });
 
+// Repeating it changes nothing, so a double click must not read as a failure.
 export const unsubscribeEmailRatelimit = new Ratelimit({
   redis,
-  limiter: Ratelimit.slidingWindow(1, "60 s"),
+  limiter: Ratelimit.slidingWindow(5, "60 s"),
   analytics: true,
   prefix: "rl:unsubscribe-email",
 });

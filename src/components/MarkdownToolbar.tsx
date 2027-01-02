@@ -79,8 +79,9 @@ export default function MarkdownToolbar({
 
   const editor = useEditor({
     extensions: [
-      StarterKit,
-      TipTapLink.configure({ openOnClick: false }),
+      // StarterKit brings its own link, which opens a tab when clicked here.
+      StarterKit.configure({ link: false }),
+      TipTapLink.configure({ openOnClick: false, defaultProtocol: "https" }),
       TipTapImage,
       Markdown,
     ],
