@@ -40,6 +40,14 @@ describe("AI review response normalization", () => {
     ]);
   });
 
+  it("keeps each photo's description with its photo when one answer is blank", () => {
+    const { altTexts } = normalizeAIReviewResult(
+      { approved: true, flags: [], confidence: 1, reason: "", altTexts: ["Walnut bowl", " ", null, "Oak desk"] }, 4,
+    );
+    const missing = "Handmade woodworking product photo";
+    assert.deepEqual(altTexts, ["Walnut bowl", missing, missing, "Oak desk"]);
+  });
+
   it("fails closed for semantically contradictory moderation decisions", () => {
     const result = normalizeAIReviewResult(
       {

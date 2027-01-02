@@ -1,4 +1,5 @@
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
+import LocalDate from "@/components/LocalDate";
 import AdminPinGate from "@/components/AdminPinGate";
 import { UndoActionButton } from "@/components/UndoActionButton";
 import { isUndoableAdminAction } from "@/lib/audit";
@@ -222,11 +223,18 @@ export default async function AdminAuditPage({
                       {log.targetId}
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-neutral-600 max-w-[200px] truncate">
-                    {log.reason ?? "—"}
+                  <td className="min-w-44 max-w-xs px-4 py-3 text-neutral-600 [overflow-wrap:anywhere]">
+                    {log.reason && log.reason.length > 160 ? (
+                      <details>
+                        <summary className="cursor-pointer font-medium underline underline-offset-4">Full reason</summary>
+                        <p className="mt-1 whitespace-pre-wrap">{log.reason}</p>
+                      </details>
+                    ) : (
+                      <span className="whitespace-pre-wrap">{log.reason ?? "—"}</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-neutral-500 text-xs whitespace-nowrap">
-                    {new Date(log.createdAt).toLocaleString("en-US")}
+                    <LocalDate date={log.createdAt} precise />
                   </td>
                   <td className="px-4 py-3">
                     {undoable ? (

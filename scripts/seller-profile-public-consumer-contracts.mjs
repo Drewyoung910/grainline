@@ -168,7 +168,9 @@ export function verifySellerProfilePublicConsumerContracts(root) {
       // Listing-wide cart stock adds one reviewed ownerCartItemWhere call for
       // the aggregate over every option line of the same listing. It is still
       // actor- and cart-bound, and the cart mutation tests execute the check.
-      || reviewedNonTargetFactoryCalls.length !== 73
+      // The sitemap now shares the city catalog and omits blog filter URLs.
+      // This removes two publicListingWhere calls and one publicBlogPostWhere.
+      || reviewedNonTargetFactoryCalls.length !== 70
       // Commission preparation replaces fifteen reviewed app-side factory
       // calls with fixed CommissionRequest/CommissionInterest authorities.
       // Their visibility, actor, and bound contracts are executed separately.

@@ -38,6 +38,7 @@ import {
   readBoundedJson,
 } from "@/lib/requestBody";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
+import { resetRateLimitTokens } from "@/lib/ratelimitPolicy";
 import { withSerializableRetry } from "@/lib/transactionRetry";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import { canDeliverSellerBroadcast } from "@/lib/sellerBroadcastDeliveryState";
@@ -214,6 +215,7 @@ export async function POST(req: NextRequest) {
 
   // Create broadcast record, rechecking the durable DB cooldown inside the
   // transaction so the Redis weekly limiter is not the only concurrency guard.
+  let weeklySendMayBeUsed = false;
   const broadcastResult = await withSerializableRetry(() => prisma.$transaction(async (tx) => {
     const latest = await tx.sellerBroadcast.findFirst({
       where: { sellerProfileId: seller.sellerProfileId },
@@ -221,6 +223,7 @@ export async function POST(req: NextRequest) {
       select: { sentAt: true },
     });
     if (latest && Date.now() - latest.sentAt.getTime() < BROADCAST_COOLDOWN_MS) {
+      weeklySendMayBeUsed = true;
       return {
         ok: false as const,
         nextAvailableAt: nextBroadcastAvailableAt(latest.sentAt),
@@ -242,8 +245,20 @@ export async function POST(req: NextRequest) {
       sellerBroadcastId: created.id,
       requireAllTracked: Boolean(imageUrl),
     });
+    // Keep the allowance if any attempt reached commit. A lost response
+    // can mean an update was saved, even if a later attempt fails.
+    weeklySendMayBeUsed = true;
     return { ok: true as const, broadcast: created };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })).catch(async (error: unknown) => {
+    if (!weeklySendMayBeUsed) {
+      await resetRateLimitTokens(broadcastRatelimit, seller.sellerProfileId).catch(() => {
+        Sentry.captureException(new Error("Could not restore the weekly shop update allowance"), {
+          tags: { source: "seller_broadcast_allowance" },
+        });
+      });
+    }
+    throw error;
+  });
 
   if (!broadcastResult.ok) {
     return privateJson(

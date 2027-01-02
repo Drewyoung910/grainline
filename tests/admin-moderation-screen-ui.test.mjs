@@ -102,7 +102,8 @@ test("admin blog queue states when it shows fewer pending comments than the badg
   assert.doesNotMatch(page, /\{pendingComments\.length\}\s*<\/span>/);
   // The View link renders only through the public-visibility check.
   assert.equal((page.match(/href=\{`\/blog\/\$\{post\.slug\}`\}/g) ?? []).length, 1);
-  assert.match(page, /"Not public: scheduled"/);
+  assert.match(page, /publishedPostHiddenReason\(post, now\)/);
+  assert.match(source("src/lib/blogVisibility.ts"), /post\.publishedAt > now\) return "Scheduled"/);
   assert.match(page, /\{postViewControl\(p\)\}/);
   assert.match(page, /<DeleteCommentButton action=\{deleteComment\.bind\(null, c\.id\)\} \/>/);
   assert.match(deleteButton, /useFormStatus/);

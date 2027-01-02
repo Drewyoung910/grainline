@@ -29,7 +29,7 @@ describe("support and reporting accessibility", () => {
     assert.doesNotMatch(button, /fixed inset-0/);
     assert.match(button, /inside: \[dialogRef, triggerRef\],\s+onOutsidePress: handleClose/);
     assert.match(button, /ref=\{menuFirstActionRef\}\s+onClick=\{handleBlock\}/);
-    assert.match(button, /ref=\{reportReasonRef\}\s+id="report-reason"/);
+    assert.match(button, /ref=\{reportReasonRef\}\s+id=\{reportReasonId\}/);
   });
 
   it("announces report submission before restoring trigger focus", () => {

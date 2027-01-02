@@ -5,6 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
+import { settleLabelClawback } from "../src/lib/labelClawbackProvider.ts";
 import * as shippoRateEvidence from "../src/lib/shippoRateEvidence.ts";
 import { isShippoObjectId, safeProviderShippingCents } from "../src/lib/shippingQuoteState.ts";
 
@@ -15,9 +16,9 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready", stored = false, claim, carrier, record, quote, credentialMode = () => true } = {}) {
+function fixture({ blocked = [], preflight = "ready", stored = false, claim, carrier, record, quote, createReversal, finalizeLabelClawback, credentialMode = () => true } = {}) {
   const spent = [];
-  const state = { quotes: 0, claims: 0, preflights: 0, records: [], selected: [], offers: [], transactions: [] };
+  const state = { reports: [], quotes: 0, claims: 0, preflights: 0, records: [], selected: [], offers: [], transactions: [] };
   const purchaseLimiter = { name: "purchase" };
   const requestLimiter = { name: "request" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -52,7 +53,13 @@ function fixture({ blocked = [], preflight = "ready", stored = false, claim, car
         return record ?? { outcome: "ambiguous", orderId: "order", claimId: "claim", claimGeneration: 1 };
       },
     },
+    "@sentry/nextjs": {
+      captureException: (error, context) => state.reports.push([error.message, context.tags.source]),
+    },
+    "@/lib/labelClawbackProvider": { settleLabelClawback },
+    "@/lib/stripe": { stripe: { transfers: { createReversal } } },
     "@/lib/orderLabelAuthority": {
+      finalizeLabelClawback,
       sellerLabelPreflight: async () => (state.preflights += 1, preflight !== "ready"
         ? { outcome: "conflict", reason: preflight === "conflict" ? "active_case" : preflight }
         : {
@@ -373,3 +380,58 @@ test("prior label claims give purchase-safe instructions without a new carrier r
     }
   }
 });
+
+for (const result of ["lost write", "stale claim", "confirmed", "provider failure", "unverified label"]) {
+  test("a label purchase reports its own outcome independently of postage recovery: " + result, async () => {
+    const charges = [];
+    const writes = [];
+    const now = Date.now();
+    const subject = fixture({
+      claim: { outcome: "claimed", claimId: "second", claimGeneration: 2, rateObjectId: "ground2", amountCents: 815, currency: "usd" },
+      carrier: {
+        status: "SUCCESS", test: true, metadata: "second", object_id: "tx", label_url: "https://example.test/label",
+        rate: { object_id: "ground2", amount: "8.15", currency: "USD", provider: "UPS" },
+      },
+      record: result === "unverified label" ? { outcome: "conflict", reason: "stale_claim" } : {
+        outcome: "recorded", orderId: "order", claimId: "second", claimGeneration: 2, clawbackGeneration: 1,
+        stripeTransferId: "tr_one", transactionId: "tx", rateObjectId: "ground2", amountCents: 815, currency: "usd",
+        clawbackStatus: "RETRYING", labelPurchasedAt: new Date(now - 1000).toISOString(),
+        fulfillmentStatus: "SHIPPED", carrier: "UPS", trackingNumber: "test1",
+      },
+      createReversal: async (transfer, params) => {
+        charges.push([transfer, params.amount]);
+        if (result === "provider failure") throw new Error("provider details");
+        return { object: "transfer_reversal", id: "trr_one", transfer, amount: 815, currency: "usd",
+          created: Math.floor(now / 1000), metadata: params.metadata, source_refund: null };
+      },
+      finalizeLabelClawback: async input => {
+        writes.push(input.outcome);
+        if (result === "lost write") throw new Error("private database detail");
+        if (result === "stale claim") return { outcome: "conflict" };
+        return { outcome: input.outcome === "SUCCESS" ? "finalized" : "recorded_failure" };
+      },
+    });
+    const response = await subject.post({ rateObjectId: "ground2" });
+    const body = await response.json();
+    assert.deepEqual(subject.state.transactions, ["ground2"]);
+    if (result === "unverified label") {
+      assert.equal(response.status, 502);
+      assert.deepEqual(subject.state.records.map(r => r.outcome), ["SUCCESS", "AMBIGUOUS"]);
+      assert.deepEqual(charges, []);
+      assert.deepEqual(writes, []);
+      return;
+    }
+    assert.deepEqual(charges, [["tr_one", 815]]);
+    assert.deepEqual(writes, [result === "provider failure" ? "FAILED" : "SUCCESS"]);
+    assert.deepEqual(subject.state.records.map(r => r.outcome), ["SUCCESS"]);
+    assert.equal(response.status, 200);
+    assert.equal(body.ok, true);
+    assert.equal(body.order.labelStatus, "PURCHASED");
+    assert.equal(body.order.fulfillmentStatus, "SHIPPED");
+    assert.doesNotMatch(JSON.stringify([body, subject.state.reports]), /private database detail|provider details|trr_one|tr_one/);
+    const expected = result === "confirmed" ? [] : [
+      result === "provider failure" ? "label_cost_clawback" : "label_cost_clawback_acknowledgement",
+    ];
+    assert.deepEqual(subject.state.reports.map(([, source]) => source), expected);
+  });
+}

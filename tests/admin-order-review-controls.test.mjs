@@ -19,6 +19,18 @@ function render(labelClawbackStatus, overrides = {}) {
   })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 }
 
+test("both saved notes and label evidence carry a retention warning before entry", () => {
+  for (const status of [null, "MANUAL_REVIEW", "RETRY_PENDING"]) {
+    const text = render(status);
+    const warning = text.indexOf("can replace saved review notes");
+    assert.ok(warning >= 0 && warning < text.indexOf("Append internal note"));
+    if (text.includes("Carrier void or reconciliation evidence")) {
+      assert.ok(warning < text.indexOf("Carrier void or reconciliation evidence"));
+    }
+    assert.match(text, /only copy of evidence/);
+  }
+});
+
 for (const status of ["RETRY_PENDING", "RETRYING", "MANUAL_REVIEW"]) {
   test(`label-cost ${status} prevents a review acknowledgement without blocking unrelated actions`, () => {
     const text = render(status, { canReconcileRefundClaim: true, refundClaimState: "ambiguous" });

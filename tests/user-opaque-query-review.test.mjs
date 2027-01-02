@@ -70,20 +70,23 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // exact per-photo writes inside the guarded transaction.
   const badgeShape = "src/lib/cartOwnerAccess.ts|CartItem|where||ownerCartItemWhere(userId)";
   const priorFactories = reviewedFactories.filter(shape => canonicalShape(shape) !== badgeShape);
-  assert.equal(priorFactories.length, 64);
-  assert.equal(report.opaqueShapes.length, 80);
+  // The sitemap now shares the city catalog's two publicListingWhere reads
+  // and omits blog filter URLs. Its two metro predicates and one
+  // publicBlogPostWhere({ type }) predicate left the reviewed set.
+  assert.equal(priorFactories.length, 61);
+  assert.equal(report.opaqueShapes.length, 77);
   // Author pagination shares its exact public predicate/cutoff across metadata
   // count and page slice. Only the author-page frontier changes: two copies of
   // publicBlogPostWhere({ sellerProfileId: author.id }) become one cached
   // publicBlogPostWhere({ sellerProfileId }) plus its returned `where` use.
   // The actual author-page behavior proof pins shared object identity and all
   // published/account-active/seller-orderable restrictions. No User access.
-  assert.equal(reviewedFactories.length, 65);
+  assert.equal(reviewedFactories.length, 62);
   assert.equal(reviewedResidual.length, 15);
   assert.equal(report.opaqueFactoryShapes.length, 11);
   assert.deepEqual(digest(priorFactories), {
-    unique: 50,
-    sha256: "bf9c599f820955226e254185f9f60e804a3c1f132aae6906fd89de74b66d104f",
+    unique: 47,
+    sha256: "9fd3e3291f704477157b7fe31371e6a212e4f9e3fcfc3e0a67399a45f93071c3",
   });
   assert.deepEqual(digest(reviewedResidual), {
     unique: 12,

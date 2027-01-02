@@ -381,6 +381,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       );
     }
 
+    let recorded;
     try {
       const rate = await currentShippoRate(claim, transaction.rate, true);
       if (!rate) throw new TypeError("Shippo transaction did not verify the fixed rate");
@@ -396,7 +397,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         || normalizedCurrency !== claim.currency) {
         throw new TypeError("Shippo label result did not match the fixed claim");
       }
-      const recorded = await finalizeSellerLabelProviderResult({
+      recorded = await finalizeSellerLabelProviderResult({
         actorUserId: actor.id, orderId, claimId: claim.claimId,
         claimGeneration: claim.claimGeneration, outcome: "SUCCESS",
         transactionId, labelUrl, rateObjectId: claim.rateObjectId,
@@ -407,27 +408,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (recorded.outcome !== "recorded") {
         throw new TypeError("Recorded Order label changed state unexpectedly");
       }
-
-      if (recorded.clawbackStatus === "RETRYING" && recorded.stripeTransferId) {
-        const { finalized, providerFailed, errorSummary } = await settleLabelClawback(
-          { ...recorded, stripeTransferId: recorded.stripeTransferId }, stripe, finalizeLabelClawback,
-        );
-        if (providerFailed) {
-          Sentry.captureException(new Error(errorSummary), {
-            tags: { source: "label_cost_clawback" }, extra: { orderId, claimId: recorded.claimId },
-          });
-        }
-        if (finalized.outcome !== "finalized" && finalized.outcome !== "recorded_failure") {
-          throw new Error("Label reversal acknowledgement changed claim state");
-        }
-      }
-
-      return privateJson({ ok: true, order: {
-        id: recorded.orderId, labelStatus: "PURCHASED",
-        labelCarrier: recorded.carrier, labelTrackingNumber: recorded.trackingNumber,
-        labelPurchasedAt: recorded.labelPurchasedAt,
-        fulfillmentStatus: recorded.fulfillmentStatus,
-      } });
     } catch (error) {
       await finalizeSellerLabelProviderResult({
         actorUserId: actor.id, orderId, claimId: claim.claimId,
@@ -441,6 +421,35 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       });
       return privateJson({ error: "Shippo returned a label that could not be verified. Support must reconcile it." }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
+
+    // Once committed, the label stays purchased even if the postage deduction
+    // needs reconciliation. Never send a second result to the label recorder.
+    if (recorded.clawbackStatus === "RETRYING" && recorded.stripeTransferId) {
+      try {
+        const { finalized, providerFailed, errorSummary } = await settleLabelClawback(
+          { ...recorded, stripeTransferId: recorded.stripeTransferId }, stripe, finalizeLabelClawback,
+        );
+        if (providerFailed) {
+          Sentry.captureException(new Error(errorSummary), {
+            tags: { source: "label_cost_clawback" }, extra: { orderId, claimId: recorded.claimId },
+          });
+        }
+        if (finalized.outcome !== "finalized" && finalized.outcome !== "recorded_failure") {
+          throw new Error("Label reversal acknowledgement changed claim state");
+        }
+      } catch {
+        Sentry.captureException(new Error("Could not confirm the postage deduction record"), {
+          tags: { source: "label_cost_clawback_acknowledgement" }, extra: { orderId, claimId: recorded.claimId },
+        });
+      }
+    }
+
+    return privateJson({ ok: true, order: {
+      id: recorded.orderId, labelStatus: "PURCHASED",
+      labelCarrier: recorded.carrier, labelTrackingNumber: recorded.trackingNumber,
+      labelPurchasedAt: recorded.labelPurchasedAt,
+      fulfillmentStatus: recorded.fulfillmentStatus,
+    } });
   } catch (error) {
     logServerError(error, { source: "label_purchase_route" });
     return privateJson({ error: "Server error" }, { status: HTTP_STATUS.INTERNAL_SERVER_ERROR });

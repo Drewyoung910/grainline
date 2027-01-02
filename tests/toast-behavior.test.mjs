@@ -263,6 +263,41 @@ test("error toasts remain until the user dismisses the exact message", () => {
   assert.equal(fixture.clock.tasks.size, 0);
 });
 
+test("repeating an error shows it once, as a new alert", () => {
+  const fixture = loadToastFixture();
+  fixture.toast("Could not save.", "error");
+  const first = notifications(fixture)[0].key;
+  fixture.toast("Could not upload.", "error");
+  fixture.toast("Could not save.", "error");
+  const shown = notifications(fixture);
+  assert.deepEqual(shown.map(node => String(node.props.children[0].props.children)), ["Could not upload.", "Could not save."]);
+  assert.notEqual(shown[1].key, first, "a new element is announced again");
+  for (const button of dismissButtons(fixture).reverse()) button.props.onClick(clickEvent);
+  fixture.toast("Could not save.", "error");
+  assert.equal(notifications(fixture).length, 1, "it can come back after being dismissed");
+  fixture.unmount();
+});
+
+test("a retry keeps the focused error and action, then replaces unfocused copies", () => {
+  const f = loadToastFixture();
+  const message = "Could not send";
+  const id = f.toast(message, "error");
+  const first = notifications(f)[0];
+  first.props.onFocus(focusEvent);
+  f.toast(message, "error", { action: { label: "Retry", onClick() {} } });
+  f.toast(message, "error");
+  f.toast(message, "error");
+  assert.equal(notifications(f).length, 3);
+  assert.equal(notifications(f)[0].key, first.key);
+  first.props.onBlur(focusEvent);
+  f.toast(message, "error");
+  f.tree.props.value.dismiss(id);
+  assert.equal(actionButtons(f).length, 1);
+  assert.equal(notifications(f).length, 2);
+  assert.equal(f.clock.tasks.size, 0);
+  f.unmount();
+});
+
 test("timed toasts stay paused until both pointer and keyboard focus leave", () => {
   const fixture = loadToastFixture();
   fixture.toast("Saved.", "success");

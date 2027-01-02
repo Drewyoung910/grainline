@@ -27,7 +27,7 @@ async function add(result, { job = "ops-health", status = "COMPLETED", at = star
 }
 
 // Execute the producer with synthetic dependencies. A completed check can return HTTP 503.
-async function produce(problem, emailCheck) {
+async function produce(problem, emailCheck, diagnostics) {
   const runs = Array.from({ length: 60 }, (_, i) => ({
     id: String(i), startedAt: new Date(start),
     ...i % 2 === 0
@@ -38,6 +38,7 @@ async function produce(problem, emailCheck) {
   let saved;
   const route = loadWithStubs("src/app/api/cron/ops-health/route.ts", {
     "next/server": { NextResponse: Response },
+    "@sentry/nextjs": { captureMessage: (_, options) => diagnostics?.warnings.push(options) },
     "@/lib/httpStatus": { HTTP_STATUS: { OK: 200, SERVICE_UNAVAILABLE: 503, INTERNAL_SERVER_ERROR: 500 } },
     "@/lib/cronAuth": { verifyCronRequest: () => true },
     "@/lib/cronMonitor": { withSentryCronMonitor: (_, config, run) => {
@@ -49,7 +50,10 @@ async function produce(problem, emailCheck) {
       completeCronRun: (_, result) => { saved = result; },
       failCronRun: (_, error) => { throw error; },
     },
-    "@/lib/db": { prisma: { cronRun: { findMany: ({ take }) => problem ? runs.slice(0, take) : [] } } },
+    "@/lib/db": { prisma: { cronRun: { findMany: options => {
+      if (diagnostics) return diagnostics.read(options);
+      return problem ? runs.slice(0, options.take) : [];
+    } } } },
     "@/lib/cronRunPartialIssues": {
       ...loadWithStubs("src/lib/cronRunPartialIssues.ts"),
       recentCronRunsWithPartialIssues: (_, __, limit) => problem ? runs.slice(0, limit) : [],
@@ -76,7 +80,7 @@ async function produce(problem, emailCheck) {
     "@/lib/savedSearchRlsCanary": { runSavedSearchRlsCanary: () => ({ status: "healthy", issueCount: 0 }) },
   });
   const response = await route.GET(new Request("https://example.test/api/cron/ops-health"));
-  assert.equal(response.status, problem || emailCheck ? 503 : 200);
+  assert.equal(response.status, problem || emailCheck || diagnostics ? 503 : 200);
   assert.equal(saved.partialFailureCronRunCount, problem ? 50 : 0);
   assert.equal(saved.partialCronRunIssueCount, problem ? 50 : 0);
   return saved;
@@ -95,7 +99,7 @@ test("restricted projection matches the job and does not return raw diagnostic f
   const snapshot = await readOpsSnapshot();
   assert.equal(snapshot.state, "complete");
   assert.equal(snapshot.issues.length, 6);
-  assert.deepEqual(snapshot.issues.flatMap(issue => issue.href ?? []), ["/admin/orders?filter=labels"]);
+  assert.deepEqual(snapshot.issues.flatMap(issue => issue.href ?? []), ["/admin/orders?filter=review"]);
   assert.ok(snapshot.issues.some(x => /Label purchases or costs/.test(x.label) && x.count === 1));
   assert.deepEqual(snapshot.issues.filter(x => x.capped).map(x => x.count).sort(), [25, 25, 50]);
   assert.ok(snapshot.issues.some(x => /Refunds/.test(x.label) && x.count === 1));
@@ -144,4 +148,36 @@ test("missing, malformed, contradictory, future and unreadable snapshots cannot 
     "@/lib/db": { prisma: { $queryRaw: async () => { throw new Error("private"); } } },
   });
   assert.deepEqual(await unavailable.readOpsSnapshot(), { state: "unavailable" });
+});
+
+test("old stalled runs stay visible without hiding a newly stalled job or an independent failure", async () => {
+  const old = Array.from({ length: 26 }, (_, i) => ({
+    id: "old-" + i, startedAt: new Date(Date.now() - (3000 + i) * minute), jobName: "slow", bucket: String(i),
+  }));
+  const fresh = { id: "latest", startedAt: new Date(Date.now() - 45 * minute), jobName: "stock", bucket: "new" };
+  async function check(stalled, failed = false) {
+    const warnings = [];
+    const saved = await produce(false, undefined, { warnings, read({ where, orderBy, take }) {
+      assert.equal(where.jobName.not, "ops-health");
+      if (where.status === "FAILED") return failed ? [fresh] : [];
+      assert.equal(where.status, "RUNNING");
+      const direction = orderBy.startedAt === "desc" ? -1 : 1;
+      return stalled.filter(run => run.startedAt < where.startedAt.lt
+        && (!where.startedAt.gte || run.startedAt >= where.startedAt.gte))
+        .sort((a, b) => direction * (a.startedAt - b.startedAt)).slice(0, take);
+    } });
+    assert.equal(saved.ok, false);
+    assert.equal(saved.staleRunningCronRunCount, 25);
+    assert.equal(warnings.length, 1);
+    assert.ok(!JSON.stringify(saved).includes("old-"));
+    return warnings[0];
+  }
+  const backlog = await check(old);
+  const newer = await check([...old, fresh]);
+  const failure = await check(old, true);
+  assert.equal(newer.extra.staleRunningCronRuns[0].id, fresh.id);
+  assert.deepEqual(backlog.fingerprint, ["cron_ops_health", "older_stalled_jobs"]);
+  assert.equal(newer.fingerprint, undefined);
+  assert.equal(failure.fingerprint, undefined);
+  assert.equal(failure.extra.failedCronRunCount, 1);
 });

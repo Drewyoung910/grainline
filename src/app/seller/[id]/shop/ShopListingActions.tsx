@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { useToast } from "@/components/Toast";
 import {
   hideListingAction,
   unhideListingAction,
@@ -27,11 +28,10 @@ const SHOP_DANGER_ACTION_CLASS = `${SHOP_ACTION_BASE} border-stone-300 bg-white 
 
 export default function ShopListingActions({ listingId, listingTitle, status }: Props) {
   const [isPending, startTransition] = React.useTransition();
-  const [toast, setToast] = React.useState<string | null>(null);
+  const { toast } = useToast();
 
-  function showToast(msg: string) {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+  function showToast(message: string, type: "success" | "error") {
+    toast(`“${listingTitle}” — ${message}`, type);
   }
 
   // A rejected request (offline, a dropped connection) may or may not have
@@ -41,36 +41,28 @@ export default function ShopListingActions({ listingId, listingTitle, status }: 
       try {
         await work();
       } catch {
-        showToast("We couldn't confirm that change. Reload the page to see the listing's current state.");
+        showToast("We couldn't confirm that change. Reload the page to see the listing's current state.", "error");
       }
     });
   }
 
   return (
     <div role="group" aria-label={`Actions for ${listingTitle}`} className="mt-1 flex flex-wrap gap-2 px-0.5">
-      {toast && (
-        <span className="w-full text-xs text-neutral-500">{toast}</span>
-      )}
-
       {/* Publish — DRAFT only */}
       {status === "DRAFT" && (
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
-              try {
-                const result = await publishListingAction(listingId);
-                if ("error" in result) {
-                  showToast(result.error);
-                } else if (result.warning) {
-                  showToast(result.warning);
-                } else if (result.status === "ACTIVE") {
-                  showToast("Published.");
-                } else {
-                  showToast("Sent for review. We'll let you know once it's approved.");
-                }
-              } catch (e) {
-                showToast(e instanceof Error ? e.message : "Failed to publish.");
+            runAction(async () => {
+              const result = await publishListingAction(listingId);
+              if ("error" in result) {
+                showToast(result.error, "error");
+              } else if (result.warning) {
+                showToast(result.warning, "error");
+              } else if (result.status === "ACTIVE") {
+                showToast("Published.", "success");
+              } else {
+                showToast("Sent for review. We'll let you know once it's approved.", "success");
               }
             })
           }
@@ -87,7 +79,7 @@ export default function ShopListingActions({ listingId, listingTitle, status }: 
           onClick={() =>
             runAction(async () => {
               const result = await hideListingAction(listingId);
-              showToast(result.ok ? "Hidden." : (result.error ?? "Could not hide this listing."));
+              showToast(result.ok ? "Hidden." : (result.error ?? "Could not hide this listing."), result.ok ? "success" : "error");
             })
           }
           className={SHOP_ACTION_CLASS}
@@ -104,13 +96,13 @@ export default function ShopListingActions({ listingId, listingTitle, status }: 
             runAction(async () => {
               const result = await unhideListingAction(listingId);
               if (result && "error" in result) {
-                showToast(result.error);
+                showToast(result.error, "error");
               } else if (result?.warning) {
-                showToast(result.warning);
+                showToast(result.warning, "error");
               } else if (result?.status === "PENDING_REVIEW") {
-                showToast("Sent for review. We'll let you know once it's approved.");
+                showToast("Sent for review. We'll let you know once it's approved.", "success");
               } else {
-                showToast("Listing is now active.");
+                showToast("Listing is now active.", "success");
               }
             })
           }
@@ -127,7 +119,7 @@ export default function ShopListingActions({ listingId, listingTitle, status }: 
           onClick={() =>
             runAction(async () => {
               const result = await markSoldAction(listingId);
-              showToast(result?.ok ? "Marked as sold." : (result?.error ?? "Could not mark this listing sold."));
+              showToast(result?.ok ? "Marked as sold." : (result?.error ?? "Could not mark this listing sold."), result?.ok ? "success" : "error");
             })
           }
           className={SHOP_ACTION_CLASS}
@@ -144,13 +136,13 @@ export default function ShopListingActions({ listingId, listingTitle, status }: 
             runAction(async () => {
               const result = await markAvailableAction(listingId);
               if (result && "error" in result) {
-                showToast(result.error);
+                showToast(result.error, "error");
               } else if (result?.warning) {
-                showToast(result.warning);
+                showToast(result.warning, "error");
               } else if (result?.status === "PENDING_REVIEW") {
-                showToast("Sent for review. We'll let you know once it's approved.");
+                showToast("Sent for review. We'll let you know once it's approved.", "success");
               } else {
-                showToast("Listing is now active.");
+                showToast("Listing is now active.", "success");
               }
             })
           }
@@ -165,20 +157,16 @@ export default function ShopListingActions({ listingId, listingTitle, status }: 
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
-              try {
-                const result = await publishListingAction(listingId);
-                if ("error" in result) {
-                  showToast(result.error);
-                } else if (result.warning) {
-                  showToast(result.warning);
-                } else if (result.status === "ACTIVE") {
-                  showToast("Published.");
-                } else {
-                  showToast("Resubmitted for review.");
-                }
-              } catch (e) {
-                showToast(e instanceof Error ? e.message : "Failed to resubmit.");
+            runAction(async () => {
+              const result = await publishListingAction(listingId);
+              if ("error" in result) {
+                showToast(result.error, "error");
+              } else if (result.warning) {
+                showToast(result.warning, "error");
+              } else if (result.status === "ACTIVE") {
+                showToast("Published.", "success");
+              } else {
+                showToast("Resubmitted for review.", "success");
               }
             })
           }
@@ -196,7 +184,7 @@ export default function ShopListingActions({ listingId, listingTitle, status }: 
             if (!window.confirm(`Withdraw “${listingTitle}” from review and move it back to drafts?`)) return;
             runAction(async () => {
               const result = await withdrawListingReviewAction(listingId);
-              showToast(result.ok ? "Moved back to drafts." : (result.error ?? "Could not withdraw this listing."));
+              showToast(result.ok ? "Moved back to drafts." : (result.error ?? "Could not withdraw this listing."), result.ok ? "success" : "error");
             });
           }}
           className={SHOP_WARNING_ACTION_CLASS}
@@ -232,6 +220,7 @@ export default function ShopListingActions({ listingId, listingTitle, status }: 
                       ? "Deleted from your shop; buyer history was retained."
                       : "Deleted."
                     : (result.error ?? "Could not delete this listing."),
+                  result.ok ? "success" : "error",
                 );
               });
             }}

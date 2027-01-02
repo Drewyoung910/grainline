@@ -32,12 +32,13 @@ test("every SellerProfile source consumer has a bounded authority contract", () 
   // Two CartItem writes now specify quantity directly.
   // Versioned review edits replace one bulk ReviewPhoto createMany input with
   // exact per-photo writes inside the guarded transaction.
-  assert.equal(result.reviewedOpaqueShapes, 80);
+  // The shared city catalog and canonical blog URLs remove three sitemap reads.
+  assert.equal(result.reviewedOpaqueShapes, 77);
   assert.equal(result.reviewedOpaqueFactoryShapes, 11);
   assert.equal(result.opaqueTargetPredicates, 0);
   // The public author count/slice share a memoized predicate; one existing
   // BlogPost factory use is now the returned `where`, not SellerProfile access.
-  assert.equal(result.opaqueNonTargetFactoryCalls, 73);
+  assert.equal(result.opaqueNonTargetFactoryCalls, 70);
   assert.equal(result.opaqueNonTargetResiduals, 7);
   assert.deepEqual(result.contractCounts, {
     PUBLIC_PROFILE: 0,
