@@ -2,8 +2,22 @@
 "use client";
 
 import * as React from "react";
-import { normalizeTag } from "@/lib/tags";
+import { MAX_TAG_LENGTH, tagBeforeTruncation } from "@/lib/tags";
 import { notifyFormDraftChange } from "@/lib/formDraftChange";
+
+function parseTags(tags: string[], raw: string, max: number) {
+  const next = [...tags];
+  for (const part of raw.split(/[,;\r\n]/)) {
+    if (!part.trim()) continue;
+    const tag = tagBeforeTruncation(part);
+    if (!tag) return { error: "Use letters or numbers in each tag." };
+    if (tag.length > MAX_TAG_LENGTH) return { error: `Shorten each tag to ${MAX_TAG_LENGTH} characters or fewer.` };
+    if (next.includes(tag)) return { error: `The tag “${tag}” is already in the list.` };
+    if (next.length >= max) return { error: `You can add up to ${max} tags. Remove one or clear the extra text.` };
+    next.push(tag);
+  }
+  return { tags: next, error: "" };
+}
 
 export default function TagsInput({
   name = "tagsJson",
@@ -22,16 +36,22 @@ export default function TagsInput({
   const [value, setValue] = React.useState("");
   const rootRef = React.useRef<HTMLDivElement>(null);
 
-  const addTag = (raw: string) => {
-    const t = normalizeTag(raw);
-    if (!t || tags.includes(t) || tags.length >= max) return;
-    setTags((prev) => {
-      if (prev.includes(t)) return prev;
-      if (prev.length >= max) return prev;
-      return [...prev, t];
-    });
-    notifyFormDraftChange(rootRef.current);
-  };
+  const [showError, setShowError] = React.useState(false);
+  const messageId = React.useId();
+  const draft = parseTags(tags, value, max);
+
+  function commit() {
+    if (!draft.tags) {
+      setShowError(true);
+      return;
+    }
+    if (draft.tags.length !== tags.length) {
+      setTags(draft.tags);
+      notifyFormDraftChange(rootRef.current);
+    }
+    setValue("");
+    setShowError(false);
+  }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     // Enter while a Japanese or Chinese keyboard is composing confirms the
@@ -40,14 +60,8 @@ export default function TagsInput({
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" || e.key === ",") {
       e.preventDefault();
-      if (value) addTag(value);
-      setValue("");
+      commit();
     }
-  };
-
-  const onBlur = () => {
-    if (value) addTag(value);
-    setValue("");
   };
 
   const remove = (t: string) => {
@@ -66,21 +80,21 @@ export default function TagsInput({
     const start = input.selectionStart ?? value.length;
     const end = input.selectionEnd ?? value.length;
     const combined = value.slice(0, start) + text + value.slice(end);
-    const segments = combined.split(/[,;\n]/g);
-    const draft = segments.pop() ?? "";
-    const parts = segments.map(normalizeTag).filter(Boolean);
-    setTags((prev) => {
-      const set = new Set(prev);
-      for (const p of parts) {
-        if (set.size >= max) break;
-        set.add(p);
-      }
-      return Array.from(set);
-    });
-    setValue(draft.trimStart());
-    if ((parts.some((part) => !tags.includes(part)) && tags.length < max) || draft.trimStart() !== value) {
-      notifyFormDraftChange(rootRef.current);
+    // Keep the entire paste editable if any part would be lost.
+    const raw = combined.replace(/\r\n?|\n/g, ",");
+    const parts = raw.split(/[,;]/);
+    const tail = (parts.pop() ?? "").trimStart();
+    const prefix = parseTags(tags, parts.join(","), max);
+    const error = parseTags(tags, raw, max).error;
+    if (error || !prefix.tags) {
+      setValue(raw);
+      setShowError(true);
+    } else {
+      setTags(prefix.tags);
+      setValue(tail);
+      setShowError(false);
     }
+    notifyFormDraftChange(rootRef.current);
   };
 
   return (
@@ -107,20 +121,28 @@ export default function TagsInput({
         <input
           aria-label={placeholder || "Add tag"}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          ref={input => { input?.setCustomValidity(draft.error); }}
+          aria-invalid={showError && Boolean(draft.error)}
+          aria-describedby={messageId}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setShowError(false);
+          }}
+          onInvalid={() => setShowError(true)}
           onKeyDown={onKeyDown}
-          onBlur={onBlur}
+          onBlur={commit}
           onPaste={onPaste}
           placeholder={placeholder}
           className="min-w-[10ch] flex-1 bg-transparent text-sm outline-none focus:outline-none focus-visible:outline-none focus-visible:shadow-none"
         />
       </div>
 
-      {/* Pass finalized list to the server action */}
-      <input type="hidden" name={name} value={JSON.stringify(tags)} />
+      {/* Include valid text even on a keyboard submission without blur. The server rejects empty transport. */}
+      <input type="hidden" name={name} value={draft.tags ? JSON.stringify(draft.tags) : ""} />
+      <p id={messageId} role="status" className="text-xs text-red-700">{showError ? draft.error : null}</p>
 
       <div className="mt-1 text-xs text-neutral-500">
-        Up to {max} tags. We’ll normalize to lowercase and hyphens.
+        Up to {max} tags, {MAX_TAG_LENGTH} characters each. We’ll normalize to lowercase and hyphens.
       </div>
     </div>
   );
