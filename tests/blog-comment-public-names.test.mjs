@@ -58,7 +58,22 @@ test("the story page shortens names before they reach the browser and counts rep
     params: Promise.resolve({ slug: "post" }), searchParams: Promise.resolve({}),
   }));
   assert.match(html, />Jordan S\.</);
-  assert.match(html, /3 comments shown/);
+  assert.match(html, /3 comments</);
   assert.doesNotMatch(html + JSON.stringify(sent), /Smithson|Rivera|robin@/);
   assert.equal(sent.replies[0].authorName, "Casey R.");
+  const { BLOG_REPLY_COMMENT_LIMIT: replies, BLOG_NESTED_REPLY_COMMENT_LIMIT: nested } =
+    await import("../src/lib/blogCommentLimits.ts");
+  const heading = async comments => {
+    post.comments = comments;
+    const page = renderToStaticMarkup(await Page({
+      params: Promise.resolve({ slug: "post" }), searchParams: Promise.resolve({}),
+    }));
+    return page;
+  };
+  const group = count => Array.from({ length: count }, (_, i) => person("child-" + i, "Oak"));
+  // No more top-level threads, but either type of reply can still be capped.
+  assert.match(await heading([person("root", "Oak", group(replies))]), new RegExp(">" + (1 + replies) + " comments shown<"));
+  assert.match(await heading([person("root", "Oak", [person("r", "Oak", group(nested))])]), new RegExp(">" + (2 + nested) + " comments shown<"));
+  assert.match(await heading([]), />No comments yet</);
+  assert.match(await heading([person("only", "Oak")]), />1 comment</);
 });

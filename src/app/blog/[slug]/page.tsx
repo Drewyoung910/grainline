@@ -286,6 +286,11 @@ export default async function BlogPostPage({
     ...shortName(comment),
     replies: comment.replies.map((reply) => ({ ...shortName(reply), replies: reply.replies.map(shortName) })),
   }));
+  // A full reply group may hide more comments even on the final page.
+  const commentsMayBeCapped = hasMoreComments || shownComments.some(comment =>
+    comment.replies.length >= BLOG_REPLY_COMMENT_LIMIT ||
+    comment.replies.some(reply => reply.replies.length >= BLOG_NESTED_REPLY_COMMENT_LIMIT)
+  );
   const commentCount = shownComments.reduce((count, comment) =>
     count + 1 + comment.replies.reduce((total, reply) => total + 1 + reply.replies.length, 0), 0);
 
@@ -607,7 +612,9 @@ export default async function BlogPostPage({
       <section id="comments" className="mb-10 scroll-mt-24">
         <BlogCommentTarget />
         <h2 className="font-display text-2xl font-semibold mb-1">
-          {commentCount} comment{commentCount !== 1 ? "s" : ""} shown
+          {commentCount === 0
+            ? "No comments yet"
+            : `${commentCount} comment${commentCount === 1 ? "" : "s"}${commentsMayBeCapped ? " shown" : ""}`}
         </h2>
         <p className="text-xs text-neutral-500 mb-5">Comments are moderated before appearing.</p>
 
