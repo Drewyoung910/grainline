@@ -37,6 +37,11 @@ const DATA_REQUEST_TOPICS = new Set([
   "other",
 ]);
 
+export function isSupportRequestTopic(kind: SupportRequestKind, value: unknown): value is string {
+  const allowedTopics = kind === "data_request" ? DATA_REQUEST_TOPICS : SUPPORT_TOPICS;
+  return typeof value === "string" && allowedTopics.has(value);
+}
+
 const DANGEROUS_BLOCK_TAGS = /<\s*(script|style|iframe|object|embed)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
 const COMMON_HTML_TAGS = /<\/?(?:a|abbr|article|aside|b|blockquote|br|button|code|dd|div|dl|dt|em|fieldset|footer|form|h[1-6]|header|hr|i|img|input|label|li|main|nav|ol|option|p|pre|section|select|small|span|strong|table|tbody|td|textarea|tfoot|th|thead|tr|u|ul)[^>]*>/gi;
 const SUPPORT_EMAIL_PATTERN = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i;
@@ -89,8 +94,7 @@ export function normalizeSupportRequest(
   const email = normalizeEmailAddress(typeof input.email === "string" ? input.email : "");
   if (!email) return { ok: false, error: "Enter a valid email address." };
 
-  const allowedTopics = kind === "data_request" ? DATA_REQUEST_TOPICS : SUPPORT_TOPICS;
-  const topic = typeof input.topic === "string" && allowedTopics.has(input.topic)
+  const topic = isSupportRequestTopic(kind, input.topic)
     ? input.topic
     : "other";
   const message = cleanRequiredText(input.message);

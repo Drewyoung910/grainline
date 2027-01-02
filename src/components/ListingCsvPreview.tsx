@@ -11,6 +11,7 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
   const [sheet, setSheet] = useState<{ id: symbol; rows: ReturnType<typeof previewListings> } | null>(null);
   const rows = sheet?.rows ?? [];
   const [message, setMessage] = useState("");
+  const [search, setSearch] = useState("");
   const [onlyErrors, setOnlyErrors] = useState(false);
   const [start, setStart] = useState(0);
   const request = useRef<symbol | null>(null);
@@ -21,6 +22,7 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
     request.current = null;
     setSheet(null);
     setMessage("");
+    setSearch("");
     setOnlyErrors(false);
     setStart(0);
   }
@@ -58,7 +60,14 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
   }
 
   const errors = rows.filter(row => row.errors.length);
-  const visible = onlyErrors ? errors : rows;
+  const candidates = onlyErrors ? errors : rows;
+  const query = search.trim().toLowerCase();
+  const exactLine = /^#[0-9]+$/.test(query) ? Number(query.slice(1)) : null;
+  const visible = !query ? candidates : candidates.filter(row =>
+    exactLine !== null
+      ? row.line === exactLine
+      : String(row.line) === query || row.title.toLowerCase().includes(query)
+  );
   const end = Math.min(start + size, visible.length);
   return (
       <div className="space-y-3 pb-4">
@@ -72,7 +81,28 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
           Choose a UTF-8 CSV (up to 2 MiB, 1,000 listings and 8,192 characters per field)
           <input ref={picker} type="file" disabled={!ready} accept=".csv,text/csv" className="mt-1 block w-full min-w-0" onChange={e => void choose(e.currentTarget)} />
         </label>
-        <p role="status">{message || (rows.length > 0 && `${rows.length} checked · ${errors.length} with errors · Showing ${start + 1}–${end} of ${visible.length}`)}</p>
+        {rows.length > 0 && (
+          <div>
+            <label className="block">
+              Find by title or line number
+              <input
+                type="search"
+                autoComplete="off"
+                spellCheck={false}
+                className="mt-1 block w-full min-w-0 rounded-lg border border-stone-300 px-3 py-2 text-base"
+                value={search}
+                onChange={e => { setSearch(e.currentTarget.value); setStart(0); }}
+              />
+            </label>
+            <p className="mt-1 text-stone-600">Use #14 to show only line 14.</p>
+          </div>
+        )}
+        <p role="status">
+          {message || (rows.length > 0 && <>
+            {rows.length} checked · {errors.length} with errors ·{" "}
+            {visible.length ? `Showing ${start + 1}–${end} of ${visible.length}` : "No matching rows"}
+          </>)}
+        </p>
         {(rows.length > 0 || message) && (
           <div className="flex flex-wrap items-center gap-4">
             {errors.length > 0 && (
@@ -81,7 +111,7 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
             <button className="underline" type="button" onClick={() => { clear(); picker.current?.focus(); }}>Clear preview</button>
           </div>
         )}
-        {rows.length > 0 && (
+        {visible.length > 0 && (
           <ul className="divide-y divide-stone-200 [overflow-wrap:anywhere]" translate="no">
             {visible.slice(start, end).map(row => (
               <li key={row.line} className="py-2">

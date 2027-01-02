@@ -1,10 +1,22 @@
 import "server-only";
 import Link from "next/link";
-import type { ListingOwnerEditorState } from "@/lib/listingOwnerAccess";
+import { Suspense } from "react";
+import ReusePackageSize from "@/components/ReusePackageSize";
+import { listingOwnerRecentPackageSizes, type ListingOwnerEditorState } from "@/lib/listingOwnerAccess";
 import { listingPackageAdvice, reviewListingPackages, sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { checkoutShippingOrigin, safeSellerShippingCents } from "@/lib/shippingQuoteState";
+
+export async function RecentPackageSizes({ actorId, sellerId, viewerId }: {
+  actorId: string; sellerId: string; viewerId: string;
+}) {
+  const recent = await listingOwnerRecentPackageSizes(actorId, sellerId).catch(error => {
+    logServerError(error, { source: "listing_recent_package_sizes", level: "warning" });
+    return [];
+  });
+  return recent.length ? <ReusePackageSize key={JSON.stringify(recent)} viewerId={viewerId} recent={recent} /> : null;
+}
 
 type PackedItem = Pick<ListingOwnerEditorState,
   "packagedWeightGrams" | "packagedLengthCm" | "packagedWidthCm" | "packagedHeightCm"
@@ -27,16 +39,24 @@ function packageGuidance({ needsValue, mustCorrect, canClear }: ReturnType<typeo
 
 // One piece, using the saved listing and current shop defaults. This is guidance
 // when the form opens. Checkout still checks the destination and actual order.
-export default async function ListingDeliveryHint({ sellerId, userId, listing, review = false }: {
+export default async function ListingDeliveryHint({ sellerId, userId, listing, review = false, sizeViewerId }: {
   sellerId: string;
   userId: string;
   listing?: PackedItem;
   review?: boolean;
+  sizeViewerId?: string;
 }) {
   const shop = await sellerOwnerShopSettingsState(sellerId, userId).catch((error) => {
     logServerError(error, { source: "listing_delivery_hint", level: "warning" });
     return null;
   });
+
+  const sizes = sizeViewerId && listing && shop && reviewListingPackages(shop)
+    && listingPackageAdvice(shop, listing).needsValue.some(field => field !== "weight") ? (
+      <Suspense fallback={null}>
+        <RecentPackageSizes actorId={userId} sellerId={sellerId} viewerId={sizeViewerId} />
+      </Suspense>
+    ) : null;
 
   let message: string;
   let needsAttention = true;
@@ -58,7 +78,7 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
   } else {
     // A fallback or pickup is enough for the ordinary editor. In an explicit
     // review the maker wants to know whether the package itself is complete.
-    if (!review && (shop.allowLocalPickup || safeSellerShippingCents(shop.shippingFlatRateCents) !== null)) return null;
+    if (!review && (shop.allowLocalPickup || safeSellerShippingCents(shop.shippingFlatRateCents) !== null)) return sizes;
     if (review && !reviewListingPackages(shop)) {
       const flat = safeSellerShippingCents(shop.shippingFlatRateCents);
       needsAttention = false;
@@ -87,7 +107,7 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
   // Keep the current editor mounted. No listing ID or unsaved field travels with this link.
   const settings = listing ? "/dashboard/seller?section=shipping&from=listing" : "/dashboard/seller?section=shipping";
 
-  return (
+  const notice = (
     <p role="status" className={needsAttention
       ? "rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
       : "px-1 text-sm text-neutral-700"}>
@@ -98,4 +118,5 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
       </Link>
     </p>
   );
+  return sizes ? <>{notice}{sizes}</> : notice;
 }

@@ -29,6 +29,17 @@ function ActionMessage({
 }: {
   state: AdminOrderActionState | RefundReconciliationActionState;
 }) {
+  if ("checkPin" in state && state.checkPin) {
+    return (
+      <div role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+        {state.error}{" "}
+        <a href="/admin/orders" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
+          Open Orders to check access
+        </a>
+        . The draft was cleared. Check the order before entering the text again.
+      </div>
+    );
+  }
   if (state.error) {
     return (
       <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
@@ -56,9 +67,11 @@ function useOrderDraft(
   viewerKey?: string,
 ) {
   const field = useRef<HTMLTextAreaElement>(null);
+  const dispatching = useRef(false);
   const submitted = useRef<{ viewerKey: string; text: string } | null>(null);
 
   useEffect(() => {
+    dispatching.current = false;
     const draft = submitted.current;
     if (!draft) return;
     if (draft.viewerKey !== viewerKey) {
@@ -74,10 +87,21 @@ function useOrderDraft(
     }
   }, [state, pending, staffId, staffRole, viewerKey]);
 
-  function capture() {
-    submitted.current = viewerKey && field.current ? { viewerKey, text: field.current.value } : null;
+  function capture(event: React.FormEvent<HTMLFormElement>) {
+    const draft = viewerKey && field.current ? { viewerKey, text: field.current.value } : null;
+    submitted.current = draft;
+    // A later listener can cancel dispatch without a pending render or a reply.
+    // Guard this event turn only. React owns the lock during the action.
+    dispatching.current = true;
+    queueMicrotask(() => {
+      dispatching.current = false;
+      if (event.defaultPrevented && submitted.current === draft) submitted.current = null;
+    });
   }
-  return { field, capture };
+  function busy() {
+    return pending || dispatching.current;
+  }
+  return { field, capture, busy };
 }
 
 export default function AdminOrderActions({
@@ -116,8 +140,8 @@ export default function AdminOrderActions({
   const canRecordLabelVoided = labelStatus === "PURCHASED" && noLabelRetry;
   const canMarkReviewed = noLabelRetry && labelClawbackStatus !== "MANUAL_REVIEW";
 
-  const { field: labelField, capture: captureLabel } = useOrderDraft(labelState, labelPending, staffId, staffRole, viewerKey);
-  const { field: noteField, capture: captureNote } = useOrderDraft(noteState, notePending, staffId, staffRole, viewerKey);
+  const { field: labelField, capture: captureLabel, busy: labelBusy } = useOrderDraft(labelState, labelPending, staffId, staffRole, viewerKey);
+  const { field: noteField, capture: captureNote, busy: noteBusy } = useOrderDraft(noteState, notePending, staffId, staffRole, viewerKey);
 
   return (
     <div className="space-y-5">
@@ -196,9 +220,13 @@ export default function AdminOrderActions({
         </div>
       )}
 
-      <p className="text-sm text-neutral-600">
-        Reloading or switching accounts clears unsaved evidence and notes.
-        If you need to renew your admin PIN, reload before you start typing.
+      <p id="staff-draft-help" className="text-sm text-neutral-600">
+        If your admin PIN may have expired,{" "}
+        <a href="/admin/orders" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
+          open Orders in a new tab
+        </a>{" "}
+        before submitting. Enter your PIN there if asked, then return here to submit.
+        A rejected PIN check, a reload or an account change can clear unsaved evidence and notes.
       </p>
 
       {canRecordLabelVoided && (
@@ -213,11 +241,11 @@ export default function AdminOrderActions({
             action={labelAction}
             className="space-y-2"
             onSubmit={(event) => {
-              if (!window.confirm("Confirm that the carrier label has already been voided or externally reconciled. Grainline records both outcomes as VOIDED. This flags the order for review. Other refund checks still apply.")) {
+              if (event.defaultPrevented || labelBusy() || !window.confirm("Confirm that the carrier label has already been voided or externally reconciled. Grainline records both outcomes as VOIDED. This flags the order for review. Other refund checks still apply.")) {
                 event.preventDefault();
                 return;
               }
-              captureLabel();
+              captureLabel(event);
             }}
           >
             <label htmlFor="label-void-evidence" className="block text-sm font-medium text-amber-950">
@@ -227,6 +255,7 @@ export default function AdminOrderActions({
               id="label-void-evidence"
               ref={labelField}
               disabled={!viewerKey}
+              aria-describedby="staff-draft-help"
               readOnly={labelPending}
               name="evidence"
               rows={3}
@@ -244,10 +273,14 @@ export default function AdminOrderActions({
 
       <div className="space-y-2">
         <p className="text-sm font-medium text-neutral-700">Append internal note</p>
-        <form key={viewerKey} action={noteAction} onSubmit={captureNote} className="space-y-2">
+        <form key={viewerKey} action={noteAction} onSubmit={event => {
+          if (event.defaultPrevented || noteBusy()) event.preventDefault();
+          else captureNote(event);
+        }} className="space-y-2">
           <textarea
             ref={noteField}
             disabled={!viewerKey}
+            aria-describedby="staff-draft-help"
             readOnly={notePending}
             name="note"
             rows={3}
