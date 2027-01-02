@@ -67,7 +67,8 @@ export default function OrderLookup({ page, findAction }: {
         )}
       </div>
       <p className="mt-1 text-xs text-neutral-600" id="order-lookup-hint">
-        Search all orders. The table shows only the last eight characters. A support request may show the full order ID.
+        Search all orders. For a short number, ask the buyer or maker to use “Copy full order ID” on the order page.
+        A support request may also show the full ID.
         In a Case, follow the Order ID link to open the order directly.
       </p>
       <div className="mt-2 text-sm" role="status" aria-atomic="true">

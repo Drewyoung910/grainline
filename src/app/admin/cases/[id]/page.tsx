@@ -182,7 +182,7 @@ export default async function AdminCaseDetailPage({
             <CaseStatusBadge status={caseRecord.status} />
           </div>
           <p className="mt-1 text-sm text-neutral-500">
-            Opened {caseRecord.createdAt.toLocaleString("en-US")} ·{" "}
+            Opened <LocalDate date={caseRecord.createdAt} precise /> ·{" "}
             {REASON_LABELS[caseRecord.reason] ?? caseRecord.reason}
           </p>
         </div>
@@ -260,7 +260,7 @@ export default async function AdminCaseDetailPage({
           >
             {caseRecord.sellerRespondBy ? (
               <>
-                <LocalDate date={caseRecord.sellerRespondBy} />
+                <LocalDate date={caseRecord.sellerRespondBy} precise />
                 {deadline.suffix}
               </>
             ) : (
@@ -271,7 +271,7 @@ export default async function AdminCaseDetailPage({
           <p className="text-sm text-neutral-500">
             No longer applies: the Case has moved past waiting for the seller.
             {caseRecord.sellerRespondBy ? (
-              <> The original deadline was <LocalDate date={caseRecord.sellerRespondBy} />.</>
+              <> The original deadline was <LocalDate date={caseRecord.sellerRespondBy} precise />.</>
             ) : null}
           </p>
         )}
@@ -319,7 +319,7 @@ export default async function AdminCaseDetailPage({
                         {label}
                       </span>
                       <span>·</span>
-                      <span>{msg.createdAt.toLocaleString("en-US")}</span>
+                      <span><LocalDate date={msg.createdAt} precise /></span>
                     </div>
                     <p className="text-sm text-neutral-800 whitespace-pre-wrap">{msg.body}</p>
                     <CaseMessageAttachments
@@ -424,7 +424,7 @@ export default async function AdminCaseDetailPage({
               />
             )}
             {caseRecord.resolvedAt && (
-              <Field label="Resolved at" value={caseRecord.resolvedAt.toLocaleString("en-US")} />
+              <Field label="Resolved at" value={<LocalDate date={caseRecord.resolvedAt} precise />} />
             )}
           </dl>
         </Section>

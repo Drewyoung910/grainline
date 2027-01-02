@@ -73,7 +73,7 @@ function describe(row: CheckRow | undefined, now: number): OpsSnapshot {
       label, count, capped: count === cap,
       ...(emailSignal ? { emailSignal } : {}),
       ...(packageStage.PACKAGE_FULFILLMENT === true && key === "orderManualReviewLabelClawbackCount"
-        ? { href: "/admin/orders?filter=labels" } : {}),
+        ? { href: "/admin/orders?filter=review" } : {}),
     });
   }
   if (row.ok !== (issues.length === 0)) return unknown;

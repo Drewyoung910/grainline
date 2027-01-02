@@ -1,4 +1,5 @@
 "use client";
+import { codePointLength } from "@/lib/textLength";
 import { useEffect, useId, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
@@ -44,9 +45,14 @@ export default function BlockReportButton({ viewerId, targetUserId, targetName, 
   const [view, setView] = useState<"menu" | "report">("menu");
   const [blocked, setBlocked] = useState(initialBlocked);
   const blockNoteId = useId();
+  const reportReasonId = useId();
+  const reportDetailsId = useId();
+  const reportCountId = useId();
   const noteOnBlock = targetType === "MESSAGE_THREAD" && !blocked;
   const [reportReason, setReportReason] = useState("SPAM");
   const [reportDetails, setReportDetails] = useState("");
+  const detailLength = codePointLength(reportDetails);
+  const overLimit = detailLength > 500;
   const [status, setStatus] = useState<"idle" | "loading" | "done">("idle");
   // The auto-close timer runs a handler from an earlier render, so it reads
   // the live status from this ref rather than the value it was created with.
@@ -233,7 +239,7 @@ export default function BlockReportButton({ viewerId, targetUserId, targetName, 
   }
 
   async function handleReport() {
-    if (statusRef.current !== "idle") return;
+    if (overLimit || statusRef.current !== "idle") return;
     statusRef.current = "loading";
     setStatus("loading");
     setError(null);
@@ -348,11 +354,11 @@ export default function BlockReportButton({ viewerId, targetUserId, targetName, 
               </div>
             ) : (
               <fieldset disabled={status === "loading"} className="min-w-0 space-y-2.5 p-2.5">
-                <label htmlFor="report-reason" className="block text-sm font-medium text-neutral-800">Why are you reporting?</label>
+                <label htmlFor={reportReasonId} className="block text-sm font-medium text-neutral-800">Why are you reporting?</label>
                 <div className="relative">
                   <select
                     ref={reportReasonRef}
-                    id="report-reason"
+                    id={reportReasonId}
                     value={reportReason}
                     onChange={(e) => setReportReason(e.target.value)}
                     className="w-full appearance-none rounded-xl border border-neutral-200 bg-white py-2 pl-3 pr-9 text-sm"
@@ -363,15 +369,20 @@ export default function BlockReportButton({ viewerId, targetUserId, targetName, 
                   </select>
                   <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500" />
                 </div>
-                <label htmlFor="report-details" className="sr-only">Additional report details</label>
+                <label htmlFor={reportDetailsId} className="sr-only">Additional report details</label>
                 <textarea
-                  id="report-details"
+                  id={reportDetailsId}
+                  aria-describedby={reportCountId}
+                  aria-invalid={overLimit}
                   rows={3}
                   placeholder="Anything else we should know (optional)"
                   value={reportDetails}
                   onChange={(e) => setReportDetails(e.target.value)}
                   className="w-full resize-none rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm"
                 />
+                <p id={reportCountId} className={overLimit ? "text-xs text-red-700" : "text-xs text-neutral-600"}>
+                  {detailLength}/500 characters{overLimit ? ". Shorten your report to send it." : ""}
+                </p>
                 {error && (
                   <p className="text-xs text-red-600" role="alert">{error}</p>
                 )}
@@ -387,7 +398,7 @@ export default function BlockReportButton({ viewerId, targetUserId, targetName, 
                   <button
                     type="button"
                     onClick={handleReport}
-                    disabled={status === "loading"}
+                    disabled={status === "loading" || overLimit}
                     className="btn btn-sm btn-primary flex-1"
                   >
                     {status === "loading" ? "Sending…" : "Send report"}

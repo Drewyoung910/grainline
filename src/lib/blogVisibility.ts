@@ -17,6 +17,23 @@ export function publicBlogAuthorPresentation(
   });
 }
 
+// Match the existing public reader using the same fields on the manager's row.
+// This only explains visibility. Public queries must still use publicBlogPostWhere.
+export function publishedPostHiddenReason(post: {
+  publishedAt: Date | null;
+  authorAccountActive: boolean;
+  sellerProfileId: string | null;
+  authorSellerPubliclyOrderable: boolean;
+}, now: Date) {
+  if (!post.publishedAt) return "No publish date";
+  if (post.publishedAt > now) return "Scheduled";
+  if (!post.authorAccountActive) return "Author account unavailable";
+  if (post.sellerProfileId !== null && !post.authorSellerPubliclyOrderable) {
+    return "Hidden while the shop is not taking orders";
+  }
+  return null;
+}
+
 export function publicBlogPostWhere(extra: Prisma.BlogPostWhereInput = {}): Prisma.BlogPostWhereInput {
   return {
     AND: [

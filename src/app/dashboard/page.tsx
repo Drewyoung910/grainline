@@ -286,7 +286,7 @@ async function DashboardPageContent({
                   )}
                   {row.orderLinks && row.orderLinks.length > 0 && (
                     <details className="mb-2 ml-[52px] text-sm">
-                      <summary className="cursor-pointer py-3">View listed orders ({row.orderLinks.length})</summary>
+                      <summary className="tool-toggle min-h-11 w-fit cursor-pointer py-3 font-medium">View listed orders ({row.orderLinks.length})</summary>
                       <ul>
                         {row.orderLinks.map(order => (
                           <li key={order.href}>

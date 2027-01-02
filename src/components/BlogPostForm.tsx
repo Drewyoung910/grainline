@@ -265,6 +265,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
         <select
           id="blog-post-status"
           name="status"
+          aria-describedby={isStaff ? undefined : "blog-publish-hint"}
           defaultValue={defaultValues.status ?? "DRAFT"}
           className={selectClass}
         >
@@ -272,6 +273,12 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
           <option value="PUBLISHED">Published</option>
           {allowArchive && <option value="ARCHIVED">Archived</option>}
         </select>
+        {!isStaff && (
+          <p id="blog-publish-hint" className="text-sm text-neutral-600">
+            Published posts stay hidden while your shop isn’t taking orders. Followers can only
+            be notified when you first publish. Save a draft if you want to wait.
+          </p>
+        )}
       </div>
 
       <SubmitButton disabled={Boolean(featuredError)} className="rounded-md bg-[#2C1F1A] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-60">

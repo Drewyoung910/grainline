@@ -2017,3 +2017,67 @@ test("blog link Escape and Cancel return focus to Link without applying a draft"
   assert.equal(p.focused, "Link");
   assert.equal(p.body, "Original");
 });
+
+function listingTags(initial = []) {
+  const runtime = hooks();
+  const Tags = load("src/components/TagsInput.tsx", {
+    react: runtime.react, "@/lib/tags": tagState,
+    "@/lib/formDraftChange": { notifyFormDraftChange() {} },
+  }).default;
+  return () => {
+    runtime.begin();
+    const view = nodes(Tags({ initial }));
+    const field = view.find(n => n.type === "input" && n.props.type !== "hidden").props;
+    return {
+      field, type(value) { field.onChange({ target: { value } }); },
+      hidden: view.find(n => n.type === "input" && n.props.type === "hidden").props.value,
+      status: view.find(n => n.props?.role === "status")?.props.children,
+      remove: tag => view.find(n => n.props?.["aria-label"] === "Remove " + tag).props.onClick(),
+      enter: (composing = false) => field.onKeyDown({
+        key: "Enter", nativeEvent: { isComposing: composing },
+        preventDefault() { assert.equal(composing, false); },
+      }),
+    };
+  };
+}
+
+test("uncommitted listing tags submit separately even without the comma key event", () => {
+  const render = listingTags(["maple"]);
+  render().type("walnut, white oak");
+  render().enter(true);
+  assert.equal(render().field.value, "walnut, white oak");
+  assert.equal(render().hidden, '["maple","walnut","white-oak"]');
+  render().field.onBlur();
+  assert.equal(render().field.value, "");
+  assert.equal(render().hidden, '["maple","walnut","white-oak"]');
+});
+
+test("a maker can fix an eleventh tag without losing it or the existing ten", () => {
+  const initial = Array.from({ length: 10 }, (_, i) => "tag" + i);
+  const render = listingTags(initial);
+  render().type("walnut");
+  render().enter();
+  assert.equal(render().field.value, "walnut");
+  assert.match(render().status, /10/);
+  render().remove("tag3");
+  render().enter();
+  assert.equal(render().field.value, "");
+  assert.deepEqual(JSON.parse(render().hidden), [...initial.filter(t => t !== "tag3"), "walnut"]);
+});
+
+test("a refused paste and overlong tags stay editable without a shortened submission", () => {
+  const render = listingTags(["oak"]);
+  render().field.onPaste({
+    clipboardData: { getData: () => "maple, OAK; ash" }, currentTarget: {}, preventDefault() {},
+  });
+  assert.match(render().field.value, /maple.*OAK.*ash/);
+  assert.match(render().status, /already|duplicate/i);
+  render().type("hand carved walnut serving bowl");
+  render().field.onBlur();
+  assert.equal(render().field.value, "hand carved walnut serving bowl");
+  assert.match(render().status, /24/);
+  assert.doesNotMatch(render().hidden, /hand-carved/);
+  render().type("hand carved");
+  render().enter();
+  assert.equal(render().hidden, '["oak","hand-carved"]');
+});

@@ -189,6 +189,11 @@ export default function CaseResolutionPanel({
                 of stock. Request only units you know were deducted and the buyer won’t receive.
                 If unsure, ask the maker to check their stock.
               </p>
+              <p className="mt-1 text-xs font-medium text-amber-900">
+                Once the refund is final, a request to return any item to stock blocks shipping
+                and pickup updates for the entire order. For a new refund, leave the quantities
+                blank if the maker still needs to send or hand over other items.
+              </p>
               <div className="mt-3 space-y-2">
                 {restorableItems.map((item) => (
                   <label key={item.listingId} className="flex items-center justify-between gap-3">

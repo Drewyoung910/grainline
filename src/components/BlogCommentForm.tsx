@@ -21,7 +21,11 @@ export default function BlogCommentForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!body.trim()) return;
+    if (!body.trim() || status === "loading") return;
+    // Keep keyboard focus in this form when the submit button disables. Do
+    // this now, never on completion when someone may be editing another reply.
+    const field = e.currentTarget.querySelector("textarea");
+    if (field && e.currentTarget.contains(field.ownerDocument.activeElement)) field.focus({ preventScroll: true });
     setStatus("loading");
     setErrorMessage("Something went wrong. Please try again.");
     try {
@@ -30,6 +34,9 @@ export default function BlogCommentForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ body: body.trim(), ...(parentId ? { parentId } : {}) }),
       });
+      if (res.status === 401) {
+        throw new Error("Your text is still here. Copy it before you sign in again.");
+      }
       if (!res.ok) {
         const data = await res.json().catch(() => null) as { error?: string } | null;
         throw new Error(data?.error || "Something went wrong. Please try again.");
@@ -42,18 +49,9 @@ export default function BlogCommentForm({
     }
   }
 
-  if (status === "success") {
-    return (
-      <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 flex items-center justify-between gap-3">
-        <span>{parentId ? "Thanks. Your reply shows up once a moderator has a look." : "Thanks. Your comment shows up once a moderator has a look."}</span>
-        {onCancel && (
-          <button type="button" onClick={onCancel} className="text-green-700 hover:text-green-900 text-xs underline shrink-0">
-            Close
-          </button>
-        )}
-      </div>
-    );
-  }
+  const confirmation = parentId
+    ? "Thanks. Your reply will appear if a moderator approves it."
+    : "Thanks. Your comment will appear if a moderator approves it.";
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
@@ -64,7 +62,10 @@ export default function BlogCommentForm({
         id={bodyId}
         data-scroll-anchor={parentId ? undefined : true}
         value={body}
-        onChange={(e) => setBody(e.target.value)}
+        onChange={(e) => {
+          setBody(e.target.value);
+          if (status === "success") setStatus("idle");
+        }}
         required
         rows={3}
         maxLength={2000}
@@ -75,6 +76,9 @@ export default function BlogCommentForm({
         readOnly={status === "loading"}
         className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm resize-none read-only:opacity-70"
       />
+      <p role="status" className="text-sm text-green-800 empty:m-0">
+        {status === "loading" ? "Posting…" : status === "success" ? confirmation : null}
+      </p>
       {status === "error" && (
         <p id={errorId} role="alert" className="text-sm text-red-600">{errorMessage}</p>
       )}
@@ -93,7 +97,7 @@ export default function BlogCommentForm({
             disabled={status === "loading"}
             className="rounded-md border border-neutral-200 px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
           >
-            Cancel
+            {status === "success" ? "Close" : "Cancel"}
           </button>
         )}
       </div>
