@@ -111,11 +111,11 @@ function assertions(root, applied) {
 }
 
 // The catalog comparison runs in a repeatable-read, read-only transaction.
-export async function readLabelSnapshot(client, sources, target, root = process.cwd()) {
+export async function readLabelSnapshot(client, sources, target, root = process.cwd(), inventoryReceipt) {
   const ledger = await readLabelLedger(client, sources, target);
   const casePosture = await readCasePosture(client, "applied");
   const shopPosture = await readShopPosture(client, "applied");
-  const { installed } = await readRefundPosture(client, "applied");
+  const { installed } = await readRefundPosture(client, "applied", inventoryReceipt);
   await checkExistingAccess(client);
   const { rows } = await client.query(inventory, [retainedFunctions]);
   assert.equal(rows.length, 1);

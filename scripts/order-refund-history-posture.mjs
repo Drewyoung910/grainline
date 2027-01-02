@@ -96,7 +96,21 @@ const operations = `
 
 const digest = rows => sha256(JSON.stringify(rows));
 const hex = /^[0-9a-f]{64}$/u;
-export async function readRefundPosture(client, state) {
+export async function readRefundPosture(client, state, proof) {
+  const lookup = proof !== null && typeof proof === "object";
+  const inventoryReceipt = lookup ? proof.inventory : proof;
+  if (lookup) {
+    assert.equal(state, "applied");
+    assert.deepEqual(Object.keys(proof).sort(), ["inventory", "lookup"]);
+    assert.match(proof.lookup, /^(?!0{64}$)[a-f0-9]{64}$/u);
+    const installed = await client.query(`
+      SELECT encode(sha256(convert_to(to_jsonb(m)::text,'UTF8')),'hex') AS receipt
+        FROM public._prisma_migrations m
+       WHERE migration_name='20261231115400_shortcut_empty_refund_history' AND checksum='f3b7255dd16bfef52c409328eefacf0e8941302028f42eacd68bd3757f0e2ac7'
+         AND finished_at BETWEEN started_at AND clock_timestamp() AND rolled_back_at IS NULL
+         AND logs IS NULL AND applied_steps_count=1`);
+    assert.deepEqual(installed.rows, [{ receipt: proof.lookup }]);
+  }
   assert.ok(state === "pending" || state === "applied");
   const { rows: posture } = await client.query(catalog, [readers.map(nameOf)]);
   assert.equal(posture.length, 1);
@@ -113,13 +127,34 @@ export async function readRefundPosture(client, state) {
   for (const [i, op] of rows.entries()) {
     assert.equal(op.identity_ok, true);
     assert.equal(op.access_ok, true);
-    assert.equal(op.body, expected[i][2]);
+    if (lookup && op.name === "grainline_order_refund_evidence_v2") {
+      assert.equal(op.body, "c14e23a0b494936c31b041c246a01185048c2698a305570f60f864944afd9213");
+    } else if (inventoryReceipt !== undefined && op.name === "grainline_seller_refund_record") {
+      assert.equal(state, "applied");
+      // Only the inventory postflight supplies the already verified tuple hash.
+      assert.match(inventoryReceipt, hex);
+      const installed = await client.query(`
+        SELECT encode(sha256(convert_to(to_jsonb(m)::text,'UTF8')),'hex') AS receipt
+          FROM public._prisma_migrations m
+         WHERE migration_name='20261231115500_correct_order_refund_inventory' AND checksum='ff98430821c5bcef4c03fe199fd04dca700d79ba7f092fe03ae2ccdd94c2f203'
+           AND finished_at BETWEEN started_at AND clock_timestamp() AND rolled_back_at IS NULL
+           AND logs IS NULL AND applied_steps_count=1`);
+      assert.deepEqual(installed.rows, [{ receipt: inventoryReceipt }]);
+      assert.equal(op.body, "d8d5944b9adf221aeb6b99af8f6ba78bfc17cc2f19f88ce14a8db4a54d00d708");
+    } else {
+      assert.equal(op.body, expected[i][2]);
+    }
     assert.match(op.metadata, hex);
   }
   const prior = rows.slice(0, previous.length);
   const current = rows.slice(previous.length);
   assert.equal(digest(prior.map(r => r.shape)), "1904e696b5f9b4472f1f09115ff3c7cf2c000d6cbdc284fa67da810c9cffb5e9");
-  if (current.length) assert.equal(digest(current.map(r => r.shape)), "07cb3602145ffe6b1c3dff9063e9092734374e3f7e095a175358eeee36c5aa4d");
+  if (current.length) {
+    const shape = lookup
+      ? "b738e5cb8536ce613b21e71e558bed5f10423e572931f54eb8421e13c46a6c4a"
+      : "07cb3602145ffe6b1c3dff9063e9092734374e3f7e095a175358eeee36c5aa4d";
+    assert.equal(digest(current.map(r => r.shape)), shape);
+  }
   return {
     preserved: digest([row.routines, row.tables, row.marker]),
     installed: current.length ? digest(current.map(r => r.metadata)) : null,
