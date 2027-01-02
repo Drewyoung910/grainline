@@ -30,7 +30,8 @@ import { formatCityState } from "@/lib/locationDisplay";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
-import { humanizeSearchTag, isExactMakerName } from "@/lib/searchSuggestionResults";
+import { catalogSearchText } from "@/lib/catalogSearchText";
+import { humanizeSearchTag, isExactMakerName, sellerNameSuggestionInputSupported } from "@/lib/searchSuggestionResults";
 import { normalizeDisplayNameForLookup } from "@/lib/sanitize";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { browsePriceRangeError } from "@/lib/browsePriceInput";
@@ -46,7 +47,9 @@ import { BrowseIndexSkeleton } from "@/components/LocalDiscoverySkeletons";
 import {
   sellerPublicListingCards,
   type SellerPublicListingCard,
+  sellerPublicNameSuggestions,
 } from "@/lib/sellerProfilePublicAccess";
+import { logServerError } from "@/lib/serverErrorLogger";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import { countSearchResults } from "@/lib/searchCoverage";
@@ -112,6 +115,16 @@ type ListingRow = ListingPublicCatalogItem;
 type ListingWithIncludes = ListingRow & { seller: SellerPublicListingCard };
 
 // Prefer exact spacing. Keep a typed singular even when only the plural is displayed.
+async function shopNamed(viewerId: string | null, q: string, normalized: string) {
+  if (!q || !sellerNameSuggestionInputSupported(q, normalized)) return null;
+  const shops = await sellerPublicNameSuggestions(viewerId, q, normalized, true, 10).catch((error) => {
+    logServerError(error, { source: "browse_shop_name", level: "warning" });
+    return [];
+  });
+  const exact = shops.filter(shop => isExactMakerName(q, shop.displayName));
+  return exact.length === 1 ? { id: exact[0].id, name: exact[0].displayName } : null;
+}
+
 function spacedTitlePhrase(q: string, rows: readonly ListingRow[]) {
   if (!/^[a-z]{6,32}$/i.test(q)) return null;
   const joined = q.toLowerCase();
@@ -330,10 +343,11 @@ async function BrowseContent({
   const boundedMinCents = minCents ?? undefined;
   const boundedMaxCents = maxCents ?? undefined;
 
+  const catalogText = q ? catalogSearchText(q) : "";
   // Partial tag matches use cached popular tags instead of per-request unnest.
   let matchingTags: string[] = [];
   if (q) {
-    const searchWords = q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
+    const searchWords = catalogText.split(/\s+/).filter(Boolean).slice(0, 6);
     if (searchWords.length > 0) {
       const lowerWords = searchWords.flatMap((word) => searchWordForms(word));
       matchingTags = popularTags
@@ -361,7 +375,7 @@ async function BrowseContent({
   let catalogFilter: ListingPublicCatalogFilter = {
     ...explicitFilters,
     ...(q ? {
-      query: q,
+      query: catalogText,
       ...(normalizedDisplayNameQuery
         ? { normalizedSellerQuery: normalizedDisplayNameQuery }
         : {}),
@@ -746,10 +760,12 @@ async function BrowseContent({
     );
   }
 
-  // Only link a profile already visible on this filtered page. Two
-  // distinct shops with the same displayed name are ambiguous.
+  // Link the shop whose exact name was searched, even when other shops' pieces
+  // fill the page. Two distinct shops with the same displayed name are ambiguous.
   const named = q ? listings.filter(l => isExactMakerName(q, l.seller.displayName)) : [];
-  const maker = named.length && named.every(l => l.sellerId === named[0].sellerId) ? named[0] : null;
+  const maker = named.length
+    ? named.every(l => l.sellerId === named[0].sellerId) ? { id: named[0].sellerId, name: named[0].seller.displayName } : null
+    : clampedPage === 1 ? await shopNamed(meDbId, q, normalizedDisplayNameQuery) : null;
 
   // ── Pager component ────────────────────────────────────────────────────────
   const Pager = () => totalPages <= 1 ? null : (
@@ -922,10 +938,10 @@ async function BrowseContent({
               {resultCount}
               {maker && (
                 <Link
-                  href={publicSellerPath(maker.sellerId, maker.seller.displayName)}
+                  href={publicSellerPath(maker.id, maker.name)}
                   className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4 [overflow-wrap:anywhere]"
                 >
-                  View maker {maker.seller.displayName}
+                  View maker {maker.name}
                 </Link>
               )}
             </div>

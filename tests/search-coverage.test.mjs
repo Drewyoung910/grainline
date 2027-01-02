@@ -7,6 +7,7 @@ import * as catalogFilter from "../src/lib/listingPublicCatalogFilter.ts";
 import * as searchAreas from "../src/lib/searchAreas.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as catalogText from "../src/lib/catalogSearchText.ts";
 
 const RollingNumber = loadWithStubs("src/components/RollingNumber.tsx", {
   "@/components/RollingText": loadWithStubs("src/components/RollingText.tsx"),
@@ -27,6 +28,8 @@ async function browse(params, matches, { missingCard = false, failFeatured = fal
     "@/lib/tags": { normalizeTags: tags => tags },
     "@/lib/listingPublicCatalogFilter": catalogFilter,
     "@/lib/searchAreas": searchAreas,
+    "@/lib/catalogSearchText": catalogText,
+    "@/lib/sanitize": { normalizeDisplayNameForLookup: value => value },
     "@/lib/searchWordForms": { searchWordForms: word => [word] },
     "@/lib/searchSuggestionPresentation": vocabulary,
     "@/lib/searchSuggestionResults": suggestions,
@@ -45,7 +48,7 @@ async function browse(params, matches, { missingCard = false, failFeatured = fal
         return { listings, total };
       },
     },
-    "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: async (_, ids) =>
+    "@/lib/sellerProfilePublicAccess": { sellerPublicNameSuggestions: async () => [], sellerPublicListingCards: async (_, ids) =>
       ids.slice(missingCard ? 1 : 0).map(listingId => ({ listingId, sellerProfileId: "maker", acceptingNewOrders })) },
     "@/lib/sellerRatingSummary": { getSellerRatingMap: async () => new Map() },
     "@/lib/searchCoverage": { countSearchResults: async (...args) => observations.push(args) },
