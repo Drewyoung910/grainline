@@ -39,7 +39,20 @@ export const supportExportMigration = "20261231115200_isolate_internal_support_e
 export const staffTicketMigration = "20261231115300_read_staff_support_ticket";
 
 // Validate the entire current checkout before exposing any historical prefix.
-export function reviewedSupportExportSources(checkoutSources) {
+export const refundLookupMigration = "20261231115400_shortcut_empty_refund_history";
+export function reviewedStaffTicketSources(all) {
+  assert.equal(all.length, 485);
+  const next = all.at(-1);
+  assert.equal(next.name, refundLookupMigration);
+  assert.equal(next.checksum, "f3b7255dd16bfef52c409328eefacf0e8941302028f42eacd68bd3757f0e2ac7");
+  assert.equal(sha256(next.sql), next.checksum);
+  const inventory = all.map(m => `${m.name} ${m.checksum}\n`).join("");
+  assert.equal(sha256(inventory), "2d6711e2fb0cf359de6619f47616861016696bdff2b38da88270893af3db5806");
+  return all.slice(0, -1);
+}
+
+export function reviewedSupportExportSources(allSources) {
+  const checkoutSources = reviewedStaffTicketSources(allSources);
   assert.equal(checkoutSources.length, 484);
   const staff = checkoutSources.at(-1);
   assert.equal(staff.name, staffTicketMigration);
@@ -118,7 +131,7 @@ export function reviewedShippingSources(all) {
 
 export function reviewedSuccessors(migrationRoot) {
   reviewedShippingSources(listMigrationArtifacts(process.cwd(), { migrationRoot }));
-  return [...shippingMigrations, featuredMigration, mailMigration, preferenceMigration, noticeMigration, supportExportMigration, staffTicketMigration];
+  return [...shippingMigrations, featuredMigration, mailMigration, preferenceMigration, noticeMigration, supportExportMigration, staffTicketMigration, refundLookupMigration];
 }
 
 export function isolateShippingFixtures(root) {

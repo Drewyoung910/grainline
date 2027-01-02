@@ -25,7 +25,7 @@ import { supportExportSources, supportExportStage } from "../scripts/support-exp
 import { noticeSources } from "../scripts/review-notice-stage.mjs";
 import { successor as notice, manifest as noticeManifest } from "../scripts/review-notice-posture.mjs";
 import { successor as prefs } from "../scripts/review-reply-posture.mjs";
-import { staffTicketMigration, reviewedSupportExportSources } from "./helpers/reviewed-shipping-sources.mjs";
+import { refundLookupMigration, staffTicketMigration, reviewedSupportExportSources } from "./helpers/reviewed-shipping-sources.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import { HELD, SHOP_TARGET, TARGET as CASE } from "../scripts/pending-order-case-ledger.mjs";
 import {
@@ -168,6 +168,7 @@ test("use the exact 1151 tree plus the single owner reader, even during interrup
   mkdirSync(temp);
   cpSync(migrationRoot, main, { recursive: true });
   assert.throws(() => supportExportSources(root));
+  renameSync(join(main, refundLookupMigration), join(trial, refundLookupMigration));
   renameSync(join(main, staffTicketMigration), join(trial, staffTicketMigration));
   const prefix = checkedPrefix(sources);
   assert.equal(prefix.size, 482);

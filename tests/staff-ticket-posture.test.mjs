@@ -31,6 +31,7 @@ import {
 import { STAFF_TICKET_BODY, STAFF_TICKET_INSPECTION } from "../scripts/private-table-preparation-catalog.mjs";
 import { successor as notice, manifest as noticeManifest } from "../scripts/review-notice-posture.mjs";
 import { successor as prefs } from "../scripts/review-reply-posture.mjs";
+import { refundLookupMigration, reviewedStaffTicketSources } from "./helpers/reviewed-shipping-sources.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import { HELD, SHOP_TARGET, TARGET as CASE } from "../scripts/pending-order-case-ledger.mjs";
 import {
@@ -43,7 +44,8 @@ import { successor as featured, manifest as featuredManifest } from "../scripts/
 import { successor as recipient, manifest as mailManifest } from "../scripts/message-recipient-posture.mjs";
 const sha = (x) => createHash("sha256").update(x).digest("hex");
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
-const files = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const allFiles = listMigrationArtifacts(process.cwd(), { migrationRoot });
+const files = reviewedStaffTicketSources(allFiles);
 const sources = new Map(files.map((x) => [x.name, x.checksum]));
 function body(migration, name) {
   const sql = files.find((m) => m.name === migration).sql;
@@ -172,6 +174,9 @@ test("use the exact 1152 tree plus the staff reader, even during interrupted sta
       .sort((a, b) => a.localeCompare(b, "en"));
   mkdirSync(temp);
   cpSync(migrationRoot, main, { recursive: true });
+  assert.throws(() => staffTicketSources(root));
+  assert.throws(() => checkedPrefix(new Map(allFiles.map((x) => [x.name, x.checksum]))));
+  renameSync(join(main, refundLookupMigration), join(trial, refundLookupMigration));
   const prefix = checkedPrefix(sources);
   assert.equal(prefix.size, 483);
   assert.equal([...prefix.keys()].at(-1), owner);

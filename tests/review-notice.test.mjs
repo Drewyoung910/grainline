@@ -17,7 +17,7 @@ import { HELD } from "../scripts/pending-order-case-ledger.mjs";
 import { replySources } from "../scripts/review-reply-stage.mjs";
 import { checkedPrefix, checksum, manifest, successor } from "../scripts/review-notice-posture.mjs";
 import { noticeSources, noticeStage } from "../scripts/review-notice-stage.mjs";
-import { staffTicketMigration, noticeMigration, preferenceMigration, reviewedPreferenceSources, reviewedNoticeSources, supportExportMigration } from "./helpers/reviewed-shipping-sources.mjs";
+import { refundLookupMigration, staffTicketMigration, noticeMigration, preferenceMigration, reviewedPreferenceSources, reviewedNoticeSources, supportExportMigration } from "./helpers/reviewed-shipping-sources.mjs";
 import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
@@ -56,6 +56,7 @@ test("stage 478 then 479, verify and restore 482, including an interrupted move"
   mkdirSync(temp);
   cpSync(migrationRoot, source, { recursive: true });
   assert.throws(() => noticeSources(root));
+  renameSync(join(source, refundLookupMigration), join(trial, refundLookupMigration));
   renameSync(join(source, staffTicketMigration), join(trial, staffTicketMigration));
   assert.throws(() => noticeSources(root));
   renameSync(join(source, supportExportMigration), join(trial, supportExportMigration));
