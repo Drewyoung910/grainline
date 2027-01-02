@@ -22,6 +22,8 @@ function truncateText(value: string, maxLength: number) {
  * `expectedPhotos` is every photo on the listing, so a photo the model skipped,
  * or one that could not be sent to it, holds the listing instead of passing.
  */
+const MISSING_ALT_TEXT = "Handmade woodworking product photo";
+
 export function normalizeAIReviewResult(raw: unknown, expectedPhotos: number): AIReviewResult {
   const value = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
   const flags = Array.isArray(value.flags)
@@ -34,13 +36,13 @@ export function normalizeAIReviewResult(raw: unknown, expectedPhotos: number): A
   const approved = typeof value.approved === "boolean" ? value.approved : false;
   const altTexts = Array.isArray(value.altTexts)
     ? value.altTexts
-        .filter((alt): alt is string => typeof alt === "string")
-        .map((alt) => sanitizeAIAltText(alt))
-        .filter(Boolean)
+        // Keep a blank answer's place. Dropping it gives every later photo
+        // its neighbor's description.
         .slice(0, expectedPhotos)
+        .map((alt) => (typeof alt === "string" && sanitizeAIAltText(alt)) || MISSING_ALT_TEXT)
     : [];
   while (altTexts.length < expectedPhotos) {
-    altTexts.push("Handmade woodworking product photo");
+    altTexts.push(MISSING_ALT_TEXT);
   }
 
   let normalizedApproved = approved;

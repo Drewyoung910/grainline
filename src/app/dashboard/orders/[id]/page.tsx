@@ -784,7 +784,7 @@ export default async function BuyerOrderDetailPage({
                   </div>
                 ) : (
                   <details>
-                    <summary className="cursor-pointer text-neutral-700 underline-offset-4 hover:underline">
+                    <summary className="tool-toggle min-h-11 w-fit cursor-pointer font-medium text-neutral-700">
                       Edit your review
                     </summary>
                     <div className="mt-3">

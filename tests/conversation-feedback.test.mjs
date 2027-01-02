@@ -164,6 +164,7 @@ function blockFixture(t, response, errorReader = async () => "Unavailable", targ
   const toasts = [];
   const navigations = [];
   const Button = loadWithStubs(source("src/components/BlockReportButton.tsx"), {
+    "@/lib/textLength": { codePointLength },
     "@/hooks/useOutsidePress": loadWithStubs(source("src/hooks/useOutsidePress.ts"), { react: h.react }),
     react: h.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: (tree) => tree },
     "@/lib/dialogFocus": { useDialogFocus() {} },
@@ -323,6 +324,33 @@ test("failed or malformed block responses offer no inverse and leave the menu cl
   nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
   tree = f.render();
   assert.equal(nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props["aria-expanded"], false);
+});
+
+test("report details count code points like the API and keep overlong drafts editable", async (t) => {
+  const f = blockFixture(t, () => Response.json({ ok: true }));
+  nodes(f.render()).find((node) => node.props?.children === "Report Fixture maker").props.onClick();
+  const details = () => nodes(f.render()).find((node) => node.type === "textarea").props;
+  const send = () => nodes(f.render()).find((node) => node.props?.children === "Send report").props;
+  const exact = "x".repeat(499) + "🪵";
+  details().onChange({ target: { value: exact + "y" } });
+  assert.equal(details().value, exact + "y");
+  assert.equal(details().maxLength, undefined);
+  assert.equal(details()["aria-invalid"], true);
+  const reason = nodes(f.render()).find((node) => node.type === "select").props;
+  assert.ok(reason.id);
+  assert.notEqual(reason.id, details().id);
+  assert.ok(nodes(f.render()).some((node) => node.type === "label" && node.props.htmlFor === reason.id));
+  assert.ok(details()["aria-describedby"]);
+  assert.ok(nodes(f.render()).some((node) => node.props?.id === details()["aria-describedby"]));
+  assert.ok(nodes(f.render()).some((node) => node.type === "label" && node.props.htmlFor === details().id));
+  assert.equal(send().disabled, true);
+  await send().onClick();
+  assert.equal(f.requests.length, 0);
+  details().onChange({ target: { value: exact } });
+  assert.equal(send().disabled, false);
+  await send().onClick();
+  assert.equal(JSON.parse(f.requests[0].body).details, exact);
+  f.unmount();
 });
 
 test("report double clicks send once and leave the dialog open until confirmation", async (t) => {
