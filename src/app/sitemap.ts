@@ -2,7 +2,10 @@
 import { prisma } from "@/lib/db";
 import * as Sentry from "@sentry/nextjs";
 import type { MetadataRoute } from "next";
-import { BlogPostType } from "@prisma/client";
+import { citiesWithPieces } from "@/lib/cityCatalog";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { isPublicCatalogTagCandidate } from "@/lib/listingPublicCatalogFilter";
+import { normalizeTag } from "@/lib/tags";
 import { CATEGORY_VALUES } from "@/lib/categories";
 import { publicBlogPostWhere } from "@/lib/blogVisibility";
 import { publicListingWhere } from "@/lib/listingVisibility";
@@ -22,9 +25,13 @@ import {
 import { sitemapSourceCounts } from "@/lib/sitemapSourceCounts";
 import {
   sellerPublicBlogAuthorSitemap,
+  sellerPublicMetroCount,
   sellerPublicMetroStaticSlugs,
   sellerPublicSitemapPage,
 } from "@/lib/sellerProfilePublicAccess";
+
+// Keep generated chunks on the same refresh schedule as the sitemap index.
+export const revalidate = 3600;
 
 const BASE_URL = "https://thegrainline.com";
 const STATIC_ROUTE_LAST_MODIFIED = new Date("2026-04-30T00:00:00.000Z");
@@ -33,12 +40,6 @@ const PRIVACY_ROUTE_LAST_MODIFIED = new Date("2026-12-26T00:00:00.000Z");
 const TAG_LANDING_SITEMAP_LIMIT = 100;
 const BLOG_AUTHOR_LANDING_SITEMAP_LIMIT = 100;
 const BLOG_AUTHOR_LANDING_SOURCE_LIMIT = 500;
-const BLOG_TYPE_SITEMAP_FILTERS = [
-  BlogPostType.GIFT_GUIDE,
-  BlogPostType.MAKER_SPOTLIGHT,
-  BlogPostType.BEHIND_THE_BUILD,
-  BlogPostType.WOOD_EDUCATION,
-] as const;
 
 // Next inserts each image URL directly into XML. Only publish canonical
 // display files from the public listing uploader, never pre-crop originals.
@@ -188,17 +189,12 @@ export default async function sitemap(
     { url: `${BASE_URL}/map`, lastModified: STATIC_ROUTE_LAST_MODIFIED, changeFrequency: "weekly", priority: 0.5 },
   ];
 
-  const [latestBlogPost, latestBlogPostsByType, popularListingTagsForSitemap, blogAuthorSeedPosts] = await Promise.all([
+  const [latestBlogPost, popularListingTagsForSitemap, blogAuthorSeedPosts] = await Promise.all([
     prisma.blogPost.findFirst({
       where: publicBlogPostWhere(),
       select: { updatedAt: true },
       orderBy: [{ publishedAt: "desc" }, { id: "asc" }],
     }),
-    Promise.all(BLOG_TYPE_SITEMAP_FILTERS.map((type) => prisma.blogPost.findFirst({
-      where: publicBlogPostWhere({ type }),
-      select: { type: true, updatedAt: true },
-      orderBy: [{ publishedAt: "desc" }, { id: "asc" }],
-    }))),
     getPopularListingTags(TAG_LANDING_SITEMAP_LIMIT),
     sellerPublicBlogAuthorSitemap(
       BLOG_AUTHOR_LANDING_SOURCE_LIMIT,
@@ -212,16 +208,7 @@ export default async function sitemap(
   // ---------------------------------------------------------------------------
   const commissionMetroIds = await publicCommissionRequestMetroIds();
   const [metrosWithListings, metrosWithCommissions, sellerMetroSlugs] = await Promise.all([
-    prisma.metro.findMany({
-      where: {
-        isActive: true,
-        OR: [
-          { listings: { some: publicListingWhere() } },
-          { listingCityMetros: { some: publicListingWhere() } },
-        ],
-      },
-      select: { slug: true, updatedAt: true, parentMetroId: true },
-    }),
+    citiesWithPieces(),
     prisma.metro.findMany({
       where: {
         isActive: true,
@@ -239,17 +226,22 @@ export default async function sitemap(
     select: { id: true, slug: true, parentMetroId: true, updatedAt: true },
   });
   const metroById = new Map(allMetros.map((m) => [m.id, m]));
-  const sellerMetroSlugSet = new Set(sellerMetroSlugs.map(({ slug }) => slug));
-  const metroRouteMap = new Map(
-    metrosWithListings.map((metro) => [metro.slug, metro] as const),
-  );
-  for (const metro of allMetros) {
-    if (sellerMetroSlugSet.has(metro.slug)) {
-      metroRouteMap.set(metro.slug, metro);
-    }
-  }
-  const metrosWithPublicContent = [...metroRouteMap.values()]
-    .sort((left, right) => left.slug.localeCompare(right.slug));
+  const metroRouteMap = new Map(allMetros.map((m) => [m.slug, m]));
+  const browseSlugs = new Set(metrosWithListings.map((m) => m.slug));
+  const sellerMetros = sellerMetroSlugs.flatMap(({ slug }) => {
+    const metro = metroRouteMap.get(slug);
+    return metro ? [metro] : [];
+  });
+  // A registered shop alone does not make its directory indexable. Use
+  // the same anonymous count as the maker page, with bounded concurrency.
+  const counts = await mapWithConcurrency(sellerMetros, 3, (metro) =>
+    sellerPublicMetroCount(null, metro.id, !metro.parentMetroId, true));
+  const makerSlugs = new Set<string>();
+  counts.forEach((result, index) => {
+    // Let revalidation keep the last complete sitemap on a read failure.
+    if (result.status === "rejected") throw result.reason;
+    if (result.value > 0) makerSlugs.add(sellerMetros[index].slug);
+  });
 
   const [majorCatGroups, cityCatGroups] = await Promise.all([
     prisma.listing.groupBy({
@@ -305,21 +297,14 @@ export default async function sitemap(
       priority: 0.8,
     },
   ];
-  const blogTypeRoutes: MetadataRoute.Sitemap = latestBlogPostsByType.flatMap((latestForType) => {
-    if (!latestForType) return [];
-    return [{
-      url: `${BASE_URL}/blog?type=${encodeURIComponent(latestForType.type)}`,
-      lastModified: latestForType.updatedAt,
+  const tagLandingRoutes: MetadataRoute.Sitemap = [...new Set(popularListingTagsForSitemap)]
+    .filter((tag) => isPublicCatalogTagCandidate(tag) && normalizeTag(tag) === tag)
+    .map((tag) => ({
+      url: `${BASE_URL}${publicTagPath(tag)}`,
+      lastModified: STATIC_ROUTE_LAST_MODIFIED,
       changeFrequency: "weekly" as const,
-      priority: 0.7,
-    }];
-  });
-  const tagLandingRoutes: MetadataRoute.Sitemap = popularListingTagsForSitemap.map((tag) => ({
-    url: `${BASE_URL}${publicTagPath(tag)}`,
-    lastModified: STATIC_ROUTE_LAST_MODIFIED,
-    changeFrequency: "weekly" as const,
-    priority: 0.6,
-  }));
+      priority: 0.6,
+    }));
   const blogAuthorLandingRoutes: MetadataRoute.Sitemap = blogAuthorSeedPosts.map((author) => ({
     url: `${BASE_URL}${publicBlogAuthorPath(author.id, author.displayName)}`,
     lastModified: author.updatedAt,
@@ -328,23 +313,26 @@ export default async function sitemap(
   }));
 
   // Metro browse + makers: major metro = 0.8/0.7, child metro = 0.6/0.5
-  const metroRoutes: MetadataRoute.Sitemap = metrosWithPublicContent.flatMap((m) => {
+  const metroRoutes: MetadataRoute.Sitemap = [];
+  for (const m of [...metroRouteMap.values()].sort((a, b) => a.slug.localeCompare(b.slug))) {
     const isMajor = !m.parentMetroId;
-    return [
-      {
+    if (browseSlugs.has(m.slug)) {
+      metroRoutes.push({
         url: `${BASE_URL}/browse/${m.slug}`,
         lastModified: m.updatedAt,
-        changeFrequency: "weekly" as const,
+        changeFrequency: "weekly",
         priority: isMajor ? 0.8 : 0.6,
-      },
-      {
+      });
+    }
+    if (makerSlugs.has(m.slug)) {
+      metroRoutes.push({
         url: `${BASE_URL}/makers/${m.slug}`,
         lastModified: m.updatedAt,
-        changeFrequency: "monthly" as const,
+        changeFrequency: "monthly",
         priority: isMajor ? 0.7 : 0.5,
-      },
-    ];
-  });
+      });
+    }
+  }
 
   // Metro category pages
   const metroCategoryRoutes: MetadataRoute.Sitemap = Array.from(categoryRouteMap.entries()).map(
@@ -367,7 +355,6 @@ export default async function sitemap(
   return assertSitemapEntryLimit([
     ...staticRoutes,
     ...blogIndexRoute,
-    ...blogTypeRoutes,
     ...tagLandingRoutes,
     ...blogAuthorLandingRoutes,
     ...metroRoutes,
