@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
 import * as Sentry from "@sentry/nextjs";
+import { publishedPostHiddenReason } from "@/lib/blogVisibility";
 import { BLOG_TYPE_LABELS, BLOG_TYPE_COLORS } from "@/lib/blog";
 import { createNotification } from "@/lib/notifications";
 import { logAdminActionOrThrow } from "@/lib/audit";
@@ -172,6 +173,7 @@ export default async function AdminBlogPage({
     select: {
       id: true, slug: true, title: true, type: true, status: true,
       publishedAt: true, authorId: true,
+      authorAccountActive: true, sellerProfileId: true, authorSellerPubliclyOrderable: true,
       _count: { select: { comments: { where: { approved: false } } } },
     },
   });
@@ -201,22 +203,13 @@ export default async function AdminBlogPage({
 
   // A PUBLISHED post still 404s publicly while it is scheduled or its author
   // account is deleted, so those rows get a reason instead of a dead View link.
-  function postViewControl(post: {
-    slug: string;
-    status: string;
-    publishedAt: Date | null;
-    authorId: string | null;
-  }) {
+  function postViewControl(post: (typeof posts)[number]) {
     if (post.status !== "PUBLISHED") return null;
-    const notPublicReason = !post.publishedAt
-      ? "Not public: no publish date"
-      : post.publishedAt > now
-        ? "Not public: scheduled"
-        : post.authorId && commentAuthorById.get(post.authorId)?.deletedAt
-          ? "Not public: author deleted"
-          : null;
+    const notPublicReason = post.authorId && commentAuthorById.get(post.authorId)?.deletedAt
+      ? "Author deleted"
+      : publishedPostHiddenReason(post, now);
     if (notPublicReason) {
-      return <span className="text-xs text-neutral-500">{notPublicReason}</span>;
+      return <span className="text-xs text-neutral-500">Not public · {notPublicReason}</span>;
     }
     return (
       <Link href={`/blog/${post.slug}`} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">

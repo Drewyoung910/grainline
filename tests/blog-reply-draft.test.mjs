@@ -36,7 +36,8 @@ function thread() {
       const form = nodes(Form(node.props));
       forms[id] = {
         field: form.find(el => el.type === "textarea")?.props,
-        submit: () => form[0].props.onSubmit({ preventDefault() {} }),
+        submit: () => form[0].props.onSubmit({ preventDefault() {}, currentTarget: { querySelector: () => null } }),
+        notice: form.find(el => el.props.role === "status")?.props,
         cancel: form.find(el => el.props.children === "Cancel")?.props,
         error: form.find(el => el.props.role === "alert")?.props.children,
       };
@@ -91,4 +92,35 @@ test("opening another reply while posting leaves the first refusal visible and c
   assert.equal(render().forms.oak.field.value, "First draft");
   assert.equal(render().forms.oak.field.readOnly, false);
   assert.equal(render().forms.ash.field.value, "Different draft");
+});
+
+test("the same live region confirms a reply, keeps the field and resets on a new draft", async t => {
+  const render = thread();
+  const pending = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", () => pending.promise);
+  render().open("oak");
+  assert.ok(render().forms.oak.notice);
+  render().forms.oak.field.onChange({ target: { value: "A comment" } });
+  const posting = render().forms.oak.submit();
+  assert.match(render().forms.oak.notice.children, /Posting/);
+  pending.resolve(Response.json({ ok: true }));
+  await posting;
+  const result = render().forms.oak;
+  assert.match(result.notice.children, /reply.*moderator/i);
+  assert.equal(result.field.value, "");
+  result.field.onChange({ target: { value: "Another" } });
+  assert.ok(!render().forms.oak.notice.children);
+});
+
+test("an expired login does not erase the reply or announce a successful post", async t => {
+  const render = thread();
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "Unauthorized" }, { status: 401 }));
+  render().open("oak");
+  render().forms.oak.field.onChange({ target: { value: "Unsent" } });
+  await render().forms.oak.submit();
+  const result = render().forms.oak;
+  assert.equal(result.field.value, "Unsent");
+  assert.match(result.error, /sign in/i);
+  assert.doesNotMatch(result.error, /Unauthorized/);
+  assert.ok(!result.notice.children);
 });

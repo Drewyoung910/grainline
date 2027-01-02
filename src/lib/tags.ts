@@ -3,7 +3,7 @@ import { normalizeUserText, stripBidiControls } from "./textNormalization.ts";
 export const MAX_TAG_LENGTH = 24;
 export const DEFAULT_MAX_TAGS = 10;
 
-export function normalizeTag(input: string | null | undefined): string {
+export function tagBeforeTruncation(input: string | null | undefined): string {
   // Joiners are display shaping only; as tag text they would become hyphens.
   return stripBidiControls(normalizeUserText(input ?? "").replace(/[\u200C\u200D]/g, "").normalize("NFKD"))
     .replace(/[\u0300-\u036f]/g, "")
@@ -13,7 +13,11 @@ export function normalizeTag(input: string | null | undefined): string {
     .replace(/[^\p{Letter}\p{Number}\s_-]+/gu, " ")
     .replace(/[\s_]+/g, "-")
     .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
+    .replace(/^-|-$/g, "");
+}
+
+export function normalizeTag(input: string | null | undefined): string {
+  return tagBeforeTruncation(input)
     .slice(0, MAX_TAG_LENGTH)
     .replace(/[\uD800-\uDBFF]$/, "")
     .replace(/-+$/g, "");

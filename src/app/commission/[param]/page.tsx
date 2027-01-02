@@ -8,6 +8,7 @@ import CopyReference from "@/components/CopyReference";
 import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userClerkCommissionContext, userIdByClerkId } from "@/lib/userIdentityAccess";
+import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { notFound } from "next/navigation";
 import { truncateText } from "@/lib/sanitize";
 import Link from "next/link";
@@ -45,15 +46,25 @@ import {
 import { ChevronRight } from "@/components/icons";
 
 const COMMISSION_INTEREST_DISPLAY_LIMIT = 100;
+const METRO_PAGE_SIZE = 20;
+// Match the offset ceiling in publicCommissionRequestPage.
+const MAX_METRO_PAGE = Math.floor(999_000 / METRO_PAGE_SIZE) + 1;
+type CommissionParams = {
+  params: Promise<{ param: string }>;
+  searchParams?: Promise<{ page?: string | string[] }>;
+};
+
+function metroHref(slug: string, page: number) {
+  return `/commission/${slug}${page > 1 ? "?page=" + page : ""}`;
+}
 
 // ---------------------------------------------------------------------------
 // generateMetadata
 // ---------------------------------------------------------------------------
 export async function generateMetadata({
   params,
-}: {
-  params: Promise<{ param: string }>;
-}): Promise<Metadata> {
+  searchParams,
+}: CommissionParams): Promise<Metadata> {
   const { param } = await params;
 
   if (isMetroSlug(param)) {
@@ -67,17 +78,19 @@ export async function generateMetadata({
       null,
       metro.parentMetroId ? { cityMetroId: metro.id } : { metroId: metro.id },
     );
+    const page = parseBoundedPositiveIntParam((await searchParams)?.page, 1, MAX_METRO_PAGE);
+    const url = "https://thegrainline.com" + metroHref(param, page);
     const title = `Custom Woodworking Commissions in ${cityName} | Grainline`;
     const description = `Browse open custom woodworking commission requests in ${cityName}. Connect with local buyers looking for handmade furniture, decor, and more.`;
     return {
       title: { absolute: title },
       description,
-      robots: openCount === 0 ? { index: false, follow: true } : undefined,
-      alternates: { canonical: `https://thegrainline.com/commission/${param}` },
+      robots: openCount === 0 || page > Math.ceil(openCount / METRO_PAGE_SIZE) ? { index: false, follow: true } : undefined,
+      alternates: { canonical: url },
       openGraph: {
         title,
         description,
-        url: `https://thegrainline.com/commission/${param}`,
+        url,
         images: defaultOpenGraphImages(),
       },
     };
@@ -120,7 +133,7 @@ export async function generateMetadata({
 // ---------------------------------------------------------------------------
 // Metro commissions page
 // ---------------------------------------------------------------------------
-async function MetroCommissionsPage({ metroSlug }: { metroSlug: string }) {
+async function MetroCommissionsPage({ metroSlug, searchParams }: { metroSlug: string } & Pick<CommissionParams, "searchParams">) {
   const metro = await prisma.metro.findUnique({
     where: { slug: metroSlug },
     select: {
@@ -144,14 +157,18 @@ async function MetroCommissionsPage({ metroSlug }: { metroSlug: string }) {
   const commissionFilter = isMajorMetro
     ? { metroId: metro.id }
     : { cityMetroId: metro.id };
+  const requested = parseBoundedPositiveIntParam((await searchParams)?.page, 1, MAX_METRO_PAGE);
+  const countPromise = publicCommissionRequestCount(meId, commissionFilter);
+  // The first page never needs clamping. Keep both reads in parallel there.
+  const page = requested > 1
+    ? Math.min(requested, Math.max(1, Math.ceil((await countPromise) / METRO_PAGE_SIZE)))
+    : 1;
+  const offset = (page - 1) * METRO_PAGE_SIZE;
   const [count, rawCommissions] = await Promise.all([
-    publicCommissionRequestCount(meId, commissionFilter),
-    publicCommissionRequestPage(meId, {
-      ...commissionFilter,
-      offset: 0,
-      limit: 20,
-    }),
+    countPromise,
+    publicCommissionRequestPage(meId, { ...commissionFilter, offset, limit: METRO_PAGE_SIZE }),
   ]);
+  const pages = Math.min(MAX_METRO_PAGE, Math.ceil(count / METRO_PAGE_SIZE));
   const interestCounts = rawCommissions.rows.length > 0
     ? await publicCommissionInterestCounts(rawCommissions.rows.map(({ id }) => id), meId)
     : new Map<string, number>();
@@ -179,11 +196,11 @@ async function MetroCommissionsPage({ metroSlug }: { metroSlug: string }) {
     "@type": "ItemList",
     "name": `Custom Woodworking Commissions in ${cityName}`,
     "description": `Open commission requests from buyers in ${cityName}`,
-    "url": `https://thegrainline.com/commission/${metroSlug}`,
+    "url": "https://thegrainline.com" + metroHref(metroSlug, page),
     "numberOfItems": count,
     "itemListElement": commissions.slice(0, 10).map((c, i) => ({
       "@type": "ListItem",
-      "position": i + 1,
+      "position": offset + i + 1,
       "name": c.title,
       "url": `https://thegrainline.com/commission/${c.id}`,
     })),
@@ -275,6 +292,21 @@ async function MetroCommissionsPage({ metroSlug }: { metroSlug: string }) {
         </ul>
       )}
 
+      {count > 0 && !commissions.length && (
+        <p role="status" className="mb-4">No requests to show on this page. Try refreshing the list.</p>
+      )}
+      {pages > 1 && (
+        <nav aria-label="Local commission pages" className="mb-8 flex flex-wrap items-center justify-center gap-3">
+          {page > 1 && (
+            <Link href={metroHref(metroSlug, page - 1)} className="btn btn-secondary">Previous</Link>
+          )}
+          <span className="text-sm">Page {page} of {pages}</span>
+          {page < pages && (
+            <Link href={metroHref(metroSlug, page + 1)} className="btn btn-secondary">Next</Link>
+          )}
+        </nav>
+      )}
+
       {/* The empty state above already carries this CTA. */}
       {count > 0 && (
         <div className="mb-10">
@@ -290,7 +322,7 @@ async function MetroCommissionsPage({ metroSlug }: { metroSlug: string }) {
       {/* Nearby areas */}
       {nearbyFiltered.length > 0 && (
         <section className="border-t border-neutral-100 pt-8">
-          <h2 className="text-sm font-semibold text-neutral-700 mb-3">Also see commissions in</h2>
+          <h2 className="text-sm font-semibold text-neutral-700 mb-3">Explore nearby areas</h2>
           <div className="flex flex-wrap gap-2">
             {nearbyFiltered.map((m) => (
               <Link
@@ -555,14 +587,13 @@ async function CommissionDetailPage({ id }: { id: string }) {
 // ---------------------------------------------------------------------------
 export default async function CommissionParamPage({
   params,
-}: {
-  params: Promise<{ param: string }>;
-}) {
+  searchParams,
+}: CommissionParams) {
   const { param } = await params;
   if (isMetroSlug(param)) {
     return (
       <Suspense fallback={<CommissionMetroSkeleton />}>
-        <MetroCommissionsPage metroSlug={param} />
+        <MetroCommissionsPage metroSlug={param} searchParams={searchParams} />
       </Suspense>
     );
   }

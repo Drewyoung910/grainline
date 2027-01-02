@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as visibility from "../src/lib/blogVisibility.ts";
 import { resolve } from "node:path";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -19,13 +20,14 @@ function text(tree) {
 // Actual page content, rendered form's bound action, guarded write and returned
 // manager feedback. Auth/admission/Prisma/cache/redirect are explicit ports, not
 // real account mutation, database races or Next navigation integration proof.
-async function fixture(renderedStatus = "ARCHIVED") {
+async function fixture(renderedStatus = "ARCHIVED", postFields = {}) {
   const session = { userId: "clerk-fixture" }, actor = { id: "author", role: "USER", banned: false, deletedAt: null };
   const state = { authorId: "author", status: renderedStatus, writeCount: 1, missing: false, allowed: true, missingActor: false };
   const writes = [], reads = [], invalidations = [], admissions = [];
   let searchInvalidations = 0;
   const loaded = loadWithStubs(resolve(root, "src/app/dashboard/blog/page.tsx"), {
     "react/jsx-runtime": jsx,
+    "@/lib/blogVisibility": visibility,
     "next/link": { default: "link" },
     "next/navigation": { redirect: path => { const error = new Error("fixture redirect"); error.destination = path; throw error; } },
     "@clerk/nextjs/server": { auth: async () => session },
@@ -38,7 +40,14 @@ async function fixture(renderedStatus = "ARCHIVED") {
         return { count: state.writeCount };
       },
       count: async () => 1,
-      findMany: async () => [{ id: "post", slug: "oak", title: "Oak story", status: state.status, type: "STANDARD", publishedAt: new Date("2026-12-01T00:00:00Z") }],
+      findMany: async ({ select }) => {
+        const row = {
+          id: "post", slug: "oak", title: "Oak story", status: state.status, type: "STANDARD",
+          publishedAt: new Date("2026-12-01T00:00:00Z"), sellerProfileId: "shop",
+          authorAccountActive: true, authorSellerPubliclyOrderable: true, ...postFields,
+        };
+        return [Object.fromEntries(Object.entries(row).filter(([key]) => select[key]))];
+      },
     } } },
     "@/lib/ratelimit": { blogStatusRatelimit: "status-rate", safeRateLimit: async (...args) => { admissions.push(args); return { success: state.allowed }; } },
     "@/lib/queryParams": { parseBoundedPositiveIntParam: () => 1 },
@@ -130,4 +139,30 @@ test("an already archived Archive remains idempotent and does not rewrite public
   const f = await fixture("PUBLISHED"); f.state.status = "ARCHIVED";
   assert.equal(await f.submit(), "/dashboard/blog?postAction=archived");
   assert.deepEqual(f.writes, []); assert.deepEqual(f.invalidations, []); assert.equal(f.searchInvalidations(), 0);
+});
+
+test("a hidden post keeps Edit and Archive but neither link to its public page", async () => {
+  for (const [fields, reason] of [
+    [{ authorSellerPubliclyOrderable: false }, /shop.*orders/i],
+    [{ authorAccountActive: false }, /account/i],
+    [{ publishedAt: new Date("2099-10-10") }, /scheduled/i],
+    [{ publishedAt: null }, /publish date/i],
+  ]) {
+    const f = await fixture("PUBLISHED", fields);
+    const links = nodes(f.initial).filter(n => n.type === "link").map(n => n.props.href);
+    assert.ok(!links.includes("/blog/oak"));
+    assert.ok(links.includes("/dashboard/blog/post/edit"));
+    assert.match(text(f.initial), reason);
+    assert.doesNotMatch(text(f.initial), /Published Dec|View$/);
+    assert.equal(f.writes.length, 0);
+  }
+});
+
+test("reopening or having no linked shop restores both links without republishing", async () => {
+  for (const fields of [{}, { sellerProfileId: null, authorSellerPubliclyOrderable: false }]) {
+    const f = await fixture("PUBLISHED", fields);
+    assert.equal(nodes(f.initial).filter(n => n.props?.href === "/blog/oak").length, 2);
+    assert.match(text(f.initial), /Published/);
+    assert.equal(f.writes.length, 0);
+  }
 });
