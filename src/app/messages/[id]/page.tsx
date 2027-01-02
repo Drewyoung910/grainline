@@ -635,7 +635,7 @@ export default async function ThreadPage({
             meId={me.id}
             initial={messages}
             initialHasMoreBefore={hasMoreMessagesBefore}
-            otherUser={{ imageUrl: other?.imageUrl, avatarImageUrl: otherSellerProfile?.avatarImageUrl, name: other?.name }}
+            otherUser={{ imageUrl: other?.imageUrl, avatarImageUrl: otherSellerProfile?.avatarImageUrl, name: otherSellerProfile?.displayName || other?.name }}
             refreshEventFormId={messageComposerFormId}
             liveUpdates={!isStaffReviewMode}
             canCreateCustomListings={isParticipant && !otherUnavailableReason}

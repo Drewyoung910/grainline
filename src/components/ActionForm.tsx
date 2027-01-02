@@ -73,7 +73,7 @@ export default function ActionForm({
   successToast = "Saved",
   connectionErrorMessage,
 }: {
-  action: (prevState: unknown, formData: FormData) => Promise<{ ok: boolean; error?: string }>;
+  action: (prevState: unknown, formData: FormData) => Promise<{ ok: boolean; error?: string; successNotice?: string }>;
   children: React.ReactNode;
   className?: string;
   id?: string;
@@ -211,7 +211,8 @@ export default function ActionForm({
       }));
 
       // The site toast announces it and stacks with any other toast.
-      if (successToast) emitToast(successToast, "success");
+      if (successToast && state.successNotice) emitToast(state.successNotice, "info");
+      else if (successToast) emitToast(successToast, "success");
     }
   }, [id, state, successToast]);
 
@@ -307,6 +308,11 @@ export default function ActionForm({
         onInput={markEdited}
         onChange={markEdited}
       >
+        {state?.ok && state.successNotice && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            {state.successNotice}
+          </p>
+        )}
         {children}
         {uploadWaitMessage && (
           <p ref={uploadWaitRef} role="status" className="text-sm text-amber-800">{uploadWaitMessage}</p>

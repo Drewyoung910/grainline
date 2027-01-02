@@ -95,8 +95,12 @@ export type ListingOwnerPhotoInput = Readonly<{
 }>;
 
 export type ListingOwnerVariantGroupInput = Readonly<{
+  // Carts and open listing pages hold option ids. Pass the saved ones so an
+  // unrelated edit doesn't break a buyer's choice.
+  id?: string;
   name: string;
   options: ReadonlyArray<Readonly<{
+    id?: string;
     label: string;
     priceAdjustCents: number;
     inStock: boolean;
@@ -516,9 +520,10 @@ function buildListingChildManifests(
   let minimumAdjustment = 0;
   let maximumAdjustment = 0;
   const variantManifest = variantGroups.map((group, sortOrder) => {
-    const id = randomUUID();
+    const id = group.id ?? randomUUID();
     if (
-      groupIds.has(id)
+      !validId(id)
+      || groupIds.has(id)
       || !isTextWithinCodePointRange(group.name, 1, 50)
       || group.options.length < 1
       || group.options.length > 10
@@ -529,9 +534,10 @@ function buildListingChildManifests(
     let groupMinimum = Number.POSITIVE_INFINITY;
     let groupMaximum = Number.NEGATIVE_INFINITY;
     const options = group.options.map((option, optionSortOrder) => {
-      const optionId = randomUUID();
+      const optionId = option.id ?? randomUUID();
       if (
-        optionIds.has(optionId)
+        !validId(optionId)
+        || optionIds.has(optionId)
         || !isTextWithinCodePointRange(option.label, 1, 50)
         || !validSafeInteger(option.priceAdjustCents)
         || option.priceAdjustCents < -10_000_000

@@ -20,7 +20,7 @@ const CATEGORY_WORDS: ReadonlyArray<readonly [value: string, label: string, patt
 ];
 
 // Read the entire decimal to find a following unit. The money parser still enforces cents.
-const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|no more than(?=\s*\$))\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d+)?(?!\d)/gi;
+const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|(?:no more than|max(?:imum)?|at most)(?=\s*\$))\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d+)?(?!\d)/gi;
 // A recurring payment is not an item price. Keep “$50 each” and product
 // names such as “daily planner” eligible for ordinary price filters.
 // Reject split amounts and foreign currency suffixes. A trailing K or M is ambiguous, unlike “K style”.
@@ -107,6 +107,22 @@ function priceRangeIn(term: string) {
   const min = cents(match[1]);
   const max = cents(match[2]);
   return min && max && min <= max ? { min, max, keywords } : null;
+}
+
+// Browse minimums are inclusive. Apply a strict lower bound at the next
+// cent only for an explicit, terminal USD item price after product words.
+const MINIMUM_PRICE = new RegExp(" (over|above|more than|at least) " + DOLLARS + "$", "i");
+function minimumPriceIn(term: string) {
+  const match = MINIMUM_PRICE.exec(term);
+  if (!match || OTHER_COSTS.test(term)) return null;
+  const keywords = term.slice(0, match.index).replace(/\s+/g, " ").trim();
+  if (!/^\p{L}+(?:[ '-]\p{L}+)*$/u.test(keywords)
+    || /\b(?:under|below|less|more|over|above|from|between|up to|avoid|orders?|save|saving|savings|discounts?|deposits?|installments?|per|off|payments?|down)\b/i.test(keywords)) return null;
+  const cents = parseMoneyInputToCents(match[2].replace(/,/g, ""), { maxCents: MAX_LISTING_PRICE_CENTS });
+  if (!cents) return null;
+  const inclusive = match[1].toLowerCase() === "at least";
+  const min = inclusive ? cents : cents + 1;
+  return min <= MAX_LISTING_PRICE_CENTS ? { min, cents, inclusive, keywords } : null;
 }
 
 // Normalize the same explicit suffix before checking alternatives and parsing the amount.
@@ -221,6 +237,7 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
   }
 
   const budget = range ? null : budgetIn(keywords);
+  const floor = range || budget || ambiguous ? null : minimumPriceIn(keywords);
   if (ambiguous && !range && !budget?.certain) return null;
   if (range) {
     params.set("min", (range.min / 100).toFixed(2).replace(/\.00$/, ""));
@@ -229,6 +246,12 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
     chips.push(label(range.min) + "–" + label(range.max));
     explicitFilter = true;
     remaining = range.keywords;
+  } else if (floor) {
+    params.set("min", (floor.min / 100).toFixed(2).replace(/\.00$/, ""));
+    const label = formatCurrencyCents(floor.cents, DEFAULT_CURRENCY).replace(/\.00$/, "");
+    chips.push((floor.inclusive ? "At least " : "Over ") + label);
+    explicitFilter = true;
+    remaining = floor.keywords;
   } else if (budget) {
     params.set("max", (budget.cents / 100).toFixed(2).replace(/\.00$/, ""));
     chips.push(`Up to ${formatCurrencyCents(budget.cents, DEFAULT_CURRENCY).replace(/\.00$/, "")}`);

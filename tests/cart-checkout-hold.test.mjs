@@ -15,6 +15,7 @@ import { cartResumeGroup, heldCheckoutFromResume } from "../src/lib/cartCheckout
 // The cart page's checkout functions also read the route-lifetime and
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
+  scope.isCheckoutSessionId = handles.isCheckoutSessionId;
   scope.checkoutViewerHeaders = checkoutRequest.checkoutViewerHeaders;
   scope.cartChannelRef ??= { current: null };
   scope.checkoutSignal = checkoutRequest.checkoutSignal;
@@ -2037,6 +2038,32 @@ test("receipt binding: a paid sibling does not settle a missing second form", as
   assert.deepEqual(active.done, ["cs_prior"]);
   assert.deepEqual(active.forms.map(entry => entry.sessionId), ["cs_open"]);
   assert.equal(active.note, "For you");
+});
+
+test("receipt binding: history can point to a missing sibling for verification but cannot clear it", async () => {
+  const known = { completed: ["cs_prior"], visible: [ordinary] };
+  const missing = await recoverCart(known);
+  assert.equal(missing.held.unverified, true);
+  assert.equal(missing.held.canReturnToCart, undefined);
+  assert.equal(missing.held.shopStatus, "/checkout/success?session_id=cs_open&session_ids=cs_prior");
+  const retry = await recoverCart({ completed: known.completed, held: missing.held, returnToCart: true });
+  assert.equal(retry.held.shopStatus, missing.held.shopStatus);
+  assert.equal(retry.receipt, undefined);
+  assert.deepEqual(retry.forms, []);
+  assert.equal(retry.note, "For you");
+  for (const input of [
+    { visible: [ordinary] },
+    { ...known, legacy: true },
+    { ...known, completed: ["cs_different"] },
+    { ...known, visible: [ordinary, { ...ordinary, sessionId: "cs_third" }] },
+    { ...known, visible: [{ ...ordinary, sessionId: "cs_open_secret_x" }] },
+    { ...known, held: { ...missing.held, recentProcessing: true } },
+  ]) {
+    const result = await recoverCart(input);
+    assert.equal(result.held?.shopStatus, undefined);
+    assert.equal(result.receipt, undefined);
+    assert.equal(result.note, "For you");
+  }
 });
 
 test("receipt binding: no history does not fabricate success and contradictory expiry is invalid", async () => {

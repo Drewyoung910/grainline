@@ -846,7 +846,8 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
   const archiveButtons = nodes(tree).filter(node => node.type === "archive-button").map(node => node.props);
   const formId = nodes(tree).find(node => node.type === "send-form")?.props.id;
   const archivedAt = nodes(tree).find(node => node.type === "archive-provider")?.props.archivedAt;
-  return { ...state, state, actor, send, copy, requestButtons, archiveButtons, formId, archivedAt, ...button.props };
+  const threadUser = nodes(tree).find(node => node.props?.otherUser)?.props.otherUser;
+  return { threadUser, ...state, state, actor, send, copy, requestButtons, archiveButtons, formId, archivedAt, ...button.props };
 }
 
 test("the composer warns an unanswered send may already be saved, even if now offline", async () => {
@@ -1307,6 +1308,7 @@ function desktopInbox(t) {
     "react/jsx-runtime": { ...jsx, jsx: (type, props, key) => ({ type, props, key }) },
     "@clerk/nextjs": { useUser: () => viewer },
     "@/lib/renderedAccountPrecondition": account,
+    "@/components/UnreadBadge": { useSharedUnreadMessageCount: () => viewer.unread ?? 0 },
     "@/components/ConversationListItem": { default: "row" },
     "next/navigation": { usePathname: () => location.pathname, useRouter: () => router, useSearchParams: () => location.searchParams },
     "@/lib/messageInboxNavigation": navigation, "@/lib/messageInboxPage": { parseConversationRailPage },
@@ -1398,6 +1400,41 @@ test("the inbox rail selects an encoded order link once and ignores malformed pa
   for (const path of ["/messages", "/messages/pair%253Atest", "/messages/oak%2F", "/messages/oak%", "/messages/%FF"]) {
     assert.deepEqual(selected(path), [], path);
   }
+});
+
+test("a changed header count refreshes the visible desktop conversation list without losing the draft", async t => {
+  const f = desktopInbox(t);
+  const reads = [];
+  globalThis.fetch = async (url, options) => {
+    reads.push([url, options.headers[f.header]]);
+    return Response.json(f.page);
+  };
+  await f.load();
+  f.render().find(n => n.type === "controls").props.onQueryChange("oak");
+  f.render();
+  await f.load();
+  const before = reads.length;
+  const href = window.location.href;
+  const composer = { value: "Draft" };
+  document.activeElement = composer;
+  f.page.unreadTotal = 1;
+  f.page.conversations = [{ id: "another", unreadCount: 1 }];
+  f.viewer.unread = 1;
+  f.render();
+  const rows = (await f.load()).filter(n => n.type === "row");
+  assert.equal(reads.length, before + 1);
+  assert.deepEqual(reads.at(-1), ["/api/messages/inbox?q=oak", "original-viewer"]);
+  assert.deepEqual(rows.map(n => [n.props.id, n.props.unreadCount]), [["another", 1]]);
+  assert.equal(window.location.href, href);
+  assert.equal(document.activeElement, composer);
+  assert.equal(composer.value, "Draft");
+  await f.load();
+  assert.equal(reads.length, before + 1, "an unchanged count does not poll the full inbox");
+  window.matchMedia = () => ({ matches: false });
+  f.viewer.unread = 2;
+  f.render();
+  await f.load();
+  assert.equal(reads.length, before + 1, "the phone has no desktop list");
 });
 
 test("inbox rails send the rendered viewer and reset on account changes", async t => {
@@ -1564,6 +1601,25 @@ test("starting a conversation requires the account that reviewed the recipient a
   banned = false;
   await assert.rejects(submit, /redirect \/messages\/thread\?listing=table/);
   assert.deepEqual(calls, [["rate", "local-buyer"], ["start", "local-buyer", "maker", "table"]]);
+});
+
+test("a chat with a shop shows the shop name, never the maker's account name", async () => {
+  const shop = { displayName: "Oak & Iron", sellerProfileId: "shop", avatarImageUrl: null, acceptsCustomOrders: false };
+  assert.equal((await serverArchiveFixture(undefined, shop)).threadUser.name, "Oak & Iron");
+  const { default: NewConversation } = loadWithStubs(source("src/app/messages/new/page.tsx"), {
+    "react/jsx-runtime": jsx,
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "buyer" }) },
+    "next/navigation": { redirect: url => { throw new Error("redirect " + url); } },
+    "@/components/ActionForm": { default: "start-form" },
+    "@/lib/messageInputState": { messageRouteId },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: "buyer" }) },
+    "@/lib/userRelationshipAccess": { userRelationshipTargetState: async () => ({ id: "maker", name: "Private Person" }) },
+    "@/lib/blockAccess": { userBlockPairIsBlocked: async () => false },
+    "@/lib/conversationStartState": { canStartConversationWith: () => true },
+    "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
+  });
+  const tree = await NewConversation({ searchParams: Promise.resolve({ to: "maker" }) });
+  assert.doesNotMatch(JSON.stringify(tree), /Private Person/);
 });
 
 test("Back to conversations asks before leaving a reply and keeps the current inbox destination", async t => {

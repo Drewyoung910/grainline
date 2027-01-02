@@ -18,7 +18,7 @@ const profileDrafts = loadWithStubs(new URL("../src/lib/sellerProfileDrafts.ts",
 
 // Runs the real action with every other dependency stubbed. Each stub call that
 // could write is counted, so a refused save has to stop before any of them.
-function load(path, exportName, { mediaVerification = { ok: true } } = {}) {
+function load(path, exportName, { mediaVerification = { ok: true }, duplicateNames = [] } = {}) {
   const calls = { writes: 0, redirects: [] };
   const write = async (...args) => {
     calls.writes += 1;
@@ -55,7 +55,14 @@ function load(path, exportName, { mediaVerification = { ok: true } } = {}) {
       userClerkCommissionContext: async () => ({ id: "user", banned: false, deletedAt: null }),
     },
     "@/lib/sellerOwnerPrivateAccess": new Proxy({}, {
-      get: (_target, key) => (key === "sellerOwnerOnboardingMutationState" ? async () => seller : write),
+      get: (_target, key) => {
+        if (key === "sellerOwnerOnboardingMutationState") return async () => seller;
+        if (key === "updateSellerOwnerProfile") return async () => {
+          calls.writes += 1;
+          return { duplicateDisplayName: duplicateNames.shift() ?? false };
+        };
+        return write;
+      },
     }),
     "@/lib/dbUserContext": { withDbUserContext: write },
     "@/lib/uploadPersistenceVerification": {
@@ -223,4 +230,19 @@ describe("seller profile URL validation preserves ActionForm state", () => {
       assert.equal(calls.writes, 0);
     });
   }
+});
+
+it("a duplicate name is advisory only for the profile save that produced it", async () => {
+  const { action, calls } = load("src/app/dashboard/profile/page.tsx", "updateSellerProfile", {
+    duplicateNames: [true, false],
+  });
+  const duplicate = await action(null, form({ displayName: "Oak" }));
+  assert.equal(duplicate.ok, true);
+  assert.match(duplicate.successNotice, /Another maker/i);
+  const corrected = await action(duplicate, form({ displayName: "Oak by Jane" }));
+  assert.equal(corrected.ok, true);
+  assert.equal(corrected.successNotice, undefined);
+  assert.deepEqual(calls.redirects, []);
+  const page = readFileSync("src/app/dashboard/profile/page.tsx", "utf8");
+  assert.doesNotMatch(page, /warning === "duplicate-name"/, "a stale URL cannot manufacture the notice");
 });

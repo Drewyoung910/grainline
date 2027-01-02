@@ -1,5 +1,7 @@
 import { unstable_cache } from "next/cache";
 import { mapWithConcurrency } from "@/lib/concurrency";
+import { normalizeLocationBrowseSort } from "@/lib/browseSortOptions";
+import { areaParams } from "@/lib/searchAreas";
 import { prisma } from "@/lib/db";
 import { listingPublicCatalogCount, type ListingPublicCatalogFilter } from "@/lib/listingPublicCatalogAccess";
 import { publicListingWhere } from "@/lib/listingVisibility";
@@ -12,6 +14,25 @@ export type CityMetro = Readonly<{
   radiusMiles: number;
   parentMetroId: string | null;
 }>;
+
+// A city link names a public place. A device location with the same
+// coordinates must never acquire this label by inference.
+export function cityFiltersHref(
+  slug: string,
+  metro: Pick<CityMetro, "latitude" | "longitude"> & { name: string; state: string },
+  requestedSort: string | string[] | undefined,
+  category?: string,
+) {
+  const params = new URLSearchParams(areaParams({
+    slug, name: metro.name, state: metro.state, lat: metro.latitude, lng: metro.longitude,
+  }));
+  if (category) params.set("category", category);
+  // Implicit Newest would override relevance when the buyer adds words.
+  const sort = normalizeLocationBrowseSort(requestedSort);
+  const chosen = Array.isArray(requestedSort) ? requestedSort[0] : requestedSort;
+  if (chosen === sort) params.set("sort", sort);
+  return `/browse?${params.toString()}`;
+}
 
 type CityLocationFilter = Pick<
   ListingPublicCatalogFilter,

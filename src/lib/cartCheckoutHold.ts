@@ -17,6 +17,7 @@ export type HeldCheckout = Readonly<{
   // Evidence for the next status check only. Never offer these IDs for cancellation.
   reviewSessionIds?: readonly string[];
   recentReceipt?: string;
+  shopStatus?: string;
   canReturnToCart?: boolean;
   // An unbound processing result cannot prove its own identity on retry.
   recentProcessing?: boolean;

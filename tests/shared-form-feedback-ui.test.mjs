@@ -8,7 +8,7 @@ import ts from "typescript";
 
 const require = createRequire(import.meta.url);
 
-function loadTsx(path) {
+function loadTsx(path, react = React) {
   const compiled = ts.transpileModule(readFileSync(path, "utf8"), {
     compilerOptions: {
       esModuleInterop: true,
@@ -20,7 +20,7 @@ function loadTsx(path) {
   const compiledModule = { exports: {} };
   const localRequire = (specifier) => {
     if (specifier === "next/navigation") return require("next/navigation");
-    if (specifier === "react") return React;
+    if (specifier === "react") return react;
     if (specifier === "react/jsx-runtime") return require("react/jsx-runtime");
     if (specifier === "react-dom") return require("react-dom");
     if (specifier === "@/components/icons") return loadTsx("src/components/icons/index.tsx");
@@ -127,4 +127,21 @@ test("unsaved-change guard covers browser Back through one shared hook", () => {
   assert.match(hook, /window\.history\.forward\(\)/);
   assert.match(commissionPage, /useUnsavedChangesGuard\(\{/);
   assert.doesNotMatch(actionForm + commissionPage, /addEventListener\("beforeunload"/);
+});
+
+test("only a successful action with an advisory displays it above the saved fields", () => {
+  let result;
+  const Form = loadTsx("src/components/ActionForm.tsx", {
+    ...React,
+    useActionState: action => [result, action, false],
+  }).default;
+  function render(next) {
+    result = next;
+    const html = renderToString(React.createElement(Form, { action: async () => next }, "Shop name"));
+    return text(html.split("</form>")[0]);
+  }
+  const successNotice = "Saved with a note.";
+  assert.match(render({ ok: true, successNotice }), /Saved with a note\.Shop name/);
+  assert.equal(render({ ok: true }), "Shop name");
+  assert.equal(render({ ok: false, error: "Try again", successNotice }), "Shop nameTry again");
 });

@@ -17,7 +17,7 @@ import { safeJsonLd } from "@/lib/json-ld";
 import { publicListingPath } from "@/lib/publicPaths";
 import { publicListingWhere } from "@/lib/listingVisibility";
 import { listingPublicCatalogPage } from "@/lib/listingPublicCatalogAccess";
-import { cityLocationFilter } from "@/lib/cityCatalog";
+import { cityFiltersHref, cityLocationFilter } from "@/lib/cityCatalog";
 import {
   sellerPublicListingCards,
   sellerPublicMetroCount,
@@ -61,14 +61,9 @@ export async function generateMetadata({
   });
   if (!metro) notFound();
 
-  const isMajor = !metro.parentMetroId;
   const cityName = formatCityState(metro.name, metro.state);
 
-  // Count listings and sellers for description
-  const [{ count: listingCount }, sellerCount] = await Promise.all([
-    cityLocationFilter(null, metro),
-    sellerPublicMetroCount(null, metro.id, isMajor, false),
-  ]);
+  const { count: listingCount } = await cityLocationFilter(null, metro);
 
   const page = catalogPageNumber(query.page, listingCount);
   const canonical = `${BASE_URL}${catalogPageHref(`/browse/${metroSlug}`, page)}`;
@@ -76,7 +71,7 @@ export async function generateMetadata({
   const title = `Handmade Woodworking in ${cityName}${pageSuffix} | Grainline`;
   // A city with a shop but nothing listed yet still gets a page (its link is
   // in the footer), kept out of the search index until it has something.
-  const description = listingCount === 0 ? `Handmade woodworking from shops in and around ${cityName}.` : `Discover ${listingCount} handmade piece${listingCount !== 1 ? "s" : ""} from ${sellerCount} local maker${sellerCount !== 1 ? "s" : ""} in ${cityName}. Custom furniture, cutting boards, home decor and more from artisans near you.`;
+  const description = listingCount === 0 ? `Handmade woodworking from shops in and around ${cityName}.` : `Discover ${listingCount} handmade piece${listingCount !== 1 ? "s" : ""} from local makers near ${cityName}. Custom furniture, cutting boards, home decor and more from artisans near you.`;
 
   return {
     title: { absolute: title },
@@ -132,6 +127,8 @@ async function BrowseMetroContent({
   const cityName = formatCityState(metro.name, metro.state);
   const stateLabel = displayUsState(metro.state);
 
+  const filtersHref = cityFiltersHref(metroSlug, metro, query.sort);
+
   // Auth for favorites + block filter
   const { userId } = await auth();
   let meDbId: string | null = null;
@@ -150,13 +147,10 @@ async function BrowseMetroContent({
     includeCategoryCounts: true,
   };
 
-  const [catalogPage, sellerCount] = await Promise.all([
-    readCatalogSlice(
-      query.page,
-      (offset, limit) => listingPublicCatalogPage(meDbId, catalogFilter, offset, limit),
-    ),
-    sellerPublicMetroCount(meDbId, metro.id, isMajorMetro, false),
-  ]);
+  const catalogPage = await readCatalogSlice(
+    query.page,
+    (offset, limit) => listingPublicCatalogPage(meDbId, catalogFilter, offset, limit),
+  );
   const basePath = `/browse/${metroSlug}`;
   if (catalogPageNeedsRedirect(query.page, catalogPage.page)) {
     redirect(catalogPageHref(basePath, catalogPage.page, sort));
@@ -175,6 +169,14 @@ async function BrowseMetroContent({
     if (!seller || seller.sellerProfileId !== listing.sellerId) return [];
     return [{ ...listing, seller }];
   });
+
+  // The directory counts registered shops, including shops without pieces.
+  // The catalog can also find nearby pieces outside the stored metro.
+  const hasShop = listingCount === 0
+    && (await sellerPublicMetroCount(meDbId, metro.id, isMajorMetro, false)) > 0;
+  const makerCount = listingCount > 0 && listings.length === listingCount
+    ? new Set(listings.map((listing) => listing.sellerId)).size
+    : null;
 
   let savedSet = new Set<string>();
   if (meDbId && listings.length > 0) {
@@ -254,7 +256,7 @@ async function BrowseMetroContent({
       {listingCount === 0 && (
         <div className="mb-10 mt-6 max-w-xl rounded-2xl bg-[#EFEAE0]/60 px-6 py-7">
           <p className="text-[15px] text-neutral-700">
-            {sellerCount > 0 ? `There's a shop in ${metro.name}, but nothing is listed yet.` : `Nothing is listed around ${metro.name} right now.`}
+            {hasShop ? `There's a shop in ${metro.name}, but nothing is listed yet.` : `Nothing is listed around ${metro.name} right now.`}
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
             <Link href="/browse" className="btn btn-primary btn-sm">Browse everything</Link>
@@ -265,7 +267,7 @@ async function BrowseMetroContent({
 
       {listingCount > 0 && (<>
       <p className="text-neutral-600 text-sm mb-6">
-        Discover {listingCount} handmade piece{listingCount !== 1 ? "s" : ""} from {sellerCount} local maker{sellerCount !== 1 ? "s" : ""} in {cityName}. From custom furniture to kitchen accessories, connect directly with makers in the {metro.name} area.
+        Discover {listingCount} handmade piece{listingCount !== 1 ? "s" : ""} from {makerCount === null ? "local makers" : `${makerCount} local maker${makerCount === 1 ? "" : "s"}`} near {cityName}. From custom furniture to kitchen accessories, connect directly with makers in the {metro.name} area.
       </p>
 
       {/* Location pages keep category and sort controls visible instead of
@@ -290,7 +292,7 @@ async function BrowseMetroContent({
           ))}
           </ScrollFadeRow>
         ) : <span />}
-        <LocationBrowseSortSelect basePath={`/browse/${metroSlug}`} currentSort={sort} filtersHref={`/browse?lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`} />
+        <LocationBrowseSortSelect basePath={`/browse/${metroSlug}`} currentSort={sort} filtersHref={filtersHref} />
       </div>
 
       <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-8 mb-10">
@@ -337,7 +339,7 @@ async function BrowseMetroContent({
 
       {listingCount > CATALOG_PAGE_SIZE && (
         <div className="text-center mb-10">
-          <Link href={`/browse?lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`} className="text-sm text-neutral-500 hover:underline">
+          <Link href={filtersHref} className="text-sm text-neutral-500 hover:underline">
             Explore pieces within 50 miles of {metro.name} in Browse
           </Link>
         </div>
