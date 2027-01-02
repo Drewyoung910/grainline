@@ -17,7 +17,6 @@ import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav, { CaseMessageHistoryStart } from "@/components/CaseMessageHistoryNav";
 import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
-import { OrderEmailNumber } from "@/components/OrderEmailNumber";
 import CopyReference from "@/components/CopyReference";
 import SellerRefundPanel from "@/components/SellerRefundPanel";
 import { sellerNotesVersion } from "@/lib/orderFulfillmentAuthority";
@@ -290,10 +289,7 @@ export default async function SellerOrderDetailPage({
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{orderNumber(order.id)}</span>
         </h1>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <OrderEmailNumber orderId={order.id} />
-          <CopyReference value={order.id} label="full order ID" />
-        </div>
+        <CopyReference value={order.id} label="full order ID" />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
             Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : paymentLabel}

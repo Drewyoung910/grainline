@@ -277,7 +277,7 @@ export default function CaseReplyBox({
           <p>We couldn’t confirm your reply. Check the thread before sending again. Your draft stays in this tab.</p>
           <div className="flex flex-wrap gap-2">
             <a href={threadHref} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
-              Check thread (opens in a new tab)
+              Check thread<span className="sr-only"> (opens in a new tab)</span>
             </a>
             <button type="button" className="underline" onClick={() => {
               if (!change(["checking"], "draft")) return;

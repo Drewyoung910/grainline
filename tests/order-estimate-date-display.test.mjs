@@ -158,7 +158,6 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     } },
     "@/components/LocalDate": { default: LocalDate },
     "@/components/OrderTimeline": { default: Timeline },
-    "@/components/OrderEmailNumber": loadWithStubs(source("src/components/OrderEmailNumber.tsx")),
     "@/components/LabelSection": loadWithStubs(source("src/components/LabelSection.tsx"), {
       "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
       "@/components/SellerOrderActions": { useSellerOrderActions: () => ({ busy: false }) },
@@ -724,7 +723,7 @@ test("order details match email references without changing the receipt or the w
     const maker = await detail("seller", fixture);
     for (const page of [buyer, maker]) {
       assert.ok(page.html.includes("#" + id.slice(-8).toUpperCase()));
-      assert.match(page.html, /<details[^>]*><summary[^>]*>Matching an older email[?]<\/summary><p>Older emails used #17XQ94/);
+      assert.doesNotMatch(page.html, /older email/i);
     }
     assert.equal(buyer.print.reference, id);
     assert.equal(maker.packing.shortOrderId, id.slice(-8).toUpperCase());

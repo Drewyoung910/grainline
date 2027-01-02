@@ -422,7 +422,7 @@ test("only a confirmed maker reply on edit offers the saved review without losin
   assert.equal(link.prefetch, false);
   assert.equal(link.target, "_blank");
   assert.equal(link.rel, "noopener noreferrer");
-  assert.match(link.children, /review.*new tab/i);
+  assert.match(JSON.stringify(link.children), /review.*sr-only.*new tab/i);
   assert.equal(f.render().textarea().value, "Unsaved change");
   assert.equal(f.render().rating().value, 8);
   assert.ok(f.render().removePhoto());

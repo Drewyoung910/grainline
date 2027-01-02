@@ -959,7 +959,7 @@ export default function AnalyticsPage() {
         ) : null}
         {data && !loading && (
           <details className="mt-3 max-w-3xl text-sm text-neutral-600">
-            <summary className="cursor-pointer py-2 font-medium">Activity per 100 views and counting rules</summary>
+            <summary className="tool-toggle min-h-11 cursor-pointer py-2 font-medium">Activity per 100 views and counting rules</summary>
             <p>Views and card clicks are filtered separately, including repeat activity from the same
               browser or network. These comparisons can exceed 100. They don’t measure the percentage
               of visitors who clicked or bought something.</p>
@@ -1191,7 +1191,7 @@ export default function AnalyticsPage() {
               use the 90 days before the last calculation. Both thresholds apply even without eligible activity.
             </p>
             <details className="mt-2 text-sm text-neutral-600">
-              <summary className="cursor-pointer py-2 font-medium">How shipping and replies count</summary>
+              <summary className="tool-toggle min-h-11 cursor-pointer py-2 font-medium">How shipping and replies count</summary>
               <p>Shipping counts orders marked shipped during the window with a preparation deadline.
                 Pickup and orders still waiting to ship are outside that rate. We compare the recorded
                 shipment time with the deadline, even if the carrier collects the parcel later.</p>

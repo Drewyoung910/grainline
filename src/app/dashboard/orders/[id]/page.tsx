@@ -15,7 +15,6 @@ import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav, { CaseMessageHistoryStart } from "@/components/CaseMessageHistoryNav";
 import CaseUnderReview from "@/components/CaseUnderReview";
 import CaseParticipantActions from "@/components/CaseParticipantActions";
-import { OrderEmailNumber } from "@/components/OrderEmailNumber";
 import CopyReference from "@/components/CopyReference";
 import LocalDate from "@/components/LocalDate";
 import { ArrowLeft, Truck, Gift } from "@/components/icons";
@@ -380,10 +379,7 @@ export default async function BuyerOrderDetailPage({
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{orderNumber(order.id)}</span>
         </h1>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <OrderEmailNumber orderId={order.id} />
-          <CopyReference value={order.id} label="full order ID" />
-        </div>
+        <CopyReference value={order.id} label="full order ID" />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
             Placed <LocalDate date={order.createdAt} /> · {reportedWhilePending ? "Refund verification pending" : orderPaymentPresentationLabel(paymentState, conflict, externalRefund)}
@@ -784,7 +780,7 @@ export default async function BuyerOrderDetailPage({
                   </div>
                 ) : (
                   <details>
-                    <summary className="cursor-pointer text-neutral-700 underline-offset-4 hover:underline">
+                    <summary className="tool-toggle min-h-11 w-fit cursor-pointer font-medium text-neutral-700">
                       Edit your review
                     </summary>
                     <div className="mt-3">

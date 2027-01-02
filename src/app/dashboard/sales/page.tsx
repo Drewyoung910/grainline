@@ -1,7 +1,6 @@
 // src/app/dashboard/sales/page.tsx
 import { orderNumber } from "@/lib/orderNumber";
 import OrderIdLookup from "@/components/OrderIdLookup";
-import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
@@ -364,12 +363,11 @@ async function SalesContent({
 
       {(groupCounts?.ALL ?? groupTotal) > 0 && <OrderIdLookup pageNumbers={orders.map(row => row.id.slice(-8))} viewerId={me.id} sellerProfileId={seller.sellerProfileId} />}
       {csv && <SalesCsvButton tab={TAB_LABELS[group]} page={page} count={orders.length} canIncludeSubtotals={subtotalCsv !== null} downloadAction={downloadAction} />}
-      {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">{TAB_EMPTY[group]}</div>
       ) : (
         <>
-          <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
+          <ul className="space-y-4">
             {cards.map(({ o, orderTotal, currency, status, groupChanged, paymentState, refundAmountCents, showRefundAmount, refundHold, paymentLabel }, orderIndex) => {
               const myItems = o.items;
               const refundProcessing = paymentState === "REFUND_PROCESSING";
@@ -398,7 +396,6 @@ async function SalesContent({
                           className="scroll-mt-28 target:underline hover:underline"
                         >
                           Order <span className="text-neutral-500">#{orderNumber(o.id)}</span>
-                          <OrderEmailNumber orderId={o.id} inList />
                         </Link>
                         {refundHold ? (
                           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">On hold</span>

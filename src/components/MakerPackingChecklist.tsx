@@ -85,7 +85,7 @@ export default function MakerPackingChecklist({ shortOrderId, giftWrapping, hasG
             The checklist didn’t open. Allow pop-ups for Grainline to print or check off items here.
           </p>
           <details className="text-sm text-neutral-800">
-            <summary className="cursor-pointer py-2 font-medium">Use packing checklist here</summary>
+            <summary className="tool-toggle min-h-11 cursor-pointer py-2 font-medium">Use packing checklist here</summary>
             <p className="text-xs text-neutral-600">Checks are temporary and don’t update the order.</p>
             {giftWrapping && <p className="mt-2 font-medium">Gift wrapping requested</p>}
             {hasGiftNote && <p>Gift note: see the order</p>}

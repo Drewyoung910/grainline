@@ -114,7 +114,7 @@ export default async function ListingDeliveryHint({ sellerId, userId, listing, r
       {message}{" "}
       <Link className="underline" href={focusShipFrom ? `${settings}#ship-from` : settings}
         prefetch={false} target="_blank" rel="noopener noreferrer">
-        Review shipping and pickup (opens in a new tab)
+        Review shipping and pickup<span className="sr-only"> (opens in a new tab)</span>
       </Link>
     </p>
   );
