@@ -170,7 +170,7 @@ async function readSalesPage(
   // count before refunds, never a sum of the preview or a payout estimate.
   // Older orders can have a zero placeholder. Keep the plain file available.
   let subtotalCsv: string | null = null;
-  if (csv && orders.every(o => o.currency === "usd"
+  if (csv && orders.every(o => o.currency === DEFAULT_CURRENCY
     && Number.isSafeInteger(o.itemCount) && o.itemCount > 0
     && Number.isSafeInteger(o.itemsSubtotalCents) && o.itemsSubtotalCents > 0)) {
     const detail = [lines[0] + ",Order lines,Original item subtotal (USD before refunds)"];
