@@ -1,3 +1,4 @@
+import { orderNumber } from "@/lib/orderNumber";
 import LocalDate from "@/components/LocalDate";
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
@@ -53,7 +54,7 @@ export default async function AllOrdersPage({
             prefetch={false}
             className="font-medium underline underline-offset-4"
           >
-            View order #{id.slice(-8)}
+            View order #{orderNumber(id)}
           </Link>
         ) : (
           <p role="status">No order found. Check the full order ID and try again.</p>
@@ -184,7 +185,7 @@ export default async function AllOrdersPage({
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs text-neutral-500">
-                            #{order.id.slice(-8)}
+                            #{orderNumber(order.id)}
                           </span>
                           {order.reviewNeeded && (
                             <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">

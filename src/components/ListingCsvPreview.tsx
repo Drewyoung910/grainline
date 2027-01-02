@@ -72,9 +72,9 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
   return (
       <div className="space-y-3 pb-4">
         <p>Check a spreadsheet on this device. Nothing is uploaded, saved or published. Each listing still needs a photo you have permission to use.</p>
+        <a className="btn btn-secondary btn-sm" href={template} download="listings.csv">Download blank template</a>
         <p>
-          <a className="underline" href={template} download="listings.csv">Download blank template</a>
-          {" "}· Add a title, price in USD and listing type. Use IN_STOCK with a quantity or MADE_TO_ORDER without one.
+          Add a title, price in USD and listing type. Use “In Stock” with a quantity or “Made to Order” without one. IN_STOCK and MADE_TO_ORDER also work.
         </p>
         {onUseRowAction && <p>Use one row to fill only the title, price, description, materials and search description before you start editing.</p>}
         <label className="block">
@@ -108,7 +108,7 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
             {errors.length > 0 && (
               <label><input type="checkbox" checked={onlyErrors} onChange={e => { setOnlyErrors(e.currentTarget.checked); setStart(0); }} /> Only rows with errors</label>
             )}
-            <button className="underline" type="button" onClick={() => { clear(); picker.current?.focus(); }}>Clear preview</button>
+            <button className="btn btn-secondary btn-sm" type="button" onClick={() => { clear(); picker.current?.focus(); }}>Clear preview</button>
           </div>
         )}
         {visible.length > 0 && (
@@ -120,7 +120,7 @@ export default function ListingCsvPreview({ onUseRowAction }: { onUseRowAction?:
                 {row.errors.map(error => <p className="text-red-800" key={error}>Error · {error}</p>)}
                 {row.notes.map(note => <p key={note}><bdi>{note}</bdi></p>)}
                 {onUseRowAction && row.text && (
-                  <button type="button" className="mt-2 block underline" onClick={() => {
+                  <button type="button" className="btn btn-secondary btn-sm mt-2" onClick={() => {
                     if (sheet?.id === request.current && row.text) onUseRowAction(row.text, row.line);
                   }}>Use line {row.line}</button>
                 )}

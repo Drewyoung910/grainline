@@ -1,4 +1,5 @@
 // src/app/dashboard/orders/[id]/page.tsx
+import { orderNumber } from "@/lib/orderNumber";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
@@ -377,7 +378,7 @@ export default async function BuyerOrderDetailPage({
       </ListBackLink>
       <header className="space-y-1">
         <h1 className="font-display page-title">
-          Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
+          Order <span className="text-neutral-500">#{orderNumber(order.id)}</span>
         </h1>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <OrderEmailNumber orderId={order.id} />

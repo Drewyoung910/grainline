@@ -340,3 +340,32 @@ test("only an open CSV disclosure mounts the checker, including an opening befor
   assert.match(render(), /Loading CSV checker/);
   assert.match(renderToStaticMarkup(React.createElement(await load())), /Couldn’t load the CSV checker/);
 });
+
+test("listing type labels from the form and template validate the same row without importing stock", async () => {
+  const { previewListings } = await import("../src/lib/listingCsvPreview.ts");
+  const columns = "title,price_usd,listing_type,stock_quantity,ships_within_days,processing_min_days,processing_max_days";
+  const check = (type, extra, fill = true) => previewListings(data(columns + "\nDesk,123.45," + type + "," + extra), fill)[0];
+  for (const [canonical, label, good, bad] of [
+    ["IN_STOCK", "In Stock", "3,2,,", ["0,2,,", "3,2,4,7"]],
+    ["MADE_TO_ORDER", "Made to Order", ",,3,5", ["1,,3,5", ",2,3,5", ",,8,4"]],
+  ]) {
+    const expected = check(canonical, good);
+    assert.deepEqual(expected.errors, []);
+    assert.deepEqual(Object.keys(expected.text).sort(), ["description", "materials", "metaDescription", "price", "title"]);
+    for (const value of [label, "  " + label.toLowerCase() + " ", label.replaceAll(" ", "-")]) {
+      assert.deepEqual(check(value, good), expected);
+      assert.deepEqual(check(value, good, false), check(canonical, good, false));
+      for (const extra of bad) {
+        const invalid = check(value, extra);
+        assert.ok(invalid.errors.length);
+        assert.deepEqual(invalid.errors, check(canonical, extra).errors);
+        assert.equal(invalid.text, undefined);
+      }
+    }
+  }
+  for (const type of ["Stock", "Made", "Not in stock", "In stock soon", "Made to order?", "In--stock", "In/stock"]) {
+    const row = check(type, "2,1,,");
+    assert.ok(row.errors.length, type);
+    assert.equal(row.text, undefined);
+  }
+});

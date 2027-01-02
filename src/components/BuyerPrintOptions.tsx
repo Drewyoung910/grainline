@@ -135,7 +135,7 @@ export default function BuyerPrintOptions(receipt: Receipt) {
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => preview(true)}>Gift insert</button>
       </div>
       <p className="text-xs text-neutral-600">
-        Each preview opens in a new tab. The gift insert shows only the piece count and leaves room for a note.
+        Previews open in a new tab. Gift inserts leave room for a note and show no prices.
       </p>
       {blocked && <p role="alert" className="text-sm text-red-700">Allow pop-ups for Grainline and try again.</p>}
     </div>

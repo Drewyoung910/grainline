@@ -778,3 +778,61 @@ test("Sales preserves shipment and pickup history and keeps stable refund groups
     assert.equal((await view.button.downloadAction()).state, "ready");
   }
 });
+
+test("Sales CSV totals use original USD amounts and whole order line counts, including refunded orders", async () => {
+  const sample = orderRow().items[0];
+  const rows = [
+    orderRow({ id: "many_012", itemCount: 9, itemsSubtotalCents: 10701, shippingAmountCents: 500, taxAmountCents: 238,
+      items: Array.from({ length: 5 }, (_, i) => ({ ...sample, id: "line-" + i, quantity: 2, title: "=not a formula" })) }),
+    orderRow({ id: "refunded", sellerRefundAmountCents: 1200 }),
+    orderRow({ id: "partial", sellerRefundAmountCents: 211 }),
+    orderRow({ id: "cents", itemsSubtotalCents: 5, paidAt: null }),
+    orderRow({ id: "large", itemsSubtotalCents: 2147483647 }),
+  ];
+  const s = await salesExport(rows, { legacy: true });
+  assert.equal(s.button.canIncludeSubtotals, true);
+  const result = await s.button.downloadAction(true);
+  assert.deepEqual(result, { state: "ready", csv: [
+    "Order reference,Placed (UTC),Payment status,Order lines,Original item subtotal (USD before refunds)",
+    "#many_012,2026-12-01T12:00:00.000Z,Paid,9,107.01",
+    "#refunded,2026-12-01T12:00:00.000Z,Fully refunded,1,10.00",
+    "#partial,2026-12-01T12:00:00.000Z,Partially refunded,1,10.00",
+    "#cents,2026-12-01T12:00:00.000Z,Unpaid,1,0.05",
+    "#large,2026-12-01T12:00:00.000Z,Paid,1,21474836.47",
+    "",
+  ].join("\r\n") });
+  assert.doesNotMatch(result.csv, /Walnut|bo@|formula|Oak/);
+  const plain = await s.button.downloadAction();
+  assert.equal(plain.csv, result.csv.split("\r\n").map(row => row.split(",").slice(0, 3).join(",")).join("\r\n"));
+});
+
+test("Sales CSV never labels non-USD or missing values as dollars and retains the standard export", async () => {
+  for (const change of [
+    { currency: "eur" }, { currency: undefined }, { itemCount: -1 }, { itemCount: 1.1 },
+    { itemsSubtotalCents: 0 }, { itemCount: 0, items: [] },
+    { itemsSubtotalCents: -1 }, { itemsSubtotalCents: 10.5 },
+  ]) {
+    const s = await salesExport([orderRow(), orderRow({ id: "other", ...change })], { legacy: true });
+    assert.equal(s.button.canIncludeSubtotals, false);
+    assert.deepEqual(await s.button.downloadAction(true), { state: "changed" });
+    const result = await s.button.downloadAction();
+    assert.equal(result.state, "ready");
+    assert.equal(result.csv.split("\r\n")[0], "Order reference,Placed (UTC),Payment status");
+  }
+});
+
+test("Sales CSV subtotals require the original page, authorized maker and current amounts", async () => {
+  for (const change of [{ currency: "cad" }, { itemCount: 2 }, { itemsSubtotalCents: 1001 }]) {
+    const s = await salesExport([orderRow()]);
+    s.rows = [orderRow(change)];
+    assert.deepEqual(await s.button.downloadAction(true), { state: "changed" });
+  }
+  const s = await salesExport([orderRow()]);
+  s.shop = "another";
+  assert.deepEqual(await s.button.downloadAction(true), { state: "expired" });
+  assert.equal(s.calls.length, 1);
+  s.shop = "seller-1";
+  s.limited = true;
+  assert.deepEqual(await s.button.downloadAction(true), { state: "limited" });
+  assert.equal(s.calls.length, 1);
+});

@@ -96,6 +96,7 @@ test("a longer state cannot replace a saved address with its first two letters",
 
 const { renderOrderConfirmedBuyerEmail } = loadWithStubs("src/lib/email.ts", {
   "@/lib/money": money,
+  "@/lib/orderNumber": loadWithStubs("src/lib/orderNumber.ts"),
   "@/lib/orderTotals": orderTotals,
   "@/lib/sanitize": sanitize,
   "@/lib/emailBaseUrl": { EMAIL_APP_URL: "https://example.test" },

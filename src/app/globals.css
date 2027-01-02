@@ -1204,17 +1204,20 @@ html[data-sorting] * {
 }
 /* Batch three: accordions show a plus that turns into a close mark, and
    empty-state icons float gently. */
-.smooth-details summary {
+.smooth-details summary,
+summary.tool-toggle {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
   list-style: none;
 }
-.smooth-details summary::-webkit-details-marker {
+.smooth-details summary::-webkit-details-marker,
+summary.tool-toggle::-webkit-details-marker {
   display: none;
 }
-.smooth-details summary::after {
+.smooth-details summary::after,
+summary.tool-toggle::after {
   content: "+";
   content: "+" / "";
   display: inline-block;
@@ -1224,11 +1227,13 @@ html[data-sorting] * {
   line-height: 1;
   color: #57534e;
 }
-.smooth-details details[open] > summary::after {
+.smooth-details details[open] > summary::after,
+details[open] > summary.tool-toggle::after {
   transform: rotate(45deg);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .smooth-details summary::after {
+  .smooth-details summary::after,
+  summary.tool-toggle::after {
     transition: transform 0.42s var(--motion-ease-spring);
   }
   .float-gently {

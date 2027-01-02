@@ -140,6 +140,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, activeCase =
     },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: reconciliation }) },
+    "@/lib/orderNumber": await import("../src/lib/orderNumber.ts"),
     "@/lib/orderItemSnapshot": snapshot, "@/lib/orderTotals": totals,
     "@/lib/orderPaymentPresentation": payment, "@/lib/orderReceiptOfferState": receiptOffer,
     "@/lib/orderReviewHolds": await import("../src/lib/orderReviewHolds.ts"),
@@ -278,7 +279,7 @@ for (const kind of ["buyer", "seller"]) {
 test("maker packing preview limits order details to the short number and gift flags", async () => {
   const fixture = packingOrder({ id: "hidden-prefix-aB17xq94" });
   const { packing, print } = await detail("seller", fixture);
-  assert.deepEqual(packing, { shortOrderId: "aB17xq94", giftWrapping: false, hasGiftNote: true, items: [
+  assert.deepEqual(packing, { shortOrderId: "AB17XQ94", giftWrapping: false, hasGiftNote: true, items: [
     { title: "Tray <img>", quantity: 2, options: ["Finish: Oil", "Size: Large"] },
     { title: "Tray <img>", quantity: 1, options: [] },
   ] });
@@ -294,7 +295,7 @@ test("maker packing preview limits order details to the short number and gift fl
   assert.match(renderToStaticMarkup(React.createElement(Checklist, packing)), /Allow pop-ups/);
   assert.equal(tab.document.title, "Workshop packing checklist");
   assert.deepEqual(tab.text.slice(1, -2), [
-    "Packing checklist", "Order #aB17xq94", "Gift note: see the order", "Workshop copy only. Keep this sheet out of the package.",
+    "Packing checklist", "Order #AB17XQ94", "Gift note: see the order", "Workshop copy only. Keep this sheet out of the package.",
     "□", "Tray <img>", "Quantity 2", "Finish: Oil", "Size: Large",
     "□", "Tray <img>", "Quantity 1", "No option details shown.",
   ]);
@@ -348,7 +349,7 @@ test("maker packing keeps gift note reminders independent of wrapping and fees",
     const button = nodes(Checklist(packing)).find(node => node.type === "button");
     const [tab] = previewTabs([button]);
     assert.deepEqual(tab.text.slice(1, -2), [
-      "Packing checklist", "Order #bF25zx17",
+      "Packing checklist", "Order #BF25ZX17",
       ...(giftWrapping ? ["Gift wrapping requested"] : []),
       ...(hasGiftNote ? ["Gift note: see the order"] : []),
       "Workshop copy only. Keep this sheet out of the package.",
@@ -722,11 +723,11 @@ test("order details match email references without changing the receipt or the w
     const buyer = await detail("buyer", fixture);
     const maker = await detail("seller", fixture);
     for (const page of [buyer, maker]) {
-      assert.ok(page.html.includes("#" + id.slice(-8)));
-      assert.match(page.html, /Email number #17XQ94/);
+      assert.ok(page.html.includes("#" + id.slice(-8).toUpperCase()));
+      assert.match(page.html, /<details[^>]*><summary[^>]*>Matching an older email[?]<\/summary><p>Older emails used #17XQ94/);
     }
     assert.equal(buyer.print.reference, id);
-    assert.equal(maker.packing.shortOrderId, id.slice(-8));
+    assert.equal(maker.packing.shortOrderId, id.slice(-8).toUpperCase());
   }
 });
 

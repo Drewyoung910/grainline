@@ -78,7 +78,7 @@ export default function MakerPackingChecklist({ shortOrderId, giftWrapping, hasG
   return (
     <div className="space-y-2 border-t border-neutral-100 px-4 py-3 print:hidden">
       <button type="button" className="btn btn-secondary btn-sm" onClick={preview}>Preview packing checklist</button>
-      <p className="text-xs text-neutral-600">Opens in a new tab. For your workshop only.</p>
+      <p className="text-xs text-neutral-600">For your workshop only. Previews open in a new tab.</p>
       {refused === "workshop" && (
         <>
           <p role="alert" className="text-sm text-neutral-700">
@@ -112,7 +112,7 @@ export default function MakerPackingChecklist({ shortOrderId, giftWrapping, hasG
           <button type="button" className="btn btn-secondary btn-sm"
             onClick={() => setBlocked(openGiftInsert(pieces) ? null : { items, preview: "gift" })}>Preview gift insert</button>
           <p className="text-xs text-neutral-600">
-            Opens in a new tab. For the package. Shows only the piece count and leaves space for a handwritten note.
+            For the package. Includes the piece count and space for your note, without prices.
           </p>
           {refused === "gift" && (
             <p role="alert" className="text-sm text-neutral-700">

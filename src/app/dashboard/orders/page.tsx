@@ -1,4 +1,5 @@
 // src/app/dashboard/orders/page.tsx
+import { orderNumber } from "@/lib/orderNumber";
 import OrderIdLookup from "@/components/OrderIdLookup";
 import { OrderEmailHint, OrderEmailNumber } from "@/components/OrderEmailNumber";
 import Link from "next/link";
@@ -119,7 +120,7 @@ async function OrdersContent() {
                         href={`/dashboard/orders/${o.id}`}
                         className="scroll-mt-28 target:underline hover:underline"
                       >
-                        Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
+                        Order <span className="text-neutral-500">#{orderNumber(o.id)}</span>
                         <OrderEmailNumber orderId={o.id} inList />
                       </Link>
                     </div>

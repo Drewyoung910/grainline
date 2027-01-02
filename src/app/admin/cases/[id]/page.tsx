@@ -1,4 +1,5 @@
 // src/app/admin/cases/[id]/page.tsx
+import { orderNumber } from "@/lib/orderNumber";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { staffReviewNavigation, type StaffReviewParams } from "@/lib/staffReviewNavigation";
@@ -218,7 +219,7 @@ export default async function AdminCaseDetailPage({
                   href={orderHref}
                   className="font-mono font-medium text-[#2C1F1A] hover:underline"
                 >
-                  #{caseRecord.order.id.slice(-8)}
+                  #{orderNumber(caseRecord.order.id)}
                 </Link>
               }
             />

@@ -11,7 +11,8 @@ type Props = {
   tab: string;
   page: number;
   count: number;
-  downloadAction: () => Promise<SalesCsvResult>;
+  canIncludeSubtotals: boolean;
+  downloadAction: (includeSubtotals: boolean) => Promise<SalesCsvResult>;
 };
 
 const messages = {
@@ -26,10 +27,11 @@ const messages = {
 export default function SalesCsvButton(props: Props) {
   const { isLoaded, sessionId } = useAuth();
   if (!isLoaded || !sessionId) return null;
-  return <Download key={JSON.stringify([sessionId, props.tab, props.page, props.count])} {...props} />;
+  return <Download key={JSON.stringify([sessionId, props.tab, props.page, props.count, props.canIncludeSubtotals])} {...props} />;
 }
 
-function Download({ tab, page, count, downloadAction }: Props) {
+function Download({ tab, page, count, canIncludeSubtotals, downloadAction }: Props) {
+  const [includeSubtotals, setIncludeSubtotals] = useState(false);
   const [feedback, setFeedback] = useState<{ action: Props["downloadAction"]; status: keyof typeof messages } | null>(null);
   const status = feedback?.action === downloadAction ? feedback.status : null;
   const pending = useRef<object | null>(null);
@@ -55,7 +57,7 @@ function Download({ tab, page, count, downloadAction }: Props) {
     const location = window.location.href;
     setFeedback({ action: downloadAction, status: "pending" });
     try {
-      const result = await downloadAction();
+      const result = await downloadAction(includeSubtotals);
       if (pending.current !== request) return;
       if (window.location.href !== location) {
         setFeedback(null);
@@ -63,7 +65,7 @@ function Download({ tab, page, count, downloadAction }: Props) {
       }
       if (result.state === "ready") {
         const link = document.createElement("a");
-        link.download = `grainline-sales-page-${page}.csv`;
+        link.download = `grainline-sales-page-${page}${includeSubtotals ? "-subtotals" : ""}.csv`;
         const file = new Blob(["\uFEFF", result.csv], { type: "text/csv;charset=utf-8" });
         const url = URL.createObjectURL(file);
         try {
@@ -86,6 +88,20 @@ function Download({ tab, page, count, downloadAction }: Props) {
       <div className="text-neutral-600">
         <p className="font-medium text-neutral-900">{tab} · Page {page} · {count} {count === 1 ? "order" : "orders"}</p>
         <p id="sales-csv-scope">Order IDs, dates (UTC) and payment status. Finding an order by ID doesn’t change this list.</p>
+        {canIncludeSubtotals && (
+          <div>
+            <label className="flex min-h-11 items-center gap-2 font-medium">
+              <input type="checkbox" checked={includeSubtotals} className="size-5 shrink-0"
+                disabled={status === "pending"} aria-describedby="sales-csv-subtotals"
+                onChange={e => { setIncludeSubtotals(e.target.checked); setFeedback(null); }} />
+              Include line counts and original item subtotals (USD)
+            </label>
+            <p id="sales-csv-subtotals">
+              Subtotals are before refunds and exclude shipping, tax and gift wrap.
+              They don’t show your payout.
+            </p>
+          </div>
+        )}
         <p role="status">{status && messages[status]}</p>
       </div>
       <button type="button" className="btn btn-secondary min-h-11" aria-describedby="sales-csv-scope"

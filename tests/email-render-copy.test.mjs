@@ -98,6 +98,24 @@ describe("order confirmation address and pickup", () => {
   };
   const items = [{ title: "Bench", quantity: 1, priceCents: 48000 }];
 
+  it("uses the same eight characters for buyer and maker while leaving full links intact", () => {
+    const common = {
+      order: { ...order, id: "full-aB17xq94", processingDeadline: new Date("2026-12-01T12:00:00Z") },
+      seller: { displayName: "Shop", email: "maker@example.test" },
+      buyer: { name: "Bea", email: "buyer@example.test" },
+      items, isPickup: false,
+    };
+    const buyer = email.renderOrderConfirmedBuyerEmail(common);
+    const maker = email.renderOrderConfirmedSellerEmail(common);
+    for (const message of [buyer, maker]) {
+      assert.match(message.subject, /Order #AB17XQ94/);
+      assert.match(message.html, /#AB17XQ94/);
+      assert.doesNotMatch(message.subject, /#17XQ94|full-/);
+    }
+    assert.ok(buyer.html.includes("/dashboard/orders/full-aB17xq94"));
+    assert.ok(maker.html.includes("/dashboard/sales/full-aB17xq94"));
+  });
+
   it("shows the recipient and apartment, with no comma before the ZIP", () => {
     const { html } = email.renderOrderConfirmedBuyerEmail({
       order,
