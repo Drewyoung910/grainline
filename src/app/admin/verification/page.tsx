@@ -448,11 +448,55 @@ async function rejectGuildMember(_prevState: unknown, formData: FormData): Promi
   return { ok: true };
 }
 
+function confirmedRevocationTarget(formData: FormData, level: "Member" | "Master") {
+  const targets = formData.getAll("sellerProfileId");
+  const confirmations = formData.getAll("confirmRevocation");
+  const id = targets[0];
+  if (targets.length !== 1 || typeof id !== "string" || !id.trim()) return null;
+  if (confirmations.length !== 1 || confirmations[0] !== `${level}:${id}`) return null;
+  return id;
+}
+
+function GuildRevocationFields({
+  seller,
+  level,
+}: {
+  seller: { id: string; displayName: string };
+  level: "Member" | "Master";
+}) {
+  return (
+    <div className="max-w-xs space-y-2">
+      <input type="hidden" name="sellerProfileId" value={seller.id} />
+      <label className="flex min-h-11 cursor-pointer items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          name="confirmRevocation"
+          value={`${level}:${seller.id}`}
+          required
+          autoComplete="off"
+          className="mt-0.5 size-4 shrink-0"
+        />
+        <span className="[overflow-wrap:anywhere]">
+          {level === "Master" ? (
+            <>Change <bdi>{seller.displayName}</bdi> from Guild Master to Guild Member.</>
+          ) : (
+            <>Remove the Guild Member badge from <bdi>{seller.displayName}</bdi>.</>
+          )}{" "}
+          The maker may receive an email.
+        </span>
+      </label>
+      <SubmitButton pendingLabel="Revoking..." className="btn btn-danger btn-sm disabled:cursor-not-allowed">
+        Revoke Guild {level}
+      </SubmitButton>
+    </div>
+  );
+}
+
 async function revokeMember(_prevState: unknown, formData: FormData): Promise<ActionState> {
   "use server";
   const me = await requireStaff();
-  const sellerProfileId = String(formData.get("sellerProfileId") ?? "");
-  if (!sellerProfileId) return { ok: false, error: "Seller profile is missing. Refresh and try again." };
+  const sellerProfileId = confirmedRevocationTarget(formData, "Member");
+  if (!sellerProfileId) return { ok: false, error: "Confirm this badge change for the selected maker." };
 
   const revocation = await applySellerGuildStaffTransition(getOrderStaffReadClient(), {
     actorId: me.id,
@@ -654,8 +698,8 @@ async function rejectGuildMaster(_prevState: unknown, formData: FormData): Promi
 async function revokeMaster(_prevState: unknown, formData: FormData): Promise<ActionState> {
   "use server";
   const me = await requireStaff();
-  const sellerProfileId = String(formData.get("sellerProfileId") ?? "");
-  if (!sellerProfileId) return { ok: false, error: "Seller profile is missing. Refresh and try again." };
+  const sellerProfileId = confirmedRevocationTarget(formData, "Master");
+  if (!sellerProfileId) return { ok: false, error: "Confirm this badge change for the selected maker." };
 
   const revocation = await applySellerGuildStaffTransition(getOrderStaffReadClient(), {
     actorId: me.id,
@@ -1222,13 +1266,7 @@ export default async function AdminVerificationPage({
                     />
                   )}
                   <ActionForm action={revokeMember}>
-                    <input type="hidden" name="sellerProfileId" value={s.id} />
-                    <SubmitButton
-                      pendingLabel="Revoking..."
-                      className="btn btn-danger btn-sm disabled:cursor-not-allowed"
-                    >
-                      Revoke Badge
-                    </SubmitButton>
+                    <GuildRevocationFields seller={s} level="Member" />
                   </ActionForm>
                 </div>
               </div>
@@ -1271,13 +1309,7 @@ export default async function AdminVerificationPage({
                     />
                   )}
                   <ActionForm action={revokeMaster}>
-                    <input type="hidden" name="sellerProfileId" value={s.id} />
-                    <SubmitButton
-                      pendingLabel="Revoking..."
-                      className="btn btn-danger btn-sm disabled:cursor-not-allowed"
-                    >
-                      Revoke Guild Master
-                    </SubmitButton>
+                    <GuildRevocationFields seller={s} level="Master" />
                   </ActionForm>
                 </div>
               </div>
