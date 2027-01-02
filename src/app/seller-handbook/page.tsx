@@ -335,8 +335,10 @@ export default function SellerHandbookPage() {
             <li>$250+ in completed sales (lifetime).</li>
             <li>30+ day account age.</li>
             <li>No open cases over 60 days old.</li>
-            <li>Complete shop profile (avatar, banner, bio, return + shipping policies).</li>
           </ul>
+          <p>
+            Add a photo, a bio and a shop policy before you apply. Staff look at your shop as part of the review.
+          </p>
           <p>
             Apply from <Link href="/dashboard/verification">/dashboard/verification</Link>. Staff reviews each
             application; approvals typically take 2–5 business days.

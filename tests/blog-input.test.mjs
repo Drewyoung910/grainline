@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-const { extractBlogVideoEmbed, normalizeBlogVideoUrlString } = await import("../src/lib/blogVideo.ts");
+const { blogVideoEmbedSource, extractBlogVideoEmbed, normalizeBlogVideoUrlString } = await import("../src/lib/blogVideo.ts");
 
 describe("blog video input", () => {
   it("normalizes YouTube watch URLs and strips tracking parameters", () => {
@@ -28,6 +28,22 @@ describe("blog video input", () => {
       () => normalizeBlogVideoUrlString("https://www.youtube.com/playlist?list=PL123"),
       /valid YouTube or Vimeo video URL/,
     );
+  });
+
+  it("keeps the key an unlisted Vimeo video needs to play", () => {
+    for (const url of ["https://vimeo.com/123456789/abcdef1234?share=copy", "https://player.vimeo.com/video/123456789?h=abcdef1234&badge=0"]) {
+      const saved = normalizeBlogVideoUrlString(url);
+      assert.equal(saved, "https://vimeo.com/123456789/abcdef1234");
+      assert.equal(blogVideoEmbedSource(extractBlogVideoEmbed(saved)), "https://player.vimeo.com/video/123456789?h=abcdef1234");
+    }
+    for (const url of ["https://vimeo.com/123456789/review", "https://vimeo.com/123456789/abcdef1234/more", "https://vimeo.com/abcdef1234/123456789"]) {
+      assert.throws(() => normalizeBlogVideoUrlString(url), /valid YouTube or Vimeo/);
+    }
+  });
+
+  it("accepts a YouTube live link as the same video", () => {
+    assert.equal(normalizeBlogVideoUrlString("https://www.youtube.com/live/dQw4w9WgXcQ?si=x"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    assert.throws(() => normalizeBlogVideoUrlString("https://www.youtube.com/channel/dQw4w9WgXcQ"), /valid YouTube or Vimeo/);
   });
 
   it("allows only canonical Vimeo video URLs", () => {

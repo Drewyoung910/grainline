@@ -111,10 +111,13 @@ export default async function WhySellOnGrainlinePage() {
                     <div className="font-display font-semibold text-neutral-900">Faire</div>
                     <div className="text-xs text-stone-500 mt-0.5">Wholesale</div>
                   </td>
-                  <td className="p-4 text-neutral-700">15% on marketplace orders</td>
+                  <td className="p-4">
+                    <div className="text-neutral-700">15% + applicable processing fees</div>
+                    <div className="text-xs text-stone-500 mt-0.5">Plus $10 on a new customer&apos;s first order</div>
+                  </td>
                   <td className="p-4 text-neutral-700">None</td>
                   <td className="p-4 text-neutral-700">None</td>
-                  <td className="p-4 text-neutral-700">Free shipping required</td>
+                  <td className="p-4 text-neutral-700">See Faire&apos;s terms</td>
                 </tr>
                 <tr>
                   <td className="p-4">

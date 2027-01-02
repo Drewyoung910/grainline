@@ -1,7 +1,9 @@
 const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const VIMEO_ID_RE = /^\d+$/;
+// Unlisted Vimeo videos only play with this key from their share link.
+const VIMEO_KEY_RE = /^[0-9a-f]{6,40}$/i;
 const YOUTUBE_ALLOWED_QUERY = new Set(["t", "start", "end"]);
-type BlogVideoEmbed = { type: "youtube" | "vimeo"; id: string; startSeconds?: number; endSeconds?: number };
+type BlogVideoEmbed = { type: "youtube" | "vimeo"; id: string; key?: string; startSeconds?: number; endSeconds?: number };
 
 export function normalizeBlogVideoUrlString(value: string): string {
   let parsed: URL;
@@ -30,7 +32,9 @@ export function extractBlogVideoEmbed(url: string): BlogVideoEmbed | null {
 }
 
 export function blogVideoEmbedSource(video: BlogVideoEmbed): string {
-  if (video.type === "vimeo") return `https://player.vimeo.com/video/${video.id}`;
+  if (video.type === "vimeo") {
+    return `https://player.vimeo.com/video/${video.id}${video.key ? `?h=${video.key}` : ""}`;
+  }
   const source = new URL(`https://www.youtube-nocookie.com/embed/${video.id}`);
   if (video.startSeconds !== undefined && video.startSeconds > 0) source.searchParams.set("start", String(video.startSeconds));
   if (video.endSeconds !== undefined) source.searchParams.set("end", String(video.endSeconds));
@@ -74,7 +78,7 @@ function normalizeYouTubeUrl(parsed: URL): string | null {
 function normalizeVimeoUrl(parsed: URL): string | null {
   const embed = extractVimeoEmbed(parsed);
   if (!embed) return null;
-  return `https://vimeo.com/${embed.id}`;
+  return `https://vimeo.com/${embed.id}${embed.key ? `/${embed.key}` : ""}`;
 }
 
 function extractYouTubeEmbed(parsed: URL): (BlogVideoEmbed & { type: "youtube" }) | null {
@@ -85,8 +89,8 @@ function extractYouTubeEmbed(parsed: URL): (BlogVideoEmbed & { type: "youtube" }
   if (host === "youtube.com" || host === "m.youtube.com") {
     if (parsed.pathname === "/watch") {
       id = parsed.searchParams.get("v");
-    } else if (parsed.pathname.startsWith("/embed/") || parsed.pathname.startsWith("/shorts/")) {
-      id = firstPathSegmentAfterPrefix(parsed.pathname, parsed.pathname.startsWith("/embed/") ? "/embed/" : "/shorts/");
+    } else if (/^\/(?:embed|shorts|live)\//.test(parsed.pathname)) {
+      id = firstPathSegmentAfterPrefix(parsed.pathname, parsed.pathname.slice(0, parsed.pathname.indexOf("/", 1) + 1));
     }
   } else if (host === "youtube-nocookie.com") {
     if (parsed.pathname.startsWith("/embed/")) {
@@ -108,19 +112,23 @@ function extractYouTubeEmbed(parsed: URL): (BlogVideoEmbed & { type: "youtube" }
   };
 }
 
-function extractVimeoEmbed(parsed: URL): { type: "vimeo"; id: string } | null {
+function extractVimeoEmbed(parsed: URL): { type: "vimeo"; id: string; key?: string } | null {
   const host = normalizedHost(parsed);
   if (parsed.protocol !== "https:") return null;
 
   let id: string | null = null;
+  let key = parsed.searchParams.get("h");
   if (host === "vimeo.com") {
-    id = firstPathSegmentAfterPrefix(parsed.pathname, "/");
+    const [videoId, pathKey, ...rest] = parsed.pathname.slice(1).replace(/\/+$/, "").split("/");
+    if (rest.length > 0 || (pathKey !== undefined && !VIMEO_KEY_RE.test(pathKey))) return null;
+    id = videoId;
+    key = pathKey ?? key;
   } else if (host === "player.vimeo.com" && parsed.pathname.startsWith("/video/")) {
     id = firstPathSegmentAfterPrefix(parsed.pathname, "/video/");
   }
 
   if (!id || !VIMEO_ID_RE.test(id)) return null;
-  return { type: "vimeo", id };
+  return { type: "vimeo", id, ...(key && VIMEO_KEY_RE.test(key) ? { key } : {}) };
 }
 
 function normalizedHost(parsed: URL) {
