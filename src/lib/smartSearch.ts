@@ -109,6 +109,22 @@ function priceRangeIn(term: string) {
   return min && max && min <= max ? { min, max, keywords } : null;
 }
 
+// Browse minimums are inclusive. Apply a strict lower bound at the next
+// cent only for an explicit, terminal USD item price after product words.
+const MINIMUM_PRICE = new RegExp(" (over|above|more than|at least) " + DOLLARS + "$", "i");
+function minimumPriceIn(term: string) {
+  const match = MINIMUM_PRICE.exec(term);
+  if (!match || OTHER_COSTS.test(term)) return null;
+  const keywords = term.slice(0, match.index).replace(/\s+/g, " ").trim();
+  if (!/^\p{L}+(?:[ '-]\p{L}+)*$/u.test(keywords)
+    || /\b(?:under|below|less|more|over|above|from|between|up to|avoid|orders?|save|saving|savings|discounts?|deposits?|installments?|per|off|payments?|down)\b/i.test(keywords)) return null;
+  const cents = parseMoneyInputToCents(match[2].replace(/,/g, ""), { maxCents: MAX_LISTING_PRICE_CENTS });
+  if (!cents) return null;
+  const inclusive = match[1].toLowerCase() === "at least";
+  const min = inclusive ? cents : cents + 1;
+  return min <= MAX_LISTING_PRICE_CENTS ? { min, cents, inclusive, keywords } : null;
+}
+
 // Normalize the same explicit suffix before checking alternatives and parsing the amount.
 function ceilingWording(term: string) {
   const words = term.replace(CEILING_SUFFIX, "$1");
@@ -221,6 +237,7 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
   }
 
   const budget = range ? null : budgetIn(keywords);
+  const floor = range || budget || ambiguous ? null : minimumPriceIn(keywords);
   if (ambiguous && !range && !budget?.certain) return null;
   if (range) {
     params.set("min", (range.min / 100).toFixed(2).replace(/\.00$/, ""));
@@ -229,6 +246,12 @@ export function parseSmartSearch(raw: string, { allowFilterOnly = false } = {}):
     chips.push(label(range.min) + "–" + label(range.max));
     explicitFilter = true;
     remaining = range.keywords;
+  } else if (floor) {
+    params.set("min", (floor.min / 100).toFixed(2).replace(/\.00$/, ""));
+    const label = formatCurrencyCents(floor.cents, DEFAULT_CURRENCY).replace(/\.00$/, "");
+    chips.push((floor.inclusive ? "At least " : "Over ") + label);
+    explicitFilter = true;
+    remaining = floor.keywords;
   } else if (budget) {
     params.set("max", (budget.cents / 100).toFixed(2).replace(/\.00$/, ""));
     chips.push(`Up to ${formatCurrencyCents(budget.cents, DEFAULT_CURRENCY).replace(/\.00$/, "")}`);

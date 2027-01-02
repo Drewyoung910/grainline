@@ -233,11 +233,22 @@ async function CommissionPageContent({
 
       {requests.length === 0 ? (
         <div className="card-section p-12 text-center">
-          <p className="text-lg font-medium text-neutral-700 mb-2">No commission requests yet</p>
-          <p className="text-sm text-neutral-500 mb-6">
-            Be the first to post a custom piece request. Describe what you&apos;re looking for
-            and makers will reach out directly.
-          </p>
+          {requestFilter.category !== null || requestFilter.near !== null ? (
+            <>
+              <p className="mb-2 text-lg font-medium text-neutral-700">No requests match your filters</p>
+              <p className="mb-6">
+                <Link href="/commission" className="font-medium underline underline-offset-4">View all requests</Link>
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-lg font-medium text-neutral-700 mb-2">No commission requests yet</p>
+              <p className="text-sm text-neutral-500 mb-6">
+                Be the first to post a custom piece request. Describe what you&apos;re looking for
+                and makers will reach out directly.
+              </p>
+            </>
+          )}
           <CommissionPostButton canPostLocal={canPostLocal} className="group inline-flex items-center gap-1 btn btn-primary">
             Post a Request
             <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />

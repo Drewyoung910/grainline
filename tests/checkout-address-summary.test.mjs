@@ -54,13 +54,16 @@ test("choosing rates is neutral and pickup never presents a shipping destination
 for (const keys of [["address", "shipping", "payment"], ["review", "address", "shipping", "payment"]]) {
   test(`${keys.length}-step progress keeps one active step and only revisits allowed steps`, () => {
     const Steps = loadWithStubs("src/components/CheckoutSteps.tsx").default;
+    const StaticSteps = loadWithStubs("src/components/CheckoutSteps.tsx", {
+      react: { useRef: current => ({ current }), useLayoutEffect() {}, useEffect() {} },
+    }).default;
     const visits = [];
     const props = {
       current: "shipping", steps: keys.map(key => ({ key, label: key })),
       canRevisit: key => key === "address", onRevisit: key => visits.push(key),
     };
-    const tree = Steps(props);
-    const html = renderToStaticMarkup(tree);
+    const tree = StaticSteps(props);
+    const html = renderToStaticMarkup(createElement(Steps, props));
     assert.equal(html.match(/aria-current="step"/g)?.length, 1);
     assert.equal(html.match(/<button/g)?.length, 1);
     assert.match(html, /motion-reduce:transition-none/);
@@ -74,3 +77,60 @@ for (const keys of [["address", "shipping", "payment"], ["review", "address", "s
     assert.deepEqual(visits, ["address"]);
   });
 }
+
+test("step changes recover lost checkout focus without taking it on mount or from another control", t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const owner = {}, outside = {};
+  const body = { closest: () => null };
+  const button = { closest: () => owner };
+  const other = { closest: () => outside };
+  const doc = globalThis.document = Object.assign(new EventTarget(), {
+    body, activeElement: body, hidden: false, hasFocus: () => true,
+  });
+  const focus = el => { doc.activeElement = el; doc.dispatchEvent(new Event("focusin")); };
+  const refs = [], cleanup = [], calls = [];
+  let cursor, effects;
+  const schedule = (fn, deps) => {
+    const n = cursor++;
+    if (!refs[n] || deps.some((value, i) => value !== refs[n][i])) {
+      refs[n] = deps;
+      effects.push(() => { cleanup[n]?.(); cleanup[n] = fn(); });
+    }
+  };
+  const Steps = loadWithStubs("src/components/CheckoutSteps.tsx", {
+    react: { useRef: current => refs[cursor++] ??= { current }, useLayoutEffect: schedule, useEffect: schedule },
+  }).default;
+  const steps = ["review", "address", "shipping", "payment"].map(key => ({ key, label: key }));
+  function render(current) {
+    cursor = 0;
+    effects = [];
+    const tree = Steps({ current, steps });
+    const row = tree.props.children.props.children.flat().find(entry => entry.props["aria-current"] === "step");
+    const ref = row.props.ref;
+    if (ref) ref.current = {
+      closest: () => owner,
+      focus: options => calls.push([row.key, options.preventScroll]),
+    };
+    for (const effect of effects) effect();
+  }
+  render("review");
+  render("address");
+  assert.deepEqual(calls, [], "no focus on initial load or passive recovery");
+  focus(button);
+  doc.activeElement = body;
+  render("shipping");
+  render("shipping");
+  assert.deepEqual(calls, [["shipping", true]]);
+  focus(button);
+  render("address");
+  focus(other);
+  doc.activeElement = body;
+  render("shipping");
+  focus(button);
+  doc.hidden = true;
+  doc.activeElement = body;
+  render("payment");
+  assert.deepEqual(calls, [["shipping", true]]);
+  for (const stop of cleanup) stop?.();
+});

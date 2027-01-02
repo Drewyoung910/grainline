@@ -114,7 +114,6 @@ function StarsInline({ value }: { value: number }) {
 type ListingRow = ListingPublicCatalogItem;
 type ListingWithIncludes = ListingRow & { seller: SellerPublicListingCard };
 
-// Prefer exact spacing. Keep a typed singular even when only the plural is displayed.
 async function shopNamed(viewerId: string | null, q: string, normalized: string) {
   if (!q || !sellerNameSuggestionInputSupported(q, normalized)) return null;
   const shops = await sellerPublicNameSuggestions(viewerId, q, normalized, true, 10).catch((error) => {
@@ -125,6 +124,7 @@ async function shopNamed(viewerId: string | null, q: string, normalized: string)
   return exact.length === 1 ? { id: exact[0].id, name: exact[0].displayName } : null;
 }
 
+// Prefer exact spacing. Keep a typed singular even when only the plural is displayed.
 function spacedTitlePhrase(q: string, rows: readonly ListingRow[]) {
   if (!/^[a-z]{6,32}$/i.test(q)) return null;
   const joined = q.toLowerCase();
@@ -343,7 +343,7 @@ async function BrowseContent({
   const boundedMinCents = minCents ?? undefined;
   const boundedMaxCents = maxCents ?? undefined;
 
-  const catalogText = q ? catalogSearchText(q) : "";
+  let catalogText = q ? catalogSearchText(q) : "";
   // Partial tag matches use cached popular tags instead of per-request unnest.
   let matchingTags: string[] = [];
   if (q) {
@@ -353,6 +353,21 @@ async function BrowseContent({
       matchingTags = popularTags
         .filter(isPublicCatalogTagCandidate)
         .filter((tag) => lowerWords.some((word) => tag.toLowerCase().includes(word)));
+    }
+  }
+
+  // The reader uses substrings for titles but whole words for tags. Keep
+  // "bowls" eligible even if it is only a tag outside the popular list.
+  if (catalogText !== q) {
+    const sent = new Set(catalogText.toLowerCase().split(/\s+/u).slice(0, 6));
+    const included = matchingTags.slice(0, TAG_HINT_LIMIT);
+    const exact = [...new Set(q.toLowerCase().split(/\s+/u).slice(0, 6))]
+      .filter(word => /^[a-z0-9-]{1,24}$/.test(word) && !sent.has(word))
+      .filter(word => !included.includes(word));
+    // When full, use the original query without displacing another match.
+    if (exact.length > 0) {
+      if (included.length + exact.length <= TAG_HINT_LIMIT) matchingTags.push(...exact);
+      else catalogText = q;
     }
   }
 
@@ -425,6 +440,20 @@ async function BrowseContent({
     );
   }
   const listings = await hydrateSellerCards(meDbId, [...catalogPage.listings]);
+  // The reader scores the expanded query. When "bowls" becomes "bowl",
+  // keep the first visible exact title ahead of the inferred title on this
+  // page. Preserve every other card's relative order and explicit sorts.
+  if (sort === "relevant" && catalogText !== q) {
+    const typedTitle = q.toLowerCase();
+    const inferredTitle = catalogText.toLowerCase();
+    const typed = listings.findIndex(row => row.title.toLowerCase() === typedTitle);
+    if (typed > 0) {
+      const inferred = listings.findIndex(row => row.title.toLowerCase() === inferredTitle);
+      if (inferred >= 0 && inferred < typed) {
+        listings.splice(inferred, 0, ...listings.splice(typed, 1));
+      }
+    }
+  }
 
   const visiblePopularTags = popularTags.filter(isPublicCatalogTagCandidate).slice(0, 12);
 

@@ -324,7 +324,10 @@ async function updateSellerProfile(displayed: DisplayedShop, _prevState: unknown
   revalidatePath("/");
 
   if (duplicateDisplayName) {
-    redirect("/dashboard/profile?warning=duplicate-name");
+    return {
+      ok: true,
+      successNotice: "Profile saved. Another maker uses the same display name. Consider adding your location or specialty to stand out.",
+    };
   }
   return { ok: true };
 }
@@ -426,13 +429,6 @@ export default async function ProfilePage({
 
   return (
     <main className="mx-auto max-w-3xl space-y-8 px-4 py-8 sm:px-8">
-      {sp.warning === "duplicate-name" && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          Another maker already uses this display name. Consider adding your location
-          or specialty to stand out (e.g. &quot;Oak &amp; Iron Woodworks, Austin&quot;).
-        </div>
-      )}
-
       {sp.warning === "invalid-url" && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           {SELLER_PROFILE_URL_ERROR}

@@ -381,3 +381,43 @@ for (const [text, expected] of [
     }
   });
 }
+
+test("an explicit minimum item price uses the requested cent boundary", () => {
+  for (const [text, min, label, type] of [
+    ["walnut desk over $500", "500.01", "Over $500"],
+    ["walnut desk at least $500", "500", "At least $500"],
+    ["walnut desk above $1,249.99 in stock", "1250", "Over $1,249.99", "IN_STOCK"],
+    ["walnut desk made to order more than $0.99", "1", "Over $0.99", "MADE_TO_ORDER"],
+    ["walnut desk at least $100,000", "100000", "At least $100,000"],
+  ]) {
+    const choice = parseSmartSearch(text);
+    assert.equal(choice?.explicitFilter, true, text);
+    assert.ok(choice.chips.includes(label), text);
+    for (const href of [choice.enterHref, choice.href]) {
+      const params = new URL(href, "https://example.test").searchParams;
+      assert.equal(params.get("q"), "walnut desk", text);
+      assert.equal(params.get("min"), min, text);
+      assert.equal(params.has("max"), false, text);
+      assert.equal(params.get("type"), type ?? null, text);
+      if (href === choice.enterHref) assert.equal(params.has("category"), false);
+    }
+  }
+});
+
+test("do not add a lower bound for a ceiling, conflicting request, or other cost", () => {
+  for (const text of [
+    "desk no more than $500", "desk not over $500", "desk over $500 or less",
+    "desk shipping over $500", "desk total above $500", "desk tax over $500",
+    "desk over 20 inches", "desk over $500 USD per month", "desk above $500 CAD",
+    "desk over $50-$500", "desk between $40 and over $500", "desk under 800 over $500",
+    "desk over $0", "desk over $100000", "desk over $1 000", "desk over $100.001",
+    "desk over $500k", "desk over $1,00", "desk save over $500", "desk for orders over $500",
+  ]) {
+    const choice = parseSmartSearch(text);
+    if (!choice) continue;
+    for (const href of [choice.enterHref, choice.href]) {
+      assert.equal(new URL(href, "https://example.test").searchParams.has("min"), false, text);
+    }
+  }
+  assert.equal(parseSmartSearch("desk no more than $500")?.enterHref, "/browse?max=500&q=desk");
+});

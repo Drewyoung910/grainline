@@ -253,6 +253,8 @@ export default function ThreadMessages({
   const lastCursorRef = React.useRef<ClientMessageCursor | null>(
     cursorForMessage(initial?.[initial.length - 1]),
   );
+  const [arrivals, setArrivals] = React.useState(0);
+  const lastArrivalRef = React.useRef<ClientMessageCursor | null>(null);
   const atBottomRef = React.useRef(true);
   const openedThreadRef = React.useRef(convoId);
   const listRef = React.useRef<HTMLUListElement>(null);
@@ -329,14 +331,22 @@ export default function ThreadMessages({
   }, [convoId, viewerId]);
 
   const queueLiveInboundRead = React.useCallback((fresh: Msg[]) => {
-    if (
-      !liveUpdates ||
-      !fresh.some((message) => message.recipientId === meId && !message.readAt)
-    ) {
-      return;
-    }
     const state = readRequestRef.current;
-    if (state.conversationId !== convoId) return;
+    if (!liveUpdates || state.conversationId !== convoId) return;
+
+    // A send refresh and the live stream can overlap. Announce only new
+    // inbound rows, without moving focus or speaking the message body.
+    let added = 0;
+    for (const message of fresh.filter(m => m.recipientId === meId).sort(compareMessages)) {
+      const cursor = cursorForMessage(message);
+      const last = lastArrivalRef.current;
+      if (!cursor || (last && (cursor.createdAtMs < last.createdAtMs ||
+        (cursor.createdAtMs === last.createdAtMs && cursor.id <= last.id)))) continue;
+      lastArrivalRef.current = cursor;
+      added += 1;
+    }
+    if (added) setArrivals(count => count + added);
+    if (!fresh.some((message) => message.recipientId === meId && !message.readAt)) return;
     state.requested += 1;
     void flushPendingReadRequests();
   }, [convoId, flushPendingReadRequests, liveUpdates, meId]);
@@ -425,6 +435,8 @@ export default function ThreadMessages({
     setLoadingEarlier(false);
     setMsgs(initial || []);
     lastCursorRef.current = cursorForMessage(initial?.[initial.length - 1]);
+    lastArrivalRef.current = lastCursorRef.current;
+    setArrivals(0);
     setHasMoreBefore(initialHasMoreBefore);
     // Server refreshes can replace the array without changing conversations.
     // Only a new conversation should override a reader's scroll position.
@@ -706,6 +718,11 @@ export default function ThreadMessages({
       className="min-h-0 w-full min-w-0 max-w-full flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-4 pt-3 focus-visible:outline-offset-[-2px] sm:px-6"
       style={boxHeight ? { height: boxHeight } : undefined}
     >
+      {liveUpdates && (
+        <span role="status" aria-atomic="true" className="sr-only">
+          {arrivals > 0 ? `${arrivals} new message${arrivals === 1 ? "" : "s"} in this conversation.` : null}
+        </span>
+      )}
       {streamError && (
         <div role="status" className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           {streamError}

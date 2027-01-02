@@ -6,9 +6,9 @@ import { productSingulars } from "./searchSuggestionPresentation.ts";
 // and what the page shows the visitor stay the same.
 
 // Marks around a word. Keep an inch or foot mark after a number: 24".
-const EDGE_START = /^[\s"'“”‘’«»()[\]{},;:!?.*]+/u;
+const EDGE_START = /^(?:[\s"'“”‘’«»()[\]{},;:!?*]|\.(?!\d))+/u;
 const EDGE_END = /[\s"'“”‘’«»()[\]{},;:!?.*]+$/u;
-const MEASURE_END = /^\d+(?:\.\d+)?(?:["'”’″′]{1,2})$/u;
+const MEASURE_END = /\d["'”’″′]{1,2}$/u;
 
 // A short singular hides inside unrelated words: "sign" is in "design".
 const MIN_SINGULAR = 4;
@@ -16,9 +16,11 @@ const HIDDEN_INSIDE = new Set(["sign", "rack", "ring", "bar", "pen", "tray", "la
 
 function word(raw: string): string {
   const open = raw.replace(EDGE_START, "");
-  const text = MEASURE_END.test(open) ? open : open.replace(EDGE_END, "");
+  // Remove punctuation after a dimension before checking the unit mark.
+  const measured = open.replace(/[\s«»()[\]{},;:!?.*]+$/u, "");
+  const text = MEASURE_END.test(measured) ? measured : open.replace(EDGE_END, "");
   // Use the singular only when it is the start of the plural. It then matches
-  // both spellings, so nothing that was found before can be lost.
+  // both spellings in titles and descriptions. Tags need a separate check.
   const lower = text.toLowerCase();
   const single = productSingulars.get(lower);
   return single && single.length >= MIN_SINGULAR && lower.startsWith(single) && !HIDDEN_INSIDE.has(single)

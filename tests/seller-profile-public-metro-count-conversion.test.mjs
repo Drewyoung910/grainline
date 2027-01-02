@@ -6,7 +6,8 @@ const browseMetro = readFileSync("src/app/browse/[metroSlug]/page.tsx", "utf8");
 const makersMetro = readFileSync("src/app/makers/[metroSlug]/page.tsx", "utf8");
 
 test("public metro seller counts use the bounded aggregate authority", () => {
-  assert.match(browseMetro, /sellerPublicMetroCount\(null, metro\.id, isMajor, false\)/u);
+  assert.doesNotMatch(browseMetro, /sellerPublicMetroCount\(null,/u);
+  assert.match(browseMetro, /listingCount === 0\s*&& \(await sellerPublicMetroCount/u);
   assert.match(browseMetro, /sellerPublicMetroCount\(meDbId, metro\.id, isMajorMetro, false\)/u);
   assert.doesNotMatch(browseMetro, /prisma\.sellerProfile\.count\(/u);
   assert.match(makersMetro, /sellerPublicMetroCount\(\s*meDbId,\s*metro\.id,\s*isMajorMetro,\s*true/u);

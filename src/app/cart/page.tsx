@@ -1,7 +1,7 @@
 // src/app/cart/page.tsx
 "use client";
 
-import { isCheckoutFormReply } from "@/lib/checkoutSessionHandle";
+import { isCheckoutFormReply, isCheckoutSessionId } from "@/lib/checkoutSessionHandle";
 import * as React from "react";
 import { Suspense } from "react";
 import { flushSync } from "react-dom";
@@ -952,6 +952,16 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             session_ids: resumedCompletedIds.join(","),
           });
           const recentReceipt = `/checkout/success?${params.toString()}`;
+          // History only includes completed reservations. The receipt page
+          // can recheck the missing form itself, including an expired form,
+          // and independently match the earlier payment to the same cart.
+          const missing = expected.filter(id => !confirmed.has(id) && !expired.has(id));
+          const paid = resumedCompletedIds[0];
+          const shopStatus = group.checkoutSource === "history" && !unbound && !heldCheckout?.processing?.length &&
+            resumedCompletedIds.length === 1 && completedSessionIds.has(paid) &&
+            missing.length === 1 && isCheckoutSessionId(missing[0])
+            ? "/checkout/success?" + new URLSearchParams({ session_id: missing[0], session_ids: paid })
+            : undefined;
           // An old payment URL has no session ID. Only dismiss the same
           // history after a second verified read and an explicit buyer action.
           const canReturnToCart = group.checkoutSource === "history" && !expected.length &&
@@ -971,6 +981,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             processing: heldCheckout?.processing,
             recentProcessing: unbound,
             recentReceipt,
+            ...(shopStatus ? { shopStatus } : {}),
             ...(canReturnToCart ? { canReturnToCart: true } : {}),
           });
           setStep("review");
@@ -2475,6 +2486,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
     let missedHeldCheckout = false;
     let refusedSeller: string | null = null;
     let reviewChanged = false;
+    let shopLimitReached = false;
     try {
       const reviewedCart = groups.flatMap(group =>
         group.items.map(({ id, quantity, priceVersion }) => ({ id, quantity, priceVersion })),
@@ -2525,6 +2537,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             setQuoteRevisions(previous => ({ ...previous, [g.sellerId]: (previous[g.sellerId] ?? 0) + 1 }));
           }
           reviewChanged = data?.code === "PRICE_CHANGED" || data?.code === "CART_CHANGED";
+          shopLimitReached = res.status === 429 && data?.code === "RATE_LIMITED" && openedSessionIds.length > 0;
           if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
           throw new Error(data?.error || `Checkout failed for ${g.sellerName}`);
         }
@@ -2617,7 +2630,10 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
         clearCompletedCheckoutSessions();
       }
       if (refusedSeller) setRateReview({ sellerIds: [refusedSeller], message });
-      else showReviewError(message);
+      else if (shopLimitReached) {
+        // Any earlier sessions have now cleared, so it is safe to suggest editing the cart.
+        showReviewError(`${message} Each shop counts as a checkout attempt. If this keeps happening, check out with fewer shops at a time.`);
+      } else showReviewError(message);
       // Look the held checkout up again so its Continue and Cancel controls
       // appear; starting a new checkout cannot reach it.
       if (missedHeldCheckout) {
@@ -2806,7 +2822,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           {heldCheckout && (
             <div className="flex flex-col gap-3 rounded-xl bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <span>
-                {heldCheckout.recentReceipt
+                {heldCheckout.shopStatus
+                  ? "We confirmed one payment. Check the other shop’s payment before paying again."
+                  : heldCheckout.recentReceipt
                   ? "We found a recent receipt but couldn’t verify this checkout. Check your orders before paying again."
                   : heldCheckout.unverified
                   ? "We couldn’t verify every payment. Check your orders before paying again."
@@ -2817,6 +2835,11 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
                   : "You have a checkout in progress. Your pieces are held for you until it finishes or expires."}
               </span>
               <div className="flex max-w-full flex-wrap gap-2">
+                {heldCheckout.shopStatus && (
+                  <Link href={heldCheckout.shopStatus} target="_blank" rel="noopener noreferrer" prefetch={false} className="btn btn-secondary btn-sm">
+                    Check both shops (opens in a new tab)
+                  </Link>
+                )}
                 {heldCheckout.recentReceipt && (
                   <Link href={heldCheckout.recentReceipt} target="_blank" rel="noopener noreferrer" prefetch={false} className="btn btn-secondary btn-sm">
                     View recent receipt (opens in a new tab)
@@ -2870,6 +2893,9 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
             </div>
           )}
 
+          {/* A cart loaded before the first payment can include pieces
+              already paid for. Wait for verification before showing a total. */}
+          {!(heldCheckout?.unverified && completedSessionIds.size > 0) && (
           <div className="flex flex-col gap-6 lg:flex-row lg:gap-10">
           <div className="min-w-0 flex-1 space-y-6">
           {sellerSections}
@@ -2986,6 +3012,7 @@ function CartPage({ viewerId }: { viewerId: string | null }) {
           {reloadCart}
           </div>
           </div>
+          )}
         </>
       )}
 

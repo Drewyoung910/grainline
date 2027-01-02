@@ -134,7 +134,11 @@ describe("public query determinism", () => {
       /ORDER BY category_count\.value DESC,\s*category_count\.category::text ASC/,
     );
     assert.match(metroPage, /orderBy: \[\{ name: "asc" \}, \{ slug: "asc" \}\]/);
-    assert.match(metroPage, /href=\{`\/browse\?lat=\$\{metro\.latitude\.toFixed\(2\)\}&lng=\$\{metro\.longitude\.toFixed\(2\)\}&radius=50&sort=\$\{sort\}`\}/);
+    for (const route of [metroPage, metroCategoryPage]) {
+      assert.match(route, /cityFiltersHref\(metroSlug, metro, query\.sort/);
+      assert.match(route, /href=\{filtersHref\}/);
+      assert.match(route, /filtersHref=\{filtersHref\}/);
+    }
     assert.doesNotMatch(metroPage, /\/browse\?lat=\$\{metro\.id\}/);
     assert.match(metroPage, /const blockedSellerListingWhere: Prisma\.ListingWhereInput/);
     assert.match(metroPage, /sellerPublicMetroCount\(meDbId, metro\.id, isMajorMetro, false\)/);

@@ -9,6 +9,8 @@ test("punctuation around a word never reaches the catalog", () => {
   for (const [typed, sent] of [
     ['"walnut table"', "walnut table"], ["“walnut table”", "walnut table"], ["walnut, table", "walnut table"],
     ["walnut/maple board", "walnut maple board"], ["(oak) chair!", "oak chair"],
+    [".5 inch", ".5 inch"], ['24", walnut', '24" walnut'], ['1/2" shelf', '1/2" shelf'],
+    ['1-1/2" bench', '1-1/2" bench'], ['(.75") board', '.75" board'],
     // Part of the word, or a size.
     ['24" shelf', '24" shelf'], ["hand-carved spoon", "hand-carved spoon"], ["men's ring", "men's ring"],
     ["Oak & Iron Goods", "Oak & Iron Goods"], ["8x10 frame", "8x10 frame"], ["🎁 gift", "🎁 gift"],

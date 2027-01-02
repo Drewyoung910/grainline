@@ -718,6 +718,8 @@ test("repeating the address choice in the same spot cannot undo the one-time cho
   const clear = "Clear fields for a one-time address";
   const replace = "Replace with saved address";
   const buttons = () => nodes(f.render()).filter(n => n.type === "button");
+  assert.equal(addressAction(f, clear)?.disabled, false);
+  assert.equal(addressAction(f, replace)?.disabled, true);
   const slot = buttons().findIndex(n => n.props.children === clear);
   assert.ok(slot >= 0);
   const press = async () => {
@@ -726,6 +728,8 @@ test("repeating the address choice in the same spot cannot undo the one-time cho
     await flush();
   };
   await press();
+  assert.equal(addressAction(f, clear)?.disabled, true);
+  assert.equal(addressAction(f, replace)?.disabled, false);
   await press();
   assert.equal(f.requests.length, 1);
   assert.equal(addressField(f, "line1").value, "");
@@ -734,6 +738,8 @@ test("repeating the address choice in the same spot cannot undo the one-time cho
   assert.ok(restore && !restore.disabled);
   await restore.onClick();
   assert.equal(f.requests.length, 2);
+  assert.equal(addressAction(f, clear)?.disabled, false);
+  assert.equal(addressAction(f, replace)?.disabled, true);
   assert.equal(addressField(f, "line1").value, address.line1);
   assert.equal(f.saveBox().checked, false);
   assert.deepEqual(f.confirmations, []);
@@ -2323,6 +2329,51 @@ for (const initial of [true, false]) {
     assert.equal(f.paths.at(-1), "/checkout/success?session_id=cs_b&session_ids=cs_a%2Ccs_b");
   });
 }
+
+test("a paid first shop and a missing second hold offer a status check for both shops without restarting payment", async t => {
+  const f = await cartPayment(t);
+  f.panel().onComplete();
+  assert.equal(f.panel().sellerName, "b");
+  const link = () => f.view().find(n => n.props?.href === "/checkout/success?session_id=cs_b&session_ids=cs_a");
+  for (let i = 0; i < 2; i++) {
+    f.fetchMock.mock.mockImplementationOnce(async url => {
+      assert.equal(url, "/api/cart/checkout/resume");
+      return response({ clientSecrets: [], processingSessions: [], completedSessionIds: ["cs_a"],
+        checkoutSource: "history", shippingAddress: null });
+    });
+    f.button("Check payment status").onClick();
+    await flush();
+    f.changeStep("");
+    assert.equal(f.panel(), undefined);
+    assert.equal(f.button("Return to cart"), undefined);
+    assert.equal(f.button("Cancel checkout"), undefined);
+    assert.equal(f.button("Continue to payment"), undefined);
+    const status = link();
+    assert.ok(status, "the earlier receipt alone cannot check the second shop");
+    assert.doesNotMatch(cartAlertText(f.view()[0]), /Order summary|Subtotal|Remove/);
+    assert.match(cartAlertText(f.view()[0]), /confirmed one payment/i);
+    assert.match(status.props.children, /both shops/);
+    assert.equal(status.props.prefetch, false);
+    assert.equal(status.props.target, "_blank");
+    assert.equal(status.props.rel, "noopener noreferrer");
+    assert.ok(f.paths.every(path => path === "/cart"));
+    assert.deepEqual(f.requests, []);
+  }
+  f.fetchMock.mock.mockImplementationOnce(async () => response({ error: "Status unavailable" }, 503));
+  f.button("Check payment status").onClick();
+  await flush();
+  assert.doesNotMatch(cartAlertText(f.view()[0]), /Order summary|Subtotal|Remove|confirmed one payment/i);
+  assert.ok(f.button("Check payment status"));
+  assert.equal(f.panel(), undefined);
+  f.fetchMock.mock.mockImplementationOnce(async () => response({
+    clientSecrets: [], processingSessions: [], completedSessionIds: ["cs_a"],
+    checkoutSource: "history", shippingAddress: null, expiredSessionIds: ["cs_b"],
+  }));
+  f.button("Check payment status").onClick();
+  await flush();
+  assert.equal(f.paths.at(-1), "/checkout/success?session_id=cs_a&session_ids=cs_a");
+  assert.equal(f.panel(), undefined);
+});
 
 test("cart accepts each active form once and keeps earlier payments", async t => {
   const f = await cartPayment(t, ["a", "b"], ["cs_paid"]);
@@ -4735,5 +4786,44 @@ for (const peerEdit of [false, true]) {
     assert.equal(f.calls("/api/cart").length, before + (peerEdit ? 2 : 1));
     assert.equal(f.calls("/api/cart/add").length, 1);
     assert.equal(f.panel(), undefined);
+  });
+}
+
+for (const [count, accepted, unresolved] of [[11, 10, false], [6, 4, false], [11, 10, true], [2, 0, false], [1, 0, false]]) {
+  test(`a checkout limit after ${accepted} of ${count} shops preserves rollback guidance (pending=${unresolved})`, async t => {
+    const shops = Array.from({ length: count }, (_, i) => "seller" + i);
+    const attempts = [];
+    const f = await cartPayment(t, shops, [], (url, { sellerId }) => {
+      if (url === "/api/shipping/quote") return response({ rates: [] });
+      assert.equal(url, "/api/cart/checkout-seller");
+      attempts.push(sellerId);
+      return attempts.length > accepted
+        ? response({ code: "RATE_LIMITED", error: "Too many checkout attempts. Try again in 36 seconds." }, 429)
+        : response({ sessionId: "cs_" + sellerId, clientSecret: "cs_" + sellerId + "_secret_mock" });
+    });
+    f.view().find(n => n.type === "address-form").props.onConfirm(address);
+    for (const id of shops) {
+      const picker = f.view().find(n => n.type === "rate-picker" && n.props.sellerId === id);
+      picker.props.onSelect({ objectId: "pickup", token: id + "-pickup", amountCents: 0 });
+    }
+    const payment = f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    await flush();
+    assert.deepEqual(attempts, shops.slice(0, accepted + 1));
+    const opened = shops.slice(0, accepted).map(id => "cs_" + id);
+    assert.deepEqual(f.requests, accepted ? [opened] : []);
+    f.pending.resolve(response({ results: opened.map((sessionId, index) =>
+      unresolved && index === 0 ? { sessionId, status: "failed", reason: "expire_failed" } : { sessionId, status: "restored" }) }));
+    await payment;
+    const alert = f.view().filter(n => n.props.role === "alert").map(cartAlertText).join(" ");
+    assert.match(alert, /Try again in 36 seconds/);
+    if (unresolved) {
+      assert.match(alert, /still open|Cancel checkout/);
+    }
+    if (unresolved || !accepted) {
+      assert.doesNotMatch(alert, /fewer shops/);
+    } else {
+      assert.match(alert, /fewer shops/);
+    }
+    assert.equal(attempts.length, accepted + 1);
   });
 }

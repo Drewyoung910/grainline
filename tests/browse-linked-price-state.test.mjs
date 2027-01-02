@@ -1345,3 +1345,45 @@ test("searching a shop's exact name links that shop even when other shops fill t
   assert.equal(await link([{ id: "a", displayName: "Oak & Iron" }, { id: "b", displayName: "oak & iron" }]), undefined, "two shops with one name");
   assert.equal(await link(new Error("offline")), undefined, "a failed lookup never breaks the results");
 });
+
+test("a plural tag can be the only match even outside the popular tag list", async () => {
+  const q = "bowls";
+  const query = { q, max: "50", sort: "price_asc", ...nearby };
+  const { filter } = (await render(query)).calls[0];
+  assert.equal(filter.query, "bowl");
+  assert.deepEqual(filter.partialTagMatches, ["bowls"]);
+  assert.equal(filter.maxPriceCents, 5000);
+  assert.equal(filter.sort, "price_asc");
+  const popularTags = Array.from({ length: 20 }, (_, i) => "bowl-" + i);
+  const full = (await render(query, { popularTags })).calls[0].filter;
+  assert.equal(full.query, q);
+  assert.deepEqual(full.partialTagMatches, popularTags);
+  const known = (await render(query, { popularTags: [q, ...popularTags] })).calls[0].filter;
+  assert.equal(known.query, "bowl");
+  assert.deepEqual(known.partialTagMatches, [q, ...popularTags.slice(0, 19)]);
+});
+
+for (const view of ["grid", "list"]) {
+  test(`plural matching keeps the buyer's exact title ahead of an inferred one in ${view} relevance`, async () => {
+    const pieces = Object.freeze(["Maple set", "Maple Bowl", "Bowl set", "MAPLE BOWLS", "Maple Bowls"].map(
+      (title, index) => Object.freeze({ id: String(index), title, sellerId: "maker" }),
+    ));
+    const ids = f => nodes(f.tree).filter(n => n.props?.l).map(n => n.props.l.id);
+    const query = { q: "maple bowls", ...nearby, max: "45", view };
+    const original = pieces.map(p => p.id);
+    const f = await render(query, { pieces });
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].filter.query, "maple bowl");
+    assert.equal(f.calls[0].filter.maxPriceCents, 4500);
+    assert.equal(f.calls[0].filter.locationRadiusMiles, 50);
+    assert.deepEqual(ids(f), ["0", "3", "1", "2", "4"]);
+    assert.deepEqual(pieces.map(p => p.id), original);
+    for (const sort of ["price_asc", "price_desc", "newest", "popular"]) {
+      assert.deepEqual(ids(await render({ ...query, sort }, { pieces })), original, sort);
+    }
+    const cards = pieces.slice(0, 3).map(p => ({ listingId: p.id, sellerProfileId: p.sellerId }));
+    assert.deepEqual(ids(await render(query, { pieces, cards })), ["0", "1", "2"]);
+    assert.deepEqual(ids(await render({ ...query, q: "maple bowl" }, { pieces })), original);
+    assert.deepEqual(ids(await render(query, { pieces: pieces.slice(2) })), ["2", "3", "4"]);
+  });
+}
