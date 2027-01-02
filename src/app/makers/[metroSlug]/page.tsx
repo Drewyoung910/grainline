@@ -90,6 +90,8 @@ export default async function MakersMetroPage({
     sellerPublicNearbyMetros(meDbId, metro.id),
   ]);
 
+  // Counts and cards use separate reads. Keep the visible cards if they disagree.
+  const makerCount = Math.max(sellerCount, sellers.length);
   // JSON-LD — LocalBusiness collection
   const localBusinessLd = {
     "@context": "https://schema.org",
@@ -98,7 +100,7 @@ export default async function MakersMetroPage({
     "description": `Local woodworking artisans in ${cityName}`,
     "url": `${BASE_URL}/makers/${metroSlug}`,
     "areaServed": { "@type": "City", "name": metro.name, "containedInPlace": { "@type": "State", "name": stateLabel } },
-    "numberOfItems": sellerCount,
+    "numberOfItems": makerCount,
     "itemListElement": sellers.slice(0, 10).map((s, i) => ({
       "@type": "ListItem",
       "position": i + 1,
@@ -141,9 +143,12 @@ export default async function MakersMetroPage({
         Woodworkers & Furniture Makers in {cityName}
       </h1>
 
-      {sellerCount > 0 ? (
+      {sellers.length > 0 ? (
         <p className="text-neutral-600 text-sm mb-8">
-          Meet {sellerCount} woodworker{sellerCount !== 1 ? "s" : ""} and furniture maker{sellerCount !== 1 ? "s" : ""} in {cityName}. Browse their handcrafted work, read reviews, and commission custom pieces directly.
+          {makerCount > sellers.length
+            ? `Showing ${sellers.length} of ${makerCount} makers in ${cityName}.`
+            : `Meet ${makerCount} woodworker${makerCount !== 1 ? "s" : ""} and furniture maker${makerCount !== 1 ? "s" : ""} in ${cityName}.`}{" "}
+          Browse their handcrafted work, read reviews, and commission custom pieces directly.
         </p>
       ) : (
         <p className="text-neutral-600 text-sm mb-8">
@@ -151,9 +156,9 @@ export default async function MakersMetroPage({
         </p>
       )}
 
-      {sellerCount === 0 ? (
+      {sellers.length === 0 ? (
         <div className="card-section p-8 text-center mb-10">
-          <p className="text-neutral-500 mb-4">No makers in {cityName} yet.</p>
+          <p className="text-neutral-500 mb-4">{makerCount === 0 ? `No makers in ${cityName} yet.` : "Maker profiles changed. Refresh to see the latest list."}</p>
           <Link href="/commission/new" className="btn btn-primary">
             Post a Commission Request
           </Link>

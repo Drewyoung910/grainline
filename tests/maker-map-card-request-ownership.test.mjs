@@ -280,3 +280,36 @@ test("MediaImage keeps optional initials for missing/broken media and clears fai
   media.update({ ...props, src: null }); assert.equal(media.tree().type, "div"); assert.equal(media.tree().props.children, "O");
   media.close();
 });
+
+test("city maker directory discloses the card limit and handles a changing count", async () => {
+  const cards = Array.from({ length: 24 }, (_, i) => ({ ...maker, id: "oak" + i }));
+  let total = 27;
+  const Component = loadWithStubs(source("src/app/makers/[metroSlug]/page.tsx"), {
+    ...pageModules,
+    "@/lib/db": { prisma: { metro: { findUnique: async () =>
+      ({ id: "austin", name: "Austin", state: "TX", parentMetroId: null }) } } },
+    "@/lib/sellerProfilePublicAccess": {
+      sellerPublicMetroMakers: async (...args) => {
+        assert.deepEqual(args, [null, "austin", true, 24]);
+        return cards;
+      },
+      sellerPublicMetroCount: async () => total,
+      sellerPublicNearbyMetros: async () => [],
+    },
+  }).default;
+  const render = async () => nodes(await Component({ params: Promise.resolve({ metroSlug: "austin-tx" }) }));
+  const words = tree => tree.filter(n => n.type === "p").flatMap(n => n.props.children).join("");
+  const links = tree => tree.filter(n => n.props.href?.startsWith("/seller/"));
+  const capped = await render();
+  assert.match(words(capped), /Showing 24 of 27 makers/);
+  assert.equal(links(capped).length, 24);
+  assert.ok(capped.some(n => n.props.href === "/browse/austin-tx"));
+  total = 0;
+  const changed = await render();
+  assert.equal(links(changed).length, 24);
+  assert.doesNotMatch(words(changed), /No makers|of 0/);
+  cards.length = 0;
+  assert.match(words(await render()), /No makers/);
+  total = 1;
+  assert.doesNotMatch(words(await render()), /No makers/);
+});

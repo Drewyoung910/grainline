@@ -125,6 +125,9 @@ async function renderImageToJpeg(image: HTMLImageElement, longEdge: number, qual
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
+  // JPEG has no alpha channel. Composite transparent pixels against white.
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, width, height);
   ctx.drawImage(image, 0, 0, width, height);
   return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
 }

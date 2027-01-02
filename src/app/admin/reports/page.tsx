@@ -288,10 +288,15 @@ export default async function AdminReportsPage({
                       </Link>
                     )}
                     {r.targetType === "REVIEW" && reviewListingMap.has(r.targetId) && (
-                      <Link href={`${publicListingPath(reviewListingMap.get(r.targetId)!.id, reviewListingMap.get(r.targetId)!.title)}?preview=admin#reviews`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
-                        View review
-                        <ChevronRight size={14} className="shrink-0" />
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium">
+                        <Link href={`/admin/reviews?review=${encodeURIComponent(r.targetId)}`} prefetch={false} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:underline">
+                          View reported review
+                          <ChevronRight size={14} className="shrink-0" />
+                        </Link>
+                        <Link href={`${publicListingPath(reviewListingMap.get(r.targetId)!.id, reviewListingMap.get(r.targetId)!.title)}?preview=admin#reviews`} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                          See listing reviews
+                        </Link>
+                      </div>
                     )}
                     {r.targetType === "BLOG_COMMENT" && blogCommentContextMap.has(r.targetId) && (
                       <div className="w-full space-y-1">

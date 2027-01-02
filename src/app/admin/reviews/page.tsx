@@ -20,18 +20,21 @@ const PAGE_SIZE = 50;
 export default async function AdminReviewsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; review?: string | string[] }>;
 }) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
 
-  const { page: pageParam } = await searchParams;
-  const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
-  const total = await prisma.review.count();
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const page = Math.min(requestedPage, totalPages);
+  const { page: pageParam, review: reviewId } = await searchParams;
+  if (reviewId !== undefined && (typeof reviewId !== "string" || !/^[A-Za-z0-9_-]{1,191}$/u.test(reviewId))) {
+    return <UnavailableReview />;
+  }
+  const { total, totalPages, page } = reviewId
+    ? { total: null, totalPages: 1, page: 1 }
+    : await reviewPagination(pageParam);
 
   const reviewRows = await prisma.review.findMany({
+    ...(reviewId ? { where: { id: reviewId } } : {}),
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     skip: (page - 1) * PAGE_SIZE,
     take: PAGE_SIZE,
@@ -39,6 +42,7 @@ export default async function AdminReviewsPage({
       photos: { orderBy: [{ sortOrder: "asc" }, { id: "asc" }] },
     },
   });
+  if (reviewId && reviewRows.length === 0) return <UnavailableReview />;
   const staffClient = getOrderStaffReadClient();
   const reviewerLabels = await userStaffAdminLabels(staffClient, {
     actorId: staff.id,
@@ -63,10 +67,14 @@ export default async function AdminReviewsPage({
   return (
     <main className="mx-auto max-w-7xl">
       <div className="mb-6 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-        <h1 className="text-2xl font-semibold font-display">All Reviews</h1>
-        <p className="text-sm text-neutral-500">
-          {total} total{totalPages > 1 ? ` · Page ${page} of ${totalPages}` : ""}
-        </p>
+        <h1 className="text-2xl font-semibold font-display">{reviewId ? "Selected review" : "All Reviews"}</h1>
+        {reviewId ? (
+          <Link href="/admin/reviews" className="text-sm underline">All reviews</Link>
+        ) : (
+          <p className="text-sm text-neutral-500">
+            {total} total{totalPages > 1 ? ` · Page ${page} of ${totalPages}` : ""}
+          </p>
+        )}
       </div>
       <div className="space-y-3">
         {reviews.map((r) => (
@@ -158,6 +166,23 @@ export default async function AdminReviewsPage({
           )}
         </nav>
       )}
+    </main>
+  );
+}
+
+async function reviewPagination(pageParam: string | undefined) {
+  const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
+  const total = await prisma.review.count();
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Math.min(requestedPage, totalPages);
+  return { total, totalPages, page };
+}
+
+function UnavailableReview() {
+  return (
+    <main className="mx-auto max-w-7xl">
+      <h1 className="mb-4 text-2xl font-semibold font-display">Review unavailable</h1>
+      <Link href="/admin/reviews" className="text-sm underline">All reviews</Link>
     </main>
   );
 }

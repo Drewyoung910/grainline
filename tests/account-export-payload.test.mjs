@@ -69,6 +69,45 @@ function collections(overrides = {}) {
 }
 
 describe("account export payload", () => {
+  it("exports only blocks initiated by the account, even when two users blocked each other", () => {
+    const createdAt = new Date("2026-01-14T08:00:00Z");
+    const outgoing = { blockerId: "user_123", blockedId: "peer", createdAt };
+    const incoming = { blockerId: "peer", blockedId: "user_123", createdAt };
+    const blocks = [incoming, { ...outgoing, internal: "omit" }];
+    const payload = buildAccountExportPayload(user(), collections({ blocks }));
+    assert.deepEqual(payload.blocks, [outgoing]);
+    assert.equal(blocks.length, 2);
+    assert.deepEqual(buildAccountExportPayload(user(), collections({ blocks: [incoming] })).blocks, []);
+  });
+
+  it("keeps a submitter's own thread reference and separates it from received report summaries", () => {
+    const common = {
+      id: "report", reason: "OTHER", resolved: true, targetType: "MESSAGE_THREAD",
+      createdAt: new Date("2026-01-14T08:00:00Z"), resolvedAt: new Date("2026-01-16T08:00:00Z"),
+      resolutionNote: "Review complete.",
+    };
+    const submitted = { ...common, id: "mine", reportedId: "peer", details: "My note", targetId: "mine" };
+    const received = Object.freeze({ ...common, targetId: "thread", reporterId: "other", internalResolutionNote: "staff" });
+    const publicReport = { ...common, id: "second", targetType: "LISTING", targetId: "piece" };
+    const payload = buildAccountExportPayload(user(), collections({
+      userReportsSubmitted: [submitted],
+      userReportsReceived: [received, publicReport],
+    }));
+    assert.deepEqual(payload.userReportsSubmitted, [submitted]);
+    assert.deepEqual(payload.userReportsReceived, [{ ...common, targetId: null }, publicReport]);
+    assert.equal(received.targetId, "thread");
+  });
+
+  it("keeps only known public target references on received reports", () => {
+    for (const targetType of ["REVIEW", "BLOG_COMMENT", "SELLER_PROFILE", "SELLER", "LISTING", null, "FUTURE"]) {
+      const payload = buildAccountExportPayload(user(), collections({
+        userReportsReceived: [{ targetType, targetId: "reference" }],
+      }));
+      assert.equal(payload.userReportsReceived[0].targetId,
+        targetType && targetType !== "FUTURE" ? "reference" : null);
+    }
+  });
+
   it("builds a stable top-level export shape", () => {
     const payload = buildAccountExportPayload(
       user(),
