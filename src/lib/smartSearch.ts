@@ -20,7 +20,7 @@ const CATEGORY_WORDS: ReadonlyArray<readonly [value: string, label: string, patt
 ];
 
 // Read the entire decimal to find a following unit. The money parser still enforces cents.
-const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|no more than(?=\s*\$))\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d+)?(?!\d)/gi;
+const PRICE_PHRASE = /(?:\b(?:under|below|less than|up to|(?:no more than|max(?:imum)?|at most)(?=\s*\$))\s*|<\s*)(\$?)\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d+)?(?!\d)/gi;
 // A recurring payment is not an item price. Keep “$50 each” and product
 // names such as “daily planner” eligible for ordinary price filters.
 // Reject split amounts and foreign currency suffixes. A trailing K or M is ambiguous, unlike “K style”.
