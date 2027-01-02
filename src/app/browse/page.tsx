@@ -30,7 +30,8 @@ import { formatCityState } from "@/lib/locationDisplay";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
-import { humanizeSearchTag, isExactMakerName } from "@/lib/searchSuggestionResults";
+import { catalogSearchText } from "@/lib/catalogSearchText";
+import { humanizeSearchTag, isExactMakerName, sellerNameSuggestionInputSupported } from "@/lib/searchSuggestionResults";
 import { normalizeDisplayNameForLookup } from "@/lib/sanitize";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { browsePriceRangeError } from "@/lib/browsePriceInput";
@@ -46,7 +47,9 @@ import { BrowseIndexSkeleton } from "@/components/LocalDiscoverySkeletons";
 import {
   sellerPublicListingCards,
   type SellerPublicListingCard,
+  sellerPublicNameSuggestions,
 } from "@/lib/sellerProfilePublicAccess";
+import { logServerError } from "@/lib/serverErrorLogger";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import { countSearchResults } from "@/lib/searchCoverage";
@@ -110,6 +113,16 @@ function StarsInline({ value }: { value: number }) {
 
 type ListingRow = ListingPublicCatalogItem;
 type ListingWithIncludes = ListingRow & { seller: SellerPublicListingCard };
+
+async function shopNamed(viewerId: string | null, q: string, normalized: string) {
+  if (!q || !sellerNameSuggestionInputSupported(q, normalized)) return null;
+  const shops = await sellerPublicNameSuggestions(viewerId, q, normalized, true, 10).catch((error) => {
+    logServerError(error, { source: "browse_shop_name", level: "warning" });
+    return [];
+  });
+  const exact = shops.filter(shop => isExactMakerName(q, shop.displayName));
+  return exact.length === 1 ? { id: exact[0].id, name: exact[0].displayName } : null;
+}
 
 // Prefer exact spacing. Keep a typed singular even when only the plural is displayed.
 function spacedTitlePhrase(q: string, rows: readonly ListingRow[]) {
@@ -330,15 +343,31 @@ async function BrowseContent({
   const boundedMinCents = minCents ?? undefined;
   const boundedMaxCents = maxCents ?? undefined;
 
+  let catalogText = q ? catalogSearchText(q) : "";
   // Partial tag matches use cached popular tags instead of per-request unnest.
   let matchingTags: string[] = [];
   if (q) {
-    const searchWords = q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
+    const searchWords = catalogText.split(/\s+/).filter(Boolean).slice(0, 6);
     if (searchWords.length > 0) {
       const lowerWords = searchWords.flatMap((word) => searchWordForms(word));
       matchingTags = popularTags
         .filter(isPublicCatalogTagCandidate)
         .filter((tag) => lowerWords.some((word) => tag.toLowerCase().includes(word)));
+    }
+  }
+
+  // The reader uses substrings for titles but whole words for tags. Keep
+  // "bowls" eligible even if it is only a tag outside the popular list.
+  if (catalogText !== q) {
+    const sent = new Set(catalogText.toLowerCase().split(/\s+/u).slice(0, 6));
+    const included = matchingTags.slice(0, TAG_HINT_LIMIT);
+    const exact = [...new Set(q.toLowerCase().split(/\s+/u).slice(0, 6))]
+      .filter(word => /^[a-z0-9-]{1,24}$/.test(word) && !sent.has(word))
+      .filter(word => !included.includes(word));
+    // When full, use the original query without displacing another match.
+    if (exact.length > 0) {
+      if (included.length + exact.length <= TAG_HINT_LIMIT) matchingTags.push(...exact);
+      else catalogText = q;
     }
   }
 
@@ -361,7 +390,7 @@ async function BrowseContent({
   let catalogFilter: ListingPublicCatalogFilter = {
     ...explicitFilters,
     ...(q ? {
-      query: q,
+      query: catalogText,
       ...(normalizedDisplayNameQuery
         ? { normalizedSellerQuery: normalizedDisplayNameQuery }
         : {}),
@@ -411,6 +440,20 @@ async function BrowseContent({
     );
   }
   const listings = await hydrateSellerCards(meDbId, [...catalogPage.listings]);
+  // The reader scores the expanded query. When "bowls" becomes "bowl",
+  // keep the first visible exact title ahead of the inferred title on this
+  // page. Preserve every other card's relative order and explicit sorts.
+  if (sort === "relevant" && catalogText !== q) {
+    const typedTitle = q.toLowerCase();
+    const inferredTitle = catalogText.toLowerCase();
+    const typed = listings.findIndex(row => row.title.toLowerCase() === typedTitle);
+    if (typed > 0) {
+      const inferred = listings.findIndex(row => row.title.toLowerCase() === inferredTitle);
+      if (inferred >= 0 && inferred < typed) {
+        listings.splice(inferred, 0, ...listings.splice(typed, 1));
+      }
+    }
+  }
 
   const visiblePopularTags = popularTags.filter(isPublicCatalogTagCandidate).slice(0, 12);
 
@@ -746,10 +789,12 @@ async function BrowseContent({
     );
   }
 
-  // Only link a profile already visible on this filtered page. Two
-  // distinct shops with the same displayed name are ambiguous.
+  // Link the shop whose exact name was searched, even when other shops' pieces
+  // fill the page. Two distinct shops with the same displayed name are ambiguous.
   const named = q ? listings.filter(l => isExactMakerName(q, l.seller.displayName)) : [];
-  const maker = named.length && named.every(l => l.sellerId === named[0].sellerId) ? named[0] : null;
+  const maker = named.length
+    ? named.every(l => l.sellerId === named[0].sellerId) ? { id: named[0].sellerId, name: named[0].seller.displayName } : null
+    : clampedPage === 1 ? await shopNamed(meDbId, q, normalizedDisplayNameQuery) : null;
 
   // ── Pager component ────────────────────────────────────────────────────────
   const Pager = () => totalPages <= 1 ? null : (
@@ -922,10 +967,10 @@ async function BrowseContent({
               {resultCount}
               {maker && (
                 <Link
-                  href={publicSellerPath(maker.sellerId, maker.seller.displayName)}
+                  href={publicSellerPath(maker.id, maker.name)}
                   className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4 [overflow-wrap:anywhere]"
                 >
-                  View maker {maker.seller.displayName}
+                  View maker {maker.name}
                 </Link>
               )}
             </div>

@@ -633,3 +633,44 @@ test("an old thread's late read result cannot resume its queue after remount", a
     assert.equal(new Headers(init.headers).get(renderedAccount.RENDERED_ACCOUNT_HEADER), expected);
   }
 });
+
+test("the live conversation announces new replies once without reading private text or moving focus", t => {
+  const f = fixture(t, "2026-12-08T05:59:30Z");
+  const first = initialMessage("2026-12-08T05:01:00Z", "first");
+  const h = f.thread([first]);
+  const notice = () => {
+    const region = nodes(h.tree).find(n => n.props?.role === "status" && n.props.className === "sr-only");
+    assert.equal(region?.props["aria-atomic"], "true", "the announcement is present before a reply arrives");
+    return text(region);
+  };
+  const arrive = (...messages) => {
+    f.streams.at(-1).onmessage({ data: JSON.stringify({ type: "messages", messages }) });
+    h.render();
+  };
+  const reply = { ...initialMessage("2026-12-08T05:02:00Z", "a"), readAt: "2026-12-08T05:02:08Z" };
+  const second = { ...reply, id: "b" };
+  const compose = {};
+  document.activeElement = compose;
+  assert.equal(notice(), "");
+  arrive({ ...first, readAt: reply.readAt }, { ...reply, id: "mine", senderId: "buyer", recipientId: "maker" });
+  assert.equal(notice(), "");
+  arrive(reply, reply);
+  assert.equal(notice(), "", "the stream parser rejects an invalid duplicate batch");
+  arrive(reply);
+  arrive(reply);
+  assert.equal(notice(), "1 new message in this conversation.");
+  arrive(reply, second);
+  assert.equal(notice(), "2 new messages in this conversation.");
+  arrive({ ...reply, id: "previous", createdAt: "2026-12-08T05:00:00Z" });
+  assert.equal(notice(), "2 new messages in this conversation.");
+  assert.equal(document.activeElement, compose);
+  h.props = { ...h.props, convoId: "second", initial: [second] };
+  h.render();
+  assert.equal(notice(), "");
+  f.streams[0].onmessage({ data: JSON.stringify({ type: "messages", messages: [{ ...reply, createdAt: "2026-12-08T05:03:00Z" }] }) });
+  h.render();
+  assert.equal(notice(), "");
+  h.props = { ...h.props, liveUpdates: false };
+  h.render();
+  assert.equal(nodes(h.tree).some(n => n.props?.role === "status" && n.props.className === "sr-only"), false);
+});

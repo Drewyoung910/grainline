@@ -7,6 +7,7 @@ import Link from "next/link";
 import { guardReplyNavigation } from "@/lib/messageDraftNavigation";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import MessageInboxControls, { messageInboxHref, type MessageInboxTab } from "@/components/MessageInboxControls";
+import { useSharedUnreadMessageCount } from "@/components/UnreadBadge";
 import ConversationListItem from "@/components/ConversationListItem";
 import { messageInboxPagePath, messageInboxReturnPath, threadInboxPath } from "@/lib/messageInboxNavigation";
 import { messageRouteId } from "@/lib/messageInputState";
@@ -28,7 +29,7 @@ function currentConversationId(pathname: string) {
 
 // The list beside an open thread, desktop only. It loads separately so opening
 // a conversation never blanks it, and it refreshes when the thread changes,
-// after sending and when the tab regains focus.
+// after sending, when the tab regains focus or when the header count changes.
 export default function ConversationRail() {
   const { user } = useUser();
   return user ? <ViewerRail key={user.id} viewerId={user.id} /> : <div aria-hidden="true" className="hidden lg:block" />;
@@ -38,6 +39,9 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
   const pathname = usePathname();
   const searchQuery = useSearchParams().toString();
   const router = useRouter();
+  // Reuse the header's update signal. Only the scoped inbox response can
+  // supply a row, its snippet or its actual unread count.
+  const unreadCount = useSharedUnreadMessageCount();
   const [page, setPage] = React.useState<(ConversationRailPage & { path: string }) | null>(null);
   const [failedPath, setFailedPath] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<MessageInboxTab>("inbox");
@@ -108,7 +112,7 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
     const delay = query ? 220 : 0;
     const timer = window.setTimeout(() => void load(), delay);
     return () => window.clearTimeout(timer);
-  }, [load, pathname, query]);
+  }, [load, pathname, query, unreadCount]);
 
   React.useEffect(() => {
     let timer: number | null = null;

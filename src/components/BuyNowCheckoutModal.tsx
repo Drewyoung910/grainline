@@ -211,7 +211,7 @@ export default function BuyNowCheckoutModal({
   }, []);
 
   const resetCheckoutState = useCallback(
-    ({ rollback }: { rollback: boolean }) => {
+    ({ rollback, keepError = false }: { rollback: boolean; keepError?: boolean }) => {
       createSessionRequestRef.current += 1;
       resumeSessionRequestRef.current += 1;
 
@@ -231,7 +231,7 @@ export default function BuyNowCheckoutModal({
       // Do not allow another creation until that request has settled/rolled back.
       setCreatingSession(creatingSessionRef.current);
       setResumingSession(false);
-      setError(null);
+      if (!keepError) setError(null);
       setStep((currentStep) =>
         currentStep === "payment" ? "shipping" : currentStep,
       );
@@ -267,7 +267,9 @@ export default function BuyNowCheckoutModal({
     (rate: SelectedShippingRate | null) => {
       if (creatingSessionRef.current) return;
       if (requiresRateChoice && !rate) return;
-      resetCheckoutState({ rollback: true });
+      // Rates reload by themselves after a refused checkout. Keep the reason on
+      // screen until the buyer tries again or changes the address.
+      resetCheckoutState({ rollback: true, keepError: true });
       setRequiresRateChoice(false);
       setSelectedRate(rate);
     },

@@ -317,7 +317,9 @@ export default function MobileFilterBar({ popularTags, areaName, cityHint }: { p
       {geoLat && geoLng && draftRadius && <input type="hidden" name="lng" value={geoLng} />}
       {geoLat && geoLng && draftRadius && <input type="hidden" name="radius" value={draftRadius} />}
       {draftArea && draftRadius && <input type="hidden" name="area" value={draftArea} />}
-      <input type="hidden" name="sort" value={currentSort} />
+      {/* Only keep a sort the address already has. Adding "newest" here would
+          follow the buyer into their next search and hide the best matches. */}
+      {searchParams.has("sort") && <input type="hidden" name="sort" value={currentSort} />}
       {/* Selected tags preserved as hidden inputs */}
       {draftTags.map((t) => (
         <input key={t} type="hidden" name="tag" value={t} />

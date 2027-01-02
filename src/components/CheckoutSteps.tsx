@@ -1,3 +1,5 @@
+import { useEffect, useLayoutEffect, useRef } from "react";
+
 export type CheckoutStep<Key extends string> = { key: Key; label: string };
 
 /** The step bar shared by the cart and Buy now, so both checkouts read the same. */
@@ -17,6 +19,34 @@ export default function CheckoutSteps<Key extends string>({
   const index = Math.max(0, steps.findIndex((entry) => entry.key === current));
   // Keep labels legible when the modal or cart is narrow relative to the text.
   const cart = steps.length === 4;
+  const activeStep = useRef<HTMLLIElement>(null);
+  const previous = useRef(current);
+  const hadCheckoutFocus = useRef(false);
+
+  useEffect(() => {
+    const region = 'main, [role="dialog"]';
+    const checkout = activeStep.current?.closest(region);
+    if (!checkout) return;
+    const trackFocus = () => {
+      hadCheckoutFocus.current = document.activeElement?.closest(region) === checkout;
+    };
+    trackFocus();
+    document.addEventListener("focusin", trackFocus);
+    return () => document.removeEventListener("focusin", trackFocus);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (previous.current === current) return;
+    previous.current = current;
+    // A removed or disabled Continue button leaves focus on the body.
+    // Respect an existing focus target, including an embedded payment form.
+    if (hadCheckoutFocus.current && document.activeElement === document.body &&
+        !document.hidden && document.hasFocus()) {
+      // The cart already scrolls its heading. A dialog scrolls independently.
+      activeStep.current?.focus({ preventScroll: cart });
+    }
+  }, [cart, current]);
+
   const columns = cart ? "grid-cols-2 gap-y-2 @[17rem]:grid-cols-4 @max-[19rem]:text-xs" : "grid-cols-1 gap-y-2 @[15rem]:grid-cols-3";
   const underline = cart ? "@[17rem]:block" : "@[15rem]:block";
   const highlight = cart ? "@max-[17rem]:bg-white" : "@max-[15rem]:bg-white";
@@ -39,6 +69,7 @@ export default function CheckoutSteps<Key extends string>({
         {steps.map((entry) => (
           <li
             key={entry.key}
+            ref={current === entry.key ? activeStep : undefined}
             aria-current={current === entry.key ? "step" : undefined}
             tabIndex={current === entry.key ? -1 : undefined}
             className={`relative z-[1] min-w-0 rounded-md pb-1 [overflow-wrap:anywhere] text-center transition-colors duration-300 ${

@@ -14,7 +14,7 @@ import ListingCard from "@/components/ListingCard";
 import { safeJsonLd } from "@/lib/json-ld";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingPublicCatalogPage } from "@/lib/listingPublicCatalogAccess";
-import { cityLocationFilter } from "@/lib/cityCatalog";
+import { cityFiltersHref, cityLocationFilter } from "@/lib/cityCatalog";
 import { formatCurrencyMinorUnitAmount } from "@/lib/money";
 import { formatCityState } from "@/lib/locationDisplay";
 import { sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
@@ -116,6 +116,8 @@ export default async function BrowseMetroCategoryPage({
 
   const cityName = formatCityState(metro.name, metro.state);
   const categoryLabel = CATEGORY_LABELS[categoryKey] ?? categoryKey;
+
+  const filtersHref = cityFiltersHref(metroSlug, metro, query.sort, categoryKey);
 
   // Auth for favorites and actor-bound block filtering in the catalog source.
   const { userId } = await auth();
@@ -241,7 +243,7 @@ export default async function BrowseMetroCategoryPage({
         <LocationBrowseSortSelect
           basePath={`/browse/${metroSlug}/${category.toLowerCase()}`}
           currentSort={sort}
-          filtersHref={`/browse?category=${categoryKey}&lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`}
+          filtersHref={filtersHref}
         />
       </div>
 
@@ -297,7 +299,7 @@ export default async function BrowseMetroCategoryPage({
       {listingCount > CATALOG_PAGE_SIZE && (
         <div className="mb-10 text-center">
           <Link
-            href={`/browse?category=${categoryKey}&lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`}
+            href={filtersHref}
             className="text-sm text-neutral-500 hover:underline"
           >
             {/* Browse searches a 50-mile circle, which can include pieces just

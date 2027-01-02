@@ -449,3 +449,15 @@ test("a hyphen cannot resolve a competing place, origin, delivery, compound or s
     "in-stock lamp in stock", "lamp in-stock ready to ship", "lamp in-stock in-stock",
   ]) assert.deepEqual(areaChoices(words + " in Austin", areas), [], words);
 });
+
+test("the selected city keeps an explicit minimum and availability", () => {
+  const text = "walnut desk over $500 in stock in Austin";
+  const [choice] = areaChoices(text, areas);
+  const params = new URL(selectedAreaHref(text, choice, areas), "https://example.test").searchParams;
+  assert.equal(params.get("area"), "austin-tx");
+  assert.equal(params.get("min"), "500.01");
+  assert.equal(params.get("type"), "IN_STOCK");
+  assert.equal(params.get("q"), "walnut desk");
+  assert.equal(params.has("category"), false);
+  assert.equal(params.has("max"), false);
+});

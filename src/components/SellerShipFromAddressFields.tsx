@@ -89,6 +89,12 @@ export default function SellerShipFromAddressFields({
             id="ship-from-state"
             name="shipFromState"
             autoComplete="address-level1"
+            // A completed form action resets this list even though React still
+            // holds the choice. Keep the reset value on the current state so
+            // the next save can't send a blank.
+            ref={(list) => {
+              if (list) for (const option of list.options) option.defaultSelected = option.value === state;
+            }}
             value={state}
             onChange={(event) => setState(event.target.value)}
             className={inputClass}
