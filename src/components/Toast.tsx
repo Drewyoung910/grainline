@@ -70,7 +70,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   // Where focus was before it entered each toast, to return it there when a
   // toast button removes the toast (otherwise focus drops to the page body).
   const returnFocus = useRef<Map<number, HTMLElement>>(new Map());
-  const retainedIds = useRef<Set<number>>(new Set());
+  // Only unfocused plain errors can be replaced by another copy.
+  // Focused notices and buttons are retained with a null value.
+  const retainedIds = useRef(new Map<number, string | null>());
 
   const releaseFocus = useCallback((id: number, toastElement: Element | null) => {
     const target = returnFocus.current.get(id);
@@ -145,13 +147,20 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const toast = useCallback((message: string, type: ToastType = "info", options?: ToastOptions) => {
     const id = nextId.current++;
+    if (type === "error" && !options?.action) {
+      for (const [previous, text] of retainedIds.current) {
+        if (text !== message) continue;
+        activeIds.current = activeIds.current.filter((activeId) => activeId !== previous);
+        removeToast(previous);
+      }
+    }
     setToasts((prev) => [...prev, { id, message, type, action: options?.action }]);
     activeIds.current.push(id);
-    if (type === "error" || options?.action) retainedIds.current.add(id);
+    if (type === "error" || options?.action) retainedIds.current.set(id, options?.action ? null : message);
     if (type !== "error") scheduleDismiss(id, options?.action ? ACTION_AUTO_DISMISS_MS : AUTO_DISMISS_MS);
     trimToasts();
     return id;
-  }, [scheduleDismiss, trimToasts]);
+  }, [scheduleDismiss, trimToasts, removeToast]);
 
   useEffect(() => {
     const activeTimers = timers.current;
@@ -236,14 +245,18 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               }}
               data-toast-id={t.id}
               onFocus={(event) => {
-                retainedIds.current.add(t.id);
+                retainedIds.current.set(t.id, null);
                 const from = event.relatedTarget as HTMLElement | null;
                 if (from && !event.currentTarget.contains(from)) returnFocus.current.set(t.id, from);
                 pauseDismiss(t.id, "focus");
               }}
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) {
-                  if (t.type !== "error" && !t.action) retainedIds.current.delete(t.id);
+                  if (!t.action && t.type === "error" && activeIds.current.includes(t.id)) {
+                    retainedIds.current.set(t.id, t.message);
+                  } else if (!t.action) {
+                    retainedIds.current.delete(t.id);
+                  }
                   resumeDismiss(t.id, "focus");
                   trimToasts();
                 }

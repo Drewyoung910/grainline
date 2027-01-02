@@ -347,10 +347,10 @@ describe("accessibility follow-ups", () => {
   it("labels report forms and exposes them as dialogs", () => {
     const report = source("src/components/BlockReportButton.tsx");
 
-    assert.match(report, /htmlFor="report-reason"/);
-    assert.match(report, /id="report-reason"/);
-    assert.match(report, /htmlFor="report-details"/);
-    assert.match(report, /id="report-details"/);
+    assert.match(report, /htmlFor=\{reportReasonId\}/);
+    assert.match(report, /id=\{reportReasonId\}/);
+    assert.match(report, /htmlFor=\{reportDetailsId\}/);
+    assert.match(report, /id=\{reportDetailsId\}/);
     assert.match(report, /aria-haspopup="dialog"/);
     assert.match(report, /role="dialog"/);
     assert.match(report, /aria-label="Report and block options"/);

@@ -36,7 +36,7 @@ export default function BrowseKeywords({ q, filters }: { q: string; filters: str
 
   return (
     <details className="max-w-full text-sm">
-      <summary className="min-h-11 cursor-pointer py-3 underline underline-offset-4">Edit keywords</summary>
+      <summary className="tool-toggle min-h-11 w-fit cursor-pointer py-3 font-medium">Edit keywords</summary>
       <form action="/browse" method="get" className="flex flex-wrap items-end gap-2" onSubmit={event => {
         event.preventDefault();
         const input = event.currentTarget.elements.namedItem("q") as HTMLInputElement;
