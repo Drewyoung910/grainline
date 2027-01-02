@@ -1839,7 +1839,7 @@ function inlineImageFixture() {
   const Toolbar = load("src/components/MarkdownToolbar.tsx", {
     react: runtime.react,
     "@tiptap/react": { useEditor: options => { update = options.onUpdate; return editor; } },
-    "@tiptap/starter-kit": {}, "@tiptap/extension-image": {}, "tiptap-markdown": {},
+    "@tiptap/starter-kit": { __esModule: true, default: { configure: () => ({}) } }, "@tiptap/extension-image": {}, "tiptap-markdown": {},
     "@tiptap/extension-link": { configure() {} },
     "@/components/ActionForm": { useActionFormPending: () => saving },
     "@/components/Toast": { useToast: () => ({ toast: message => errors.push(message) }) },

@@ -39,22 +39,36 @@ export default function FulfillmentActionForm({
     event.preventDefault();
     if (!ready || actions.busy) return;
     const form = new FormData(event.currentTarget);
-    setError(null);
-    if (action === "shipped") {
-      const gap = !form.get("trackingCarrier") ? "carrier" : !String(form.get("trackingNumber") ?? "").trim() ? "number" : null;
+    const tracking = action === "shipped" ? {
+      trackingCarrier: String(form.get("trackingCarrier") ?? ""),
+      trackingNumber: String(form.get("trackingNumber") ?? "").trim(),
+    } : null;
+    if (tracking) {
+      const gap = !tracking.trackingCarrier ? "carrier" : !tracking.trackingNumber ? "number" : null;
       setMissing(gap);
       if (gap) {
+        setError(null);
         (gap === "carrier" ? carrierRef : numberRef).current?.focus();
+        return;
+      }
+      // Match the fulfillment route before showing the number in the confirmation.
+      if (!/^[A-Za-z0-9][A-Za-z0-9 -]{4,99}$/.test(tracking.trackingNumber)) {
+        setError("Check the tracking number. Use 5–100 letters, digits, spaces or hyphens, starting with a letter or digit.");
+        numberRef.current?.focus();
         return;
       }
     }
     if (!actions.begin()) return;
-    if (action === "shipped") {
-      setSubmitted({
-        orderId,
-        carrier: String(form.get("trackingCarrier") ?? ""),
-        number: String(form.get("trackingNumber") ?? "").trim(),
-      });
+    const question = tracking
+      ? `Mark this order as shipped?\n\n${tracking.trackingCarrier} · ${tracking.trackingNumber}\n\nThe buyer will see these details. You can’t change them here afterward.`
+      : "Mark this order as ready for pickup? The buyer will see that they can collect it. You can’t undo this here.";
+    if (!window.confirm(question)) {
+      actions.release();
+      return;
+    }
+    setError(null);
+    if (tracking) {
+      setSubmitted({ orderId, carrier: tracking.trackingCarrier, number: tracking.trackingNumber });
     }
     setPending(true);
     try {
@@ -63,11 +77,7 @@ export default function FulfillmentActionForm({
         signal: AbortSignal.timeout?.(45_000),
         headers: { "Content-Type": "application/json", "X-Grainline-Receipt": "1" },
         redirect: "manual",
-        body: JSON.stringify({
-          action,
-          trackingCarrier: form.get("trackingCarrier") ?? undefined,
-          trackingNumber: form.get("trackingNumber") ?? undefined,
-        }),
+        body: JSON.stringify({ action, ...tracking }),
       });
       if (res.status >= 400 && res.status < 500 && res.status !== 408) {
         setError(await readApiErrorMessage(res, "This order could not be updated."));
