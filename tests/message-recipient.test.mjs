@@ -18,7 +18,7 @@ import { HELD } from "../scripts/pending-order-case-ledger.mjs";
 import { featuredSources } from "../scripts/featured-choices-stage.mjs";
 import { checksum, checkedPrefix, manifest, successor } from "../scripts/message-recipient-posture.mjs";
 import { recipientSources, recipientStage } from "../scripts/message-recipient-stage.mjs";
-import { staffTicketMigration, noticeMigration, supportExportMigration, preferenceMigration, reviewedMailSources } from "./helpers/reviewed-shipping-sources.mjs";
+import { refundLookupMigration, staffTicketMigration, noticeMigration, supportExportMigration, preferenceMigration, reviewedMailSources } from "./helpers/reviewed-shipping-sources.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
@@ -49,6 +49,7 @@ test("hold exactly the three historical sources and restore all 480 after stagin
   mkdirSync(temp);
   cpSync(migrationRoot, source, { recursive: true });
   assert.throws(() => recipientSources(root));
+  renameSync(join(source, refundLookupMigration), join(trial, refundLookupMigration));
   renameSync(join(source, staffTicketMigration), join(trial, staffTicketMigration));
   assert.throws(() => recipientSources(root));
   renameSync(join(source, supportExportMigration), join(trial, supportExportMigration));

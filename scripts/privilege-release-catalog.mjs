@@ -57,6 +57,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261231115100_enable_review_reply_notice",
       "20261231115200_isolate_internal_support_exports",
       "20261231115300_read_staff_support_ticket",
+      "20261231115400_shortcut_empty_refund_history",
     ]),
     laterPendingMigrations: Object.freeze([]),
     tables: Object.freeze({
@@ -143,6 +144,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261231115100_enable_review_reply_notice",
       "20261231115200_isolate_internal_support_exports",
       "20261231115300_read_staff_support_ticket",
+      "20261231115400_shortcut_empty_refund_history",
     ]),
     laterPendingMigrations: Object.freeze([
       "20261101080000_prepare_email_service_least_privilege",
