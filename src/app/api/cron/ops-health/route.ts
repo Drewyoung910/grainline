@@ -75,7 +75,8 @@ export async function GET(request: Request) {
             startedAt: { lt: staleCronRunningBefore },
             jobName: { not: "ops-health" },
           },
-          orderBy: { startedAt: "asc" },
+          // Keep a newly stalled job visible even when the sample is full.
+          orderBy: { startedAt: "desc" },
           take: 25,
           select: { id: true, jobName: true, bucket: true, startedAt: true },
         }),
@@ -192,7 +193,13 @@ export async function GET(request: Request) {
         issues.orderDisputeRecoveryIssueCount > 0 ||
         issues.savedSearchRlsCanaryIssueCount > 0
       ) {
+        // A job interrupted before it wrote a receipt still needs review.
+        // Group an older backlog separately so new issues get their usual alert.
+        const olderStallsOnly = staleRunningCronRuns.length > 0
+          && staleRunningCronRuns.every(run => run.startedAt < failedCronSince)
+          && Object.entries(issues).every(([key, count]) => key === "staleRunningCronRunCount" || count === 0);
         Sentry.captureMessage("Ops health check found actionable issues", {
+          fingerprint: olderStallsOnly ? ["cron_ops_health", "older_stalled_jobs"] : undefined,
           level: "warning",
           tags: { source: "cron_ops_health" },
           extra: {

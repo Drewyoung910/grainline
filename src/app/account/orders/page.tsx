@@ -239,7 +239,9 @@ export default async function AccountOrdersPage({
                       href={`/dashboard/orders/${order.id}`}
                       className="btn btn-secondary btn-sm"
                     >
-                      View details
+                      {shipped && !order.labelTrackingNumber
+                        ? "View details and check for tracking"
+                        : "View details"}
                     </Link>
                   </div>
                 </div>
