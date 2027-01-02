@@ -5,6 +5,9 @@ import { pathToFileURL } from "node:url";
 import pg from "pg";
 
 import {
+  STAFF_TICKET_INSPECTION,
+  STAFF_TICKET_BODY,
+  STAFF_TICKET_IDENTITY,
   privateTableFunctionExecuteRoles,
   privateTablePreparationReleaseIds,
   verifyPrivateTablePreparationSource,
@@ -148,6 +151,7 @@ function currentRuntimeReadiness() {
   entries[writer] = required(featured, "eaf645fa096f119924effdc7629775af1943cb41b10db099bb23c172568c7d10");
 
   entries.push(
+    required(STAFF_TICKET_IDENTITY, STAFF_TICKET_BODY),
     required(
       "public.grainline_support_request_owner_export()",
       "02eb3d5841eee8aa0907b3d3b75dd36c29b34929e2d5841ca28912e584edf859",
@@ -263,7 +267,13 @@ async function inspectRole({
              session_user::text AS session_user_name,
              current_database()::text AS database_name,
              pg_catalog.current_setting('transaction_read_only') = 'on' AS read_only,
-             procedure.oid IS NOT NULL AS function_exists,
+             procedure.oid IS NOT NULL AND (
+               expected.function_identity <> '${STAFF_TICKET_IDENTITY}'
+               OR ((${STAFF_TICKET_INSPECTION}) AND EXISTS (
+                 SELECT FROM pg_catalog.aclexplode(procedure.proacl) a
+                  WHERE a.grantee = current_user::pg_catalog.regrole
+               ))
+             ) AS function_exists,
              pg_catalog.has_function_privilege(
                current_user,
                procedure.oid,

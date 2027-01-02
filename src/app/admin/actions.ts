@@ -25,9 +25,16 @@ export type AdminOrderActionState = {
   ok: boolean;
   error?: string;
   labelNotesFull?: true;
+  checkPin?: true;
   // Only a confirmed refusal after requireAdmin can offer local recovery.
   restoreFor?: { id: string; role: string };
 };
+
+const DRAFT_PIN_CHECK = {
+  ok: false,
+  checkPin: true,
+  error: "This submission stopped before saving. If your admin PIN has expired, enter it when prompted.",
+} as const;
 
 const ORDER_NOTE_MAX_CHARS = 2_000;
 const ORDER_REVIEW_NOTE_MAX_CHARS = 10_000;
@@ -172,8 +179,7 @@ export async function recordLabelVoided(
         return { ...LABEL_RECORD_CAPACITY_ERROR, restoreFor };
       }
     }
-    const pinExpired = adminPinExpiredActionState(error);
-    if (pinExpired) return pinExpired;
+    if (!restoreFor && adminPinExpiredActionState(error)) return DRAFT_PIN_CHECK;
     logServerError(error, {
       source: "admin_order_record_label_voided",
       extra: { orderId },
@@ -183,9 +189,10 @@ export async function recordLabelVoided(
 }
 
 export async function appendNote(orderId: string, _prevState: unknown, formData: FormData): Promise<AdminOrderActionState> {
+  let restoreFor: AdminOrderActionState["restoreFor"];
   try {
     const admin = await requireAdmin();
-    const restoreFor = { id: admin.id, role: admin.role };
+    restoreFor = { id: admin.id, role: admin.role };
     const note = staffText(formData, "note");
     if (!note) return { ok: false, restoreFor, error: "Enter a note before appending." };
     if (note.length > ORDER_NOTE_MAX_CHARS) {
@@ -214,8 +221,7 @@ export async function appendNote(orderId: string, _prevState: unknown, formData:
     revalidatePath(`/admin/orders/${orderId}`);
     return { ok: true };
   } catch (error) {
-    const pinExpired = adminPinExpiredActionState(error);
-    if (pinExpired) return pinExpired;
+    if (!restoreFor && adminPinExpiredActionState(error)) return DRAFT_PIN_CHECK;
     logServerError(error, {
       source: "admin_order_append_note",
       extra: { orderId },

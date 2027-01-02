@@ -4,6 +4,7 @@ import {
   reviewReplyNoticeSource,
   reviewReplyPreferencesSource,
   supportExportReaderSource,
+  staffTicketReaderSource,
 } from "./helpers/review-reply-preferences-source.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -88,6 +89,10 @@ const validatorBody = (sql) => sql
 const preferenceBody = (sql) => functionSourceFromMigration(sql, "grainline_user_owner_notification_preference_update");
 sourceByIdentity.set(replyValidator, validatorBody(preferenceSql));
 sourceByIdentity.set(replyWriter, preferenceBody(preferenceSql));
+
+const ticketIdentity = "public.grainline_support_request_staff_by_id(text)";
+const ticketBody = staffTicketReaderSource().split("$staff_by_id$")[1];
+sourceByIdentity.set(ticketIdentity, ticketBody);
 
 const supportName = "grainline_support_request_owner_export";
 const supportIdentity = `public.${supportName}()`;
@@ -413,7 +418,7 @@ test("review reply preferences require the exact installed validator, writer and
   }
 });
 
-test("the reply sender and Support export require the reviewed installed bodies and execution rights", async () => {
+test("the reply sender, Support export and exact staff lookup require the reviewed installed bodies and execution rights", async () => {
   const social = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter((entry) => entry.identity === socialIdentity);
   assert.equal(social.length, 1);
   assert.equal(social[0].executeRole, "runtime");
@@ -455,6 +460,14 @@ test("the reply sender and Support export require the reviewed installed bodies 
     { source: oldCore }, { source: sourceByIdentity.get(coreIdentity) + " " },
     { function_exists: false }, { function_execute: true }, { function_execute: null },
   ]) await reject(coreIdentity, fields);
+  const ticket = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter((entry) => entry.identity === ticketIdentity);
+  assert.equal(ticket.length, 1);
+  assert.equal(ticket[0].executeRole, "runtime");
+  assert.deepEqual(ticket[0].sourceSha256s, [sha256(ticketBody)]);
+  for (const fields of [
+    { source: ticketBody + " " }, { source: null }, { function_exists: false },
+    { function_execute: false }, { function_execute: null },
+  ]) await reject(ticketIdentity, fields);
   const support = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter((entry) => entry.identity === supportIdentity);
   assert.equal(support.length, 1);
   assert.equal(support[0].executeRole, "runtime");

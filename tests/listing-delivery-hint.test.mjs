@@ -22,16 +22,16 @@ const item = {
   packagedHeightCm: 10, packagedWeightGrams: 500,
 };
 const Marker = () => null;
-function findHint(node) {
+function findHint(node, type = Marker) {
   if (!node || typeof node !== "object") return null;
   if (Array.isArray(node)) {
     for (const child of node) {
-      const found = findHint(child);
+      const found = findHint(child, type);
       if (found) return found;
     }
     return null;
   }
-  return node.type === Marker ? node : findHint(node.props?.children);
+  return node.type === type ? node : findHint(node.props?.children, type);
 }
 
 async function formHint(listing, params = {}) {
@@ -339,4 +339,51 @@ test("saved package links focus the missing address without sending draft or lis
     await hintFor(shop, piece, params, props => { link = props; });
     assert.equal(new URL(link.href, "https://example.test").hash, hash);
   }
+});
+
+test("edit offers recent sizes only when the owner's calculated parcel needs dimensions", async () => {
+  const blank = { ...item, packagedLengthCm: null, packagedWidthCm: null, packagedHeightCm: null,
+    reservedForUserId: null, customOrderConversationId: null };
+  const recent = [{ lengthIn: 12, widthIn: 9, heightIn: 5 }];
+  const reads = [];
+  const offer = async (shop, patch = {}, params = {}) => {
+    const node = await formHint({ ...blank, ...patch }, params);
+    if (!node) return null;
+    const hint = loadWithStubs("src/components/ListingDeliveryHint.tsx", {
+      ...modules,
+      "@/lib/sellerDeliveryReadiness": delivery,
+      "@/lib/sellerOwnerPrivateAccess": { sellerOwnerShopSettingsState: async () => shop },
+      "@/lib/listingOwnerAccess": { listingOwnerRecentPackageSizes: async (...args) => {
+        reads.push(args);
+        return recent;
+      } },
+      "@/components/ReusePackageSize": { default: Marker },
+    });
+    const tree = await hint.default(node.props);
+    const sizes = findHint(tree, hint.RecentPackageSizes);
+    return sizes ? sizes.type(sizes.props) : null;
+  };
+  const review = { setup: "packages" };
+  for (const patch of [
+    { packagedLengthCm: 1 }, { packagedWidthCm: 0 }, { packagedHeightCm: 2 },
+    { isPrivate: true }, { sellerId: "different" }, { reservedForUserId: "buyer" },
+    { customOrderConversationId: "custom" }, { status: "SOLD" },
+  ]) assert.equal(await offer(address, patch, review), null);
+  for (const shop of [
+    null, { ...address, allowLocalPickup: true, shipFromCity: null },
+    { ...address, shippingFlatRateCents: 0, useCalculatedShipping: false },
+    { ...address, shippingFlatRateCents: 800, useCalculatedShipping: false },
+    { ...address, defaultPkgLengthCm: 12, defaultPkgWidthCm: 9, defaultPkgHeightCm: 5 },
+  ]) assert.equal(await offer(shop, { packagedWeightGrams: null }, review), null);
+  assert.deepEqual(reads, []);
+  const withPickup = { ...address, allowLocalPickup: true, shippingFlatRateCents: 700 };
+  for (const result of [
+    await offer(address), await offer(withPickup), await offer(withPickup, {}, review),
+    await offer(address, { status: "DRAFT", packagedWeightGrams: null }, { setup: "draft-package" }),
+  ]) {
+    assert.ok(result, "blank calculated parcel should offer recent sizes");
+    assert.equal(result.type, Marker);
+    assert.deepEqual(result.props, { viewerId: "clerk", recent });
+  }
+  assert.deepEqual(reads, Array(4).fill(["owner", "shop"]));
 });

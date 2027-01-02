@@ -28,7 +28,7 @@ import {
 import { featuredSources, retainedStage } from "../scripts/featured-choices-stage.mjs";
 import { compareReceipts } from "../scripts/featured-choices-release.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
-import { mailMigration, noticeMigration, supportExportMigration, preferenceMigration, reviewedFeaturedSources, reviewedShippingSources } from "./helpers/reviewed-shipping-sources.mjs";
+import { staffTicketMigration, mailMigration, noticeMigration, supportExportMigration, preferenceMigration, reviewedFeaturedSources, reviewedShippingSources } from "./helpers/reviewed-shipping-sources.mjs";
 
 const sha = (x) => createHash("sha256").update(x).digest("hex");
 const migrationRoot = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR || "prisma/migrations";
@@ -160,6 +160,8 @@ test("hold exactly the three historical sources and restore all 479 after stagin
   const held = join(temp, "retained-choices");
   mkdirSync(temp);
   cpSync(migrationRoot, source, { recursive: true });
+  assert.throws(() => featuredSources(root));
+  renameSync(join(source, staffTicketMigration), join(trial, staffTicketMigration));
   assert.throws(() => featuredSources(root));
   renameSync(join(source, supportExportMigration), join(trial, supportExportMigration));
   assert.throws(() => featuredSources(root));

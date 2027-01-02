@@ -1,3 +1,8 @@
+import { auth } from "@clerk/nextjs/server";
+import { redirect } from "next/navigation";
+import { adminActionRatelimit, safeRateLimit } from "@/lib/ratelimit";
+import { lookupStaffTicket, type TicketLookupResult } from "@/lib/supportTicketLookup";
+import TicketLookup from "./TicketLookup";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
 import Link from "next/link";
@@ -326,6 +331,22 @@ export default async function AdminSupportPage({
   // The staff reader accepts at most 1,000 pages. A link past that
   // boundary would be clamped back to this same page.
   const activePages = Math.min(1000, Math.ceil(activeCount / ACTIVE_PAGE_SIZE));
+  const staffId = staff.id;
+  async function findTicket(_previous: TicketLookupResult, form: FormData): Promise<TicketLookupResult> {
+    "use server";
+    const { userId } = await auth();
+    if (!userId) redirect("/");
+    const { success } = await safeRateLimit(adminActionRatelimit, userId);
+    if (!success) return "unavailable";
+    const viewer = await requireAdminPageAccess();
+    if (!viewer || viewer.id !== staffId) redirect(page === 1 ? "/admin/support" : `/admin/support?page=${page}`);
+    try {
+      return await lookupStaffTicket(viewer.id, form);
+    } catch {
+      return "unavailable";
+    }
+  }
+
   const activeRequestRows = supportState.active;
   const recentlyClosedRows = supportState.recent;
   const closureLabels = await userStaffAdminLabels(getOrderStaffReadClient(), {
@@ -370,7 +391,7 @@ export default async function AdminSupportPage({
   return (
     <main className="mx-auto max-w-7xl">
       <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        <div className="min-w-0 flex-auto">
           <h1 className="font-display text-2xl font-semibold">Support Requests ({activeCount} open)</h1>
           <p className="mt-1 text-sm text-neutral-500">
             Open support and data requests are sorted by their 45-day deadlines. Times are in UTC.
@@ -378,6 +399,7 @@ export default async function AdminSupportPage({
               <> Only the first {(activePages * ACTIVE_PAGE_SIZE).toLocaleString("en-US")} open requests are available here.</>
             )}
           </p>
+          <TicketLookup key={`${staff.id}:${staff.role}:${page}`} findAction={findTicket} />
         </div>
       </div>
 

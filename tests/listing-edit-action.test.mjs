@@ -329,6 +329,10 @@ async function loadCreateAction(kind, postSave = null, copy = null, listingOwner
       ? { ...current, sellerProfileId: current.id } : null },
   });
   const Page = loadWithStubs(`src/app/dashboard/listings/${kind}/page.tsx`, {
+    "@/components/ListingDeliveryHint": loadWithStubs("src/components/ListingDeliveryHint.tsx", {
+      "@/lib/listingOwnerAccess": { listingOwnerRecentPackageSizes },
+      "@/lib/serverErrorLogger": { logServerError: (_error, info) => events.push(info.source) },
+    }),
     "@prisma/client": { ListingStatus },
     "@clerk/nextjs/server": { auth: async () => ({ userId: copy?.signedOut ? null : current.userId === "maker" ? "clerk" : "clerk-2" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
@@ -348,7 +352,6 @@ async function loadCreateAction(kind, postSave = null, copy = null, listingOwner
     "@/lib/listingEditState": editState,
     "@/components/CharCounter": loadWithStubs("src/components/CharCounter.tsx"),
     "@/lib/listingOwnerAccess": {
-      listingOwnerRecentPackageSizes,
       listingOwnerEditor: async (actor, id) => {
         reads.push([actor, id]);
         return copy.source;
