@@ -381,8 +381,8 @@ export function RecoveryChecks({ report, dispute = false }: { dispute?: boolean;
         </>
       ))}
       {!dispute && packageStage.PACKAGE_FULFILLMENT === true && (
-        <Link href="/admin/orders?filter=labels" prefetch={false} className="mt-2 inline-block font-medium underline underline-offset-4">
-          View current label review queue
+        <Link href="/admin/orders?filter=review" prefetch={false} className="mt-2 inline-block font-medium underline underline-offset-4">
+          View all orders needing review
         </Link>
       )}
     </div>

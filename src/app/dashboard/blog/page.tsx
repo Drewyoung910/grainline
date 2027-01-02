@@ -6,6 +6,7 @@ import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { revalidatePath } from "next/cache";
+import { publishedPostHiddenReason } from "@/lib/blogVisibility";
 import { BLOG_TYPE_LABELS, BLOG_TYPE_COLORS } from "@/lib/blog";
 import BlogStatusButton from "@/components/BlogStatusButton";
 import ToastOnMount from "@/components/ToastOnMount";
@@ -110,8 +111,15 @@ async function DashboardBlogContent({
     select: {
       id: true, slug: true, title: true, type: true, status: true,
       publishedAt: true, readingTimeMinutes: true,
+      authorAccountActive: true, sellerProfileId: true, authorSellerPubliclyOrderable: true,
     },
   });
+
+  const now = new Date();
+  const cards = posts.map(post => ({
+    ...post,
+    hiddenReason: post.status === "PUBLISHED" ? publishedPostHiddenReason(post, now) : null,
+  }));
 
   const STATUS_COLORS: Record<string, string> = {
     DRAFT: "bg-neutral-100 text-neutral-600",
@@ -175,32 +183,32 @@ async function DashboardBlogContent({
         </div>
       ) : (
         <ul className="divide-y divide-neutral-100 card-section">
-          {posts.map((p) => (
+          {cards.map((p) => (
             <li key={p.id} className="flex flex-col items-stretch gap-3 bg-white px-4 py-3 hover:bg-neutral-50 sm:flex-row sm:items-center sm:gap-4">
               <Link
-                href={p.status === "PUBLISHED" ? `/blog/${p.slug}` : `/dashboard/blog/${p.id}/edit`}
+                href={p.status === "PUBLISHED" && !p.hiddenReason ? `/blog/${p.slug}` : `/dashboard/blog/${p.id}/edit`}
                 className="flex-1 min-w-0 rounded-md focus:outline-none focus:ring-2 focus:ring-neutral-300"
               >
                 <div className="flex flex-wrap items-center gap-2 mb-0.5">
                   <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${BLOG_TYPE_COLORS[p.type]}`}>
                     {BLOG_TYPE_LABELS[p.type]}
                   </span>
-                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[p.status] ?? "bg-neutral-100 text-neutral-600"}`}>
-                    {p.status.charAt(0) + p.status.slice(1).toLowerCase()}
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${p.hiddenReason ? STATUS_COLORS.DRAFT : STATUS_COLORS[p.status]}`}>
+                    {p.hiddenReason ? "Not public" : p.status.charAt(0) + p.status.slice(1).toLowerCase()}
                   </span>
                 </div>
                 <div className="font-medium truncate">{p.title}</div>
                 <div className="text-xs text-neutral-500 mt-0.5">
-                  {p.status === "PUBLISHED" && p.publishedAt
+                  {p.hiddenReason ?? (p.status === "PUBLISHED" && p.publishedAt
                     ? `Published ${new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}`
                     : p.publishedAt
                       ? `Not visible now · first published ${new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}`
-                      : "Not published yet"}
+                      : "Not published yet")}
                   {p.readingTimeMinutes ? ` · ${p.readingTimeMinutes} min read` : ""}
                 </div>
               </Link>
               <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto sm:shrink-0">
-                {p.status === "PUBLISHED" && (
+                {p.status === "PUBLISHED" && !p.hiddenReason && (
                   <Link
                     href={`/blog/${p.slug}`}
                     className="btn btn-secondary btn-sm justify-center pointer-coarse:min-h-11"

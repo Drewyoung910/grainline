@@ -128,7 +128,7 @@ export default async function AdminOrderDetailPage({
             )}
           </div>
           <p className="mt-1 text-sm text-neutral-500">
-            {order.createdAt.toLocaleString("en-US")} ·{" "}
+            <LocalDate date={order.createdAt} precise /> ·{" "}
             <span className="font-medium">
               {fulfillmentStatusLabel(order.fulfillmentStatus)}
             </span>
@@ -162,7 +162,6 @@ export default async function AdminOrderDetailPage({
           <dl className="space-y-3">
             <Field label="Name" value={buyerName} />
             <Field label="Email" value={buyerEmail ?? "—"} />
-            <Field label="Stripe email" value={order.buyerDataPurgedAt ? null : order.buyerEmail} />
             <Field
               label="Ship to"
               value={
@@ -366,7 +365,7 @@ export default async function AdminOrderDetailPage({
                       <div className="text-sm font-medium text-neutral-800">
                         {fmtMoney(event.amountCents, event.currency)}
                       </div>
-                      <div>{event.createdAt.toLocaleString("en-US")}</div>
+                      <div><LocalDate date={event.createdAt} precise /></div>
                     </div>
                   </div>
                   {event.reason && (
@@ -529,7 +528,7 @@ export default async function AdminOrderDetailPage({
               <li key={label} className="flex items-baseline gap-3 text-sm">
                 <span className="w-2 h-2 rounded-full bg-neutral-300 shrink-0 mt-1" />
                 <span className="font-medium text-neutral-700 w-40 shrink-0">{label}</span>
-                <span className="text-neutral-500 text-xs">{at!.toLocaleString("en-US")}</span>
+                <span className="text-neutral-500 text-xs"><LocalDate date={at!} precise /></span>
               </li>
             ))}
           </ol>

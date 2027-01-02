@@ -15,7 +15,9 @@ test("a buyer can match an email number on this page without filtering or select
   const rows = ids.map((id, i) => ({
     id, createdAt: new Date(Date.UTC(2026, 11, 1) - i * 1000), paidAt: new Date("2026-11-30"),
     items: [], itemCount: 0, itemsSubtotalCents: 1000, currency: "usd",
-    fulfillmentStatus: i === 0 ? "PENDING" : "DELIVERED",
+    fulfillmentStatus: ["PENDING", "SHIPPED", "DELIVERED", "SHIPPED", "READY_FOR_PICKUP"][i] ?? "DELIVERED",
+    labelTrackingNumber: i === 3 ? "1Z123456" : null,
+    labelCarrier: i === 3 ? "UPS" : null,
   }));
   let reads = 0, displayed;
   const { default: Page } = loadWithStubs("src/app/account/orders/page.tsx", {
@@ -53,6 +55,13 @@ test("a buyer can match an email number on this page without filtering or select
   assert.doesNotMatch(first, /#aB17xq94/);
   assert.doesNotMatch(first, /<form|<input|<details[^>]+\bopen\b|old_zX17XQ94/);
   assert.match(first, /Preparing/);
+  // A summary without label tracking can still have maker-entered tracking in details.
+  for (const [index, check] of [false, true, true, false, false].entries()) {
+    const link = 'href="/dashboard/orders/' + ids[index] + '">';
+    const expected = check ? "View details and check for tracking" : "View details";
+    assert.ok(first.includes(link + expected + "</a>"), ids[index]);
+  }
+  assert.match(first, /UPS · 1Z123456/);
   assert.deepEqual([...new Set([...first.matchAll(/href="\/dashboard\/orders\/([^"]+)"/g)].map(m => m[1]))], ids.slice(0, 20));
   const next = first.match(/href="\/account\/orders\?cursor=([^"]+)">Next/);
   assert.ok(next);

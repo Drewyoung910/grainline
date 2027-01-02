@@ -180,6 +180,20 @@ test("failed image remains a draft until it is removed",async t=>{
   assert.ok(f.decisions().every(b=>!b.disabled));
 });
 
+test("staff see the whole-order fulfillment consequence only with stock controls", t => {
+  const tray = { listingId: "tray", title: "Tray", quantity: 1 };
+  const bowl = { listingId: "bowl", title: "Bowl", quantity: 1 };
+  for (const items of [[], [tray], [tray, bowl]]) {
+    const f = fixture(t, "staff", denied, items);
+    f.decisions()[1].onClick();
+    const guidance = byType(f.decisionForm().children, "p").map(p => p.children).join(" ");
+    assert.equal(guidance.includes("blocks shipping and pickup updates for the entire order"), items.length > 0);
+    assert.equal(guidance.includes("leave the quantities blank"), items.length > 0);
+    assert.equal(f.decisionInputs().length, items.length + 1);
+    assert.deepEqual(f.requests, []);
+  }
+});
+
 test("staff partial form cannot dispatch over a reply, then keeps the exact amount and stock choices",async t=>{
   const payloads=[];
   const f=fixture(t,"staff",(_action,init)=>{payloads.push(JSON.parse(init.body));return denied();});

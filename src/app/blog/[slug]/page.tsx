@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { publicReviewerName } from "@/lib/reviewAuthorPrivacy";
 import LocalDate from "@/components/LocalDate";
 import { auth } from "@clerk/nextjs/server";
 import type { Metadata } from "next";
@@ -275,6 +276,18 @@ export default async function BlogPostPage({
       }
     }
   }
+
+  // Shorten names here, before any of them reach the browser.
+  const shortName = <T extends { authorName: string | null }>(comment: T) => ({
+    ...comment,
+    authorName: publicReviewerName(comment.authorName, "User"),
+  });
+  const shownComments = visibleComments.map((comment) => ({
+    ...shortName(comment),
+    replies: comment.replies.map((reply) => ({ ...shortName(reply), replies: reply.replies.map(shortName) })),
+  }));
+  const commentCount = shownComments.reduce((count, comment) =>
+    count + 1 + comment.replies.reduce((total, reply) => total + 1 + reply.replies.length, 0), 0);
 
   let isSaved = false;
   if (meId) {
@@ -594,13 +607,13 @@ export default async function BlogPostPage({
       <section id="comments" className="mb-10 scroll-mt-24">
         <BlogCommentTarget />
         <h2 className="font-display text-2xl font-semibold mb-1">
-          {visibleComments.length}{hasMoreComments ? "+" : ""} comment{visibleComments.length !== 1 || hasMoreComments ? "s" : ""}
+          {commentCount} comment{commentCount !== 1 ? "s" : ""} shown
         </h2>
         <p className="text-xs text-neutral-500 mb-5">Comments are moderated before appearing.</p>
 
-        {visibleComments.length > 0 && (
+        {shownComments.length > 0 && (
           <ul className="space-y-4 mb-6">
-            {visibleComments.map((c) => {
+            {shownComments.map((c) => {
               const cAvatarUrl = c.authorSellerAvatarUrl ?? c.authorImageUrl;
               return (
               <li key={c.id} id={`comment-${c.id}`} data-scroll-anchor className="flex flex-col gap-0">
