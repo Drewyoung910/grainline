@@ -1764,3 +1764,74 @@ test("the desktop inbox fallback checks the decoded active composer only, includ
   assert.equal(f.follow(link), "/messages?workspace=account");
   assert.equal(f.prompts.length, 2);
 });
+
+test("a new message alert refreshes the filtered desktop inbox even when one unread replaces another", async t => {
+  const f = desktopInbox(t);
+  f.viewer.unread = 1;
+  f.page.unreadTotal = 1;
+  f.page.conversations = [{ id: "first", unreadCount: 1 }];
+  f.render();
+  await f.load();
+  f.render().find(n => n.type === "controls").props.onQueryChange("oak");
+  f.render();
+  await f.load();
+  const composer = { value: "Unsent" };
+  document.activeElement = composer;
+  document.visibilityState = "visible";
+  const previousUrl = window.location.href;
+  const reads = [];
+  const message = (id, read = false) => ({
+    id, type: "NEW_MESSAGE", read, title: "Message", body: "Private text", link: null, createdAt: "2027-01-02",
+  });
+  let notices = [message("first")];
+  globalThis.fetch = async (url, options) => {
+    if (url === "/api/notifications") return Response.json({ unreadCount: 1, notifications: notices });
+    reads.push([url, options.headers[f.header]]);
+    return Response.json(f.page);
+  };
+  const events = [];
+  document.addEventListener("grainline:message-alert", e => events.push(e.detail));
+  const h = hooks();
+  const Bell = loadWithStubs(source("src/components/NotificationBell.tsx"), {
+    react: { ...h.react, useCallback: fn => fn },
+    "react/jsx-runtime": jsx,
+    "@clerk/nextjs": { useUser: () => ({ isLoaded: true, isSignedIn: true, user: f.viewer.user }) },
+    "next/navigation": { usePathname: () => window.location.pathname, useRouter: () => ({}) },
+    "@/hooks/useOutsidePress": { useOutsidePress() {} },
+    "@/components/notificationIcon": { notificationIcon: () => ({ Icon: "i", color: "" }) },
+  }).default;
+  try {
+    h.render(Bell, { initialUnreadCount: 0, refreshMessageList: true });
+    await flush();
+    const refresh = async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush();
+      return (await f.load()).filter(n => n.type === "row").map(n => n.props.id);
+    };
+    assert.deepEqual(await refresh(), ["first"]);
+    assert.deepEqual(reads, []);
+    f.page.conversations = [{ id: "second", unreadCount: 1 }];
+    notices = [message("second"), message("first", true)];
+    document.hidden = true;
+    assert.deepEqual(await refresh(), ["first"]);
+    document.hidden = false;
+    assert.deepEqual(await refresh(), ["second"]);
+    assert.deepEqual(reads, [["/api/messages/inbox?q=oak", "original-viewer"]]);
+    assert.equal(document.activeElement, composer);
+    assert.equal(composer.value, "Unsent");
+    assert.equal(window.location.href, previousUrl);
+    await refresh();
+    notices = [{ id: "missing-fields" }];
+    await refresh();
+    notices = [{ ...message("other"), type: "CASE_MESSAGE" }, message("second"), message("old", true)];
+    await refresh();
+    assert.equal(reads.length, 1);
+    assert.deepEqual(events, [undefined], "only a refresh signal, with no private data");
+    window.matchMedia = () => ({ matches: false });
+    notices = [message("third")];
+    await refresh();
+    assert.equal(reads.length, 1);
+  } finally {
+    h.unmount();
+  }
+});

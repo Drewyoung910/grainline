@@ -647,7 +647,7 @@ export default function Header() {
                 the search and cart never jump when the icons appear. */}
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center">
               <Show when="signed-in">
-                <NotificationBell key={activeUserId ?? "signed-out"} initialUnreadCount={0} />
+                <NotificationBell key={activeUserId ?? "signed-out"} initialUnreadCount={0} refreshMessageList />
               </Show>
             </span>
 

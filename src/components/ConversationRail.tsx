@@ -29,7 +29,7 @@ function currentConversationId(pathname: string) {
 
 // The list beside an open thread, desktop only. It loads separately so opening
 // a conversation never blanks it, and it refreshes when the thread changes,
-// after sending, when the tab regains focus or when the header count changes.
+// after sending, when the tab regains focus or on a new message alert or count.
 export default function ConversationRail() {
   const { user } = useUser();
   return user ? <ViewerRail key={user.id} viewerId={user.id} /> : <div aria-hidden="true" className="hidden lg:block" />;
@@ -116,7 +116,7 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
 
   React.useEffect(() => {
     let timer: number | null = null;
-    const afterSend = () => {
+    const scheduleRefresh = () => {
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => void load(), REFRESH_AFTER_SEND_MS);
     };
@@ -130,13 +130,15 @@ function ViewerRail({ viewerId }: { viewerId: string }) {
         router.refresh();
       }
     };
-    document.addEventListener("actionform:ok", afterSend);
+    document.addEventListener("actionform:ok", scheduleRefresh);
+    document.addEventListener("grainline:message-alert", scheduleRefresh);
     document.addEventListener("grainline:archive-changed", refreshInbox);
     window.addEventListener("focus", refreshInbox);
     media.addEventListener("change", onMedia);
     return () => {
       if (timer !== null) window.clearTimeout(timer);
-      document.removeEventListener("actionform:ok", afterSend);
+      document.removeEventListener("actionform:ok", scheduleRefresh);
+      document.removeEventListener("grainline:message-alert", scheduleRefresh);
       document.removeEventListener("grainline:archive-changed", refreshInbox);
       window.removeEventListener("focus", refreshInbox);
       media.removeEventListener("change", onMedia);
