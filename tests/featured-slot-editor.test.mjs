@@ -11,7 +11,7 @@ function nodes(n) {
 
 // Run the profile and actual editor, picker and save-delta parser. Only
 // return synthetic owner rows. No account, storage or DB is accessed.
-function fixture(saved) {
+function fixture(saved, archived = []) {
   const toggles=[], ownerReads=[], pages=[];
   const owner = {me:{id:"maker"},seller:{id:"shop",userId:"maker"}};
   const state = {sellerOwnerProfileEditorState:async()=>({
@@ -29,7 +29,8 @@ function fixture(saved) {
   const ownerState = async (actor,id) => {
     assert.equal(actor,"maker");
     ownerReads.push(id);
-    return id==="missing" ? null : {id,sellerId:"shop",title:"Own "+id};
+    return id==="missing" ? null : {id,sellerId:"shop",title:"Own "+id,
+      archivedAt:archived.includes(id) ? new Date("2026-12-31T00:00:00Z") : null};
   };
   const Page = loadWithStubs("src/app/dashboard/profile/page.tsx",{
     "@clerk/nextjs/server":{auth:async()=>({userId:"local"})},
@@ -106,6 +107,34 @@ function fixture(saved) {
 }
 
 const six=["a","b","c","d","e","f"];
+
+test("two archived picks do not consume slots or become extra toggles when changing a live pick",async()=>{
+  const f=fixture(six,["b","d"]);
+  const view=await f.refresh(["a","c","new"]);
+  assert.deepEqual(view.rows.map(row=>row.id),["a","c","new","e","f"]);
+  assert.equal(view.count,"4 of 6 chosen");
+  assert.deepEqual(view.selected,["a","c","e","f"]);
+  assert.deepEqual(view.changes.listingsToUnfeature,[]);
+  await f.save();
+  assert.deepEqual(f.toggles,[],"a profile-only save should not change any selections");
+  f.toggle("a");
+  f.toggle("new");
+  assert.deepEqual(f.view().changes.listingsToUnfeature,["a"]);
+  await f.save();
+  assert.deepEqual(f.toggles,["a","new"]);
+});
+
+test("archived rows beside a missing reference preserve the right titles and removal controls",async()=>{
+  const f=fixture(["b","missing","d","f"],["b","d"]);
+  const view=await f.refresh([]);
+  assert.deepEqual(view.rows.map(x=>[x.id,x.title]),[
+    ["missing","Unavailable listing"],["f","Own f"],
+  ]);
+  f.toggle("missing");
+  await f.save();
+  assert.deepEqual(f.toggles,["missing"]);
+});
+
 test("six hidden saved picks stay counted, submitted and removable during a shop absence",async()=>{
   const f=fixture(six);
   const view=await f.refresh([],six);

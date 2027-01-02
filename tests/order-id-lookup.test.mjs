@@ -87,7 +87,7 @@ test("an unavailable session, account, shop or limiter prevents the order read",
   }
 });
 
-function form(sale, findAction) {
+function form(sale, findAction, pageNumbers = []) {
   let i = 0;
   const values = [];
   const hooks = {
@@ -101,13 +101,17 @@ function form(sale, findAction) {
   };
   const View = loadWithStubs("src/components/OrderIdLookupForm.tsx", {
     react: hooks, "@clerk/nextjs": { useAuth: () => ({ isLoaded: true, sessionId: "active" }) },
-  }).default({ sale, findAction });
+    "@/lib/orderReferenceInput": loadWithStubs("src/lib/orderReferenceInput.ts"),
+  }).default({ sale, findAction, pageNumbers });
   const nodes = t => Array.isArray(t) ? t.flatMap(nodes) : t?.props ? [t, ...nodes(t.props.children)] : [];
   const get = tag => {
     i = 0;
     return nodes(View.type(View.props)).find(n => n.type === tag)?.props;
   };
-  return { get, async submit(value) {
+  return { get, key: View.key, links() {
+    i = 0;
+    return nodes(View.type(View.props)).filter(n => n.type === "a").map(n => n.props.href);
+  }, async submit(value) {
     get("input").onChange({ target: { value } });
     assert.equal(get("a"), undefined);
     let prevented = false;
@@ -115,6 +119,29 @@ function form(sale, findAction) {
     assert.ok(prevented);
     await new Promise(resolve => setImmediate(resolve));
   } };
+}
+
+for (const sale of [false, true]) {
+  test((sale ? "Sales" : "Purchases") + " finds every visible match without sending a short number or guessing an order", async () => {
+    const calls = [];
+    const find = async value => { calls.push(value); return { state: "missing" }; };
+    const page = form(sale, find, ["ab12XZ98", "zz123456", "AB12xz98", "qq12xz98"]);
+    await page.submit(" #12xZ98 ");
+    assert.deepEqual(page.links(), ["#listed-order-1", "#listed-order-3", "#listed-order-4"]);
+    await page.submit("ab12xz98");
+    assert.deepEqual(page.links(), ["#listed-order-1", "#listed-order-3"]);
+    await page.submit("#ZZ123456");
+    assert.deepEqual(page.links(), ["#listed-order-2"]);
+    await page.submit("#999999");
+    assert.deepEqual(page.links(), []);
+    assert.deepEqual(calls, []);
+    await page.submit("longer_order_id");
+    assert.deepEqual(calls, ["longer_order_id"]);
+    const older = form(sale, find, ["xx999999"]);
+    assert.notEqual(page.key, older.key);
+    await older.submit("999999");
+    assert.deepEqual(older.links(), ["#listed-order-1"]);
+  });
 }
 
 test("only a verified match gets a link, and editing or closing retires stale results", async () => {

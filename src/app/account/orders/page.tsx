@@ -112,7 +112,7 @@ export default async function AccountOrdersPage({
       <RememberListUrl listPath="/account/orders" />
       <WorkspacePageHeader title="Orders" description="Everything you've bought on Grainline." />
 
-      {totalOrders > 0 && <OrderIdLookup viewerId={me.id} />}
+      {totalOrders > 0 && <OrderIdLookup pageNumbers={orders.map(row => row.id.slice(-8))} viewerId={me.id} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-center space-y-3">
@@ -131,7 +131,7 @@ export default async function AccountOrdersPage({
         </div>
       ) : (
         <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
-          {orders.map((order) => {
+          {orders.map((order, orderIndex) => {
             const total = orderTotalCents(order);
             const refundOutcome = refundOutcomes.get(order.id) ?? null;
             const { paymentState, refundCents: refundAmountCents, showRefundAmount, conflict } = orderRefundPresentation({
@@ -156,8 +156,9 @@ export default async function AccountOrdersPage({
                 {/* Order header */}
                 <div className="flex flex-col gap-2 border-b border-neutral-100 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                   <Link
+                    id={`listed-order-${orderIndex + 1}`}
                     href={`/dashboard/orders/${order.id}`}
-                    className="text-sm font-medium hover:underline"
+                    className="scroll-mt-28 target:underline text-sm font-medium hover:underline"
                   >
                     Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
                     <OrderEmailNumber orderId={order.id} inList />

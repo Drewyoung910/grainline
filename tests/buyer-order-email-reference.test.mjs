@@ -17,9 +17,10 @@ test("a buyer can match an email number on this page without filtering or select
     items: [], itemCount: 0, itemsSubtotalCents: 1000, currency: "usd",
     fulfillmentStatus: i === 0 ? "PENDING" : "DELIVERED",
   }));
-  let reads = 0;
+  let reads = 0, displayed;
   const { default: Page } = loadWithStubs("src/app/account/orders/page.tsx", {
-    "next/link": { default: ({ href, children }) => React.createElement("a", { href }, children) },
+    "next/link": { default: ({ id, href, children }) => React.createElement("a", { id, href }, children) },
+    "@/components/OrderIdLookup": { default: ({ pageNumbers }) => { displayed = pageNumbers; return null; } },
     "@/components/OrderEmailNumber": references,
     "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "buyer" }) },
     "@/lib/orderHistoryCursor": history,
@@ -39,6 +40,10 @@ test("a buyer can match an email number on this page without filtering or select
   });
   const render = async cursor => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ cursor }) }));
   const first = await render();
+  assert.deepEqual(displayed, ids.slice(0, 20).map(id => id.slice(-8)));
+  for (const [i, id] of ids.slice(0, 20).entries()) {
+    assert.ok(first.includes(`id="listed-order-${i + 1}" href="/dashboard/orders/${id}"`));
+  }
   assert.equal(first.match(/#17XQ94/g)?.length, 2);
   assert.equal(first.match(/#aB17xq94/g)?.length, 2);
   assert.match(first, /<details[^>]*><summary[^>]*>[^<]*on this page<\/summary>/);
@@ -49,6 +54,8 @@ test("a buyer can match an email number on this page without filtering or select
   const next = first.match(/href="\/account\/orders\?cursor=([^"]+)">Next/);
   assert.ok(next);
   const older = await render(next[1]);
+  assert.deepEqual(displayed, ["zX17XQ94"]);
+  assert.ok(older.includes('id="listed-order-1" href="/dashboard/orders/old_zX17XQ94"'));
   assert.equal(older.match(/#17XQ94/g)?.length, 1);
   assert.match(older, /href="\/dashboard\/orders\/old_zX17XQ94"/);
   assert.match(older, /href="\/account\/orders">← Previous/);
@@ -66,8 +73,10 @@ test("Dashboard and Sales match the same email numbers without changing their de
     fulfillmentStatus: "PENDING", listGroup: "TO_SHIP", sellerNotesPresent: i > 0,
     buyerName: "Bo", buyerEmail: "private@example.test",
   }));
+  let displayed;
   const modules = {
-    "next/link": { default: ({ href, children }) => React.createElement("a", { href }, children) },
+    "next/link": { default: ({ id, href, children }) => React.createElement("a", { id, href }, children) },
+    "@/components/OrderIdLookup": { default: ({ pageNumbers }) => { displayed = pageNumbers; return null; } },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "signed-in" }) },
     "@/components/OrderEmailNumber": references,
     "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "viewer" }) },
@@ -97,7 +106,12 @@ test("Dashboard and Sales match the same email numbers without changing their de
   for (const path of ["orders", "sales"]) {
     const Page = loadWithStubs(`src/app/dashboard/${path}/page.tsx`, modules).default;
     const content = Page({ searchParams: Promise.resolve({ tab: "to-ship" }) }).props.children;
+    displayed = undefined;
     const html = renderToStaticMarkup(await content.type(content.props));
+    assert.deepEqual(displayed, ids.map(id => id.slice(-8)));
+    for (const [i, id] of ids.entries()) {
+      assert.ok(html.includes(`id="listed-order-${i + 1}" href="/dashboard/${path}/${id}"`));
+    }
     assert.match(html, /numbers can repeat/i);
     assert.match(html, /peer-open:\[&amp;_\[data-email-reference\]\]:block/);
     assert.equal(html.match(/#17XQ94/g)?.length, 3);

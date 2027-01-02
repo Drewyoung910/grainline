@@ -73,7 +73,7 @@ async function OrdersContent() {
         }
       />
 
-      {totalOrders > 0 && <OrderIdLookup viewerId={me.id} />}
+      {totalOrders > 0 && <OrderIdLookup pageNumbers={orders.map(row => row.id.slice(-8))} viewerId={me.id} />}
       {orders.length > 0 && <OrderEmailHint />}
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
@@ -86,7 +86,7 @@ async function OrdersContent() {
       ) : (
         <>
           <ul className="space-y-4 peer-open:[&_[data-email-reference]]:block">
-          {orders.map((o) => {
+          {orders.map((o, orderIndex) => {
             const currency = o.currency ?? DEFAULT_CURRENCY;
             const itemsSubtotal =
               o.itemsSubtotalCents && o.itemsSubtotalCents > 0
@@ -115,8 +115,9 @@ async function OrdersContent() {
                   <div className="text-sm">
                     <div className="font-medium">
                       <Link
+                        id={`listed-order-${orderIndex + 1}`}
                         href={`/dashboard/orders/${o.id}`}
-                        className="hover:underline"
+                        className="scroll-mt-28 target:underline hover:underline"
                       >
                         Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
                         <OrderEmailNumber orderId={o.id} inList />

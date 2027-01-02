@@ -351,10 +351,18 @@ export default function ShippingAddressForm({
         addressChoice === "empty" ? (
           <p role="status" className="text-sm text-neutral-600">No saved address found. Your entries are unchanged.</p>
         ) : (
-          <button type="button" className="btn btn-secondary btn-sm"
-            onClick={addressChoice === "clear" ? clearForOneOrder : chooseSaved}>
-            {addressChoice === "clear" ? "Clear fields for a one-time address" : "Replace with saved address"}
-          </button>
+          // Keep opposite actions in separate positions. A second tap on Clear
+          // must not put the saved address back into a one-time checkout.
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn btn-secondary btn-sm disabled:opacity-50"
+              disabled={addressChoice !== "clear"} onClick={clearForOneOrder}>
+              Clear fields for a one-time address
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm disabled:opacity-50"
+              disabled={addressChoice !== "replace"} onClick={chooseSaved}>
+              Replace with saved address
+            </button>
+          </div>
         )
       )}
       <fieldset disabled={saving} className="min-w-0 space-y-4">
