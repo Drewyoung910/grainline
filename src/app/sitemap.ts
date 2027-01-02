@@ -26,6 +26,9 @@ import {
   sellerPublicSitemapPage,
 } from "@/lib/sellerProfilePublicAccess";
 
+// Without this, Next keeps each file from the last deploy and new pieces wait for the next one.
+export const revalidate = 3600;
+
 const BASE_URL = "https://thegrainline.com";
 const STATIC_ROUTE_LAST_MODIFIED = new Date("2026-04-30T00:00:00.000Z");
 const TERMS_ROUTE_LAST_MODIFIED = new Date("2026-12-02T00:00:00.000Z");

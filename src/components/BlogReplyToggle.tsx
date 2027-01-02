@@ -2,6 +2,7 @@
 import * as React from "react";
 import BlogCommentForm from "./BlogCommentForm";
 import BlockReportButton from "./BlockReportButton";
+import LocalDate from "./LocalDate";
 
 interface Level3Reply {
   id: string;
@@ -69,11 +70,7 @@ export default function BlogReplyToggle({
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">{r.authorName ?? "User"}</span>
                   <span className="text-xs text-neutral-500">
-                    {new Date(r.createdAt).toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                    })}
+                    <LocalDate date={r.createdAt} dateOnly />
                   </span>
                   {meId && meId !== r.authorId && (
                     <span className="ml-auto">
@@ -113,11 +110,7 @@ export default function BlogReplyToggle({
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium">{r3.authorName ?? "User"}</span>
                           <span className="text-xs text-neutral-500">
-                            {new Date(r3.createdAt).toLocaleDateString("en-US", {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric",
-                            })}
+                            <LocalDate date={r3.createdAt} dateOnly />
                           </span>
                           {meId && meId !== r3.authorId && (
                             <span className="ml-auto">

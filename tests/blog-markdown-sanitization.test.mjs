@@ -29,6 +29,13 @@ describe("blog markdown sanitization", () => {
     assert.match(blogMarkdownSource, /isR2PublicUrl\(src\)/);
   });
 
+  it("keeps a pasted http link by pointing it at https", () => {
+    assert.match(renderBlogMarkdown("[shop](http://oak.example/a?b=1)"), /<a href="https:\/\/oak\.example\/a\?b=1">shop<\/a>/);
+    assert.match(renderBlogMarkdown("[mail](mailto:a@oak.example)"), /href="mailto:a@oak\.example"/);
+    assert.doesNotMatch(renderBlogMarkdown("[x](javascript:alert(1))"), /href/);
+    assert.doesNotMatch(renderBlogMarkdown('<a href="http://x.example" onclick="a()">x</a>'), /onclick/);
+  });
+
   it("keeps blog markdown rendering behind a centralized sanitizer", () => {
     assert.match(blogPageSource, /renderBlogMarkdown\(post\.body\)/);
     assert.doesNotMatch(blogPageSource, /sanitizeHtml\(/);

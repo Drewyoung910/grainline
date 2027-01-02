@@ -6,6 +6,7 @@ import ts from "typescript";
 import { z } from "zod";
 import * as sanitize from "../src/lib/sanitize.ts";
 import * as textLength from "../src/lib/textLength.ts";
+import * as reviewAuthorPrivacy from "../src/lib/reviewAuthorPrivacy.ts";
 
 function loadPost({ blocked = [], parent = null } = {}) {
   const created = [];
@@ -32,6 +33,7 @@ function loadPost({ blocked = [], parent = null } = {}) {
       userClerkGate: async () => ({ id: "me", banned: false, deletedAt: null }),
       userIdByClerkId: async () => ({ id: "me" }),
     },
+    "@/lib/reviewAuthorPrivacy": reviewAuthorPrivacy,
     "@/lib/sanitize": sanitize,
     "@/lib/textLength": textLength,
     "@/lib/profanity": { containsProfanity: () => ({ flagged: false, matches: [] }) },

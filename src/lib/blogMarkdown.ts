@@ -27,6 +27,13 @@ export function renderBlogMarkdown(body: string): string {
       pre: ["class"],
     },
     allowedSchemes: ["https", "mailto"],
+    // A pasted http address would lose its link below. Point it at https.
+    transformTags: {
+      a: (tagName: string, attribs: Record<string, string>) => ({
+        tagName,
+        attribs: attribs.href ? { ...attribs, href: attribs.href.replace(/^http:\/\//i, "https://") } : attribs,
+      }),
+    },
     exclusiveFilter(frame: SanitizerFrame) {
       if (frame.tag !== "img") return false;
       const src = frame.attribs?.src ?? "";

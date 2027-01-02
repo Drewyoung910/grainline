@@ -33,6 +33,9 @@ const REPORT_REASONS = [
   { value: "OTHER", label: "Other" },
 ];
 
+// The report route refuses anything longer.
+const REPORT_DETAILS_MAX = 500;
+
 const MENU_WIDTH = 264;
 const MENU_MARGIN = 8;
 const MENU_MIN_SPACE = 240;
@@ -367,11 +370,16 @@ export default function BlockReportButton({ viewerId, targetUserId, targetName, 
                 <textarea
                   id="report-details"
                   rows={3}
+                  maxLength={REPORT_DETAILS_MAX}
                   placeholder="Anything else we should know (optional)"
                   value={reportDetails}
                   onChange={(e) => setReportDetails(e.target.value)}
+                  aria-describedby="report-details-count"
                   className="w-full resize-none rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm"
                 />
+                <p id="report-details-count" aria-live="polite" className="text-xs text-neutral-500">
+                  {reportDetails.length}/{REPORT_DETAILS_MAX} characters
+                </p>
                 {error && (
                   <p className="text-xs text-red-600" role="alert">{error}</p>
                 )}
